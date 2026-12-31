@@ -107,7 +107,7 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             commands:
               prepare: .agent-studio/prepare
               build:
-                - 'test -f "$TMPDIR/prepared"'
+                - 'test -f "$HOME/prepared" && test ! -e "$TMPDIR/scratch"'
               test:
                 - "git rev-parse HEAD > tested.sha"
                 - 'bash .agent-studio/interface test:ci'
@@ -129,7 +129,7 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             """);
         var prepare = Path.Combine(seed, ".agent-studio", "prepare");
         ExecutableScript.Write(prepare, "#!/bin/sh\nprintf '%s\\n' \"$TEST_ENVELOPE_TEMP\" > prepared-temp\n"
-            + "touch \"$TMPDIR/prepared\"\n");
+            + "touch \"$HOME/prepared\" \"$TMPDIR/scratch\"\n");
         await Git(seed, "add", ".");
         await Git(seed, "commit", "--quiet", "-m", "first");
         await Git(seed, "push", "--quiet", origin, "develop");
@@ -771,6 +771,111 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task RestartAfterSecondCommandSkipsFinishedWorkDespiteOrphanedWorktree()
+    {
+        var fixture = DurableFixture(nightly: true);
+        using var http = fixture.Http;
+        var executed = new List<string>();
+        var workspace = Path.Combine(_root, "durable", ".post-merge-work", fixture.Journal.Owner);
+        var temp = Path.Combine(ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-"), "t");
+        var worker = DurableWorker(http, executed,
+            afterCheckpoint: _ =>
+            {
+                Assert.Empty(Directory.EnumerateFileSystemEntries(temp));
+                return executed.Count == 2 ? throw new InjectedRestart() : Task.CompletedTask;
+            },
+            executor: (command, _) =>
+            {
+                executed.Add(command);
+                if (command == "build")
+                {
+                    var linked = Directory.CreateDirectory(Path.Combine(temp, "fixture", "linked"));
+                    File.WriteAllText(Path.Combine(linked.FullName, ".git"), "gitdir: ../demo/.git/worktrees/linked\n");
+                }
+                return Task.FromResult((0, false, ""));
+            });
+
+        await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+        Assert.Equal(["build", "suite"], executed);
+        Assert.NotNull(worker.ReadJournal().WorkspaceDigest);
+        Assert.Equal(0, await DurableWorker(http, executed).ExecuteJournalAsync(null, default));
+        Assert.Equal(["build", "suite", "night"], executed);
+    }
+
+    [SkippableFact]
+    public async Task AnExternalLinkInBlockedCommandTempRefusesReuseOnceAndPreservesTheTarget()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "The fixture uses Unix permissions and symlinks.");
+        Skip.If(Environment.UserName == "root", "Root bypasses the directory write restriction.");
+        var fixture = DurableFixture(nightly: true);
+        using var http = fixture.Http;
+        using var output = new StringWriter();
+        var executed = new List<string>();
+        var workspace = Path.Combine(_root, "durable", ".post-merge-work", fixture.Journal.Owner);
+        var temp = Path.Combine(ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-"), "t");
+        var target = Path.Combine(_root, "outside");
+        File.WriteAllText(target, "keep");
+        var link = Path.Combine(temp, "external");
+        var worker = DurableWorker(http, executed, output: output,
+            afterCheckpoint: _ => executed.Count == 2 ? throw new InjectedRestart() : Task.CompletedTask,
+            executor: (command, _) =>
+            {
+                executed.Add(command);
+                if (command == "build")
+                {
+                    File.CreateSymbolicLink(link, target);
+                    File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+                }
+                return Task.FromResult((0, false, ""));
+            });
+        try
+        {
+            await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+            Assert.Null(worker.ReadJournal().WorkspaceDigest);
+            Assert.Equal(target, new FileInfo(link).LinkTarget);
+            var warning = Assert.Single(output.ToString().Split('\n'),
+                line => line.Contains("checkpoint cannot be reused", StringComparison.Ordinal));
+            Assert.Contains(link, warning);
+        }
+        finally
+        {
+            if (Directory.Exists(temp) && !OperatingSystem.IsWindows())
+                File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        Assert.Equal(1, await DurableWorker(http, executed).ExecuteJournalAsync(null, default));
+        Assert.Equal(["build", "suite"], executed);
+        Assert.Equal("keep", File.ReadAllText(target));
+    }
+
+    [Fact]
+    public async Task RepeatedCheckpointRefusalsInTheCheckoutAreLoggedOncePerCause()
+    {
+        var fixture = DurableFixture(nightly: true);
+        using var http = fixture.Http;
+        using var output = new StringWriter();
+        var executed = new List<string>();
+        var worktree = Path.Combine(_root, "durable", "linked");
+        var worker = DurableWorker(http, executed, output: output,
+            afterCheckpoint: _ => executed.Count == 3 ? throw new InjectedRestart() : Task.CompletedTask,
+            executor: (command, _) =>
+            {
+                executed.Add(command);
+                Directory.CreateDirectory(worktree);
+                File.WriteAllText(Path.Combine(worktree, ".git"), command == "night" ? "invalid" : "gitdir: ../missing\n");
+                return Task.FromResult((0, false, ""));
+            });
+
+        await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+        Assert.Null(worker.ReadJournal().WorkspaceDigest);
+        var warnings = output.ToString().Split('\n')
+            .Where(line => line.Contains("checkpoint cannot be reused", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(2, warnings.Length);
+        Assert.Contains("missing", warnings[0]);
+        Assert.Contains("Invalid .git", warnings[1]);
+        Assert.Equal(1, await DurableWorker(http, executed).ExecuteJournalAsync(null, default));
+    }
+
+    [Fact]
     public async Task RestartAfterCommandReconstructsLedgerWithoutRepeatingFinishedWork()
     {
         var fixture = DurableFixture();
@@ -906,14 +1011,14 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task RestartChecksGitMetadataInTheCommandTempDirectory(bool changeMetadata)
+    public async Task RestartChecksGitMetadataBesideTheCommandTempDirectory(bool changeMetadata)
     {
         var fixture = DurableFixture();
         using var http = fixture.Http;
         var executed = new List<string>();
         var workspace = Path.Combine(_root, "durable", ".post-merge-work", fixture.Journal.Owner);
         var tempRoot = ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-");
-        var gitDir = Path.Combine(tempRoot, "t", "repo", ".git");
+        var gitDir = Path.Combine(tempRoot, "repo", ".git");
         var head = Path.Combine(gitDir, "HEAD");
         var worker = DurableWorker(http, executed, afterCheckpoint: _ => throw new InjectedRestart(),
             executor: (command, _) =>
@@ -1146,7 +1251,7 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         using var http = fixture.Http;
         var checkout = Path.Combine(_root, "durable");
         var workspace = Path.Combine(checkout, ".post-merge-work", fixture.Journal.Owner);
-        var temp = Path.Combine(ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-"), "t");
+        var temp = ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-");
         var worktree = Path.Combine(temp, "linked");
         var common = location switch
         {

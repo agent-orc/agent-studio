@@ -407,7 +407,11 @@ digest taken when the last running command ends is kept in memory (AGT-5523).
 The checkpoint after the verdict uses it and reports `entries=0` when no
 command, retry or reference run started and the runner wrote nothing else into
 the work folder since. Journal writes do not count. A digest that was given up
-is calculated again. A restarted runner always calculates the digest before it
+is calculated again. After the last concurrent command finishes, the runner
+collects its reports and empties the owned command temp directory (`t`) before
+hashing the workspace. A cleanup error leaves the digest null for both the
+command and its verdict. The runner logs the path and reports each refusal
+cause once per run. A restarted runner always calculates the digest before it
 reuses a checkpoint. The runner stops leftover processes in a command's cgroup
 and its compiler server before it takes that digest. For a dedicated container the
 local journal records the compilation ID and the existing process IDs and
