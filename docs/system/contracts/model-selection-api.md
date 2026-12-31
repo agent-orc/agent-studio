@@ -25,10 +25,12 @@ write returns 200 with `from` and `to`, each containing `cliType`, `model`,
 `thinkingLevel` and `pinMode`. The automatic target has null model and level
 and `pinMode: "auto"`. The endpoint returns 404 `not-found` for a missing
 card, 409 `card-running` for a busy card and 409 `card-route-refused` when
-the routing fence refuses the write. A switch of provider starts a new
-session. A same-provider continuation keeps its session until a fresh start.
+the routing fence refuses the write. A provider change starts a new session.
+An `auto` edit also triggers fresh selection on the same provider. A session
+captured before the edit cannot supply the next route. Once a run on the
+chosen provider captures a session, later rounds can continue it.
 
-An automatic local launch or remote claim resolves the [card's current
+For Codex and Claude, an automatic local launch or remote claim resolves the [card's current
 work class](../domains/model-routing-policy.md#fresh-coding-starts-agt-5661)
 at dial position 50, or 25 in economy mode. The selection and start events
 carry an optional `dial` object containing `libraryVersion`, `workClass`,
@@ -36,6 +38,9 @@ carry an optional `dial` object containing `libraryVersion`, `workClass`,
 model and effort. The card's `model-qualification.jsonl` decision records
 the same evidence, `cliType`, `selectedModel`, `selectedThinkingLevel`
 and a one-sentence `reason`. Readers accept older events without `dial`.
+An effort preference on an automatic model must meet the card's correctness
+floor. A hard pin keeps its effort. Providers outside the dial use the
+catalogue policy and record the selected route without dial evidence.
 
 ## Access
 

@@ -251,7 +251,7 @@ public sealed class ModelQualificationTests
         // The current library can return the same rung with and without the condition.
         Assert.Empty(ModelRoutingPolicyRegistry.DialConditions(card, "Correct the examples.", "mechanical", false));
         var pick = TokenEconomy.EffortDial.Default.Pick(50, "mechanical", TokenEconomy.DialCli.Codex);
-        var decision = Service(false).ForStart(card, "Correct the examples.")!;
+        var decision = Service(false).ForStart(card, "Correct the examples.");
         Assert.Equal(pick.Rung.Id, decision.Dial?.RungId);
         Assert.Equal(pick.Rung.ModelId, decision.SelectedModel);
     }
@@ -292,11 +292,105 @@ public sealed class ModelQualificationTests
     public void DialRecomputesAtTheNextFreshStart(string cli)
     {
         var waiting = Task("waiting", TaskTypes.Chore, false, false) with { CliType = cli };
-        var first = Service(false).ForStart(waiting, "Adjust a script.")!;
+        var first = Service(false).ForStart(waiting, "Adjust a script.");
         var preview = waiting with { Model = first.SelectedModel, ThinkingLevel = first.SelectedThinkingLevel };
         var launch = CodingSelectionCalls.For(preview, "demo", 0, DateTime.UnixEpoch, Service(true));
         Assert.Equal(50, first.Dial?.Position);
         Assert.Equal(25, launch.Qualification?.Dial?.Position);
+    }
+
+    [Theory]
+    [InlineData("copilot", ModelIds.Gpt62Sol)]
+    [InlineData(CliTypes.Gemini, ModelIds.Gemini25Pro)]
+    [InlineData(CliTypes.Antigravity, ModelIds.Gemini25Pro)]
+    public void FreshCatalogueStartSelectsThePolicyRouteBeforeAdmission(string cli, string expectedModel)
+    {
+        var card = Task("waiting", TaskTypes.Feature, false, false) with
+        {
+            CliType = cli, Model = null, ThinkingLevel = null, PinMode = "auto",
+        };
+        var call = CodingSelectionCalls.For(card, "demo", 0, DateTime.UnixEpoch, Service(false));
+        var decision = Assert.IsType<ModelQualificationDecision>(call.Qualification);
+        Assert.Equal("policy", decision.SelectionSource);
+        Assert.Null(decision.Dial);
+        Assert.Equal(cli, decision.CliType);
+        Assert.Equal(expectedModel, decision.RecommendedModel);
+        Assert.Equal((cli, expectedModel, decision.RecommendedThinkingLevel),
+            (call.Request.Pins.CliType, call.Request.Pins.Model, call.Request.Pins.ThinkingLevel));
+    }
+
+    [Theory]
+    [InlineData("preference", "low", "high")]
+    [InlineData("preference", "max", "max")]
+    [InlineData("hard", "low", "low")]
+    public void ClaudeCriticalStartProtectsTheFloorUnlessPinned(string mode, string level, string expected)
+    {
+        var card = Task("Prevent data loss", TaskTypes.Feature, false, true) with
+        {
+            CliType = CliTypes.Claude, Model = ModelIds.ClaudeOpus56, ThinkingLevel = level, PinMode = mode,
+        };
+        var call = CodingSelectionCalls.For(card, "demo", 0, DateTime.UnixEpoch, Service(false));
+        Assert.Equal(expected, call.Request.Pins.ThinkingLevel);
+        Assert.Equal(expected, call.Qualification?.SelectedThinkingLevel);
+    }
+
+    [Fact]
+    public void FreshStartUsesTemporaryPreferenceUntilItExpires()
+    {
+        var card = Task("temporary", TaskTypes.Feature, false, false) with
+        {
+            PreferenceModel = ModelIds.Gpt62Astra,
+            PreferenceThinkingLevel = "high",
+            PreferenceExpiresAt = DateTime.UnixEpoch.AddDays(1),
+        };
+        var service = Service(false);
+        var active = CodingSelectionCalls.For(card, "demo", 0, DateTime.UnixEpoch, service);
+        Assert.Equal((card.PreferenceModel, card.PreferenceThinkingLevel),
+            (active.Request.Pins.Model, active.Request.Pins.ThinkingLevel));
+        Assert.Equal("temporary-preference", active.Qualification?.SelectionSource);
+        Assert.Equal((card.PreferenceModel, card.PreferenceThinkingLevel),
+            (active.Qualification?.SelectedModel, active.Qualification?.SelectedThinkingLevel));
+        Assert.Null(active.Qualification?.Dial);
+
+        var expired = CodingSelectionCalls.For(card, "demo", 0, card.PreferenceExpiresAt.Value, service);
+        Assert.Equal("effort-dial", expired.Qualification?.SelectionSource);
+        Assert.Equal(ModelIds.Gpt62Sol, expired.Request.Pins.Model);
+    }
+
+    [Fact]
+    public void UncapturedRoundChoiceIsACardOverride()
+    {
+        var card = Task("waiting", TaskTypes.Feature, false, false) with { NextRoundRouteSetAt = DateTime.UnixEpoch };
+        var call = CodingSelectionCalls.For(card, "demo", 0, DateTime.UnixEpoch, Service(false));
+        Assert.Equal("task-override", call.Qualification?.SelectionSource);
+        Assert.Equal(card.Model, call.Request.Pins.Model);
+    }
+
+    [Fact]
+    public void SameProviderAutoEditSelectsAgainEvenWithAnOlderSession()
+    {
+        var card = Task("waiting", TaskTypes.Feature, false, false) with
+        {
+            PinMode = "auto", SessionName = "older", NextRoundRouteSetAt = DateTime.UnixEpoch,
+            Model = null, ThinkingLevel = null,
+        };
+        var call = CodingSelectionCalls.For(card, "demo", 0, DateTime.UnixEpoch, Service(false));
+        Assert.Null(call.Request.Continuation);
+        Assert.Equal("effort-dial", call.Qualification?.SelectionSource);
+        Assert.Equal(ModelIds.Gpt62Sol, call.Request.Pins.Model);
+    }
+
+    [Fact]
+    public void CatalogueContinuationKeepsTheSessionRoute()
+    {
+        var card = Task("follow-up", TaskTypes.Feature, false, false) with
+        {
+            CliType = CliTypes.Gemini, Model = ModelIds.Gemini25Flash, SessionName = "existing",
+        };
+        var call = CodingSelectionCalls.For(card, "demo", 0, DateTime.UnixEpoch, Service(false));
+        Assert.Equal("continuation", call.Qualification?.SelectionSource);
+        Assert.Equal(card.Model, call.Request.Continuation?.SessionModel);
+        Assert.Equal(card.Model, call.Qualification?.SelectedModel);
     }
 
     [Fact]

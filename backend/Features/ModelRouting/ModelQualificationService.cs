@@ -1,3 +1,4 @@
+using AgentStudio.Cli;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.ModelRouting;
@@ -96,6 +97,7 @@ public sealed record ModelQualificationDecision
         {
             "continuation" => "the continued session",
             "pending-switch" => "the queued switch",
+            "temporary-preference" => "the temporary card preference",
             _ => "the card override",
         };
         return $"Studio used {choice} to select {cli}/{model ?? "default"} at {thinking ?? "default"} effort.";
@@ -186,6 +188,7 @@ public sealed class ModelQualificationService
         DateTime? nowUtc = null)
     {
         _ = projectHistory;
+        var cli = ModelRoutingPolicyRegistry.CardProvider(task.CliType);
         var recommendation = _policy.RecommendCard(task, prompt, _routingMode.EconomyMode, catalogue);
         var complexity = recommendation.Dial is not null
             ? ModelRoutingPolicyRegistry.EstimatedSize(task)
@@ -215,12 +218,15 @@ public sealed class ModelQualificationService
             : string.Equals(selectedModel, recommendation.Model, StringComparison.OrdinalIgnoreCase)
                 ? recommendation.ThinkingLevel
                 : ModelMetadataRegistry.ResolveThinkingLevel(task.CliType, selectedModel, recommendation.ThinkingLevel);
+        if (!modelExplicit && thinkingExplicit && recommendation.Dial is not null
+            && !_policy.EffortMeetsFloor(cli, recommendation, selectedThinking))
+            selectedThinking = recommendation.ThinkingLevel;
         var source = modelExplicit || (thinkingExplicit && recommendation.Dial is null)
             ? "task-override"
             : recommendation.Dial is not null ? "effort-dial"
             : recommendation.EconomyDowngraded ? "policy-economy" : "policy";
         var reason = source == "effort-dial"
-            ? recommendation.Dial!.Explain(CliTypes.Normalize(task.CliType), selectedModel, selectedThinking)
+            ? recommendation.Dial!.Explain(cli, selectedModel, selectedThinking)
             : $"{recommendation.Reason}; " +
                      (source == "task-override"
                          ? $"card override wins, selected {selectedModel} at {selectedThinking ?? "model default"}"
@@ -231,7 +237,7 @@ public sealed class ModelQualificationService
             At = nowUtc ?? DateTime.UtcNow,
             JobId = task.Id,
             Project = task.ProjectName,
-            CliType = CliTypes.Normalize(task.CliType),
+            CliType = cli,
             TaskType = task.TaskType,
             Dial = source == "effort-dial" ? recommendation.Dial : null,
             PolicyVersion = recommendation.PolicyVersion,
@@ -254,8 +260,22 @@ public sealed class ModelQualificationService
         };
     }
 
-    public ModelQualificationDecision? ForStart(TaskInfo task, string prompt)
-        => ModelRoutingPolicyRegistry.UsesDial(task.CliType) ? Qualify(task, prompt, null, []) : null;
+    public ModelQualificationDecision ForStart(TaskInfo task, string prompt)
+    {
+        var cli = ModelRoutingPolicyRegistry.CardProvider(task.CliType);
+        if (ModelRoutingPolicyRegistry.UsesDial(cli)) return Qualify(task, prompt, null, []);
+
+        // Admission runs before a host is chosen. Use the registry for both launch paths.
+        // Legacy Copilot cards use the policy's primary GPT catalogue.
+        var catalogue = cli == "copilot" ? CodexModelDiscovery.FallbackCatalog() : new CliModelCatalog
+        {
+            Source = "registry-fallback",
+            FetchedAt = DateTime.UtcNow,
+            Models = ModelMetadataRegistry.ForVendor("google")
+                .Select(model => ModelMetadataRegistry.ToCliModelInfo(model, cli)).ToList(),
+        };
+        return Qualify(task, prompt, catalogue, []);
+    }
 
     /// <summary>Hard floor for a local launch, using the same policy as a remote claim.</summary>
     public ModelRoutingTier? CorrectnessFloor(TaskInfo task, string prompt)

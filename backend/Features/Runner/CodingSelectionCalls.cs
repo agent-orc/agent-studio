@@ -31,11 +31,13 @@ internal static class CodingSelectionCalls
         var continuation = request.Continuation;
         var prompt = new Lazy<string>(() => ProjectRunner.ReadPromptText(Path.Combine(info.FolderPath, "prompt.md")));
         // An automatic route edit fences off older sessions, but supplies no model of its own.
-        var freshStart = pending is null && continuation is null && !pinned
+        var preference = continuation is null && CodingRoutePolicy.HasActivePreference(info, nowUtc, history.AwaitingSession);
+        var freshStart = pending is null && continuation is null && !pinned && !preference
             && (!history.AwaitingSession || info.PinMode == "auto");
-        var decision = freshStart ? qualification?.ForStart(info, prompt.Value) : null;
-        if (decision is not null)
+        ModelQualificationDecision? decision = null;
+        if (freshStart && qualification is not null)
         {
+            decision = qualification.ForStart(info, prompt.Value);
             request = request with
             {
                 Pins = request.Pins with
@@ -47,9 +49,10 @@ internal static class CodingSelectionCalls
         }
         else if (qualification is not null)
         {
-            var source = pinned ? "task-override"
-                : continuation is not null ? "continuation"
-                : "pending-switch";
+            var source = pending is not null ? "pending-switch"
+                : !pinned && continuation is not null ? "continuation"
+                : preference ? "temporary-preference"
+                : "task-override";
             decision = ModelQualificationDecision.Retained(info, source,
                 continuation?.SessionCli ?? CliTypes.Normalize(request.Pins.CliType),
                 continuation?.SessionModel ?? request.Pins.Model,
