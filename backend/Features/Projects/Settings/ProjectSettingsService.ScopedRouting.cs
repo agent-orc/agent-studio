@@ -194,7 +194,6 @@ public partial class ProjectSettingsService
         {
             if (existed) _cache[key] = previous;
             else _cache.Remove(key);
-            _version--;
             throw;
         }
     }

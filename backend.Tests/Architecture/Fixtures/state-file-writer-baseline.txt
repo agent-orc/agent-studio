@@ -21,7 +21,7 @@ backend/Features/Cli/Quota/QuotaFallbackMarker.cs 1
 backend/Features/Cli/Quota/QuotaHistoryStore.cs 1
 backend/Features/Clients/HostTelemetryStore.cs 1
 backend/Features/Concept/ConceptPromotionRecovery.cs 1
-backend/Features/Deploy/DeployStore.cs 8
+backend/Features/Deploy/DeployStore.cs 7
 backend/Features/Deploy/Instance/InstanceDeployStore.cs 1
 backend/Features/Deploy/Previews/CardPreviewStore.cs 1
 backend/Features/Deploy/Registry/ReleaseArtifactRegistry.cs 3

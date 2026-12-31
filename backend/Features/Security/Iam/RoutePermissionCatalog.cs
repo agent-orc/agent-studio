@@ -658,6 +658,11 @@ public static class RoutePermissionCatalog
         // AGT-4746: the operator sets and undoes the model of several review steps at once.
         Add("POST", IamPermissions.ProjectPipelineWrite, "/api/projects/{}/step-routes", "/api/projects/{}/step-routes/{}/undo");
         // Only project settings writers may enable shadow package review.
+        Add("GET", IamPermissions.WorkspaceRead, "/api/settings/standards", "/api/settings/changes");
+        Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/settings/effective");
+        Add("POST", IamPermissions.WorkspaceRead, "/api/settings/preview");
+        Add("PUT", IamPermissions.ProjectSettingsWrite, "/api/settings/standards", "/api/projects/{}/settings/own");
+        Add("POST", IamPermissions.ProjectSettingsWrite, "/api/settings/changes/{}/revert");
         Add("PUT", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/testing");
         Add("PUT", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/review-package");
         Add("GET", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/incident-webhook");

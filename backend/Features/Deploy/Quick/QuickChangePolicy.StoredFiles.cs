@@ -255,6 +255,7 @@ public static partial class QuickChangePolicy
         "backend/Features/Projects/RunTargets/RunTargetDesiredStatePolicy.cs",
         "backend/Features/Projects/Settings/ProjectSettingsEndpoints.cs",
         "backend/Features/Projects/Settings/ProjectSettingsService.cs",
+        "backend/Features/Projects/Settings/ProjectSettingsService.Storage.cs",
         "backend/Features/Prompts/PromptAdminService.cs",
         "backend/Features/Prompts/PromptCallTelemetryService.cs",
         "backend/Features/Prompts/PromptReviewService.cs",
