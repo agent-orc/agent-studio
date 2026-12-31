@@ -134,9 +134,13 @@ public sealed partial class DecisionDeskReadTests
         Assert.Contains("Check on the phone.", prompt);
     }
 
-    [Fact]
-    public async Task A_retry_after_publication_before_confirmation_finds_the_existing_card()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_retry_after_publication_before_confirmation_finds_the_existing_card(bool collision)
     {
+        const string preferredId = "sub-app-morning-round-2027-01-24";
+        string? published = null;
         using (var factory = ReviewFactory())
         using (var http = ReviewClient(factory))
         {
@@ -144,12 +148,23 @@ public sealed partial class DecisionDeskReadTests
             var app = new SubAppRegistration("morning-round", "Morning round", "Chief of staff", "experiment",
                 new(2026, 12, 27), new(2027, 1, 24));
             var project = ProjectId(factory);
+            if (collision)
+            {
+                var mutations = factory.Services.GetRequiredService<TaskMutationService>();
+                Assert.Equal(preferredId, mutations.CreateJob(new()
+                {
+                    Id = preferredId, Project = project, Title = "Unrelated work", PromptMarkdown = "Keep this card.",
+                }));
+            }
             var proposed = new SubAppAnswer(app.Id, app.ReviewOn!.Value, "adopt", "First browser", "owner",
                 ReviewDay, null, project);
             var reviews = factory.Services.GetRequiredService<SubAppReviews>();
             Assert.Throws<IOException>(() => store.AnswerReview(proposed, saved =>
             {
-                Assert.NotNull(reviews.CreateCard(factory.Services.GetRequiredService<ProjectRegistry>().FindById(project)!, app, saved));
+                published = reviews.CreateCard(factory.Services.GetRequiredService<ProjectRegistry>().FindById(project)!, app, saved);
+                Assert.NotNull(published);
+                if (collision) Assert.NotEqual(preferredId, published);
+                else Assert.Equal(preferredId, published);
                 throw new IOException("Confirmation interrupted.");
             }));
             Assert.True(store.LastReview(app.Id)!.Pending);
@@ -161,7 +176,10 @@ public sealed partial class DecisionDeskReadTests
         var retry = await again.PostAsJsonAsync(AnswerReview, new { occurrenceId = Morning, choice = "adopt" });
         Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
         Assert.Empty(await ReviewsOnPhone(again));
-        var card = Assert.Single(restarted.Services.GetRequiredService<TaskScannerService>().ScanAllJobs());
+        var cards = restarted.Services.GetRequiredService<TaskScannerService>().ScanAllJobs();
+        if (collision) Assert.Contains(cards, card => card.Id == preferredId && card.Title == "Unrelated work");
+        var card = Assert.Single(cards, card => card.CreationSource == "sub-app-review:morning-round:2027-01-24:adopt");
+        Assert.Equal(published, card.Id);
         Assert.Equal(card.Id, restarted.Services.GetRequiredService<StudioDecisionStore>().LastReview("morning-round")!.Card);
     }
 

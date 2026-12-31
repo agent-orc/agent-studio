@@ -120,10 +120,21 @@ internal sealed class SubAppReviews(StudioDecisionStore store, TimeProvider cloc
 
     internal string? CreateCard(ProjectRecord project, SubAppRegistration app, SubAppAnswer answer)
     {
-        var id = FormattableString.Invariant($"sub-app-{app.Id}-{answer.Day:yyyy-MM-dd}");
+        var preferredId = FormattableString.Invariant($"sub-app-{app.Id}-{answer.Day:yyyy-MM-dd}");
         var source = FormattableString.Invariant($"sub-app-review:{app.Id}:{answer.Day:yyyy-MM-dd}:{answer.Choice}");
-        if (scanner.FindJob(id, project.StorageLocation) is { } existing)
-            return existing.CreationSource == source ? existing.Id : null;
+        // Recover a published card before picking a free id. The original collision
+        // may have disappeared while confirmation was pending.
+        var cards = scanner.ScanAllJobsWithArchive();
+        var existing = cards.FirstOrDefault(card => card.CreationSource == source
+            && WatchPathComparison.PathsEqual(card.WatchPath, project.StorageLocation)
+            && (card.Id == preferredId || card.Id.StartsWith(preferredId + "-", StringComparison.Ordinal)));
+        if (existing is not null) return existing.Id;
+
+        bool Taken(string candidate) => mutations.IsReservedIdentity(candidate)
+            || cards.Any(card => TaskScannerService.MatchesTaskIdentity(card, candidate));
+        var id = preferredId;
+        for (var suffix = 2; Taken(id); suffix++)
+            id = FormattableString.Invariant($"{preferredId}-{suffix}");
 
         var adopt = answer.Choice == "adopt";
         var change = adopt
