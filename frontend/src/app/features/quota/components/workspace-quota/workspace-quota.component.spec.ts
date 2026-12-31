@@ -56,6 +56,63 @@ describe('WorkspaceQuotaComponent', () => {
     http.expectOne('/api/workspaces/ws-a/projects/project-a/quota').flush(snapshot());
   });
 
+  it('keeps a saved card budget when an earlier load finishes after the save', async () => {
+    const { component } = await render('ws-a', 'project-a');
+    const url = '/api/workspaces/ws-a/projects/project-a/quota';
+    http.expectOne(url).flush(snapshot());
+    component.cardId.set('BUD-1');
+    component.loadCardBudget();
+    const pending = http.expectOne(url + '/cards/BUD-1');
+    component.cardUsd.set(25);
+    component.saveCardBudget();
+    const save = http.expectOne(url + '/cards/BUD-1');
+    expect(save.request.body.usd).toBe(25);
+    save.flush(null);
+    pending.flush({ usd: 5, uncachedTokens: 100 });
+    expect([component.cardUsd(), component.cardTokens()]).toEqual([25, null]);
+  });
+
+  it('keeps the new project draft when the previous project save succeeds late', async () => {
+    const { fixture, component } = await render('ws-a', 'alpha');
+    const alpha = '/api/workspaces/ws-a/projects/alpha/quota';
+    const beta = '/api/workspaces/ws-a/projects/beta/quota';
+    http.expectOne(alpha).flush(snapshot({ projectId: 'alpha' }));
+    component.save();
+    const saving = http.expectOne(alpha);
+    fixture.componentRef.setInput('projectId', 'beta');
+    await fixture.whenStable();
+    http.expectOne(beta).flush(snapshot({ projectId: 'beta' }));
+    component.update('weeklyBudgetUsd', 70);
+    saving.flush(null);
+    expect(component.saving()).toBe(false);
+    http.expectNone(beta);
+    expect(component.limits().weeklyBudgetUsd).toBe(70);
+  });
+
+  it('keeps a pending save and its error in the project that started it', async () => {
+    const { fixture, component } = await render('ws-a', 'alpha');
+    const alpha = '/api/workspaces/ws-a/projects/alpha/quota';
+    const beta = '/api/workspaces/ws-a/projects/beta/quota';
+    http.expectOne(alpha).flush(snapshot({ projectId: 'alpha' }));
+    component.save();
+    const first = http.expectOne(alpha);
+    fixture.componentRef.setInput('projectId', 'beta');
+    await fixture.whenStable();
+    http.expectOne(beta).flush(snapshot({ projectId: 'beta' }));
+    component.save();
+    const second = http.expectOne(beta);
+    first.flush(null, { status: 403, statusText: 'Forbidden' });
+    expect(component.saving()).toBe(true);
+    expect(component.error()).toBeNull();
+    second.flush(null, { status: 403, statusText: 'Forbidden' });
+    expect(component.saving()).toBe(false);
+    expect(component.error()).toContain('Could not save quota');
+    component.save();
+    http.expectOne(beta).flush(null);
+    http.expectOne(beta).flush(snapshot({ projectId: 'beta' }));
+    expect(component.error()).toBeNull();
+  });
+
   it('sets a lifetime card budget with uncached tokens', async () => {
     const { fixture, component } = await render('ws-a', 'project-a');
     http.expectOne('/api/workspaces/ws-a/projects/project-a/quota').flush(snapshot());

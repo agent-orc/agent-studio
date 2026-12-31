@@ -1,3 +1,4 @@
+import { usageCliKey } from './usage-detail.util';
 import type { UsageCli, UsageCockpitResponse, UsageCostProjection } from './models/usage-cockpit.model';
 import { ageExceedsTtl, cliDisplayName, findWindow, formatUsdExact, formatUsedPct, percentSpoken, trustedBudgetPeriods, type UsageBudgetPeriod, windowSpokenName } from './usage-chip.util';
 
@@ -83,6 +84,8 @@ export function isTrustedQuotaSample(cli: UsageCli, now: number): boolean {
 
 export function observeCli(cli: UsageCli, now: number): UsageSourceObservation {
   const source = `cli:${cli.cliId}`;
+  // Provider limits are shared. Each subscription owns its quota windows and reset cycles.
+  const quotaSource = `cli:${usageCliKey(cli)}`;
   const name = cliDisplayName(cli.cliId);
   const alarms: UsageAlarm[] = [];
   const clears: UsageAlarmKind[] = [];
@@ -107,14 +110,15 @@ export function observeCli(cli: UsageCli, now: number): UsageSourceObservation {
     for (const kind of ['weekly', 'session'] as const) {
       const w = findWindow(cli.windows, kind);
       if (w?.usedPct == null || !Number.isFinite(w.usedPct)) continue;
-      clearKeys.push(`${source}/quota/${w.id}`);
+      const key = `${quotaSource}/quota/${w.id}`;
+      clearKeys.push(key);
       if (w.usedPct <= QUOTA_WARNING_ABOVE_PCT) continue;
       const pct = formatUsedPct(w.usedPct)!;
       // A reset instant already in the past is not a usable cycle end; treating
       // it as one would re-announce the same alarm on every refresh.
       const reset = epoch(w.resetAtUtc);
       alarms.push({
-        key: `${source}/quota/${w.id}`, source, kind: 'quota', severity: 'warning', window: w.id,
+        key, source, kind: 'quota', severity: 'warning', window: w.id,
         cycleEndsAt: reset != null && reset > now ? reset : null, order: kind === 'weekly' ? 1 : 2,
         label: `${w.label} ${pct} used`,
         sentence: `${name} ${windowSpokenName(w, kind)} quota ${percentSpoken(pct)} used, above ${QUOTA_WARNING_ABOVE_PCT} percent.`,
