@@ -971,7 +971,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     // Measurements) answered after a median 9.1 s (3.3 to 35.7 s, up to 26.2 s of it queue; run median 6.3 s).
     const localTurn: OptimisticOrchestratorChatTurn = {
       id: `local:${Date.now()}`, ts: new Date().toISOString(), role: 'user', text,
-      pending: true, afterTurnId: this.turns().at(-1)?.id,
+      pending: true, afterTurnId: this.timeline.afterTurnId(contextKey, this.turns()),
       localAttachments: images.map(({ alt, previewUrl }) => ({ alt, previewUrl })) };
     const send = this.composeSend(contextKey, text, choice, images);
     this.timeline.updateTurns(contextKey, current => [...current, localTurn]);

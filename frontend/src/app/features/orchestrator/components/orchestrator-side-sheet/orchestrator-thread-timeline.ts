@@ -16,6 +16,13 @@ export class OrchestratorThreadTimeline {
     return this.localEvents().get(contextKey ?? '') ?? [];
   }
 
+  // A stopped turn can report its reply ID before history catches up.
+  // An identical retry must only match questions after that reply.
+  afterTurnId(contextKey: string, history: readonly OrchestratorChatTurn[]): string | undefined {
+    const lastReply = this.turns(contextKey).filter(turn => turn.storedReplyId).at(-1);
+    return lastReply?.storedReplyId ?? history.at(-1)?.id;
+  }
+
   reconcile(contextKey: string, history: readonly OrchestratorChatTurn[]): void {
     if (!this.turns(contextKey).some(turn => turn.storedReplyId)) return;
     const stored = new Set(history.map(turn => turn.id));

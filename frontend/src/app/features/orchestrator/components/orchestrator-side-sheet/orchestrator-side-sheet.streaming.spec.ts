@@ -143,6 +143,33 @@ describe('OrchestratorSideSheetComponent streamed turns', () => {
     expect(component.conversationEvents().at(-1)).toMatchObject({ kind: 'message.user', body: 'Check the release' });
   });
 
+  it('keeps both identical prompts around a stopped reply when history arrives during the retry', async () => {
+    const component = (await makeFixture()).componentInstance;
+    const http = TestBed.inject(HttpTestingController);
+    const stopped = await endTurn(component, http, 'turn.stopped');
+    await component.onSubmit({ text: question.text } as ChatSubmitEvent);
+    http.expectOne(`${ROUTE}/turns`).flush({ contextKey: CONTEXT, turnId: 'turn-2', status: 'running' });
+    stopped.flush({ turns: [question, answer] });
+
+    expect(component.conversationEvents()).toMatchObject([
+      { id: question.id, body: question.text },
+      { id: answer.id, body: answer.text },
+      { kind: 'system.status', label: 'Stopped' },
+      { kind: 'message.user', body: question.text },
+    ]);
+
+    http.expectOne(request => request.url === `${ROUTE}/turns/turn-2/events`).flush({
+      ...page([event(1, 'turn.finished', { turnId: 'turn-2', status: 'completed', replyTurnId: 'reply-2' })], 'completed'),
+      turnId: 'turn-2',
+    });
+    const retry = { ...question, id: 'u2', ts: new Date().toISOString() };
+    const finalAnswer = { ...answer, id: 'reply-2', ts: retry.ts, text: 'Checked again' };
+    history(http).flush({ turns: [question, answer, retry, finalAnswer] });
+    expect(component.conversationEvents().map(row => row.id)).toEqual([
+      question.id, answer.id, 'live:turn-1:stopped', retry.id, finalAnswer.id,
+    ]);
+  });
+
   it('keeps both questions in order when the same prompt is sent again and refused', async () => {
     const component = (await makeFixture()).componentInstance;
     const http = TestBed.inject(HttpTestingController);
