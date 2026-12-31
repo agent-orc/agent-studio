@@ -103,6 +103,31 @@ public sealed partial class RemoteRunnerEndToEndTests
     }
 
     [Fact]
+    public async Task Remote_catalogue_claim_admits_and_records_the_new_model()
+    {
+        SeedTask(TaskStates.Ready, TaskKey, "Catalogue", "Prompt.", cliType: CliTypes.Gemini);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId, options: RunnerOptions(CliTypes.Gemini));
+        await RegisterCodingRunnerAsync(client, http, cliStatuses: new Dictionary<string, string>
+        {
+            [CliTypes.Gemini] = "ready",
+        });
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://example.invalid/agent-studio.git");
+        var request = new RClaim(RunnerId, ProjectName, "coding-host", 4242, CliTypes.Gemini,
+            IdempotencyKey: "catalogue-claim", EnforcesWebAccess: true,
+            CapabilityInstanceId: $"{Environment.MachineName}:{Environment.ProcessId}");
+        var claim = await ClaimWithSuccessfulPreflightAsync(client, request);
+        Assert.True(claim.Status == RClaimStatus.Claimed, $"{claim.Status}: {claim.Message}");
+        Assert.Equal((CliTypes.Gemini, ModelIds.Gemini25Flash), (claim.RunSpec?.CliType, claim.RunSpec?.Model));
+        var log = Path.Combine(_watchPath, TaskStates.Progress, TaskKey, ModelQualificationService.LogFileName);
+        var receipt = JsonNode.Parse(Assert.Single(File.ReadAllLines(log)))!;
+        Assert.Equal("policy", receipt["selectionSource"]!.GetValue<string>());
+        Assert.Equal(claim.RunSpec!.Model, receipt["selectedModel"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task Server_advertises_artifact_limit_and_records_partial_board_fact()
     {
         SeedTask(TaskStates.Progress, TaskKey, "Artifact policy", "Deliver bounded evidence.", publicKey: TaskKey);

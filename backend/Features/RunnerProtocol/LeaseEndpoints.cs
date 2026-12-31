@@ -1521,13 +1521,32 @@ public static partial class LeaseEndpoints
                         }
                         if (quotaPlan.IsDeferred)
                         {
-                            if (quotaPlan.Selection is { Outcome: AgentStudio.TaskServer.Contracts.SelectionOutcome.Wait,
-                                Rule: AgentStudio.TaskServer.Contracts.SelectionRules.HostCapability })
+                            var waitingForHost = quotaPlan.Selection is { Outcome: AgentStudio.TaskServer.Contracts.SelectionOutcome.Wait,
+                                Rule: AgentStudio.TaskServer.Contracts.SelectionRules.HostCapability };
+                            var key = CapabilityProtocol.RouteCapability(quotaPlan.CliType, quotaPlan.Model);
+                            // A fresh pick can give a blank card a concrete model. Report the missing
+                            // prerequisite even while the host is checking that model.
+                            if ((waitingForHost || quotaPlan.Outcome == QuotaAdmissionOutcome.HostCapabilityMissing)
+                                && (string.IsNullOrWhiteSpace(quotaPlan.Model) || coding.Qualification is { CatalogueSource: not "card" }))
+                            {
+                                var provider = quotaPlan.CliType;
+                                var cliKey = CapabilityProtocol.CliExecution(provider);
+                                var authKey = UsesProviderFederation(task.ProjectName, provider)
+                                    ? ModelProviderAuthentication.Capability
+                                    : CapabilityProtocol.ProviderAuthentication(provider);
+                                var host = capabilityRegistry.EvaluateCodingAdmission(
+                                    req.RunnerId.Trim(), req.CapabilityInstanceId, [cliKey, authKey]);
+                                if (!host.Eligible)
+                                {
+                                    key = host.Capability ?? cliKey;
+                                    capabilityMismatch ??= host.Message;
+                                }
+                            }
+                            if (waitingForHost)
                             {
                                 QuotaWaitMarker.Clear(task.FolderPath);
                                 quotaAdmissionRecorder.EmitAdmissionDecision(task, quotaPlan, source: "remote-claim", host: req.RunnerId);
-                                RecordRejection(task, "host-capability-missing", quotaPlan.Reason,
-                                    CapabilityProtocol.RouteCapability(quotaPlan.CliType, quotaPlan.Model));
+                                RecordRejection(task, "host-capability-missing", quotaPlan.Reason, key);
                                 continue;
                             }
                             if (quotaPlan.Outcome == QuotaAdmissionOutcome.HostCapabilityMissing)
@@ -1554,24 +1573,6 @@ public static partial class LeaseEndpoints
                                 {
                                     RecordRejection(task, RemoteDispatchRejection.QuotaEvidenceMissingCode, quotaPlan.Reason);
                                     continue;
-                                }
-                                // A fresh pick gives a previously blank card a concrete model.
-                                // Name the missing prerequisite before asking the host to probe that model.
-                                var key = CapabilityProtocol.RouteCapability(quotaPlan.CliType, quotaPlan.Model);
-                                if (string.IsNullOrWhiteSpace(quotaPlan.Model) || coding.Qualification?.Dial is not null)
-                                {
-                                    var provider = quotaPlan.CliType;
-                                    var cliKey = CapabilityProtocol.CliExecution(provider);
-                                    var authKey = UsesProviderFederation(task.ProjectName, provider)
-                                        ? ModelProviderAuthentication.Capability
-                                        : CapabilityProtocol.ProviderAuthentication(provider);
-                                    var host = capabilityRegistry.EvaluateCodingAdmission(
-                                        req.RunnerId.Trim(), req.CapabilityInstanceId, [cliKey, authKey]);
-                                    if (!host.Eligible)
-                                    {
-                                        key = hostCli is null ? cliKey : authKey;
-                                        capabilityMismatch ??= host.Message;
-                                    }
                                 }
                                 var reason = AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmissionPolicy.Refusal(
                                     req.RunnerName, key, modelDecision);
