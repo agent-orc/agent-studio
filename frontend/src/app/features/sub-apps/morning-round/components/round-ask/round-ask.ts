@@ -1,15 +1,18 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { map } from 'rxjs';
+import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { withRouteSegment } from '../../../../../core/navigation/url-hash.util';
 import { PublicDemoModeService } from '../../../../../services/public-demo-mode.service';
 import { TaskService } from '../../../../../services/task.service';
 import { OrchestratorChatSessionsStore, unavailableReason, type FollowUpSendBody } from '../../../../orchestrator';
 import { SubAppLeaveGuard } from '../../../services/sub-app-leave-guard';
-import { askBody, cannotAnswer, isOpen, mayAskColleague, projectChat, teamAsked, type AskedMember, type RoundAsk } from '../../models/round-ask';
+import { askBody, cannotAnswer, isOpen, projectChat, teamAsked, type AskedMember, type RoundAsk } from '../../models/round-ask';
 import { ALL } from '../../models/round-address';
 import type { SourceContext } from '../../models/round-page';
 import type { RoundProject } from '../../models/round-project';
+import { RoundTeamQuestions } from '../../services/round-team-questions';
+import { RoundTeamAnswersComponent } from '../round-team-answers/round-team-answers';
 import { RoundAskService } from '../../services/round-ask.service';
 import { RoundAskItemComponent, type Continued } from '../round-ask-item/round-ask-item';
 
@@ -19,7 +22,8 @@ import { RoundAskItemComponent, type Continued } from '../round-ask-item/round-a
  */
 @Component({
   selector: 'app-round-ask',
-  imports: [RoundAskItemComponent],
+  imports: [LoadingSurfaceComponent, PendingButtonDirective, RoundAskItemComponent, RoundTeamAnswersComponent],
+  providers: [RoundTeamQuestions],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './round-ask.html',
   styleUrl: './round-ask.scss',
@@ -30,6 +34,7 @@ export class RoundAskComponent {
   private readonly sessions = inject(OrchestratorChatSessionsStore);
   private readonly guard = inject(SubAppLeaveGuard);
   private readonly service = inject(RoundAskService);
+  protected readonly questions = inject(RoundTeamQuestions);
 
   readonly member = input.required<AskedMember>();
   readonly project = input.required<RoundProject>();
@@ -53,22 +58,32 @@ export class RoundAskComponent {
     if (this.demo.readOnly()) return 'The public demo takes no questions.';
     return this.team() ? null : this.unable();
   });
-  /** Who gets the next typed question. */
+  /** The preview gives the hint. The server checks availability again before the first turn. */
   private readonly recipient = computed(() => this.team() && this.unable() ? teamAsked(null) : this.member());
   protected readonly hint = computed(() => {
     const project = this.project().name;
     if (!this.team()) return `${this.member().name} answers in the chat of ${project}.`;
-    return this.recipient().id ? `${this.member().name} answers for the team in the chat of ${project} and can name a colleague who knows more.`
-      : `No chief of staff is active in ${project}. Your question goes to the Studio chat.`;
+    const lead = this.recipient().id ? this.member().name : 'The Studio chat';
+    return `${lead} answers first and chooses who else can help. They answer one at a time.`;
   });
   protected readonly asks = computed(() => this.service.of(this.chat(), this.member().page));
-  protected readonly mayGoOn = computed(() => !this.team() || mayAskColleague(this.asks()));
+
+  constructor() {
+    this.questions.watch(() => this.team() && !this.demo.readOnly() ? this.chat() : null);
+  }
+
   protected readonly draft = computed(() => this.service.draft(this.chat(), this.member().page));
-  protected readonly canAsk = computed(() => this.excerpt() !== null && this.draft().trim().length > 0 && !this.asks().some(isOpen));
+  protected readonly submitting = computed(() => {
+    const command = this.questions.pending();
+    return !!command && 'text' in command;
+  });
+  protected readonly canAsk = computed(() => this.excerpt() !== null && this.draft().trim().length > 0 && !this.asks().some(isOpen)
+    && (!this.team() || !this.questions.restoring() && !this.questions.busy() && !this.questions.question()?.running));
 
   // The lanes of the cards the answers name.
   private readonly lanes = rxResource({
-    params: () => [...new Set(this.asks().flatMap(ask => ask.reply?.mark?.sources ?? [])
+    params: () => [...new Set([...this.asks().flatMap(ask => ask.reply?.mark?.sources ?? []),
+      ...(this.questions.question()?.answers.flatMap(answer => answer.mark?.sources ?? []) ?? [])]
       .filter(source => source.kind === 'card').map(source => source.ref))].sort().join(' ') || undefined,
     stream: ({ params }) => this.tasks.getReferenceStatuses(params.split(' ')),
   });
@@ -90,8 +105,16 @@ export class RoundAskComponent {
   protected ask(): void {
     if (!this.canAsk()) return;
     const text = this.draft();
+    if (this.team()) {
+      const chat = this.chat();
+      const page = this.member().page;
+      this.questions.send({ text, navigationContext: this.body(text).navigationContext }, () => {
+        if (this.service.draft(chat, page) === text) this.service.write(chat, page, '');
+      });
+      return;
+    }
     this.service.write(this.chat(), this.member().page, '');
-    this.send(this.recipient(), this.body(text));
+    this.send(this.member(), this.body(text));
   }
 
   /** The person takes the handover a member proposed; the server finds the next member in the offer. */

@@ -111,6 +111,8 @@ public sealed class OrchestratorChatTurnStream
     internal ChatSessionSender? Sender { get; init; }
 
     /// <summary>The second-opinion exchange the turn runs for (AGT-5103).</summary>
+    internal ChatTeamQuestion? TeamQuestion { get; init; }
+
     internal ChatOpinionTurn? Opinion { get; init; }
 
     /// <summary>Set when the turn is a lookup beside the conversation (AGT-5519).</summary>
@@ -121,6 +123,7 @@ public sealed class OrchestratorChatTurnStream
 
     /// <summary>The stored reply, set before <see cref="Finished"/> completes.</summary>
     internal OrchestratorChatTurn? Reply { get; set; }
+    internal string? Failure { get; private set; }
 
     internal OrchestratorChatTurnStream(string contextKey, string turnId, string projectName,
         Action<OrchestratorChatTurnEvent>? publish = null)
@@ -255,7 +258,7 @@ public sealed class OrchestratorChatTurnStream
         }
         // A delta can split the opening fence from its payload. Member text is
         // published after the complete message can be stripped.
-        if (_memberTurn) return;
+        if (_memberTurn || TeamQuestion is not null) return;
         Append(OrchestratorChatTurnEventTypes.TextDelta, "Answer", itemId, CodexItemKinds.AgentMessage, null,
             opening is null ? text : $"{opening}\n\n{text}", at);
     }
@@ -271,7 +274,7 @@ public sealed class OrchestratorChatTurnStream
                 if (!string.IsNullOrWhiteSpace(item.Text)) _messages.Add(item.Text);
             }
             // CH-7: studio-action blocks become proposals on the stored reply.
-            var shown = ChatActionParser.StripForDisplay(item.Text, _memberTurn);
+            var shown = ChatActionParser.StripForDisplay(TeamQuestion is null ? item.Text : ChatTeamChoice.Strip(item.Text ?? ""), _memberTurn || TeamQuestion is not null);
             if (!string.IsNullOrWhiteSpace(shown))
             {
                 if (Interlocked.Exchange(ref _replyOpening, null) is { } opening)
@@ -368,6 +371,7 @@ public sealed class OrchestratorChatTurnStream
         {
             if (Status != OrchestratorChatTurnStatus.Running) return;
             Status = status;
+            Failure = error;
             FinishedAt = DateTime.UtcNow;
             terminal = new OrchestratorChatTurnEvent(type, ContextKey, TurnId, ++_seq, FinishedAt.Value, label)
             {
@@ -457,7 +461,7 @@ public sealed class OrchestratorChatTurnStream
 /// falls back to the stop and continue path.
 /// </para>
 /// </summary>
-public sealed class OrchestratorChatTurnService : IDisposable
+public sealed partial class OrchestratorChatTurnService : IDisposable
 {
     /// <summary>Finished turns kept for replay. Running turns are never evicted.</summary>
     public const int RetainedTurns = 200;
@@ -507,17 +511,18 @@ public sealed class OrchestratorChatTurnService : IDisposable
     /// <summary>Starts a turn of a second-opinion exchange, a lookup, or a plain turn without either.</summary>
     internal OrchestratorChatTurnAccepted Start(string projectName, string watchPath, SendOrchestratorChatRequest request,
         string? clientId, OrchestratorContextKey context, ChatSessionSender? sender, ChatOpinionTurn? opinion,
-        ChatLookupTurn? lookup = null)
+        ChatLookupTurn? lookup = null, ChatTeamQuestion? teamQuestion = null)
     {
         _chat.ValidateSend(projectName, request, context, DateTime.UtcNow);
         var stream = new OrchestratorChatTurnStream(context.Value, Guid.NewGuid().ToString("N"), projectName,
-            item => _outbox.Writer.TryWrite((projectName, item))) { Sender = sender, Opinion = opinion, Lookup = lookup };
+            item => _outbox.Writer.TryWrite((projectName, item))) { Sender = sender, Opinion = opinion, Lookup = lookup, TeamQuestion = teamQuestion };
         stream.FollowUpReported = delivery => RecordDelivery(projectName, watchPath, context, delivery);
         lock (_gate)
         {
             _turns[stream.TurnId] = stream;
             _order.Enqueue(stream.TurnId);
             EvictFinishedLocked();
+            teamQuestion?.Started(stream);
         }
         _ = Task.Run(() => RunAsync(stream, projectName, watchPath, request, clientId, context, sender));
         return new OrchestratorChatTurnAccepted(context.Value, stream.TurnId, stream.Status);
@@ -943,6 +948,15 @@ public sealed class OrchestratorChatTurnService : IDisposable
                 stream.ContextKey, stream.TurnId);
             stream.Finish(OrchestratorChatTurnStatus.Failed, null,
                 exception is OrchestratorContextEnvelopeException ? exception.Message : "The chat turn failed.");
+        }
+        if (stream.TeamQuestion is { } team)
+        {
+            lock (_followUpGate)
+            {
+                team.Finish(stream.Status, stream.Reply, stream.Failure);
+                if (stream.StopRequested) team.Stop();
+                if (StartNextAnswer(team, projectName, watchPath, context, clientId, sender)) return;
+            }
         }
         StartFollowUpsAfter(stream, projectName, watchPath, clientId, context);
     }

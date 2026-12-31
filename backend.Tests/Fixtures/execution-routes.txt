@@ -128,6 +128,7 @@ POST /api/runner/project:{projectId}/orchestrator-chat/opinions/ask | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/opinions/preview | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/proposals/{proposalId}/approve | Start
 POST /api/runner/project:{projectId}/orchestrator-chat/recipient | Chat
+POST /api/runner/project:{projectId}/orchestrator-chat/team-question | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/turns | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/turns/{turnId}/stop | Chat
 POST /api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/opinions | Chat

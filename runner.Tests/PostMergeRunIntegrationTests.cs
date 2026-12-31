@@ -1463,8 +1463,10 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             Assert.Equal(JsonSerializer.Serialize(saved.TestVerdicts), JsonSerializer.Serialize(receipt.TestVerdicts));
     }
 
-    [Fact]
-    public async Task InterruptedRunWithShardsDeliversTheResultsOfItsFinishedCommands()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EmptyFirstBucketStillDeliversTheComplementShard(bool interrupt)
     {
         const string command = "dotnet test a.csproj --no-build";
         var fixture = DurableFixture(nightly: true, routine: command);
@@ -1472,12 +1474,44 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         var shardRoot = Path.Combine(Path.GetTempPath(), "post-merge-" + fixture.Journal.Started.Id);
         try
         {
-            var night = 0;
+            Task<(int, bool, string)> Execute(string executed, CancellationToken _)
+            {
+                if (executed.EndsWith("--list-tests", StringComparison.Ordinal))
+                    return Task.FromResult((0, false, "  A.Type0.Test\n  A.Type1.Test"));
+                if (interrupt && executed == "night") throw new InjectedRestart();
+                return Task.FromResult((0, false, ""));
+            }
+            var worker = DurableWorker(http, [], executor: Execute);
+            if (interrupt)
+            {
+                await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+                Assert.Equal(1, await DurableWorker(http, [], executor: Execute).ExecuteJournalAsync(null, default));
+            }
+            else Assert.Equal(0, await worker.ExecuteJournalAsync(fixture.Journal, default));
+
+            var receipt = Assert.Single(new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002").Runs);
+            Assert.Equal(interrupt ? "inconclusive" : "green", receipt.Status);
+            Assert.Single(receipt.Verdicts, verdict => verdict.SuiteId == "routine");
+        }
+        finally { if (Directory.Exists(shardRoot)) Directory.Delete(shardRoot, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("night")]
+    [InlineData("shard-1")]
+    public async Task InterruptedRunWithShardsDeliversTheResultsOfItsFinishedCommands(string interruptAt)
+    {
+        const string command = "dotnet test a.csproj --no-build";
+        var fixture = DurableFixture(nightly: true, routine: command);
+        using var http = fixture.Http;
+        var shardRoot = Path.Combine(Path.GetTempPath(), "post-merge-" + fixture.Journal.Started.Id);
+        try
+        {
             Task<(int, bool, string)> Execute(string executed, CancellationToken _)
             {
                 if (executed.EndsWith("--list-tests", StringComparison.Ordinal))
                     return Task.FromResult((0, false, string.Join('\n', Enumerable.Range(0, 20).Select(index => $"  A.Type{index}.Test"))));
-                if (executed == "night" && ++night == 1) throw new InjectedRestart();
+                if (executed.Contains(interruptAt, StringComparison.Ordinal)) throw new InjectedRestart();
                 return Task.FromResult(executed.Contains("shard-0", StringComparison.Ordinal) || executed.Contains("--filter", StringComparison.Ordinal)
                     ? (1, false, "  Failed A.Type0.Test [1 ms]") : (0, false, ""));
             }
@@ -1490,9 +1524,11 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             Assert.Null(state.ActiveRun);
             var receipt = Assert.Single(state.Runs);
             Assert.Equal("inconclusive", receipt.Status);
-            Assert.Equal(["build", "shard-0", "shard-1"], receipt.Verdicts.Select(verdict => verdict.SuiteId is null
+            Assert.Contains("routine", receipt.SuiteSelection!.AttemptedSuites);
+            var finished = interruptAt == "shard-1" ? 2 : 3;
+            Assert.Equal(new[] { "build", "shard-0", "shard-1" }.Take(finished), receipt.Verdicts.Select(verdict => verdict.SuiteId is null
                 ? verdict.Command : verdict.Command[verdict.Command.IndexOf("shard-", StringComparison.Ordinal)..].Split('.')[0]));
-            Assert.Equal([0, 1, 0], receipt.Verdicts.Select(verdict => verdict.ExitCode));
+            Assert.Equal(new[] { 0, 1, 0 }.Take(finished), receipt.Verdicts.Select(verdict => verdict.ExitCode));
             Assert.Equal(["A.Type0.Test"], receipt.Verdicts[1].FailedTests);
         }
         finally { if (Directory.Exists(shardRoot)) Directory.Delete(shardRoot, recursive: true); }

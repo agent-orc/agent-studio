@@ -363,6 +363,24 @@ export function restoreBoardCardDefaults(job: TaskInfo): void {
  */
 export const UNSCOPED_TASK_PROJECT = '-';
 
+export type TeamQuestionCommand =
+  | { text: string; navigationContext?: import('../features/orchestrator').ChatNavigationContext | null }
+  | { questionId: string; askInstanceId: string }
+  | { questionId: string; stop: true };
+
+export interface TeamQuestion {
+  id: string;
+  text: string;
+  running: boolean;
+  answers: {
+    member?: { instanceId: string; name: string; role: string; portraitUrl?: string | null } | null;
+    status: 'waiting' | 'running' | 'completed' | 'failed' | 'stopped' | 'skipped';
+    reason?: string | null;
+    text?: string | null;
+    mark?: OrchestratorChatTurn['mark'];
+  }[];
+}
+
 /**
  * Turn an orchestrator context key (`project:<PROJ>` or `task:<PROJ>/<KEY>`,
  * mirroring the backend `OrchestratorContextKey`) into the URL path segment(s)
@@ -3636,6 +3654,11 @@ export class TaskService {
       `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/turns/${encodeURIComponent(turnId)}/stop`,
       {},
     );
+  }
+
+  morningTeamQuestion(chat: string, command?: TeamQuestionCommand) {
+    const url = `${this.baseUrl}/runner/${orchestratorContextChatSegment(chat)}/orchestrator-chat/team-question`;
+    return command ? this.http.post<{ question: TeamQuestion }>(url, command) : this.http.get<{ question: TeamQuestion | null }>(url);
   }
 
   /** Queued follow-ups of a context, oldest first, and its running turn (CH-6). */

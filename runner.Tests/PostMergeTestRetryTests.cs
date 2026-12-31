@@ -5,6 +5,35 @@ namespace AgentRunner.Tests;
 
 public sealed class PostMergeTestRetryTests
 {
+    [Theory]
+    [InlineData("--filter=")]
+    [InlineData("--filter ")]
+    public async Task RepeatPreservesLiteralShellCharactersInASingleQuotedFilter(string option)
+    {
+        const string literal = "DisplayName=Price $5 \"USD\"";
+        var command = $"dotnet test a.csproj {option}'{literal}'";
+        var calls = new List<string>();
+        await PostMergeTestRetry.RepeatAsync(new(command, 1, false, FailedTests: ["Product.Tests.Fails"]),
+            tests => tests, retry => { calls.Add(retry); return Task.FromResult((0, false, "")); });
+
+        var retry = Assert.Single(calls);
+        var args = await ProcessRunner.RunAsync("sh", ["-c", "printf '%s\\n' " + retry], ct: default);
+        Assert.True(args.Success, args.StdErr);
+        Assert.Equal(["dotnet", "test", "a.csproj", "--filter", $"({literal})&(FullyQualifiedName~Product.Tests.Fails)"],
+            args.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    [Fact]
+    public async Task RepeatNarrowsAnEqualsFilterWithoutAddingASecondFilter()
+    {
+        const string command = "dotnet test a.csproj --filter=\"Category!=MachineBound\"";
+        var calls = new List<string>();
+        await PostMergeTestRetry.RepeatAsync(new(command, 1, false, FailedTests: ["Product.Tests.Fails"]),
+            tests => tests, retry => { calls.Add(retry); return Task.FromResult((0, false, "")); });
+        Assert.Equal("dotnet test a.csproj --filter \"(Category!=MachineBound)&(FullyQualifiedName~Product.Tests.Fails)\"",
+            Assert.Single(calls));
+    }
+
     [Fact]
     public async Task Confirmed_failure_runs_once_in_the_reference_envelope_and_records_the_result()
     {

@@ -619,16 +619,17 @@ public sealed class PostMergeRunCommand
                     ProjectTestSuiteCategories.Base, 0, command));
         // AGT-5677: an interrupted run delivers this checkpoint. Studio accepts shard verdicts only
         // with the shard count and the original command of their suite.
-        PostMergeRunRecord Finished() => started with { Verdicts = verdicts.ToArray(),
+        PostMergeRunRecord Finished(string? pendingSuite = null) => started with { Verdicts = verdicts.ToArray(),
             TestVerdicts = ledger.HasTests ? ledger.Verdicts() : null, FocusedRuns = ledger.FocusedRuns(),
-            SuiteSelection = Attempted(),
+            SuiteSelection = Attempted(pendingSuite),
             Envelope = started.Envelope is { } planned
                 ? planned with { ShardPlan = PostMergeEnvelopeProbe.ShardPlan(shardPlan) } : null };
-        ReviewSuiteSelectionDto Attempted() => new([.. selection.SelectedSuites, .. lintChecks.Values.Select(lint => lint.Id)],
+        ReviewSuiteSelectionDto Attempted(string? pendingSuite = null) => new([.. selection.SelectedSuites, .. lintChecks.Values.Select(lint => lint.Id)],
             selection.OmittedSuites, selection.Reasons)
         {
             SuiteCommands = definition.TestSuites.Concat(lintChecks.Values).ToDictionary(suite => suite.Id, suite => suite.Command),
-            AttemptedSuites = definition.TestSuites.Concat(lintChecks.Values).Where(suite => verdicts.Any(verdict => verdict.SuiteId == suite.Id))
+            AttemptedSuites = definition.TestSuites.Concat(lintChecks.Values)
+                .Where(suite => suite.Id == pendingSuite || verdicts.Any(verdict => verdict.SuiteId == suite.Id))
                 .Select(suite => suite.Id).ToArray(),
         };
         _recordRun = run =>
@@ -670,6 +671,10 @@ public sealed class PostMergeRunCommand
                 var shardCommands = PostMergeShards.Commands(command, classes, count,
                     Path.Combine(Path.GetTempPath(), "post-merge-" + id));
                 shardPlan.Add((suite.Id, shardCommands.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                // Save the command-to-suite mapping with the first launch. Each shard saves
+                // its result before WhenAll can assemble the verdicts for the suite.
+                _journal.Checkpoint = Finished(suite.Id);
+                _journal.PendingShards = shardCommands.ToDictionary(shard => shard, _ => suite.Id);
                 results = await Task.WhenAll(shardCommands.Select(shard =>
                     TimedRun(shard, definition.Environment, ct)));
                 verdicts.AddRange(results.Select((result, index) => Verdict(shardCommands[index], result)));
@@ -718,6 +723,7 @@ public sealed class PostMergeRunCommand
                 }
             }
             _journal!.Checkpoint = Finished();
+            _journal.PendingShards = null;
             Step("workspace checkpoint");
             _journal.WorkspaceDigest = _tempCleanupFailed ? null : KeptCheckpointDigest() ?? CheckpointDigest(ct);
             SaveJournal();
@@ -1355,9 +1361,13 @@ public sealed class PostMergeRunCommand
         var checkpoint = _journal!.Checkpoint ?? _journal.Started;
         var retained = checkpoint.Verdicts.ToList();
         foreach (var command in _journal.Commands.OfType<PostMergeHostCommand>())
-            if (checkpoint.Commands.Contains(command.Command) && !retained.Any(verdict => verdict.Command == command.Command))
-                retained.Add(Verdict(command.Command, CommandResult.Of(command.Command,
-                    (command.ExitCode, command.TimedOut, command.Output), command.DurationMs, command.Report)));
+        {
+            var suite = _journal.PendingShards?.GetValueOrDefault(command.Command);
+            if (suite is null && !checkpoint.Commands.Contains(command.Command)) continue;
+            if (retained.Any(verdict => verdict.Command == command.Command)) continue;
+            retained.Add(Verdict(command.Command, CommandResult.Of(command.Command,
+                (command.ExitCode, command.TimedOut, command.Output), command.DurationMs, command.Report)) with { SuiteId = suite });
+        }
         var measurements = CommandMeasurements();
         var fault = PostMergeEnvironmentFaultPolicy.FirstMemoryFailure(measurements);
         var fingerprint = _lastEnvelope ?? checkpoint.Envelope;
@@ -2090,6 +2100,7 @@ internal sealed record PostMergeHostJournal(PostMergeRunRecord Started, PostMerg
     public Dictionary<int, long>? ContainerProcesses { get; set; }
     public string? WorkspaceDigest { get; set; }
     public List<PostMergeHostCommand?> Commands { get; init; } = [];
+    public Dictionary<string, string>? PendingShards { get; set; }
     public PostMergeRunRecord? Checkpoint { get; set; }
     public PostMergeRunRecord? Terminal { get; set; }
 }
