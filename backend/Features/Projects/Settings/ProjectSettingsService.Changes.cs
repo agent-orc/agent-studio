@@ -23,7 +23,7 @@ public partial class ProjectSettingsService
 
     internal SettingPlan? Process(SettingsMutation mutation, long? expected, string actor, string[] known,
         Action<SettingDefinition, JsonElement> validate, Action<string, DeploySettingsResponse, DeploySettingsResponse> checkDeploy,
-        Action<SettingPlan> confirm)
+        Action<SettingPlan> confirm, Action<string> authorize)
     {
         EnsureLoaded();
         var target = mutation.Project;
@@ -34,6 +34,9 @@ public partial class ProjectSettingsService
             if (expected is not null && expected != _version) return null;
             if (mutation.Reverts is { } id && _installation.History.Any(entry => entry.Reverts == id))
                 throw new ArgumentException("This change has already been reverted.");
+            var names = target is null ? NamesLocked(known) : [target];
+            if (expected is not null)
+                foreach (var name in names) authorize(name);
             var standards = _installation.Standards;
             var prior = target is null ? standards : _own.GetValueOrDefault(target);
             var proposed = prior is null ? new() : new SettingValues(prior);
@@ -57,7 +60,6 @@ public partial class ProjectSettingsService
             }
             if (impacts.Count == 0) throw new ArgumentException("Supply at least one setting.");
             var nextStandards = target is null ? proposed : standards;
-            var names = target is null ? NamesLocked(known) : [target];
             if (target is null) ValidateLimits(DeploymentValues(null, nextStandards));
             if (target is null && patch.TryGetValue("quickScope", out var scope)
                 && scope.GetString() == QuickScopes.InterfaceAndServer)
@@ -99,7 +101,7 @@ public partial class ProjectSettingsService
             if (expected is not null)
             {
                 confirm(new(_version, response, false));
-                CommitLocked(target, patch, actor, reverts: mutation.Reverts);
+                CommitLocked(target, patch, actor, reverts: mutation.Reverts, impacts: response);
             }
             return new(_version, response, expected is not null);
         }

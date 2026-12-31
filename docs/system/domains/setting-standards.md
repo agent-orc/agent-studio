@@ -28,6 +28,10 @@ The installation uses `project-settings.json` in the task repository, with the e
 
 Project rows keep their existing local fields and only their own catalogue values. The reserved `$installation` entry contains the shared standards, version, changes and deploy audit entries. The service validates a complete patch under the settings lock and uses the existing atomic JSON writer once. Successful publication advances the board version. Existing single-setting writes use the same project layer, including explicit values equal to defaults. A missing optional field on the deploy route preserves that field.
 
+A restored legacy deploy file can supply a missing project deployment on its first deploy read. Studio saves the choices and audit together and advances the version before exposing them. If a legacy deployment fails to load during migration, readable projects and deployments stay available until restart.
+
+The installation entry also records pending runtime actions with the settings that require them. Studio runs each action after publication. A failed action is logged and retried on the next successful settings batch, including a repeated patch, and every minute on the authority host. The pending list survives restart. Acknowledging completed actions preserves the published version. A crash before acknowledgement can cause a repeat.
+
 ## Reads
 
 All reads return a numeric `version` and a `settings` array. Use the version from the latest read for a write. Read again after HTTP 409.
@@ -59,4 +63,4 @@ Preview and write return `version`, `saved` and `changes`. Each change lists the
 
 ## Access
 
-Reading the installation catalogue, preview and history requires workspace read access. An effective read requires project read access. Writes require settings access across the target projects. The Owner controls automatic acceptance, deployment, release after a green deploy and speech. The existing remote execution rule applies when moving to local execution. Release after a green deploy also consumes a fresh Owner second factor for that transaction. A member without the required rights gets 403, including on revert. The same catalogue flags appear in the preview.
+Reading the installation catalogue, preview and history requires workspace read access. An effective read requires project read access. Writes require settings access across the target projects. A standard or its revert covers every watched and cached project, including projects outside the current watch paths. The Owner controls automatic acceptance, deployment, release after a green deploy and speech. The existing remote execution rule applies when moving to local execution. Release after a green deploy also consumes a fresh Owner second factor for that transaction. A member without the required rights gets 403, including on revert. The same catalogue flags appear in the preview.

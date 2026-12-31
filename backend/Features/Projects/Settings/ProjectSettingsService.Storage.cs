@@ -21,7 +21,10 @@ public sealed record SettingChangeResponse(Guid Id, DateTime AtUtc, string Actor
     IReadOnlyList<SettingEditResponse> Changes, Guid? Reverts = null);
 
 internal sealed record InstallationSettings(long Version, SettingValues Standards,
-    IReadOnlyList<SettingChangeResponse> History, Dictionary<string, List<DeployAuditEntry>> DeployAudit);
+    IReadOnlyList<SettingChangeResponse> History, Dictionary<string, List<DeployAuditEntry>> DeployAudit)
+{
+    public IReadOnlyList<SettingEffect> PendingEffects { get; init; } = [];
+}
 
 public partial class ProjectSettingsService
 {
@@ -81,13 +84,13 @@ public partial class ProjectSettingsService
             _own.Add(project, own);
         }
 
-        if (legacy) ImportDeploySettings(Path.GetDirectoryName(path)!);
-        var pipelineChanged = MigrateLegacyPipelineSettings();
-        var migrate = legacy && (existing || _cache.Count > 0);
-        if (!migrate && !pipelineChanged) return;
-
         try
         {
+            if (legacy) ImportDeploySettings(Path.GetDirectoryName(path)!);
+            var pipelineChanged = MigrateLegacyPipelineSettings();
+            var migrate = legacy && (existing || _cache.Count > 0);
+            if (_migrationFailure is not null || (!migrate && !pipelineChanged)) return;
+
             if (legacy && existing)
             {
                 var backup = path + ".before-standards";
@@ -111,28 +114,37 @@ public partial class ProjectSettingsService
         {
             var file = Path.Combine(folder, "deploy-settings.json");
             if (!File.Exists(file)) continue;
-            ImportDeployment(Uri.UnescapeDataString(Path.GetFileName(folder)), file);
+            try
+            {
+                ImportDeployment(Uri.UnescapeDataString(Path.GetFileName(folder)), file);
+            }
+            catch (Exception ex)
+            {
+                _migrationFailure = ex;
+                _logger.LogError(ex, "Failed to migrate deploy settings at {File}. Keeping readable settings until restart.", file);
+            }
         }
     }
 
     private void ImportDeployment(string project, string file)
     {
         var (settings, audit) = DeployStore.ReadLegacySettings(file);
-        _cache.TryAdd(project, new());
-        if (!_own.TryGetValue(project, out var own)) _own.Add(project, own = new());
+        var own = new SettingValues(_own.GetValueOrDefault(project) ?? new());
         foreach (var definition in SettingCatalogue.Deployment)
         {
             var value = definition.ReadDeploy!(settings);
             if (!SettingCatalogue.Equal(value, definition.BuiltIn)) own[definition.Id] = value;
         }
+        _cache.TryAdd(project, new());
+        _own[project] = own;
         _installation.DeployAudit[project] = [.. audit];
     }
 
-    private void WriteInstallation(string path)
+    private void WriteInstallation(string path, bool advanceVersion = true)
     {
         if (_migrationFailure is not null)
             throw new IOException("Project settings migration needs a restart.", _migrationFailure);
-        var next = _installation with { Version = _version + 1 };
+        var next = advanceVersion ? _installation with { Version = _version + 1 } : _installation;
         var root = new JsonObject { [InstallationKey] = JsonSerializer.SerializeToNode(next) };
         foreach (var (key, settings) in _cache)
         {

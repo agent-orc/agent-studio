@@ -1,8 +1,6 @@
 using System.Text.Json;
 using AgentStudio.Deploy;
 using AgentStudio.Host;
-using AgentStudio.Git;
-using AgentStudio.Runner;
 using AgentStudio.Security;
 
 namespace AgentStudio.Projects;
@@ -52,7 +50,7 @@ internal static class SettingStandardsEndpoints
         return await Handle(new(project, patch), preview ? null : request.Version, context, settings, scanner);
     }
 
-    private static async Task<IResult> Handle(SettingsMutation mutation, long? version, HttpContext context,
+    internal static async Task<IResult> Handle(SettingsMutation mutation, long? version, HttpContext context,
         ProjectSettingsService settings, TaskScannerService scanner)
     {
         if (mutation.Project is { } requested)
@@ -64,24 +62,27 @@ internal static class SettingStandardsEndpoints
         var configuration = services.GetRequiredService<IConfiguration>();
         var security = services.GetRequiredService<AccessSecurityStore>();
         var projects = scanner.GetWatchPaths().Select(path => path.Name).ToArray();
-        var targets = mutation.Project is null ? projects : [mutation.Project];
         var definitions = mutation.Changes.Keys.Select(id => SettingCatalogue.ById.GetValueOrDefault(id)).ToArray();
         if (definitions.Any(d => d is null)) return Results.BadRequest(new { error = "Unknown setting." });
         var owner = PersonCaller.Is(context, configuration) && (SecurityProfiles.IsLocal(configuration)
             || AccessSecurityEndpoints.FindHuman(context, security) is { } human && security.IsActiveOwner(human.User.Id));
         if (version is not null)
         {
-            if (context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
-                && targets.Any(name => !access.HoldsInProject(IamPermissions.ProjectSettingsWrite, name)))
-                return Results.StatusCode(403);
             if (definitions.Any(d => d!.OwnerOnly) && !owner) return Results.StatusCode(403);
-            if (definitions.Any(d => d!.Access is SettingAccess.Deploy or SettingAccess.Approval)
-                && targets.Any(name => DeployEndpoints.Actor(context, name) is not { IsApprover: true, ApprovalRole: "Owner" }))
-                return Results.StatusCode(403);
             if (definitions.Any(d => d!.Access == SettingAccess.Release)
                 && context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is not null) return Results.StatusCode(403);
             if (context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is ServiceAccountPrincipal { Operator: not null }
                 && mutation.Changes.ContainsKey("testing")) return Results.StatusCode(403);
+        }
+
+        void Authorize(string name)
+        {
+            if (context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
+                && !access.HoldsInProject(IamPermissions.ProjectSettingsWrite, name))
+                throw new SecurityOperationException(403, "settings-forbidden", "Settings access is required for every target project.");
+            if (definitions.Any(d => d!.Access is SettingAccess.Deploy or SettingAccess.Approval)
+                && DeployEndpoints.Actor(context, name) is not { IsApprover: true, ApprovalRole: "Owner" })
+                throw new SecurityOperationException(403, "settings-forbidden", "Settings access is required for every target project.");
         }
 
         void Validate(SettingDefinition setting, JsonElement value)
@@ -119,16 +120,15 @@ internal static class SettingStandardsEndpoints
                 "Verify a second factor before changing the release after a green deploy.");
         }
 
-        var pilot = version is not null && mutation.Changes.ContainsKey("testing")
-            ? services.GetRequiredService<BatchGatePilotService>() : null;
-        return pilot is null ? Apply() : await pilot.WithStrategyLockAsync(Apply, context.RequestAborted);
+        if (version is null) return Apply();
+        return await settings.WithEffectLockAsync(services, mutation.Changes.ContainsKey("testing"), Apply, context.RequestAborted);
 
         IResult Apply() => AccessSecurityEndpoints.Execute(() =>
         {
             SettingPlan? plan;
             try
             {
-                plan = settings.Process(mutation, version, OperatorEndpoints.Actor(context), projects, Validate, CheckDeployment, Confirm);
+                plan = settings.Process(mutation, version, OperatorEndpoints.Actor(context), projects, Validate, CheckDeployment, Confirm, Authorize);
             }
             catch (Exception ex) when (ex is JsonException or ArgumentException)
             {
@@ -138,49 +138,9 @@ internal static class SettingStandardsEndpoints
             {
                 return Results.Problem("Could not save settings.");
             }
-            // Only a published plan can drive runtime effects. A callback failure must not
-            // turn an already committed request into an invalid patch.
             if (plan is null) return Results.Conflict(new { error = "Settings changed. Read the current version." });
-            if (version is not null)
-                ApplyEffects(plan, services, pilot, settings);
+            if (version is not null) settings.ApplyPendingEffects(services);
             return Results.Ok(plan);
         });
-    }
-
-    private static void ApplyEffects(SettingPlan plan, IServiceProvider services, BatchGatePilotService? pilot,
-        ProjectSettingsService settings)
-    {
-        var replans = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var change in plan.Changes)
-        {
-            foreach (var impact in change.Projects)
-            {
-                var name = impact.Project;
-                switch (SettingCatalogue.ById[change.Id].Property)
-                {
-                    case nameof(ProjectSettings.Testing):
-                        pilot!.ApplyStrategyChange(name, impact.OldValue.GetString()!, impact.NewValue.GetString()!);
-                        replans.Add(name);
-                        break;
-                    case nameof(ProjectSettings.BatchGate):
-                        replans.Add(name);
-                        break;
-                    case nameof(ProjectSettings.PickupMode):
-                        services.GetRequiredService<TaskRunnerService>().RequestModeChange(name,
-                            PickupModes.ToRunnerMode(impact.NewValue.GetString()), "settings");
-                        break;
-                    case nameof(ProjectSettings.CauseBreakerEnabled) when !impact.NewValue.GetBoolean():
-                        services.GetRequiredService<CauseBreakerService>().CloseForDisabledProject(name);
-                        break;
-                    case nameof(DeploySettingsResponse.HoldAutomatic) when impact.NewValue.GetBoolean():
-                        services.GetRequiredService<DeployService>().StopHeldBetaRelease(name);
-                        break;
-                }
-            }
-        }
-        foreach (var project in replans)
-            ProjectSettingsEndpoints.ReplanQueuedReviewAttempts(project, settings, services.GetRequiredService<ProjectRegistry>(),
-                services.GetRequiredService<GitService>(), services.GetRequiredService<RemoteReviewPlanBuilder>(),
-                services.GetRequiredService<ReviewAttemptTaskLifecycleService>());
     }
 }

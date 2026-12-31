@@ -1301,6 +1301,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.QualityStudio.QualityStudioRegistrationReconciler
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.QualityStudio.QualityStudioRevokeOutbox
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.QualityStudio.QualityChangeReviewOutbox
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Projects.SettingEffectRetry
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Projects.ProjectRepositoryVisibilitySync
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Readiness.ServerReadinessMonitor
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Git.GitBranchRetentionHostedService

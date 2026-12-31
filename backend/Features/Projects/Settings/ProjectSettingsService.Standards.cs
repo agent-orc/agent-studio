@@ -150,7 +150,8 @@ public partial class ProjectSettingsService
     }
 
     private void CommitLocked(string? project, Dictionary<string, JsonElement> patch, string actor,
-        ProjectSettings? updated = null, Guid? reverts = null, DeployAuditEntry? audit = null)
+        ProjectSettings? updated = null, Guid? reverts = null, DeployAuditEntry? audit = null,
+        IReadOnlyList<SettingPreviewResponse>? impacts = null)
     {
         var before = _installation;
         var previous = project is null ? before.Standards : _own.GetValueOrDefault(project);
@@ -186,7 +187,12 @@ public partial class ProjectSettingsService
                 _installation = _installation with { DeployAudit = log };
             }
         }
-        try { PersistStrict(); }
+        try
+        {
+            if (impacts is not null)
+                _installation = _installation with { PendingEffects = SettingEffect.Merge(before.PendingEffects, impacts) };
+            PersistStrict();
+        }
         catch
         {
             _installation = before;

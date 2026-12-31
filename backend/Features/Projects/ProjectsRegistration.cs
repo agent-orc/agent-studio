@@ -89,6 +89,8 @@ internal static class ProjectsRegistration
         registrations.AddSingleton<HostedGit.HostedGitRepository>();
         registrations.AddSingleton<ProjectRepositoryVisibility>();
         registrations.AddSingleton<ProjectRepositoryVisibilitySync>();
+        if (!publicDemoExecutionProfile)
+            registrationOrder.Add(1009, () => registrations.AddHostedService<SettingEffectRetry>());
         registrationOrder.Add(1010, () => registrations.AddHostedService(sp => sp.GetRequiredService<ProjectRepositoryVisibilitySync>()));
         registrations.AddSingleton<ProjectDefinitionProposalService>();
     }

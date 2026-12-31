@@ -26,12 +26,31 @@ public partial class ProjectSettingsService
             var key = ResolveAliasLocked(project);
             // An old deploy store can be restored after the first settings read. Import it only
             // until the installation file records this project's deployment or its migration.
-            if (!_installation.DeployAudit.ContainsKey(key) && _config["TaskRepository"] is { } root)
+            if (_migrationFailure is null && !_installation.DeployAudit.ContainsKey(key) && _config["TaskRepository"] is { } root)
             {
                 var file = Path.Combine(root, "deployments", "projects", ProjectEnvironmentService.SafeProjectName(key), "deploy-settings.json");
-                if (File.Exists(file)) ImportDeployment(key, file);
+                if (File.Exists(file)) RestoreDeploymentLocked(key, file);
             }
             return DeploymentValues(_own.GetValueOrDefault(key), _installation.Standards);
+        }
+    }
+
+    private void RestoreDeploymentLocked(string project, string file)
+    {
+        var previous = _own.GetValueOrDefault(project);
+        var cached = _cache.ContainsKey(project);
+        try
+        {
+            ImportDeployment(project, file);
+            PersistStrict();
+        }
+        catch
+        {
+            _installation.DeployAudit.Remove(project);
+            if (!cached) _cache.Remove(project);
+            if (previous is null) _own.Remove(project);
+            else _own[project] = previous;
+            throw;
         }
     }
 

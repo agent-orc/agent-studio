@@ -2,8 +2,10 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.Deploy;
+using AgentStudio.Runner;
 using AgentStudio.Security;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
@@ -28,7 +30,7 @@ public sealed class SettingStandardsTests : IDisposable
 
     private static SettingPlan Apply(ProjectSettingsService settings, SettingsMutation mutation, bool preview = false)
         => settings.Process(mutation, preview ? null : settings.Version, "tester", ["alpha", "beta", "gamma"],
-            (_, _) => { }, (_, _, _) => { }, _ => { })!;
+            (_, _) => { }, (_, _, _) => { }, _ => { }, _ => { })!;
 
     [Fact]
     public void Migration_preserves_the_whole_catalogue_and_workspace_pins_and_keeps_a_copy()
@@ -86,6 +88,56 @@ public sealed class SettingStandardsTests : IDisposable
         Assert.Equal(4, reloaded.Get("beta").AutonomyLevel);
         Assert.Equal("K1", new DeployStore(Config, reloaded).ReadSettings("beta").DeployClass);
         Assert.Empty(reloaded.Changes().Settings);
+    }
+
+    [Fact]
+    public void Broken_deploy_import_keeps_readable_projects_and_blocks_publication_until_restart()
+    {
+        const string legacy = """{"alpha":{"MaxParallelism":9}}""";
+        File.WriteAllText(Store, legacy);
+        RestoreDeploy("alpha", "{");
+        RestoreDeploy("beta", """{"deployClass":"K1","changes":[]}""");
+        var settings = Open();
+        Assert.Equal(9, settings.Get("alpha").MaxParallelism);
+        Assert.Equal("K1", new DeployStore(Config, settings).ReadSettings("beta").DeployClass);
+        Assert.Throws<ProjectPersistenceException>(() => settings.SetMaxParallelism("alpha", 1));
+        Assert.Equal(legacy, File.ReadAllText(Store));
+        RestoreDeploy("alpha", """{"deployClass":"K3","changes":[]}""");
+        var restarted = Open();
+        Assert.Equal(9, restarted.Get("alpha").MaxParallelism);
+        Assert.Equal("K3", new DeployStore(Config, restarted).ReadSettings("alpha").DeployClass);
+    }
+
+    private void RestoreDeploy(string project, string json)
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(_root, "deployments", "projects", project));
+        File.WriteAllText(Path.Combine(directory.FullName, "deploy-settings.json"), json);
+    }
+
+    [Fact]
+    public void Restored_deployment_publishes_once_and_invalidates_the_prior_preview()
+    {
+        var writer = new ControllableAtomicJsonFileWriter();
+        var settings = Open(writer);
+        settings.SetMaxParallelism("alpha", 3);
+        var store = new DeployStore(Config, settings);
+        var version = settings.Version;
+        var mutation = Patch(new { deployClass = "K1" });
+        Assert.Contains(Assert.Single(Apply(settings, mutation, preview: true).Changes).Projects, p => p.Project == "alpha");
+        RestoreDeploy("alpha", """{"deployClass":"K1","changes":[]}""");
+        writer.ShouldFail = (_, _) => true;
+        Assert.Throws<ProjectPersistenceException>(() => store.ReadSettings("alpha"));
+        Assert.Equal(version, settings.Version);
+        Assert.Equal("K2", settings.Effective("alpha").Settings.Single(s => s.Id == "deployClass").Value.GetString());
+        writer.ShouldFail = null;
+        Assert.Equal("K1", store.ReadSettings("alpha").DeployClass);
+        Assert.Equal(version + 1, settings.Version);
+        Assert.DoesNotContain(Assert.Single(Apply(settings, mutation, preview: true).Changes).Projects, p => p.Project == "alpha");
+        Assert.Null(settings.Process(mutation, version, "tester", ["alpha"], (_, _) => { }, (_, _, _) => { }, _ => { }, _ => { }));
+        RestoreDeploy("alpha", """{"deployClass":"K3","changes":[]}""");
+        var restarted = Open();
+        Assert.Equal("K1", new DeployStore(Config, restarted).ReadSettings("alpha").DeployClass);
+        Assert.Equal(settings.Version, restarted.Version);
     }
 
     [Fact]
@@ -327,6 +379,88 @@ public sealed class SettingStandardsTests : IDisposable
         Assert.Equal(change.Id, history.GetProperty("settings")[1].GetProperty("id").GetGuid());
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(revert, new { version })).StatusCode);
         Assert.Equal(1, Open().Get("alpha").MaxParallelism);
+    }
+
+    [Fact]
+    public async Task Standards_and_reverts_require_write_access_to_cached_projects_outside_the_watch_paths()
+    {
+        await using var host = Host();
+        using var scope = host.Services.CreateScope();
+        var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        var subject = new IamSubject(IamPrincipalKind.User, "person", new HashSet<string>());
+        var binding = new RoleBinding
+        {
+            Id = "binding", PrincipalKind = IamPrincipalKind.User, PrincipalId = "person", Role = IamRoles.Admin,
+            Scope = IamScope.ForProject("alpha"), Source = "test",
+        };
+        context.Items[AccessSecurityMiddleware.RequestAccessItem] = new RequestAccess(subject, [binding],
+            IamPermissions.ProjectSettingsWrite, (left, right) => left == right);
+        var settings = host.Services.GetRequiredService<ProjectSettingsService>();
+        var scanner = host.Services.GetRequiredService<TaskScannerService>();
+        async Task<int?> Save(SettingsMutation mutation)
+        {
+            var result = await SettingStandardsEndpoints.Handle(mutation, settings.Version, context, settings, scanner);
+            return Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode;
+        }
+
+        Assert.Equal(200, await Save(Patch(new { maxParallelism = 3 })));
+        var undo = settings.Undo(settings.Changes().Settings.First().Id)!;
+        settings.SetCrashRecoveryEnabled("unwatched", false);
+        var version = settings.Version;
+        Assert.Equal(403, await Save(Patch(new { maxParallelism = 4 })));
+        Assert.Equal(403, await Save(undo));
+        Assert.Equal(version, settings.Version);
+        Assert.Equal(3, settings.Get("unwatched").MaxParallelism);
+    }
+
+    [Fact]
+    public async Task A_failed_runtime_callback_does_not_skip_the_hold_or_lose_the_retry_on_a_no_op_write()
+    {
+        var breakerCalls = 0;
+        await using var host = Host().WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.AddTransient<CauseBreakerService>(provider =>
+            {
+                if (++breakerCalls == 1) throw new IOException("Breaker store unavailable");
+                return ActivatorUtilities.CreateInstance<CauseBreakerService>(provider);
+            });
+        }));
+        var security = host.Services.GetRequiredService<AccessSecurityStore>();
+        var owner = security.Bootstrap(new BootstrapRequest("first.owner", Password, null));
+        using var client = Client(host, owner.SessionToken, owner.CsrfToken);
+        var settings = host.Services.GetRequiredService<ProjectSettingsService>();
+        var changes = new { causeBreakerEnabled = false, holdAutomatic = true };
+        (await client.PutAsJsonAsync(OwnRoute, new { version = settings.Version, changes })).EnsureSuccessStatusCode();
+        var published = settings.Version;
+        Assert.Equal(1, breakerCalls);
+        var restarted = Open();
+        Assert.True(new DeployStore(Config, restarted).ReadSettings("alpha").HoldAutomatic);
+        Assert.Equal(nameof(ProjectSettings.CauseBreakerEnabled), Assert.Single(restarted.PendingEffects()).Property);
+        (await client.PutAsJsonAsync(OwnRoute, new { version = published, changes })).EnsureSuccessStatusCode();
+        Assert.Equal(2, breakerCalls);
+        Assert.Empty(Open().PendingEffects());
+        Assert.Equal(published, settings.Version);
+    }
+
+    [Fact]
+    public void Failed_acknowledgement_is_recoverable_after_restart_and_a_newer_choice_supersedes_it()
+    {
+        var writer = new ControllableAtomicJsonFileWriter();
+        var settings = Open(writer);
+        Apply(settings, Patch(new { causeBreakerEnabled = false }, "alpha"));
+        var version = settings.Version;
+        using var services = new ServiceCollection().BuildServiceProvider();
+        settings.SetCauseBreaker("alpha", true, 3, 3, 24);
+        writer.ShouldFail = (_, _) => true;
+        settings.ApplyPendingEffects(services);
+        Assert.Single(settings.PendingEffects());
+        var restarted = Open();
+        Assert.Single(restarted.PendingEffects());
+        var latest = restarted.Version;
+        Assert.True(latest > version);
+        restarted.ApplyPendingEffects(services);
+        Assert.Empty(Open().PendingEffects());
+        Assert.Equal(latest, Open().Version);
     }
 
     [Fact]
