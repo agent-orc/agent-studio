@@ -294,10 +294,7 @@ public sealed partial class LeasePlacementEndpointsTests
         await AdvertiseSignInsAsync(http, client, RunnerId, "ok");
         using var otherHttp = factory.CreateClient();
         using var other = new RClient(otherHttp, SecondRunner);
-        await other.RegisterAsync("second", "service", CancellationToken.None);
-        (await otherHttp.PutAsJsonAsync($"/api/v1/runners/{SecondRunner}", new Contract.RegisterRunnerRequest(
-            "second", "second-host", other.RunnerInstanceId, "1.0.0", Contract.TaskServerProtocol.Current,
-            [Contract.ReviewCapabilities.CodingExecutor]))).EnsureSuccessStatusCode();
+        await RegisterSecondHostAsync(otherHttp, other);
         await AdvertiseSignInsAsync(otherHttp, other, SecondRunner, "ok");
 
         Assert.Equal("LP-X-1", KeyOf(await ClaimWithSuccessfulPreflightAsync(client, Claim("x1"))));
@@ -540,6 +537,93 @@ public sealed partial class LeasePlacementEndpointsTests
                     CredentialHealth: signal == "signed-out" ? "invalid" : "valid",
                     PlacesInUse: placesInUse, PlaceLimit: placeLimit))).ToArray())))
             .EnsureSuccessStatusCode();
+    }
+
+    [Fact]
+    public async Task A_failed_sandbox_check_still_allows_Codex_research_without_web_access()
+    {
+        SeedCodexTask("LP-NO-WEB", 1);
+        PatchCard(Path.Combine(_watchPath, TaskStates.Ready, "LP-NO-WEB"), card => card["mode"] = TaskModes.Research);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await PrepareSignInHostAsync(client, http, factory);
+        await AdvertiseSignInsAsync(http, client, RunnerId, "ok");
+
+        var claim = await ClaimWithSuccessfulPreflightAsync(client, Claim("offline") with
+        {
+            EnforcesWebAccess = true, CodexResultsWrite = new(false, "Sandbox unavailable."),
+        });
+        Assert.Equal("LP-NO-WEB", KeyOf(claim));
+        Assert.Equal(Contract.RunWebAccess.NoWeb, claim.RunSpec!.WebAccess);
+    }
+
+    [Fact]
+    public async Task Codex_web_research_requires_a_write_check_and_retries_a_namespace_failure_on_another_host()
+    {
+        SeedCodexTask("LP-WEB-1", 1);
+        PatchCard(Path.Combine(_watchPath, TaskStates.Ready, "LP-WEB-1"), card =>
+        {
+            card["mode"] = TaskModes.Research;
+            card["allowWebAccess"] = true;
+        });
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await PrepareSignInHostAsync(client, http, factory);
+        await AdvertiseSignInsAsync(http, client, RunnerId, "ok");
+        var request = Claim("missing") with { EnforcesWebAccess = true };
+        Assert.Equal(RClaimStatus.Empty, (await client.ClaimAsync(request, CancellationToken.None)).Status);
+        const string error = "bwrap: No permissions to create a new namespace.";
+        var denied = request with { IdempotencyKey = "failed", CodexResultsWrite = new(false, error) };
+        var refusal = await client.ClaimAsync(denied, CancellationToken.None);
+        Assert.Equal(RClaimStatus.Empty, refusal.Status);
+        Assert.Contains("test-host", refusal.Message);
+        Assert.Contains(error, refusal.Message);
+        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, "LP-WEB-1")));
+        var waiting = (string?)(await TaskAsync(http, "LP-WEB-1"))["waitingReason"];
+        Assert.Contains("Allow the sandbox", waiting);
+        Assert.Contains("without web access", waiting);
+
+        var admitted = request with { IdempotencyKey = "passed", CodexResultsWrite = new(true, "File written.") };
+        var claim = await ClaimWithSuccessfulPreflightAsync(client, admitted);
+        Assert.Equal("LP-WEB-1", KeyOf(claim));
+        Assert.Equal(Contract.RunWebAccess.ReadOnly, claim.RunSpec!.WebAccess);
+        Assert.Equal(CliTypes.Codex, claim.RunSpec.CliType);
+        var lease = claim.Lease!;
+        var decision = Contract.ExecutionOutcomeAdapter.Classify(new Contract.ExecutionRawFacts(
+            lease.AttemptId!, Contract.ExecutionAttemptKind.Coding, ExitCode: 0, EffectiveCliType: CliTypes.Codex,
+            FinalAssistantOutput: "[[TASK_BLOCKED:results-directory-write-failure]]", CodexSandboxFailure: error));
+        var requestEnd = new Wire.RemoteRunCompletionRequest(lease.TaskKey, lease.LeaseId, lease.FencingToken,
+            RunnerId, "EnvironmentFailure", error, Source: ProjectName, AttemptId: lease.AttemptId,
+            AuthorityEpoch: lease.AuthorityEpoch, IdempotencyKey: "sandbox-failed", OutcomeDecision: decision);
+        Assert.Equal(TaskStates.Ready, (await client.CompleteRunAsync(requestEnd, CancellationToken.None))!.TargetState);
+        Assert.Equal(TaskStates.Ready, (await client.CompleteRunAsync(requestEnd, CancellationToken.None))!.TargetState);
+        Assert.Equal(RClaimStatus.Empty, (await client.ClaimAsync(denied with { IdempotencyKey = "again" }, CancellationToken.None)).Status);
+
+        using var secondHttp = factory.CreateClient();
+        using var second = new RClient(secondHttp, SecondRunner);
+        await RegisterSecondHostAsync(secondHttp, second);
+        await AdvertiseHostAsync(secondHttp, second, SecondRunner,
+            [new(Contract.CapabilityProtocol.CodexResultsWrite, "coding", "ready")], ["ok"]);
+        var alternate = await client.ClaimAsync(denied with { IdempotencyKey = "alternate" }, CancellationToken.None);
+        Assert.Contains("second-host", alternate.Message);
+        Assert.DoesNotContain("without web access", alternate.Message);
+        var retry = await ClaimWithSuccessfulPreflightAsync(second, Claim("retry", SecondRunner) with
+        {
+            RunnerName = "second", Hostname = "second-host", EnforcesWebAccess = true,
+            CodexResultsWrite = new(true, "File written."),
+        });
+        Assert.Equal("LP-WEB-1", KeyOf(retry));
+        Assert.NotEqual(lease.AttemptId, retry.Lease!.AttemptId);
+    }
+
+    private static async Task RegisterSecondHostAsync(HttpClient secondHttp, RClient second)
+    {
+        await second.RegisterAsync("second", "service", CancellationToken.None);
+        (await secondHttp.PutAsJsonAsync($"/api/v1/runners/{SecondRunner}", new Contract.RegisterRunnerRequest(
+            "second", "second-host", second.RunnerInstanceId, "1.0.0", Contract.TaskServerProtocol.Current,
+            [Contract.ReviewCapabilities.CodingExecutor]))).EnsureSuccessStatusCode();
     }
 
     private void SeedCodexTask(string key, int order, string state = TaskStates.Ready)

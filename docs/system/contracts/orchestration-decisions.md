@@ -139,12 +139,13 @@ checking the lane and the frozen facts again. For a merged Human Review delivery
 in the guarded chain, the acceptance-rail payload includes optional
 `guardedAcceptance` facts (project opt-in, coding delivery, current Pass
 review, verified integration, owner hold, completion admission, review ID,
-integration SHA, cap, usage, and UTC date). The library returns
+integration SHA and docs-only evidence). The library returns
 `guarded-integrated-pass` for an eligible Accept effect. A guarded hold reason
-starts with `guarded-acceptance: `, including the daily cap when exhausted.
+starts with `guarded-acceptance: `.
 An older engine's legacy Accept reason cannot apply a guarded acceptance.
-The monolith rechecks the facts under the claim gate and reserves the daily
-slot before applying the existing completion transition. One active occurrence exists per
+The monolith rechecks the facts under the claim gate and reads the project
+switch again immediately before the completion move. Automatic acceptance
+has no daily limit. One active occurrence exists per
 card and decider; a periodic decider keys each period bucket, an event-triggered
 one keys its subject, and the residual deciders key a hash of their facts. The
 inventory of every hosted service and its owner is
@@ -1028,15 +1029,24 @@ in the standard envelope and contain the repair.
   also returns nothing while develop is stopped, when the project does not
   expect runs after the merge, or after `MaximumRequestsPerTip` (two) requests
   of this policy for the project and tip, whatever their results were.
+- `NightlySuite` uses the held test's suite ID and the typed test verdict in
+  its evidence runs. If the receipt has expired, the incident for the test
+  and repair supplies the category. Only category `nightly` adds a suite.
+  The request stores distinct IDs for the holds that `Request` actually serves.
+  A routine hold keeps the usual window selection. The two covering passes
+  and the refusal on a repeated failure with the repair still apply.
 - `Requested` matches a pending window, nightly check or fresh run to a tip
   containing the repair. As in `PostMergeVerification.ForPlacement`, a required
   nightly check takes priority and a pending observation supplies the tip for a
   fresh run. For a fresh run recorded in `quarantineCheckRequests`,
   the tip and request time identify the request and its list must name the hold.
+  A nightly hold also needs its suite in that request or a full nightly check.
   A gate subject ID alone says nothing about which hold it serves.
 - `Describe` is the sentence that a held card shows: the first or the second
   check, and whether it is requested or running, or that the repair is not in
-  the newest develop tip.
+  the newest develop tip. For a nightly hold the sentence includes the suite
+  ID and any reason the host cannot start the requested check. A running
+  window serves it only when its selection includes that suite.
 
 `PostMergeGateScheduler.MaintainAsync` collects the facts and applies the
 decision through `MonolithTransitionAdapter`, with the project's claim lock

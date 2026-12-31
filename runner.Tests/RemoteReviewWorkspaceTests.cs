@@ -80,7 +80,7 @@ public abstract partial class RemoteReviewWorkspaceTests : IDisposable
     };
 
     private protected const string IncompleteCandidateRepeat =
-        "candidate exact-test repeat did not complete with only the selected failure";
+        "candidate exact-test repeat did not establish the selected failure under the method filter";
 
     private protected sealed class StopAfterCheckpointException : Exception;
 

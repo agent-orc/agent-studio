@@ -107,7 +107,7 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             commands:
               prepare: .agent-studio/prepare
               build:
-                - 'test -f "$TMPDIR/prepared"'
+                - 'test -f "$HOME/prepared" && test ! -e "$TMPDIR/scratch"'
               test:
                 - "git rev-parse HEAD > tested.sha"
                 - 'bash .agent-studio/interface test:ci'
@@ -129,7 +129,7 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             """);
         var prepare = Path.Combine(seed, ".agent-studio", "prepare");
         ExecutableScript.Write(prepare, "#!/bin/sh\nprintf '%s\\n' \"$TEST_ENVELOPE_TEMP\" > prepared-temp\n"
-            + "touch \"$TMPDIR/prepared\"\n");
+            + "touch \"$HOME/prepared\" \"$TMPDIR/scratch\"\n");
         await Git(seed, "add", ".");
         await Git(seed, "commit", "--quiet", "-m", "first");
         await Git(seed, "push", "--quiet", origin, "develop");
@@ -197,9 +197,11 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
 
     [Theory]
     [Trait("Category", "MachineBound")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_fresh_run_request_measures_a_tip_that_already_has_a_receipt(bool requested)
+    [InlineData(false, null)]
+    [InlineData(true, null)]
+    [InlineData(true, "night")]
+    [InlineData(true, "removed")]
+    public async Task A_fresh_run_request_measures_a_tip_that_already_has_a_receipt(bool requested, string? heldSuite)
     {
         // AGT-4760: the red window advanced LastWindowTipSha to the tip, so only a request runs it again.
         Directory.CreateDirectory(_root);
@@ -225,6 +227,14 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
                 category: routine
                 expectedDurationSeconds: 5
                 command: "sh suite.sh"
+              - id: night
+                category: nightly
+                expectedDurationSeconds: 5
+                command: "sh suite.sh held"
+              - id: other
+                category: nightly
+                expectedDurationSeconds: 5
+                command: "sh suite.sh unrelated"
             cachePaths:
             capabilities: [git]
             """);
@@ -240,15 +250,21 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         var tip = (await Git(seed, "rev-parse", "HEAD")).Trim();
         await Git(_root, "clone", "--quiet", "--branch", "develop", seed, checkout);
         var receipts = new List<PostMergeRunRecord>();
+        var observations = new List<PostMergeWindowObservation>();
         using var http = new HttpClient(new Handler(async request =>
         {
             if (request.Method == HttpMethod.Get)
                 return Json(PostMergeProjectState.Empty("PROJ-002") with
                 {
                     LastGreenSha = green, LastWindowTipSha = tip,
-                    FreshRun = requested ? new PostMergeFreshRunRequest(tip, Now, "owner", "Environment fault") : null,
+                    QuarantineCheckRequests = heldSuite is not null
+                        ? [new(tip, Now, "held", ["q"]) { NightlySuiteIds = [heldSuite] }] : [],
+                    FreshRun = heldSuite is not null ? new(tip, Now, "Studio", "held")
+                        : requested ? new PostMergeFreshRunRequest(tip, Now, "owner", "Environment fault") : null,
                 });
-            if (request.RequestUri!.AbsolutePath.EndsWith("/runs", StringComparison.Ordinal))
+            if (request.RequestUri!.AbsolutePath.EndsWith("/window", StringComparison.Ordinal))
+                observations.Add((await request.Content!.ReadFromJsonAsync<PostMergeWindowObservation>())!);
+            if (request.RequestUri.AbsolutePath.EndsWith("/runs", StringComparison.Ordinal))
                 receipts.Add((await request.Content!.ReadFromJsonAsync<PostMergeRunRecord>())!);
             return new HttpResponseMessage(HttpStatusCode.OK);
         })) { BaseAddress = new Uri("http://test/") };
@@ -259,6 +275,12 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             .ExecuteAsync(CancellationToken.None);
 
         Assert.True(exit == 0, output.ToString());
+        if (heldSuite == "removed")
+        {
+            Assert.Empty(receipts);
+            Assert.Contains("does not declare nightly suite removed", observations.Last().AdmissionReason);
+            return;
+        }
         if (!requested)
         {
             Assert.Empty(receipts);
@@ -267,6 +289,13 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         Assert.True(receipts.Select(receipt => receipt.Status).SequenceEqual(["running", "green"]), output.ToString());
         Assert.Equal(tip, receipts[^1].TipSha);
         Assert.Equal(green, receipts[^1].WindowFromSha);
+        var receipt = receipts[^1];
+        Assert.Equal("window", receipt.Kind);
+        string[] expected = heldSuite is not null ? ["routine", "night"] : ["routine"];
+        Assert.Equal(expected, receipt.SuiteSelection!.SelectedSuites);
+        Assert.Equal(expected, receipt.SuiteSelection.AttemptedSuites);
+        Assert.Equal(expected, receipt.Verdicts.Select(verdict => verdict.SuiteId).OfType<string>());
+        Assert.DoesNotContain("sh suite.sh unrelated", receipt.Commands);
     }
 
     [Theory]
@@ -742,6 +771,111 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task RestartAfterSecondCommandSkipsFinishedWorkDespiteOrphanedWorktree()
+    {
+        var fixture = DurableFixture(nightly: true);
+        using var http = fixture.Http;
+        var executed = new List<string>();
+        var workspace = Path.Combine(_root, "durable", ".post-merge-work", fixture.Journal.Owner);
+        var temp = Path.Combine(ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-"), "t");
+        var worker = DurableWorker(http, executed,
+            afterCheckpoint: _ =>
+            {
+                Assert.Empty(Directory.EnumerateFileSystemEntries(temp));
+                return executed.Count == 2 ? throw new InjectedRestart() : Task.CompletedTask;
+            },
+            executor: (command, _) =>
+            {
+                executed.Add(command);
+                if (command == "build")
+                {
+                    var linked = Directory.CreateDirectory(Path.Combine(temp, "fixture", "linked"));
+                    File.WriteAllText(Path.Combine(linked.FullName, ".git"), "gitdir: ../demo/.git/worktrees/linked\n");
+                }
+                return Task.FromResult((0, false, ""));
+            });
+
+        await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+        Assert.Equal(["build", "suite"], executed);
+        Assert.NotNull(worker.ReadJournal().WorkspaceDigest);
+        Assert.Equal(0, await DurableWorker(http, executed).ExecuteJournalAsync(null, default));
+        Assert.Equal(["build", "suite", "night"], executed);
+    }
+
+    [SkippableFact]
+    public async Task AnExternalLinkInBlockedCommandTempRefusesReuseOnceAndPreservesTheTarget()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "The fixture uses Unix permissions and symlinks.");
+        Skip.If(Environment.UserName == "root", "Root bypasses the directory write restriction.");
+        var fixture = DurableFixture(nightly: true);
+        using var http = fixture.Http;
+        using var output = new StringWriter();
+        var executed = new List<string>();
+        var workspace = Path.Combine(_root, "durable", ".post-merge-work", fixture.Journal.Owner);
+        var temp = Path.Combine(ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-"), "t");
+        var target = Path.Combine(_root, "outside");
+        File.WriteAllText(target, "keep");
+        var link = Path.Combine(temp, "external");
+        var worker = DurableWorker(http, executed, output: output,
+            afterCheckpoint: _ => executed.Count == 2 ? throw new InjectedRestart() : Task.CompletedTask,
+            executor: (command, _) =>
+            {
+                executed.Add(command);
+                if (command == "build")
+                {
+                    File.CreateSymbolicLink(link, target);
+                    File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+                }
+                return Task.FromResult((0, false, ""));
+            });
+        try
+        {
+            await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+            Assert.Null(worker.ReadJournal().WorkspaceDigest);
+            Assert.Equal(target, new FileInfo(link).LinkTarget);
+            var warning = Assert.Single(output.ToString().Split('\n'),
+                line => line.Contains("checkpoint cannot be reused", StringComparison.Ordinal));
+            Assert.Contains(link, warning);
+        }
+        finally
+        {
+            if (Directory.Exists(temp) && !OperatingSystem.IsWindows())
+                File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        Assert.Equal(1, await DurableWorker(http, executed).ExecuteJournalAsync(null, default));
+        Assert.Equal(["build", "suite"], executed);
+        Assert.Equal("keep", File.ReadAllText(target));
+    }
+
+    [Fact]
+    public async Task RepeatedCheckpointRefusalsInTheCheckoutAreLoggedOncePerCause()
+    {
+        var fixture = DurableFixture(nightly: true);
+        using var http = fixture.Http;
+        using var output = new StringWriter();
+        var executed = new List<string>();
+        var worktree = Path.Combine(_root, "durable", "linked");
+        var worker = DurableWorker(http, executed, output: output,
+            afterCheckpoint: _ => executed.Count == 3 ? throw new InjectedRestart() : Task.CompletedTask,
+            executor: (command, _) =>
+            {
+                executed.Add(command);
+                Directory.CreateDirectory(worktree);
+                File.WriteAllText(Path.Combine(worktree, ".git"), command == "night" ? "invalid" : "gitdir: ../missing\n");
+                return Task.FromResult((0, false, ""));
+            });
+
+        await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+        Assert.Null(worker.ReadJournal().WorkspaceDigest);
+        var warnings = output.ToString().Split('\n')
+            .Where(line => line.Contains("checkpoint cannot be reused", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(2, warnings.Length);
+        Assert.Contains("missing", warnings[0]);
+        Assert.Contains("Invalid .git", warnings[1]);
+        Assert.Equal(1, await DurableWorker(http, executed).ExecuteJournalAsync(null, default));
+    }
+
+    [Fact]
     public async Task RestartAfterCommandReconstructsLedgerWithoutRepeatingFinishedWork()
     {
         var fixture = DurableFixture();
@@ -877,14 +1011,14 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task RestartChecksGitMetadataInTheCommandTempDirectory(bool changeMetadata)
+    public async Task RestartChecksGitMetadataBesideTheCommandTempDirectory(bool changeMetadata)
     {
         var fixture = DurableFixture();
         using var http = fixture.Http;
         var executed = new List<string>();
         var workspace = Path.Combine(_root, "durable", ".post-merge-work", fixture.Journal.Owner);
         var tempRoot = ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-");
-        var gitDir = Path.Combine(tempRoot, "t", "repo", ".git");
+        var gitDir = Path.Combine(tempRoot, "repo", ".git");
         var head = Path.Combine(gitDir, "HEAD");
         var worker = DurableWorker(http, executed, afterCheckpoint: _ => throw new InjectedRestart(),
             executor: (command, _) =>
@@ -1117,7 +1251,7 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         using var http = fixture.Http;
         var checkout = Path.Combine(_root, "durable");
         var workspace = Path.Combine(checkout, ".post-merge-work", fixture.Journal.Owner);
-        var temp = Path.Combine(ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-"), "t");
+        var temp = ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-");
         var worktree = Path.Combine(temp, "linked");
         var common = location switch
         {
@@ -1283,6 +1417,50 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         Assert.True(verdict.Retried);
         Assert.Equal("routine", verdict.SuiteId);
         Assert.Equal(recovers ? null : "routine", receipt.Failure?.SuiteId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARestoredCommandNamesTheFailedTestsOfItsReport(bool interrupted)
+    {
+        const string command = "dotnet test a.csproj --no-build";
+        const string test = "Product.Tests.Early.Breaks";
+        var fixture = DurableFixture(routine: command);
+        using var http = fixture.Http;
+        var calls = new List<string>();
+        Task<(int, bool, string)> Execute(string executed, CancellationToken _)
+        {
+            calls.Add(executed);
+            return Task.FromResult((executed == command ? 1 : 0, false, ""));
+        }
+        var worker = DurableWorker(http, calls, executor: Execute,
+            afterCheckpoint: _ => calls.Count == 3 ? throw new InjectedRestart() : Task.CompletedTask,
+            report: executed => executed == command
+                ? FullCheckReport.Pack("a", [new("Product.Tests.Early", test + "(value: 1)", "failed", 1, "Early error")]) : null);
+        await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+        Assert.Equal(["build", command, command + $" --filter \"FullyQualifiedName~{test}\""], calls);
+        var saved = worker.ReadJournal().Checkpoint!;
+        if (interrupted)
+        {
+            // The process ended after the command result was saved and before its verdict was.
+            var path = Path.Combine(_root, "durable", ".post-merge-journal.json");
+            var document = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+            document["inFlight"] = true;
+            document["checkpoint"] = null;
+            File.WriteAllText(path, document.ToJsonString());
+        }
+
+        await DurableWorker(http, calls, executor: Execute).ExecuteJournalAsync(null, default);
+
+        Assert.Equal(3, calls.Count);
+        var receipt = Assert.Single(new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002").Runs);
+        var verdict = Assert.Single(receipt.Verdicts, verdict => verdict.Command == command);
+        Assert.Equal("Early error", verdict.FailureMessages![test]);
+        Assert.Equal([test], interrupted ? verdict.FailedTests : verdict.FlakyTests);
+        Assert.Equal(interrupted ? "inconclusive" : "green", receipt.Status);
+        if (!interrupted)
+            Assert.Equal(JsonSerializer.Serialize(saved.TestVerdicts), JsonSerializer.Serialize(receipt.TestVerdicts));
     }
 
     [Fact]
@@ -1544,11 +1722,11 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         Func<CancellationToken, Task>? afterCheckpoint = null, Func<CancellationToken, Task>? afterTerminal = null,
         Func<string, CancellationToken, Task<(int ExitCode, bool TimedOut, string Output)>>? executor = null,
         TimeProvider? clock = null, TextWriter? output = null, Action<string, CancellationToken>? beforeDigestEntry = null,
-        Func<string, TestMemoryEvidence?>? memory = null)
+        Func<string, TestMemoryEvidence?>? memory = null, Func<string, FullCheckReport?>? report = null)
         => new(new("demo", Path.Combine(_root, "durable"), "http://test/", "develop", "origin", "unused",
             "window", 1, TimeSpan.Zero, 1, [], false), output ?? TextWriter.Null, clock ?? new FixedClock(), http, () => new(0, 0))
         {
-            CommandMemoryProbe = memory,
+            CommandMemoryProbe = memory, CommandReportProbe = report,
             CommandExecutor = executor ?? ((command, _) => { executed.Add(command); return Task.FromResult((0, false, "")); }),
             AfterCheckpoint = afterCheckpoint, AfterTerminalPrepared = afterTerminal, BeforeDigestEntry = beforeDigestEntry,
             ReceiptDelay = (_, _) => Task.CompletedTask,

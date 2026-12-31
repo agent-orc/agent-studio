@@ -2704,8 +2704,11 @@ It refreshes every 30 seconds, excludes expired or lifted entries, and shows
 held areas, report-only entries, owning card links and time remaining. Empty,
 loading and retryable error states remain local to the panel.
 Needs you renders policy-provided `ownerOptions` with the recommendation marked;
-the existing repair-card action owns the next step. No client triage rules or
-new owner mutation routes are introduced.
+the existing repair-card action owns the next step. There are no client triage rules.
+An Owner sees **End hold** on held rows (AGT-5708). Its form names the test, the
+repair card with its lane and the cards that wait for the hold, and requires a
+reason of up to 280 characters for the existing `lift` route. That route asks for
+no second factor. A refusal stays in the form. Other members see no action.
 
 ## Team page (AGT-5417)
 

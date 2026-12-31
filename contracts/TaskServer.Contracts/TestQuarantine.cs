@@ -1,13 +1,19 @@
 namespace AgentStudio.TaskServer.Contracts;
 
 /// <summary>RT-4 server entry. Repository-file entries are projected as owner report-only entries.</summary>
-public sealed record ProjectTestQuarantine(
+public record ProjectTestQuarantine(
     string Id, string Test, string Card, DateOnly ExpiresOn, DateOnly? ResolvedOn, string? Reason,
     string Kind, string StartedBy, DateTimeOffset StartedAtUtc, DateTimeOffset ExpiresAtUtc,
     string IncidentFingerprint, IReadOnlyList<string> EvidenceRunIds, IReadOnlyList<string> CoveringFolders,
     int Renewals = 0, string? LiftedBy = null, IReadOnlyList<string>? LiftEvidence = null,
     DateTimeOffset? LiftedAtUtc = null, string Source = "store")
 {
+    /// <summary>
+    /// Why the actor lifted the entry. It is left out while empty, because review plans and gate
+    /// requests copy and digest active quarantines.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? LiftReason { get; init; }
     public string? SuiteId { get; init; }
     public string? TestFile { get; init; }
     public IReadOnlyList<string> SuiteAreas { get; init; } = [];

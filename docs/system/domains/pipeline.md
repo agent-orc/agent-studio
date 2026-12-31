@@ -881,9 +881,16 @@ commands, without which Studio refuses the receipt (AGT-5677). Shards of a suite
 that was still running are not part of it. Such a receipt
 does not advance the completed-window tip. Raw inconclusive evidence remains
 under `.post-merge-evidence/`. The command home stays in the checkout. New runs
-share a short, owner-checked temp directory across commands and restarts
-(`/tmp/pm-<digest>/t` on Unix). The digest covers its contents, including
-Git metadata in nested repositories. For a linked worktree, both the per-worktree
+reuse a short, owner-checked temp path (`/tmp/pm-<digest>/t` on Unix).
+After collecting reports and stopping the command's processes, the runner empties
+`t` before calculating the checkpoint digest. Parallel shards share this directory
+until the last shard finishes. Commands pass inputs through the checkout or command
+home. Cleanup removes links without following them. A cleanup failure preserves
+the command result and prevents reuse of that checkpoint. The runner logs the
+path and reports each refusal cause once per run.
+Recovery checks the saved digest before any cleanup. The digest covers the checkout
+and the whole short temp root, including files added to `t` after the checkpoint
+and Git metadata in nested repositories. For a linked worktree, both the per-worktree
 and common Git directories must be covered by the digest. The digest includes
 the linked worktree's effective Git configuration, including active includes.
 The pinned checkout's digest covers Git configuration, refs, and the resolved
@@ -1112,6 +1119,15 @@ method names without theory display arguments and a focused filter that retains
 the original exclusions. Each failed method repeats once; a method that recovers
 is flaky and a method that fails twice remains red. Other suite kinds, or output
 that cannot form a safe focused filter, repeat the original suite command once.
+The runner keeps only the last 2 MB of a command's output, so an early failure
+can be missing there. It therefore combines the names found in the output with
+the failed tests of the command's TRX report (AGT-5721), as class name plus
+method name, and takes the first error from the report when the output has no
+failure block for the test. The original command is repeated when neither source
+names a test, when more than 64 tests failed, or when the report has a failed
+test whose custom display name hides the method. The run log then says why
+in one line that starts with `post-merge repeats the whole command:`. The report
+is part of the command checkpoint, so a restarted run uses the same names.
 Build and prepare failures remain blocking. Active test quarantines retain their
 existing exemption.
 
@@ -1121,7 +1137,7 @@ Recovered tests do not make develop red, including when other tests stay red.
 `/api/develop-states` exposes the latest terminal run's `flakyCount` and
 `mostFlakyTests14Days`, ordered by the number of distinct runs per test. Flaky
 occurrences are persisted for 14 days independently of the 512-receipt limit.
-Names are available for recognized .NET and Vitest console failures; an unnamed
+Names are available for recognized .NET failures and Vitest console failures; an unnamed
 suite recovery is reported in the receipt reason without inventing a test name.
 Receipts also record the admission sample as `startLoadPerCore` and
 `startOccupiedSlots`, including on a red result. This is a start snapshot, not
@@ -1346,7 +1362,11 @@ Resolved entries and audit are retained. The store never writes the repository
 file or creates a platform commit.
 
 `GET /api/projects/{name}/test-quarantines` lists server entries, including
-resolved entries, and active repository-file entries. The runner state route
+resolved entries, and active repository-file entries. Each row has `waitingCards`
+(`[{key, lane}]`), and an active held row has `repairCard` (`{key, lane}`; `lane` is
+null for an unknown card). `waitingCards` comes from the wait reasons that the
+delivery queue published. A card that several holds block appears under the hold
+that its reason names, or under every hold while its changed paths are unavailable. The runner state route
 `GET /api/runner/post-merge/projects/{project}` exposes their active union as
 `quarantines`. File entries are owner report-only entries. Their `expiresOn`
 remains inclusive of the entire UTC day; server entries use exact UTC expiry.
@@ -1372,7 +1392,10 @@ invent lift evidence, or lift without it. Owner mutations require
 `workspace.administer`; reads require `project.read`. A start names the test,
 fix card, kind, incident fingerprint, covering folders and optionally the suite
 and evidence run. Lift evidence names the last two covering receipts. The
-server checks the actual receipts and repair integration ancestry. Only the
+server checks the actual receipts and repair integration ancestry. A lift also
+accepts an optional `reason` of up to 280 characters after trimming; a longer one
+returns 400. The entry stores it as `liftReason` beside `liftedBy` and
+`liftedAtUtc`. A reason never replaces the evidence of a non-Owner. Only the
 owner may lift without evidence or renew report-only entries. A held entry
 lasts 24 hours, renews once while its repair is in Progress or Auto Review
 (including integration wait), and never exceeds 48 hours. Report-only lasts
@@ -1574,13 +1597,21 @@ Studio makes the same request for held quarantines (AGT-5683). Once a minute
 contains the repair of an active held quarantine and whether a green check is
 still missing for its lift. When nothing runs, waits or stops develop, it
 requests one fresh run that serves all these quarantines and names each of their
-tests. It makes at most two requests per project and tip. The selected suites
-follow the rules above, so in strategy fast a requested run can leave out the
-suite of the held test; that run then does not count for the lift. The rule is
+tests. It makes at most two requests per project and tip. Routine tests keep the project's normal window
+selection. When a served test failed in a nightly suite, Studio takes the suite
+ID and category from its failing receipt or incident. The runner resolves each
+distinct ID against the project's suite definitions on the fetched tip and adds
+only those nightly commands to the window. The coding host uses the window's
+load, memory and slot checks. The receipt records the selected and attempted
+suites and their verdicts. Only a covering result counts toward the two green
+checks in the standard envelope with the repair. The run stays a `window`,
+so the daily nightly result and overdue status keep their previous values.
+The rule is
 `TestQuarantineCheckPolicy` in the
 [decision contract](../contracts/orchestration-decisions.md#red-test-isolation-policies-rt-2).
 The waiting text of a held card ends with the awaited check, for example
-`Awaits the second of two green develop checks; it is requested.`
+`Awaits the second of two green develop checks with backend-nightly; it is requested.`
+If a host cannot run the check, the card shows the admission or closure reason.
 
 The integration executor reads that project state before publication. While
 the latest terminal T3 verdict is red, it compares the delivery's changed

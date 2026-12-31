@@ -211,20 +211,19 @@ public sealed class AiOperatorDecisionTests : IDisposable
                 stale, limit, RecoverableConflict: true))).Effect);
 
     [Theory]
-    [InlineData(true, true, true, true, false, true, 9, true)]
-    [InlineData(false, true, true, true, false, true, 0, false)]
-    [InlineData(true, false, true, true, false, true, 0, false)]
-    [InlineData(true, true, false, true, false, true, 0, false)]
-    [InlineData(true, true, true, false, false, true, 0, false)]
-    [InlineData(true, true, true, true, true, true, 0, false)]
-    [InlineData(true, true, true, true, false, false, 0, false)]
-    [InlineData(true, true, true, true, false, true, 10, false)]
-    public void Guarded_acceptance_requires_current_evidence_and_daily_allowance(bool enabled, bool coding, bool pass,
-        bool integrated, bool held, bool admission, int used, bool accepts)
+    [InlineData(true, true, true, true, false, true, true)]
+    [InlineData(false, true, true, true, false, true, false)]
+    [InlineData(true, false, true, true, false, true, false)]
+    [InlineData(true, true, false, true, false, true, false)]
+    [InlineData(true, true, true, false, false, true, false)]
+    [InlineData(true, true, true, true, true, true, false)]
+    [InlineData(true, true, true, true, false, false, false)]
+    public void Guarded_acceptance_requires_current_evidence(bool enabled, bool coding, bool pass,
+        bool integrated, bool held, bool admission, bool accepts)
     {
         var facts = new AcceptanceRailOperatorFacts(TaskStates.HumanReview, false, false, true, true, true,
             false, null, 0, 2, 0, 3, false,
-            GuardedAcceptance: new(enabled, coding, pass, integrated, held, admission, "review", "sha", 10, used));
+            GuardedAcceptance: new(enabled, coding, pass, integrated, held, admission, "review", "sha"));
         var decision = AiOperatorDecisionPolicy.Decide(new AiOperatorDecisionPayload(
             AiOperatorDeciders.AcceptanceRail, "acceptance-rail:card", AcceptanceRail: facts));
         Assert.Equal(accepts ? AiOperatorEffects.AcceptDelivery : AiOperatorEffects.None, decision.Effect);

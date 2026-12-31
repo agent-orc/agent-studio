@@ -70,7 +70,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
     {
         var deps = DocsOnlyConceptCard("docs/concepts/acceptance.md");
         var review = deps.Authority.GetTaskProjection(TaskKey).CurrentReviewAttempt!;
-        deps.Settings.SetAcceptanceRail(Project, true, 10);
+        deps.Settings.SetAcceptanceRail(Project, true);
 
         var snapshot = await GuardedRail(deps).RunOnceAsync();
 
@@ -93,7 +93,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
     {
         var deps = DocsOnlyConceptCard(scenario == "code-file" ? "docs/tools/check.sh" : "docs/concepts/acceptance.md",
             kind: scenario == "decision" ? TaskKinds.Decision : null);
-        deps.Settings.SetAcceptanceRail(scenario == "rail-off" ? "Other project" : Project, true, 10);
+        deps.Settings.SetAcceptanceRail(scenario == "rail-off" ? "Other project" : Project, true);
 
         var snapshot = await GuardedRail(deps).RunOnceAsync();
 

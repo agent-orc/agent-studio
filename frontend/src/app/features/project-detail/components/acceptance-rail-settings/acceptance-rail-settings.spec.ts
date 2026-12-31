@@ -16,22 +16,21 @@ describe('AcceptanceRailSettingsComponent', () => {
     fixture.componentRef.setInput('projectName', 'Website');
     fixture.detectChanges();
     const http = TestBed.inject(HttpTestingController);
-    http.expectOne(url).flush({ enabled: false, dailyCap: 10, canEdit });
+    http.expectOne(url).flush({ enabled: false, canEdit });
     fixture.detectChanges();
     return { fixture, http };
   }
 
-  it('saves the switch and cap together', () => {
+  it('shows and saves only the automatic acceptance switch', () => {
     const { fixture, http } = setup(true);
     const host: HTMLElement = fixture.nativeElement;
     const toggle = host.querySelector<HTMLInputElement>('input[type=checkbox]')!;
-    const cap = host.querySelector<HTMLInputElement>('input[type=number]')!;
+    expect(host.querySelector('input[type=number]')).toBeNull();
+    expect(host.textContent).toContain('Accept finished cards automatically');
+    expect(host.textContent).toContain('Accepts each card with a passing review and verified integration. Holds and open decisions stay with you.');
     expect(toggle.checked).toBe(false);
-    expect(cap.value).toBe('10');
     toggle.checked = true;
     toggle.dispatchEvent(new Event('change'));
-    cap.value = '5';
-    cap.dispatchEvent(new Event('input'));
     const button = host.querySelector('button')!;
     button.click();
     fixture.detectChanges();
@@ -39,8 +38,8 @@ describe('AcceptanceRailSettingsComponent', () => {
     expect(button.getAttribute('aria-busy')).toBe('true');
     const request = http.expectOne(url);
     expect(request.request.method).toBe('PUT');
-    expect(request.request.body).toEqual({ enabled: true, dailyCap: 5 });
-    request.flush({ enabled: true, dailyCap: 5, canEdit: true });
+    expect(request.request.body).toEqual({ enabled: true });
+    request.flush({ enabled: true, canEdit: true });
     fixture.detectChanges();
     expect(host.textContent).toContain('Acceptance rail settings saved.');
     expect(button.disabled).toBe(false);
@@ -48,24 +47,9 @@ describe('AcceptanceRailSettingsComponent', () => {
     http.verify();
   });
 
-  it('shows an error and keeps the existing setting for an invalid cap', () => {
-    const { fixture, http } = setup(true);
-    const host: HTMLElement = fixture.nativeElement;
-    const cap = host.querySelector<HTMLInputElement>('input[type=number]')!;
-    cap.value = '0';
-    cap.dispatchEvent(new Event('input'));
-    host.querySelector('button')!.click();
-    fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('[role=alert]').textContent).toContain('positive whole number');
-    http.expectNone(url);
-    expect(fixture.componentInstance.settings()?.enabled).toBe(false);
-    http.verify();
-  });
-
   it('restores the save action and retains the draft when the write fails', () => {
     const { fixture, http } = setup(true);
     fixture.componentInstance.draftEnabled.set(true);
-    fixture.componentInstance.draftDailyCap.set('5');
     const host: HTMLElement = fixture.nativeElement;
     const save = host.querySelector('button')!;
     save.click();
@@ -74,12 +58,11 @@ describe('AcceptanceRailSettingsComponent', () => {
 
     expect(save.disabled).toBe(false);
     expect(host.querySelector('[role=alert]')!.textContent).toContain('could not be saved');
-    expect(host.querySelector<HTMLInputElement>('input[type=number]')!.value).toBe('5');
     expect(host.querySelector<HTMLInputElement>('input[type=checkbox]')!.checked).toBe(true);
     save.click();
     const retry = http.expectOne(url);
-    expect(retry.request.body).toEqual({ enabled: true, dailyCap: 5 });
-    retry.flush({ enabled: true, dailyCap: 5, canEdit: true });
+    expect(retry.request.body).toEqual({ enabled: true });
+    retry.flush({ enabled: true, canEdit: true });
     fixture.detectChanges();
     expect(host.querySelector('[role=alert]')).toBeNull();
     http.verify();
@@ -88,21 +71,19 @@ describe('AcceptanceRailSettingsComponent', () => {
   it('ignores a save response from an earlier visit to the same project', () => {
     const { fixture, http } = setup(true);
     fixture.componentInstance.draftEnabled.set(true);
-    fixture.componentInstance.draftDailyCap.set('5');
     fixture.componentInstance.save();
     const earlier = http.expectOne(url);
 
     fixture.componentRef.setInput('projectName', 'Other');
     fixture.detectChanges();
-    http.expectOne('/api/projects/Other/acceptance-rail').flush({ enabled: false, dailyCap: 20, canEdit: true });
+    http.expectOne('/api/projects/Other/acceptance-rail').flush({ enabled: false, canEdit: true });
     fixture.componentRef.setInput('projectName', 'Website');
     fixture.detectChanges();
-    http.expectOne(url).flush({ enabled: false, dailyCap: 15, canEdit: true });
-    earlier.flush({ enabled: true, dailyCap: 5, canEdit: true });
+    http.expectOne(url).flush({ enabled: false, canEdit: true });
+    earlier.flush({ enabled: true, canEdit: true });
     fixture.detectChanges();
 
     const host: HTMLElement = fixture.nativeElement;
-    expect(host.querySelector<HTMLInputElement>('input[type=number]')!.value).toBe('15');
     expect(host.querySelector<HTMLInputElement>('input[type=checkbox]')!.checked).toBe(false);
     expect(host.querySelector('[role=status]')).toBeNull();
     http.verify();

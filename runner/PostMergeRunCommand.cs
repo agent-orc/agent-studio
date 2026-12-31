@@ -493,7 +493,15 @@ public sealed class PostMergeRunCommand
         }
         var checks = _options.Mode == "window" && state.WindowSuites != PostMergeWindowSuiteModes.Routine
             ? PostMergeRunPlan.ReadChecks(_options.Checkout, definition, changed) : [];
-        var (commands, selection) = PostMergeRunPlan.Plan(definition, _options.Mode, changed, state.WindowSuites, checks);
+        var request = _options.Mode == "window" ? state.PendingQuarantineRequest() : null;
+        var (commands, selection) = PostMergeRunPlan.Plan(definition, _options.Mode, changed, state.WindowSuites, checks, request);
+        if (request?.NightlySuiteIds.Except(selection.SelectedSuites).FirstOrDefault() is { } missing)
+        {
+            var reason = $"the project does not declare nightly suite {missing} on this tip";
+            await ObserveWindow(tip, windowOpened, now, windowMinutes, reason, ct);
+            _output.WriteLine($"post-merge waiting: {reason}");
+            return 0;
+        }
         var opened = merges.Count == 0 ? (DateTimeOffset?)null : merges.Min(merge => merge.At);
         var planned = commands.Select(command => (Command: command,
                 Suite: definition.TestSuites.FirstOrDefault(item => item.Command == command)))
@@ -649,6 +657,7 @@ public sealed class PostMergeRunCommand
                 testsStarted = true;
             }
             var verdictStart = verdicts.Count;
+            CommandResult[] results;
             var suite = definition.TestSuites.FirstOrDefault(item => item.Command == command);
             if (PostMergeRunPlan.MayShard(started.Kind, suite, command, freeSlots))
             {
@@ -661,7 +670,7 @@ public sealed class PostMergeRunCommand
                 var shardCommands = PostMergeShards.Commands(command, classes, count,
                     Path.Combine(Path.GetTempPath(), "post-merge-" + id));
                 shardPlan.Add((suite.Id, shardCommands.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-                var results = await Task.WhenAll(shardCommands.Select(shard =>
+                results = await Task.WhenAll(shardCommands.Select(shard =>
                     TimedRun(shard, definition.Environment, ct)));
                 verdicts.AddRange(results.Select((result, index) => Verdict(shardCommands[index], result)));
             }
@@ -669,6 +678,7 @@ public sealed class PostMergeRunCommand
             {
                 if (suite is not null) shardPlan.Add((suite.Id, "1"));
                 var result = await TimedRun(command, definition.Environment, ct);
+                results = [result];
                 var lint = lintChecks.GetValueOrDefault(command);
                 var verdict = Verdict(command, result) with { SuiteId = lint?.Id };
                 if (lint is not null && result.ExitCode != 0)
@@ -692,22 +702,24 @@ public sealed class PostMergeRunCommand
                 {
                     if (verdicts[index].ExitCode == 0) continue;
                     var initial = verdicts[index];
-                    var observed = initial.FailedTests ?? PostMergeAttributor.FailedTests(initial.OutputTail ?? "");
-                    var blocking = TestQuarantinePolicy.Partition(observed,
+                    var reported = results[index - verdictStart].Failures!;
+                    var blocking = TestQuarantinePolicy.Partition(reported.All,
                         TestQuarantinePolicy.ReadUnion(_options.Checkout, state.Quarantines, _clock.GetUtcNow()).Entries,
                         DateOnly.FromDateTime(_clock.GetUtcNow().UtcDateTime)).Blocking;
-                    ledger.Initial(suite, initial.Command, observed, blocking, tip);
+                    ledger.Initial(suite, initial.Command, reported.Recorded, blocking, tip);
                     _journal!.Checkpoint = Finished();
                     SaveJournal();
-                    verdicts[index] = await PostMergeTestRetry.RepeatAsync(initial, _ => blocking,
+                    verdicts[index] = await PostMergeTestRetry.RepeatAsync(initial,
+                        _ => blocking.Take(PostMergeFailedTests.MaximumTests).ToArray(),
                         retry => RunCommand(retry, definition.Environment, ct), _recordRun, tip,
-                        referenceRun: retry => RunReferenceCommand(retry, definition.Environment, ct));
+                        referenceRun: retry => RunReferenceCommand(retry, definition.Environment, ct),
+                        wholeRepeatReason: reported.WholeRepeatReason, log: _output.WriteLine);
                     if (verdicts[index].ExitCode == 0) quarantinedFailures++;
                 }
             }
             _journal!.Checkpoint = Finished();
             Step("workspace checkpoint");
-            _journal.WorkspaceDigest = KeptCheckpointDigest() ?? CheckpointDigest(ct);
+            _journal.WorkspaceDigest = _tempCleanupFailed ? null : KeptCheckpointDigest() ?? CheckpointDigest(ct);
             SaveJournal();
             if (AfterCheckpoint is not null) await AfterCheckpoint(ct).WaitAsync(ct);
         }
@@ -773,6 +785,7 @@ public sealed class PostMergeRunCommand
     internal Func<CancellationToken, Task>? AfterCheckpoint { get; init; }
     internal Func<CancellationToken, Task>? AfterTerminalPrepared { get; init; }
     internal Func<string, TestMemoryEvidence?>? CommandMemoryProbe { get; init; }
+    internal Func<string, FullCheckReport?>? CommandReportProbe { get; init; }
     internal Func<string, CancellationToken, Task<(int ExitCode, bool TimedOut, string Output)>>? CommandExecutor { get; init; }
     internal TimeSpan OutputDrainLimit { get; init; } = PostMergeDeadline.OutputDrainAfterExit;
     private readonly object _journalGate = new();
@@ -874,13 +887,6 @@ public sealed class PostMergeRunCommand
                     RequireRealDirectory(path);
             }
             return target;
-        }
-
-        static void RequireRealDirectory(string directory)
-        {
-            var attributes = File.GetAttributes(directory);
-            if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
-                throw new IOException("Checkpoint targets must have real directories as ancestors.");
         }
 
         void ValidateCommonDirectory(string gitDir, bool checkoutGitDir = false)
@@ -1055,6 +1061,49 @@ public sealed class PostMergeRunCommand
     // checksum leaves the journal and its temporary copy out.
     private long _workspaceWrites;
     private (string? Digest, long Writes) _keptDigest;
+    private bool _tempCleanupFailed;
+    private readonly HashSet<string> _checkpointWarnings = new(StringComparer.Ordinal);
+
+    private void WarnCheckpointOnce(string message)
+    {
+        if (_checkpointWarnings.Add(message)) _output.WriteLine(message);
+    }
+
+    private static void RequireRealDirectory(string directory)
+    {
+        var attributes = File.GetAttributes(directory);
+        if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+            throw new IOException("Checkpoint targets must have real directories as ancestors.");
+    }
+
+    private bool EmptyCommandTemp(CancellationToken ct)
+    {
+        var root = ShortTempRoot;
+        var temp = Path.Combine(root, "t");
+        // Completed steps in legacy journals can depend on checkout-local temp.
+        if (_testTemp != temp) return true;
+
+        try
+        {
+            if (!OwnsShortTemp(root, CommandWorkspace))
+                throw new IOException($"The post-merge temp directory has a different owner: {root}");
+            RequireRealDirectory(temp);
+
+            // Purge is best-effort. A checkpoint needs proof that the folder is empty,
+            // including when the purge could not enumerate it.
+            ct.ThrowIfCancellationRequested();
+            ReviewTempResidue.Purge(temp, root);
+            var remaining = Directory.EnumerateFileSystemEntries(temp).FirstOrDefault();
+            if (remaining is not null)
+                throw new IOException($"Command temp entry could not be removed: {remaining}");
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            WarnCheckpointOnce($"post-merge checkpoint cannot be reused: cleanup failed at {temp}: {exception.Message}");
+            return false;
+        }
+    }
 
     private void WorkspaceWritten() => Interlocked.Increment(ref _workspaceWrites);
 
@@ -1082,12 +1131,12 @@ public sealed class PostMergeRunCommand
             _ = pending.ContinueWith(task => _ = task.Exception, CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             ct.ThrowIfCancellationRequested();
-            _output.WriteLine($"post-merge checkpoint timed out at {progress.Entry}");
+            WarnCheckpointOnce($"post-merge checkpoint timed out at {progress.Entry}");
             return null;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            _output.WriteLine($"post-merge checkpoint cannot be reused: {exception.Message}");
+            WarnCheckpointOnce($"post-merge checkpoint cannot be reused: {exception.Message}");
             return null;
         }
         finally
@@ -1307,7 +1356,8 @@ public sealed class PostMergeRunCommand
         var retained = checkpoint.Verdicts.ToList();
         foreach (var command in _journal.Commands.OfType<PostMergeHostCommand>())
             if (checkpoint.Commands.Contains(command.Command) && !retained.Any(verdict => verdict.Command == command.Command))
-                retained.Add(Verdict(command.Command, (command.ExitCode, command.TimedOut, command.Output, command.DurationMs)));
+                retained.Add(Verdict(command.Command, CommandResult.Of(command.Command,
+                    (command.ExitCode, command.TimedOut, command.Output), command.DurationMs, command.Report)));
         var measurements = CommandMeasurements();
         var fault = PostMergeEnvironmentFaultPolicy.FirstMemoryFailure(measurements);
         var fingerprint = _lastEnvelope ?? checkpoint.Envelope;
@@ -1356,22 +1406,23 @@ public sealed class PostMergeRunCommand
     private sealed record HostCustody(long Fence, DateTimeOffset ExpiresAtUtc);
     private sealed class PostMergeCheckpointException(string message) : IOException(message);
 
-    private static PostMergeCommandVerdict Verdict(string command,
-        (int ExitCode, bool TimedOut, string Output, long DurationMs) result)
+    /// <summary>One finished command. A checkpoint gives the same failures as the run that wrote it.</summary>
+    private sealed record CommandResult(int ExitCode, bool TimedOut, string Output, long DurationMs, PostMergeFailedTests? Failures)
+    {
+        public static CommandResult Of(string command, (int ExitCode, bool TimedOut, string Output) result, long durationMs,
+            FullCheckReport? report) => new(result.ExitCode, result.TimedOut, result.Output, durationMs,
+                result.ExitCode == 0 ? null : PostMergeFailedTests.Read(command, result.Output, report));
+    }
+
+    private static PostMergeCommandVerdict Verdict(string command, CommandResult result)
         => new(command, result.ExitCode, result.TimedOut,
             result.ExitCode == 0 ? null : PostMergeAttributor.Excerpt(result.Output),
-            result.ExitCode == 0 ? null : PostMergeAttributor.FailedTests(result.Output))
-        { DurationMs = result.DurationMs,
-            FailureMessages = result.ExitCode == 0 ? null : PostMergeAttributor.FailedTests(result.Output)
-                .Take(64).ToDictionary(test => test, test =>
-                {
-                    var error = TestFailureMessages.FirstError(result.Output, test);
-                    return error[..Math.Min(error.Length, 2000)];
-                }, StringComparer.Ordinal) };
+            result.Failures?.Recorded)
+        { DurationMs = result.DurationMs, FailureMessages = result.Failures?.Messages };
 
     private static PostMergeCommandVerdict LintRetryVerdict(PostMergeCommandVerdict initialVerdict,
         ProjectTestSuite lint, IReadOnlyList<PostMergeTap.Test> observations,
-        (int ExitCode, bool TimedOut, string Output, long DurationMs) repeat, string tip,
+        CommandResult repeat, string tip,
         PostMergeTestLedger ledger, Action<PostMergeTestRun> record)
     {
         // Give retry failures priority within the receipt's 64-test limit.
@@ -1400,12 +1451,14 @@ public sealed class PostMergeRunCommand
         };
     }
 
-    private async Task<(int ExitCode, bool TimedOut, string Output, long DurationMs)> TimedRun(string command,
+    private async Task<CommandResult> TimedRun(string command,
         IReadOnlyDictionary<string, string> environment, CancellationToken ct)
     {
         var duration = 0L;
-        var result = await RunCommand(command, environment, ct, duration: value => duration = value);
-        return (result.ExitCode, result.TimedOut, result.Output, duration);
+        FullCheckReport? report = null;
+        var result = await RunCommand(command, environment, ct, duration: value => duration = value,
+            report: value => report = value);
+        return CommandResult.Of(command, result, duration, report);
     }
 
     private async Task<IReadOnlyList<string>> ListTrackedFiles(CancellationToken ct)
@@ -1729,7 +1782,8 @@ public sealed class PostMergeRunCommand
     }
 
     internal async Task<(int ExitCode, bool TimedOut, string Output)> RunCommand(string command,
-        IReadOnlyDictionary<string, string> environment, CancellationToken ct, TestEnvelopeDefinition? shape = null, Action<long>? duration = null)
+        IReadOnlyDictionary<string, string> environment, CancellationToken ct, TestEnvelopeDefinition? shape = null, Action<long>? duration = null,
+        Action<FullCheckReport?>? report = null)
     {
         ct.ThrowIfCancellationRequested();
         var begun = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -1800,6 +1854,7 @@ public sealed class PostMergeRunCommand
                     _sampledRunPeak = Math.Max(_sampledRunPeak, cached.Memory?.SampledRunPeakBytes ?? 0);
                     CheckPressure(cached);
                     duration?.Invoke(cached.DurationMs);
+                    report?.Invoke(cached.Report);
                     return (cached.ExitCode, cached.TimedOut, cached.Output);
                 }
                 if (CommandExecutor is null) before = Container?.Snapshot();
@@ -1854,9 +1909,11 @@ public sealed class PostMergeRunCommand
                 _canaryObserved, _canaryFailed)
             {
                 Memory = fingerprint.Memory,
-                Report = suiteName is null ? null : FullCheckReport.Collect(suiteName, directory, prefix,
-                    FullCheckReport.IsFrontend(command)),
+                Report = CommandReportProbe is not null ? CommandReportProbe(command)
+                    : suiteName is null ? null : FullCheckReport.Collect(suiteName, directory, prefix,
+                        FullCheckReport.IsFrontend(command)),
             };
+            report?.Invoke(completed.Report);
             if (_journal is null)
             {
                 CheckPressure(completed);
@@ -1874,8 +1931,10 @@ public sealed class PostMergeRunCommand
                 envelope.Dispose();
                 if (_runningCommands == 0)
                 {
+                    // Parallel shards share t. Their reports and processes must all be finished.
+                    _tempCleanupFailed = !EmptyCommandTemp(ct);
                     var writes = Interlocked.Read(ref _workspaceWrites);
-                    _journal.WorkspaceDigest = CheckpointDigest(ct);
+                    _journal.WorkspaceDigest = _tempCleanupFailed ? null : CheckpointDigest(ct);
                     _keptDigest = (_journal.WorkspaceDigest, writes);
                     _journal.InFlight = false;
                     _journal.ContainerCommandId = null;

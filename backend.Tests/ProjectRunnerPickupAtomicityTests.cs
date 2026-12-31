@@ -12,13 +12,14 @@ using DialCli = TokenEconomy.DialCli;
 
 namespace AgentStudio.Tests;
 
-public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
+public sealed class ProjectRunnerPickupAtomicityTests : IAsyncLifetime
 {
     private const string ProjectName = "demo";
     // One limit for every wait. A wait ends as soon as the state is reached, so only a failure takes this long.
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(60);
     private readonly string _workspaceRoot;
     private readonly string _watchPath;
+    private ProjectRunner? _runner;
 
     public ProjectRunnerPickupAtomicityTests()
     {
@@ -29,9 +30,21 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         InitializeGitRepository();
     }
 
-    // AGT-2858: this fixture seeds a Git repository, whose read-only objects
-    // defeat a plain recursive delete on Windows.
-    public void Dispose() => TestTempRoot.TryDelete(_workspaceRoot);
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        try
+        {
+            // OnFinished schedules post-processing that can still move the card and remove its worktree.
+            if (_runner is not null) await WaitUntilAsync(() => !_runner.HasPendingCardWork);
+        }
+        finally
+        {
+            // Git marks its objects read-only on Windows.
+            Assert.True(TestTempRoot.TryDelete(_workspaceRoot), $"Failed to remove {_workspaceRoot}");
+        }
+    }
 
     [Fact]
     [Trait("Category", "MachineBound")]
@@ -64,7 +77,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         using var deadline = new CancellationTokenSource(WaitLimit);
         // The execution slot is released before finalization moves the job to review.
         var reviewFolder = Path.Combine(_watchPath, TaskStates.AutoReview, job);
-        while (!Directory.Exists(reviewFolder))
+        while (!Directory.Exists(reviewFolder) || runner.HasPendingCardWork)
             await Task.Delay(20, deadline.Token);
 
         var revisionPath = Directory.EnumerateFiles(reviewFolder, "skill-selection-*-r2.json", SearchOption.AllDirectories)
@@ -124,7 +137,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         var outcome = await runner.StartJobManualAsync(job, CancellationToken.None);
         Assert.NotNull(outcome.Execution);
         using var deadline = new CancellationTokenSource(WaitLimit);
-        while (launches.IsEmpty || runner.GetStatus().ActiveJobId is not null) await Task.Delay(20, deadline.Token);
+        while (launches.IsEmpty || runner.HasPendingCardWork) await Task.Delay(20, deadline.Token);
 
         var turns = launches.ToArray();
         Assert.Equal(3, turns.Length);
@@ -179,7 +192,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         var outcome = await runner.StartJobManualAsync(job, CancellationToken.None);
         Assert.NotNull(outcome.Execution);
         using var deadline = new CancellationTokenSource(WaitLimit);
-        while (prompts.IsEmpty || runner.GetStatus().ActiveJobId is not null)
+        while (prompts.IsEmpty || runner.HasPendingCardWork)
             await Task.Delay(20, deadline.Token);
 
         Assert.True(fastForwarded);
@@ -489,7 +502,8 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
                 }
             },
         };
-        var runner = BuildRunner(cli);
+        TaskScannerService? scanner = null;
+        var runner = BuildRunner(cli, scannerObserver: value => scanner = value);
         runner.SetMode("auto-continuous");
 
         var tick = runner.TickAsync(CancellationToken.None);
@@ -515,39 +529,19 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         Assert.Null(started.FinishedAt);
         Assert.Equal(0, runner.GetStatus().OccupiedSlots);
 
-        string? CurrentFolder() => TaskStates.All
-            .Select(lane => Path.Combine(_watchPath, lane, job))
-            .FirstOrDefault(Directory.Exists);
-
-        string[]? lines = null;
-        SessionEvent? recorded = null;
-        var closeoutWait = Stopwatch.StartNew();
-        while (recorded?.FinishedAt is null && closeoutWait.Elapsed < WaitLimit)
-        {
-            try
-            {
-                if (CurrentFolder() is { } folder)
-                {
-                    lines = File.ReadAllLines(TaskPaths.SessionEventsLog(folder));
-                    if (lines.Length == 1)
-                        recorded = JsonSerializer.Deserialize<SessionEvent>(lines[0], TaskJsonFile.ReadOpts);
-                }
-            }
-            catch (IOException) { /* The card may move after lookup or the writer may still hold the file. */ }
-            catch (JsonException) { /* A read may overlap the closeout rewrite. */ }
-            if (recorded?.FinishedAt is null) await Task.Delay(20);
-        }
-        Assert.True(recorded?.FinishedAt is not null,
-            $"Timed out waiting for closeout in {CurrentFolder() ?? "no lane found for job-fast-finish"}. " +
-            $"Last session log read: {(lines is null ? "<unread>" : string.Join(Environment.NewLine, lines))}");
-        Assert.Single(lines!);
+        // Finalization can move the task and its session log out of Progress.
+        await WaitUntilAsync(() => !runner.HasPendingCardWork);
+        scanner!.InvalidateCache();
+        var settled = scanner.FindJob(job)!.FolderPath;
+        var line = Assert.Single(File.ReadLines(TaskPaths.SessionEventsLog(settled)));
+        var recorded = JsonSerializer.Deserialize<SessionEvent>(line, TaskJsonFile.ReadOpts);
         Assert.NotNull(recorded);
+        Assert.NotNull(recorded.FinishedAt);
         Assert.Equal(started.Ts, recorded.Ts);
         Assert.Equal(RunStatuses.Stopped, recorded.Status);
         Assert.Equal(TerminalRunOutcomeKinds.Interrupted, recorded.Result);
         Assert.Equal(-1, recorded.ExitCode);
         Assert.Equal(0.01, recorded.DurationSeconds);
-        Assert.NotNull(recorded.FinishedAt);
     }
 
     [Fact]
@@ -766,6 +760,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             await runner.TickAsync(CancellationToken.None);
             await Task.Delay(20);
         }
+        await WaitUntilAsync(() => !runner.HasPendingCardWork);
         Assert.Equal(2, cli.StartCount);
     }
 
@@ -787,6 +782,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
 
         await runner.TickAsync(CancellationToken.None);
         await cli.FinishRaised.Task.WaitAsync(WaitLimit);
+        await WaitUntilAsync(() => !runner.HasPendingCardWork);
 
         Assert.True(runner.ProviderClaimsAllowedForTest(CliTypes.Codex, DateTime.UtcNow));
     }
@@ -968,7 +964,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             NullLogger<RemoteDispatchRejectionStore>.Instance,
             scanner);
 
-        return new ProjectRunner(
+        _runner = new ProjectRunner(
             ProjectName, entry,
             logger ?? NullLogger<ProjectRunner>.Instance,
             scanner, states, sessions, router,
@@ -988,6 +984,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             modelQualification: modelQualification,
             modelSelection: modelSelection,
             promptEnrichment: promptEnrichment);
+        return _runner;
     }
 
     private sealed class FixedRoutingMode : IModelRoutingModeProvider

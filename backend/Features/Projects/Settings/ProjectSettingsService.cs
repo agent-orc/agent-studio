@@ -1269,42 +1269,8 @@ public partial class ProjectSettingsService
             normalized ?? $"default ({OverlapWindows.Default})", projectName);
     }
 
-    public void SetAcceptanceRail(string projectName, bool enabled, int dailyCap)
-    {
-        if (dailyCap < 1) throw new ArgumentOutOfRangeException(nameof(dailyCap));
-        UpdateStrict(projectName, current => current with
-        {
-            AcceptanceRailMayAccept = enabled,
-            AcceptanceRailDailyCap = dailyCap,
-        });
-    }
-
-    // Reserve durably before moving a card. An interrupted or uncertain move
-    // conservatively consumes its slot for the day.
-    internal string? ReserveAcceptanceRailSlot(string projectName, DateOnly day)
-    {
-        string? refusal = null;
-        UpdateStrict(projectName, current =>
-        {
-            var used = current.AcceptanceRailUsageDay == day ? current.AcceptanceRailUsedToday : 0;
-            if (!current.AcceptanceRailMayAccept)
-                refusal = "Project automatic acceptance is off.";
-            else if (used >= current.AcceptanceRailDailyCap)
-                refusal = $"Daily acceptance cap of {current.AcceptanceRailDailyCap} reached (UTC).";
-            return refusal is not null ? current : current with
-            {
-                AcceptanceRailUsageDay = day,
-                AcceptanceRailUsedToday = used + 1,
-            };
-        });
-        return refusal;
-    }
-
-    internal void ReleaseAcceptanceRailSlot(string projectName, DateOnly day)
-        => UpdateStrict(projectName, current => current.AcceptanceRailUsageDay == day
-            && current.AcceptanceRailUsedToday > 0
-            ? current with { AcceptanceRailUsedToday = current.AcceptanceRailUsedToday - 1 }
-            : current);
+    public void SetAcceptanceRail(string projectName, bool enabled)
+        => UpdateStrict(projectName, current => current with { AcceptanceRailMayAccept = enabled });
 
     public void SetReleaseAfterGreenDeploy(string projectName, bool enabled)
         => UpdateStrict(projectName, current => current with { ReleaseAfterGreenDeploy = enabled });

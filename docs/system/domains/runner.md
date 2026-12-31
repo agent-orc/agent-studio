@@ -281,6 +281,13 @@ accept an earlier permit during the hold returns HTTP 409 with code
 `coding-preparation-held`. Fenced release replay acknowledges the existing
 release without spending another retry.
 
+## Codex research sandbox admission
+
+A coding daemon advertises `coding:codex-results-write` on its coding role
+and includes its current write check in the claim. The check applies to Codex
+research with web access. See [Codex results folder check](cli.md#codex-results-folder-check)
+for the claim fields, refusal, retry and recovery.
+
 ## Codex sign-in admission and the ten-minute wait
 
 AGT-5481: `POST /api/runner/claim` offers a coding card with a Codex route only

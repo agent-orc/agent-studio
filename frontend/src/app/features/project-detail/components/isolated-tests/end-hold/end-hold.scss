@@ -1,0 +1,22 @@
+@use '../../../../../../styles/mixins' as m;
+
+:host { @include m.action-buttons; display: block; min-width: 0; }
+:host(.open) { grid-column: 1 / -1; }
+form, dl { display: grid; gap: var(--studio-spacing-3); }
+form { padding-block: var(--studio-spacing-3); }
+dl, dd, p { margin: var(--studio-spacing-0); }
+dl > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 5fr); gap: var(--studio-spacing-3); }
+dt, .muted { color: var(--studio-fg-muted); }
+[role='alert'] { color: var(--studio-error); }
+dd { display: flex; flex-wrap: wrap; gap: var(--studio-spacing-1) var(--studio-spacing-3); min-width: 0; overflow-wrap: anywhere; }
+a { color: var(--studio-accent-strong); }
+label { @include m.form-field; }
+textarea { @include m.form-control; height: auto; width: 100%; padding-block: var(--studio-spacing-2); resize: vertical; }
+.count { font-variant-numeric: tabular-nums; }
+.actions { display: flex; flex-wrap: wrap; gap: var(--studio-spacing-2); }
+@media (width <= 600px) {
+  dl > div { grid-template-columns: minmax(0, 1fr); gap: var(--studio-spacing-1); }
+  dd a { display: flex; align-items: center; min-height: 44px; }
+  dd { align-items: center; }
+  :host .btn { min-height: 44px; }
+}

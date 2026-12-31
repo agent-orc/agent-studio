@@ -335,6 +335,24 @@ describe('RemoteHostCardComponent', () => {
       .toContain('ready → unavailable');
   });
 
+  it('shows expired sandbox checks and keeps the remaining capability keys', () => {
+    const fixture = mount({
+      ...HOST,
+      capabilities: ['platform:linux', 'coding:codex-results-write'],
+      capabilityHealth: [{
+        key: 'coding:codex-results-write', category: 'coding', advertisedStatus: 'ready',
+        healthState: 'healthy', advertisedAt: '2026-07-10T11:55:00Z', freshUntil: '2026-07-10T11:58:00Z',
+        isFresh: false, consecutiveFailures: 0, affectedClaims: [], recoveryHistory: [],
+      }],
+    });
+    const details = fixture.nativeElement.querySelector('[data-testid="remote-host-detail-section-capabilities"]');
+    expect(details.querySelector('[data-testid="remote-host-detail-toggle-capabilities"]').textContent)
+      .toContain('Codex research: Check expired');
+    expect(details.querySelector('app-host-sandbox-checks').textContent).toContain('Codex research: Check expired');
+    expect(details.textContent).toContain('platform:linux');
+    expect(details.querySelector('app-host-sandbox-checks').textContent).not.toContain('coding:codex-results-write');
+  });
+
   it('shows provider incident retry without a sign-in action', () => {
     const fixture = mount({
       ...HOST,

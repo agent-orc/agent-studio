@@ -1011,6 +1011,7 @@ public sealed record RemoteDispatchRejection
     public const string CompletionPendingCode = "completion-pending";
 
     /// <summary>AGT-5481: rejection codes of a claim that skipped a Codex card because its host has no free Codex sign-in.</summary>
+    public const string CodexResultsWriteUnavailableCode = "codex-results-write-unavailable";
     public const string CodexSignInBusyCode = "codex-sign-in-busy";
     public const string CodexSignInRequiredCode = "codex-sign-in-required";
 

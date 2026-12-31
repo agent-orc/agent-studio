@@ -107,6 +107,29 @@ not a network block.
 - A run record from before AGT-5655, or from a runner that does not enforce the
   level yet, has no level.
 
+### Codex results folder check
+
+For a research card with web access, Studio checks the **resolved** CLI. A
+coding runner reports `codexResultsWrite: { ready, detail }` with each
+`POST /api/runner/claim`. Only `ready: true` admits a Codex run at
+`web, read only`. A failed or missing check leaves the card in Ready with
+`codex-results-write-unavailable`. The refusal names the host and the error.
+When no host passes, allow the sandbox on a host or create the card without
+web access. Claude research and runs at the other levels keep their usual rules.
+
+At startup, after a Codex update and every minute, the coding runner uses
+`codex sandbox` to write a marker in an empty temporary working directory.
+It verifies the file contents and removes the directory. The check uses the
+same workspace-write mode, network restriction and temporary-directory
+exclusions as the run. It needs no model call. Host details show
+`coding:codex-results-write` beside the review checkout read check.
+
+If a Codex command still reports a namespace denial, the runner withdraws its
+passing result and sends an infrastructure launch failure with the diagnostic
+in `outcomeDecision.rawFacts.codexSandboxFailure`. Studio returns the card to
+Ready for another host without spending a card retry. A later successful check
+restores admission. Older claims and completion records can omit these fields.
+
 ### Rollout of the web access level
 
 A runner enforces the level when its claim reports `enforcesWebAccess: true`,

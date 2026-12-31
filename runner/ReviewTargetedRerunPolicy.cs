@@ -24,7 +24,7 @@ internal static partial class ReviewTargetedRerunPolicy
             return command;
 
         var classFilter = exactTest
-            ? failures.Count == 1 ? ReviewRepeatFilterPolicy.ExactTestFilter(failures[0], command.RequiredTests is not null) : null
+            ? failures.Count == 1 ? ReviewRepeatFilterPolicy.ExactTestFilter(failures[0], allowTheoryRows: true) : null
             : ClassFilter(failures);
         if (classFilter is null) return command;
         if (Path.GetFileNameWithoutExtension(command.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
@@ -108,13 +108,16 @@ internal static partial class ReviewTargetedRerunPolicy
                 && command.Arguments.Any(argument => argument.Contains("dotnet build", StringComparison.Ordinal)
                     || argument == "build"));
 
+    internal static string? PassedTestName(string line)
+        => PassedTest().Match(line) is { Success: true } match ? match.Groups["name"].Value : null;
+
     internal static IReadOnlyList<string> ObservedPassingFailures(
         string output, IReadOnlyList<string> failures)
     {
         var passed = output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-            .Select(line => PassedTest().Match(line))
-            .Where(match => match.Success)
-            .Select(match => match.Groups["name"].Value.Split('(', 2)[0])
+            .Select(PassedTestName)
+            .OfType<string>()
+            .Select(name => name.Split('(', 2)[0])
             .ToHashSet(StringComparer.Ordinal);
         return failures.Select(name => name.Split('(', 2)[0])
             .Distinct(StringComparer.Ordinal)

@@ -128,6 +128,7 @@ export class TaskLiveStatusComponent {
 
   readonly openHost = openReviewLossHost;
   readonly capacityWait = computed(() => isCapacityWait(this.task()));
+  readonly wrapWait = computed(() => this.capacityWait() || this.task().liveStatus?.queue?.state === 'integration');
   readonly view = computed<LiveStatusView | null>(() => {
     const task = this.task();
     const status = task.liveStatus;
@@ -297,14 +298,17 @@ export class TaskLiveStatusComponent {
       };
     }
 
-    if (status.queue) {
-      const queuedHeadline = status.queue.kind === 'runner' ? 'Queued for runner'
-        : status.queue.state === 'integration' ? 'Waiting for delivery integration' : 'Waiting for review slot';
-      const workflowWait = wait?.kind === 'workflow' && status.queue.state !== 'integration' ? wait.action : null;
-      const headline = workflowWait ? `Waiting for ${workflowWait.toLowerCase()}` : (status.queue.position != null
-        ? `${queuedHeadline} · position ${status.queue.position}`
-        : status.queue.reason
-          ? `${queuedHeadline} · ${status.queue.reason}`
+    const queue = status.queue;
+    if (queue) {
+      const integration = queue.state === 'integration';
+      const queuedHeadline = queue.kind === 'runner' ? 'Queued for runner'
+        : integration ? 'Waiting for delivery integration' : 'Waiting for review slot';
+      const workflowWait = wait?.kind === 'workflow' && !integration ? wait.action : null;
+      const showPosition = queue.position != null && !(integration && queue.reason);
+      const headline = workflowWait ? `Waiting for ${workflowWait.toLowerCase()}` : (showPosition
+        ? `${queuedHeadline} · position ${queue.position}`
+        : queue.reason
+          ? `${queuedHeadline} · ${queue.reason}`
           : queuedHeadline);
       return {
         tone: 'waiting',

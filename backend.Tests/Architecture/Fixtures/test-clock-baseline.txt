@@ -497,7 +497,6 @@ fixed-date runner.Tests/RemoteTaskRunnerRestartTests.cs
 fixed-date runner.Tests/ReviewDrainGuardTests.cs
 fixed-date runner.Tests/ReviewHandoffAdoptionTests.cs
 fixed-date runner.Tests/ReviewPlaneBudgetProbeTests.cs
-fixed-date runner.Tests/RunnerCapabilityProbeTests.cs
 fixed-date runner.Tests/RunnerReleaseIdentityTests.cs
 fixed-date runner.Tests/TaskServerConnectivityMonitorTests.cs
 fixed-date runner.Tests/WorkstationProfileTests.cs
