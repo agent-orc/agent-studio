@@ -342,6 +342,9 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
                     decision TEXT NOT NULL, kind TEXT NOT NULL, team TEXT NOT NULL, outcome TEXT NOT NULL,
                     PRIMARY KEY(decision, kind, team)
                 ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS sub_app_reviews (
+                    occurrence TEXT PRIMARY KEY, app TEXT NOT NULL, day TEXT NOT NULL, body TEXT NOT NULL
+                ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS change_claims (
                     kind TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL,
                     decision TEXT NOT NULL REFERENCES decisions(id), PRIMARY KEY(kind, id, version, decision)

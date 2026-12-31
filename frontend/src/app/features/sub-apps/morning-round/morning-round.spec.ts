@@ -26,6 +26,7 @@ describe('MorningRoundComponent', () => {
   async function open(hash: string, workspaces: object = WORKSPACES): Promise<void> {
     setHash(hash);
     fixture = TestBed.createComponent(SubAppRootComponent);
+    http.expectOne('/api/operator/sub-apps/reviews').flush({});
     await vi.waitFor(async () => {
       fixture.detectChanges();
       await Promise.resolve();

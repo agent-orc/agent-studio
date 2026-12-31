@@ -27,7 +27,8 @@ internal sealed partial class DecisionDeskReadModel(
     DecisionDeskGapTransfer gaps,
     TimeProvider clock,
     PostMergeRunStore postMergeRuns,
-    GitCardFactReader gitFacts)
+    GitCardFactReader gitFacts,
+    SubAppReviews subApps)
 {
     public async Task<DecisionDeskDetail?> Read(HttpContext context, DecisionDeskQuery query, CancellationToken ct)
     {
@@ -56,6 +57,9 @@ internal sealed partial class DecisionDeskReadModel(
             var step = host is null ? null : await personSteps.ReadStandaloneHost(context, host.Id, ct);
             return step is null ? null : ReadAttention(host!, null, context, step);
         }
+
+        if (query.SubjectKind == SubAppReviews.Subject)
+            return subApps.Detail(context, query);
 
         var project = ResolveProject(query.Project);
         if (query.Project is not null && (project is null || !Allows(context, project.Id, IamPermissions.ProjectRead)))

@@ -1,4 +1,5 @@
 import type { Type } from '@angular/core';
+import apps from './sub-apps.json';
 
 interface SubAppBase {
   /** Address `#/apps/<id>` and key of stored choices; never changes. */
@@ -29,11 +30,20 @@ export type SubAppManifest = SubAppBase & (
   | { readonly state: 'adopted'; readonly reviewOn: null }
 );
 
+function registration(id: keyof typeof apps) {
+  const app = apps[id];
+  if (app.id !== id) throw new Error('The sub-app id must match its registration.');
+  if (app.state === 'adopted') return { ...app, state: 'adopted', reviewOn: null } as const;
+  if (app.state === 'experiment' && app.reviewOn) return { ...app, state: 'experiment' } as const;
+  throw new Error('An experiment needs a review date.');
+}
+
 /** What Studio itself reads on every page, also while a sub-app is open. */
 const STUDIO_READS: readonly string[] = [
   'GET /api/auth/status',
   'GET /api/v1/studio/auth/status',
   'GET /api/environment',
+  'GET /api/operator/sub-apps/reviews',
   // The state of the provider sign-ins, for operators.
   'GET /api/v1/management/remote-hosts',
   'GET /api/v1/management/links',
@@ -42,8 +52,7 @@ const STUDIO_READS: readonly string[] = [
 /** The registry behind the header menu, the phone menu, the addresses and the start choice. */
 export const SUB_APPS: readonly SubAppManifest[] = [
   {
-    id: 'morning-round',
-    name: 'Morning round',
+    ...registration('morning-round'),
     // Six dots in a circle, one per team member.
     icon: [
       'M10.4 5a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0',
@@ -53,10 +62,6 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'M4.3 15.5a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0',
       'M4.3 8.5a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0',
     ],
-    owner: 'Chief of staff',
-    state: 'experiment',
-    since: '2026-12-27',
-    reviewOn: '2027-01-24',
     reads: [
       ...STUDIO_READS,
       // The project list of the picker; which address answers depends on the server.
@@ -135,8 +140,7 @@ export const SUB_APPS: readonly SubAppManifest[] = [
     load: () => import('./morning-round/morning-round').then(m => m.MorningRoundComponent),
   },
   {
-    id: 'look-and-voice',
-    name: 'Look and voice',
+    ...registration('look-and-voice'),
     // A person who speaks.
     icon: [
       'M6 8a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0',
@@ -144,10 +148,6 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'M16.5 5.5a4 4 0 0 1 0 5',
       'M19 3a8 8 0 0 1 0 10',
     ],
-    owner: 'Design lead',
-    state: 'experiment',
-    since: '2026-12-28',
-    reviewOn: '2027-01-25',
     reads: [
       ...STUDIO_READS,
       // The teams of the picker; which address answers depends on the server.

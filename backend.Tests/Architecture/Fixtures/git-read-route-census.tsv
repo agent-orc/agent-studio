@@ -213,6 +213,7 @@
 /api/operator/push/	free	-	-	-
 /api/operator/runtime-compatibility/readers	free	-	-	-
 /api/operator/servers/brief	free	-	-	-
+/api/operator/sub-apps/reviews	free	-	-	-
 /api/operator/task-server-cpu	free	-	-	-
 /api/operator/watcher/lease/	free	-	-	-
 /api/orchestration/decision-receipts/	free	-	-	-

@@ -166,7 +166,7 @@ export interface DecisionDetail {
 
 export interface DecisionDetailQuery {
   occurrenceId: string;
-  subjectKind: 'card' | 'attention' | 'dossier';
+  subjectKind: 'card' | 'attention' | 'dossier' | 'sub-app';
   subjectKey: string;
   project: string | null;
   decisionId?: string;

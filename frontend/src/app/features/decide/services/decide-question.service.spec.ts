@@ -47,6 +47,24 @@ describe('DecideQuestionService', () => {
     return vi.waitFor(() => http.expectOne(url));
   }
 
+  it('answers only the dated occurrence and refreshes a question another browser already answered', async () => {
+    const item = { ...base, subjectKind: 'sub-app', subjectKey: 'morning-round', project: undefined, group: 'questions',
+      occurrenceId: 'sub-app-review|morning-round|2027-01-24' } as const;
+    const loading = service.load(item);
+    const read = await next('/api/operator/attention/detail');
+    expect(read.request.body).toEqual({ subjectKind: item.subjectKind, subjectKey: item.subjectKey,
+      occurrenceId: item.occurrenceId, view: 'brief', project: null });
+    read.flush({ ...question('experiment').detail, ...item, delivery: null, options: [{ id: 'extend', label: 'Extend by four weeks' }],
+      permittedActions: [{ id: 'review-sub-app' }], whatWaits: { state: 'known', value: [] } });
+    const review = await loading;
+    expect(review?.kind).toBe('experiment');
+    const sending = service.send(review!, { optionIds: ['extend'], instruction: '', comment: 'Try longer.' });
+    const answer = await next('/api/operator/attention/sub-app-review');
+    expect(answer.request.body).toEqual({ occurrenceId: item.occurrenceId, choice: 'extend', comment: 'Try longer.' });
+    answer.flush({}, { status: 409, statusText: 'Conflict' });
+    expect(await sending).toEqual({ kind: 'changed' });
+  });
+
   it('repeats a lost request with the same key, and uses a new key after a refusal', async () => {
     const url = '/api/operator/attention/PROJ-1/cards/ALPHA-1/accept';
     const accept = question('delivery');

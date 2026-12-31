@@ -39,6 +39,7 @@ POST /api/deploy/jobs/{project}/{jobId}/renew | PostStep
 POST /api/deploy/jobs/{project}/{jobId}/report | PostStep
 POST /api/deploy/run-targets/{hostId}/observed-state | PostStep
 POST /api/drift/actions/code-pattern-drift | Preview
+POST /api/operator/attention/sub-app-review | Start
 POST /api/operator/attention/{project}/cards/{jobId}/accept | Start
 POST /api/operator/attention/{project}/cards/{jobId}/accept-and-move-gap | Start
 POST /api/operator/attention/{project}/cards/{jobId}/accept-and-move-gap-with-override | Start
