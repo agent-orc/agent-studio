@@ -1,8 +1,204 @@
-# Batch gate inventory summary
-- test/None: 102 files, 26939 lines
-- product/batch-only: 135 files, 23870 lines
-- doc/None: 8 files, 2357 lines
-- product/shared-relocate: 1 files, 440 lines
-- skill/None: 2 files, 126 lines
-- batch-only product files with a found external caller: 71
-- batch-only product files with no external caller found: 64
+{
+  "develop": "ab51d1164fd0a1fa80189edec4287e7d3a53dae2",
+  "command": "python3 -I docs/batch-gate-removal/scripts/inventory.py ab51d1164fd0a1fa80189edec4287e7d3a53dae2",
+  "totals": {
+    "product": {
+      "shared": {
+        "files": 305,
+        "lines": 163207,
+        "declarations": 0
+      },
+      "history": {
+        "files": 31,
+        "lines": 6085,
+        "declarations": 0
+      },
+      "strict": {
+        "files": 61,
+        "lines": 6221,
+        "declarations": 0
+      }
+    },
+    "test": {
+      "shared": {
+        "files": 266,
+        "lines": 121992,
+        "declarations": 2959
+      },
+      "history": {
+        "files": 3,
+        "lines": 1831,
+        "declarations": 66
+      },
+      "strict": {
+        "files": 69,
+        "lines": 16106,
+        "declarations": 454
+      }
+    },
+    "doc": {
+      "shared": {
+        "files": 166,
+        "lines": 180009,
+        "declarations": 0
+      },
+      "history": {
+        "files": 0,
+        "lines": 0,
+        "declarations": 0
+      },
+      "strict": {
+        "files": 7,
+        "lines": 1530,
+        "declarations": 0
+      }
+    },
+    "skill": {
+      "shared": {
+        "files": 5,
+        "lines": 1209,
+        "declarations": 0
+      },
+      "history": {
+        "files": 0,
+        "lines": 0,
+        "declarations": 0
+      },
+      "strict": {
+        "files": 2,
+        "lines": 126,
+        "declarations": 0
+      }
+    }
+  },
+  "options": {
+    "all": {
+      "product": {
+        "files": 61,
+        "lines": 6221,
+        "declarations": 0
+      },
+      "test": {
+        "files": 40,
+        "lines": 8294,
+        "declarations": 258
+      }
+    },
+    "planner": {
+      "product": {
+        "files": 10,
+        "lines": 1416,
+        "declarations": 0
+      },
+      "test": {
+        "files": 12,
+        "lines": 3066,
+        "declarations": 107
+      }
+    }
+  },
+  "product-path": {
+    "files": 95,
+    "lines": 21598,
+    "declarations": 0
+  },
+  "product-typesOutside": {
+    "files": 73,
+    "lines": 50892,
+    "declarations": 0
+  },
+  "product-outside": {
+    "files": 88,
+    "lines": 57147,
+    "declarations": 0
+  },
+  "product-literal": {
+    "files": 174,
+    "lines": 77445,
+    "declarations": 0
+  },
+  "product-backend": {
+    "files": 82,
+    "lines": 55455,
+    "declarations": 0
+  },
+  "test-path": {
+    "files": 83,
+    "lines": 23240,
+    "declarations": 604
+  },
+  "test-typesOutside": {
+    "files": 71,
+    "lines": 29314,
+    "declarations": 807
+  },
+  "test-outside": {
+    "files": 77,
+    "lines": 31655,
+    "declarations": 917
+  },
+  "test-literal": {
+    "files": 160,
+    "lines": 54895,
+    "declarations": 1521
+  },
+  "test-backend": {
+    "files": 0,
+    "lines": 0,
+    "declarations": 0
+  },
+  "testActions": {
+    "retire": {
+      "files": 40,
+      "lines": 8294,
+      "declarations": 258
+    },
+    "rewrite": {
+      "files": 85,
+      "lines": 22600,
+      "declarations": 600
+    },
+    "keep": {
+      "files": 213,
+      "lines": 109035,
+      "declarations": 2621
+    }
+  },
+  "areas": {
+    "decisions and wire": {
+      "files": 35,
+      "lines": 8852,
+      "declarations": 0
+    },
+    "gate directory": {
+      "files": 85,
+      "lines": 20478,
+      "declarations": 0
+    },
+    "operations": {
+      "files": 17,
+      "lines": 24853,
+      "declarations": 0
+    },
+    "other consumers": {
+      "files": 166,
+      "lines": 95650,
+      "declarations": 0
+    },
+    "web": {
+      "files": 94,
+      "lines": 25680,
+      "declarations": 0
+    }
+  },
+  "outsideGate": {
+    "files": 73,
+    "lines": 51186,
+    "declarations": 0
+  },
+  "outsideTests": {
+    "files": 71,
+    "lines": 29314,
+    "declarations": 807
+  }
+}
