@@ -74,11 +74,13 @@ public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpo
             [
                 new(TeamMemberLeaseProtocol.RoutedExecutor, "executor"),
                 new(CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution", Version: CodexCliRelease.Gpt62MinimumVersion),
+                new(CapabilityProtocol.ProviderAuthentication(CliTypes.Codex), "provider-auth", "ready"),
                 new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, CodexCliRelease.Gpt62Astra), "model-acceptance", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
                 new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, CodexCliRelease.Gpt62Sol), "model-acceptance", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
                 new(CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", Version: "2.1.293"),
+                new(CapabilityProtocol.ProviderAuthentication(CliTypes.Claude), "provider-auth", "ready"),
                 new(CapabilityProtocol.ModelAcceptance(CliTypes.Claude, "claude-sonnet-5-5"), "model-acceptance", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
             ]));
