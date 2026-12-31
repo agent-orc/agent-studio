@@ -22,6 +22,7 @@ public sealed class ConceptPipelineTests : IDisposable
     [Theory]
     [InlineData("+| Topic | [Dossier](../topic/index.html) |", true)]
     [InlineData("+| [Topic](../topic/) | Description |", true)]
+    [InlineData(" \n+| Topic | [Dossier](../topic/index.html) |\n | Topic | Start here |\n |---|---|", false)]
     [InlineData("+| Topic | [Dossier](../topic/index.html) |\n-| Old | Row |", false)]
     [InlineData("+| Other | [Dossier](../topic-other/index.html) |", false)]
     [InlineData("+| Topic | [Dossier](../topic/%2e%2e/other/index.html) |", false)]

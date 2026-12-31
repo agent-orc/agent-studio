@@ -123,6 +123,7 @@ public sealed class ConceptDeliveryPostStepsTests : IDisposable
     [Theory]
     [Trait("Category", "MachineBound")]
     [InlineData(ExistingRow + OwnRow, null)]
+    [InlineData(OwnRow + ExistingRow, null)]
     [InlineData(OwnRow + ExistingRow + "| Details | [Section](../delivery-contract/index.html#details) |\n", null)]
     [InlineData("| Edited | [Page](../existing/index.html) |\n" + OwnRow, IndexPath)]
     [InlineData("", IndexPath)]
@@ -142,18 +143,20 @@ public sealed class ConceptDeliveryPostStepsTests : IDisposable
 
     [Theory]
     [Trait("Category", "MachineBound")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Review_and_placement_agree_when_a_later_round_restores_the_index_or_breaks_the_header(bool restoreIndex)
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Review_and_placement_agree_when_a_later_round_restores_the_index_or_breaks_the_header(int? insertBeforeLine)
     {
         var firstRound = SeedDelivery(touchProductCode: false, ExistingRow + OwnRow);
         Git("checkout", "task/concept-delivery");
         Git("restore", "--source=develop", IndexPath);
-        if (!restoreIndex)
+        if (insertBeforeLine is { } line)
         {
             var path = Path.Combine(_repository, IndexPath);
-            var original = File.ReadAllText(path);
-            File.WriteAllText(path, original.Insert(original.IndexOf('\n') + 1, OwnRow));
+            var original = File.ReadAllLines(path).ToList();
+            original.Insert(line, OwnRow.TrimEnd());
+            File.WriteAllLines(path, original);
         }
         Git("commit", "-am", "revise index");
         var sha = Git("rev-parse", "HEAD");
@@ -162,7 +165,7 @@ public sealed class ConceptDeliveryPostStepsTests : IDisposable
         Assert.Equal(IndexPath, Assert.Single(pickup));
         Git("checkout", "main");
 
-        await AssertReviewAndPlacementAsync(sha, pickup, restoreIndex ? null : IndexPath);
+        await AssertReviewAndPlacementAsync(sha, pickup, insertBeforeLine is null ? null : IndexPath);
     }
 
     private async Task AssertReviewAndPlacementAsync(string sha, IReadOnlyList<string> pickup, string? refusedFile)

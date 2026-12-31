@@ -31,15 +31,14 @@ internal static class ConceptIndex
         var prefix = "../" + directory[ConceptWorkbenchContract.DossierPrefix.Length..] + "/";
         var added = false;
         var inHunk = false;
-        var adjacentRow = false;
+        var precedingRow = false;
         var afterAddition = false;
         while (lines.ReadLine() is { } line)
         {
             if (line.StartsWith("@@ ", StringComparison.Ordinal))
             {
-                if (afterAddition && !adjacentRow) return false;
                 inHunk = true;
-                adjacentRow = false;
+                precedingRow = false;
                 afterAddition = false;
                 continue;
             }
@@ -47,18 +46,18 @@ internal static class ConceptIndex
             if (line.StartsWith(' '))
             {
                 var row = line[1..].Trim();
-                var isRow = IsTableRow(row);
-                // A header only forms a table when its delimiter immediately follows it.
-                if (afterAddition && (IsTableDelimiter(row) || (!adjacentRow && !isRow))) return false;
-                adjacentRow = isRow;
+                var delimiter = IsTableDelimiter(row);
+                if (afterAddition && delimiter) return false;
+                precedingRow = delimiter || IsTableRow(row);
                 afterAddition = false;
                 continue;
             }
-            if (!line.StartsWith('+') || !IsOwnRow(line[1..].Trim(), prefix)) return false;
+            // A following row could be the header. Require table context above the insertion.
+            if (!precedingRow || !line.StartsWith('+') || !IsOwnRow(line[1..].Trim(), prefix)) return false;
             afterAddition = true;
             added = true;
         }
-        return added && (!afterAddition || adjacentRow);
+        return added;
     }
 
     private static bool IsTableDelimiter(string row)
