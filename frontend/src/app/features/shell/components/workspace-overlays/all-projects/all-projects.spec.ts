@@ -21,6 +21,7 @@ async function render(section: 'overview' | 'standards', size = 3) {
   reads[0].flush({ version: 3, settings: [
     { id: 'testing', type: 'string', standard: 'fast', following: size - 1, own: [{ project: 'Project 1', value: 'strict' }] },
     { id: 'maxParallelism', type: 'integer', standard: 1, following: size, own: [] },
+    { id: 'batchGate', type: 'object', standard: { enabled: true, maximumSize: 8 }, following: size, own: [] },
   ] });
   await fixture.whenStable();
   fixture.detectChanges();
@@ -34,7 +35,7 @@ describe('AllProjectsComponent', () => {
     const rows = root.querySelectorAll('tbody tr');
     expect(rows.length).toBe(size + 1);
     expect(rows[1].querySelectorAll('td button')).toHaveLength(0);
-    expect(Array.from(rows[1].querySelectorAll('td'), cell => cell.textContent.trim())).toEqual(['As standard', 'As standard']);
+    expect(Array.from(rows[1].querySelectorAll('td'), cell => cell.textContent.trim())).toEqual(['As standard', 'As standard', 'As standard']);
     expect(Array.from(rows[2].querySelectorAll('td button'), button => button.textContent.trim())).toEqual(['Strict']);
     expect(root.querySelector('thead tr:last-child')?.textContent).toContain('Fast');
   });
@@ -75,6 +76,25 @@ describe('AllProjectsComponent', () => {
     expect(button.getAttribute('aria-expanded')).toBe('true');
     expect(root.querySelector('[data-testid="project-comparison"] a')?.textContent).toBe('Project settings');
     expect(root.querySelector('tbody')?.textContent).toContain('Strict');
+  });
+
+  it('discards rejected batch text and the validation state together', async () => {
+    const { fixture, root } = await render('standards');
+    const options = root.querySelector<HTMLTextAreaElement>('#batch-options')!;
+    const saved = options.value;
+    options.value = '{';
+    options.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(options.getAttribute('aria-invalid')).toBe('true');
+    expect(root.querySelector('[role="alert"]')).toBeTruthy();
+
+    root.querySelector<HTMLButtonElement>('[data-testid="settings-discard"]')!.click();
+    fixture.detectChanges();
+    expect(options.value).toBe(saved);
+    expect(options.getAttribute('aria-invalid')).toBe('false');
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+    expect(root.querySelector('[aria-label="Draft changes"]')).toBeNull();
+    TestBed.inject(HttpTestingController).verify();
   });
 
   it('keeps the typed draft through preview and back until it is discarded', async () => {

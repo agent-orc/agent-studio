@@ -42,13 +42,15 @@
           <div class="grid impact" data-testid="settings-impact">
             <strong>Project</strong><strong>Before</strong><strong>After</strong>
             @for (item of change.projects; track item.project) {
-              <span data-testid="impact-project">{{ item.project }}</span><span>{{ display(item.oldValue) }}</span><span>{{ display(item.newValue) }}</span>
+              <span data-testid="impact-project">{{ item.project }}</span>
+              <span>{{ display(item.oldValue, item.newValue) }}</span>
+              <span>{{ display(item.newValue, item.oldValue) }}</span>
             }
           </div>
         }
         @if (change.kept.length) {
           <sui-setting-row label="Keep their own value" [block]="true">
-            @for (item of change.kept; track item.project) { <span>{{ item.project }} · {{ display(item.value) }}</span> }
+            @for (item of change.kept; track item.project) { <span>{{ item.project }} · {{ display(item.value, change.old, change.next) }}</span> }
           </sui-setting-row>
         }
       </sui-setting-group>
@@ -89,7 +91,7 @@
                 <p settingHint [attr.data-testid]="'hint-' + row.id">{{ info[row.id].hint }}</p>
                 <div settingHint class="actions">
                   @if (draft[row.id] !== undefined) { <sui-status-indicator tone="warning" testId="setting-unsaved" label="Not saved" /> }
-                  @if (project) { <span>Standard · {{ display(row.standard) }}</span> }
+                  @if (project) { <span>Standard · {{ display(row.standard, value) }}</span> }
                   @else if (row.own.length > 0) {
                     <button type="button" class="count" [attr.data-testid]="'standard-count-' + row.id"
                             [attr.aria-label]="info[row.id].label + ', ' + ownCount(row.own.length)"
@@ -119,7 +121,7 @@
                 <sui-setting-row label="Batch options" hint="Edit the complete set of formation options as JSON." controlId="batch-options">
                   <div class="setting-row__fields">
                     <textarea #options id="batch-options" rows="6" [disabled]="busy"
-                      [value]="json(value)" [attr.aria-invalid]="!!batchError()" (change)="editBatch(row, options.value)"></textarea>
+                      [value]="rejectedBatch() ?? json(value)" [attr.aria-invalid]="!!batchError()" (change)="editBatch(row, options.value)"></textarea>
                     @if (batchError()) { <span role="alert">{{ batchError() }}</span> }
                   </div>
                 </sui-setting-row>
@@ -128,7 +130,7 @@
                 <div data-testid="own-values" class="grid" role="region" [attr.aria-label]="info[row.id].label + ' project values'">
                   <strong>Project</strong><strong>Value</strong>
                   @for (item of row.own; track item.project) {
-                    <a [href]="projectHref(item.project)">{{ item.project }}</a><span>{{ display(item.value) }}</span>
+                    <a [href]="projectHref(item.project)">{{ item.project }}</a><span>{{ display(item.value, row.standard) }}</span>
                   }
                 </div>
               }
@@ -168,9 +170,10 @@
                   @if (row.values.has(column.id)) {
                     <td>
                       <span class="mobile-label">{{ info[column.id].label }}</span>
-                      <button class="value" data-testid="own-value" type="button" [attr.aria-label]="row.name + ', ' + info[column.id].label + ', ' + display(row.values.get(column.id))"
+                      @let ownValue = display(row.values.get(column.id), column.standard);
+                      <button class="value" data-testid="own-value" type="button" [attr.aria-label]="row.name + ', ' + info[column.id].label + ', ' + ownValue"
                               [cacTooltip]="'Open ' + info[column.id].label + ' for ' + row.name"
-                              (click)="openValue(row.name, column.id)">{{ display(row.values.get(column.id)) }}</button>
+                              (click)="openValue(row.name, column.id)">{{ ownValue }}</button>
                     </td>
                   } @else { <td class="inherited"><span>As standard</span></td> }
                 }
@@ -180,10 +183,11 @@
                   <td [attr.colspan]="columns().length + 1">
                     <div class="grid">
                       @for (key of row.fields; track key) {
+                        @let ownValue = display(row.values.get(key), review.byId().get(key)?.standard);
                         <span>{{ info[key].label }}</span>
                         <button type="button" class="value" data-testid="project-detail-value"
-                                [attr.aria-label]="row.name + ', ' + info[key].label + ', ' + display(row.values.get(key))"
-                                (click)="openValue(row.name, key)">{{ display(row.values.get(key)) }}</button>
+                                [attr.aria-label]="row.name + ', ' + info[key].label + ', ' + ownValue"
+                                (click)="openValue(row.name, key)">{{ ownValue }}</button>
                       } @empty { <span>All values inherited</span> }
                     </div>
                     <a [href]="projectHref(row.name)">Project settings</a>

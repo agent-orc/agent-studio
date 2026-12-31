@@ -1,9 +1,9 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import { setSettledTheme, sampleColours } from '../helpers/theme';
 import { contrastRatio } from '../helpers/contrast';
 
-async function capture(page: Page, view: string, stage = 'after') {
+async function capture(page: Page, view: string, stage = 'after', target?: Locator) {
   const panel = page.locator('#workspace-settings-panel');
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 960 });
@@ -23,6 +23,10 @@ async function capture(page: Page, view: string, stage = 'after') {
         expect(body!.y + body!.height).toBeLessThanOrEqual(draftBar!.y + 1);
       }
       const selectors: Record<string, string[]> = {
+        'batch-editor': ['#batch-options'],
+        'batch-overview': ['[data-testid="own-value"][aria-label^="Mercury, Batches"]'],
+        'batch-values': ['[data-testid="own-values"]'],
+        'batch-preview': ['[data-testid="settings-impact"]'],
         draft: ['[data-testid="settings-discard"]', '[data-testid="settings-preview"]', '[data-testid="setting-unsaved"]'],
         settings: ['[data-testid="settings-baseline"]', '[data-testid="project-values"]', '[data-testid="own-value"]'],
         standards: ['label[for="standard-maxParallelism"]', '[data-testid="hint-maxParallelism"]', '[data-testid="own-values"] a'],
@@ -44,6 +48,7 @@ async function capture(page: Page, view: string, stage = 'after') {
       }));
       expect(overflow.panel, view + ' ' + theme + ' ' + width + ' ' + overflow.offenders.join(', ')).toBeLessThanOrEqual(1);
       expect(overflow.page).toBeLessThanOrEqual(1);
+      if (target) await target.evaluate(node => node.scrollIntoView({ block: 'center' }));
       if (process.env.JOB_RESULTS_DIR) await page.screenshot({path: join(process.env.JOB_RESULTS_DIR, view, stage + '-' + width + '-' + theme + '.png'), animations:'disabled'});
     }
   }
@@ -84,7 +89,7 @@ async function open(page: Page, refusal?: number) {
     row('briefCheck', true), row('pickupMode', 'auto', { Harbour: 'manual' }),
     row('executionLocation', 'local', { Atlas: 'linux' }), limit,
     row('testing', 'balanced', { Atlas: 'strict', Waypoint: 'fast' }),
-    row('batchGate', { enabled: false }, { Mercury: { enabled: true } }),
+    row('batchGate', { enabled: true, maximumSize: 8 }, { Mercury: { enabled: true, maximumSize: 6 } }),
     row('acceptanceRailMayAccept', false, { Harbour: true }),
     row('deployClass', 'K2', { Beacon: 'K3' }), row('causeBreakerEnabled', true, { Waypoint: false }),
   ];
@@ -99,6 +104,12 @@ async function open(page: Page, refusal?: number) {
     requests.push(method + ' ' + path);
     if (method === 'GET') return route.fulfill({ json: { version, settings: path === 'changes' ? history : settings } });
     const body = request.postDataJSON();
+    if (path === 'preview' && body.changes.batchGate) {
+      const changes = [{ id: 'batchGate', projects: [
+        { project: 'Atlas', oldValue: { enabled: true, maximumSize: 8 }, newValue: body.changes.batchGate },
+      ] }];
+      return route.fulfill({ json: { changes, version, saved: false } });
+    }
     const reverting = path === 'changes/first/revert';
     const oldValue = limit.standard;
     const newValue = reverting ? 2 : body.changes.maxParallelism;
@@ -141,7 +152,7 @@ async function edit(page: Page, captureDraft = false) {
   await expect(page.getByText('Second factor required', {exact: true})).toBeVisible();
 }
 
-test('overview, preview, save and change back', async ({ page }) => {
+function watchErrors(page: Page) {
   const errors: string[] = [];
   page.on('console', message => {
     if (message.type() === 'error') errors.push(message.location().url + ' ' + message.text());
@@ -150,6 +161,55 @@ test('overview, preview, save and change back', async ({ page }) => {
   page.on('requestfailed', request => {
     if (request.failure()?.errorText !== 'net::ERR_ABORTED') errors.push(request.url());
   });
+  return errors;
+}
+
+test('discard restores the saved batch options after invalid JSON', async ({ page }) => {
+  const errors = watchErrors(page);
+  const requests = await open(page);
+  await page.getByTestId('workspace-settings-rail-standards').click();
+  const options = page.getByRole('textbox', { name: 'Batch options', exact: true });
+  const saved = await options.inputValue();
+  await options.fill('{');
+  await options.blur();
+  await expect(options).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByTestId('settings-preview')).toBeDisabled();
+  await page.getByTestId('settings-discard').click();
+  await expect(page.getByRole('group', { name: 'Draft changes' })).toBeHidden();
+  await expect(options).toHaveValue(saved);
+  await expect(options).toHaveAttribute('aria-invalid', 'false');
+  await capture(page, 'batch-editor', 'after', options);
+  expect(requests).toEqual(['GET standards', 'GET standards']);
+  expect(errors).toEqual([]);
+});
+
+test('shows batch sizes for affected projects and projects keeping their own options', async ({ page }) => {
+  const errors = watchErrors(page);
+  await open(page);
+  const batch = page.getByTestId('own-value').and(page.getByRole('button', { name: /^Mercury, Batches/ }));
+  await expect(batch).toHaveText('On · Maximum size 6');
+  await capture(page, 'batch-overview', 'after', batch);
+  await page.getByTestId('workspace-settings-rail-standards').click();
+  await page.getByTestId('standard-count-batchGate').click();
+  const own = page.getByTestId('own-values');
+  await expect(own).toContainText('Mercury');
+  await expect(own).toContainText('On · Maximum size 6');
+  await capture(page, 'batch-values', 'after', own);
+  await expect(page.getByRole('combobox', { name: 'Batches', exact: true })).toHaveValue('true');
+  const options = page.getByRole('textbox', { name: 'Batch options', exact: true });
+  await options.fill(JSON.stringify({ enabled: true, maximumSize: 5 }));
+  await options.blur();
+  await page.getByTestId('settings-preview').click();
+  const impact = page.getByTestId('settings-impact');
+  await expect(impact.getByTestId('impact-project')).toHaveText('Atlas');
+  await expect(impact).toContainText(/Atlas\s*On · Maximum size 8\s*On · Maximum size 5/);
+  await expect(page.getByTestId('settings-content')).toContainText('Mercury · On · Maximum size 6');
+  await capture(page, 'batch-preview', 'after', impact);
+  expect(errors).toEqual([]);
+});
+
+test('overview, preview, save and change back', async ({ page }) => {
+  const errors = watchErrors(page);
   const requests = await open(page);
   await expect(page.getByText('5 of 6 projects have their own values.')).toBeVisible();
   await capture(page, 'settings');

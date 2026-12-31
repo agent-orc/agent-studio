@@ -85,10 +85,35 @@ export const catalogue: Record<string, Description> = {
 
 export const columns = ['acceptanceRailMayAccept', 'deployClass', 'pickupMode', 'executionLocation', 'maxParallelism', 'batchGate', 'testing', 'causeBreakerEnabled'];
 
-export function display(value: Value | undefined): string {
+function changedFields(value: Record<string, unknown>, other: Record<string, unknown>) {
+  const keys = new Set([...Object.keys(value), ...Object.keys(other)]);
+  return Array.from(keys).filter(key => JSON.stringify(value[key]) !== JSON.stringify(other[key]));
+}
+
+function fieldLabel(key: string): string {
+  const field = key.replace(/([A-Z])/g, ' $1').toLowerCase();
+  return field.charAt(0).toUpperCase() + field.slice(1);
+}
+
+function formatOption(value: unknown): string {
+  return typeof value === 'boolean' ? display(value) : JSON.stringify(value ?? null);
+}
+
+export function display(value: Value | undefined, ...references: (Value | undefined)[]): string {
   if (value == null) return 'Inherited';
   if (typeof value === 'boolean') return value ? 'On' : 'Off';
-  if (typeof value === 'object') return value['enabled'] ? 'On' : 'Off';
+  if (typeof value === 'object') {
+    // Batch records contain many defaults. Show the switch and only the options that differ.
+    const options = new Set<string>();
+    for (const other of references) {
+      if (other && typeof other === 'object') {
+        for (const key of changedFields(value, other)) options.add(key);
+      }
+    }
+    options.delete('enabled');
+    const details = Array.from(options, key => fieldLabel(key) + ' ' + formatOption(value[key]));
+    return [value['enabled'] ? 'On' : 'Off', ...details].join(' · ');
+  }
   if (typeof value === 'number') return String(value);
   return value.charAt(0).toUpperCase() + value.slice(1).replaceAll('-', ' ');
 }
@@ -96,13 +121,8 @@ export function display(value: Value | undefined): string {
 // History can include changes to a batch rule without a change to its on/off switch.
 export function difference(before: Value | undefined, after: Value | undefined): string {
   if (before && after && typeof before === 'object' && typeof after === 'object') {
-    const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
-    const fields = Array.from(keys).filter(key => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
-    return fields.map(key => {
-      const field = key.replace(/([A-Z])/g, ' $1').toLowerCase();
-      const label = field.charAt(0).toUpperCase() + field.slice(1);
-      const format = (value: unknown) => typeof value === 'boolean' ? display(value) : JSON.stringify(value ?? null);
-      return label + ' · ' + format(before[key]) + ' → ' + format(after[key]);
+    return changedFields(before, after).map(key => {
+      return fieldLabel(key) + ' · ' + formatOption(before[key]) + ' → ' + formatOption(after[key]);
     }).join(', ') || display(after);
   }
   return display(before) + ' → ' + display(after);

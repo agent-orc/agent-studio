@@ -35,7 +35,9 @@ export class AllProjectsComponent {
   readonly info = catalogue;
   readonly display = display;
   readonly difference = difference;
-  readonly batchError = signal('');
+  readonly rejectedBatch = signal<string | null>(null);
+  readonly batchError = computed(() => this.rejectedBatch() === null ? ''
+    : 'Enter batch options as a JSON object with an enabled switch.');
   readonly json = (value: Value) => JSON.stringify(value, null, 2);
   readonly needsOwner = computed(() => this.review.plan()?.changes.some(change => change.ownerOnly));
   readonly needsFactor = computed(() => this.review.plan()?.changes.some(change => change.secondFactor));
@@ -87,7 +89,7 @@ export class AllProjectsComponent {
         const body = this.body();
         if (body) body.nativeElement.scrollTop = 0;
         this.expanded.set('');
-        this.batchError.set('');
+        this.rejectedBatch.set(null);
         this.review.project.set(null);
         this.review.reset();
         void this.review.load(section === 'changes');
@@ -100,7 +102,7 @@ export class AllProjectsComponent {
   }
 
   closeValue(): void {
-    this.batchError.set('');
+    this.rejectedBatch.set(null);
     this.review.reset();
     this.review.project.set(null);
     this.focusStart();
@@ -145,17 +147,17 @@ export class AllProjectsComponent {
       const value = JSON.parse(text);
       if (value && typeof value === 'object' && typeof value.enabled === 'boolean') {
         this.review.edit(row, value);
-        this.batchError.set('');
+        this.rejectedBatch.set(null);
         return;
       }
     } catch {
       // Keep the text in the editor until the complete object is valid.
     }
-    this.batchError.set('Enter batch options as a JSON object with an enabled switch.');
+    this.rejectedBatch.set(text);
   }
 
   discard(): void {
-    this.batchError.set('');
+    this.rejectedBatch.set(null);
     this.review.reset();
   }
 
