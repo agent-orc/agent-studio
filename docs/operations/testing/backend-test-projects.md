@@ -80,8 +80,13 @@ backend. The tool is not part of the solution; its tests run with
   `scripts/agent-check.sh verify --test backend <Class>` finds the project
   that declares the class.
 - `scripts/agent-check.sh guards` runs the guards of the `Guards` project and
-  of the other test projects that hold guard tests (`backend.Isolated.Tests`
-  holds none).
+  of the other test projects.
+- A test that forces a garbage collection (`GC.Collect`,
+  `GC.WaitForPendingFinalizers`) goes to `backend.Isolated.Tests`.
+  `ForcedCollectionGuardTests` rejects it elsewhere. The collection stops every
+  thread of its process, and on the heap of a full run it lasts longer than the
+  30 second waits of the tests beside it, while their child processes keep
+  running (AGT-5706).
 - Directly: `dotnet test backend.Tests/OrchestratorApi.Tests.slnf --no-build
   --filter <filter>` for all backend tests, or one project file.
 

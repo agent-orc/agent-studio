@@ -206,6 +206,19 @@ The deadline makes restoration due. Repeat the acknowledgement flow for the save
 
 The example model ID is a placeholder, not a declared equivalent. `acceptedRoutes` supplies fresh host model-acceptance facts; the authority checks provider and model membership. `unavailableProviders` excludes unhealthy providers on that host. Additional request fields are optional `round`, `taskType`, `taskMode`, `taskTitle`, `taskPrompt`, `correctnessFloor`, `required` capability flags, `host`, and `continuation`. A continuation contains `sessionCli`, `sessionModel` and optional `sessionThinkingLevel`. Work classes are `coding`, `review-aspect`, `grade`, `summary`, `enrichment`, `conflict-resolution`, `concept`, `decision`, `analysis` and `deterministic`. When workClass is omitted, a known catalogue step supplies it; otherwise the consumer supplies the default. Class is independent of the preferred provider/model pair.
 
+Coding claims can also supply `hostProbes` with `withinGrace` (boolean),
+`checkingProviders` (provider IDs) and `refusedRoutes` (the same route shape as
+`acceptedRoutes`). The Task Server computes `withinGrace` from the current
+instance registration and changes it to false at 10 minutes. A checking
+provider also appears in `unavailableProviders` so older authorities exclude
+it. A refused route or a definitively unavailable provider can use a fallback
+immediately. A checking provider or missing route returns `wait` with
+`rule: "host-capability"` during the grace period. A later claim with fresh
+evidence can proceed immediately. At expiry the usual fallback rules apply
+and the reason names the missing answer. Omitting `hostProbes` preserves
+the original accepted-route membership check. A host-caused switch records
+`host-capability` for this start and has no quota return deadline.
+
 The authority resolves the card's current pipeline type and mode when `taskKey` identifies a card. A card with a hard pin forces `pins.mode: "hard"` and clears continuation routing. Coding fallbacks must clear the card's correctness floor; review and grade require the same capability class. Cross-provider routes must be published by Token Economy. A missing equivalent makes admission wait rather than creating a mapping.
 
 HTTP 200 returns `SelectionResult`, including for a wait:

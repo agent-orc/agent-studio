@@ -2496,9 +2496,10 @@ RUNNER_POST_MERGE_DEDICATED=true
 RUNNER_POST_MERGE_MAX_LOAD_PER_CORE=1.5
 ```
 
-This host then starts a check up to a load of 1.5 per core and holds no coding
-slots back for it. Other hosts and gates leave a project's window to it until
-five minutes after its last request. Deploy Studio first: an older Studio
+This host then starts a check up to a load of 1.5 per core. With a delegated
+worker subtree it keeps taking coding cards while the window waits. Other hosts
+and gates leave a project's window to it for five minutes after its last
+dedicated request or until it yields the window. Deploy Studio first: an older Studio
 ignores both options. The [API contract](../../system/contracts/post-merge-api.md#dedicated-host-and-load-limit)
 describes the exact rules.
 
@@ -2530,9 +2531,21 @@ delegation stays unavailable.
 After the runner rollout, drain and restart the coding role with these
 settings. Check **Capacity and leases** for **container envelope**. A sizing
 refusal includes both byte counts. Raise the runtime limit to cover the plan
-and let the runner check it again. The daemon waits for coding work to finish
-and pauses claims through the check. Keep other roles and unrelated processes
+and let the runner check it again. Keep other roles and unrelated processes
 in their own containers because their memory and events would be counted too.
+
+When a due window needs this container, the daemon pauses new coding claims
+and lets running cards finish. For example, with two cards running it reports
+`container is busy: 2 coding cards running, the check needs an empty container`.
+Once the container is idle and the other admission checks pass, the daemon
+starts the check and keeps coding claims closed through completion.
+
+If a card is still running after 50 minutes, the daemon takes coding work
+again. Its next claim gives up priority for this project so another host can
+take the window immediately after the placement grant is released. The daemon
+keeps polling and can start the check if the container empties. After 50 minutes
+of yielding it can reserve again. The [reservation limits](../../system/contracts/post-merge-api.md#dedicated-host-and-load-limit)
+also cover a wait for load alone.
 
 Check the terminal receipt for `envelope.cgroupKind: container` and
 `commandMemory`. On this mount the runner inherits the kernel limit, reads

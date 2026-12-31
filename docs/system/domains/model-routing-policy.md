@@ -362,13 +362,29 @@ provider-rejection fallback; D8 sets the cost guard factor to 2.0. The consumer
 policy retains D4's same-class review rule and D6's sticky review setting.
 The Dossier implementation log records decisions handled by the other slices.
 
+### Host checks at coding start
+
+Local coding starts with host reports and remote claims check the planned CLI
+and model before looking for a fallback. While the host checks its sign-ins or
+model access, the card keeps its preference in Ready. Each runner instance gets
+10 minutes from registration. Heartbeats and retries keep the original deadline.
+Another host with a fresh acceptance can claim the card immediately.
+
+An explicit refusal, such as an invalid login or an unavailable model, allows
+the configured fallback immediately. At 10 minutes a missing answer also allows
+fallback. The timeline names the missing answer and elapsed time. Hard pins,
+model equivalence, quota and correctness checks still apply. The selection
+ledger records a host switch under `host-capability` for one launch. The next
+start checks the primary again.
+
 ### Return and cost guard (AGT-3480)
 
 A quota switch remains active while the primary's window is near its cap. It
 returns at the window reset when quota admission allows the primary, or after a
 trusted reading is at least `returnBelowCapPoints` below every cap for
 `minDwellMinutes` since the switch. The defaults are 10 points and 30 minutes.
-Suspicious readings do not clear a switch. The fallback target must also pass
+Repeated starts on the held quota route keep the first switch timestamp.
+A host switch leaves that timestamp intact. Suspicious readings do not clear a switch. The fallback target must also pass
 the projected cap check; a blocked target makes the selection wait.
 
 The planner compares the primary and fallback's input plus output catalogue

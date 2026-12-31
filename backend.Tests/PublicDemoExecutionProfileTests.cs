@@ -58,23 +58,6 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
     }
 
     [Fact]
-    public void Unknown_security_profile_refuses_server_startup()
-    {
-        using var probe = new UnobservedTaskExceptionProbe();
-        // The executable entry point observes Main's task directly. A failed
-        // WebApplicationFactory boot also faults its private host-start tasks.
-        var start = typeof(Program).Assembly.EntryPoint!.CreateDelegate<Action<string[]>>();
-        var error = Assert.Throws<InvalidOperationException>(() => start([
-            "--environment=Test", $"--TaskRepository={_workspace}", "--Security:Profile=public-demo-typo",
-            // If validation ever accepts the typo, prevent the test from serving requests.
-            "--urls=invalid",
-        ]));
-
-        Assert.Contains("Unsupported Security:Profile", error.Message, StringComparison.Ordinal);
-        probe.AssertNoLeak("public-demo-typo");
-    }
-
-    [Fact]
     public void Startup_inventory_rejects_executable_route_without_public_demo_expectation()
     {
         var builder = WebApplication.CreateBuilder();

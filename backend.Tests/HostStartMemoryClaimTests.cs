@@ -333,6 +333,7 @@ public sealed class HostStartMemoryClaimTests : IDisposable
                     new Dictionary<string, string?>
                     {
                         ["TaskRepository"] = _workspace,
+                        [AgentStudio.Cli.DemoQuotaSnapshots.ModeKey] = AgentStudio.Cli.DemoQuotaSnapshots.EmptyFixtureMode,
                         ["Security:Profile"] = "local",
                         ["AllowedHosts"] = "*",
                         ["WatchPaths:0:Name"] = ProjectName,

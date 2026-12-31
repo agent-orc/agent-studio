@@ -1314,10 +1314,20 @@ Task Server claims and work-permit offers and acceptances require fresh
 acceptance of the effective named model when the host advertises the
 `model-acceptance` protocol. A host with no entries is a legacy daemon: its
 primary route remains claimable while Execution Hosts raises an upgrade warning.
-An advertised `unavailable` verdict refuses the claim. An advertised `unknown`
-verdict, missing model entry, or stale verdict waits for the two-minute startup
-grace, then refuses the claim as `host-capability-missing`, without a quota reset
-date. A blank model uses the CLI default.
+An advertised `unavailable` verdict refuses the route immediately. An unknown,
+missing or stale model verdict gets 10 minutes from runner instance registration.
+Repeated claims, advertisements and registration of the same instance keep that
+deadline. A blank model uses the CLI default. After the deadline, a claim that
+requires the named model and has no usable alternative reports
+`host-capability-missing` without a quota reset date.
+
+For coding starts, a missing or inconclusive sign-in check gets the same deadline.
+The card stays Ready while that host checks its sign-ins. Each host evaluates
+its own evidence on every claim, so another verified host can take the card
+immediately. A fresh positive report lets the preferred route start on the next
+attempt. A refusal or an expired check allows the usual
+[model fallback rules](model-routing-policy.md#host-checks-at-coding-start).
+
 A remote coding claim that has model acceptance but lacks current quota
 evidence and has no permitted equivalent leaves the card in Ready with
 `quota-evidence-missing` and the selector's recovery reason. No quota wait

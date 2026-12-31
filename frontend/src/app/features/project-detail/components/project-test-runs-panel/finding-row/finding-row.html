@@ -8,7 +8,7 @@
   <button type="button" class="link" (click)="check.emit()">Last failure {{ row.lastRed | date:'d MMM, HH:mm' }}</button>
   <div class="strip" role="img" [attr.aria-label]="'Recent checks, oldest first: ' + row.recent.join(', ')">
     @for (outcome of row.recent; track $index) {
-      <span [attr.data-result]="outcome" [title]="outcome">{{ outcome === 'passed' ? '✓' : outcome === 'failed' ? '×' : '·' }}</span>
+      <span [attr.data-result]="outcome" [appTooltip]="outcome">{{ outcome === 'passed' ? '✓' : outcome === 'failed' ? '×' : '·' }}</span>
     }
   </div>
 </div>
@@ -17,7 +17,7 @@
   <span>Cause: {{ row.cause || 'Not recorded' }}</span>
   <span>Who takes it: {{ row.takenBy || 'Unassigned' }}</span>
   @if (row.card) {
-    <a [href]="'#/tasks/' + row.card" [title]="row.cardTitle || row.card">{{ row.card }}</a>
+    <a [href]="'#/tasks/' + row.card" [appTooltip]="row.cardTitle || row.card">{{ row.card }}</a>
   } @else { <span>No card</span> }
 </div>
 @if (row.mutedUntil) {

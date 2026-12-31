@@ -28,6 +28,7 @@ public sealed record ModelSelectionCall(
 {
     public ModelQualificationDecision? Qualification { get; init; }
     internal Func<string, string?, bool>? OneShotHostAccepts { get; init; }
+    public Func<string, string?, ModelAcceptanceAdmission>? HostAdmission { get; init; }
 
     /// <summary>The selection call behind a legacy admission request (adapter until MS-6).</summary>
     public static ModelSelectionCall FromAdmission(QuotaAdmissionRequest request)
@@ -107,6 +108,8 @@ public sealed class ModelSelectionService : IModelSelectionService
     private readonly TimeProvider _timeProvider;
     private readonly ITokenPricing? _pricing;
     private readonly ProviderRoutingHealth? _health;
+    private readonly Review.V1ReviewExecutorRegistry? _executors;
+    private readonly Runner.RunnerIdentity? _localRunner;
     private readonly Func<CardMoveService>? _cardMoves;
     private readonly CardMoveStore? _distribution;
     private readonly object _receiptSync = new();
@@ -127,7 +130,9 @@ public sealed class ModelSelectionService : IModelSelectionService
         ITokenPricing? pricing = null,
         ProviderRoutingHealth? health = null,
         Func<CardMoveService>? cardMoves = null,
-        CardMoveStore? distribution = null)
+        CardMoveStore? distribution = null,
+        Review.V1ReviewExecutorRegistry? executors = null,
+        Runner.RunnerIdentity? localRunner = null)
     {
         _quota = quota;
         _caps = caps;
@@ -144,6 +149,8 @@ public sealed class ModelSelectionService : IModelSelectionService
         _health = health;
         _cardMoves = cardMoves;
         _distribution = distribution;
+        _executors = executors;
+        _localRunner = localRunner;
     }
 
     /// <summary>AGT-5244: the windows whose active reset-tail allowance lifts the coding reserve.</summary>
@@ -345,6 +352,10 @@ public sealed class ModelSelectionService : IModelSelectionService
             ?? (bindings is null && snapshotOverride is null && EvidenceFor(cli).Kind == QuotaRoutingEvidenceKind.Missing
                 ? RecoveryAction(cli) : null);
         var dialHosts = useDial ? call.OneShotHostAccepts : null;
+        if (call.ExecutionPath == Runner.CodingSelectionCalls.ExecutionPath && call.HostAdmission is null
+            && call.HostAccepts is null && _localRunner is { } local && _executors is { } registry
+            && registry.CurrentInstanceId(local.RunnerId) is { } instance)
+            call = call with { HostAdmission = (cli, model) => registry.ModelAdmission(local.RunnerId, instance, cli, model) };
         var facts = new SelectionFacts
         {
             NowUtc = now,
@@ -361,6 +372,7 @@ public sealed class ModelSelectionService : IModelSelectionService
             WaitPolicy = _waitPolicy.Resolve(project),
             OperatorSwitch = _preference?.Get(request.Pins.CliType ?? CliTypes.Claude),
             FallbackProviderAllowed = cli => _preference?.Get(cli).Active != true,
+            HostAdmission = call.HostAdmission,
             HostAccepts = dialHosts ?? call.HostAccepts,
             HostAcceptsFallback = dialHosts ?? call.HostAcceptsFallback,
             OlderReleaseSibling = useDial || _routing is null ? null : _routing.OlderReleaseSibling,
@@ -414,7 +426,8 @@ public sealed class ModelSelectionService : IModelSelectionService
                 OperatorSwitch = new CliFallbackPreference(move.From.CliType, true, move.SetAt, move.Until),
                 ActiveSwitch = null,
             });
-            if (moved.Outcome == SelectionOutcome.Fallback && moved.Route == new SelectionRoute(move.TargetCli, move.Model, move.ThinkingLevel)
+            if (moved.Outcome == SelectionOutcome.Fallback && moved.Rule != SelectionRules.HostCapability
+                && moved.Route == new SelectionRoute(move.TargetCli, move.Model, move.ThinkingLevel)
                 && moved.Primary == move.From)
                 result = moved with { Rule = "team-distribution", Reason = $"{moved.Reason}; distribution move {move.Id}", ReturnToPrimaryAt = move.Until };
             else
@@ -481,7 +494,8 @@ public sealed class ModelSelectionService : IModelSelectionService
                     request.Project, request.PipelineType, request.StepId, request.TaskKey,
                     request.AttemptId, request.Round, call.ExecutionPath, result.Primary, result.Route,
                     result.Rule, result.Reason, result.Quota, result.Equivalence, null, null)
-            : result.Outcome == SelectionOutcome.Fallback && active?.To == result.Route
+            : result.Outcome == SelectionOutcome.Fallback && active?.Rule == result.Rule
+                && active.From == result.Primary && active.To == result.Route
                 ? (call.RecordEveryCall || useDial || move is not null)
                     ? new SelectionLedgerEntry(ModelSelectionLedger.NewId(), now,
                         SelectionLedgerKinds.Selected, request.Consumer, request.Host?.HostId,

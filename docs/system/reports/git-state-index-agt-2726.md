@@ -73,7 +73,9 @@ git-index-run repository=<name> spawns=<n> ms=<elapsed> trigger=<fs-watch|task-e
 ```
 
 A run slower than `GitStateIndex:SlowRunWarnMs` (default 5 s) also logs the
-slowest subcommand. `GET /api/admin/git-telemetry` surfaces per-endpoint
+slowest subcommand, or the slowest step if no Git command ran. The current
+fields are listed in
+[domains/tasks.md](../domains/tasks.md#board-state-source-agt-2726). `GET /api/admin/git-telemetry` surfaces per-endpoint
 p50/p95/spawn-rate plus per-repository index age, warning when
 `tasks/grouped` p95 exceeds 1 s or total spawns exceed 20/minute. It also names
 repositories waiting for their first run in the current process. The API logs

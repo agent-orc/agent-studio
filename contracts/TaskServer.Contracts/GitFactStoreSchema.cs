@@ -50,10 +50,20 @@ public static class GitFactStoreSchema
     ];
 
     /// <summary>
-    /// <c>git_ref_generations.state</c>: exactly one <see cref="CurrentGeneration"/>
-    /// row per repository; earlier rows are <see cref="SupersededGeneration"/>.
+    /// <c>git_ref_generations.state</c>: the pointer. Every publish writes
+    /// <see cref="IncrementalGeneration"/> and turns the earlier pointer into
+    /// <see cref="SupersededGeneration"/>; readers take the newest row with
+    /// either pointer state.
+    /// <para>
+    /// <see cref="CurrentGeneration"/> is the pointer of the releases that wrote
+    /// every card row with every publish. They read only the card rows stamped
+    /// with that generation, which would be an incomplete set of an incremental
+    /// one. The separate state makes them find no generation after a rollback
+    /// and compute the facts themselves.
+    /// </para>
     /// </summary>
     public const string CurrentGeneration = "current";
+    public const string IncrementalGeneration = "current-incremental";
     public const string SupersededGeneration = "superseded";
 
     /// <summary>Superseded generations kept per repository after a publish.</summary>
@@ -98,8 +108,10 @@ public static class GitFactStoreSchema
         )
         """,
         "CREATE INDEX IF NOT EXISTS ix_git_ref_generations_current ON git_ref_generations (repo_id, state)",
-        // Replaced per card with every publish of its repository. error_code is
-        // the typed per-card failure; facts is null for a card without facts.
+        // One row per card of the current generation. A publish writes only the
+        // rows that differ, so generation is the one that last wrote the row.
+        // error_code is the typed per-card failure; facts is null for a card
+        // without facts.
         """
         CREATE TABLE IF NOT EXISTS card_git_facts (
           repo_id TEXT NOT NULL,

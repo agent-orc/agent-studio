@@ -124,7 +124,7 @@ public sealed class RowListResolutionTests
         Assert.Contains(reason, result.Refusal);
     }
 
-    private static string Hunk(string[] ours, string[] baseLines, string[] theirs)
+    internal static string Hunk(string[] ours, string[] baseLines, string[] theirs)
         => string.Join('\n', [
             Marker('<') + " integration", .. ours, Marker('|') + " merge-base", .. baseLines,
             Marker('='), .. theirs, Marker('>') + " delivery", ""]);

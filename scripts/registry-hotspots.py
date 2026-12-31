@@ -179,6 +179,28 @@ def week_of(stamp):
     return (at.date() - dt.timedelta(days=at.weekday())).isoformat()
 
 
+def registered_files(registrations):
+    """Only one valid declaration per path can suppress a hotspot warning."""
+    by_path = collections.defaultdict(list)
+    for rule in registrations:
+        if isinstance(rule, dict) and isinstance(rule.get("path"), str) and rule["path"]:
+            by_path[rule["path"]].append(rule)
+    for path, rules in by_path.items():
+        if len(rules) != 1:
+            continue
+        rule = rules[0]
+        start, end = rule.get("startMarker"), rule.get("endMarker")
+        form, order = rule.get("wholeFile"), rule.get("sorted")
+        if form is None:
+            if (order is None and isinstance(start, str) and start.strip()
+                    and isinstance(end, str) and end.strip() and start != end):
+                yield path, (start, end)
+        elif start is None and end is None:
+            if ((form == "rows" and order in (None, "ordinal", "ignore-case"))
+                    or (form == "additions" and order is None)):
+                yield path, ()
+
+
 def guard(rows, repo, handled, threshold):
     weeks = collections.defaultdict(list)
     for row in rows:
@@ -205,7 +227,9 @@ def main():
     local_data = Path(os.environ.get("LOCALAPPDATA" if os.name == "nt" else "XDG_DATA_HOME",
                                      str(Path.home() / ".local/share")))
     parser.add_argument("--conflicts", type=Path, default=local_data / "agentstudio/integration-conflicts")
-    parser.add_argument("--output", type=Path, default=Path(os.environ.get("JOB_RESULTS_DIR", "results")))
+    parser.add_argument("--output", type=Path,
+                        help="Write JSON and Markdown reports here. Defaults to JOB_RESULTS_DIR or results "
+                             "in report mode. Guard mode writes files only with --output.")
     parser.add_argument("--guard", nargs="?", choices=("integration", "review"),
                         const="review" if os.environ.get("AGENT_REVIEW_NAMESPACE") else "integration",
                         help="Report hot files as warnings with card drafts and exit 0. Review also counts the "
@@ -242,14 +266,16 @@ def main():
     if args.guard:
         config = json.loads((Path(__file__).with_suffix(".json")).read_text())
         handled = {r['path'] for r in config['handled']}
-        for manifest in (args.repo / ".agent-studio/append-only-registries").glob("*.json"):
-            registration = json.loads(manifest.read_text())
-            page = args.repo / registration['path']
-            if page.is_file():
+        manifests = (args.repo / ".agent-studio/append-only-registries").glob("*.json")
+        for path, markers in registered_files(json.loads(file.read_text()) for file in manifests):
+            page = args.repo / path
+            if not page.is_file():
+                continue
+            if markers:
                 content = page.read_text()
-                if (content.count(registration['startMarker']) == 1
-                        and content.count(registration['endMarker']) == 1):
-                    handled.add(registration['path'])
+                if any(content.count(marker) != 1 for marker in markers):
+                    continue
+            handled.add(path)
         threshold = config['weeklyCardLimit']
         pending = [review] if review and start <= instant(review["at"]) < end else []
         drafts = {}
@@ -268,6 +294,12 @@ def main():
         report["cardDrafts"] = list(drafts.values())
         for draft in drafts.values():
             print("Card draft: " + json.dumps(draft))
+    summary = f"{report['integratedCards']} cards; {len(conflicts)} conflicts ({source})"
+    if args.output is None:
+        if args.guard:
+            print(summary)
+            return
+        args.output = Path(os.environ.get("JOB_RESULTS_DIR", "results"))
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "registry-hotspots.json").write_text(json.dumps(report, indent=2) + "\n")
     lines = [f"# Registry hotspots: {start.isoformat()} to {end.isoformat()}",
@@ -277,7 +309,7 @@ def main():
         lines += [f"\n## {title}\n", "| File | Count |", "|---|---:|"]
         lines += [f"| {row['path']} | {row['count']} |" for row in report[key]]
     (args.output / "registry-hotspots.md").write_text("\n".join(lines) + "\n")
-    print(f"{report['integratedCards']} cards; {len(conflicts)} conflicts ({source}); reports: {args.output}")
+    print(f"{summary}; reports: {args.output}")
 
 
 if __name__ == "__main__":

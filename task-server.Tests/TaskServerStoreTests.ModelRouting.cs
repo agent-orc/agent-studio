@@ -8,6 +8,34 @@ namespace TaskServer.Tests;
 public sealed partial class TaskServerStoreTests
 {
     [Fact]
+    public async Task Claim_forwards_pending_and_expired_host_evidence_from_the_same_registration()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch.AddDays(1));
+        var routing = new ClaimRoutingAuthority(true);
+        var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }), clock,
+            new ApplicationResultFinalizationSummaryGenerator(), null, null, modelRouteAdmission: routing);
+        await store.InitializeAsync();
+        var (_, project, task) = await SeedReadyTaskAsync(store);
+        await store.SetTaskCliTypeAsync(project.ProjectId, task.TaskId, new("codex", 0), "test", default);
+        await store.SetTaskModelAsync(project.ProjectId, task.TaskId, new(CodexRoutingPolicy.StandardModel, 1), "test", default);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        await ModelAcceptanceTestSupport.AcceptRoutedModelsAsync(store, clock.GetUtcNow().UtcDateTime);
+        var request = new ClaimRequest("runner-a", "instance-a");
+        var first = await store.ClaimAsync(request, "test", default);
+        Assert.Null(first.Lease);
+        Assert.Equal(ModelAcceptanceAdmission.Pending,
+            routing.Requests.Last().Admission("codex", CodexRoutingPolicy.StandardModel));
+        clock.Advance(TimeSpan.FromMinutes(9));
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var second = await store.ClaimAsync(request, "test", default);
+        Assert.Null(second.Lease);
+        Assert.Equal(ModelAcceptanceAdmission.Refused,
+            routing.Requests.Last().Admission("codex", CodexRoutingPolicy.StandardModel));
+    }
+
+    [Fact]
     public async Task Claims_forward_only_current_role_bindings_and_surface_a_typed_wait_before_the_fence()
     {
         using var temp = _fixture.CreateDirectory();

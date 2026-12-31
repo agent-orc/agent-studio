@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Threading.Channels;
 using AgentRunner;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -914,6 +915,7 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
 
     [Theory]
     [InlineData(2.0, 0, null, "load/core 2.00, above the limit of 1.50")]
+    [InlineData(2.0, 2, null, "load/core 2.00, above the limit of 1.50")]
     [InlineData(0.1, 0, "memory available 10%", "memory available 10%")]
     [InlineData(0.1, 5, null, "coding slots 5/5 in use, above the post-merge share of 50%")]
     public async Task DedicatedHostReservesNoCodingSlotWhileItWaitsAndNamesTheCondition(
@@ -967,19 +969,82 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
     }
 
     [Fact]
+    public async Task DedicatedContainerDrainsBothCardsBeforeStartingTheWindow()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var target = (await CreateProjectsAsync())[0];
+        using var host = new FakeHost([target]);
+        var wait = new ReservationWait(host, _root, target, ContainerOptions()) { Occupied = 2, Load = 0.1 };
+
+        await wait.TickAsync();
+        const string reason = "container is busy: 2 coding cards running, the check needs an empty container";
+        Assert.False(wait.HostAdmitsCoding);
+        Assert.Equal(reason, wait.Reservation);
+        Assert.Equal(reason, host.Observations[target.ProjectId].AdmissionReason);
+        Assert.Contains($"post-merge project={target.ProjectId}: post-merge waiting: {reason}", wait.Logs);
+        Assert.True(Assert.Single(host.Claims).PlacementOnly);
+
+        wait.Occupied = 1;
+        await wait.AdvanceAsync(1);
+        Assert.False(wait.HostAdmitsCoding);
+        Assert.Contains("1 coding card running", wait.Reservation);
+        Assert.Empty(host.Runs);
+
+        wait.Occupied = 0;
+        await wait.AdvanceAsync(1);
+        Assert.Contains(host.Runs, run => run.Status == "green");
+        Assert.True(wait.HostAdmitsCoding);
+    }
+
+    [Fact]
+    public async Task DedicatedContainerYieldsItsNextClaimForTheFullYieldWhileACardStillRuns()
+    {
+        var target = (await CreateProjectsAsync())[0];
+        using var host = new FakeHost([target]);
+        var wait = new ReservationWait(host, _root, target, ContainerOptions()) { Occupied = 1, Load = 1.6 };
+        await wait.TickAsync();
+        var bound = PostMergeSchedulingPolicy.CodingReservationBound;
+        var minute = TimeSpan.FromMinutes(1);
+        await wait.PollAfterAsync(bound - minute);
+        Assert.False(wait.HostAdmitsCoding);
+        Assert.All(host.Claims, claim => Assert.True(claim.Dedicated));
+
+        await wait.PollAfterAsync(minute);
+        Assert.True(wait.HostAdmitsCoding);
+        Assert.False(host.Claims.Last().Dedicated);
+        Assert.True(host.Claims.Last().PlacementOnly);
+        Assert.Single(wait.Yields);
+        await wait.PollAfterAsync(bound - minute);
+        Assert.False(host.Claims.Last().Dedicated);
+        Assert.True(wait.HostAdmitsCoding);
+        Assert.Empty(host.Runs);
+
+        await wait.PollAfterAsync(minute);
+        Assert.True(host.Claims.Last().Dedicated);
+        Assert.False(wait.HostAdmitsCoding);
+    }
+
+    private RunnerOptions ContainerOptions()
+    {
+        var options = Options(1.5, dedicated: true);
+        options.CheckContainer = new PostMergeContainer(_root);
+        File.WriteAllText(Path.Combine(_root, "memory.max"), WorkerResourceEnvelope.FullSuiteFallbackBytes.ToString());
+        File.WriteAllText(Path.Combine(_root, "cgroup.procs"), "");
+        return options;
+    }
+
+    [Fact]
     public async Task Container_scheduler_checks_limits_and_closes_claims_for_the_entire_suite()
     {
         if (!OperatingSystem.IsLinux()) return;
         var project = (await CreateProjectsAsync())[0];
         using var host = new FakeHost([project]);
-        var role = new PostMergeContainer(_root);
-        var options = Options(1.5, dedicated: true);
-        options.CheckContainer = role;
+        var options = ContainerOptions();
+        var role = Assert.IsType<PostMergeContainer>(options.CheckContainer);
         string? Detail() => Assert.Single(RunnerCapabilityProbe.Advertise(options, false),
             item => item.Key == CapabilityProtocol.CodingPostMerge).Detail;
         var limit = Path.Combine(_root, "memory.max");
         File.WriteAllText(limit, "8192");
-        File.WriteAllText(Path.Combine(_root, "cgroup.procs"), "");
         var occupied = 1;
         var executions = 0;
         var scheduler = new PostMergeHostScheduler(() => Client(host), _root, () => 5, [], new FakeTimeProvider(Now.AddHours(5)),
@@ -1044,6 +1109,7 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         public string? Memory { get; set; }
         public string? Reservation { get; private set; }
         public bool EverReserved { get; private set; }
+        public IEnumerable<string> Logs => _logs;
         public IEnumerable<string> Yields { get; }
 
         public bool HostAdmitsCoding => HostAdmissionPolicy.ReservePostMergeCapacity(
@@ -1051,13 +1117,16 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
 
         public Task TickAsync() => _scheduler.TickAsync(default);
 
+        public Task PollAfterAsync(TimeSpan elapsed)
+        {
+            _clock.Advance(elapsed);
+            return TickAsync();
+        }
+
         public async Task AdvanceAsync(int minutes)
         {
             for (var minute = 0; minute < minutes; minute++)
-            {
-                _clock.Advance(TimeSpan.FromMinutes(1));
-                await TickAsync();
-            }
+                await PollAfterAsync(TimeSpan.FromMinutes(1));
         }
     }
 

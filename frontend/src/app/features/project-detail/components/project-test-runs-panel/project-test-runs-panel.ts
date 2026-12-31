@@ -2,6 +2,7 @@ import { DatePipe, DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { httpResource } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, HostListener, computed, effect, inject, input, signal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/loading-surface/loading-surface.component';
 import { EmptyStateComponent } from '@studio/ui/components/empty-state/empty-state.component';
 import { PaneTabsComponent } from '@studio/ui/components/pane-tabs/pane-tabs.component';
@@ -26,7 +27,7 @@ function address() {
 
 @Component({
   selector: 'app-project-test-runs-panel',
-  imports: [DatePipe, DecimalPipe, NgTemplateOutlet, DataGridComponent, GridCellDirective, EmptyStateComponent, LoadingSurfaceComponent,
+  imports: [AppTooltipDirective, DatePipe, DecimalPipe, NgTemplateOutlet, DataGridComponent, GridCellDirective, EmptyStateComponent, LoadingSurfaceComponent,
     PaneTabsComponent, StatusIndicatorComponent, FindingRowComponent],
   providers: [FullCheckApi],
   templateUrl: './project-test-runs-panel.html',

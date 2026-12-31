@@ -544,6 +544,48 @@ for (const createAnswer of ['id-only', 'keyed']) test(`bulk create with a ${crea
   assert.match(single.stdout, /^Created DEMO-8 in 0-backlog of Demo\./);
 });
 
+test('bulk create sends each explicit web access choice and leaves the default to Studio', async t => {
+  const f = await fixture(t);
+  const file = path.join(f.home, 'research.json');
+  fs.writeFileSync(file, JSON.stringify([
+    { title: 'Local research', project: 'Demo', mode: 'research', allowWebAccess: false },
+    { title: 'Online research', project: 'Demo', mode: 'research', allowWebAccess: true },
+    { title: 'Default research', project: 'Demo', mode: 'research' },
+  ]));
+  const output = await f.run(['create', file]);
+  assert.equal(output.code, 0, output.stdout + output.stderr);
+  const posts = f.requests.filter(req => req.method === 'POST' && req.route === '/api/tasks/');
+  assert.deepEqual(posts.map(req => req.body.allowWebAccess), [false, true, undefined]);
+});
+
+test('single create sends an explicit web access choice and leaves the default to Studio', async t => {
+  const f = await fixture(t);
+  for (const value of [false, true, undefined]) {
+    const args = ['create', '--project', 'Demo', '--title', 'Research', '--mode', 'research'];
+    if (value !== undefined) args.push('--allow-web-access', String(value));
+    const output = await f.run(args);
+    assert.equal(output.code, 0, output.stdout + output.stderr);
+  }
+  const posts = f.requests.filter(req => req.method === 'POST' && req.route === '/api/tasks/');
+  assert.deepEqual(posts.map(req => req.body.allowWebAccess), [false, true, undefined]);
+});
+
+test('create refuses invalid web access before sending any request', async t => {
+  const f = await fixture(t);
+  const file = path.join(f.home, 'invalid.json');
+  for (const allowWebAccess of ['false', null, 0, [], {}]) {
+    fs.writeFileSync(file, JSON.stringify([{ title: 'First', project: 'Demo' },
+      { id: 'second', title: 'Second', project: 'Demo', allowWebAccess }]));
+    const output = await f.run(['create', file]);
+    assert.equal(output.code, 2);
+    assert.match(output.stdout + output.stderr, /second: allowWebAccess/);
+  }
+  const invalid = await f.run(['create', '--project', 'Demo', '--title', 'Single', '--allow-web-access', 'off']);
+  assert.equal(invalid.code, 2);
+  assert.match(invalid.stdout + invalid.stderr, /--allow-web-access must be true or false/);
+  assert.equal(f.requests.length, 0);
+});
+
 test('bulk create refuses an unknown type or CLI before any write', async t => {
   const f = await fixture(t);
   const file = path.join(f.home, 'invalid.json');

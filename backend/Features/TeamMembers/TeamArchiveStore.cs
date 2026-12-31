@@ -165,10 +165,9 @@ public sealed class TeamArchiveStore(IConfiguration configuration)
     {
         if (_path is null) throw new InvalidOperationException("The team archive requires the installation task repository.");
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = _path }.ToString());
+        var connection = PooledSqliteConnection.Open(new SqliteConnectionStringBuilder { DataSource = _path }.ToString());
         try
         {
-            connection.Open();
             using var schema = Command(connection, null, """
                 CREATE TABLE IF NOT EXISTS figure_points (
                     figure TEXT NOT NULL, team TEXT NOT NULL, version TEXT NOT NULL, week TEXT NOT NULL,

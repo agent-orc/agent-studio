@@ -22,14 +22,14 @@ public sealed class QuickWarmCopyTests : IDisposable
 {
     private const string WarmScript = """
         set -e
+        repo=$PWD
         cd "$QUICK_WARM_DIR" 2>/dev/null || { [ "$1" = start ] || exit 0; }
-        repo=$OLDPWD
         case $1 in
           start)
-            here=$(cd "$repo" && cd "$(dirname "$0")" && pwd)
+            here=$(cd "$(dirname "$0")" && pwd)
             mkdir -p "$QUICK_WARM_DIR/bin"; cd "$QUICK_WARM_DIR"
             cp "$here"/* bin/
-            git -C "${repo:-$OLDPWD}" show "$2:frontend/package-lock.json" > lock
+            git -C "$repo" show "$2:frontend/package-lock.json" > lock
             setsid sleep 600 >/dev/null 2>&1 & echo $! > pid
             echo "$2" > ready ;;
           build)
@@ -78,6 +78,21 @@ public sealed class QuickWarmCopyTests : IDisposable
 
         Assert.Empty(_keepers);
         Assert.False(Directory.Exists(WarmRoot));
+    }
+
+    [Fact]
+    public async Task Start_reads_the_live_commit_even_when_OLDPWD_names_another_repository()
+    {
+        // Set OLDPWD only in the start process so parallel tests keep their own environment.
+        Write("scripts/quick-warm.sh", """
+            if [ "$1" = start ]; then
+              export OLDPWD="$(dirname "$0")"
+              git init -q "$OLDPWD"
+            fi
+
+            """ + WarmScript);
+
+        await StartCopyAsync();
     }
 
     [Fact]

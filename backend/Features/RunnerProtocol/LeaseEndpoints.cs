@@ -1431,13 +1431,10 @@ public static partial class LeaseEndpoints
                         {
                             ExecutionPath = "remote-coding-claim",
                             Request = coding.Request with { Host = new AgentStudio.TaskServer.Contracts.SelectionHost(req.RunnerName) },
-                            HostAccepts = (provider, candidateModel) => UsesProviderFederation(task.ProjectName, provider)
-                                ? FederationCapable(provider)
-                                : capabilityRegistry.AcceptsModel(req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel),
-                            HostAcceptsFallback = (provider, candidateModel) => UsesProviderFederation(task.ProjectName, provider)
-                                ? FederationCapable(provider)
-                                : capabilityRegistry.ModelAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel)
-                                    == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted,
+                            HostAdmission = (provider, candidateModel) => UsesProviderFederation(task.ProjectName, provider)
+                                ? (FederationCapable(provider) ? AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted
+                                    : AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Unavailable)
+                                : capabilityRegistry.ModelAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel),
                             DecisionKey = req.IdempotencyKey,
                         };
                         var selection = modelSelection.Select(claim);
@@ -1502,6 +1499,15 @@ public static partial class LeaseEndpoints
                         }
                         if (quotaPlan.IsDeferred)
                         {
+                            if (quotaPlan.Selection is { Outcome: AgentStudio.TaskServer.Contracts.SelectionOutcome.Wait,
+                                Rule: AgentStudio.TaskServer.Contracts.SelectionRules.HostCapability })
+                            {
+                                QuotaWaitMarker.Clear(task.FolderPath);
+                                quotaAdmissionRecorder.EmitAdmissionDecision(task, quotaPlan, source: "remote-claim", host: req.RunnerId);
+                                RecordRejection(task, "host-capability-missing", quotaPlan.Reason,
+                                    CapabilityProtocol.RouteCapability(quotaPlan.CliType, quotaPlan.Model));
+                                continue;
+                            }
                             if (quotaPlan.Outcome == QuotaAdmissionOutcome.HostCapabilityMissing)
                             {
                                 QuotaWaitMarker.Clear(task.FolderPath);

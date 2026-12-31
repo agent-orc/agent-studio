@@ -96,7 +96,9 @@ public static class QuotaFallbackMarker
         => $"ran on {fallback.To} instead of {fallback.From} ({DescribeWindow(fallback)})";
 
     private static string DescribeWindow(ModelFallbackInfo fallback)
-        => fallback.UsedPct is { } used
+        => fallback.Reason == AgentStudio.TaskServer.Contracts.SelectionRules.HostCapability
+            ? "host sign-in or model access"
+            : fallback.UsedPct is { } used
             ? $"{ProviderPrefix(fallback)}{(fallback.Window ?? "quota").ToLowerInvariant()} {used:0.#} %"
             : fallback.Reason;
 
