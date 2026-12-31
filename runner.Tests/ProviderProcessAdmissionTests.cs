@@ -240,6 +240,54 @@ public sealed class ProviderProcessAdmissionTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => unlimited);
     }
 
+    [Fact]
+    public async Task A_waiting_codex_review_gets_the_next_place_before_a_new_card()
+    {
+        var home = Directory.CreateDirectory(Path.Combine(_root, ".codex")).FullName;
+        File.WriteAllText(Path.Combine(home, "auth.json"), "{}");
+        var clock = new FakeTimeProvider();
+        var pool = new ProviderProcessAdmission(home, Path.Combine(_root, ".claude"), clock, codexLimit: 1);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var running = await pool.AcquireAsync("codex", true, null, timeout.Token);
+        string? reason = null;
+        var review = pool.AcquireAsync("codex", true, value => reason = value, timeout.Token, reviewAspect: true);
+        Assert.Equal(ProviderProcessAdmission.CodexBusy, reason);
+        Assert.False(review.IsCompleted);
+        running.Dispose();
+
+        // The card makes its first synchronous attempt before the review retries.
+        var cardClock = new FakeTimeProvider();
+        var cards = new ProviderProcessAdmission(home, Path.Combine(_root, ".claude"), cardClock, codexLimit: 1);
+        var card = cards.AcquireAsync("codex", true, null, timeout.Token);
+        Assert.False(card.IsCompleted);
+        clock.Advance(TimeSpan.FromMilliseconds(250));
+        using var aspect = await review;
+        Assert.Equal(home, aspect.SourceHome);
+        Assert.True(pool.CodexInventory().Single().Full);
+        Assert.False(card.IsCompleted);
+        aspect.Dispose();
+        cardClock.Advance(TimeSpan.FromMilliseconds(250));
+        using var next = await card;
+        Assert.Equal(home, next.SourceHome);
+    }
+
+    [Fact]
+    public async Task Cancellation_releases_review_priority()
+    {
+        var home = Directory.CreateDirectory(Path.Combine(_root, ".codex")).FullName;
+        File.WriteAllText(Path.Combine(home, "auth.json"), "{}");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var stop = new CancellationTokenSource();
+        using var held = Pool.ReserveCodexSignIn(1);
+        var review = Pool.AcquireAsync("codex", true, null, stop.Token, reviewAspect: true);
+        Assert.False(review.IsCompleted);
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => review);
+        held!.Dispose();
+        using var card = await Pool.AcquireAsync("codex", true, null, timeout.Token);
+        Assert.Equal(home, card.SourceHome);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);

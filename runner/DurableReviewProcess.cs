@@ -493,7 +493,7 @@ internal sealed class DurableReviewProcess
                    ?? throw new InvalidDataException($"Detached review spec is empty: {specPath}");
         var directory = Path.GetDirectoryName(specPath)!;
         var options = WorkerOptions(spec);
-        var workspace = new RemoteReviewWorkspace(options, spec.Subject, spec.Lease, _ => { });
+        var workspace = new RemoteReviewWorkspace(options, spec.Subject, spec.Lease, _ => { }, workerDirectory: directory);
         if (ReadOfferedReceipts(directory) is { } offered) workspace.EnableVerifyReceipts(offered);
         // AGT-3647: an identity from an earlier worker means the daemon started
         // this attempt again after that worker died. The daemon proved the tree

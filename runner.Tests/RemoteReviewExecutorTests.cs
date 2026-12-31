@@ -162,6 +162,13 @@ public sealed class RemoteReviewExecutorTests : IDisposable
         var claim = Claim();
         var clock = new FakeTimeProvider(claim.Lease!.AcquiredAt);
         var slot = state.Create(claim, workspacePath);
+        var activity = new ReviewCodexActivity(slot.WorkerDirectory, logs.Add);
+        Assert.Null(ReviewCodexActivity.Read(slot.WorkerDirectory));
+        activity.Start();
+        Assert.Equal(0, ReviewCodexActivity.Read(slot.WorkerDirectory));
+        using var first = activity.Enter();
+        using (activity.Enter())
+            Assert.Equal(2, ReviewCodexActivity.Read(slot.WorkerDirectory));
         var result = new DetachedReviewResult(
             new ReviewExecutionEvidence(
                 "Pass",
@@ -199,7 +206,7 @@ public sealed class RemoteReviewExecutorTests : IDisposable
             Assert.Single(handler.Renewals);
             return;
         }
-        Assert.Single(handler.Renewals);
+        Assert.Equal(1, Assert.Single(handler.Renewals).CodexSteps);
         Assert.Equal(3, exitCode); // The fixture acknowledges every report as ReviewInfra.
         var report = Assert.Single(handler.Reports);
         Assert.Equal(missing ? "ReviewInfra" : "Pass", report.Outcome);

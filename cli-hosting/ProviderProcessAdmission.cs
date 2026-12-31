@@ -229,44 +229,66 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
     /// </param>
     public async Task<ProviderProcessLease> AcquireAsync(string provider, bool heavy,
         Action<string>? waiting, CancellationToken cancellationToken,
-        Func<string, CancellationToken, Task>? renewWait = null, TimeSpan? maximumWait = null)
+        Func<string, CancellationToken, Task>? renewWait = null, TimeSpan? maximumWait = null,
+        bool reviewAspect = false)
     {
         if (provider == "codex" && !heavy) return new(EntryOne, null);
         if (provider is not ("codex" or "claude")) return new(null, null);
-        string? reported = null;
-        var nextRenewal = DateTimeOffset.MinValue;
-        var started = _clock.GetTimestamp();
-        while (true)
+        FileStream? priority = null;
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var lease = provider == "codex" ? TryCodex() : TryClaude(heavy);
-            if (lease is not null) return lease;
-            var reason = provider == "codex"
-                ? CodexHomes().Any(entry => IsSignedIn(entry.Home)) ? CodexBusy : "codex-sign-in-required"
-                : heavy ? ClaudeBusy : "claude-chat-cap";
-            if (reason != reported)
+            string? reported = null;
+            var nextRenewal = DateTimeOffset.MinValue;
+            var started = _clock.GetTimestamp();
+            while (true)
             {
-                waiting?.Invoke(reason);
-                reported = reason;
-                nextRenewal = DateTimeOffset.MinValue;
+                cancellationToken.ThrowIfCancellationRequested();
+                var lease = provider == "codex" ? TryCodex(reviewAspect, ref priority) : TryClaude(heavy);
+                if (lease is not null) return lease;
+                var reason = provider == "codex"
+                    ? CodexHomes().Any(entry => IsSignedIn(entry.Home)) ? CodexBusy : "codex-sign-in-required"
+                    : heavy ? ClaudeBusy : "claude-chat-cap";
+                if (reason != reported)
+                {
+                    waiting?.Invoke(reason);
+                    reported = reason;
+                    nextRenewal = DateTimeOffset.MinValue;
+                }
+                if (maximumWait is { } limit && _clock.GetElapsedTime(started) >= limit)
+                    throw new ProviderProcessWaitExpiredException(reason, limit);
+                if (renewWait is not null && _clock.GetUtcNow() >= nextRenewal)
+                {
+                    await renewWait(reason, cancellationToken);
+                    nextRenewal = _clock.GetUtcNow().AddSeconds(5);
+                }
+                await Task.Delay(TimeSpan.FromMilliseconds(250), _clock, cancellationToken);
             }
-            if (maximumWait is { } limit && _clock.GetElapsedTime(started) >= limit)
-                throw new ProviderProcessWaitExpiredException(reason, limit);
-            if (renewWait is not null && _clock.GetUtcNow() >= nextRenewal)
-            {
-                await renewWait(reason, cancellationToken);
-                nextRenewal = _clock.GetUtcNow().AddSeconds(5);
-            }
-            await Task.Delay(TimeSpan.FromMilliseconds(250), _clock, cancellationToken);
         }
+        finally { priority?.Dispose(); }
     }
 
-    private ProviderProcessLease? TryCodex()
+    private string ReviewWaitPath => Path.Combine(PoolDirectory, ".review-wait.lock");
+
+    private ProviderProcessLease? TryCodex(bool reviewAspect, ref FileStream? priority)
     {
         if (!Directory.Exists(codexHome) && !Directory.Exists(PoolDirectory)) return null;
         CreatePrivateDirectory(PoolDirectory);
         using var gate = TryLock(Path.Combine(PoolDirectory, ".admission.lock"));
         if (gate is null) return null;
+        // A waiting review holds a shared lock until it owns a heavy place.
+        // The admission gate serializes registration with a card's exclusive
+        // check. Cancellation and process exit both release priority.
+        if (reviewAspect)
+        {
+            if (new FileInfo(ReviewWaitPath).LinkTarget is not null)
+                throw new IOException("Provider process reservation file is linked.");
+            priority ??= File.Open(ReviewWaitPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
+        }
+        else if (File.Exists(ReviewWaitPath))
+        {
+            using var turn = TryLock(ReviewWaitPath);
+            if (turn is null) return null;
+        }
         // CodexHomes is ordered by entry number. Stable sorting breaks ties in that order.
         foreach (var (id, home) in CodexHomes().Where(entry => IsSignedIn(entry.Home))
                      .OrderBy(entry => CountUsed(entry.Home)))

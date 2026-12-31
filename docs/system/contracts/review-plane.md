@@ -41,6 +41,17 @@ and the Task Server validates and records the resulting intent and receipt.
 | `POST /api/v1/review-packages/attempts/{attemptId}/lease/renew` | Extend a package attempt lease. |
 | `POST /api/v1/review-packages/attempts/{attemptId}/report` | Report per-member verdicts and attributed findings of a package attempt. |
 
+AGT-5792: `POST /api/v1/reviews/attempts/{attemptId}/lease/renew` accepts
+optional non-negative integer `codexSteps`. It counts local Codex aspects
+waiting for a sign-in or running under one, including parallel aspects.
+Zero releases review reservations during tools and other provider calls.
+An absent or null value preserves the plan-based estimate of one place on a
+review with a Codex agent. Negative values fail before renewal. The monolith
+records the count with the fenced lease. A duplicate renewal preserves the
+last accepted value. A new lease starts with unknown activity. The standalone
+Task Server accepts the field and has no coding sign-in gate. The response
+remains `ReviewLeaseDto`.
+
 Every attempt write carries `AttemptId`, `Fence`, `AuthorityEpoch`, and `IdempotencyKey`
 (`AttemptWriteReference`). The attempt authority (`AttemptAuthorityService` in
 the monolith; `review_attempts` in the standalone store) is the single writer;

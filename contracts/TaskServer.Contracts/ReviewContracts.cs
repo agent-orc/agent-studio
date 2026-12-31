@@ -569,7 +569,9 @@ public sealed record ReviewLeaseRenewRequest(
     long Fence,
     string IdempotencyKey,
     int RequestedTtlSeconds = 120,
-    long AuthorityEpoch = 0);
+    long AuthorityEpoch = 0,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    int? CodexSteps = null);
 
 /// <summary>
 /// Takeover of one specific ReviewAttempt by the executor that still owns its
