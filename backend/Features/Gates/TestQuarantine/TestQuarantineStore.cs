@@ -88,7 +88,7 @@ public sealed class TestQuarantineStore
 
     public ProjectTestQuarantine Lift(string projectId, string id, string actor, bool owner,
         IReadOnlyList<AgentStudio.OrchestrationDecisions.RedTestLiftRun> runs,
-        IReadOnlyList<string> evidence, DateTimeOffset now)
+        IReadOnlyList<string> evidence, DateTimeOffset now, string? reason = null)
     {
         lock (_gate)
         {
@@ -98,7 +98,7 @@ public sealed class TestQuarantineStore
             if (before.LiftedAtUtc is not null) return before;
             if (MonolithTransitionAdapter.QuarantineLiftRefusal(owner, runs) is { } refusal)
                 throw new InvalidOperationException(refusal);
-            var after = before with { LiftedBy = actor, LiftedAtUtc = now,
+            var after = before with { LiftedBy = actor, LiftedAtUtc = now, LiftReason = reason,
                 ResolvedOn = DateOnly.FromDateTime(now.UtcDateTime), LiftEvidence = evidence,
                 EvidenceRunIds = before.EvidenceRunIds.Concat(evidence).Distinct(StringComparer.Ordinal).ToArray() };
             SaveChange(projectId, state, before, after, "lift", actor, now);

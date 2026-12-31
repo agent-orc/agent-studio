@@ -58,6 +58,29 @@ public static class ModelSelectionPlanner
             request = request with { Pins = pins };
         if (continuation is not null)
             facts = facts with { ShortStepReservePoints = 0, OperatorSwitch = null, ActiveSwitch = null };
+        if (facts.HostAdmission is { } admission)
+        {
+            var cli = string.IsNullOrWhiteSpace(pins.CliType) ? Claude : pins.CliType.Trim().ToLowerInvariant();
+            var primary = PrimaryRoute(cli, pins.Model, pins.ThinkingLevel, facts.Routing);
+            if (cli == Codex && primary.Model is null)
+                primary = primary with { Model = CodexRoutingPolicy.StandardModel };
+            var verdict = admission(cli, primary.Model);
+            if (verdict == ModelAcceptanceAdmission.Pending)
+                return new SelectionResult
+                {
+                    Outcome = SelectionOutcome.Wait, Primary = primary, Route = primary,
+                    Rule = SelectionRules.HostCapability,
+                    Reason = $"The host is still checking its sign-ins and model access for {cli}/{primary.Model ?? "default"}.",
+                };
+            facts = facts with
+            {
+                HostAccepts = (provider, model) => (provider == cli && (model == pins.Model || model == primary.Model)
+                    ? verdict : admission(provider, model)) is ModelAcceptanceAdmission.Accepted or ModelAcceptanceAdmission.Legacy,
+                HostAcceptsFallback = facts.HostAcceptsFallback
+                    ?? ((provider, model) => admission(provider, model) == ModelAcceptanceAdmission.Accepted),
+                HostTimedOut = verdict == ModelAcceptanceAdmission.Refused,
+            };
+        }
         var result = ApplyCostGuard(facts, ApplyFloor(request, facts,
             (continuation is null ? OlderReleaseFallback(request, pins, facts) : null) ?? PlanQuota(request, pins, facts)));
         if (pins.Mode == SelectionPinMode.Hard)
@@ -80,7 +103,7 @@ public static class ModelSelectionPlanner
     /// </summary>
     private static SelectionResult? OlderReleaseFallback(SelectionRequest request, SelectionPins pins, SelectionFacts facts)
     {
-        if (pins.Mode == SelectionPinMode.Hard || facts.HostAccepts is not { } accepts
+        if (facts.HostTimedOut || pins.Mode == SelectionPinMode.Hard || facts.HostAccepts is not { } accepts
             || facts.OlderReleaseSibling is not { } siblingFor || string.IsNullOrWhiteSpace(pins.Model))
             return null;
         var cli = string.IsNullOrWhiteSpace(pins.CliType) ? Claude : pins.CliType.Trim().ToLowerInvariant();
@@ -448,8 +471,12 @@ public static class ModelSelectionPlanner
         // equal-strength provider immediately instead of sitting in the queue
         // until the reset, even inside the configured wait threshold.
         var hostUnavailable = facts.HostAccepts?.Invoke(cli, requestedModel) == false;
-        var unavailable = facts.ProviderUnavailable(cli) ?? facts.AccountQuotaUnavailable(cli) ?? primarySnapshot?.Error
-            ?? (hostUnavailable && !Strict(cli).Blocked ? "host authentication or model acceptance unavailable" : null);
+        var hostReason = facts.HostTimedOut
+            ? "the host gave no sign-in or model answer within 10 minutes of registration"
+            : "host authentication or model acceptance unavailable";
+        var providerIssue = facts.ProviderUnavailable(cli) ?? facts.AccountQuotaUnavailable(cli) ?? primarySnapshot?.Error;
+        var hostSwitch = hostUnavailable && !Strict(cli).Blocked && providerIssue is null;
+        var unavailable = providerIssue ?? (hostSwitch ? hostReason : null);
         bool ProviderAllowed(string provider) => facts.ProviderUnavailable(provider) is null
             && facts.AccountQuotaUnavailable(provider) is null
             && facts.SnapshotFor(provider)?.Error is null
@@ -552,17 +579,18 @@ public static class ModelSelectionPlanner
                 "no configured fallback route is usable", Admission(cli));
         }
 
+        var timeoutDetail = facts.HostTimedOut ? $" {hostReason}." : string.Empty;
         if (route?.RejectedTarget is { } rejectedTarget)
             return Decided(SelectionOutcome.Refused, requestedModel, requestedThinking, SelectionRules.HostCapability,
                 $"Host capability missing on {request.Host?.HostId ?? "claiming host"}: "
-                + $"model-acceptance:{rejectedTarget.CliType}:{rejectedTarget.Model}.", null, Worst(primarySnapshot));
+                + $"model-acceptance:{rejectedTarget.CliType}:{rejectedTarget.Model}.{timeoutDetail}", null, Worst(primarySnapshot));
         if (unavailable is not null && route?.IsFallback != true && hostUnavailable
             && facts.ProviderUnavailable(cli) is null && facts.AccountQuotaUnavailable(cli) is null && primarySnapshot?.Error is null)
         {
             var key = string.IsNullOrWhiteSpace(requestedModel) ? $"provider-auth:{cli}"
                 : $"model-acceptance:{cli}:{requestedModel}";
             return Decided(SelectionOutcome.Refused, requestedModel, requestedThinking, SelectionRules.HostCapability,
-                $"Host capability missing on {request.Host?.HostId ?? "claiming host"}: {key}. {route?.Reason}", null, Worst(primarySnapshot));
+                $"Host capability missing on {request.Host?.HostId ?? "claiming host"}: {key}.{timeoutDetail} {route?.Reason}", null, Worst(primarySnapshot));
         }
         if (unavailable is not null && route?.IsFallback != true)
             return Decided(SelectionOutcome.Wait, requestedModel, requestedThinking, SelectionRules.Capacity,
@@ -579,7 +607,8 @@ public static class ModelSelectionPlanner
         if (route?.IsFallback == true)
         {
             var primaryReset = SelectionQuotaMath.EarliestReset(snapshotFor(cli), nowUtc, caps, blockedOnly: false);
-            var fallbackReason = unavailable is not null ? "provider-unavailable"
+            var fallbackReason = hostSwitch ? SelectionRules.HostCapability
+                : unavailable is not null ? "provider-unavailable"
                 : reserve > 0 && Strict(cli).Blocked && !SelectionQuotaMath.EvaluateCap(primarySnapshot, facts.Caps).Blocked
                     ? "short-step-reserve" : route.FallbackReason ?? (preferFallback ? "operator-preference" : "quota-cap");
             var constrainedWindow = primarySnapshot?.Windows
@@ -597,12 +626,13 @@ public static class ModelSelectionPlanner
                 Outcome = SelectionOutcome.Fallback,
                 Route = new SelectionRoute(route.CliType, route.Model, route.ThinkingLevel),
                 Primary = primary,
-                Rule = unavailable is not null ? SelectionRules.Capacity
+                Rule = hostSwitch ? SelectionRules.HostCapability
+                    : unavailable is not null ? SelectionRules.Capacity
                     : preference?.Active == true ? SelectionRules.OperatorSwitch : SelectionRules.QuotaCap,
                 Reason = unavailable is not null ? $"{cli} unavailable ({unavailable}); switching to {route.CliType}/{route.Model}"
                     : AppendReset(BuildSwitchReason(cli, route), primaryReset)
                       + (fallbackReason == "short-step-reserve" ? $"; preserving {reserve} percentage points for short steps" : ""),
-                ReturnToPrimaryAt = facts.ActiveSwitch?.ReturnToPrimaryAt ?? primaryReset?.ResetAt,
+                ReturnToPrimaryAt = hostSwitch ? null : facts.ActiveSwitch?.ReturnToPrimaryAt ?? primaryReset?.ResetAt,
                 Quota = new SelectionQuota(usedWindow, usedPct, route.PrimaryCap.PaceProjection is { Pace.Mode: "useBy" } pacedPrimary ? pacedPrimary : Worst(snapshotFor(cli)), projectionWarning, windowPaces),
                 Equivalence = new SelectionEquivalence(
                     route.CapabilityClass,
@@ -617,8 +647,8 @@ public static class ModelSelectionPlanner
                     fallbackReason,
                     route.CliType,
                     route.ThinkingLevel,
-                    usedWindow,
-                    usedPct,
+                    hostSwitch ? null : usedWindow,
+                    hostSwitch ? null : usedPct,
                     route.CatalogueVersion),
             };
         }
@@ -735,6 +765,9 @@ public static class ModelSelectionPlanner
     {
         var active = facts.ActiveSwitch;
         if (active?.Rule != SelectionRules.QuotaCap || active.From.CliType != cli) return false;
+        // Older hosts wrote a quota rule even when the only cause was a host refusal.
+        if (active.Reason?.Contains("host authentication or model acceptance unavailable", StringComparison.Ordinal) == true)
+            return false;
         if (snapshot is null || snapshot.Suspicious || !string.IsNullOrWhiteSpace(snapshot.Error)) return true;
         if (SelectionQuotaMath.EvaluateCap(snapshot, facts.Caps).Blocked) return true;
         if (SelectionQuotaMath.EvaluateProjectedBreach(snapshot, facts.Caps, facts.NowUtc, facts.PaceFor)?.Blocked == true) return true;

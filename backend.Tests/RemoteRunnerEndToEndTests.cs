@@ -165,6 +165,8 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
                 {
                     var values = new Dictionary<string, string?>
                     {
+                        // A runner claim must not depend on the test host's installed CLIs or subscriptions.
+                        [AgentStudio.Cli.DemoQuotaSnapshots.ModeKey] = AgentStudio.Cli.DemoQuotaSnapshots.EmptyFixtureMode,
                         ["TaskRepository"] = _workspace,
                         ["WatchPaths:0:Name"] = primaryProjectName ?? ProjectName,
                         ["WatchPaths:0:Path"] = primaryWatchPath ?? _watchPath,

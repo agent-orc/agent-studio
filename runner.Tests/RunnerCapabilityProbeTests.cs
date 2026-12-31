@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Time.Testing;
 using AgentRunner;
 using AgentStudio.TaskServer.Contracts;
 using Xunit;
@@ -55,6 +56,117 @@ public sealed class RunnerCapabilityProbeTests
         Assert.Equal(outcome == "namespace-denied" ? failure : null, proof.NamespaceFailure);
         if (outcome == "namespace-denied") Assert.Contains(failure, capability.Detail);
         if (outcome == "wrong-output") Assert.Contains("unexpected file content", capability.Detail);
+    }
+
+    private static RunnerOptions CodingOptions(string root, string codex) => new()
+    {
+        Role = "coding", CodexCliBin = codex, ServerUrl = "http://localhost:5041",
+        RunnerId = "coding-a", RunnerName = "coding-a", Hostname = "host-a", BackendName = "test",
+        WorkDir = root, BaseBranch = "main",
+    };
+
+    [Theory]
+    [InlineData("denied", false)]
+    [InlineData("ignored", false)]
+    [InlineData("written", true)]
+    public async Task Coding_sandbox_proves_a_write_before_advertising_it(string result, bool ready)
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
+        using var temp = new TempDirectory();
+        var codex = Path.Combine(temp.Path, "codex");
+        ExecutableScript.Write(codex, $$"""
+            #!/bin/sh
+            [ "$1" = -c ] && [ "$2" = 'sandbox_mode="workspace-write"' ] && [ "$3" = sandbox ] || exit 64
+            [ "$4" = --help ] && exit 0
+            shift 3
+            [ "$2" = sandbox_workspace_write.network_access=false ] &&
+            [ "$4" = sandbox_workspace_write.exclude_slash_tmp=true ] &&
+            [ "$6" = sandbox_workspace_write.exclude_tmpdir_env_var=true ] && [ "$7" = -- ] || exit 65
+            shift 7
+            case '{{result}}' in
+                denied) echo 'bwrap: No permissions to create a new namespace.' >&2; exit 1 ;;
+                ignored) exit 0 ;;
+                written) exec "$@" ;;
+            esac
+            """);
+        var options = CodingOptions(temp.Path, codex);
+        var proof = await CodexReviewSandboxProbe.WriteResultsAsync(options, CancellationToken.None);
+        Assert.Equal(ready, proof.Ready);
+        if (result == "denied") Assert.Contains("bwrap:", proof.Detail);
+        var advertised = RunnerCapabilityProbe.Advertise(options, gitPushReady: true,
+            codexResultsWrite: new(proof.Ready, proof.Detail));
+        Assert.Equal(ready ? "ready" : "unavailable",
+            Assert.Single(advertised, item => item.Key == CapabilityProtocol.CodexResultsWrite).Status);
+        Assert.DoesNotContain(CapabilityProtocol.CodexResultsWrite, RunnerCapabilityProbe.CodingHostRequirements(options));
+        Assert.Contains(advertised, item => item.Key == CapabilityProtocol.CodingExecutor && item.Status == "ready");
+    }
+
+    [Fact]
+    public async Task Coding_write_proof_refreshes_on_startup_binary_replacement_and_the_review_interval()
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
+        using var temp = new TempDirectory();
+        var codex = Path.Combine(temp.Path, "codex");
+        var clock = new FakeTimeProvider();
+        var options = CodingOptions(temp.Path, codex);
+        var check = new CodexResultsWriteCheck(options, _ => { });
+        await check.RefreshIfDueAsync(clock, default);
+        Assert.True(check.Changed());
+        Assert.False(check.Current!.Ready);
+        clock.Advance(TimeSpan.FromMinutes(5));
+        await check.RefreshIfDueAsync(clock, default);
+        Assert.False(check.Changed());
+        Assert.False(check.Current!.Ready);
+        ExecutableScript.Write(codex, """
+            #!/bin/sh
+            while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
+            [ $# -gt 0 ] || exit 0
+            shift
+            exec "$@"
+            """);
+        await check.RefreshIfDueAsync(clock, default);
+        Assert.True(check.Changed());
+        Assert.True(check.Current!.Ready);
+        check.Revoke("bwrap: Operation not permitted");
+        Assert.False(check.Current!.Ready);
+        clock.Advance(TimeSpan.FromSeconds(59));
+        await check.RefreshIfDueAsync(clock, default);
+        Assert.True(check.Changed());
+        Assert.False(check.Current!.Ready);
+        await check.RefreshIfDueAsync(clock, default);
+        Assert.False(check.Changed());
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await check.RefreshIfDueAsync(clock, default);
+        Assert.True(check.Changed());
+        Assert.True(check.Current!.Ready);
+    }
+
+    [Theory]
+    [InlineData("codex", RunWebAccess.ReadOnly, true)]
+    [InlineData("codex", RunWebAccess.NoWeb, false)]
+    [InlineData("claude", RunWebAccess.ReadOnly, false)]
+    public void Namespace_denial_overrides_a_results_blocker_only_in_the_Codex_web_sandbox(
+        string provider, string webAccess, bool hostFailure)
+    {
+        using var temp = new TempDirectory();
+        var options = CodingOptions(temp.Path, "codex");
+        var at = new FakeTimeProvider().GetUtcNow().UtcDateTime;
+        var lease = new RunLeaseInfoDto("AGT-WEB", options.RunnerId, options.RunnerId, "test-host",
+            Environment.ProcessId, "test", "lease-web", 1, at, at.AddMinutes(2),
+            AttemptId: "attempt-web");
+        var workspace = new GitWorkspace(options, lease.TaskKey, _ => { });
+        const string error = "bwrap: No permissions to create a new namespace, "
+            + "likely because the kernel does not allow non-privileged user namespaces.";
+        var output = $$$"""
+            {"type":"item.completed","item":{"type":"command_execution","exit_code":1,"aggregated_output":"{{{error}}}"}}
+            {"type":"item.completed","item":{"type":"agent_message","text":"Failed to write file /tmp/results/status.md\n[[TASK_BLOCKED:results-directory-write-failure]]"}}
+            """;
+        var execution = RemoteTaskRunner.ClassifyDetachedResult(lease, workspace, new ProcessResult(0, output, ""),
+            false, 0, new CliSelection.Selection(provider, provider, null, null, true, "test"), webAccess: webAccess).Result;
+
+        Assert.Equal(hostFailure ? RunOutcomeKind.EnvironmentFailure : RunOutcomeKind.Blocked, execution.Outcome.Kind);
+        Assert.Equal(hostFailure, execution.Decision.IsInfrastructureOutcome);
+        Assert.Equal(hostFailure ? error : null, execution.Decision.RawFacts.CodexSandboxFailure);
     }
 
     [Fact]

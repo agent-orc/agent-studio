@@ -361,14 +361,23 @@ is the card's one-based position as a string. An optional `summary` string of
 at most 1,000 characters becomes the card's planning summary. An optional
 `shortVersion` gives the reader up to three sentences in 280 characters. The CLI checks lengths before the first write.
 
-Each card's `title`, `project`, `mode`, `type` (`bug`, `feature` or `chore`,
+Set `"allowWebAccess": false` on a card in the file or use
+`--allow-web-access false` for a single card to turn off web access.
+Use `true` to turn it on. The file requires a JSON boolean. A quoted value
+such as `"false"` makes `create` exit 2 with `invalid-card` and the card's
+local id before it creates any cards. The option accepts only `true` or
+`false`. If you omit the field or option, the CLI omits `allowWebAccess`
+from the request. Studio enables web access by default for research cards
+and disables it for other modes. You can set web access only at creation.
+
+Each card's `title`, `project`, `mode`, `allowWebAccess`, `type` (`bug`, `feature` or `chore`,
 default `chore`), `level`, `cli`, `model`, `prompt`, `summary` and `shortVersion` go to the
-create route as `title`, the project's watch path, `mode`, `taskType`,
+create route as `title`, the project's watch path, `mode`, `allowWebAccess`, `taskType`,
 `thinkingLevel`, `cliType` and `agent`, `model`, `promptMarkdown`,
 `summary` and `shortVersion`. A given `model` and `level` are stored as explicit choices. Without
 `model`, Studio recommends one and may substitute a quota fallback route.
 
-The fields of a card in the file are `id`, `title`, `project`, `mode`, `type`
+The fields of a card in the file are `id`, `title`, `project`, `mode`, `allowWebAccess`, `type`
 (`bug`, `feature` or `chore`), `level`, `cli`, `model`, `prompt`, `summary`,
 `shortVersion`, `dependsOn` and `relatedTo`. Any other field name is refused before the
 first card is created: `create` exits 2 with `unknown-field` and names the
@@ -377,7 +386,7 @@ stored by the create request itself, so the brief check finds it when the card
 enters Ready; a card without a `summary` is created as before. `dependsOn` and `relatedTo` name local ids of the same file
 or keys of existing cards, such as `AGT-4732`; `relatedTo` replaces the card's
 related list. `create` validates duplicate ids, unknown local ids, cycles,
-`type`, `cli` and the existence of every named existing card before any mutation (an unknown
+`type`, `cli`, `allowWebAccess` and the existence of every named existing card before any mutation (an unknown
 card exits 5 with `unknown-card`).
 
 `create` takes each card's stable key from the create answer's `taskKey`
@@ -586,7 +595,7 @@ The existing advanced operator commands remain available:
 | `accept --batch <items.json> [--source <text>] [--project <p>] [--no-wait]` | `POST` and `GET /api/auth/operator-session/batches` | Override acceptances for the Owner's confirmation; needs an elevated operator session with `cards.accept-override`. Each item is `{ "card", "reason", "reservation", "project" }`; see [Archive](#archive) for the batch flow. |
 | `archive <card>... --reason <text>` | `.../attention`, `POST /api/tasks/{card}/move` per card | See [Archive](#archive). |
 | `archive --batch <items.json> [--source <text>] [--project <p>] [--no-wait]` | `POST` and `GET /api/auth/operator-session/batches` | Protected cards only, for the Owner's confirmation; needs an elevated operator session with `cards.archive-override`. See [Archive](#archive). |
-| `create --project <p> --title <t> [--ready] [--prompt-file <f>] [--type bug\|feature\|chore] [--cli <cli>] [--mode <mode>] [--model <model>] [--thinking <level>] [--depends-on <key>]... [--id <slug>] [--summary <text>] [--short-version <text>]` | `GET /api/watch-paths`, `POST /api/tasks/`, on an older Studio without `taskKey` `GET /api/tasks/{id}`, with `--depends-on` also `PUT .../references` and a fenced `.../move` | `--ready` creates in `2-ready`, otherwise `0-backlog`. `--mode`, `--model` and `--thinking` are the bulk file's `mode`, `model` and `level`. Every `--depends-on` card must exist; a card with dependencies is created in Backlog, gets its edges, and only then moves to Ready. `--short-version` sets the first text readers see, up to three sentences and 280 characters. `--summary` sets the planning summary (at most 1,000 characters). Prints the new card key, from the answer's `taskKey` or the detail's `info.key`. |
+| `create --project <p> --title <t> [--ready] [--prompt-file <f>] [--type bug\|feature\|chore] [--cli <cli>] [--mode <mode>] [--allow-web-access true\|false] [--model <model>] [--thinking <level>] [--depends-on <key>]... [--id <slug>] [--summary <text>] [--short-version <text>]` | `GET /api/watch-paths`, `POST /api/tasks/`, on an older Studio without `taskKey` `GET /api/tasks/{id}`, with `--depends-on` also `PUT .../references` and a fenced `.../move` | `--ready` creates in `2-ready`, otherwise `0-backlog`. `--mode`, `--model` and `--thinking` are the bulk file's `mode`, `model` and `level`. `--allow-web-access` sets `allowWebAccess` at creation. Research cards default to web access on. Every `--depends-on` card must exist; a card with dependencies is created in Backlog, gets its edges, and only then moves to Ready. `--short-version` sets the first text readers see, up to three sentences and 280 characters. `--summary` sets the planning summary (at most 1,000 characters). Prints the new card key, from the answer's `taskKey` or the detail's `info.key`. |
 | `title <card> <title>` | `.../attention`, `PUT /api/tasks/{card}/title` | |
 | `attempts <card> [--project <p>]` | `GET /api/attempts/tasks/{card}`; for a legacy card without attempts under its key, the same route with its task key or id | Current (`*`) and earlier run and review attempts: state, outcome, runner, start, lease expiry, pending completion and since when, result branch, terminal reason. See [Single-card operations](#single-card-operations). Needs `workspace.operate`. |
 | `park <card> --reason <text> [--stop]` | `GET /api/attempts/tasks/{card}`, `.../attention`, `POST /api/tasks/{card}/park`; with `--stop` and a live run first `POST /api/tasks/{card}/stop` | Holds the card out of dispatch in its lane. `run-live` (6) with a live run and no `--stop`. Operation `card.requeue`. |

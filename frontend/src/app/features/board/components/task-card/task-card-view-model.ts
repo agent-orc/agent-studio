@@ -1697,6 +1697,10 @@ export function buildCompactReason(job: TaskInfo, stalled: StalledTaskState | nu
     const queue = job.liveStatus?.queue;
     return { tone: 'neutral' as const, label: capacityWaitHeadline(queue?.since), detail: null, note: queue?.reason };
   }
+  const integration = job.liveStatus?.queue;
+  if (job.state === TaskState.AutoReview && integration?.state === 'integration') {
+    return { tone: 'neutral', label: 'Waiting for delivery integration', detail: null, note: integration.reason };
+  }
   const issue = buildOutcomeIssueBadge(job);
   if (issue) return { tone: issueTone(issue.tone), label: issue.label, detail: issue.tooltip };
   if (stalled) return { tone: 'warning' as const, label: stalled.label, detail: stalled.tooltip };

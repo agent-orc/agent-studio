@@ -7,6 +7,7 @@ import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.d
 import { CapabilityHealthComponent } from '../capability-health/capability-health';
 import { GitTokenCapabilityComponent } from '../git-token-capability/git-token-capability';
 import { HostWorkloadSummaryComponent } from '../host-workload-summary/host-workload-summary';
+import { hostSandboxChecks, HostSandboxChecksComponent } from '../host-sandbox-checks/host-sandbox-checks';
 import { HostTelemetryHistoryComponent } from '../host-telemetry-history/host-telemetry-history';
 import { HostFilesystemListComponent } from '../host-filesystem-list/host-filesystem-list';
 import { HostReleaseIdentityComponent } from '../host-release-identity/host-release-identity';
@@ -15,6 +16,7 @@ import { RemoteHostDetailSummaryComponent } from '../remote-host-detail-summary/
 import { HostCredentialsComponent } from '../host-credentials/host-credentials';
 import { ReviewRestartHistoryComponent } from '../review-restart-history/review-restart-history';
 import { ReviewHostUpdateComponent } from '../review-host-update/review-host-update';
+import { capabilityReady } from '../../models/host-readiness';
 import { roleSlotTotal } from '../../models/role-slots';
 import type { DetailSection, HostDetailLink } from '../../models/host-detail-link';
 import {
@@ -91,6 +93,7 @@ interface Meter {
     GitTokenCapabilityComponent,
     HostWorkloadSummaryComponent,
     HostTelemetryHistoryComponent,
+    HostSandboxChecksComponent,
     HostFilesystemListComponent,
     HostReleaseIdentityComponent,
     RuntimeCapacityEditorComponent,
@@ -354,13 +357,7 @@ export class RemoteHostCardComponent {
   });
   readonly loadLabel = computed(() => this.loadPct() === null ? null : `${this.loadPct()}%`);
   readonly detailId = computed(() => `remote-host-detail-${this.host().id.replace(/[^a-zA-Z0-9_-]/g, '-')}`);
-  readonly healthyCapabilityCount = computed(() => {
-    const health = this.host().capabilityHealth ?? [];
-    if (!health.length) return this.host().capabilities.length;
-    return health.filter(capability => capability.isFresh
-      && capability.healthState === 'healthy'
-      && capability.advertisedStatus === 'ready').length;
-  });
+  readonly sandboxChecks = computed(() => hostSandboxChecks(this.roles().length ? this.roles() : [this.host()]));
   readonly unavailableAuthCount = computed(() =>
     this.providerAuthBadges().filter(auth => auth.state === 'unavailable').length);
   readonly cliDriftCount = computed(() => this.host().installedClis?.filter(cli => cli.isBelowTarget).length ?? 0);
@@ -385,11 +382,13 @@ export class RemoteHostCardComponent {
   readonly connectionSummary = computed(() =>
     `${this.daemonLabel()} · Task Server ${this.taskServerRouteLabel()} · ${this.heartbeatLabel()}`);
   readonly capabilitySummary = computed(() => {
-    const ok = this.healthyCapabilityCount();
-    const unavailable = this.unavailableAuthCount();
-    if (this.cliDriftCount()) return `${ok} capabilities ok · ${this.cliDriftCount()} CLI update due`;
-    if (unavailable) return `${ok} capabilities ok · ${unavailable} auth unavailable`;
-    return `${ok} ${ok === 1 ? 'capability' : 'capabilities'} ok`;
+    const host = this.host();
+    const ok = host.capabilityHealth?.length ? host.capabilityHealth.filter(capabilityReady).length : host.capabilities.length;
+    const items = this.sandboxChecks().filter(check => !check.ready).map(check => check.label);
+    items.push(`${ok} ${ok === 1 ? 'capability' : 'capabilities'} ok`);
+    if (this.cliDriftCount()) items.push(`${this.cliDriftCount()} CLI update due`);
+    if (this.unavailableAuthCount()) items.push(`${this.unavailableAuthCount()} auth unavailable`);
+    return items.join(' · ');
   });
   readonly capacitySummary = computed(() => {
     const total = this.roleSlotCapacity();

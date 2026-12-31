@@ -167,7 +167,15 @@ for (const width of [1280, 390]) {
       }
     };
     await checkSuiteLayout();
+    const bar = panel.getByRole('button', { name: /interrupted/i });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await bar.hover();
+    await expect(page.getByRole('tooltip')).toContainText(/interrupted/i);
+    await expect(page.getByRole('tooltip')).toHaveCSS('animation-duration', '0s');
     await capture('overview');
+    await bar.press('Escape');
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     await panel.getByRole('button',{name:'Open the check'}).click();
     await expect(panel.getByText('FIX-81')).toBeVisible();
     await expect(page).toHaveURL(/run=run-0/);
@@ -204,6 +212,9 @@ for (const width of [1280, 390]) {
     await expect(page).toHaveURL(/view=red/);
     await expect(page).not.toHaveURL(/test=80/);
     await expect(panel.getByText('Flaky', {exact:true})).toBeVisible();
+    const history = panel.getByRole('img', { name: /^Recent checks, oldest first:/ }).first();
+    await history.getByText('×', { exact: true }).hover();
+    await expect(page.getByRole('tooltip')).toHaveText('failed');
     await capture('red');
     await panel.getByRole('button',{name:'Record the cause'}).first().click();
     await panel.getByRole('textbox').fill('The migration did not run.');
@@ -226,7 +237,13 @@ for (const width of [1280, 390]) {
     }
     await expect(panel).toContainText('The migration did not run.');
     await panel.getByRole('button',{name:'Create card'}).click();
-    await expect(panel.getByText('FIX-82')).toBeVisible();
+    const newCard = panel.getByRole('link', { name: 'FIX-82', exact: true });
+    await newCard.focus();
+    await expect(newCard).toHaveAccessibleDescription('FIX-82');
+    await capture('card');
+    await newCard.press('Escape');
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+    await expect(newCard).toBeFocused();
     await panel.getByRole('button',{name:'Mute for a week'}).first().click();
     await expect(panel).toContainText('Muted until');
     await capture('muted');

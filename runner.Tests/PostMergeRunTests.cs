@@ -14,6 +14,25 @@ public sealed class PostMergeRunTests
     private static readonly DateTimeOffset Now = new(2026, 10, 27, 12, 0, 0, TimeSpan.Zero);
 
     [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, true)]
+    public void CodingReservationDependsOnWhetherTheDedicatedHostNeedsAnEmptyContainer(
+        bool dedicated, bool container, bool reserves)
+        => Assert.Equal(reserves, AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy
+            .ReservesCodingCapacity(dedicated, container));
+
+    [Theory]
+    [InlineData(false, false, false, false)]
+    [InlineData(true, false, false, true)]
+    [InlineData(true, true, false, false)]
+    [InlineData(true, false, true, false)]
+    public void DedicatedClaimRequiresAUsablePlanAndAWindowOutsideItsYield(
+        bool dedicated, bool refused, bool yielding, bool requests)
+        => Assert.Equal(requests, AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy
+            .RequestsDedicatedWindow(dedicated, refused, yielding));
+
+    [Theory]
     [InlineData(2, 14, 30, false, false)]
     [InlineData(2, 15, 30, true, true)]
     [InlineData(2, 15, 24, false, true)]
@@ -415,7 +434,7 @@ public sealed class PostMergeRunTests
     [InlineData(null)]
     [InlineData(PostMergeWindowSuiteModes.Affected)]
     [InlineData(PostMergeWindowSuiteModes.Routine)]
-    public void MergeWindowNeverContainsANightlySuite(string? mode)
+    public void OrdinaryMergeWindowLeavesOutNightlySuites(string? mode)
     {
         foreach (var path in new[] { "docs/a.md", "global.json" })
         {

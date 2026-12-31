@@ -884,16 +884,27 @@ public sealed class GitStateIndexService : BackgroundService
             _repoSlots.Release();
             var elapsedMs = stopwatch.ElapsedMilliseconds;
             var report = new GitIndexRunReport(state.ProjectName, trigger, run.Outcome, spawns,
-                elapsedMs, run.ConfigCaptured, run.Attempted?.Version, commands, processFailure, run.Error);
+                elapsedMs, run.ConfigCaptured, run.Attempted?.Version, commands, processFailure, run.Error,
+                run.Timer.ToSteps(), run.CardRowsWritten, run.CardRowsDeleted);
             _logger.LogInformation(
-                "git-index-run repository={Repository} spawns={Spawns} ms={ElapsedMs} trigger={Trigger} outcome={Outcome} inputVersion={InputVersion} commands=[{Commands}] processFailure={ProcessFailure} error={Error}",
+                "git-index-run repository={Repository} spawns={Spawns} ms={ElapsedMs} trigger={Trigger} outcome={Outcome} inputVersion={InputVersion} readTasksMs={ReadTasksMs} captureInputMs={CaptureInputMs} projectionMs={ProjectionMs} cardFactPassMs={CardFactPassMs} storePublishMs={StorePublishMs} cardRowsWritten={CardRowsWritten} cardRowsDeleted={CardRowsDeleted} commands=[{Commands}] processFailure={ProcessFailure} error={Error}",
                 report.ProjectName, report.Spawns, report.ElapsedMs, report.Trigger, report.Outcome,
-                report.InputVersion, report.Commands, report.ProcessFailure, report.Error);
-            if (elapsedMs >= _options.SlowRunWarnMs.TotalMilliseconds)
+                report.InputVersion, report.Steps.ReadTasksMs, report.Steps.CaptureInputMs,
+                report.Steps.ProjectionMs, report.Steps.CardFactPassMs, report.Steps.StorePublishMs,
+                report.CardRowsWritten, report.CardRowsDeleted,
+                report.Commands, report.ProcessFailure, report.Error);
+            if (elapsedMs >= _options.SlowRunWarnMs.TotalMilliseconds && slowest is null)
+            {
+                var slowestStep = report.Steps.Slowest();
+                _logger.LogWarning(
+                    "git-index-run-slow repository={Repository} ms={ElapsedMs} slowestStep={Step} slowestMs={SlowMs}",
+                    state.ProjectName, elapsedMs, slowestStep?.Step ?? "n/a", slowestStep?.Ms ?? 0);
+            }
+            else if (elapsedMs >= _options.SlowRunWarnMs.TotalMilliseconds)
             {
                 _logger.LogWarning(
                     "git-index-run-slow repository={Repository} ms={ElapsedMs} slowestCommand={Command} slowestCount={Count} slowestMs={SlowMs}",
-                    state.ProjectName, elapsedMs, slowest?.Command ?? "n/a", slowest?.Count ?? 0, slowest?.Ms ?? 0);
+                    state.ProjectName, elapsedMs, slowest!.Value.Command, slowest.Value.Count, slowest.Value.Ms);
             }
             RecordRunHealth(state, run.Outcome, spawns, slowest);
             try
@@ -953,12 +964,16 @@ public sealed class GitStateIndexService : BackgroundService
         // Await it without occupying a worker or recording a blocking refresh
         // wait while the host is starting other services.
         await _scanner.WaitForFirstPublicationAsync(deadline.Token).ConfigureAwait(false);
-        var tasksForRepo = TaskProjectionCards.Select(ReadTasks(state), _logger);
+        TaskInfo[] tasksForRepo;
+        using (run.Timer.Measure(GitIndexRunStep.ReadTasks))
+            tasksForRepo = TaskProjectionCards.Select(ReadTasks(state), _logger);
         SidecarFileGeneration.Repair();
         var effectiveConfig = ResolveConfig(state, run);
         PublishOrigin(state, effectiveConfig);
         using var configScope = GitConfigScope.Begin(state.RepositoryPath, effectiveConfig.OriginUrl);
-        var input = CaptureInput(state, tasksForRepo, effectiveConfig.Signature);
+        RepoInput input;
+        using (run.Timer.Measure(GitIndexRunStep.CaptureInput))
+            input = CaptureInput(state, tasksForRepo, effectiveConfig.Signature);
         run.Attempted = input;
         var restoreChecked = TryConfirmRestored(state, input, out var confirmed);
         if (confirmed) return "confirmed";
@@ -966,17 +981,24 @@ public sealed class GitStateIndexService : BackgroundService
         if (changeDriven && !restoreChecked
             && (Volatile.Read(ref state.LastErrorReason) is null && input == state.LastPublishedInput
                 || trigger == "task-event" && input == state.LastFailedInput))
-            return PassWithoutGeneration(state, tasksForRepo, deadline.Token);
+            return PassWithoutGeneration(state, tasksForRepo, run, deadline.Token);
         if (changeDriven || restoreChecked)
             _projectionCache.MarkRefreshing(state.WatchPath);
         long invalidation;
         lock (state.Gate) invalidation = state.InvalidationVersion;
-        var projection = await _buildProjection(tasksForRepo)
-            .WaitAsync(deadline.Token).ConfigureAwait(false);
+        TaskListGitProjection projection;
+        using (run.Timer.Measure(GitIndexRunStep.Projection))
+            projection = await _buildProjection(tasksForRepo)
+                .WaitAsync(deadline.Token).ConfigureAwait(false);
         // Compare like with like: the input was captured from the
         // de-duplicated cards, so a raw re-read would differ whenever a
         // duplicate id exists and mark every run superseded forever.
-        var after = CaptureInput(state, TaskProjectionCards.Select(ReadTasks(state)), effectiveConfig.Signature);
+        TaskInfo[] tasksAfter;
+        using (run.Timer.Measure(GitIndexRunStep.ReadTasks))
+            tasksAfter = TaskProjectionCards.Select(ReadTasks(state));
+        RepoInput after;
+        using (run.Timer.Measure(GitIndexRunStep.CaptureInput))
+            after = CaptureInput(state, tasksAfter, effectiveConfig.Signature);
         lock (state.Gate)
         {
             var superseded = state.Disposed || after != input
@@ -1013,9 +1035,14 @@ public sealed class GitStateIndexService : BackgroundService
 
         // S3: the card facts of this generation, computed before the publish
         // so they commit and swap with it.
-        var pass = _cardFacts?.Prepare(state.ProjectName, tasksForRepo, projection, deadline.Token);
+        GitCardFactPass? pass;
+        using (run.Timer.Measure(GitIndexRunStep.CardFactPass))
+            pass = _cardFacts?.Prepare(state.ProjectName, tasksForRepo, projection, deadline.Token);
         var gitStateAt = _timeProvider.GetUtcNow();
-        var stored = PublishToStore(state, input, effectiveConfig, projection, tasksForRepo, gitStateAt, pass?.Write);
+        bool stored;
+        using (run.Timer.Measure(GitIndexRunStep.StorePublish))
+            stored = PublishToStore(state, input, effectiveConfig, projection, tasksForRepo, gitStateAt,
+                pass?.Write, run);
         lock (state.Gate)
         {
             if (state.Disposed) return "disposed";
@@ -1048,11 +1075,14 @@ public sealed class GitStateIndexService : BackgroundService
     /// its facts under the current generation. Returns <c>unchanged</c> when it
     /// started no Git process, else <c>facts</c>.
     /// </summary>
-    private string PassWithoutGeneration(RepoState state, TaskInfo[] tasks, CancellationToken cancellationToken)
+    private string PassWithoutGeneration(RepoState state, TaskInfo[] tasks, RunContext run,
+        CancellationToken cancellationToken)
     {
         if (_cardFacts is null) return "unchanged";
         var projection = _projectionCache.ReadCacheOnly(tasks);
-        var pass = _cardFacts.Prepare(state.ProjectName, tasks, projection, cancellationToken);
+        GitCardFactPass? pass;
+        using (run.Timer.Measure(GitIndexRunStep.CardFactPass))
+            pass = _cardFacts.Prepare(state.ProjectName, tasks, projection, cancellationToken);
         if (pass is null) return "unchanged";
         _cardFacts.WriteWithoutGeneration(pass);
         long generation;
@@ -1164,7 +1194,8 @@ public sealed class GitStateIndexService : BackgroundService
     /// it costs restart persistence only and is logged and recorded.
     /// </summary>
     private bool PublishToStore(RepoState state, RepoInput input, GitEffectiveConfig config,
-        TaskListGitProjection projection, TaskInfo[] tasks, DateTimeOffset publishedAt, GitCardFactsWrite? cardFacts)
+        TaskListGitProjection projection, TaskInfo[] tasks, DateTimeOffset publishedAt, GitCardFactsWrite? cardFacts,
+        RunContext run)
     {
         if (_factStore is not { IsAvailable: true }) return false;
         long epoch;
@@ -1192,6 +1223,8 @@ public sealed class GitStateIndexService : BackgroundService
             if (result.Outcome == GitFactPublishOutcome.Published)
             {
                 lock (state.Gate) state.StoreGeneration = result.Generation;
+                run.CardRowsWritten = result.CardRowsWritten;
+                run.CardRowsDeleted = result.CardRowsDeleted;
                 return true;
             }
             else if (result.Outcome == GitFactPublishOutcome.RejectedStaleEpoch)
@@ -1437,6 +1470,9 @@ public sealed class GitStateIndexService : BackgroundService
         public bool ConfigCaptured;
         public string Outcome = "failed";
         public string? Error;
+        public readonly GitIndexRunStepTimer Timer = new();
+        public int CardRowsWritten;
+        public int CardRowsDeleted;
     }
 
     private sealed record RepoInput(string RepositoryPath, GitRefSignature Refs, string RefFingerprint,
@@ -1466,7 +1502,8 @@ public sealed record GitStateRepositoryStatus(
 
 /// <summary>One finished index run, for tests and diagnostics.</summary>
 internal sealed record GitIndexRunReport(string ProjectName, string Trigger, string Outcome, int Spawns,
-    long ElapsedMs, bool ConfigCaptured, string? InputVersion, string Commands, string? ProcessFailure, string? Error);
+    long ElapsedMs, bool ConfigCaptured, string? InputVersion, string Commands, string? ProcessFailure, string? Error,
+    GitIndexRunSteps Steps, int CardRowsWritten, int CardRowsDeleted);
 
 /// <summary>Tunable knobs for <see cref="GitStateIndexService"/>, all with safe defaults.</summary>
 public sealed record GitStateIndexOptions(

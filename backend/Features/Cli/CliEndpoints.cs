@@ -114,15 +114,13 @@ public static class CliEndpoints
             };
             return Results.Ok(selection.Select(new ModelSelectionCall(request,
                 "task-server-claim",
-                HostAccepts: (provider, model) => !input.UnavailableProviders.Contains(provider)
-                    && input.AcceptedRoutes.Any(route => route.CliType == provider
-                        && (string.IsNullOrWhiteSpace(model) || route.Model == model)),
-                HostAcceptsFallback: (provider, model) => !input.UnavailableProviders.Contains(provider)
-                    && input.AcceptedRoutes.Any(route => route.CliType == provider
-                        && (string.IsNullOrWhiteSpace(model) || route.Model == model)),
+                HostAccepts: input.Accepts,
                 CorrectnessFloor: request.Consumer == AgentStudio.TaskServer.Contracts.SelectionConsumers.Coding
                     ? () => routing.CorrectnessFloor(request.TaskType, task?.Title ?? request.TaskTitle, request.TaskPrompt) : null,
-                DecisionKey: request.AttemptId, RecordEveryCall: true)).Result);
+                DecisionKey: request.AttemptId, RecordEveryCall: true)
+            {
+                HostAdmission = input.HostProbes is null ? null : input.Admission,
+            }).Result);
         }).WithMetadata(ModelSelectionServiceEndpoint.Instance);
         app.MapGet("/api/model-selection/policy", (ModelSelectionPolicyStore policy) => Results.Ok(policy.Get()));
         // AGT-4746: prefer one provider for new and waiting coding cards until a time or a quota level.

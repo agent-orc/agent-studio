@@ -295,10 +295,9 @@ public sealed partial class StudioDecisionStore
     {
         if (_versionsPath is null) throw new InvalidOperationException("Version sets require the installation task repository.");
         Directory.CreateDirectory(Path.GetDirectoryName(_versionsPath)!);
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = _versionsPath }.ToString());
+        var connection = PooledSqliteConnection.Open(new SqliteConnectionStringBuilder { DataSource = _versionsPath }.ToString());
         try
         {
-            connection.Open();
             using var schema = Command(connection, null, VersionSchema + ImpactSchema);
             schema.ExecuteNonQuery();
             return connection;

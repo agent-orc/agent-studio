@@ -29,7 +29,7 @@ Use the returned stable `projectId` as `{project}`.
 | `POST /{project}/claim` | `runner.claim` | Send `{repositoryUrl, branch, readTip, occupiedSlots, loadPerCore, recoveryOwner?, placementOnly?, maxLoadPerCore?, dedicated?}`. The locator and branch must match discovery, `readTip` is the 40-hex commit from a successful authenticated branch probe, `occupiedSlots` is a nonnegative integer counting the claiming runner's own coding slots (AGT-5344), and `loadPerCore` is a nonnegative number or null. Supply `recoveryOwner` only when resuming a local receipt journal. The optional boolean `placementOnly` defaults to false. The optional `maxLoadPerCore` is the claiming host's own load limit from 0.1 to 4.0 and defaults to 0.5; a value outside the range is refused. The optional boolean `dedicated` defaults to false, see [Dedicated host](#dedicated-host-and-load-limit). `200` returns `{id, expiresAtUtc, placementOnly}`. `204` means no grant, including contention or failed admission. `404` means the project is unavailable to the caller or has no eligible target. |
 | `POST /{project}/grant` | `runner.lease` | No body. `200` returns the same grant ID and permissions with a renewed expiry. A stale or missing grant, stale registration or an unavailable envelope returns `409`. The owner retries other failures as described below the table. |
 | `POST /{project}/grant?release=true` | `runner.lease` | No body. `204` releases the current grant or acknowledges a stale or repeated release without affecting its successor. |
-| `GET /{project}` | `runner.claim` | `200` returns `PostMergeProjectState`, including pending window, active and historical receipts, test selection, quarantines and holds. `quarantineCheckRequests` lists the fresh runs Studio requested for held quarantines (`{tipSha, requestedAtUtc, reason, quarantineIds}`, the last 16), and `quarantineChecks` lists the check each held quarantine waits for (`{quarantineId, awaitedCheck, repairTips}`, where `awaitedCheck` is 1, 2 or null when both passed). Each entry of `holds` has the text `awaitedCheck`, and a hold refusal ends with it; `quarantines` does not repeat it, because review plans and gate requests copy and digest those entries (AGT-5683). While the live version of the project is below its goal, `windowMaxMerges` is 1 and `windowSuites` is `routine` (AGT-5585). A coding instance without current custody receives `409`. |
+| `GET /{project}` | `runner.claim` | `200` returns `PostMergeProjectState`, including pending window, active and historical receipts, test selection, quarantines and holds. `quarantineCheckRequests` lists the fresh runs Studio requested for held quarantines (`{tipSha, requestedAtUtc, reason, quarantineIds, nightlySuiteIds}`, the last 16), and `quarantineChecks` lists the check each held quarantine waits for (`{quarantineId, awaitedCheck, repairTips, nightlySuiteId}`, where `awaitedCheck` is 1, 2 or null when both passed). Each entry of `holds` has the text `awaitedCheck`, and a hold refusal ends with it; `quarantines` does not repeat it, because review plans and gate requests copy and digest those entries (AGT-5683). While the live version of the project is below its goal, `windowMaxMerges` is 1 and `windowSuites` is `routine` (AGT-5585). A coding instance without current custody receives `409`. |
 
 Studio validates the probe fields against the registered target. The coding host
 performs the authenticated Git probe with its own repository credentials. After
@@ -39,8 +39,9 @@ expires after three minutes, and the daemon renews it every minute while it
 owns the project. Treat stale custody as lost and stop using its ID. Keep the
 ID out of logs and UI responses. A repeated eligible claim preserves the ID
 and permissions. A placement-only request for a project on which the instance
-already holds an execution grant receives `204`. A drain stops new claims.
-The current owner may finish its work and release the grant.
+already holds an execution grant receives `204`. A drain stops new claims,
+see [Drained host](#drained-host). The current owner may finish its work and
+release the grant.
 
 One failed renewal does not end a run (AGT-5677). After a time limit, a
 connection error, a `408` or a `5xx` answer the daemon tries again every five
@@ -95,6 +96,18 @@ releases the grant and defers execution to a later claim with execution
 permission. Older stored grants without `placementOnly` load with their
 original execution permissions.
 
+For `GET /{project}`, `quarantineCheckRequests[].nightlySuiteIds` lists the distinct
+nightly suite IDs from the failed tests of the named holds. An absent list
+defaults to `[]`. The host matches `freshRun` by both `tipSha` and `requestedAtUtc`.
+Only that request adds suites to a `window`. The host runs the matching declared
+nightly commands under normal window admission and reports them in
+`suiteSelection.selectedSuites`, `suiteSelection.attemptedSuites` and the command
+verdicts. A missing declaration leaves the request pending with an admission
+reason. The window does not advance `lastNightlyResultAtUtc` or clear
+`nightlyOverdue`. The optional `quarantineChecks[].nightlySuiteId` defaults to
+null. When present, the held card's `awaitedCheck` includes the ID and any
+host admission or closure reason while it waits.
+
 ## Dedicated host and load limit
 
 Two options of the coding role belong to one host (AGT-5583). They are read at
@@ -110,8 +123,9 @@ start.
   run keeps its own limit, `COVERAGE_RUN_MAX_LOAD_PER_CORE`.
 - `RUNNER_POST_MERGE_DEDICATED` or `--post-merge-dedicated` sets the host aside
   for the check. It defaults to off. `1` or `true` turns it on, and the flag also
-  works without a value. The host sends `dedicated: true` and reserves no coding
-  slot while its window waits. The window keeps its place in the poll order.
+  works without a value. The host normally sends `dedicated: true`. With a
+  delegated worker subtree it keeps admitting coding cards while the window
+  waits. The window keeps its place in the poll order.
 
 **Dedicated container execution.**
 
@@ -126,6 +140,18 @@ requests placement only while coding slots are occupied. Before starting or
 resuming execution the daemon checks for active work and pending claims under
 the same lock that admits coding. It closes claims for the check and releases
 them on completion, failure or cancellation. The check runs commands serially.
+
+When placement returns `run` for a due window, the container reserves coding
+capacity immediately. It stops taking new cards and lets running cards finish.
+Even one occupied slot prevents execution and counts as a slot wait for the
+50-minute reservation bound. The 10-minute load-only bound applies once load
+is the sole refusal. At either bound the runner reopens coding claims and sends
+`dedicated: false` for this project on its next claim and throughout the
+50-minute yield. A busy container still sends `placementOnly: true`. Studio
+clears that runner's dedicated request on the claim, so another eligible host
+can take the window as soon as the grant is free. The yielding host can also
+start if capacity becomes available. If the window is still waiting when the
+yield ends, the host requests priority and can reserve again.
 
 At the fetched tip the largest stage memory reservation in the project plan
 must fit in `memory.max`. With no declared reservations the initial full-suite
@@ -166,10 +192,37 @@ waits for:
 | Load | `load/core 1.65, above the limit of 1.50` |
 | Memory | the memory admission detail |
 | Slot | `coding slots 5/5 in use, no free coding slot` or the coding share reason |
+| Busy container | `container is busy: 2 coding cards running, the check needs an empty container` |
 
 The dedicated host's own reason replaces the general one, because it names the
 condition on the host that will run the check. `pendingWindow.hostId` names the
 coding host that reported the window, and is null in older records.
+
+### Drained host
+
+A runner whose drain an operator requested in Studio
+(`studio-op host drain <runner>`, `POST /api/clients/{id}/drain`) takes no new
+window, dedicated or not (AGT-5701). A retired runner is treated the same way.
+
+- `POST /{project}/claim` returns `204` with the refusal `runner is drained`. The
+  same call removes the dedicated request of this runner for the project, so other
+  hosts and gates can take the window at once. Another host's claim also removes
+  the request of a drained runner. If no host claims, the request ends after the
+  five minutes above.
+- A check that already runs on the host is finished. While the project's active
+  run belongs to the host, a claim by the owner of the current grant or with the
+  matching `recoveryOwner` stays possible. So do the renewals of the grant and the
+  run custody and the delivery of the result. A grant renewal by a drained runner
+  does not count as a dedicated request, it removes the request.
+- `POST /{project}/placement` returns `409` with the refusal `runner is drained`,
+  also when the drain came after the claim. The host then starts no check and
+  releases its grant. Studio itself can still queue the window on a gate.
+- When Studio removes the request, or refuses the claim or the placement,
+  `pendingWindow.admissionReason` changes from a reason of the drained host to
+  `window waits for an available host`, and `pendingWindow.hostId` becomes null.
+  The start of the wait is kept, and so is the progress of a live run.
+
+After `studio-op host resume <runner>` the next claim is decided by the usual rules.
 
 ## Nightly admission and testing status
 
@@ -397,8 +450,8 @@ these conditions, each named with its value and limit:
 
 The runner logs `post-merge waiting: <condition>` and records the condition as
 the window's admission reason.
-A [dedicated host](#dedicated-host-and-load-limit) makes no reservation, so the
-rest of this section applies to the other hosts.
+These reservations apply to shared hosts and [dedicated containers](#dedicated-host-and-load-limit).
+A dedicated host with a delegated worker subtree keeps accepting coding work.
 While the reservation holds coding slots, the coding runner reports the claim
 hold `post-merge-reservation` (AGT-5237) with the reason
 `Due post-merge window has reserved coding capacity, waiting for: <condition>.`

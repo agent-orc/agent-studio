@@ -143,9 +143,14 @@ explicit card attribution, the report lists its SHA in
 `unattributedIntegrations` and continues measuring the available history.
 These receipts do not contribute to distinct-card counts.
 
+Report mode writes `registry-hotspots.json` and `registry-hotspots.md` to the
+`--output` directory. It defaults to `JOB_RESULTS_DIR` when set and `results/`
+otherwise.
+
 `RegistryHotspotGuardTests` runs `python3 scripts/registry-hotspots.py --guard`.
-It proves that the measurement runs without a script error. A hot file does not
-fail it.
+The guard prints warnings and card drafts and writes both reports only with
+an explicit `--output` directory, even when Studio sets `JOB_RESULTS_DIR`.
+The test fails on a script error. A hot file produces a warning.
 The guard counts distinct cards per UTC calendar week within the seven days
 ending at the checked revision. Candidates include document tables and section
 collections, TSV inventories, registration calls, policy type lists and

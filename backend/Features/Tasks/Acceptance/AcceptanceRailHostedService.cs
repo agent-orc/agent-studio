@@ -371,7 +371,7 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
         }
 
         // A guarded acceptance is revalidated under the claim gate on each
-        // pass, including receipts from the Engine. Settings and budget changes
+        // pass, including receipts from the Engine. Settings changes
         // must not be hidden by the refusal cache.
         if (decision.Action == AcceptanceRailAction.Accept
             && _configuration.GetValue("DeliveryChain:Guarded", true))
@@ -520,8 +520,6 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
         var settings = _projectSettings?.Get(current.ProjectName);
         if (settings?.AcceptanceRailMayAccept != true)
             return new(false, false, false, false, false, false);
-        var day = DateOnly.FromDateTime(DateTime.UtcNow);
-        var used = settings.AcceptanceRailUsageDay == day ? settings.AcceptanceRailUsedToday : 0;
         var projection = _attemptAuthority?.GetTaskProjection(TaskIdentity.AuthorityKey(current));
         var review = AutoReviewStrandingWatchdog.ReviewForCurrentDelivery(
             projection?.CurrentReviewAttempt, projection?.CurrentRunAttempt);
@@ -569,8 +567,7 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
         var ready = AcceptanceReadinessPolicy.Classify(new(admission, current.Mode, decisionPark)).Readiness
             == AcceptanceReadinessClasses.Ready;
         return new GuardedAcceptanceFacts(true, codingDelivery, currentPass, verified, heldForOwner, ready,
-            review?.AttemptId, status?.Verification?.Sha, settings.AcceptanceRailDailyCap, used, day,
-            DocsOnlyEvidence: docsOnlyEvidence);
+            review?.AttemptId, status?.Verification?.Sha, DocsOnlyEvidence: docsOnlyEvidence);
     }
 
     /// <summary>Returns the refusal reason, or null once the completion move succeeds.</summary>
@@ -594,7 +591,7 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
             if (guarded is not null)
             {
                 evidence = ReadGuardedAcceptance(current, ct);
-                if (evidence != guarded.GuardedAcceptance || evidence.UtcDay is null
+                if (!evidence.Enabled || evidence != guarded.GuardedAcceptance
                     || AutonomyLevel(current) != autonomyLevel
                     || !AcceptanceRailOptions.FromConfiguration(_configuration).Enabled)
                     return "Acceptance evidence changed.";
@@ -614,15 +611,13 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
                 }
             }
 
-            var day = evidence?.UtcDay;
-            if (day is { } reservedDay
-                && _projectSettings!.ReserveAcceptanceRailSlot(current.ProjectName, reservedDay) is { } capRefusal)
-                return capRefusal;
-
             var acceptedBy = AutomaticAcceptanceText.AcceptedBy(autonomyLevel);
             var reason = evidence is null
                 ? $"Accepted automatically by {acceptedBy}: the delivery is integrated and its gate evidence permits completion."
                 : $"Accepted automatically by {acceptedBy}. Review {evidence.ReviewId}, integration {evidence.IntegrationSha}.";
+            if (evidence is not null && _projectSettings?.Get(current.ProjectName).AcceptanceRailMayAccept != true)
+                return "Project automatic acceptance is off.";
+
             var outcome = await _transitions.MoveAsync(
                 current.Id, TaskStates.Completed, current.WatchPath, ct,
                 cause: evidence is null ? TimelineActors.System : TaskIntegrationRecoveryService.AcceptanceRailSource,
@@ -635,11 +630,7 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
                 operationId: evidence is null ? null : $"acceptance-rail:{generation}",
                 requireVerifiedPublication: evidence is not null);
             if (outcome.Status != MoveJobStatus.Success)
-            {
-                if (day is { } refusedDay && _scanner.FindJob(current.Id, current.WatchPath)?.State == TaskStates.HumanReview)
-                    _projectSettings!.ReleaseAcceptanceRailSlot(current.ProjectName, refusedDay);
                 return outcome.Message ?? $"Completion was refused ({outcome.Status}).";
-            }
 
             if (evidence is null)
             {

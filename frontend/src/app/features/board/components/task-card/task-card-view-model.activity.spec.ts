@@ -117,6 +117,18 @@ describe('post-processing card activity', () => {
   });
 });
 
+it('shows the integration hold ahead of the product failure from the finished review', () => {
+  const reason = 'A held test covers the delivery. Findings went to AGT-5704.';
+  const card = task({
+    state: TaskState.AutoReview,
+    outcomeIssue: { kind: 'ProductFailure', label: 'Product failure' } as TaskInfo['outcomeIssue'],
+    liveStatus: { attempt: 6, activeStep: null, nextSteps: [], queue: { kind: 'review', state: 'integration', reason } },
+  });
+  expect(buildCompactReason(card, null, false)).toEqual({
+    tone: 'neutral', label: 'Waiting for delivery integration', detail: null, note: reason,
+  });
+});
+
 describe('compact reason of a sign-in wait (AGT-5481)', () => {
   it('names the start and the reason, before an outcome of an earlier run', () => {
     const since = '2026-12-27T13:15:00Z';

@@ -1828,20 +1828,21 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   in `5-human-review` for a human acceptance decision unless the project Owner
   opts in through Settings, Automatic acceptance.
   `GET /api/projects/{projectName}/acceptance-rail` returns `enabled` (default
-  false), `dailyCap` (default 10) and `canEdit`. A signed-in Owner may
-  `PUT` both `enabled` (boolean) and `dailyCap` (positive integer); missing
-  or invalid values return 400, unauthorised writes return 403 and unknown
-  projects return 404. The settings persist in project-settings.json and
-  apply on the next rail pass. In guarded mode only a coding delivery with
+  false) and `canEdit`. A signed-in Owner may `PUT` a boolean `enabled`.
+  Missing or invalid values return 400, unauthorised writes return 403 and
+  unknown projects return 404. Older callers may send `dailyCap` alongside
+  `enabled`. Studio ignores it and returns only `enabled` and `canEdit`.
+  Existing project-settings.json files retain each project's switch and
+  other settings. Studio ignores legacy daily counters and drops them on
+  the next settings write. In guarded mode only a coding delivery with
   a current settled Pass review and verified published integration, or a
   delivery with `docs-only` acceptance evidence (see below), can be
   accepted. Other documentation-only deliveries, decision cards, owner
   decisions and holds stay in Human Review. A routine Human Review
-  acceptance request is satisfied by the rail when it completes the card. Existing autonomy and completion admission checks still apply.
-  Each daily slot is reserved durably per project before the move, counted
-  by UTC date; a refused move still in Human Review releases it, and an
-  interrupted move conservatively consumes it. The cap refusal is logged
-  with the card identity. The acceptance-rail actor records reviewId and
+  acceptance request is satisfied by the rail when it completes the card.
+  Existing autonomy and completion admission checks still apply.
+  The rail accepts every eligible card without a daily limit. It rechecks
+  the project switch immediately before the move. The acceptance-rail actor records reviewId and
   integrationSha in the acceptance timeline action and the lane-change reason.
   The temporary
   badge-only migration mode retains automatic acceptance when the Git-derived
@@ -3986,9 +3987,26 @@ their authoritative checks; display state never grants permission to mutate.
 - **Telemetry.** Every run logs `git-index-run` with its repository, trigger,
   outcome, elapsed time, and total and per-command Git spawn counts. It includes
   the attempted input version if captured, distinct process runner failures,
-  and the index error if one occurred. A run over
-  `GitStateIndex:SlowRunWarnMs` (default 5 s) also
-  logs the slowest subcommand. `GitProcessTelemetry` (the same accounting used
+  and the index error if one occurred. `readTasksMs`, `captureInputMs`,
+  `projectionMs`, `cardFactPassMs` and `storePublishMs` show where the time
+  went: the first two are sums over the start and the end of the run, a step
+  the run did not reach is 0, and the rest of `ms` lies outside these steps
+  (for example resolving the configuration). `cardRowsWritten` and
+  `cardRowsDeleted` count the `card_git_facts` rows the publish changed. A run
+  over `GitStateIndex:SlowRunWarnMs` (default 5 s) also logs
+  `git-index-run-slow` with the slowest subcommand (`slowestCommand`), or with
+  the slowest of these steps (`slowestStep`) when it ran no Git command.
+- **Incremental card rows (AGT-5697).** A publish writes only the
+  `card_git_facts` rows that differ from the stored ones and deletes the rows
+  of cards that left the repository. The producer keeps one hash per row after
+  a commit; the first publish of a process, and any after a failed, rejected
+  or foreign publish, compares with the stored rows instead. A row's
+  `generation` is the one that last wrote it. The current generation has the
+  state `current-incremental`, or `current` if an older release wrote it, and
+  readers take the newest of both. An older release looks only for `current`,
+  so after a rollback it recomputes the projection instead of restoring an
+  incomplete set of cards.
+- **Git process rollups.** `GitProcessTelemetry` (the same accounting used
   for every other `git-info` request) retains a rolling per-label window so
   `GET /api/admin/git-telemetry` can report p50/p95 and spawns/minute per
   endpoint. Call counts and spawn totals come from per-minute buckets and
@@ -4235,9 +4253,13 @@ every byte of it is a byte the client already holds.
   one without the authority lock; the board path makes no `GetTaskProjection`
   call for it. `liveStatus.queue.state` is `reviewing` (the lease holder and
   its start), `queued` (the claimable position or a missing executor
-  registration), `retry-scheduled` or `stalled` (a terminal non-Pass review
-  with nothing scheduled, or no review attempt at all; an operator has to
-  decide). AGT-3690: an infrastructure failure also carries `queue.lost` (the
+  registration), `retry-scheduled`, `integration` or `stalled`. A terminal review
+  waits for integration when the settlement for the current review attempt
+  records `ShouldIntegrate` and `IntegrationPending`. The queue reason keeps the
+  delivery hold and next check, then names the follow-up from that attempt's
+  review round when present. A product failure without a retry or pending
+  integration still needs an operator decision. AGT-3690: an infrastructure
+  failure also carries `queue.lost` (the
   report's failure classification, the lease host and executor, and when the
   attempt ended), and a scheduled retry carries `queue.retry` (number, budget,
   due time) under `retry-scheduled`. A review host restart

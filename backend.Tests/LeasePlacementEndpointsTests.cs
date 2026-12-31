@@ -202,7 +202,10 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         await AssignAsync(http, ProjectName);
         await AddRepositoryUrlAsync(http, "https://github.com/example/lease-placement.git");
 
-        var claimed = await ClaimWithSuccessfulPreflightAsync(client, Claim("web-1") with { EnforcesWebAccess = true });
+        var claimed = await ClaimWithSuccessfulPreflightAsync(client, Claim("web-1") with
+        {
+            EnforcesWebAccess = true, CodexResultsWrite = new(false, "Sandbox unavailable."),
+        });
 
         Assert.Equal(RClaimStatus.Claimed, claimed.Status);
         Assert.Equal(level, claimed.RunSpec?.WebAccess);
@@ -637,6 +640,7 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
                     cfg.AddInMemoryCollection(new Dictionary<string, string?>
                     {
                         ["TaskRepository"] = _workspace,
+                        [AgentStudio.Cli.DemoQuotaSnapshots.ModeKey] = AgentStudio.Cli.DemoQuotaSnapshots.EmptyFixtureMode,
                         ["WatchPaths:0:Name"] = ProjectName,
                         ["WatchPaths:0:Path"] = _watchPath,
                         ["WatchPaths:0:RootPath"] = _watchPath,

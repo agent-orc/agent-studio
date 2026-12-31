@@ -130,6 +130,8 @@ public static class MonolithTransitionAdapter
         => PostMergeSchedulingPolicy.ClaimGateHoldsWindow(gate, maxLoad);
     public static bool PostMergeLeftToDedicatedHost(DateTimeOffset? dedicatedAskedAt, DateTimeOffset now)
         => PostMergeSchedulingPolicy.LeftToDedicatedHost(dedicatedAskedAt, now);
+    public static bool PostMergeDrainRefusesWindow(bool drained, bool runsCheck, bool ownsGrant, bool recovering)
+        => PostMergeSchedulingPolicy.DrainRefusesWindow(drained, runsCheck, ownsGrant, recovering);
     public static bool PostMergeMayClaimWindow(bool grantLive, bool ownsGrant, bool mayRecover, bool mayReplace,
         bool codingHasCapacity, bool mayObserveAndPlace)
         => PostMergeSchedulingPolicy.MayClaimWindow(grantLive, ownsGrant, mayRecover, mayReplace,
@@ -392,11 +394,15 @@ public static class MonolithTransitionAdapter
         => TestQuarantineCheckPolicy.AwaitedCheck(runs);
     public static IReadOnlyList<HeldQuarantineCheckFacts> QuarantineCheckRequest(DevelopCheckFacts develop,
         IReadOnlyList<HeldQuarantineCheckFacts> held) => TestQuarantineCheckPolicy.Request(develop, held);
+    public static string? QuarantineNightlySuite(AgentStudio.TaskServer.Contracts.PostMergeProjectState state,
+        AgentStudio.TaskServer.Contracts.ProjectTestQuarantine entry)
+        => TestQuarantineCheckPolicy.NightlySuite(state, entry);
     public static bool QuarantineCheckRequested(AgentStudio.TaskServer.Contracts.PostMergeProjectState state,
         AgentStudio.TaskServer.Contracts.PostMergeQuarantineCheck check)
         => TestQuarantineCheckPolicy.Requested(state, check);
-    public static string DescribeQuarantineCheck(int? awaited, bool repairInTip, bool running, bool requested)
-        => TestQuarantineCheckPolicy.Describe(awaited, repairInTip, running, requested);
+    public static string DescribeQuarantineCheck(int? awaited, bool repairInTip, bool running, bool requested,
+        string? nightlySuiteId, string? admissionReason)
+        => TestQuarantineCheckPolicy.Describe(awaited, repairInTip, running, requested, nightlySuiteId, admissionReason);
     public static bool PostMergeWindowPending(AgentStudio.TaskServer.Contracts.PostMergeWindowObservation? window)
         => TestQuarantineCheckPolicy.WindowPending(window);
     public static string QuarantineDevelopState(string? lineStop) => TestQuarantineLifecyclePolicy.DevelopState(lineStop);

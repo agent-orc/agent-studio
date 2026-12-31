@@ -80,9 +80,7 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
                 {
                     Request = call.Request with { Host = new SelectionHost(host.Name) },
                     ExecutionPath = "remote-coding-claim",
-                    HostAccepts = (cli, model) => executors.AcceptsModel(host.Id, host.InstanceId, cli, model),
-                    HostAcceptsFallback = (cli, model) => executors.ModelAdmission(host.Id, host.InstanceId, cli, model)
-                        == ModelAcceptanceAdmission.Accepted,
+                    HostAdmission = (cli, model) => executors.ModelAdmission(host.Id, host.InstanceId, cli, model),
                 });
                 var plan = ProjectRunner.ApplyPendingModelRoute(decision.Admission, CodingRoutePolicy.PendingFallback(task));
                 var required = new[] { CapabilityProtocol.CodingExecutor, CapabilityProtocol.CliExecution(plan.CliType),

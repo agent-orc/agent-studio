@@ -19,6 +19,52 @@ GIT_TIME = dict(os.environ, GIT_AUTHOR_DATE="2026-11-24T12:00:00Z", GIT_COMMITTE
 
 
 class RegistryHotspotTests(unittest.TestCase):
+    def test_guard_only_writes_reports_with_explicit_output(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            results = repo / "job"
+            results.mkdir()
+            env = dict(GIT_TIME, JOB_RESULTS_DIR=str(results), AGENT_REVIEW_NAMESPACE="")
+            for args in (["init", "-q", "-b", "card"], ["config", "user.name", "Fixture"],
+                         ["config", "user.email", "fixture@example.invalid"],
+                         ["commit", "--allow-empty", "-qm", "base"]):
+                subprocess.run(["git", "-C", folder, *args], check=True, capture_output=True, env=env)
+
+            def run(*args, expected=0):
+                result = subprocess.run([sys.executable, hotspots.__file__, "--repo", folder, *args],
+                                        cwd=repo, env=env, capture_output=True, text=True)
+                self.assertEqual(expected, result.returncode, result.stdout + result.stderr)
+                return result.stdout + result.stderr
+
+            self.assertIn("Fetch the 'develop' branch", run("--guard", "review", expected=1))
+            self.assertEqual([], list(results.iterdir()))
+            self.assertIn("0 cards; 0 conflicts", run("--guard"))
+            self.assertEqual([], list(results.iterdir()))
+
+            output = repo / "report"
+            names = {"registry-hotspots.json", "registry-hotspots.md"}
+            run("--guard", "--output", str(output))
+            self.assertEqual(names, {file.name for file in output.iterdir()})
+            run()
+            self.assertEqual(names, {file.name for file in results.iterdir()})
+
+    def test_only_unique_valid_registrations_handle_hotspots(self):
+        rules = [
+            dict(path="routes.tsv", wholeFile="rows"),
+            dict(path="services.txt", wholeFile="rows", sorted="ordinal"),
+            dict(path="settings.md", wholeFile="rows", sorted="ignore-case"),
+            dict(path="changes.md", wholeFile="additions"),
+            dict(path="section.md", startMarker="start", endMarker="end"),
+            dict(path="unknown.tsv", wholeFile="lines"),
+            dict(path="bad-order.tsv", wholeFile="rows", sorted="descending"),
+            dict(path="sorted.md", wholeFile="additions", sorted="ordinal"),
+            dict(path="mixed.md", wholeFile="rows", startMarker="start", endMarker="end"),
+            dict(path="duplicate.tsv", wholeFile="rows"),
+            dict(path="duplicate.tsv", wholeFile="additions"),
+        ]
+        self.assertEqual({"routes.tsv": (), "services.txt": (), "settings.md": (), "changes.md": (),
+                          "section.md": ("start", "end")}, dict(hotspots.registered_files(rules)))
+
     def test_three_conflict_leaders_have_bounded_append_registrations(self):
         registrations = [json.loads(p.read_text()) for p in
                          (REPO / ".agent-studio/append-only-registries").glob("*.json")]

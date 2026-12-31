@@ -81,7 +81,7 @@ public static class PostMergeRunPlan
 
     internal static (IReadOnlyList<string> Commands, ReviewSuiteSelectionDto Selection) Plan(
         ProjectExecutionDefinition definition, string kind, IReadOnlyList<string> changedPaths, string? windowSuites,
-        IReadOnlyList<ProjectTestSuite> checks)
+        IReadOnlyList<ProjectTestSuite> checks, PostMergeQuarantineCheckRequest? request = null)
     {
         var full = kind == "nightly" || windowSuites == PostMergeWindowSuiteModes.Routine;
         var selection = ProjectTestSelectionPolicy.Select(definition, changedPaths, full);
@@ -102,7 +102,9 @@ public static class PostMergeRunPlan
             commands.Add("echo 'No routine test suites are configured' >&2; exit 2");
         else commands.AddRange(routine.Where(suite => selection.Suites.Contains(suite.Id)).Select(suite => suite.Command));
         if (selection.Full) commands.AddRange(definition.Commands.Test);
-        var nightly = kind == "nightly" ? Suites(definition, ProjectTestSuiteCategories.Nightly) : [];
+        var nightly = Suites(definition, ProjectTestSuiteCategories.Nightly)
+            .Where(suite => kind == "nightly" || kind == "window" && request?.NightlySuiteIds.Contains(suite.Id) == true)
+            .ToArray();
         commands.AddRange(nightly.Select(suite => suite.Command));
         var checkedIds = checks.Select(suite => suite.Id).ToArray();
         IReadOnlyList<string> reasons = checks.Count == 0 ? selection.Reasons
@@ -133,8 +135,8 @@ public static class PostMergeRunPlan
             && command.Contains("--no-build", StringComparison.Ordinal);
 
     /// <summary>
-    /// The last tip on which the failed suite is known green. A green merge window never ran a
-    /// nightly suite, so only an earlier green run that attempted the suite counts for it.
+    /// The last tip on which the failed suite is known green. Only an earlier green receipt
+    /// that attempted the nightly suite counts, including a requested quarantine check.
     /// </summary>
     internal static string? LastGreen(PostMergeProjectState state, ProjectExecutionDefinition definition, string? suiteId)
         => definition.TestSuites.Any(suite => suite.Id == suiteId && suite.Category == ProjectTestSuiteCategories.Nightly)

@@ -5760,67 +5760,55 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
     }
 
     public bool ProviderReadyForRouting(string runnerId, string? instanceId, string provider)
-    {
-        lock (_gate)
-        {
-            if (!_registrations.TryGetValue(runnerId, out var registration)
-                || registration.InstanceId != instanceId) return false;
-            if (!_capabilityStates.TryGetValue(runnerId, out var state) || !state.ModelAcceptanceAdvertised)
-                return true;
-            var now = _time.GetUtcNow().UtcDateTime;
-            var required = new[] { Contract.CapabilityProtocol.CliExecution(provider),
-                Contract.CapabilityProtocol.ProviderAuthentication(provider) };
-            foreach (var key in required)
-            {
-                var capability = state.Capabilities.FirstOrDefault(item => item.Key == key);
-                if (capability is null || capability.FreshUntil <= now || !Claimable(capability.AdvertisedStatus)
-                    || (capability.HealthOutcome ?? capability.Signal) is "credential_invalid" or "provider_incident" or "indeterminate")
-                    return false;
-            }
-            return !_capabilityFailures.TryGetValue(runnerId, out var failures)
-                || !failures.Values.Any(failure => failure.CooldownUntil > now
-                    && (failure.WholeHost || required.Contains(failure.Key, StringComparer.Ordinal)));
-        }
-    }
+        => ModelAdmission(runnerId, instanceId, provider, null) == Contract.ModelAcceptanceAdmission.Accepted;
 
     public Contract.ModelAcceptanceAdmission ModelAdmission(
         string runnerId, string? instanceId, string cliType, string? model)
     {
-        if (!ProviderReadyForRouting(runnerId, instanceId, cliType)) return Contract.ModelAcceptanceAdmission.Unavailable;
-        if (string.IsNullOrWhiteSpace(model)) return Contract.ModelAcceptanceAdmission.Accepted;
-        var key = Contract.CapabilityProtocol.ModelAcceptance(cliType, model);
         lock (_gate)
         {
             if (string.IsNullOrWhiteSpace(instanceId)
                 || !_registrations.TryGetValue(runnerId, out var registration)
                 || !string.Equals(registration.InstanceId, instanceId, StringComparison.Ordinal))
-                return Contract.ModelAcceptanceAdmission.Refused;
-            if (_capacityModels.TryGetValue($"{registration.HostId}|{key}", out var capacityUntil)
-                && capacityUntil > _time.GetUtcNow().UtcDateTime)
-                return Contract.ModelAcceptanceAdmission.Unavailable;
-            if (_capabilityFailures.TryGetValue(runnerId, out var failures)
-                && failures.TryGetValue(key, out var failure)
-                && failure.CooldownUntil > _time.GetUtcNow().UtcDateTime)
                 return Contract.ModelAcceptanceAdmission.Unavailable;
             _capabilityStates.TryGetValue(runnerId, out var state);
             var capabilities = state?.InstanceId == instanceId ? state.Capabilities : [];
             var now = _time.GetUtcNow().UtcDateTime;
+            var started = registration.InstanceStartedAt ?? registration.RegisteredAt;
+            var missing = Contract.ModelAcceptanceAdmissionPolicy.MissingAnswer(started, now);
+            var advertised = state?.InstanceId == instanceId && state.ModelAcceptanceAdvertised;
+            var authKey = Contract.CapabilityProtocol.ProviderAuthentication(cliType);
+            var cliKey = Contract.CapabilityProtocol.CliExecution(cliType);
+            var auth = capabilities.FirstOrDefault(item => item.Key == authKey);
+            var execution = capabilities.FirstOrDefault(item => item.Key == cliKey);
+            var key = Contract.CapabilityProtocol.RouteCapability(cliType, model);
+            var entry = capabilities.FirstOrDefault(item => item.Key == key);
+            if (_capabilityFailures.TryGetValue(runnerId, out var failures)
+                && failures.Values.Any(failure => failure.CooldownUntil > now && (failure.Key == key
+                    || advertised && (failure.WholeHost || failure.Key == cliKey || failure.Key == authKey))))
+                return Contract.ModelAcceptanceAdmission.Unavailable;
+            if ((_capacityModels.TryGetValue($"{registration.HostId}|{key}", out var capacityUntil) && capacityUntil > now)
+                || _rejectedModels.ContainsKey($"{registration.HostId}|{key}"))
+                return Contract.ModelAcceptanceAdmission.Unavailable;
             var gatedClaude = cliType == CliTypes.Claude
                 && Contract.ClaudeCliRelease.MinimumVersionForModel(model) is not null;
-            if (gatedClaude)
+            if (advertised || gatedClaude || auth is not null)
             {
-                var cli = capabilities.FirstOrDefault(item => item.Key == Contract.CapabilityProtocol.CliExecution(cliType));
-                if (cli is null || cli.FreshUntil <= now || !Claimable(cli.AdvertisedStatus)
-                    || !Contract.ClaudeCliRelease.Offers(model, cli.Version))
+                var outcome = auth?.HealthOutcome ?? auth?.Signal;
+                if (execution?.AdvertisedStatus == "unavailable" || auth?.AdvertisedStatus == "unavailable"
+                    || entry?.AdvertisedStatus == "unavailable"
+                    || outcome is "credential_invalid" or "provider_incident" || IsProviderUnauthorized(runnerId, cliType)
+                    || gatedClaude && execution is not null && !Contract.ClaudeCliRelease.Offers(model!, execution.Version))
+                    return Contract.ModelAcceptanceAdmission.Unavailable;
+                if (execution is null || execution.FreshUntil <= now || auth is null
+                    || Contract.ModelAcceptanceAdmissionPolicy.CheckingSignIn(auth.AdvertisedStatus, outcome, auth.FreshUntil > now))
+                    return missing;
+                if (!Claimable(execution.AdvertisedStatus) || !Claimable(auth.AdvertisedStatus))
                     return Contract.ModelAcceptanceAdmission.Unavailable;
             }
-            var entry = capabilities.FirstOrDefault(item => item.Key == key);
-            return Contract.ModelAcceptanceAdmissionPolicy.Evaluate(model,
-                gatedClaude || state is not null && state.InstanceId == instanceId && state.ModelAcceptanceAdvertised,
-                entry?.AdvertisedStatus, entry?.FreshUntil,
-                _rejectedModels.ContainsKey($"{registration.HostId}|{key}"),
-                registration.InstanceStartedAt ?? registration.RegisteredAt,
-                now);
+            if (string.IsNullOrWhiteSpace(model)) return Contract.ModelAcceptanceAdmission.Accepted;
+            return Contract.ModelAcceptanceAdmissionPolicy.Evaluate(model, gatedClaude || advertised,
+                entry?.AdvertisedStatus, entry?.FreshUntil, false, started, now);
         }
     }
 

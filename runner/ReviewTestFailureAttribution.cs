@@ -86,8 +86,10 @@ internal static partial class ReviewTestFailureAttribution
         else if (blockedByBuild || repeat is null || execution.Signal is not null
             || process.ExitCode is not (> 0 and < 124)
             || (required ? !ReviewRequiredTestPolicy.ObservedExactCase(repeat, test, "Failed")
-                : !RemoteReviewWorkspace.ParsedTestFailures(process).SequenceEqual([test], StringComparer.Ordinal)))
-            refusalReason = "candidate exact-test repeat did not complete with only the selected failure";
+                : !ReviewRepeatFilterPolicy.ObservedSelectedFailure(test, RemoteReviewWorkspace.ParsedTestFailures(process))))
+            refusalReason = "candidate exact-test repeat did not establish the selected failure under the method filter";
+        else if (repeatFingerprint is null)
+            refusalReason = "candidate exact-test repeat has no unambiguous assertion fingerprint";
         else if (fingerprint != repeatFingerprint)
             refusalReason = "candidate exact-test repeat has a different assertion fingerprint";
         else
@@ -98,6 +100,10 @@ internal static partial class ReviewTestFailureAttribution
 
         return false;
     }
+
+    internal static bool ObservedExactPass(string output, string test)
+        => UncapturedConsoleLines(output.Split('\n'), 0)
+            .Count(item => ReviewTargetedRerunPolicy.PassedTestName(item.Heading) == test) == 1;
 
     internal static string? AssertionFingerprint(
         string attemptRoot, string stepId, string test, ProcessResult process)
@@ -115,6 +121,10 @@ internal static partial class ReviewTestFailureAttribution
             var (raw, start) = matches[0];
             var leading = LeadingAnsi().Match(raw[start]).Value;
             var trailing = TrailingAnsi().Match(raw[start]).Value;
+            // VSTest can colour just the result heading. Use the framing
+            // label to distinguish this from colouring the whole block.
+            if (vstest && start + 1 < raw.Length && raw[start + 1].Trim() == "Error Message:")
+                leading = trailing = "";
             var xunit = XunitPrefix().IsMatch(AnsiEscape().Replace(raw[start], ""));
             var diagnostic = new List<string>();
             var stack = false;

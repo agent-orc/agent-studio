@@ -696,6 +696,20 @@ public sealed class PostMergeGateSchedulerTests : IDisposable
         => Assert.Equal(expected, AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.MayReservePostMergeGrant(
             capacity, occupied, activeKind is null ? [] : [activeKind]));
 
+    /// <summary>AGT-5701: a drain refuses every window except a check that runs on the host and is still in its custody.</summary>
+    [Theory]
+    [InlineData(false, false, false, false, false)]
+    [InlineData(false, true, true, true, false)]
+    [InlineData(true, false, false, false, true)]
+    [InlineData(true, false, true, false, true)]
+    [InlineData(true, false, false, true, true)]
+    [InlineData(true, true, false, false, true)]
+    [InlineData(true, true, true, false, false)]
+    [InlineData(true, true, false, true, false)]
+    public void DrainRefusesEveryWindowExceptTheRunningCheck(bool drained, bool runsCheck, bool ownsGrant, bool recovering, bool refused)
+        => Assert.Equal(refused, AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.DrainRefusesWindow(
+            drained, runsCheck, ownsGrant, recovering));
+
     private sealed class AdmissionServer(Func<GateClaimRequest, Task<GateClaimResponse>> claim,
         Func<string, Task<GateStatus?>>? status = null) : HttpMessageHandler
     {

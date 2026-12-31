@@ -110,6 +110,10 @@ public static partial class LeaseEndpoints
               + $"Update the runner to version {release.Version}"
               + (release.Commit is { } commit ? $" (commit {HostReleaseDriftPolicy.Short(commit)})." : ".");
 
+    private static bool NeedsCodexResultsWrite(string? cliType, TaskInfo task)
+        => cliType == CliTypes.Codex && AgentStudio.TaskServer.Contracts.RunWebAccess.Decide(
+            cliType, task.Mode, task.AllowWebAccess) == AgentStudio.TaskServer.Contracts.RunWebAccess.ReadOnly;
+
     internal static RunnerClaimResponse DiskFullClaim(string host) => new(
         RunnerClaimStatus.Empty,
         Message: $"Infrastructure disk full on {host}; claims are paused for recovery.",
@@ -769,6 +773,24 @@ public static partial class LeaseEndpoints
             bool FederationCapable(string cli) => context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is RunnerPrincipal
                 && capabilityRegistry.EvaluateCodingAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId,
                     [CapabilityProtocol.CliExecution(cli), ModelProviderAuthentication.Capability]).Eligible;
+
+            string ResultsWriteRefusal(ProjectSettings project, IReadOnlyList<string> requiredCapabilities)
+            {
+                var host = capabilityRegistry.HostIdOf(req.RunnerId.Trim()) ?? req.Hostname;
+                var error = req.CodexResultsWrite?.Detail?.Trim() is { Length: > 0 } detail
+                    ? detail : "The runner did not report a results write check.";
+                var alternate = capabilityRegistry.ListCapabilitySnapshots().FirstOrDefault(other =>
+                    !string.Equals(other.HostId, host, StringComparison.OrdinalIgnoreCase) && other.Status == "active"
+                    && ProjectExecutionPolicy.IsAssignedRemote(project, other.RunnerId, other.Name)
+                    && other.HostAdmission.AdmissionState == "open"
+                    && capabilityRegistry.EvaluateCodingAdmission(other.RunnerId, other.InstanceId,
+                        [.. requiredCapabilities, CapabilityProtocol.CodexResultsWrite]).Eligible);
+                var remedy = alternate is null
+                    ? "No host has passed the required check. Allow the sandbox on a host or create the card without web access."
+                    : $"{alternate.HostId} passed the results write check.";
+                return $"The Codex sandbox on {host} cannot write to the results folder. {remedy} {error[..Math.Min(error.Length, 450)]}";
+            }
+
             void RecordRejection(TaskInfo task, string code, string? reason, string? capability = null,
                 string? quotaCliType = null, string? quotaWindow = null, bool leaseRefused = false)
             {
@@ -1431,13 +1453,10 @@ public static partial class LeaseEndpoints
                         {
                             ExecutionPath = "remote-coding-claim",
                             Request = coding.Request with { Host = new AgentStudio.TaskServer.Contracts.SelectionHost(req.RunnerName) },
-                            HostAccepts = (provider, candidateModel) => UsesProviderFederation(task.ProjectName, provider)
-                                ? FederationCapable(provider)
-                                : capabilityRegistry.AcceptsModel(req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel),
-                            HostAcceptsFallback = (provider, candidateModel) => UsesProviderFederation(task.ProjectName, provider)
-                                ? FederationCapable(provider)
-                                : capabilityRegistry.ModelAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel)
-                                    == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted,
+                            HostAdmission = (provider, candidateModel) => UsesProviderFederation(task.ProjectName, provider)
+                                ? (FederationCapable(provider) ? AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted
+                                    : AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Unavailable)
+                                : capabilityRegistry.ModelAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel),
                             DecisionKey = req.IdempotencyKey,
                         };
                         var selection = modelSelection.Select(claim);
@@ -1502,6 +1521,15 @@ public static partial class LeaseEndpoints
                         }
                         if (quotaPlan.IsDeferred)
                         {
+                            if (quotaPlan.Selection is { Outcome: AgentStudio.TaskServer.Contracts.SelectionOutcome.Wait,
+                                Rule: AgentStudio.TaskServer.Contracts.SelectionRules.HostCapability })
+                            {
+                                QuotaWaitMarker.Clear(task.FolderPath);
+                                quotaAdmissionRecorder.EmitAdmissionDecision(task, quotaPlan, source: "remote-claim", host: req.RunnerId);
+                                RecordRejection(task, "host-capability-missing", quotaPlan.Reason,
+                                    CapabilityProtocol.RouteCapability(quotaPlan.CliType, quotaPlan.Model));
+                                continue;
+                            }
                             if (quotaPlan.Outcome == QuotaAdmissionOutcome.HostCapabilityMissing)
                             {
                                 QuotaWaitMarker.Clear(task.FolderPath);
@@ -1636,6 +1664,14 @@ public static partial class LeaseEndpoints
                                 task.Key ?? task.TaskKey ?? task.Id,
                                 cliType,
                                 capabilityAdmission.Message);
+                            continue;
+                        }
+                        if (NeedsCodexResultsWrite(cliType, task) && req.CodexResultsWrite?.Ready != true)
+                        {
+                            var reason = ResultsWriteRefusal(taskProjectSettings, requiredCapabilities);
+                            RecordRejection(task, RemoteDispatchRejection.CodexResultsWriteUnavailableCode,
+                                reason, CapabilityProtocol.CodexResultsWrite);
+                            capabilityMismatch ??= reason;
                             continue;
                         }
                         if (cliType == CliTypes.Codex && !UsesProviderFederation(task.ProjectName, cliType)
@@ -1887,6 +1923,7 @@ public static partial class LeaseEndpoints
                     if (currentRoute is null || currentRoute.CliType != candidate.CliType ||
                         currentRoute.EstimatedSize != candidate.EstimatedSize || currentRoute.TaskType != candidate.TaskType ||
                         currentRoute.Mode != candidate.Mode || currentRoute.Title != candidate.Title ||
+                        currentRoute.AllowWebAccess != candidate.AllowWebAccess ||
                         currentRoute.Model != candidate.Model || currentRoute.ThinkingLevel != candidate.ThinkingLevel ||
                         currentRoute.NextRoundRouteSetAt != candidate.NextRoundRouteSetAt ||
                         currentRoute.PinMode != candidate.PinMode || currentRoute.ModelExplicit != candidate.ModelExplicit ||
@@ -1912,6 +1949,10 @@ public static partial class LeaseEndpoints
                         WebAccess = AgentStudio.TaskServer.Contracts.RunWebAccess.Decide(
                             runSpec.CliType, candidate.Mode, candidate.AllowWebAccess),
                     };
+                    // Continuation can change the CLI after admission. Recheck before taking the lease.
+                    if (NeedsCodexResultsWrite(runSpec.CliType, candidate) && req.CodexResultsWrite?.Ready != true)
+                        return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
+                            Message: "The selected route now requires the Codex sandbox. Retry the claim.")));
                     if (runSpec.FederatedProviderAuth && !FederationCapable(runSpec.CliType!))
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
                             Message: "This project requires an enrolled coding runner with provider federation.")));
@@ -3204,13 +3245,21 @@ public static partial class LeaseEndpoints
             // Only an agent that ran proves that the preparation succeeded.
             if (outcome is "done" or "noop" or "blocked" or "needsinput" or "unknown")
                 hostPauses.RecordPrepared(runHost, attemptId, leasedRun?.Lease?.AcquiredAt);
-            var hostFailure = outcome == "environmentfailure"
+            // The runner revoked only its Codex results-write proof. Keep the host's
+            // other routes open and leave the card's preparation budget intact.
+            var sandboxFailure = outcome == "environmentfailure"
+                && req.OutcomeDecision is { Outcome: AgentStudio.TaskServer.Contracts.ExecutionOutcomeKind.LaunchFailure,
+                    RawFacts: { CodexSandboxFailure: not null } sandboxFacts }
+                && NeedsCodexResultsWrite(sandboxFacts.EffectiveCliType, task);
+            var hostFailure = sandboxFailure || outcome == "environmentfailure"
                 && (repositoryPreparationFailed
                     ? hostPauses.Excuses(runHost, attemptId)
                     : task.State == TaskStates.Progress
                         && hostPauses.RecordFailure(task, runHost, req.RunnerId, context.Items["ClientId"] as string,
                             attemptId, CodingPreparationFailure.ReleaseOutcome, reportedReason));
-            if (hostFailure)
+            if (sandboxFailure)
+                details["failedHostCapability"] = CapabilityProtocol.CodexResultsWrite;
+            else if (hostFailure)
                 details["hostPause"] = $"The failure belongs to the pause of host {runHost}; the card keeps its attempts.";
             else if (outcome == "environmentfailure" && !repositoryPreparationFailed)
             {
@@ -3396,7 +3445,8 @@ public static partial class LeaseEndpoints
                 if (moved.Status != MoveJobStatus.Success)
                     return Results.Conflict(new RemoteRunCompletionResponse(
                         req.TaskKey, reportedOutcome, task.State, moved.Message, RunAttemptId: attemptId));
-                await hostPauses.CarryOutAsync(transitions, remoteClaimFailures, ct);
+                if (!sandboxFailure)
+                    await hostPauses.CarryOutAsync(transitions, remoteClaimFailures, ct);
                 return Acknowledge(new RemoteRunCompletionResponse(
                     req.TaskKey, reportedOutcome, TaskStates.Ready, reportedReason, RunAttemptId: attemptId));
             }

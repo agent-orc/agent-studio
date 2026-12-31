@@ -1,13 +1,9 @@
 @if (settings(); as current) {
   <sui-setting-group heading="Automatic acceptance" data-testid="acceptance-rail-settings">
-    <sui-setting-row label="Acceptance rail may accept" controlId="acceptance-rail-enabled"
-                     hint="Accepts coding cards with a current Pass review and verified integration. Project autonomy and holds apply.">
+    <sui-setting-row label="Accept finished cards automatically" controlId="acceptance-rail-enabled"
+                     hint="Accepts each card with a passing review and verified integration. Holds and open decisions stay with you.">
       <input #enabled id="acceptance-rail-enabled" type="checkbox" role="switch" [checked]="draftEnabled()" [disabled]="saving() || !current.canEdit"
              (change)="draftEnabled.set(enabled.checked)" />
-    </sui-setting-row>
-    <sui-setting-row label="Daily cap (UTC)" hint="Most cards the rail accepts in one day." controlId="acceptance-rail-cap">
-      <input #cap id="acceptance-rail-cap" type="number" min="1" max="2147483647" step="1" required
-             [value]="draftDailyCap()" [disabled]="saving() || !current.canEdit" (input)="draftDailyCap.set(cap.value)" />
     </sui-setting-row>
     <sui-setting-row [hint]="current.canEdit ? '' : 'You need permission to change automatic acceptance.'">
       @if (message()) { <p settingHint role="status">{{ message() }}</p> }

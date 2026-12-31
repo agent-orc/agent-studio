@@ -21,41 +21,47 @@ public sealed class ProjectSettingsServiceTests : IDisposable
     }
 
     [Fact]
-    public void AcceptanceRailPersistenceFailureDoesNotPublishTheSettingOrSpendAReservation()
+    public void AcceptanceRailPersistenceFailureKeepsThePreviousSwitch()
     {
         var writer = new ControllableAtomicJsonFileWriter();
         var settings = Build(writer);
-        settings.SetAcceptanceRail("pilot", true, 10);
+        settings.SetAcceptanceRail("pilot", true);
         writer.ShouldFail = (_, _) => true;
-        Assert.Throws<ProjectPersistenceException>(() => settings.SetAcceptanceRail("pilot", false, 1));
+        Assert.Throws<ProjectPersistenceException>(() => settings.SetAcceptanceRail("pilot", false));
         Assert.True(settings.Get("pilot").AcceptanceRailMayAccept);
-        Assert.Equal(10, settings.Get("pilot").AcceptanceRailDailyCap);
-        var day = DateOnly.FromDayNumber(1);
-        Assert.Throws<ProjectPersistenceException>(() => settings.ReserveAcceptanceRailSlot("pilot", day));
-        Assert.Equal(0, settings.Get("pilot").AcceptanceRailUsedToday);
-        Assert.Equal(0, Build().Get("pilot").AcceptanceRailUsedToday);
+        Assert.True(Build().Get("pilot").AcceptanceRailMayAccept);
         writer.ShouldFail = null;
-        Assert.Null(settings.ReserveAcceptanceRailSlot("pilot", day));
-        Assert.Equal(1, Build().Get("pilot").AcceptanceRailUsedToday);
+        settings.SetAcceptanceRail("pilot", false);
+        Assert.False(Build().Get("pilot").AcceptanceRailMayAccept);
     }
 
-    [Fact]
-    public void AcceptanceRailSettingsAndDailyUsagePersistPerProject()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LegacyAcceptanceCountersAreIgnoredAndOtherSettingsSurviveReload(bool enabled)
     {
+        // clock-independent: the legacy usage date is ignored on every load.
+        File.WriteAllText(StorePath(), $$"""
+            {
+              "pilot": {
+                "AcceptanceRailMayAccept": {{(enabled ? "true" : "false")}},
+                "AcceptanceRailDailyCap": 10,
+                "AcceptanceRailUsageDay": "2026-12-19",
+                "AcceptanceRailUsedToday": 10,
+                "AutoCommit": false,
+                "StatusCommandIntervalSeconds": 45
+              }
+            }
+            """);
         var settings = Build();
-        Assert.False(settings.Get("new-project").AcceptanceRailMayAccept);
-        Assert.Equal(10, settings.Get("new-project").AcceptanceRailDailyCap);
-        settings.SetAcceptanceRail("pilot", true, 1);
-        var day = new DateOnly(2026, 12, 19); // clock-independent: explicit dates exercise the UTC allowance rollover.
-        Assert.Null(settings.ReserveAcceptanceRailSlot("pilot", day));
-        settings = Build();
-        Assert.Contains("Daily acceptance cap", settings.ReserveAcceptanceRailSlot("pilot", day));
+        var pilot = settings.Get("pilot");
+        Assert.Equal(enabled, pilot.AcceptanceRailMayAccept);
+        Assert.False(pilot.AutoCommit);
+        Assert.Equal(45, pilot.StatusCommandIntervalSeconds);
         Assert.False(settings.Get("other").AcceptanceRailMayAccept);
-        settings.ReleaseAcceptanceRailSlot("pilot", day);
-        Assert.Null(settings.ReserveAcceptanceRailSlot("pilot", day));
-        Assert.Null(settings.ReserveAcceptanceRailSlot("pilot", day.AddDays(1)));
-        settings.SetAcceptanceRail("pilot", false, 1);
-        Assert.Contains("off", settings.ReserveAcceptanceRailSlot("pilot", day.AddDays(1)));
+        settings.SetAcceptanceRail("pilot", !enabled);
+        Assert.Equal(pilot with { AcceptanceRailMayAccept = !enabled }, Build().Get("pilot"));
+        Assert.DoesNotContain("AcceptanceRailDailyCap", File.ReadAllText(StorePath()));
     }
 
     [Fact]

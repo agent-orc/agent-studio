@@ -20,9 +20,6 @@ public sealed record SuccessMeasure(string NumberId, double Target);
 public record ProjectSettings
 {
     public bool AcceptanceRailMayAccept { get; init; }
-    public int AcceptanceRailDailyCap { get; init; } = 10;
-    public DateOnly? AcceptanceRailUsageDay { get; init; }
-    public int AcceptanceRailUsedToday { get; init; }
 
     /// <summary>
     /// AGT-5469: a finished card that open cards wait for is released once its

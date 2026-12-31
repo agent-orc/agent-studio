@@ -278,6 +278,12 @@ public sealed record PostMergeProjectState(
     public IReadOnlyList<PostMergeQuarantineCheckRequest> QuarantineCheckRequests { get; init; } = [];
     /// <summary>AGT-5683: the check each active held quarantine waits for, as of the last maintenance pass.</summary>
     public IReadOnlyList<PostMergeQuarantineCheck> QuarantineChecks { get; init; } = [];
+
+    /// <summary>Only the outstanding request can extend a window. Older requests stay in the audit history.</summary>
+    public PostMergeQuarantineCheckRequest? PendingQuarantineRequest()
+        => FreshRun is { } fresh ? QuarantineCheckRequests.LastOrDefault(item =>
+            item.TipSha == fresh.TipSha && item.RequestedAtUtc == fresh.RequestedAtUtc) : null;
+
     /// <summary>AGT-4760: owner lifts of a develop stop caused by an environment fault, oldest first.</summary>
     public IReadOnlyList<PostMergeStopLift> StopLifts { get; init; } = [];
     public int QuarantinedCount => Quarantines.Count;
@@ -331,13 +337,19 @@ public sealed record PostMergeFreshRunRequest(string TipSha, DateTimeOffset Requ
 
 /// <summary>AGT-5683: one fresh run of <see cref="TipSha"/> that serves every named held quarantine.</summary>
 public sealed record PostMergeQuarantineCheckRequest(string TipSha, DateTimeOffset RequestedAtUtc, string Reason,
-    IReadOnlyList<string> QuarantineIds);
+    IReadOnlyList<string> QuarantineIds)
+{
+    public IReadOnlyList<string> NightlySuiteIds { get; init; } = [];
+}
 
 /// <summary>
 /// AGT-5683: <see cref="AwaitedCheck"/> is 1 or 2, or null when both passed. <see cref="RepairTips"/> are the known develop tips
 /// (the newest and the one a run measures) that contain the repair.
 /// </summary>
-public sealed record PostMergeQuarantineCheck(string QuarantineId, int? AwaitedCheck, IReadOnlyList<string> RepairTips);
+public sealed record PostMergeQuarantineCheck(string QuarantineId, int? AwaitedCheck, IReadOnlyList<string> RepairTips)
+{
+    public string? NightlySuiteId { get; init; }
+}
 
 /// <summary>
 /// AGT-4760: the audit record of "Lift develop stop: environment fault". The red receipt itself
@@ -384,6 +396,11 @@ public static class PostMergeClaimProtocol
 
     /// <summary>AGT-5583: the waiting reason of a window that is left to a dedicated host.</summary>
     public static string DedicatedHostWait(string host) => $"window waits for dedicated host {host}";
+
+    /// <summary>AGT-5701: the refusal for a runner whose drain was requested in Studio.</summary>
+    public const string RunnerDrained = "runner is drained";
+    /// <summary>AGT-5701: the waiting reason that replaces one of a drained host.</summary>
+    public const string AvailableHostWait = "window waits for an available host";
 }
 
 public sealed record PostMergeClaimRequest(string RepositoryUrl, string Branch, string ReadTip,

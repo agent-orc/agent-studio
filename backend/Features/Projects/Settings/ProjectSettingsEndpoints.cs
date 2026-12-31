@@ -23,7 +23,7 @@ using ProjectPreparationPaths = AgentStudio.TaskServer.Contracts.ProjectPreparat
 
 public sealed record RunAnywayOverlapRequest(string Fact);
 
-public sealed record SetAcceptanceRailRequest(bool? Enabled, int? DailyCap);
+public sealed record SetAcceptanceRailRequest(bool? Enabled);
 
 public sealed record SetProjectCodingEmergencyLimitRequest(int? Seconds);
 
@@ -139,12 +139,12 @@ public static class ProjectSettingsEndpoints
             SetAcceptanceRailRequest request, ProjectSettingsService settings, TaskScannerService scanner) =>
         {
             if (!CanEditAcceptanceRail(context, projectName)) return Results.StatusCode(StatusCodes.Status403Forbidden);
-            if (request.Enabled is not { } enabled || request.DailyCap is not > 0)
-                return Results.BadRequest(new { error = "An enabled value and positive daily cap are required." });
+            if (request.Enabled is not { } enabled)
+                return Results.BadRequest(new { error = "An enabled value is required." });
             var project = scanner.GetWatchPaths().FirstOrDefault(path =>
                 string.Equals(path.Name, projectName, StringComparison.OrdinalIgnoreCase));
             if (project is null) return Results.NotFound();
-            settings.SetAcceptanceRail(project.Name, enabled, request.DailyCap.Value);
+            settings.SetAcceptanceRail(project.Name, enabled);
             return Results.Ok(AcceptanceRailView(context, project.Name, settings));
         }).RequirePermission(IamPermissions.WorkspaceAdminister);
 
@@ -2047,8 +2047,7 @@ public static class ProjectSettingsEndpoints
     private static object AcceptanceRailView(HttpContext context, string project, ProjectSettingsService settings)
     {
         var current = settings.Get(project);
-        return new { Enabled = current.AcceptanceRailMayAccept, DailyCap = current.AcceptanceRailDailyCap,
-            CanEdit = CanEditAcceptanceRail(context, project) };
+        return new { Enabled = current.AcceptanceRailMayAccept, CanEdit = CanEditAcceptanceRail(context, project) };
     }
 
     /// <summary>

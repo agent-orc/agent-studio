@@ -41,6 +41,9 @@ internal sealed record GitBinaryProcessResult(
 /// concurrently, and every timeout or cancellation terminates the full process
 /// tree before returning. This prevents a DNS or remote stall from retaining
 /// Git processes and their inherited pipe handles for the backend lifetime.
+/// The timeout bounds the Git process, not the moment this process looks at it:
+/// a command that ended by itself keeps its result when the backend sees the
+/// exit only after the deadline, for example after a long collection (AGT-5706).
 /// Git callers reach it only through <see cref="GitProcessBoundary"/>, which
 /// adds the read-request guard, child registration and telemetry.
 /// </summary>
@@ -53,11 +56,12 @@ internal static class GitNetworkProcessRunner
         ProcessStartInfo startInfo,
         string? stdin = null,
         TimeSpan? timeout = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<ProcessStartInfo, Process?>? startProcess = null)
     {
         var result = RunCore(
             startInfo, stdin, timeout, cancellationToken,
-            process => StartDedicatedRead(process.StandardOutput), string.Empty);
+            process => StartDedicatedRead(process.StandardOutput), string.Empty, startProcess);
         return new GitProcessResult(result.ExitCode, result.Output, result.Error, result.FailureKind);
     }
 
@@ -87,7 +91,8 @@ internal static class GitNetworkProcessRunner
         TimeSpan? timeout,
         CancellationToken cancellationToken,
         Func<Process, Task<TOutput>> startOutputRead,
-        TOutput emptyOutput)
+        TOutput emptyOutput,
+        Func<ProcessStartInfo, Process?>? startProcess = null)
     {
         ArgumentNullException.ThrowIfNull(startInfo);
         ApplyWindowsLongPathConfig(startInfo);
@@ -108,7 +113,7 @@ internal static class GitNetworkProcessRunner
 
         try
         {
-            process = Process.Start(startInfo);
+            process = startProcess is null ? Process.Start(startInfo) : startProcess(startInfo);
             if (process is null)
                 return Failed(GitProcessFailureKind.StartFailure, "git process did not start");
 
@@ -133,6 +138,9 @@ internal static class GitNetworkProcessRunner
                 }
                 if (elapsed.Elapsed >= boundedTimeout)
                 {
+                    // The slice above can end late in a paused process, before
+                    // the runtime has read the child's exit: look once more.
+                    if (process.WaitForExit(WaitSliceMilliseconds)) break;
                     TerminateAndDrain(process, stdout, stderr, input);
                     return Failed(
                         GitProcessFailureKind.TimedOut,
@@ -140,9 +148,8 @@ internal static class GitNetworkProcessRunner
                 }
             }
 
-            var remaining = boundedTimeout - elapsed.Elapsed;
-            if (remaining <= TimeSpan.Zero
-                || !WaitForIo([stdout, stderr, input], remaining, cancellationToken))
+            var drainBudget = OutputDrainBudget(boundedTimeout, elapsed.Elapsed);
+            if (!WaitForIo([stdout, stderr, input], drainBudget, cancellationToken))
             {
                 TerminateAndDrain(process, stdout, stderr, input);
                 if (cancellationToken.IsCancellationRequested)
@@ -193,8 +200,11 @@ internal static class GitNetworkProcessRunner
         Process? process = null;
         Task<string>? stdout = null;
         Task<string>? stderr = null;
+        var inputSent = stdin is null;
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         bounded.CancelAfter(timeout);
+        // The deadline must not drop the output of a child that has ended.
+        using var reads = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
         try
         {
@@ -204,13 +214,14 @@ internal static class GitNetworkProcessRunner
             if (process is null)
                 return Failed(GitProcessFailureKind.StartFailure, "git process did not start");
 
-            stdout = process.StandardOutput.ReadToEndAsync(bounded.Token);
-            stderr = process.StandardError.ReadToEndAsync(bounded.Token);
+            stdout = process.StandardOutput.ReadToEndAsync(reads.Token);
+            stderr = process.StandardError.ReadToEndAsync(reads.Token);
 
             if (stdin is not null)
             {
                 await process.StandardInput.WriteAsync(stdin.AsMemory(), bounded.Token).ConfigureAwait(false);
                 process.StandardInput.Close();
+                inputSent = true;
             }
 
             await process.WaitForExitAsync(bounded.Token).ConfigureAwait(false);
@@ -223,7 +234,17 @@ internal static class GitNetworkProcessRunner
         }
         catch (OperationCanceledException)
         {
+            if (inputSent && !cancellationToken.IsCancellationRequested
+                && await EndedByItselfAsync(process, stdout, stderr).ConfigureAwait(false))
+            {
+                return new GitProcessResult(
+                    process!.ExitCode,
+                    stdout!.Result,
+                    stderr!.Result,
+                    GitProcessFailureKind.None);
+            }
             var cancelled = cancellationToken.IsCancellationRequested;
+            await reads.CancelAsync().ConfigureAwait(false);
             await TerminateAndDrainAsync(process, stdout, stderr).ConfigureAwait(false);
             return Failed(
                 cancelled ? GitProcessFailureKind.Cancelled : GitProcessFailureKind.TimedOut,
@@ -233,6 +254,7 @@ internal static class GitNetworkProcessRunner
         }
         catch (Exception ex)
         {
+            await reads.CancelAsync().ConfigureAwait(false);
             await TerminateAndDrainAsync(process, stdout, stderr).ConfigureAwait(false);
             var exhausted = IsResourceExhaustion(ex);
             return Failed(
@@ -244,6 +266,38 @@ internal static class GitNetworkProcessRunner
         finally
         {
             process?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// How long the output of a child that has ended may still take: the rest of
+    /// the timeout, and at least the time a termination gets. The output is
+    /// complete by then unless a process the child left behind holds the pipes.
+    /// </summary>
+    internal static TimeSpan OutputDrainBudget(TimeSpan timeout, TimeSpan elapsed)
+    {
+        var remaining = timeout - elapsed;
+        return remaining > TerminationDrainTimeout ? remaining : TerminationDrainTimeout;
+    }
+
+    /// <summary>
+    /// True when the child had ended when the deadline passed and its output is
+    /// complete. Bounded by one wait slice and the drain time of a termination.
+    /// </summary>
+    private static async Task<bool> EndedByItselfAsync(Process? process, Task<string>? stdout, Task<string>? stderr)
+    {
+        if (process is null || stdout is null || stderr is null
+            || !process.WaitForExit(WaitSliceMilliseconds))
+            return false;
+        try
+        {
+            await Task.WhenAll(stdout, stderr).WaitAsync(TerminationDrainTimeout).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            SilentCatch.Note(ex, "GitNetworkProcessRunner: output of an ended child after the deadline");
+            return false;
         }
     }
 

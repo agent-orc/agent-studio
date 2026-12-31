@@ -119,7 +119,10 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 - [`recovery-drill.sh`](recovery-drill.sh)
 - [`register-quality-studio-coverage.mjs`](register-quality-studio-coverage.mjs)
 - [`register-quality-studio-coverage.test.mjs`](register-quality-studio-coverage.test.mjs)
-- [`registry-hotspots.py`](registry-hotspots.py)
+- [`registry-hotspots.py`](registry-hotspots.py) writes `registry-hotspots.json` and
+  `registry-hotspots.md` to `--output`, defaulting to `JOB_RESULTS_DIR` or `results/`.
+  With `--guard`, it prints warnings and card drafts and writes reports only
+  when you supply `--output`.
 - [`reissue-prompt-experiment-analysis.mjs`](reissue-prompt-experiment-analysis.mjs)
 - [`reissue-prompt-experiment-analysis.test.mjs`](reissue-prompt-experiment-analysis.test.mjs)
 - [`remote-runner-onboard.sh`](remote-runner-onboard.sh)
