@@ -18,6 +18,41 @@ public sealed partial class GitWorkspaceTests : IDisposable
         _workDir = Path.Combine(_root, "runner");
     }
 
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Lost_worker_inspection_keeps_work_named_with_a_line_break()
+    {
+        PlatformGate.LinuxOnly("Linux allows a newline as a file name");
+        await SeedOriginAsync();
+        var workspace = CreateWorkspace();
+        await workspace.PrepareAsync(CancellationToken.None);
+        Assert.True((await workspace.InspectUndeliveredWorkAsync(CancellationToken.None))!.IsClean);
+        await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "\n"), "unsaved work");
+
+        var work = await workspace.InspectUndeliveredWorkAsync(CancellationToken.None);
+
+        Assert.NotNull(work);
+        Assert.False(work.IsClean);
+        Assert.Equal(1, work.ChangedFiles);
+    }
+
+    [Fact]
+    public async Task Handoff_records_the_full_submodule_path_with_spaces_and_umlauts()
+    {
+        await SeedOriginAsync();
+        var workspace = CreateWorkspace();
+        await workspace.PrepareAsync(CancellationToken.None);
+        var path = "modules/Grüße aus München/" + new string('a', 110) + "/" + new string('b', 110);
+        await GitAsync(workspace.RepoPath, "-c", "protocol.file.allow=always", "submodule", "add",
+            "--name", "fixture", "-b", "main", _origin, path);
+
+        var identities = await workspace.ReadDependencyIdentitiesAsync(CancellationToken.None);
+
+        var module = Assert.Single(identities.Submodules);
+        Assert.Equal(path, module.Path);
+        Assert.Equal(workspace.BaseSha, module.ObjectId);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -108,6 +108,11 @@ internal static partial class SalvageTarballStore
                 error = "entry is a link";
                 return false;
             }
+            if (info.LastWriteTimeUtc != entry.CreatedAt || info.Length != entry.SizeBytes)
+            {
+                error = "tarball changed since inventory";
+                return false;
+            }
             info.Delete();
             return true;
         }

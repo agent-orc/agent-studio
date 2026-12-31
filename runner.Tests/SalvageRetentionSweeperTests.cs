@@ -189,6 +189,33 @@ public sealed class SalvageRetentionSweeperTests : IDisposable
             "salvage-retention would-delete kind=tarball entry=AGT-1-0100.tgz card=AGT-1 bytes=100 reason=retention-elapsed");
     }
 
+    [Theory]
+    [InlineData(100, 0)]
+    [InlineData(200, -40)]
+    public async Task Sweep_keeps_a_replacement_snapshot_written_after_inventory(int bytes, int days)
+    {
+        const string name = "AGT-1-0100.tgz";
+        Write(name, 100, Now.AddDays(-40));
+        var replaced = false;
+        var sweeper = Sweeper(
+            Cards(new SalvageCardFacts("AGT-1", SalvageCardLifecycle.Terminal, Now.AddDays(-20))),
+            activeCardKeys: () =>
+            {
+                if (!replaced)
+                {
+                    Write(name, bytes, Now.AddDays(days));
+                    replaced = true;
+                }
+                return [];
+            });
+
+        var sweep = await sweeper.SweepOnceAsync(CancellationToken.None);
+
+        Assert.Equal(0, sweep.TarballsDeleted);
+        Assert.Equal(1, sweep.Failures);
+        Assert.Equal(bytes, new FileInfo(Path.Combine(_salvage, name)).Length);
+    }
+
     [Fact]
     public async Task A_run_that_starts_while_facts_are_collected_still_protects_its_card()
     {
