@@ -68,6 +68,25 @@ public sealed class ChatActionProposalTests : IDisposable
     }
 
     [Fact]
+    public async Task A_long_reply_with_windows_line_endings_keeps_the_proposal_out_of_the_answer()
+    {
+        using var factory = CreateFactory();
+        using var client = Client(factory);
+        var question = new string('q', 32_000) + " end of question";
+        var answer = new string('a', 32_000);
+        _runner.Reply = answer + "\r\n```studio-action\r\n"
+            + "{\"kind\":\"card.create\",\"args\":{\"title\":\"A draft\"}}\r\n```\r\nAfter the proposal.";
+
+        var reply = await SendAsync(client, question);
+
+        Assert.Contains(question, _runner.Prompt, StringComparison.Ordinal);
+        Assert.Equal(answer + "\nAfter the proposal.", reply.GetProperty("text").GetString());
+        var proposal = Assert.Single(reply.GetProperty("proposals").EnumerateArray());
+        Assert.Equal("card.create", proposal.GetProperty("kind").GetString());
+        Assert.Equal("proposed", proposal.GetProperty("status").GetString());
+    }
+
+    [Fact]
     public void Parser_leaves_a_reply_without_blocks_unchanged_and_caps_the_number_of_proposals()
     {
         const string plain = "Use ```studio-action``` blocks only when asked.\n";

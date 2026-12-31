@@ -162,6 +162,7 @@ public sealed class CrashRecoveryService
         foreach (var jobFolder in Directory.EnumerateDirectories(progressDir))
         {
             ct.ThrowIfCancellationRequested();
+            if (EngineDecisionWaitMarker.Read(jobFolder) is not null) continue;
             // A valid Slice B marker owns this no-process wait. Do not let boot
             // recovery complete a different transition before its configured
             // steer timeout chooses auto-answer or blocked. Malformed markers
@@ -171,7 +172,9 @@ public sealed class CrashRecoveryService
                 && !string.Equals(steerMarker.Kind, SteerPendingKinds.UiIterationReview, StringComparison.OrdinalIgnoreCase))
                 continue;
             var marker = CompletionMarker.TryRead(jobFolder, _logger);
-            if (marker == null) continue;
+            // A live runner writes the marker before it takes the stop gate.
+            // Only replay the transition once that owner is gone.
+            if (marker == null || _pickupLock.HasLiveOwner(jobFolder)) continue;
 
             var jobJsonPath = Path.Combine(jobFolder, "task.json");
             if (!File.Exists(jobJsonPath))
@@ -794,7 +797,8 @@ public sealed class CrashRecoveryService
             // The active run already ended intentionally in a bounded steer
             // wait. A stale pickup lock from the completion race is not proof
             // that the task should be requeued; SteerTimeoutMonitor owns it.
-            if (SteerPendingMarker.TryRead(jobFolder, _logger) != null) continue;
+            if (SteerPendingMarker.TryRead(jobFolder, _logger) != null
+                || EngineDecisionWaitMarker.Read(jobFolder) is not null) continue;
 
             // No task.json means this is a folder-shaped orphan, not a real
             // interrupted run; leave it for the runner's own orphan sweep.
