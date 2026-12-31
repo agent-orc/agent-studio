@@ -186,16 +186,18 @@ export class CliUsageStore {
   // ---- Data fetches ----
 
   private readSequence = 0;
-  private readonly lastSuccess = new Map<object, number>();
+  private readonly lastSuccess = new Map<object, { sequence: number; cached: boolean }>();
 
-  /** Cache is a first-paint fallback. Only a newer successful read can replace live data. */
+  /** Live data takes precedence. Within each source, the newest successful request wins. */
   private read<T>(target: WritableSignal<T>, request: Observable<T | null>, cached = false): void {
     const sequence = ++this.readSequence;
     request.subscribe({
       next: value => {
+        if (value == null) return;
         const previous = this.lastSuccess.get(target);
-        if (value == null || (previous != null && (cached || sequence < previous))) return;
-        this.lastSuccess.set(target, sequence);
+        if (previous && cached && !previous.cached) return;
+        if (previous?.cached === cached && sequence < previous.sequence) return;
+        this.lastSuccess.set(target, { sequence, cached });
         target.set(value);
       },
       error: () => { /* keep the last successful value for this metric */ },

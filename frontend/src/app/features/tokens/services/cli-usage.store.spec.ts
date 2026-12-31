@@ -53,6 +53,25 @@ describe('CliUsageStore', () => {
     store.stopDetail();
   });
 
+  it('updates cached totals and trends on return while live reads keep failing', () => {
+    const url = '/api/runner/token-summary-aggregate';
+    for (const total of [10, 30]) {
+      store.startDetail();
+      http.expectOne(url).flush(null, { status: 503, statusText: 'Unavailable' });
+      http.expectOne(url + '/cached').flush({ totalInputTokens: total });
+      for (const hours of [24, 168]) {
+        http.expectOne(req => req.url.endsWith('/timeline') && req.params.get('windowHours') === String(hours))
+          .flush(null, { status: 503, statusText: 'Unavailable' });
+        http.expectOne(req => req.url.endsWith('/timeline/cached') && req.params.get('windowHours') === String(hours))
+          .flush({ windowHours: hours, cells: [{ total }] });
+      }
+      expect.soft(store.tokens()?.totalInputTokens).toBe(total);
+      expect.soft(store.timeline24h()?.cells).toEqual([{ total }]);
+      expect.soft(store.timeline7d()?.cells).toEqual([{ total }]);
+      store.stopDetail();
+    }
+  });
+
   it('accepts a pending poll after a failed refresh and permits retry', () => {
     store.fetchQuota();
     const first = http.expectOne('/api/cli/quota');
