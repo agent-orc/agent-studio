@@ -32,6 +32,7 @@ public sealed class RemoteRunnerDaemon
     private readonly RunnerOptions _options;
     private readonly TaskServerClient _client;
     private readonly Action<string> _log;
+    private readonly CodexResultsWriteCheck _resultsWrite;
     private readonly OneShotClaimRouteObservation _oneShotClaimRoute = new();
     private readonly Func<int, TaskServerConnectivitySnapshot?, HostTelemetrySample?>? _telemetryProbe;
 
@@ -56,6 +57,7 @@ public sealed class RemoteRunnerDaemon
         _options = options;
         _client = client;
         _log = log;
+        _resultsWrite = new CodexResultsWriteCheck(options, log);
         _telemetryProbe = telemetryProbe;
     }
 
@@ -218,7 +220,8 @@ public sealed class RemoteRunnerDaemon
                 HoldHostPermit(hostJournal, work, "local slot and permit ownership could not be matched");
                 continue;
             }
-            var taskRunner = new RemoteTaskRunner(_options, _client, _log, state, inventory, hostJournal);
+            var taskRunner = new RemoteTaskRunner(_options, _client, _log, state, inventory, hostJournal)
+            { SandboxFailed = _resultsWrite.Revoke };
             if (work is { Settled: true })
             {
                 await taskRunner.ReleaseSettledAsync(persisted, "host journal records central settlement");
@@ -552,6 +555,8 @@ public sealed class RemoteRunnerDaemon
             return (decision, sample);
         }
 
+        await _resultsWrite.RefreshIfDueAsync(AdmissionClock, shutdown);
+        _resultsWrite.Changed();
         CheckCodingCapacity(OccupiedCodingSlots(), lastLoadDecision?.Throttle == true);
         await CapabilityAdvertisementRecovery.ExecuteAsync(
             "capability advertisement",
@@ -566,7 +571,8 @@ public sealed class RemoteRunnerDaemon
                         connectivity: connectivity.Snapshot,
                         repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal,
                         postMergeEnvelopeRefusal: _client.PostMergeEnvelopeRefusal,
-                        postMergeAdmissionRefusal: _client.PostMergeAdmissionRefusal),
+                        postMergeAdmissionRefusal: _client.PostMergeAdmissionRefusal,
+                        codexResultsWrite: _resultsWrite.Current),
                     RunnerCapabilityProbe.Telemetry(latestTelemetry, salvageStore: salvage?.Current,
                         claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current,
                         claimHold: claimHold),
@@ -794,6 +800,9 @@ public sealed class RemoteRunnerDaemon
                         continue;
                     }
                 }
+                await _resultsWrite.RefreshIfDueAsync(AdmissionClock, shutdown);
+                if (_resultsWrite.Changed())
+                    nextCapabilityAdvertisement = DateTime.MinValue;
                 if (DateTime.UtcNow >= nextCapabilityAdvertisement)
                 {
                     await RunnerCapabilityProbe.RefreshDueCanariesAsync(_options, _client, _log, shutdown);
@@ -810,7 +819,8 @@ public sealed class RemoteRunnerDaemon
                                 connectivity: connectivity.Snapshot,
                                 repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal,
                                 postMergeEnvelopeRefusal: _client.PostMergeEnvelopeRefusal,
-                                postMergeAdmissionRefusal: _client.PostMergeAdmissionRefusal),
+                                postMergeAdmissionRefusal: _client.PostMergeAdmissionRefusal,
+                                codexResultsWrite: _resultsWrite.Current),
                             RunnerCapabilityProbe.Telemetry(capabilityTelemetry, salvageStore: salvage?.Current,
                                 claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current,
                                 claimHold: claimHold),
@@ -852,7 +862,8 @@ public sealed class RemoteRunnerDaemon
                                 gitCapability.Detail, connectivity: connectivity.Snapshot,
                                 repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal,
                                 postMergeEnvelopeRefusal: _client.PostMergeEnvelopeRefusal,
-                                postMergeAdmissionRefusal: _client.PostMergeAdmissionRefusal),
+                                postMergeAdmissionRefusal: _client.PostMergeAdmissionRefusal,
+                                codexResultsWrite: _resultsWrite.Current),
                             RunnerCapabilityProbe.Telemetry(latestTelemetry, salvageStore: salvage?.Current,
                                 claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current,
                                 claimHold: claimHold),
@@ -1063,7 +1074,8 @@ public sealed class RemoteRunnerDaemon
                             IdempotencyKey: $"claim:{_options.RunnerId}:{Guid.NewGuid():N}",
                             ActiveTaskKeys: activeTaskKeys,
                             Inventory: inventorySnapshot,
-                            EnforcesWebAccess: true);
+                            EnforcesWebAccess: true,
+                            CodexResultsWrite: _resultsWrite.Current);
                         // Give an in-flight authority mutation a grace period to return its fence.
                         var claim = admission.Admitted
                             ? await ClaimWithProjectPreflightAsync(claimRequest,
@@ -1092,7 +1104,8 @@ public sealed class RemoteRunnerDaemon
                             _client,
                             _log,
                             state,
-                            inventory);
+                            inventory)
+                        { SandboxFailed = _resultsWrite.Revoke };
                         if (shutdown.IsCancellationRequested)
                         {
                             var workspace = new GitWorkspace(
@@ -1460,7 +1473,8 @@ public sealed class RemoteRunnerDaemon
             throw new InvalidDataException($"Accepted permit '{accepted.PermitId}' has no executable lease or task identity.");
 
         _log($"starting host permit {accepted.PermitId} for {claim.ProjectName}/{claim.TaskKey}");
-        var runner = new RemoteTaskRunner(_options, _client, _log, state, inventory, journal);
+        var runner = new RemoteTaskRunner(_options, _client, _log, state, inventory, journal)
+        { SandboxFailed = _resultsWrite.Revoke };
         return new ActiveSlot(claim.TaskKey, RunAcceptedPermitAsync(journal, accepted, runner.RunClaimedAsync(
             claim.TaskKey, claim.Lease, CancellationToken.None, claim.ProjectId,
             claim.RepositoryUrl, claim.DefaultBranch, claim.TaskKind, claim.RunId, claim.LeaseInstanceId,
@@ -1596,10 +1610,13 @@ public sealed class RemoteRunnerDaemon
         if (!admission.Admitted)
             return claim with { Status = RunnerClaimStatus.Empty, Message = admission.Reason };
 
+        // A preflight can span an upgrade or a namespace failure in a different slot.
+        await _resultsWrite.RefreshIfDueAsync(AdmissionClock, preflightCancellation);
         return await acknowledgement.WaitAsync("coding claim after preflight", ct => _client.ClaimAsync(request with
         {
             Telemetry = sample,
             AvailableSlots = admission.AvailableSlots,
+            CodexResultsWrite = _resultsWrite.Current,
             ProjectPreflight = new RunnerProjectPreflightReport(
                 claim.ProjectId,
                 claim.RegistrationFingerprint,
