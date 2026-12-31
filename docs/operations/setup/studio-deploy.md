@@ -146,7 +146,16 @@ It uses no Docker and no sudo rule. The unit hides the Docker socket from the pr
    ExecStart=/opt/agent-studio-deploy/current/deploy/compose/scripts/studio-quick --config /etc/agent-studio/studio-deploy.json --web-live /path/to/data/web-live
    ```
 
-2. Create a token with the scope `quick` with an Owner session, and write it to the environment file without showing it. Set `STUDIO_URL`, and `OWNER_TOKEN_FILE` to a file with an Owner credential:
+2. As the Owner, open **Settings > Access** (labelled **Users** under **Administration**).
+   In **Deploy reporter tokens**, choose **New deploy reporter token**. Under **Use**, select **Put quick changes live**
+   (`quick`). Enter `studio-quick` as the name and choose **Issue token**.
+   Studio shows the secret once. On the Studio host, save it in
+   `/etc/agent-studio/studio-quick.env` as `STUDIO_QUICK_TOKEN=<secret>`,
+   replacing `<secret>` with the copied value. Only root may read the file
+   (owner root, mode `0600`). Choose **Done** after saving it.
+
+   Alternatively, use the API to write the secret directly to the file.
+   Set `STUDIO_URL` to the Studio URL and `OWNER_TOKEN_FILE` to the path of a file with an Owner credential.
 
    ```sh
    sudo install -m 0600 /dev/null /etc/agent-studio/studio-quick.env
