@@ -210,8 +210,10 @@ public sealed partial class TeamMemberEndpointsSteeringTests
             [
                 new(TeamMemberLeaseProtocol.RoutedExecutor, "executor"),
                 new(CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution", Version: CodexCliRelease.Gpt62MinimumVersion),
+                new(CapabilityProtocol.ProviderAuthentication(CliTypes.Codex), "provider-auth", "ready"),
                 Accepts(CliTypes.Codex, CodexCliRelease.Gpt62Astra), Accepts(CliTypes.Codex, CodexCliRelease.Gpt62Sol),
                 new(CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", Version: "2.1.293"),
+                new(CapabilityProtocol.ProviderAuthentication(CliTypes.Claude), "provider-auth", "ready"),
                 Accepts(CliTypes.Claude, "claude-sonnet-5-5"), Accepts(CliTypes.Claude, ClaudeCliRelease.Haiku55),
             ]));
         foreach (var (cli, account) in new[] { (CliTypes.Claude, 'a'), (CliTypes.Codex, 'b') })

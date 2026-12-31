@@ -1521,11 +1521,25 @@ public static partial class LeaseEndpoints
                         }
                         if (quotaPlan.IsDeferred)
                         {
+                            var provider = quotaPlan.CliType;
+                            var cliKey = CapabilityProtocol.CliExecution(provider);
+                            var authKey = UsesProviderFederation(task.ProjectName, provider)
+                                ? ModelProviderAuthentication.Capability
+                                : CapabilityProtocol.ProviderAuthentication(provider);
+                            V1ReviewExecutorRegistry.CodingCapabilityAdmission ProviderAdmission()
+                                => capabilityRegistry.EvaluateCodingAdmission(
+                                    req.RunnerId.Trim(), req.CapabilityInstanceId, [cliKey, authKey]);
+
                             if (quotaPlan.Selection is { Outcome: AgentStudio.TaskServer.Contracts.SelectionOutcome.Wait,
                                 Rule: AgentStudio.TaskServer.Contracts.SelectionRules.HostCapability })
                             {
                                 QuotaWaitMarker.Clear(task.FolderPath);
                                 quotaAdmissionRecorder.EmitAdmissionDecision(task, quotaPlan, source: "remote-claim", host: req.RunnerId);
+                                if (capabilityMismatch is null)
+                                {
+                                    var host = ProviderAdmission();
+                                    capabilityMismatch = host.Eligible ? quotaPlan.Reason : $"{quotaPlan.Reason} {host.Message}";
+                                }
                                 RecordRejection(task, "host-capability-missing", quotaPlan.Reason,
                                     CapabilityProtocol.RouteCapability(quotaPlan.CliType, quotaPlan.Model));
                                 continue;
@@ -1560,13 +1574,7 @@ public static partial class LeaseEndpoints
                                 var key = CapabilityProtocol.RouteCapability(quotaPlan.CliType, quotaPlan.Model);
                                 if (string.IsNullOrWhiteSpace(quotaPlan.Model) || coding.Qualification?.Dial is not null)
                                 {
-                                    var provider = quotaPlan.CliType;
-                                    var cliKey = CapabilityProtocol.CliExecution(provider);
-                                    var authKey = UsesProviderFederation(task.ProjectName, provider)
-                                        ? ModelProviderAuthentication.Capability
-                                        : CapabilityProtocol.ProviderAuthentication(provider);
-                                    var host = capabilityRegistry.EvaluateCodingAdmission(
-                                        req.RunnerId.Trim(), req.CapabilityInstanceId, [cliKey, authKey]);
+                                    var host = ProviderAdmission();
                                     if (!host.Eligible)
                                     {
                                         key = hostCli is null ? cliKey : authKey;
@@ -1575,6 +1583,7 @@ public static partial class LeaseEndpoints
                                 }
                                 var reason = AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmissionPolicy.Refusal(
                                     req.RunnerName, key, modelDecision);
+                                capabilityMismatch ??= reason;
                                 RecordRejection(task,
                                     modelDecision == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Unavailable
                                         ? "host-model-unavailable" : "host-capability-missing", reason, key);
