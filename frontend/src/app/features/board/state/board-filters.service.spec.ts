@@ -9,7 +9,7 @@ import { BoardFiltersService } from './board-filters.service';
 import { TaskService } from '../../../services/task.service';
 import { JobsHubClient } from '../../../services/jobs-hub-client.service';
 import { ShellAccessService } from '../../../services/shell-access.service';
-import type { GroupedJobs, TaskInfo } from '../../../models/task.model';
+import type { GroupedJobs, GroupedJobsResponse, TaskInfo } from '../../../models/task.model';
 import { CardDeploymentService } from '../../deployments/services/card-deployment.service';
 import { WorkspaceScopeService } from '../../../services/workspace-scope.service';
 
@@ -674,7 +674,7 @@ describe('BoardFiltersService full-board loading', () => {
   let fullBoardReads: Subject<GroupedJobs>[];
   let getFullBoard: ReturnType<typeof vi.fn>;
   const workspaceProjects = signal<ReadonlySet<string> | null>(new Set(['Alpha']));
-  const boardWindow = signal<{ laneTotals?: Partial<Record<keyof GroupedJobs, number>> }>({});
+  const boardWindow = signal<Pick<GroupedJobsResponse, 'laneTotals' | 'laneReferences'>>({});
 
   const ready = makeJob('ready-1', 'Alpha', '2-ready');
   const recent = makeJob('done-1', 'Alpha', '6-completed');
@@ -682,10 +682,21 @@ describe('BoardFiltersService full-board loading', () => {
   const windowed = (jobsInWindow: TaskInfo[]) => makeGrouped(jobsInWindow);
   const fullBoard = () => makeGrouped([ready, recent, hidden]);
 
+  function setCompletedPage(cards: TaskInfo[]): void {
+    boardWindow.set({
+      laneTotals: { completed: cards.length },
+      laneReferences: {
+        completed: cards.map(card => ({
+          projectName: card.projectName, key: card.key ?? card.id, enteredLaneAt: card.createdAt,
+        })),
+      },
+    });
+  }
+
   beforeEach(() => {
     vi.useFakeTimers();
     workspaceProjects.set(new Set(['Alpha']));
-    boardWindow.set({ laneTotals: { completed: 2 } });
+    setCompletedPage([recent, hidden]);
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),
@@ -755,6 +766,16 @@ describe('BoardFiltersService full-board loading', () => {
     TestBed.tick();
     expect(svc.filteredGrouped().completed).toEqual([beta]);
     expect(svc.loadingFilterMatches()).toBe(false);
+  });
+
+  it('keeps a match pushed off the page while the full board loads', () => {
+    const newest = makeJob('done-new', 'Alpha', '6-completed');
+    setCompletedPage([newest, recent, hidden]);
+    jobs.grouped.set(windowed([ready, newest]));
+    TestBed.tick();
+
+    answerLastRead(makeGrouped([ready, newest, recent, hidden]));
+    expect(svc.filteredGrouped().completed).toEqual([newest, recent, hidden]);
   });
 
   it('keeps a removed card out when an older full read answers after a filter change', () => {

@@ -258,13 +258,17 @@ export class BoardFiltersService {
     this.filterLoadFailed.set(false);
     this.lastFullBoardReadAt = Date.now();
     const windowAtStart = this.jobService.grouped();
+    const referencesAtStart = this.jobService.boardWindow().laneReferences;
     const request = this.jobService.getFullBoard().subscribe({
       next: full => {
         this.fullBoardRequest = null;
         const current = this.jobService.grouped();
-        // A live removal during the read also applies to the incoming snapshot.
+        // A page can displace a card without removing it. Only a newer page's
+        // references can confirm that: local deletes leave the old list intact.
         const previous = current === windowAtStart ? null : windowAtStart;
-        this.heldBoard.set({ key, board: mergeBoardWindow(full, previous, current) });
+        const references = this.jobService.boardWindow().laneReferences;
+        const newerReferences = references === referencesAtStart ? undefined : references;
+        this.heldBoard.set({ key, board: mergeBoardWindow(full, previous, current, newerReferences) });
         this.loadingFilterMatches.set(false);
       },
       error: () => {
