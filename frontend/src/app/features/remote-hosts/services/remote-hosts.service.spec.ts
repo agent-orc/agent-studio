@@ -103,6 +103,74 @@ describe('RemoteHostsService', () => {
 });
 
 describe('RemoteHostsService client registry hydration', () => {
+  function standaloneRegistry() {
+    TestBed.configureTestingModule({
+      providers: [RemoteHostsService, provideHttpClient(), provideHttpClientTesting()],
+    });
+    TestBed.inject(AuthSessionState).status.set({
+      profile: 'networked', standaloneTaskServer: true, authenticated: true, bootstrapRequired: false,
+    });
+    const http = TestBed.inject(HttpTestingController);
+    const service = TestBed.inject(RemoteHostsService);
+    const runner = {
+      runnerId: 'machine-coding', name: 'Coding', hostId: 'machine', instanceId: 'coding-instance',
+      lastSeenAt: new Date().toISOString(), hostAdmission: { admissionState: 'open' }, capabilities: [],
+    };
+    const poll = () => {
+      service.refresh();
+      flushHostHydration(http);
+      flushRunnerInfrastructureFailures(http);
+      return http.expectOne('/api/v1/management/remote-hosts');
+    };
+    return { service, http, runner, poll };
+  }
+
+  it('keeps a recovered runner online when a stale poll arrives late', () => {
+    const { service, runner, poll } = standaloneRegistry();
+    const silent = { ...runner, lastSeenAt: new Date(Date.now() - 6 * 60_000).toISOString() };
+    poll().flush([silent]);
+    expect(service.hosts()[0].status).toBe('offline');
+    const earlier = poll();
+    poll().flush([runner]);
+    expect(service.hosts()[0].status).toBe('online');
+    earlier.flush([silent]);
+    expect(service.hosts()[0].status).toBe('online');
+  });
+
+  it('returns a standalone role to online when a CLI update finishes and admission reopens', () => {
+    const { service, runner, poll } = standaloneRegistry();
+    poll().flush([{ ...runner, hostAdmission: { admissionState: 'operator-draining' },
+      cliUpdate: { state: 'upgrading' } }]);
+    expect(service.hosts()[0].status).toBe('draining');
+    poll().flush([{ ...runner, cliUpdate: { state: 'succeeded' } }]);
+    expect(service.hosts()[0]).toMatchObject({ status: 'online', cliUpdate: { state: 'succeeded' } });
+  });
+
+  it('serializes CLI actions across roles on one host and allows a retry after failure', () => {
+    const { service, runner, http, poll } = standaloneRegistry();
+    const review = { ...runner, runnerId: 'machine-review', instanceId: 'review-instance', name: 'Review' };
+    const silent = { ...runner, runnerId: 'machine-offline', lastSeenAt: new Date(Date.now() - 6 * 60_000).toISOString() };
+    poll().flush([runner, review, silent]);
+    const url = '/api/v1/management/remote-hosts/machine/cli-update';
+    service.updateClis(runner.runnerId);
+    const pending = http.expectOne(url);
+    service.updateClis(review.runnerId);
+    http.expectNone(url);
+    pending.flush(null, { status: 409, statusText: 'Conflict' });
+    service.updateClis(review.runnerId);
+    http.expectOne(url).flush({ state: 'draining', canCancel: true });
+    expect(service.hosts().every(host => host.cliUpdate?.state === 'draining')).toBe(true);
+    expect(service.hosts().map(host => host.status)).toEqual(['draining', 'draining', 'offline']);
+    service.cancelCliUpdate(runner.runnerId);
+    const cancel = http.expectOne(url + '/cancel');
+    service.cancelCliUpdate(review.runnerId);
+    http.expectNone(url + '/cancel');
+    cancel.flush({ state: 'cancelled', canCancel: false });
+    expect(service.hosts().every(host => host.cliUpdate?.state === 'cancelled')).toBe(true);
+    expect(service.hosts().map(host => host.status)).toEqual(['online', 'online', 'offline']);
+    http.verify();
+  });
+
   it('displays a standalone coding role only after a registered instance reports', () => {
     TestBed.configureTestingModule({
       providers: [RemoteHostsService, provideHttpClient(), provideHttpClientTesting()],
