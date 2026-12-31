@@ -35,6 +35,7 @@ export class AccessService {
   private readonly http = inject(HttpClient);
   private readonly stepUp = inject(StepUpRequestsService);
   private loadVersion = 0;
+  private lastSuccessfulLoad = 0;
   private accessVersion = 0;
 
   readonly overview = signal<AccessOverview | null>(null);
@@ -77,12 +78,15 @@ export class AccessService {
       const [enrollments, runners] = hosts.data;
       this.enrollments.set(enrollments);
       this.runners.set(runners);
+      this.lastSuccessfulLoad = version;
       this.state.set('ready');
     } catch (error: unknown) {
-      if (version !== this.loadVersion) return;
       const status = error instanceof HttpErrorResponse ? error.status : 0;
-      if (status === 401 || status === 403) this.clearProtectedState();
-      this.state.set(status === 401 || status === 403 ? 'denied' : 'error');
+      const denied = status === 401 || status === 403;
+      // Only a newer successful load supersedes a denial. Leave a pending reload free to finish.
+      if (denied && version > this.lastSuccessfulLoad) this.clearProtectedState();
+      if (version !== this.loadVersion) return;
+      this.state.set(denied ? 'denied' : 'error');
       this.error.set(status === 401
         ? 'Access settings, runner enrollments, and production approval need a signed-in Owner.'
         : status === 403 ? 'Your account cannot view access settings.'
@@ -257,6 +261,7 @@ export class AccessService {
     } catch (error: unknown) {
       if (accessVersion !== this.accessVersion) return null;
       if (!needsStepUp(error) && error instanceof HttpErrorResponse && (error.status === 401 || error.status === 403)) {
+        this.loadVersion++; // A refused change invalidates all pending reads.
         this.clearProtectedState();
         this.state.set('denied');
       }
@@ -268,8 +273,7 @@ export class AccessService {
   }
 
   private clearProtectedState(): void {
-    // Invalidate pending reads and writes even if the Owner signs back in before they finish.
-    this.loadVersion++;
+    // Discard pending writes even if the Owner signs back in before they finish.
     this.accessVersion++;
     this.overview.set(null);
     this.projects.set([]);

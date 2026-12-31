@@ -157,6 +157,36 @@ describe('AccessService', () => {
     expect(service.busy()).toBe(false);
   });
 
+  it.each([401, 403])('withholds a runner credential after a %i while a newer reload is pending', async status => {
+    const initial = service.load();
+    await flushLoad();
+    await initial;
+    const issuing = service.issueRunnerCredential('runner_1');
+    const request = http.expectOne('/api/auth/runners/runner_1/credentials');
+    const older = service.load();
+    const overview = http.expectOne('/api/auth/iam');
+    http.expectOne('/api/projects').flush([]);
+    http.expectOne('/api/auth/runner-enrollments').flush([]);
+    http.expectOne('/api/auth/runners').flush([]);
+    const newer = service.load();
+    overview.flush({}, { status, statusText: 'Denied Access' });
+    await older;
+
+    request.flush({ runnerId: 'runner_1', credentialId: 'cred_late', scopes: ['repository.write'],
+      secret: ['late', 'one-time-value'].join('.') });
+    const issued = await issuing;
+    const runners = service.runners();
+    const cachedOverview = service.overview();
+
+    await flushLoad();
+    await newer;
+    expect(issued).toBeNull();
+    expect(runners).toEqual([]);
+    expect(cachedOverview).toBeNull();
+    expect(service.state()).toBe('ready');
+    expect(service.runners()[0].credentials).toEqual([]);
+  });
+
   it('discards a late runner credential even if access has since been restored', async () => {
     const loading = service.load();
     await flushLoad();
