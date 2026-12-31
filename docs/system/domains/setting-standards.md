@@ -32,6 +32,12 @@ A restored legacy deploy file can supply a missing project deployment on its fir
 
 The installation entry also records pending runtime actions with the settings that require them. Studio runs each action after publication. A failed action is logged and retried on the next successful settings batch, including a repeated patch, and every minute on the authority host. The pending list survives restart. Acknowledging completed actions preserves the published version. A crash before acknowledgement can cause a repeat.
 
+## Settings in Studio
+
+Open Settings to compare projects across workspaces. Overview uses the shell's loaded project directory and one standards read. A blank cell means the project has no stored value of its own. An explicit project value stays visible even when it equals the standard. Select a project name to see all its own values or select a value to open the control for that project.
+
+Standards groups the catalogue in the order a card goes through Studio. Edit one or more values and choose Preview. Studio shows the effective changes returned by the server, the projects that keep their own values and any Owner or second factor requirement. Save applies the previewed version. If another person saved first, Studio keeps the draft and refreshes the preview for another review. Changes lists recent batches. Change back previews the old values of the whole batch and Save submits the revert.
+
 ## Reads
 
 All reads return a numeric `version` and a `settings` array. Use the version from the latest read for a write. Read again after HTTP 409.

@@ -9,6 +9,7 @@
     "(covered by the rule, not yet migrated). A template in neither list fails the check."
   ],
   "enforced": [
+    "src/app/features/shell/components/workspace-overlays/all-projects/all-projects.html",
     "src/app/components/more-options/more-options.component.html",
     "src/app/features/dossier-reader/components/dossier-decision-progress/dossier-decision-progress.html",
     "src/app/features/dossier-reader/components/dossier-decision-rail/dossier-decision-rail.html",
