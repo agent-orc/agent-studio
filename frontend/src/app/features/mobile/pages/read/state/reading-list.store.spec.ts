@@ -3,7 +3,9 @@ import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { EMPTY } from 'rxjs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { AuthSessionState, type AuthStatus } from '../../../../../services/auth.service';
+import { DeviceCopyStore } from '../../../services/device-copy.store';
 import { ReadingListStore } from './reading-list.store';
 
 const BRIEF = '/api/workbenches?view=brief';
@@ -22,6 +24,24 @@ function create(blocked = false) {
 }
 
 describe('ReadingListStore', () => {
+  it('ignores a device read that finishes after sign-out', async () => {
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()] });
+    const session = TestBed.inject(AuthSessionState);
+    session.status.set({ profile: 'local' } as AuthStatus);
+    const store = TestBed.inject(ReadingListStore);
+    TestBed.tick();
+    const read = Promise.resolve({ at: 100, value: { documents: [{ title: 'Private plan' }], extras: [] } });
+    vi.spyOn(TestBed.inject(DeviceCopyStore), 'read').mockReturnValueOnce(read);
+    store.refresh();
+    const request = TestBed.inject(HttpTestingController).expectOne(BRIEF);
+    session.status.set(null);
+    TestBed.tick();
+    expect(request.cancelled).toBe(true);
+    await read;
+    expect(store.items()).toEqual([]);
+    expect(store.pageState().at).toBeNull();
+  });
+
   it('shows the documents at once and adds release pages and recent published reports', () => {
     const { store, http, brief } = create();
     store.refresh();

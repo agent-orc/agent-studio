@@ -36,7 +36,11 @@ export class DecideOutboxService {
   private readonly sending = signal<ReadonlySet<string>>(new Set());
   private readonly loaded = this.load();
   /** What the person entered for a question and did not send, so a look at its document does not lose it. */
-  private readonly drafts = new Map<string, { readonly revision: string | undefined; readonly draft: DecideDraft }>();
+  private readonly drafts = new Map<string, {
+    readonly waitingSince: string;
+    readonly revision: string | undefined;
+    readonly draft: DecideDraft;
+  }>();
 
   /** The answers that wait for "Try again". */
   readonly unsent = computed(() => this.entries().filter(entry => !this.sending().has(entry.question.item.occurrenceId)));
@@ -89,13 +93,13 @@ export class DecideOutboxService {
   }
 
   keepDraft(question: DecideQuestion, draft: DecideDraft): void {
-    this.drafts.set(question.item.occurrenceId, { revision: question.detail?.revision, draft });
+    this.drafts.set(question.item.occurrenceId, { waitingSince: question.item.waitingSince, revision: question.detail?.revision, draft });
   }
 
   /** The entered answer, unless the question has changed since. */
   draftOf(question: DecideQuestion): DecideDraft | null {
     const kept = this.drafts.get(question.item.occurrenceId);
-    return kept && kept.revision === question.detail?.revision ? kept.draft : null;
+    return kept && kept.waitingSince === question.item.waitingSince && kept.revision === question.detail?.revision ? kept.draft : null;
   }
 
   forgetDraft(question: DecideQuestion): void {
