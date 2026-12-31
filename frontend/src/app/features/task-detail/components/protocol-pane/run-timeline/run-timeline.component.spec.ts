@@ -79,6 +79,80 @@ describe('RunTimelineComponent (smoke)', () => {
     expect(fixture.componentInstance.cliIcon(null)).toBeNull();
   });
 
+  function timelineWithContext() {
+    TestBed.configureTestingModule({
+      imports: [RunTimelineComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    });
+    const fixture = TestBed.createComponent(RunTimelineComponent);
+    fixture.componentRef.setInput('job', taskInfo());
+    fixture.componentRef.setInput('runs', [
+      { ...runRecord(1, 'start', 'stopped', null, 10), contextRef: 'logs/run-context/run-1.md' },
+      { ...runRecord(2, 'continue', 'completed', 'Resume', 20), contextRef: 'logs/run-context/run-2.md' },
+    ]);
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    function reveal(index: number) {
+      const root: HTMLElement = fixture.nativeElement;
+      root.querySelector<HTMLButtonElement>(`[data-testid="run-icon-${index}"]`)!.click();
+      fixture.detectChanges();
+      root.querySelector<HTMLButtonElement>(`[data-testid="run-context-toggle-${index}"]`)!.click();
+      fixture.detectChanges();
+    }
+    return { fixture, http, reveal };
+  }
+
+  it('keeps the resumed run visible when the stopped run fails late', () => {
+    const { fixture, http, reveal } = timelineWithContext();
+    reveal(1);
+    const commits = http.expectOne(r => r.url.endsWith('/runs/1/commits'));
+    const context = http.expectOne(r => r.url.endsWith('/runs/1/context'));
+    reveal(2);
+    http.expectOne(r => r.url.endsWith('/runs/2/commits')).flush({
+      commits: [{ sha: 'abc', shortSha: 'abc', subject: 'Resume work', added: 1, removed: 0, filesChanged: 1 }],
+    });
+    http.expectOne(r => r.url.endsWith('/runs/2/context')).flush({ context: 'Resumed context' });
+    for (const request of [commits, context]) {
+      if (!request.cancelled) request.flush({ error: 'First run unavailable' }, { status: 404, statusText: 'Missing' });
+    }
+    fixture.detectChanges();
+    const panel = fixture.nativeElement.querySelector('[data-testid="run-popover-2"]');
+    expect(panel.textContent).toContain('Resumed context');
+    expect(panel.textContent).toContain('Resume work');
+    expect(panel.textContent).not.toContain('First run unavailable');
+    http.verify();
+  });
+
+  it('isolates cached commits and pending context when another task has the same run index', () => {
+    const { fixture, http, reveal } = timelineWithContext();
+    reveal(1);
+    http.expectOne(r => r.url.endsWith('/runs/1/commits')).flush({
+      commits: [{ sha: 'abc', shortSha: 'abc', subject: 'First task', added: 1, removed: 0, filesChanged: 1 }],
+    });
+    const pending = http.expectOne(r => r.url.endsWith('/runs/1/context'));
+    fixture.componentRef.setInput('job', { ...taskInfo(), title: 'Updated title' });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('First task');
+    expect(pending.cancelled).toBe(false);
+
+    fixture.componentRef.setInput('job', { ...taskInfo(), taskKey: 'other::task-1', watchPath: 'other' });
+    fixture.componentRef.setInput('runs', [
+      { ...runRecord(1, 'start', 'completed', null, 5), contextRef: 'logs/run-context/run-1.md' },
+    ]);
+    fixture.detectChanges();
+    if (!pending.cancelled) pending.flush({ context: 'First task context' });
+    expect(fixture.componentInstance.selectedRun()).toBeNull();
+    reveal(1);
+    http.expectOne(r => r.url.endsWith('/runs/1/commits') && r.params.get('watchPath') === 'other')
+      .flush({ commits: [] });
+    http.expectOne(r => r.url.endsWith('/runs/1/context') && r.params.get('watchPath') === 'other')
+      .flush({ context: 'Second task context' });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Second task context');
+    expect(fixture.nativeElement.textContent).not.toContain('First task');
+    http.verify();
+  });
+
   it('links review-trigger provenance to its report', async () => {
     await TestBed.configureTestingModule({
       imports: [RunTimelineComponent],

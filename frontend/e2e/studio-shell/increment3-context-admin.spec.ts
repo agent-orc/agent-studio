@@ -23,7 +23,7 @@ const VIEWS = [
   { name: 'instructions', nav: 'instructions', prototype: '#instructions', ready: 'prompt-admin-panel' },
   { name: 'users', nav: 'users', prototype: '#users', ready: 'access-area' },
   { name: 'installation', nav: 'installation', prototype: '#installation', ready: 'installation-overview' },
-  { name: 'settings', nav: 'settings', prototype: '#settings/models', ready: 'workspace-settings-models-panel' },
+  { name: 'settings', nav: 'settings', prototype: '#settings/models', ready: 'settings-overview' },
 ] as const;
 
 const WIDTHS = [1440, 390] as const;
@@ -43,6 +43,11 @@ test.beforeEach(async ({ page }) => {
 
 /** Click a sidebar item; below 820 px the sidebar is a drawer, opened first. */
 async function nav(page: Page, item: string, ready: string): Promise<void> {
+  // The demo opens on All projects. The Wiki tree belongs to a single project.
+  if (item === 'wiki') {
+    await page.getByTestId('studio-project-picker-trigger').click();
+    await page.locator('[data-testid^="studio-project-picker-item-"]:not([data-testid="studio-project-picker-item-__all__"])').first().click();
+  }
   const entry = page.getByTestId(`studio-nav-${item}`);
   if (!(await entry.isVisible())) await page.getByTestId('studio-nav-menu').click();
   await entry.click();
@@ -103,6 +108,7 @@ test('Wiki and Instructions are pages whose project the header picker chooses', 
   const trigger = page.getByTestId('studio-project-picker-trigger');
   await trigger.click();
   const rows = page.locator('[data-testid^="studio-project-picker-item-"]:not([data-testid="studio-project-picker-item-__all__"])');
+  await expect(rows.first()).toBeVisible();
   const names = await rows.evaluateAll(items => items.map(item => item.getAttribute('data-testid')!.slice('studio-project-picker-item-'.length)));
   const current = (await trigger.innerText()).trim();
   const other = names.find(name => !current.includes(name));
@@ -141,14 +147,13 @@ test('Users, Installation and Workspace settings are pages; the overlay routes f
   expect(hash(page)).toBe('#/installation');
   await expect(page.getByTestId('studio-view-title')).toHaveText('Installation');
 
-  await nav(page, 'settings', 'workspace-settings-models-panel');
+  await nav(page, 'settings', 'settings-overview');
   expect(hash(page)).toBe('#/workspace/settings');
-  const tabs = page.getByTestId('workspace-settings-rail').getByRole('tab');
-  await expect(tabs).toHaveCount(6);
+  await expect(page.getByTestId('workspace-settings-rail-overview')).toHaveAttribute('aria-current', 'page');
   await page.getByTestId('workspace-settings-rail-caps').click();
   await expect(page.getByTestId('cli-admin-panel')).toBeVisible({ timeout: 30_000 });
   expect(hash(page)).toBe('#/workspace/settings/caps');
-  await page.getByTestId('workspace-settings-group-appearance').click();
+  await page.getByTestId('workspace-settings-rail-appearance').click();
   await expect(page.getByTestId('appearance-settings')).toBeVisible();
   for (const [from, to, item] of [
     ['#/workspace/settings/access', '#/users', 'users'],

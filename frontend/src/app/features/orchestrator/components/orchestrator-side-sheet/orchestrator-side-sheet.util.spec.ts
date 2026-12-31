@@ -72,6 +72,12 @@ describe('orchestrator-side-sheet.util', () => {
       expect(suppressLocalDuplicates(server, local).map((t) => t.id)).toEqual([]);
     });
 
+    it('never pairs a refused local send with a later successful retry', () => {
+      const refused = { ...turn('l1', 'hello'), pending: false, errorMessage: 'Quota refused' };
+      const retry = turn('s2', 'hello');
+      expect(suppressLocalDuplicates([retry], [refused])).toEqual([retry]);
+    });
+
     it('keeps server turns that no local turn matches', () => {
       const server = [turn('s1', 'hello'), turn('s2', 'world')];
       const local = [turn('l1', 'hello')];
@@ -414,10 +420,12 @@ describe('orchestrator-side-sheet.util', () => {
       expect(build([user, stored], []).map(event => event.id)).toEqual(['u1', 'steering:follow-up-1', 'reply-1']);
     });
 
-    it('drops local turns after the turn, but keeps a question whose turn failed without a reply', () => {
-      const local = [{ ...user, id: 'local:1', pending: true }];
+    it('links the question to its stored reply or keeps it with the failure when there is no reply', () => {
+      const local = [{ ...user, id: 'local:1', streamId: 'turn-1', pending: true }];
 
-      expect(settleLocalTurns(live({ status: 'completed', replyTurnId: 'reply-1' }), local)).toEqual([]);
+      expect(settleLocalTurns(live({ status: 'completed', replyTurnId: 'reply-1' }), local)).toEqual([
+        expect.objectContaining({ id: 'local:1', pending: false, storedReplyId: 'reply-1' }),
+      ]);
       expect(settleLocalTurns(live({ status: 'failed', error: 'Quota refused' }), local)).toEqual([
         expect.objectContaining({ id: 'local:1', pending: false, errorMessage: 'Quota refused' }),
       ]);

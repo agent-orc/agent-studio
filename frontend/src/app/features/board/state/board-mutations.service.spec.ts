@@ -1,12 +1,14 @@
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { of, throwError, type Observable } from 'rxjs';
-import { HttpErrorResponse } from '@angular/common/http';
+import { delay, of, throwError, type Observable } from 'rxjs';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BatchMoveJobResponse, TaskInfo } from '../../../models/task.model';
 import { TaskState } from '../../../models/task.model';
 import { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service';
 import { ErrorDialogService } from '../../../services/error-dialog.service';
+import { JobsHubClient, type JobsHubHandlers } from '../../../services/jobs-hub-client.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { TaskService } from '../../../services/task.service';
 import { UndoController } from '../../../services/undo.service';
@@ -94,6 +96,21 @@ describe('BoardMutationsService archive job', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('finishes archiving when each progress read takes longer than the poll interval', async () => {
+    const finished = batch('completed', [
+      { index: 0, jobId: 'alpha', status: 'moved', message: null, durationMs: 10 },
+    ]);
+    const slowRead = of({ ...finished, total: 1 }).pipe(delay(400));
+    taskService.getBatchMove.mockReset().mockReturnValue(slowRead);
+    service.archiveAllCompleted([{ id: 'alpha', watchPath: '/workspace' } as TaskInfo]);
+
+    await vi.advanceTimersByTimeAsync(800);
+    expect(service.archiving()).toBe(false);
+    expect(taskService.getBatchMove).toHaveBeenCalledOnce();
+    expect(taskService.applyOptimisticMove).toHaveBeenCalledWith('alpha', '/workspace', '7-archive');
+    expect(taskService.refresh).toHaveBeenCalledWith(true);
   });
 
   it('submits once, paints progress incrementally, and reports each partial failure', async () => {
@@ -326,6 +343,61 @@ describe('BoardMutationsService detail lane move', () => {
     const { service, info, undo } = setup({ status: 'completed' } as TaskInfo['execution']);
     service.changeStateFromDetail(info, TaskState.Ready);
     expect(undo.offerLaneRevert).toHaveBeenCalledWith(expect.objectContaining({ actionLabel: 'Requeued' }));
+  });
+});
+
+describe('BoardMutationsService pending move', () => {
+  const card = { id: 'alpha', watchPath: '/workspace', state: TaskState.Ready, title: 'Alpha' } as TaskInfo;
+  const sibling = { ...card, id: 'beta', title: 'Beta' };
+  let handlers: JobsHubHandlers;
+  let tasks: TaskService;
+  let http: HttpTestingController;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({ providers: [
+      provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(),
+      { provide: JobsHubClient, useValue: { connected: signal(true), stop: vi.fn(),
+        start: (callbacks: JobsHubHandlers) => { handlers = callbacks; } } },
+      { provide: ErrorDialogService, useValue: { show: vi.fn() } },
+      { provide: TaskSelectionService, useValue: { selected: signal(null) } },
+      { provide: UndoController, useValue: { offerLaneRevert: vi.fn(), cancelActive: vi.fn() } },
+    ] });
+    tasks = TestBed.inject(TaskService);
+    http = TestBed.inject(HttpTestingController);
+    tasks.startLiveUpdates();
+    http.expectOne('/api/projects/settings?view=board').flush({});
+    handlers.jobCreated?.({ ...card });
+    handlers.jobCreated?.({ ...sibling });
+  });
+
+  afterEach(() => {
+    tasks.stopLiveUpdates();
+    http.verify();
+  });
+
+  function move(job: TaskInfo) {
+    TestBed.inject(BoardMutationsService).moveJob({
+      jobId: job.id, watchPath: job.watchPath, targetState: TaskState.Preparation,
+    });
+    return http.expectOne(request => request.url.endsWith('/' + job.id + '/move'));
+  }
+
+  it('keeps the live lane when a claim beats a refused move of the same card', () => {
+    const pending = move(card);
+    expect(tasks.grouped().preparation.map(job => job.id)).toEqual(['alpha']);
+    handlers.jobUpdated?.({ ...card, state: TaskState.Progress });
+    pending.flush({ error: 'lane-changed' }, { status: 409, statusText: 'Conflict' });
+    expect(tasks.grouped().progress.map(job => job.id)).toEqual(['alpha']);
+    expect(tasks.grouped().ready.map(job => job.id)).toEqual(['beta']);
+    expect(tasks.grouped().preparation).toEqual([]);
+  });
+
+  it('rolls back only the refused move when a sibling move succeeds', () => {
+    const pending = move(card);
+    move(sibling).flush({});
+    pending.flush({ error: 'locked' }, { status: 423, statusText: 'Locked' });
+    expect(tasks.grouped().ready.map(job => job.id)).toEqual(['alpha']);
+    expect(tasks.grouped().preparation.map(job => job.id)).toEqual(['beta']);
   });
 });
 

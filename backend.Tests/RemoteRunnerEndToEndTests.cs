@@ -834,10 +834,9 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         0, 0, 0, 0, Environment.ProcessorCount, activeSlots);
 
     /// <summary>One full load per core: the admission gate closes.</summary>
-    private static RTelemetry BusyHostTelemetry(int activeSlots) => new(
-        DateTime.UtcNow, 100, Environment.ProcessorCount, Environment.ProcessorCount,
-        Environment.ProcessorCount, 32_000_000_000, 64_000_000_000,
-        0, 0, 0, 0, Environment.ProcessorCount, activeSlots);
+    private static RTelemetry BusyHostTelemetry(int activeSlots, int cores) => new(
+        DateTime.UtcNow, 100, cores, cores, cores, 32_000_000_000, 64_000_000_000,
+        0, 0, 0, 0, cores, activeSlots);
 
     /// <summary>
     /// A review-plan command that appends one line to a file. The plan carries

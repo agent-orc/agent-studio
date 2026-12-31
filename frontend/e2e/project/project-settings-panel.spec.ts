@@ -606,6 +606,7 @@ test('workspace edits are reflected as inherited values on the project', async (
   });
 
   await page.goto('/#/workspace/settings');
+  await page.getByTestId('workspace-settings-rail-models').click();
   await page.getByTestId('workspace-default-agent').click();
   await page.getByTestId('workspace-default-agent-picker-cli-codex').click();
   await page.getByTestId('workspace-default-agent-picker-model-gpt-5.3-codex').click();

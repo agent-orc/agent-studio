@@ -1,5 +1,5 @@
 import { Injectable, inject, signal, type WritableSignal } from '@angular/core';
-import { switchMap, takeWhile, timer } from 'rxjs';
+import { exhaustMap, takeWhile, timer } from 'rxjs';
 import { BatchMoveJobResponse, TaskInfo, TaskState } from '../../../models/task.model';
 import { laneName } from '../../../models/lane-presentation';
 import { TaskService } from '../../../services/task.service';
@@ -414,7 +414,7 @@ export class BoardMutationsService {
       next: (accepted) => {
         progress(accepted);
         timer(0, 250).pipe(
-          switchMap(() => this.jobService.getBatchMove(accepted.id)),
+          exhaustMap(() => this.jobService.getBatchMove(accepted.id)),
           takeWhile((job) => !this.isBatchTerminal(job), true),
         ).subscribe({
           next: (job) => {

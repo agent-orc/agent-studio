@@ -21,6 +21,7 @@ async function mockPages(page: Page) {
   await page.route('**/api/admin/git-telemetry', route => route.fulfill({ status: 404 }));
   const integrity = { state: 'verified', verifiedThrough: 0, alert: false };
   const responses: Record<string, unknown> = {
+    '/api/settings/standards': { version: 1, settings: [] },
     '/api/auth/iam/operator-kill-switch': { kills: [], drills: [] },
     '/api/auth/audit/backups': { entries: [], integrity },
     '/api/auth/audit/operator-activity': { operatorAgents: [], forwarding: { configured: false, alert: false }, entries: [], integrity },
@@ -62,7 +63,7 @@ const ready: Record<string, string> = {
   decisions: 'decisions-area', progress: 'progress-story', benchmark: 'bench-board',
   documents: 'document-board', wiki: 'workspace-wiki', team: 'team-page', instructions: 'prompt-admin-panel',
   development: 'run-development', delivery: 'run-delivery', operations: 'run-operations', insights: 'workspace-journeys',
-  users: 'access-area', installation: 'installation-overview', settings: 'workspace-settings-models-panel',
+  users: 'access-area', installation: 'installation-overview', settings: 'settings-overview',
   'style-system': 'style-icons',
 };
 
