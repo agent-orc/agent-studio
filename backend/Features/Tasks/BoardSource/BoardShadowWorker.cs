@@ -331,11 +331,10 @@ public sealed class TaskServerBoardReader(TaskServerBoardClient client, TimeProv
             // project. A later independent read can follow a server restore.
             if (board.Revision != revision)
             {
-                // A 404 has no generation. Only a later request can clear a published board.
-                var newer = read.Status == TaskServerBoardReadStatus.ProjectMissing
-                    ? request > board.LastPublishedRequest
-                    : read.Model is { } incoming && board.Model is { } current
-                        && incoming.ProjectId == current.ProjectId && incoming.Generation > current.Generation;
+                // A 404 on either side has no generation, so use request order.
+                var newer = read.Model is { } incoming && board.Model is { } current
+                    ? incoming.ProjectId == current.ProjectId && incoming.Generation > current.Generation
+                    : request > board.LastPublishedRequest;
                 if (!newer) return board.Model;
             }
 

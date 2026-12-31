@@ -254,9 +254,12 @@ public sealed class BoardSourcePolicyTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Overlapping_missing_response_clears_the_live_board_only_if_requested_later(bool missingRequestedLast)
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task Overlapping_missing_response_clears_the_live_board_only_if_requested_later(
+        bool missingRequestedLast, bool missingAnswersFirst)
     {
         var handler = new StubHandler();
         var reader = Reader(handler, new FakeTimeProvider(Start));
@@ -267,13 +270,26 @@ public sealed class BoardSourcePolicyTests
         handler.Pending = missingRequestedLast ? missing.Task : live.Task;
         var second = reader.ReadAsync("P", default);
 
-        live.SetResult(Answer(Model(0, ServerCard("A-1", TaskStates.Ready))));
-        var published = await (missingRequestedLast ? first : second);
-        Assert.NotNull(published);
-        missing.SetResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound));
+        var liveRead = missingRequestedLast ? first : second;
+        var missingRead = missingRequestedLast ? second : first;
+        var notFound = new HttpResponseMessage(System.Net.HttpStatusCode.NotFound);
+        var answer = Answer(Model(0, ServerCard("A-1", TaskStates.Ready)));
+        if (missingAnswersFirst)
+        {
+            missing.SetResult(notFound);
+            Assert.Null(await missingRead);
+            live.SetResult(answer);
+        }
+        else
+        {
+            live.SetResult(answer);
+            Assert.NotNull(await liveRead);
+            missing.SetResult(notFound);
+        }
 
-        var result = await (missingRequestedLast ? second : first);
-        Assert.Same(missingRequestedLast ? null : published, result);
+        var result = await (missingAnswersFirst ? liveRead : missingRead);
+        if (missingRequestedLast) Assert.Null(result);
+        else Assert.Equal(1, result?.LiveCount);
         Assert.Same(result, reader.Cached("P"));
     }
 
