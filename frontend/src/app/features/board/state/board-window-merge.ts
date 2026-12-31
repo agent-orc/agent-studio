@@ -5,7 +5,7 @@ function boardCardIdentity(job: TaskInfo): string {
   return job.taskKey || `${job.watchPath}::${job.id}`;
 }
 
-function windowIdentities(grouped: GroupedJobs, references?: GroupedJobsResponse['laneReferences']): Set<string> {
+export function windowIdentities(grouped: GroupedJobs, references?: GroupedJobsResponse['laneReferences']): Set<string> {
   const referenced = references && new Set(Object.values(references).flat().map(boardCardReferenceKey));
   const ids = new Set<string>();
   for (const lane of Object.values(grouped)) {
@@ -17,27 +17,44 @@ function windowIdentities(grouped: GroupedJobs, references?: GroupedJobsResponse
   return ids;
 }
 
+/** Track removals for one full read, including cards that arrived after it started. */
+export class BoardWindowChanges {
+  readonly removed = new Set<string>();
+
+  constructor(
+    private previous: GroupedJobs,
+    private references: GroupedJobsResponse['laneReferences'],
+  ) {}
+
+  observe(current: GroupedJobs, references: GroupedJobsResponse['laneReferences']): void {
+    if (current === this.previous) return;
+    // Only a new page can confirm displacement. Local deletions leave its list intact.
+    const newerReferences = references === this.references ? undefined : references;
+    for (const id of windowIdentities(this.previous, newerReferences)) this.removed.add(id);
+    for (const id of windowIdentities(current)) this.removed.delete(id);
+    this.previous = current;
+    this.references = references;
+  }
+}
+
 /**
  * AGT-5129: keep a held full board current from a windowed board snapshot.
  * A card in the window replaces its full-board copy, including its lane, and
  * leads its lane in window order; the cards outside the window follow.
- * When a newer page still references a missing card, keep its full copy.
+ * The current window takes precedence even if a removed card has returned.
  */
 export function mergeBoardWindow(
   full: GroupedJobs,
-  previousWindow: GroupedJobs | null,
   window: GroupedJobs,
-  references?: GroupedJobsResponse['laneReferences'],
+  removed: ReadonlySet<string>,
 ): GroupedJobs {
   const inWindow = windowIdentities(window);
-  const left = previousWindow ? windowIdentities(previousWindow, references) : new Set<string>();
-  for (const id of inWindow) left.delete(id);
   const lanes = new Set([...Object.keys(full), ...Object.keys(window)]) as Set<keyof GroupedJobs>;
   const merged = {} as Record<keyof GroupedJobs, TaskInfo[]>;
   for (const lane of lanes) {
     const outside = (full[lane] ?? []).filter(job => {
       const id = boardCardIdentity(job);
-      return !inWindow.has(id) && !left.has(id);
+      return !inWindow.has(id) && !removed.has(id);
     });
     merged[lane] = [...(window[lane] ?? []), ...outside];
   }

@@ -778,6 +778,40 @@ describe('BoardFiltersService full-board loading', () => {
     expect(svc.filteredGrouped().completed).toEqual([newest, recent, hidden]);
   });
 
+  it('keeps a deletion after a page refresh while preserving a displaced match from a late full read', () => {
+    const newest = makeJob('done-new', 'Alpha', '6-completed');
+    setCompletedPage([newest, recent, hidden]);
+    jobs.grouped.set(windowed([ready, newest]));
+    TestBed.tick();
+
+    jobs.grouped.set(windowed([ready]));
+    TestBed.tick();
+    answerLastRead(makeGrouped([ready, newest, recent, hidden]));
+    expect(svc.filteredGrouped().completed).toEqual([recent, hidden]);
+  });
+
+  it('honours a live deletion before the refreshed page renders during a full read', () => {
+    const newest = makeJob('done-new', 'Alpha', '6-completed');
+    newest.taskKey = `${newest.watchPath}::${newest.id}`;
+    const hub = TestBed.inject(JobsHubClient);
+    const start = vi.spyOn(hub, 'start').mockImplementation(() => undefined);
+    const http = TestBed.inject(HttpTestingController);
+    jobs.startLiveUpdates();
+    try {
+      jobs.refresh(true);
+      setCompletedPage([newest, recent, hidden]);
+      http.expectOne(request => request.url === '/api/v1/studio/board').flush({
+        ...windowed([ready, newest]), ...boardWindow(),
+      });
+      start.mock.calls[0][0].jobDeleted?.({ id: newest.id, watchPath: newest.watchPath });
+      answerLastRead(makeGrouped([ready, newest, recent, hidden]));
+      expect(svc.filteredGrouped().completed).toEqual([recent, hidden]);
+    } finally {
+      jobs.stopLiveUpdates();
+      http.verify();
+    }
+  });
+
   it('keeps a removed card out when an older full read answers after a filter change', () => {
     answerLastRead();
     svc.setSearchQuery('done');

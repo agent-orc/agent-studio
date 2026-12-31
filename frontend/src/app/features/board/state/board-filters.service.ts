@@ -1,6 +1,6 @@
 import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import type { Subscription } from 'rxjs';
+import { finalize, type Subscription } from 'rxjs';
 import { GroupedJobsResponse, GroupedJobs, TaskInfo, taskDependencyKey } from '../../../models/task.model';
 import type { IconName } from '../../../models/icon-name';
 import { TaskService } from '../../../services/task.service';
@@ -11,7 +11,7 @@ import { WorkspaceScopeService } from '../../../services/workspace-scope.service
 import { projectIdentity } from '../../../services/project-identity.util';
 import { kvValueOf, routeSegmentOf, withKvSegment } from '../../../core/navigation/url-hash.util';
 import { CardDeploymentService } from '../../deployments/services/card-deployment.service';
-import { mergeBoardWindow } from './board-window-merge';
+import { BoardWindowChanges, mergeBoardWindow, windowIdentities } from './board-window-merge';
 
 export type EnvironmentCardFilter = 'all' | 'staging-only' | 'production' | 'not-production' | 'rolled-back';
 
@@ -60,6 +60,8 @@ export class BoardFiltersService {
   constructor() {
     this.destroyRef.onDestroy(() => this.stopFullBoardRead());
     this.jobService.taskEvents.pipe(takeUntilDestroyed()).subscribe(event => {
+      // A live deletion can follow a page refresh before the window effect runs.
+      if (event.kind === 'snapshot') this.recordWindowChange();
       // Reconnecting reloads only the page. A failed initial filter read has
       // no held board to refresh when that page arrives.
       if (event.kind === 'reconnected' && this.boardActive() && this.filterLoadFailed()) {
@@ -197,6 +199,11 @@ export class BoardFiltersService {
   private fullBoardRefresh: ReturnType<typeof setTimeout> | null = null;
   private lastFullBoardReadAt = 0;
   private previousWindow: GroupedJobs | null = null;
+  private pendingChanges: BoardWindowChanges | null = null;
+
+  private recordWindowChange(): void {
+    this.pendingChanges?.observe(this.jobService.grouped(), this.jobService.boardWindow().laneReferences);
+  }
 
   private readonly loadFilterMatches = effect(() => {
     this.filterRetry();
@@ -232,13 +239,15 @@ export class BoardFiltersService {
       const whole = this.jobService.wholeBoard();
       // A whole board is no page: a card the next page leaves out is not gone.
       this.previousWindow = whole ? null : window;
+      this.recordWindowChange();
       const held = this.heldBoard();
       if (!held) return;
       if (whole) {
         this.heldBoard.set({ key: held.key, board: window });
         return;
       }
-      this.heldBoard.set({ key: held.key, board: mergeBoardWindow(held.board, previous, window) });
+      const previousIds = previous ? windowIdentities(previous) : new Set<string>();
+      this.heldBoard.set({ key: held.key, board: mergeBoardWindow(held.board, window, previousIds) });
       if (this.boardActive() && this.needsFullBoard()) this.scheduleFullBoardRefresh();
     });
   });
@@ -257,18 +266,18 @@ export class BoardFiltersService {
     if (first) this.loadingFilterMatches.set(true);
     this.filterLoadFailed.set(false);
     this.lastFullBoardReadAt = Date.now();
-    const windowAtStart = this.jobService.grouped();
-    const referencesAtStart = this.jobService.boardWindow().laneReferences;
-    const request = this.jobService.getFullBoard().subscribe({
+    const changes = new BoardWindowChanges(this.jobService.grouped(), this.jobService.boardWindow().laneReferences);
+    this.pendingChanges = changes;
+    const request = this.jobService.getFullBoard().pipe(
+      finalize(() => { this.pendingChanges = null; }),
+    ).subscribe({
       next: full => {
         this.fullBoardRequest = null;
+        this.recordWindowChange();
         const current = this.jobService.grouped();
-        // A page can displace a card without removing it. Only a newer page's
-        // references can confirm that: local deletes leave the old list intact.
-        const previous = current === windowAtStart ? null : windowAtStart;
-        const references = this.jobService.boardWindow().laneReferences;
-        const newerReferences = references === referencesAtStart ? undefined : references;
-        this.heldBoard.set({ key, board: mergeBoardWindow(full, previous, current, newerReferences) });
+        // A queued effect must not replay the same displacement as a deletion.
+        this.previousWindow = this.jobService.wholeBoard() ? null : current;
+        this.heldBoard.set({ key, board: mergeBoardWindow(full, current, changes.removed) });
         this.loadingFilterMatches.set(false);
       },
       error: () => {
