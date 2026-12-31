@@ -335,6 +335,29 @@ public sealed class ModelQualificationTests
     }
 
     [Fact]
+    public void FreshStartUsesTemporaryPreferenceUntilItExpires()
+    {
+        var card = Task("temporary", TaskTypes.Feature, false, false) with
+        {
+            PreferenceModel = ModelIds.Gpt62Astra,
+            PreferenceThinkingLevel = "high",
+            PreferenceExpiresAt = DateTime.UnixEpoch.AddDays(1),
+        };
+        var service = Service(false);
+        var active = CodingSelectionCalls.For(card, "demo", 0, DateTime.UnixEpoch, service);
+        Assert.Equal((card.PreferenceModel, card.PreferenceThinkingLevel),
+            (active.Request.Pins.Model, active.Request.Pins.ThinkingLevel));
+        Assert.Equal("temporary-preference", active.Qualification?.SelectionSource);
+        Assert.Equal((card.PreferenceModel, card.PreferenceThinkingLevel),
+            (active.Qualification?.SelectedModel, active.Qualification?.SelectedThinkingLevel));
+        Assert.Null(active.Qualification?.Dial);
+
+        var expired = CodingSelectionCalls.For(card, "demo", 0, card.PreferenceExpiresAt.Value, service);
+        Assert.Equal("effort-dial", expired.Qualification?.SelectionSource);
+        Assert.Equal(ModelIds.Gpt62Sol, expired.Request.Pins.Model);
+    }
+
+    [Fact]
     public void UncapturedRoundChoiceIsACardOverride()
     {
         var card = Task("waiting", TaskTypes.Feature, false, false) with { NextRoundRouteSetAt = DateTime.UnixEpoch };

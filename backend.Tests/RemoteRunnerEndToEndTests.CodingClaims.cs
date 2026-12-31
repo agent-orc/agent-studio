@@ -100,6 +100,15 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.Equal(rung.Id, row.Dial.RungId);
         Assert.Equal(spec.Model, row.To?.Model);
         Assert.Equal(receipt["reason"]!.GetValue<string>(), row.Reason);
+
+        // Simulate an interrupted claim with a durable lease but no session start event.
+        var events = AgentStudio.Shared.TaskPaths.SessionEventsLog(Path.GetDirectoryName(log)!);
+        Assert.True(File.Exists(events));
+        File.Delete(events);
+        var retry = await client.ClaimAsync(request, CancellationToken.None);
+        Assert.Equal(claim.Lease!.AttemptId, retry.Lease?.AttemptId);
+        Assert.Equal((spec.CliType, spec.Model, spec.ThinkingLevel),
+            (retry.RunSpec?.CliType, retry.RunSpec?.Model, retry.RunSpec?.ThinkingLevel));
     }
 
     [Fact]

@@ -97,6 +97,7 @@ public sealed record ModelQualificationDecision
         {
             "continuation" => "the continued session",
             "pending-switch" => "the queued switch",
+            "temporary-preference" => "the temporary card preference",
             _ => "the card override",
         };
         return $"Studio used {choice} to select {cli}/{model ?? "default"} at {thinking ?? "default"} effort.";
