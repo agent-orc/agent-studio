@@ -107,6 +107,24 @@ public sealed class OrchestratorChatFollowUpQueueTests : IDisposable
     }
 
     [Fact]
+    public void Restart_releases_follow_ups_handed_to_the_lost_turn_without_resending_them()
+    {
+        var context = ProjectContext();
+        var before = new OrchestratorChatFollowUpStore(NullLogger<OrchestratorChatFollowUpStore>.Instance);
+        var handed = before.Add(_watchPath, context, new SendOrchestratorChatRequest("Was this read?", null),
+            ChatFollowUpDeliveryStates.InTurn);
+        var queued = before.Add(_watchPath, context, new SendOrchestratorChatRequest("Next", null));
+
+        var (service, _, store) = CreateService();
+        using var restarted = service;
+        var recovered = restarted.FollowUps(_watchPath, context);
+        Assert.Equal(ChatFollowUpDeliveryStates.NotDelivered, recovered[0].Delivery);
+        Assert.Equal(queued.Id, Assert.Single(store.TakeTurn(_watchPath, context)).Id);
+        Assert.True(restarted.RemoveFollowUp(_watchPath, context, handed.Id));
+        Assert.Empty(restarted.FollowUps(_watchPath, context));
+    }
+
+    [Fact]
     public void Messages_handed_to_a_turn_stay_out_of_the_next_turn_until_they_are_settled()
     {
         var store = new OrchestratorChatFollowUpStore(NullLogger<OrchestratorChatFollowUpStore>.Instance);
