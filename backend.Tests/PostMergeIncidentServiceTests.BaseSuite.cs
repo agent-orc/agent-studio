@@ -2,6 +2,7 @@ using AgentStudio.Integration;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Registry;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -11,6 +12,144 @@ namespace AgentStudio.Tests;
 public sealed partial class PostMergeIncidentServiceTests
 {
     private const string BaseSuite = "backend-base";
+
+    [Fact]
+    public void Two_base_passes_containing_the_reviewed_delivery_end_the_stop_in_human_review()
+    {
+        var demo = ReviewSetup();
+        Record(demo.Store, demo.Service, demo.Project, BaseRed());
+        var repair = ReviewRepair(demo, demo.Compared);
+        Assert.Equal(TaskStates.HumanReview, repair.State);
+        Assert.Null(IntegrationVerificationStore.Read(repair.FolderPath));
+
+        PassBase(demo, "first", demo.Compared);
+        Assert.NotNull(demo.Store.Read(demo.Project.Id).LineStop);
+        PassBase(demo, "second", demo.History.Commit());
+
+        var state = demo.Store.Read(demo.Project.Id);
+        Assert.Null(state.LineStop);
+        Assert.Equal("green", state.DevelopState);
+        Assert.NotNull(Assert.Single(state.Incidents!).ResolvedAtUtc);
+        Assert.Equal(TaskStates.HumanReview, demo.Scanner.FindJob(repair.Id, demo.Project.StorageLocation)!.State);
+    }
+
+    [Theory]
+    [InlineData("older tip")]
+    [InlineData("missing delivery")]
+    [InlineData("failed review")]
+    [InlineData("in progress")]
+    [InlineData("later integration")]
+    [InlineData("integration without SHA")]
+    public void Two_passes_without_proof_of_the_current_repair_leave_the_stop(string reason)
+    {
+        var demo = ReviewSetup();
+        Record(demo.Store, demo.Service, demo.Project, BaseRed());
+        var repair = ReviewRepair(demo, reason == "missing delivery" ? null : demo.Compared,
+            reason == "failed review" ? ReviewTerminalOutcome.ProductFailure : ReviewTerminalOutcome.Pass,
+            reason == "in progress" ? TaskStates.Progress : TaskStates.HumanReview);
+        if (reason is "later integration" or "integration without SHA")
+            IntegrationVerificationStore.Write(repair.FolderPath, new IntegrationVerificationRecord
+                { Sha = reason == "later integration" ? demo.History.Commit() : null });
+
+        PassBase(demo, "first", demo.Compared);
+        PassBase(demo, "second", reason == "older tip" ? demo.Before : demo.Compared);
+
+        var state = demo.Store.Read(demo.Project.Id);
+        Assert.NotNull(state.LineStop);
+        Assert.Null(Assert.Single(state.Incidents!).ResolvedAtUtc);
+    }
+
+    [Fact]
+    public void An_integration_record_still_ends_the_stop_without_a_delivery_review()
+    {
+        var demo = ReviewSetup();
+        Record(demo.Store, demo.Service, demo.Project, BaseRed());
+        var repair = ReviewRepair(demo, null);
+        IntegrationVerificationStore.Write(repair.FolderPath, new IntegrationVerificationRecord { Sha = demo.Compared });
+
+        PassBase(demo, "first", demo.Compared);
+        PassBase(demo, "second", demo.History.Commit());
+
+        Assert.Null(demo.Store.Read(demo.Project.Id).LineStop);
+    }
+
+    [Fact]
+    public void Two_covering_passes_lift_a_hold_when_the_reviewed_delivery_is_already_on_develop()
+    {
+        var demo = ReviewSetup();
+        Record(demo.Store, demo.Service, demo.Project, TypedRed());
+        var held = Assert.Single(demo.Service.ActiveQuarantines(demo.Project));
+        Assert.Equal("held", held.Kind);
+        ReviewRepair(demo, demo.Compared);
+
+        foreach (var id in new[] { "first", "second" })
+        {
+            Assert.Single(demo.Service.ActiveQuarantines(demo.Project));
+            demo.Clock.Advance(TimeSpan.FromMinutes(1));
+            Record(demo.Store, demo.Service, demo.Project, Green(id, demo.Clock.GetUtcNow()) with { TipSha = demo.Compared });
+        }
+
+        Assert.Empty(demo.Service.ActiveQuarantines(demo.Project));
+        Assert.Equal(["first", "second"], Assert.Single(Quarantines(demo.Store).Read(demo.Project.Id).Entries).LiftEvidence);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_stored_stop_ends_on_the_next_receipt_or_poll_with_a_passed_delivery(bool poll)
+    {
+        var demo = ReviewSetup();
+        var old = new PostMergeIncidentService(demo.Store, demo.Mutations, demo.Scanner, demo.States, demo.Clock,
+            NullLogger<PostMergeIncidentService>.Instance, history: demo.History);
+        Record(demo.Store, old, demo.Project, BaseRed());
+        ReviewRepair(demo, demo.Compared);
+        foreach (var id in new[] { "first", "second" })
+        {
+            demo.Clock.Advance(TimeSpan.FromMinutes(1));
+            Record(demo.Store, old, demo.Project, BaseGreen(id, demo.Clock.GetUtcNow()) with { TipSha = demo.Compared });
+        }
+        Assert.NotNull(demo.Store.Read(demo.Project.Id).LineStop);
+
+        var restarted = new PostMergeRunStore(demo.Store.Root);
+        var service = new PostMergeIncidentService(restarted, demo.Mutations, demo.Scanner, demo.States, demo.Clock,
+            NullLogger<PostMergeIncidentService>.Instance, attempts: demo.Authority, history: demo.History);
+        demo.Clock.Advance(TimeSpan.FromHours(1));
+        if (poll) service.AskOwnerWhenOverdue(demo.Project);
+        else Record(restarted, service, demo.Project, Green("unrelated", demo.Clock.GetUtcNow(), "other-suite"));
+
+        Assert.Null(restarted.Read(demo.Project.Id).LineStop);
+    }
+
+    private static TaskInfo ReviewRepair(ReviewDemo demo, string? delivery,
+        ReviewTerminalOutcome outcome = ReviewTerminalOutcome.Pass, string lane = TaskStates.HumanReview)
+    {
+        var id = Assert.Single(demo.Store.Read(demo.Project.Id).Incidents!).RepairCardId;
+        Settle(demo, id, lane);
+        var card = demo.Scanner.FindJob(id, demo.Project.StorageLocation)!;
+        if (delivery is null) return card;
+
+        var key = TaskIdentity.AuthorityKey(card);
+        var run = demo.Authority.AcquireRun(key, "repo", null, "runner", "host", 60, "run").RunAttempt!;
+        Assert.True(demo.Authority.SettleRun(new SettleRunAttemptRequest
+        {
+            Write = new(run.AttemptId, run.LastFence, run.AuthorityEpoch, "done"),
+            Outcome = "done", ResultSha = delivery,
+            ResultEnvelope = new ImmutableResultEnvelope("repo", run.AttemptId, demo.Before, delivery,
+                "refs/agent-studio/results/" + run.AttemptId, null, new string('1', 64)),
+        }).Accepted);
+        var review = demo.Authority.CreateReviewAttempt(new CreateReviewAttemptRequest(key, "repo", delivery,
+            run.AttemptId, "req", "policy", [], "create")).ReviewAttempt!;
+        var claimed = demo.Authority.ClaimReview(review.AttemptId, "reviewer", "host", 60, "claim").ReviewAttempt!;
+        Assert.True(demo.Authority.SettleReview(new SettleReviewAttemptRequest(
+            new(claimed.AttemptId, claimed.LastFence, claimed.AuthorityEpoch, "settle"), delivery, outcome)).Accepted);
+        return card;
+    }
+
+    private static void PassBase(ReviewDemo demo, string id, string tip)
+    {
+        demo.Clock.Advance(TimeSpan.FromMinutes(1));
+        Record(demo.Store, demo.Service, demo.Project, BaseGreen(id, demo.Clock.GetUtcNow()) with { TipSha = tip });
+    }
 
     [Fact]
     public void Two_green_runs_with_a_passed_base_suite_end_its_line_stop()
