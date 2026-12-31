@@ -1,0 +1,8 @@
+# Batch gate inventory summary
+- test/None: 102 files, 26939 lines
+- product/batch-only: 135 files, 23870 lines
+- doc/None: 8 files, 2357 lines
+- product/shared-relocate: 1 files, 440 lines
+- skill/None: 2 files, 126 lines
+- batch-only product files with a found external caller: 71
+- batch-only product files with no external caller found: 64

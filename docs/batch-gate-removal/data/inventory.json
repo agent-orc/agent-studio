@@ -1,0 +1,1551 @@
+{
+  "summary": {
+    "generatedFromCommand": "python3 -I docs/batch-gate-removal/scripts/inventory.py .",
+    "totals": [
+      {
+        "kind": "test",
+        "group": null,
+        "files": 102,
+        "lines": 26939
+      },
+      {
+        "kind": "product",
+        "group": "batch-only",
+        "files": 135,
+        "lines": 23870
+      },
+      {
+        "kind": "doc",
+        "group": null,
+        "files": 8,
+        "lines": 2357
+      },
+      {
+        "kind": "product",
+        "group": "shared-relocate",
+        "files": 1,
+        "lines": 440
+      },
+      {
+        "kind": "skill",
+        "group": null,
+        "files": 2,
+        "lines": 126
+      }
+    ],
+    "fileCount": 248
+  },
+  "files": [
+    {
+      "path": ".agents/skills/operator-batch-gate/SKILL.md",
+      "kind": "skill",
+      "lines": 94
+    },
+    {
+      "path": ".agents/skills/operator-batch-gate/skill.json",
+      "kind": "skill",
+      "lines": 32
+    },
+    {
+      "path": "backend.Isolated.Tests/BatchGatePilotShutdownTests.cs",
+      "kind": "test",
+      "lines": 58
+    },
+    {
+      "path": "backend.Tests/BatchGateAdmissionRecoveryTests.cs",
+      "kind": "test",
+      "lines": 156
+    },
+    {
+      "path": "backend.Tests/BatchGateAdvisorCarrierPolicyTests.cs",
+      "kind": "test",
+      "lines": 80
+    },
+    {
+      "path": "backend.Tests/BatchGateBaseCheckTests.cs",
+      "kind": "test",
+      "lines": 271
+    },
+    {
+      "path": "backend.Tests/BatchGateCancellationTests.cs",
+      "kind": "test",
+      "lines": 171
+    },
+    {
+      "path": "backend.Tests/BatchGateCarryPolicyTests.cs",
+      "kind": "test",
+      "lines": 76
+    },
+    {
+      "path": "backend.Tests/BatchGateCycleEvidenceTests.cs",
+      "kind": "test",
+      "lines": 131
+    },
+    {
+      "path": "backend.Tests/BatchGateEngineAdmissionTests.cs",
+      "kind": "test",
+      "lines": 508
+    },
+    {
+      "path": "backend.Tests/BatchGateEngineApplierContractTests.cs",
+      "kind": "test",
+      "lines": 1475
+    },
+    {
+      "path": "backend.Tests/BatchGateEngineIntentStoreTests.cs",
+      "kind": "test",
+      "lines": 97
+    },
+    {
+      "path": "backend.Tests/BatchGateFailureRankingTests.cs",
+      "kind": "test",
+      "lines": 644
+    },
+    {
+      "path": "backend.Tests/BatchGateFallbackStallTests.cs",
+      "kind": "test",
+      "lines": 337
+    },
+    {
+      "path": "backend.Tests/BatchGateFallbackStormTests.cs",
+      "kind": "test",
+      "lines": 153
+    },
+    {
+      "path": "backend.Tests/BatchGateFormationIntentTests.cs",
+      "kind": "test",
+      "lines": 274
+    },
+    {
+      "path": "backend.Tests/BatchGateGitReplayTests.cs",
+      "kind": "test",
+      "lines": 318
+    },
+    {
+      "path": "backend.Tests/BatchGateHostOutageTests.cs",
+      "kind": "test",
+      "lines": 349
+    },
+    {
+      "path": "backend.Tests/BatchGateHostStartupCostTests.cs",
+      "kind": "test",
+      "lines": 68
+    },
+    {
+      "path": "backend.Tests/BatchGateHostUnreachableTests.cs",
+      "kind": "test",
+      "lines": 146
+    },
+    {
+      "path": "backend.Tests/BatchGateIdleHostPlannerTests.cs",
+      "kind": "test",
+      "lines": 181
+    },
+    {
+      "path": "backend.Tests/BatchGateIdleHostTests.cs",
+      "kind": "test",
+      "lines": 92
+    },
+    {
+      "path": "backend.Tests/BatchGateIsolationStateTests.cs",
+      "kind": "test",
+      "lines": 289
+    },
+    {
+      "path": "backend.Tests/BatchGateIsolationTests.cs",
+      "kind": "test",
+      "lines": 117
+    },
+    {
+      "path": "backend.Tests/BatchGateLaneReleaseTests.cs",
+      "kind": "test",
+      "lines": 113
+    },
+    {
+      "path": "backend.Tests/BatchGateLeaseServiceTests.cs",
+      "kind": "test",
+      "lines": 90
+    },
+    {
+      "path": "backend.Tests/BatchGateLookAheadPlannerTests.cs",
+      "kind": "test",
+      "lines": 254
+    },
+    {
+      "path": "backend.Tests/BatchGateMalformedStateRouteTests.cs",
+      "kind": "test",
+      "lines": 25
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotReportTests.cs",
+      "kind": "test",
+      "lines": 128
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.BaseCheck.cs",
+      "kind": "test",
+      "lines": 274
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.BaseMove.cs",
+      "kind": "test",
+      "lines": 165
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.DiskPressure.cs",
+      "kind": "test",
+      "lines": 261
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.Eject.cs",
+      "kind": "test",
+      "lines": 89
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.EligibilityRecovery.cs",
+      "kind": "test",
+      "lines": 420
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.FallbackRecovery.cs",
+      "kind": "test",
+      "lines": 370
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.FallbackStorm.cs",
+      "kind": "test",
+      "lines": 223
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.FaultInjection.cs",
+      "kind": "test",
+      "lines": 704
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.FlakySuspect.cs",
+      "kind": "test",
+      "lines": 280
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.FlightClaims.cs",
+      "kind": "test",
+      "lines": 582
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.FlightLiveness.cs",
+      "kind": "test",
+      "lines": 213
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.FlightProgress.cs",
+      "kind": "test",
+      "lines": 51
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.FlightQueue.cs",
+      "kind": "test",
+      "lines": 178
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.Formation.cs",
+      "kind": "test",
+      "lines": 557
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.FormationAdmission.cs",
+      "kind": "test",
+      "lines": 134
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.InfrastructureRetry.cs",
+      "kind": "test",
+      "lines": 133
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.IsolationBase.cs",
+      "kind": "test",
+      "lines": 85
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.IsolationRetry.cs",
+      "kind": "test",
+      "lines": 330
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.LaneIdle.cs",
+      "kind": "test",
+      "lines": 250
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.MergedTreeFallback.cs",
+      "kind": "test",
+      "lines": 339
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.OperatorMove.cs",
+      "kind": "test",
+      "lines": 192
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.OrphanRecovery.cs",
+      "kind": "test",
+      "lines": 284
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.Planning.cs",
+      "kind": "test",
+      "lines": 626
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.Publication.cs",
+      "kind": "test",
+      "lines": 798
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.Quarantine.cs",
+      "kind": "test",
+      "lines": 119
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.Recovery.cs",
+      "kind": "test",
+      "lines": 1046
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.ReleaseAttribution.cs",
+      "kind": "test",
+      "lines": 590
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.Scenarios.cs",
+      "kind": "test",
+      "lines": 187
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.Stacking.cs",
+      "kind": "test",
+      "lines": 335
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.SuiteRefusals.cs",
+      "kind": "test",
+      "lines": 131
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.TickReads.cs",
+      "kind": "test",
+      "lines": 289
+    },
+    {
+      "path": "backend.Tests/BatchGatePilotServiceTests.cs",
+      "kind": "test",
+      "lines": 852
+    },
+    {
+      "path": "backend.Tests/BatchGatePolicyTests.cs",
+      "kind": "test",
+      "lines": 264
+    },
+    {
+      "path": "backend.Tests/BatchGatePreCheckPolicyTests.cs",
+      "kind": "test",
+      "lines": 24
+    },
+    {
+      "path": "backend.Tests/BatchGatePreCheckTests.cs",
+      "kind": "test",
+      "lines": 138
+    },
+    {
+      "path": "backend.Tests/BatchGateProbeClassifierTests.cs",
+      "kind": "test",
+      "lines": 101
+    },
+    {
+      "path": "backend.Tests/BatchGatePublicationPolicyTests.cs",
+      "kind": "test",
+      "lines": 50
+    },
+    {
+      "path": "backend.Tests/BatchGatePublicationRecoveryTests.cs",
+      "kind": "test",
+      "lines": 358
+    },
+    {
+      "path": "backend.Tests/BatchGateQueueStallTests.cs",
+      "kind": "test",
+      "lines": 559
+    },
+    {
+      "path": "backend.Tests/BatchGateReviewPlanTests.cs",
+      "kind": "test",
+      "lines": 1241
+    },
+    {
+      "path": "backend.Tests/BatchGateRiskModelTests.cs",
+      "kind": "test",
+      "lines": 150
+    },
+    {
+      "path": "backend.Tests/BatchGateRunningWatchdogTests.cs",
+      "kind": "test",
+      "lines": 22
+    },
+    {
+      "path": "backend.Tests/BatchGateSelectionIntegrationTests.cs",
+      "kind": "test",
+      "lines": 72
+    },
+    {
+      "path": "backend.Tests/BatchGateServiceRestartTests.cs",
+      "kind": "test",
+      "lines": 102
+    },
+    {
+      "path": "backend.Tests/BatchGateStartPolicyTests.cs",
+      "kind": "test",
+      "lines": 166
+    },
+    {
+      "path": "backend.Tests/BatchGateStartupCostTests.cs",
+      "kind": "test",
+      "lines": 73
+    },
+    {
+      "path": "backend.Tests/BatchGateStates.cs",
+      "kind": "test",
+      "lines": 37
+    },
+    {
+      "path": "backend.Tests/BatchGateStorageRootTests.cs",
+      "kind": "test",
+      "lines": 174
+    },
+    {
+      "path": "backend.Tests/BatchGateStoreFlightClaimTests.cs",
+      "kind": "test",
+      "lines": 165
+    },
+    {
+      "path": "backend.Tests/BatchGateStorePhaseRecordTests.cs",
+      "kind": "test",
+      "lines": 266
+    },
+    {
+      "path": "backend.Tests/BatchGateStoreQuarantineTests.cs",
+      "kind": "test",
+      "lines": 171
+    },
+    {
+      "path": "backend.Tests/BatchGateStoreTests.cs",
+      "kind": "test",
+      "lines": 829
+    },
+    {
+      "path": "backend.Tests/BatchGateStrategySwitchTests.cs",
+      "kind": "test",
+      "lines": 135
+    },
+    {
+      "path": "backend.Tests/BatchGateVerificationProjectionTests.cs",
+      "kind": "test",
+      "lines": 55
+    },
+    {
+      "path": "backend.Tests/BatchGateWaitingBatchTests.cs",
+      "kind": "test",
+      "lines": 197
+    },
+    {
+      "path": "backend.Tests/ClaimedBatchGateRunnerTests.cs",
+      "kind": "test",
+      "lines": 203
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/ActiveBatchMemberGuard.cs",
+      "kind": "product",
+      "lines": 120,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskEndpointHelpers.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchBaseRedPolicy.cs",
+      "kind": "product",
+      "lines": 28,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/DeliveryFailureEvidence.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateAdvisorCarrierPolicy.cs",
+      "kind": "product",
+      "lines": 42,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Projects/Settings/ProjectSettingsEndpoints.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateAdvisorService.cs",
+      "kind": "product",
+      "lines": 139,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Runner/MonolithOrchestrationApplier.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateAssembler.cs",
+      "kind": "product",
+      "lines": 189,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateBaseCheckPolicy.cs",
+      "kind": "product",
+      "lines": 69,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateCapturedRecord.cs",
+      "kind": "product",
+      "lines": 33,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateCarryPolicy.cs",
+      "kind": "product",
+      "lines": 31,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Integration/IntegrationVerification/MergeIntoDevelopRunner.Verification.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateDeliveryDiff.cs",
+      "kind": "product",
+      "lines": 46,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateDurableWrites.cs",
+      "kind": "product",
+      "lines": 25,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateEvidenceReader.cs",
+      "kind": "product",
+      "lines": 67,
+      "group": "batch-only",
+      "externalCaller": "backend/Infrastructure/Persistence/RepositoryTextLayout.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateFailureProjection.cs",
+      "kind": "product",
+      "lines": 92,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateFailureRanking.cs",
+      "kind": "product",
+      "lines": 226,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateFlightQueue.cs",
+      "kind": "product",
+      "lines": 82,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateInstanceInspection.cs",
+      "kind": "product",
+      "lines": 83,
+      "group": "batch-only",
+      "externalCaller": "backend/Host/Program.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateIsolation.cs",
+      "kind": "product",
+      "lines": 181,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateLeaseService.cs",
+      "kind": "product",
+      "lines": 180,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Deploy/Quick/QuickChangePolicy.StoredFiles.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateOwnershipStore.cs",
+      "kind": "product",
+      "lines": 265,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskTransitionService.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePilotService.BaseCheck.cs",
+      "kind": "product",
+      "lines": 302,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.CardCache.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePilotService.FallbackAdmission.cs",
+      "kind": "product",
+      "lines": 283,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.CardCache.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePilotService.FallbackWaits.cs",
+      "kind": "product",
+      "lines": 380,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.CardCache.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePilotService.FlightLiveness.cs",
+      "kind": "product",
+      "lines": 646,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.CardCache.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePilotService.FormationPlanner.cs",
+      "kind": "product",
+      "lines": 635,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.CardCache.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePilotService.HostOutage.cs",
+      "kind": "product",
+      "lines": 170,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.CardCache.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePilotService.Invariants.cs",
+      "kind": "product",
+      "lines": 429,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.CardCache.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePilotService.IsolationFindings.cs",
+      "kind": "product",
+      "lines": 290,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.CardCache.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePilotService.LaneIdle.cs",
+      "kind": "product",
+      "lines": 128,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.CardCache.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePilotService.PerTaskCandidate.cs",
+      "kind": "product",
+      "lines": 160,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.CardCache.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePilotService.Planning.cs",
+      "kind": "product",
+      "lines": 185,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.CardCache.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePilotService.PreChecks.cs",
+      "kind": "product",
+      "lines": 160,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.CardCache.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePilotService.PublicationCoordinator.cs",
+      "kind": "product",
+      "lines": 782,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.CardCache.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePilotService.QueueStalls.cs",
+      "kind": "product",
+      "lines": 592,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Operator/BatchTriage/BatchTriageReader.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePilotService.Settlement.cs",
+      "kind": "product",
+      "lines": 67,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.CardCache.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePilotService.Shutdown.cs",
+      "kind": "product",
+      "lines": 74,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.CardCache.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePilotService.StrategySwitch.cs",
+      "kind": "product",
+      "lines": 86,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Projects/Settings/ProjectSettingsEndpoints.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePilotService.SuiteRefusals.cs",
+      "kind": "product",
+      "lines": 122,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.CardCache.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePilotService.Waiting.cs",
+      "kind": "product",
+      "lines": 121,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.CardCache.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePilotService.cs",
+      "kind": "product",
+      "lines": 4278,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.CardCache.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePilotSnapshot.cs",
+      "kind": "product",
+      "lines": 173,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePolicy.cs",
+      "kind": "product",
+      "lines": 365,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Runner/AutoReviewStrandingWatchdog.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePreCheckPolicy.cs",
+      "kind": "product",
+      "lines": 17,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateProbeClassifier.cs",
+      "kind": "product",
+      "lines": 57,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Gates/BuildTestGateRunner.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGatePublicationPolicy.cs",
+      "kind": "product",
+      "lines": 58,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateReadCache.cs",
+      "kind": "product",
+      "lines": 56,
+      "group": "batch-only",
+      "externalCaller": "backend/Shared/TaskIndexWork.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateReadSnapshot.cs",
+      "kind": "product",
+      "lines": 235,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateReviewVerificationCount.cs",
+      "kind": "product",
+      "lines": 46,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateSnapshotBuilder.cs",
+      "kind": "product",
+      "lines": 253,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateStateRecords.cs",
+      "kind": "product",
+      "lines": 40,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Goals/GoalStateService.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateStateSnapshotReader.cs",
+      "kind": "product",
+      "lines": 765,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateStorageRoot.cs",
+      "kind": "product",
+      "lines": 107,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Projects/ProjectsRegistration.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateStore.DeliveryIndex.cs",
+      "kind": "product",
+      "lines": 86,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateStore.EngineIntents.cs",
+      "kind": "product",
+      "lines": 131,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateStore.FallbackCauses.cs",
+      "kind": "product",
+      "lines": 75,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Runner/AutoReviewStrandingWatchdog.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateStore.FallbackStalls.cs",
+      "kind": "product",
+      "lines": 57,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateStore.FlakySuspects.cs",
+      "kind": "product",
+      "lines": 91,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateStore.FlightClaims.cs",
+      "kind": "product",
+      "lines": 203,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Runner/MonolithTransitionAdapter.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateStore.FormationIntents.cs",
+      "kind": "product",
+      "lines": 186,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateStore.LaneIdle.cs",
+      "kind": "product",
+      "lines": 113,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateStore.ManifestCache.cs",
+      "kind": "product",
+      "lines": 57,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateStore.PhaseRecords.cs",
+      "kind": "product",
+      "lines": 246,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateStore.PreChecks.cs",
+      "kind": "product",
+      "lines": 39,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateStore.PublicationRecovery.cs",
+      "kind": "product",
+      "lines": 79,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateStore.PublicationSteps.cs",
+      "kind": "product",
+      "lines": 49,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateStore.Quarantine.cs",
+      "kind": "product",
+      "lines": 267,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Operator/Decisions/OperatorDecisionFacts.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateStore.QueueStalls.cs",
+      "kind": "product",
+      "lines": 183,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateStore.SuiteRefusals.cs",
+      "kind": "product",
+      "lines": 59,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskIntegrationStatusService.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateStore.cs",
+      "kind": "product",
+      "lines": 1255,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Operator/Decisions/OperatorDecisionFacts.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchGateSubjectAuthority.cs",
+      "kind": "product",
+      "lines": 137,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Integration/PostMerge/PostMergeWindowClaims.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchIntegrationReservationService.cs",
+      "kind": "product",
+      "lines": 500,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Integration/IntegrationPushBackstopHostedService.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchIsolationGuard.cs",
+      "kind": "product",
+      "lines": 107,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Tasks/TaskFailureContinuationEndpoints.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchLaneIdle.cs",
+      "kind": "product",
+      "lines": 156,
+      "group": "batch-only",
+      "externalCaller": "frontend/scripts/lint/unused-code-baseline.json"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchMemberTimeline.cs",
+      "kind": "product",
+      "lines": 116,
+      "group": "batch-only",
+      "externalCaller": "frontend/scripts/lint/unused-code-baseline.json"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchPreCheckPlanner.cs",
+      "kind": "product",
+      "lines": 54,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Gates/TestSelectionPlanner.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/BatchStackingPolicy.cs",
+      "kind": "product",
+      "lines": 27,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/ClaimedBatchGateRunner.cs",
+      "kind": "product",
+      "lines": 128,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Projects/ProjectOperatorDashboardEndpoints.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/FallbackGateEvidence.cs",
+      "kind": "product",
+      "lines": 106,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/GateHostOutageMonitor.cs",
+      "kind": "product",
+      "lines": 343,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Gates/GateFailureTriage/GateFailureRouter.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/GateQueueStallMonitor.cs",
+      "kind": "product",
+      "lines": 203,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Runner/OrchestratorChatTurnGate.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/GateRunLedger.cs",
+      "kind": "product",
+      "lines": 440,
+      "group": "shared-relocate"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/HostStorageRetention.Confinement.cs",
+      "kind": "product",
+      "lines": 125,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/HostStorageRetention.Directory.cs",
+      "kind": "product",
+      "lines": 205,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/HostStorageRetention.cs",
+      "kind": "product",
+      "lines": 260,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/PerTaskFallbackCause.cs",
+      "kind": "product",
+      "lines": 53,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Runner/AutoReviewStrandingWatchdog.cs"
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/PerTaskFallbackPolicy.cs",
+      "kind": "product",
+      "lines": 91,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "backend/Features/Gates/BatchGate/RefMutationLeaseService.cs",
+      "kind": "product",
+      "lines": 291,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Git/ServerCheckoutFollower.cs"
+    },
+    {
+      "path": "backend/Features/Projects/CycleTime/BatchGateCycleEvidence.cs",
+      "kind": "product",
+      "lines": 148,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Projects/CycleTime/ProjectCycleTimeService.cs"
+    },
+    {
+      "path": "backend/Shared/Models/BatchGateFormationOptions.cs",
+      "kind": "product",
+      "lines": 53,
+      "group": "batch-only",
+      "externalCaller": "backend/Shared/Models/ProjectSettings.cs"
+    },
+    {
+      "path": "contracts/TaskServer.Contracts/BatchGate/BatchGateRiskModel.cs",
+      "kind": "product",
+      "lines": 58,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "contracts/TaskServer.Contracts/BatchGate/BatchPhase.cs",
+      "kind": "product",
+      "lines": 32,
+      "group": "batch-only",
+      "externalCaller": "backend/Shared/Models/ActiveBatchMembership.cs"
+    },
+    {
+      "path": "contracts/TaskServer.Contracts/BatchGate/BatchPlanContracts.cs",
+      "kind": "product",
+      "lines": 58,
+      "group": "batch-only",
+      "externalCaller": "orchestration-decisions/EmpiricalBatchPolicy.cs"
+    },
+    {
+      "path": "contracts/TaskServer.Contracts/BatchGate/BatchPlanUpcomingEligibility.cs",
+      "kind": "product",
+      "lines": 27,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "docs/batch-gate-removal/scripts/inventory.py",
+      "kind": "doc",
+      "lines": 161
+    },
+    {
+      "path": "docs/concepts/platform-architecture/batch-gate.md",
+      "kind": "doc",
+      "lines": 366
+    },
+    {
+      "path": "docs/operations/batch-gate-concept/index.html",
+      "kind": "doc",
+      "lines": 616
+    },
+    {
+      "path": "docs/operations/batch-gate-concept/workbench.json",
+      "kind": "doc",
+      "lines": 65
+    },
+    {
+      "path": "docs/operations/gates/batch-gate.md",
+      "kind": "doc",
+      "lines": 788
+    },
+    {
+      "path": "docs/operations/testing/batch-gate-pilot-test-durations-2026-11-09.md",
+      "kind": "doc",
+      "lines": 184
+    },
+    {
+      "path": "docs/review-gate-packages/batch-gate-census.py",
+      "kind": "doc",
+      "lines": 131
+    },
+    {
+      "path": "docs/review-gate-packages/measurements/batch-gate-census-2026-11-02.txt",
+      "kind": "doc",
+      "lines": 46
+    },
+    {
+      "path": "frontend/e2e/batch-gate/batch-detail-visibility.spec.ts",
+      "kind": "test",
+      "lines": 176
+    },
+    {
+      "path": "frontend/e2e/batch-gate/batch-flight-queue.spec.ts",
+      "kind": "test",
+      "lines": 149
+    },
+    {
+      "path": "frontend/e2e/batch-gate/batch-gate.spec.ts",
+      "kind": "test",
+      "lines": 980
+    },
+    {
+      "path": "frontend/e2e/batch-gate/batch-interrupted-real-backend.spec.ts",
+      "kind": "test",
+      "lines": 121
+    },
+    {
+      "path": "frontend/e2e/batch-gate/batch-isolation.spec.ts",
+      "kind": "test",
+      "lines": 278
+    },
+    {
+      "path": "frontend/e2e/batch-gate/batch-record-quarantine.spec.ts",
+      "kind": "test",
+      "lines": 144
+    },
+    {
+      "path": "frontend/e2e/batch-gate/owner-day-real-backend.spec.ts",
+      "kind": "test",
+      "lines": 77
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-detail/batch-detail.html",
+      "kind": "product",
+      "lines": 66,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-detail/batch-detail.scss",
+      "kind": "product",
+      "lines": 32,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-detail/batch-detail.spec.ts",
+      "kind": "test",
+      "lines": 174
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-detail/batch-detail.ts",
+      "kind": "product",
+      "lines": 74,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-isolation/batch-isolation.html",
+      "kind": "product",
+      "lines": 17,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-isolation/batch-isolation.scss",
+      "kind": "product",
+      "lines": 20,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-isolation/batch-isolation.spec.ts",
+      "kind": "test",
+      "lines": 26
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-isolation/batch-isolation.ts",
+      "kind": "product",
+      "lines": 28,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-lane-admission/batch-lane-admission.html",
+      "kind": "product",
+      "lines": 18,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-lane-admission/batch-lane-admission.scss",
+      "kind": "product",
+      "lines": 5,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-lane-admission/batch-lane-admission.spec.ts",
+      "kind": "test",
+      "lines": 31
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-lane-admission/batch-lane-admission.ts",
+      "kind": "product",
+      "lines": 24,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-lane-indicator/batch-lane-indicator.html",
+      "kind": "product",
+      "lines": 31,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-lane-indicator/batch-lane-indicator.scss",
+      "kind": "product",
+      "lines": 36,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-lane-indicator/batch-lane-indicator.spec.ts",
+      "kind": "test",
+      "lines": 131
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-lane-indicator/batch-lane-indicator.ts",
+      "kind": "product",
+      "lines": 59,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-member/batch-member.html",
+      "kind": "product",
+      "lines": 19,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-member/batch-member.scss",
+      "kind": "product",
+      "lines": 3,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-member/batch-member.spec.ts",
+      "kind": "test",
+      "lines": 184
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-member/batch-member.ts",
+      "kind": "product",
+      "lines": 60,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-panel/batch-infrastructure-retries/batch-infrastructure-retries.html",
+      "kind": "product",
+      "lines": 12,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-panel/batch-infrastructure-retries/batch-infrastructure-retries.ts",
+      "kind": "product",
+      "lines": 14,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-panel/batch-panel.html",
+      "kind": "product",
+      "lines": 257,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-panel/batch-panel.scss",
+      "kind": "product",
+      "lines": 40,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-panel/batch-panel.spec.ts",
+      "kind": "test",
+      "lines": 604
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-panel/batch-panel.ts",
+      "kind": "product",
+      "lines": 307,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-per-task-gates/batch-per-task-gates.html",
+      "kind": "product",
+      "lines": 19,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-per-task-gates/batch-per-task-gates.scss",
+      "kind": "product",
+      "lines": 6,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-per-task-gates/batch-per-task-gates.spec.ts",
+      "kind": "test",
+      "lines": 29
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-per-task-gates/batch-per-task-gates.ts",
+      "kind": "product",
+      "lines": 17,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-phase-metrics/batch-phase-metrics.html",
+      "kind": "product",
+      "lines": 15,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-phase-metrics/batch-phase-metrics.scss",
+      "kind": "product",
+      "lines": 8,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-phase-metrics/batch-phase-metrics.ts",
+      "kind": "product",
+      "lines": 24,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-proven-red/batch-proven-red.html",
+      "kind": "product",
+      "lines": 25,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-proven-red/batch-proven-red.scss",
+      "kind": "product",
+      "lines": 20,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-proven-red/batch-proven-red.spec.ts",
+      "kind": "test",
+      "lines": 45
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-proven-red/batch-proven-red.ts",
+      "kind": "product",
+      "lines": 35,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-quarantine/batch-quarantine.html",
+      "kind": "product",
+      "lines": 16,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-quarantine/batch-quarantine.scss",
+      "kind": "product",
+      "lines": 16,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-quarantine/batch-quarantine.spec.ts",
+      "kind": "test",
+      "lines": 41
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-quarantine/batch-quarantine.ts",
+      "kind": "product",
+      "lines": 22,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-settings/batch-settings.html",
+      "kind": "product",
+      "lines": 185,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-settings/batch-settings.scss",
+      "kind": "product",
+      "lines": 9,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-settings/batch-settings.spec.ts",
+      "kind": "test",
+      "lines": 204
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/batch-settings/batch-settings.ts",
+      "kind": "product",
+      "lines": 169,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/isolation-hold/isolation-hold.html",
+      "kind": "product",
+      "lines": 14,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/isolation-hold/isolation-hold.scss",
+      "kind": "product",
+      "lines": 14,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/isolation-hold/isolation-hold.ts",
+      "kind": "product",
+      "lines": 22,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/features/batch-gate/testing/batch-fixtures.ts",
+      "kind": "product",
+      "lines": 114,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/models/batch-gate.model.spec.ts",
+      "kind": "test",
+      "lines": 149
+    },
+    {
+      "path": "frontend/src/app/models/batch-gate.model.ts",
+      "kind": "product",
+      "lines": 603,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "frontend/src/app/services/batch-gate.service.spec.ts",
+      "kind": "test",
+      "lines": 156
+    },
+    {
+      "path": "frontend/src/app/services/batch-gate.service.ts",
+      "kind": "product",
+      "lines": 237,
+      "group": "batch-only",
+      "externalCaller": null
+    },
+    {
+      "path": "orchestration-decisions/BatchGateAdvisorPolicy.cs",
+      "kind": "product",
+      "lines": 106,
+      "group": "batch-only",
+      "externalCaller": "orchestration-decisions/BatchPlanDecisionPolicy.cs"
+    },
+    {
+      "path": "orchestration-decisions/BatchGateInvariantPolicy.cs",
+      "kind": "product",
+      "lines": 223,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Runner/MonolithTransitionAdapter.cs"
+    },
+    {
+      "path": "orchestration-decisions/BatchGateLookAheadPlanner.cs",
+      "kind": "product",
+      "lines": 299,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Runner/MonolithTransitionAdapter.cs"
+    },
+    {
+      "path": "orchestration-decisions/BatchGateStartPolicy.cs",
+      "kind": "product",
+      "lines": 116,
+      "group": "batch-only",
+      "externalCaller": "backend/Features/Runner/MonolithTransitionAdapter.cs"
+    }
+  ]
+}

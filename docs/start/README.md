@@ -39,6 +39,7 @@ Use this page as the first stop when you need the right document quickly.
 | [backend-class-seams/](../backend-class-seams/index.html) | Refactoring seams for large backend classes, with extraction order and verification. |
 | [backend-cross-cutting-concepts/](../backend-cross-cutting-concepts/index.html) | Dossier proposing backend ownership for hosts, credentials, quota, usage and tokens, watchers, and atomic file writes. |
 | [backend-cut-plan/](../backend-cut-plan/index.html) | Measured backend dependency cycles and the proposed project boundaries. |
+| [batch-gate-removal/](../batch-gate-removal/index.html) | Batch gate removal plan: full file inventory, what other gates still share, the fate of the strict testing strategy, and four ordered deliveries (AGT-5779). |
 | [codex-only-installation/](../codex-only-installation/index.html) | Coding, review and integration with only a Codex sign-in across supported installations. |
 | [deploy-report-member/](../deploy-report-member/README.md) | Dossier for a frugal deploy report team member, including spend profiles, report schema and example. |
 | [deployment-dashboard-charts/](../deployment-dashboard-charts/index.html) | Deployment dashboard chart designs and interactive prototypes. |

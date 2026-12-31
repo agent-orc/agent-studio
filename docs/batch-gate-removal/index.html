@@ -1,0 +1,923 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Batch gate removal plan | Dossier</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+  <style>
+    /* Page-specific additions for the batch gate removal plan. */
+    .tldr { max-width: var(--article-measure); }
+    .tldr ul { margin: 10px 0 0; }
+    code.path { font-size: 0.82em; }
+  </style>
+</head>
+<body>
+<header class="doc-band" id="top">
+  <h1>No project needs the batch gate anymore, but its code and tests still cost about a quarter of the backend suite's time</h1>
+  <p class="lede">Proposal: remove it in four ordered deliveries, each leaving develop green. Relocate the one file other gates genuinely share before touching the rest, resolve the ten paused Agent Studio batches through the existing operator runbook, fold the <code>strict</code> testing strategy into <code>balanced</code>, then delete the planner, flights, isolation, publication, stores, contracts and web app. This card plans only; no product file changes.</p>
+  <p class="meta"><span><b>Updated</b> <time datetime="2026-12-31">31 December 2026</time></span><span><b>Sources</b> AGT-5779, develop commit a7713c1374, <code class="path">docs/batch-gate-removal/scripts/inventory.py</code></span><span><b>Status</b> decision-pending</span><span><b>Phase</b> decision-ready</span></p>
+  <ul class="figures" aria-label="Key figures">
+    <li class="figure"><b>248</b><span>files found by path, 53,732 lines across product code, tests, docs and skills</span></li>
+    <li class="figure"><b>1 of 20</b><span>projects still has the batch gate enabled; its 10 batches sit paused since 24 Nov 2026</span></li>
+    <li class="figure"><b>&asymp;3,206 s</b><span>measured batch-gate test time, 27 Dec 2026 &mdash; about a quarter of the backend suite</span></li>
+    <li class="figure"><b>71 of 135</b><span>batch-only product files a grep pass still finds a caller for outside the batch folder</span></li>
+    <li class="figure"><b>887</b><span>closed batches already settled in on-disk JSON, independent of the code being removed</span></li>
+  </ul>
+  <nav class="jump" aria-label="Sections">
+    <a href="#tldr">Summary</a>
+    <a href="#findings">Findings</a>
+    <a href="#flow">Dependency flow</a>
+    <a href="#alternatives">Alternatives</a>
+    <a href="#recommendation">Recommendation</a>
+    <a href="#evidence">Evidence</a>
+    <a href="#open-decisions">Open decisions</a>
+    <a href="#implementation">Implementation</a>
+  </nav>
+</header>
+<main>
+
+  <section id="tldr">
+    <h2>For the Owner, one screen</h2>
+    <div class="tldr">
+      <p><b>Recommendation:</b> remove the batch gate entirely (Option A), in four deliveries that each leave develop green and can be deployed alone. It is already unused in practice: 19 of 20 projects report "does not use a batch gate," and the 20th, Agent Studio, has its ten batches parked and idle since 24 November 2026.</p>
+      <p><b>Effect:</b> about 24,310 lines of backend and frontend product code and 26,939 lines of tests are deleted; one 440-line file (the gate-run ledger) is relocated because other gates read it; roughly 70 backend and 35 frontend call sites outside the batch folder lose a branch they no longer need. The historical record of 887 closed batches stays on disk as plain JSON and is not touched.</p>
+      <p><b>Risk:</b> moderate, concentrated and named, not diffuse. One shared file (found by reading, not by name) must move first; one file with no "batch gate" name in it (<code class="path">BatchLaneAdmission.cs</code>) must be found by reading and removed in the same pass; the ten paused batches must reach a terminal phase before their store code disappears.</p>
+      <p><b>Decisions:</b> five, each with a recommended option, in <a href="#open-decisions">Open decisions</a>: the fate of the <code>strict</code> testing strategy, how the ten paused batches are resolved, whether to export the 887-batch history before deletion, where the relocated ledger lands, and whether the two knowledge pages are archived or kept live.</p>
+    </div>
+  </section>
+
+  <section id="findings">
+    <h2>Findings</h2>
+    <p class="section-lede">Every file whose path names the batch gate, found by one script, sorts cleanly into four layers. Almost all of it is removable; one file is not.</p>
+
+    <figure class="chart" data-ref="F1 Lines of code by layer and kind">
+      <ul class="legend" aria-label="Kind">
+        <li class="c1">Product code</li>
+        <li class="c2">Tests</li>
+      </ul>
+      <div class="stack-rows">
+        <div class="stack-row">
+          <span class="stack-label">Backend</span>
+          <div class="stack" role="img" aria-label="Backend: 21,598 lines product code, 23,240 lines tests">
+            <span class="seg c1" style="--n:21598" title="Product: 21,598 lines">21,598</span><span class="seg c2" style="--n:23240" title="Tests: 23,240 lines">23,240</span>
+          </div>
+          <span class="stack-total">44,838</span>
+        </div>
+        <div class="stack-row">
+          <span class="stack-label">Frontend</span>
+          <div class="stack" role="img" aria-label="Frontend: 2,712 lines product code, 3,699 lines tests">
+            <span class="seg c1" style="--n:2712" title="Product: 2,712 lines">2,712</span><span class="seg c2" style="--n:3699" title="Tests: 3,699 lines">3,699</span>
+          </div>
+          <span class="stack-total">6,411</span>
+        </div>
+      </div>
+      <figcaption><b>F1 &middot; Lines of code by layer and kind.</b> 95 backend product files (21,598 lines) and 83 backend test files (23,240 lines) match the figures given in this card's Why section exactly. Frontend adds 41 product files (2,712 lines: 14 components, a model and a service) and 26 tests (19 unit specs, 7 Playwright specs). A further 8 documentation files (2,357 lines) and the 2-file operator skill package (126 lines) are not code and are handled separately (Open decision D5). Source: <code class="path">docs/batch-gate-removal/scripts/inventory.py .</code> on develop commit a7713c1374; full output in <code class="path">data/inventory.json</code> and <code class="path">data/inventory-summary.txt</code>.</figcaption>
+    </figure>
+
+    <h3>What each part does, and whether anything else needs it</h3>
+    <p>The inventory script also tried, for every product file, to find at least one reference to one of its declared types from outside the whole batch-gate-named file set (a grep pass, not a compiler; a few matches are coincidental word collisions and need a human check during BGR-3). It found an external reference for 71 of 135 batch-only product files &mdash; evidence for the "more than 60 backend files...name a BatchGate type" fact in the Why section &mdash; and confirmed eight of the examples it names by file: <code class="path">MergeIntoDevelopRunner.cs</code>, <code class="path">PostMergeGateScheduler.cs</code>, <code class="path">TaskTransitionService.cs</code>, <code class="path">AcceptanceReadiness.cs</code>, <code class="path">FullCheckEvidence.cs</code>, <code class="path">ReleaseCandidateEvidence.cs</code>, <code class="path">EngineBatchAdmission.cs</code> and <code class="path">OperationalStallProbe.cs</code>. Those 71 files are not orphaned code; they are the blast radius BGR-3 has to edit, one file at a time, not delete.</p>
+    <table>
+      <caption>T1 &middot; Parts inventory by function, with disposition. Full per-file list with group and caller: <code class="path">data/inventory.json</code>.</caption>
+      <thead><tr><th class="id">ID</th><th>Part</th><th>Representative files</th><th>Disposition</th></tr></thead>
+      <tbody>
+        <tr><td class="id">P1</td><th scope="row">Formation planner</th><td><code class="path">BatchGatePilotService.FormationPlanner.cs</code>, <code class="path">.Planning.cs</code>, <code class="path">BatchGateStore.FormationIntents.cs</code>, <code class="path">orchestration-decisions/BatchGateLookAheadPlanner.cs</code>, <code class="path">BatchGateStartPolicy.cs</code></td><td><span class="badge bad">Strict-only, remove</span></td></tr>
+        <tr><td class="id">P2</td><th scope="row">Flights</th><td><code class="path">BatchGateFlightQueue.cs</code>, <code class="path">BatchGateStore.FlightClaims.cs</code>, <code class="path">BatchGatePilotService.FlightLiveness.cs</code>, <code class="path">ClaimedBatchGateRunner.cs</code></td><td><span class="badge bad">Strict-only, remove</span></td></tr>
+        <tr><td class="id">P3</td><th scope="row">Isolation</th><td><code class="path">BatchGateIsolation.cs</code>, <code class="path">.IsolationFindings.cs</code>, <code class="path">orchestration-decisions/BatchGateInvariantPolicy.cs</code></td><td><span class="badge bad">Strict-only, remove</span></td></tr>
+        <tr><td class="id">P4</td><th scope="row">Pre-check and base check</th><td><code class="path">BatchGatePreCheckPolicy.cs</code>, <code class="path">BatchGateBaseCheckPolicy.cs</code>, <code class="path">BatchGateStore.PreChecks.cs</code></td><td><span class="badge bad">Strict-only, remove</span></td></tr>
+        <tr><td class="id">P5</td><th scope="row">Publication</th><td><code class="path">BatchGatePublicationPolicy.cs</code>, <code class="path">BatchGateStore.PublicationSteps.cs</code>, <code class="path">.PublicationRecovery.cs</code>, <code class="path">BatchGatePilotService.PublicationCoordinator.cs</code></td><td><span class="badge bad">Strict-only, remove</span></td></tr>
+        <tr><td class="id">P6</td><th scope="row">Recovery and fallback</th><td><code class="path">BatchGatePilotService.FallbackAdmission.cs</code>, <code class="path">.FallbackWaits.cs</code>, <code class="path">.HostOutage.cs</code>, <code class="path">BatchGateStore.FallbackCauses.cs</code></td><td><span class="badge bad">Strict-only, remove</span></td></tr>
+        <tr><td class="id">P7</td><th scope="row">Stores</th><td><code class="path">BatchGateStore.cs</code> and its 13 partials, <code class="path">BatchGateReadCache.cs</code>, <code class="path">BatchGateStorageRoot.cs</code>, <code class="path">BatchGateOwnershipStore.cs</code></td><td><span class="badge bad">Strict-only, remove</span></td></tr>
+        <tr><td class="id">P8</td><th scope="row">Routes and settings</th><td>14 routes in <code class="path">ProjectSettingsEndpoints.cs</code> (around line 1473&ndash;1700), <code class="path">BatchGateFormationOptions.cs</code></td><td><span class="badge warn">Simplify host file first (BGR-3)</span></td></tr>
+        <tr><td class="id">P9</td><th scope="row">Engine and Task Server contracts</th><td><code class="path">contracts/TaskServer.Contracts/BatchGate/</code> (4 files: risk model, phase, plan contracts, upcoming eligibility)</td><td><span class="badge bad">Strict-only, remove</span></td></tr>
+        <tr><td class="id">P10</td><th scope="row">Runner gate work</th><td><code class="path">backend/Features/Runner/EngineBatchAdmission.cs</code>; batch's own claims run over the shared <code class="path">backend/Features/Gates/ClaimedGates/ClaimedGateTransport.cs</code>, which is untouched</td><td><span class="badge bad">Batch caller removed; shared transport stays</span></td></tr>
+        <tr><td class="id">P11</td><th scope="row">Web app</th><td><code class="path">frontend/src/app/features/batch-gate/</code> (14 components), its model and service, 7 Playwright specs</td><td><span class="badge bad">Remove (BGR-4)</span></td></tr>
+        <tr><td class="id">P12</td><th scope="row">studio-op commands and skills</th><td><code class="path">.agents/skills/operator-batch-gate/</code> (runbooks 2&ndash;5)</td><td><span class="badge bad">Remove (BGR-3)</span></td></tr>
+        <tr><td class="id">P13</td><th scope="row">Watcher probes</th><td><code class="path">backend/Features/Watcher/Probes/OperationalStallProbe.cs</code> (reads batch state as one input among several)</td><td><span class="badge warn">Simplify (BGR-3)</span></td></tr>
+        <tr><td class="id">P14</td><th scope="row">Docs</th><td><code class="path">docs/concepts/platform-architecture/batch-gate.md</code>, <code class="path">docs/operations/gates/batch-gate.md</code>, plus the already-closed concept and census pages</td><td><span class="badge warn">Archive, do not delete (D5)</span></td></tr>
+        <tr><td class="id">P15</td><th scope="row">Shared gate-run ledger</th><td><code class="path">backend/Features/Gates/BatchGate/GateRunLedger.cs</code> (440 lines): one durable fact per invocation of <em>any</em> machine gate, read by the generic per-card runner, team member steering, coding-capacity and quick-change code</td><td><span class="badge good">Relocate, do not delete (BGR-2)</span></td></tr>
+      </tbody>
+    </table>
+    <div class="callout" data-tone="warn">
+      <h3>A file without "batch gate" in its name</h3>
+      <p>The inventory script finds files by path, which is necessary but not sufficient. Reading <code class="path">backend/Features/Gates/BatchLaneAdmission.cs</code> found a second kind of gap in the opposite direction from P15: a 1-purpose limiter ("while a batch gate runs, at most N other full suites start on the same host") that exists only because the batch gate exists, but carries no "batch gate" string in its own name and so is invisible to any name-based search, including this one. It is listed explicitly in P10/BGR-3 so it is not missed. A human read-through of the remaining 64 batch-only files with no external caller found (listed in <code class="path">data/inventory.json</code>) is worth doing once more immediately before BGR-4, for the same reason.</p>
+    </div>
+  </section>
+
+  <section id="flow">
+    <h2>Dependency flow</h2>
+    <p class="section-lede">Every card's gate run takes one of two paths today. They share exactly one piece of infrastructure.</p>
+    <figure data-ref="F2 Gate paths by testing strategy">
+      <div class="diagram-wrap">
+        <svg class="diagram" viewBox="0 0 1040 330" role="img" aria-labelledby="flow-title flow-desc">
+          <title id="flow-title">Gate paths by testing strategy, before and after removal</title>
+          <desc id="flow-desc">A card on fast or balanced runs the generic per-card gate runner and writes to the shared gate-run ledger. A card on strict instead runs the batch planner, flights, isolation and publication, through the batch store, and only then reaches the same shared ledger. Removal deletes the strict-only path and relocates the ledger.</desc>
+          <defs>
+            <marker id="flow-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker>
+          </defs>
+          <g class="edge" data-edge="card fast"><path d="M140,80 L218,80" marker-end="url(#flow-arrow)"/><text x="150" y="68">fast / balanced</text></g>
+          <g class="edge" data-edge="card strict"><path d="M140,100 C200,160 200,230 218,250" marker-end="url(#flow-arrow)"/><text x="150" y="190">strict (1 project)</text></g>
+          <g class="edge" data-edge="fast ledger"><path d="M398,80 C520,80 520,150 580,166" marker-end="url(#flow-arrow)"/></g>
+          <g class="edge" data-edge="strict planner"><path d="M398,250 L438,250" marker-end="url(#flow-arrow)"/></g>
+          <g class="edge" data-edge="planner flight"><path d="M598,250 L638,250" marker-end="url(#flow-arrow)"/></g>
+          <g class="edge" data-edge="flight publish"><path d="M798,250 L838,250" marker-end="url(#flow-arrow)"/></g>
+          <g class="edge" data-edge="publish ledger"><path d="M918,230 C918,190 760,166 740,166" marker-end="url(#flow-arrow)"/></g>
+          <g class="edge" data-edge="ledger develop"><path d="M740,180 C740,230 740,260 760,280" marker-end="url(#flow-arrow)"/><text x="700" y="300">develop</text></g>
+          <g class="node" data-node="card" tabindex="0"><rect x="10" y="60" width="130" height="60" rx="10"/><text x="22" y="86">Card</text><text class="sub" x="22" y="105">any project</text></g>
+          <g class="node" data-node="fast" tabindex="0"><rect x="220" y="50" width="178" height="60" rx="10"/><text x="232" y="76">BuildTestGateRunner</text><text class="sub" x="232" y="95">generic per-card gate</text></g>
+          <g class="node c2" data-node="planner" tabindex="0"><rect x="400" y="220" width="160" height="60" rx="10"/><text x="412" y="246">Formation planner</text><text class="sub" x="412" y="265">strict only, removed</text></g>
+          <g class="node c2" data-node="flight" tabindex="0"><rect x="600" y="220" width="160" height="60" rx="10"/><text x="612" y="246">Flight, isolation</text><text class="sub" x="612" y="265">strict only, removed</text></g>
+          <g class="node c2" data-node="publish" tabindex="0"><rect x="800" y="220" width="160" height="60" rx="10"/><text x="812" y="246">Publication, store</text><text class="sub" x="812" y="265">strict only, removed</text></g>
+          <g class="node c3" data-node="ledger" tabindex="0"><rect x="580" y="150" width="160" height="60" rx="10"/><text x="592" y="176">Gate-run ledger</text><text class="sub" x="592" y="195">shared, relocated (P15)</text></g>
+        </svg>
+      </div>
+      <figcaption><b>F2 &middot; Gate paths by testing strategy.</b> Orange marks what this plan removes; green marks the one node every other gate still needs, which moves out of the batch folder first. Hover or focus a box to see its connections.</figcaption>
+    </figure>
+  </section>
+
+  <section id="alternatives" data-document-section="alternatives">
+    <h2>Alternatives</h2>
+    <p>The Owner's 31 December 2026 decision already chose "plan the removal" over the two alternatives below; they are kept here for a complete comparison, not as live options.</p>
+    <div class="variant-grid">
+      <article class="variant"><h3>A &middot; Remove all <span class="badge accent">Recommended</span></h3><p>Delete every batch-only file after relocating the one shared file (P15) and resolving the ten paused batches. Four ordered deliveries, <a href="#implementation">BGR-1 to BGR-4</a>.</p></article>
+      <article class="variant"><h3>B &middot; Remove only the planner and flights</h3><p>Delete the live-running parts (P1&ndash;P3, P5&ndash;P6) but keep the stores, routes, settings and UI panel as a read-only history browser.</p></article>
+      <article class="variant"><h3>C &middot; Keep the code, run its tests at night</h3><p>Reclassify the batch gate's test classes from their current category to <code>nightly</code> (<code class="path">docs/operations/gates/batch-gate.md</code>, "Which test suites run when"), so they no longer run per card or per merge window.</p></article>
+    </div>
+    <table>
+      <caption>T2 &middot; Options compared. Lines and test counts from F1 and the Why section; test-time share is the 27 Dec 2026 figure, not independently re-measured in this card.</caption>
+      <thead><tr><th class="id">ID</th><th>Option</th><th class="num">Lines removed</th><th class="num">Tests removed</th><th class="num">Test time saved per run</th><th>Risk</th><th>Effort</th></tr></thead>
+      <tbody>
+        <tr><td class="id">A</td><th scope="row">Remove all</th><td class="num">&asymp;53,300 (keeps 440)</td><td class="num">1,199 + 26 frontend</td><td class="num">&asymp;3,206 s</td><td>Moderate, named (P15, BatchLaneAdmission, 10 paused batches)</td><td>High, bounded, 4 deliveries</td></tr>
+        <tr><td class="id">B</td><th scope="row">Planner and flights only</th><td class="num">&asymp;30,000</td><td class="num">&asymp;600&ndash;800</td><td class="num">Most of 3,206 s, not all</td><td>Lower per delivery, but leaves a half-dead subsystem with no producer and an undefined meaning for <code>strict</code></td><td>Medium now, high later: the kept half still has to be retired eventually, duplicating this effort</td></tr>
+        <tr><td class="id">C</td><th scope="row">Keep code, run nightly</th><td class="num">0</td><td class="num">0 removed, reclassified</td><td class="num">&asymp;3,206 s off the per-card/merge path only</td><td>Low short-term; keeps 53,300 lines, 71 external call sites and a public API surface with no live user forever</td><td>Low: a test-category edit, no deletion</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="recommendation" data-document-section="recommendation">
+    <h2>Recommendation</h2>
+    <div class="callout" data-tone="accent" data-ref="R1 Recommendation">
+      <h3>Adopt Option A, in the four deliveries under Implementation</h3>
+      <p>Option C only hides the cost from the hot path; it keeps the full maintenance and security surface of 53,300 lines serving zero active projects, and contradicts the Owner's own 31 December 2026 decision to plan a removal rather than a deferral. Option B still has to answer what <code>strict</code> means without a planner, which is the hardest part of Option A anyway, while keeping most of the files. Option A is the only one that actually retires the subsystem, and its risk is concentrated in three named, checkable points (P15, <code class="path">BatchLaneAdmission.cs</code>, the ten paused batches) rather than spread across a kept-alive remainder.</p>
+    </div>
+  </section>
+
+  <section id="evidence" data-document-section="evidence">
+    <h2>Evidence</h2>
+    <p>Observed facts reproduce the Why section's own figures; inferred findings come from reading the code this plan recommends removing; proposed items are this plan's own slices and decisions.</p>
+    <div class="evidence-list">
+      <a class="evidence" href="#e1"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e1">E1 &middot; Inventory script, develop a7713c1374</b><small>95 backend product files / 21,598 lines and 83 backend test files / 23,240 lines, matching the Why section exactly; plus 41 frontend product files / 2,712 lines and 26 frontend tests / 3,699 lines not named in the Why section.</small></span></a>
+      <a class="evidence" href="#e2"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e2">E2 &middot; TestingStrategies, backend/Shared/Models/ProjectSettings.cs:1356-1360</b><small>Fast (default), Balanced and Strict; only Strict's gate is the batch gate, confirmed by its doc comment ("fast and balanced are post-merge... only strict is full").</small></span></a>
+      <a class="evidence" href="#e3"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b id="e3">E3 &middot; GateRunLedger is shared infrastructure, not batch logic</b><small>Its own doc comment calls it "one durable, immutable fact for each invocation of a machine gate"; six non-batch files read it (BuildTestGateRunner, SteeringPolicy, SteeringEvidence, CodingCapacityWaitReader, QuickChangePolicy.StoredFiles, GitService.IntegrationTimeouts), and its own tests already live outside the batch-named test set (<code class="path">backend.Tests/GateRunLedgerTests.cs</code>).</small></span></a>
+      <a class="evidence" href="#e4"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b id="e4">E4 &middot; BatchLaneAdmission.cs is batch-only despite its name</b><small>Doc comment: "while a batch gate runs, at most N other full suite of this process starts... the batch lane is never held." No batch gate, no reason for this limiter.</small></span></a>
+      <a class="evidence" href="#e5"><span class="evidence-class" data-evidence-class="proposed">Proposed</span><span><b id="e5">E5 &middot; Four-delivery cut</b><small>BGR-1 settings only, BGR-2 relocate, BGR-3 retire the API and strategy, BGR-4 delete the rest. Each leaves develop green; order chosen so later deliveries have nothing left to call.</small></span></a>
+    </div>
+
+    <h3>Where the measured time goes</h3>
+    <p>The 27 December 2026 measurement (1,199 tests, 3,206 s) is cited in this card's Why section and was not independently re-run here. A more detailed, already-published measurement from 9 November 2026 shows why batch-gate tests dominate: before a 2026 split, one single test class of 234 of these tests was consistently the single slowest class in the whole backend suite, more than three times the next slowest.</p>
+    <figure data-ref="F3 Slowest batch-gate test classes after the 9 Nov 2026 split">
+      <table class="matrix" style="--matrix-hue: var(--cat-2)">
+        <caption>F3 &middot; The 6 largest of the 22 classes the single slowest class was split into, summed TRX seconds per run. Source: <code class="path">docs/operations/testing/batch-gate-pilot-test-durations-2026-11-09.md</code>, gate-settings runs (parallel, contended).</caption>
+        <thead><tr><th class="id">ID</th><th>Class</th><th class="num">Tests</th><th class="num">Run 1 (s)</th><th class="num">Run 2 (s)</th><th class="num">Run 3 (s)</th></tr></thead>
+        <tbody>
+          <tr><td class="id">C1</td><th scope="row">BatchGatePilotFormationTests</th><td class="num">18</td><td class="num heat" style="--v:49%">83.2</td><td class="num heat" style="--v:100%">171.2</td><td class="num heat" style="--v:63%">108.5</td></tr>
+          <tr><td class="id">C2</td><th scope="row">BatchGatePilotRecoveryTests</th><td class="num">33</td><td class="num heat" style="--v:68%">116.9</td><td class="num heat" style="--v:27%">47.0</td><td class="num heat" style="--v:94%">161.7</td></tr>
+          <tr><td class="id">C3</td><th scope="row">BatchGateEngineApplierContractTests</th><td class="num">42</td><td class="num heat" style="--v:45%">77.4</td><td class="num heat" style="--v:26%">44.7</td><td class="num heat" style="--v:60%">102.5</td></tr>
+          <tr><td class="id">C4</td><th scope="row">BatchGatePilotPublicationTests</th><td class="num">18</td><td class="num heat" style="--v:25%">43.0</td><td class="num heat" style="--v:65%">111.4</td><td class="num heat" style="--v:40%">68.5</td></tr>
+          <tr><td class="id">C5</td><th scope="row">BatchGateQueueStallTests</th><td class="num">14</td><td class="num heat" style="--v:34%">57.8</td><td class="num heat" style="--v:38%">65.0</td><td class="num heat" style="--v:55%">94.3</td></tr>
+          <tr><td class="id">C6</td><th scope="row">BatchGatePilotPlanningTests</th><td class="num">20</td><td class="num heat" style="--v:23%">38.7</td><td class="num heat" style="--v:32%">55.6</td><td class="num heat" style="--v:27%">45.9</td></tr>
+        </tbody>
+      </table>
+      <figcaption><span class="ramp" style="--matrix-hue: var(--cat-2)"><span>0</span><i></i><span>171.2 s</span></span><b>F3 &middot; Slowest batch-gate test classes.</b> These 6 of the 22 split classes (of 1,199 batch-gate tests in total, per the Why section) already cost more alone, run in parallel, than most whole non-batch test projects. Removing them, not just moving them to a nightly run, is what returns this capacity permanently.</figcaption>
+    </figure>
+
+    <h3>Three real cards, and what still proves them integrated without the batch code</h3>
+    <p>This task runs without access to the live batch-gate store (the same constraint the 2 November 2026 batch-gate census script records for itself: "the concept runner has no access to the store"). The durable proof that survives code removal is not in the store; it is the develop commit itself. Three real cards from this repository's own history, each about the batch gate's own code, show the fields that keep proving "integrated and accepted" after the batch runtime is gone:</p>
+    <table>
+      <caption>T3 &middot; Three real cards and their durable, code-independent proof fields on develop.</caption>
+      <thead><tr><th class="id">ID</th><th>Card</th><th>Merge commit</th><th>Trailer fields present on the pre-merge commit</th></tr></thead>
+      <tbody>
+        <tr><td class="id">AGT-4942</td><th scope="row">API CPU: batch-gate state and triage rebuild from the gate stores on every request</th><td><code>ee8b163b44</code>, 10 Dec 2026</td><td><code>Agent-Studio-Task: AGT-4942</code>, <code>Agent-Studio-Run: run_6721daf79e8e4905a95c6125e33dee5f</code>, <code>Agent-Studio-Outcome: Done</code></td></tr>
+        <tr><td class="id">AGT-4573</td><th scope="row">Group the batch run artifact links behind the recorded availability</th><td><code>61a847a2e1</code>, 2 Dec 2026</td><td><code>Agent-Studio-Task: AGT-4573</code>, <code>Agent-Studio-Run: run_5192528c4ec44a7793d59b666509fc6b</code>, <code>Agent-Studio-Outcome: Done</code></td></tr>
+        <tr><td class="id">AGT-4211</td><th scope="row">Make successful batch recovery supersede earlier failure records and remain idempotently settled</th><td><code>36648805d6</code>, 29 Nov 2026</td><td><code>Agent-Studio-Task: AGT-4211</code>, <code>Agent-Studio-Run: run_716d854cb4f84cafa6f8b4b108b082a1</code>, <code>Agent-Studio-Outcome: Done</code></td></tr>
+      </tbody>
+    </table>
+    <p>None of these fields live inside <code class="path">backend/Features/Gates/BatchGate/</code>; they are plain Git commit trailers, present whether the card's testing strategy was fast, balanced or strict. For a card a batch specifically published, the additional proof &mdash; the closed manifest's member list, the phase record and the publication-steps receipt with its exact candidate SHA &mdash; is plain JSON under <code class="path">BatchGateStorageRoot.ForInstance</code> (per <code class="path">docs/review-gate-packages/batch-gate-census.py</code> and <code class="path">docs/concepts/platform-architecture/batch-gate.md</code>), not C# state; deleting the reader code does not delete those files from disk. Open decision D3 covers whether to additionally export a snapshot of the 887 closed batches before BGR-4, as a cheap extra insurance step.</p>
+
+    <table>
+      <caption>Sources behind this page's figures.</caption>
+      <thead><tr><th class="id">ID</th><th>Figure</th><th>Source</th></tr></thead>
+      <tbody>
+        <tr><td class="id">S1</td><td>95 / 21,598, 83 / 23,240, frontend and docs counts</td><td><code class="path">docs/batch-gate-removal/scripts/inventory.py .</code>, develop a7713c1374; output in <code class="path">data/inventory.json</code></td></tr>
+        <tr><td class="id">S2</td><td>14 batch-gate routes</td><td><code class="path">backend/Features/Projects/Settings/ProjectSettingsEndpoints.cs</code>, lines 1473&ndash;1700</td></tr>
+        <tr><td class="id">S3</td><td>Testing strategies and their gate scope</td><td><code class="path">backend/Shared/Models/ProjectSettings.cs</code>, lines 1333&ndash;1498</td></tr>
+        <tr><td class="id">S4</td><td>1,199 tests, 3,206 s, 887 closed batches, 10 paused batches, 1 of 20 projects enabled</td><td>AGT-5779 Why section, live installation and <code>GET /api/projects/{p}/batch-gate/state</code>, 31 Dec 2026 (not independently re-run in this task)</td></tr>
+        <tr><td class="id">S5</td><td>Slowest test classes, F3</td><td><code class="path">docs/operations/testing/batch-gate-pilot-test-durations-2026-11-09.md</code></td></tr>
+        <tr><td class="id">S6</td><td>Three real cards, T3</td><td><code>git log</code> on this repository, commits <code>ee8b163b44</code>, <code>61a847a2e1</code>, <code>366488055eb</code> and their pre-merge parents</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="open-decisions" data-document-section="open-decisions">
+    <h2>Open decisions</h2>
+    <p>Five choices, each with a recommended option, which is the working decision until the operator selects another (per this repository's delivery and approval rule).</p>
+
+    <div class="decision" data-decision-id="strict-strategy-fate" data-decision-kind="single" data-decision-label="Fate of the strict testing strategy">
+      <h3>D1 &middot; What happens to the strict testing strategy?</h3>
+      <label data-option-id="remove-strict" data-option-label="A &middot; Remove the value; fold into balanced (recommendation)"><input type="radio" name="strict-strategy-fate" value="remove-strict" checked><span><b>A &middot; Remove the value, fold into balanced</b> <span class="badge accent">Recommended</span><span class="d">No project chooses it once BGR-1 lands; its only mechanism is the batch gate being removed. A stored legacy value resolves to balanced, matching how other legacy settings values are already handled.</span></span></label>
+      <label data-option-id="new-full-suite-gate" data-option-label="B &middot; Replace it with a new, non-batch full-suite-per-card gate"><input type="radio" name="strict-strategy-fate" value="new-full-suite-gate"><span><b>B &middot; A new full-suite-per-card gate</b><span class="d">Keeps strict's promise (whole suite verified before merge) without batching. A real feature with its own design and cost; no project has asked for it, and it is out of scope for a removal plan.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+
+    <div class="decision" data-decision-id="paused-batches-resolution" data-decision-kind="single" data-decision-label="Resolving the ten paused batches">
+      <h3>D2 &middot; How do the ten paused Agent Studio batches reach a terminal phase before the store code is deleted?</h3>
+      <label data-option-id="operator-runbook" data-option-label="A &middot; The existing operator-batch-gate runbook (recommendation)"><input type="radio" name="paused-batches-resolution" value="operator-runbook" checked><span><b>A &middot; Existing operator runbook</b> <span class="badge accent">Recommended</span><span class="d">Runbook 3, "stuck batch flight," already drives a held batch to Published or Abandoned under lease and fence. No new code; it runs once, in BGR-1, before anything is deleted.</span></span></label>
+      <label data-option-id="one-off-script" data-option-label="B &middot; A one-off terminal-state script"><input type="radio" name="paused-batches-resolution" value="one-off-script"><span><b>B &middot; A one-off script</b><span class="d">Faster to write, but bypasses the lease and fence invariants <code class="path">docs/concepts/platform-architecture/batch-gate.md</code> documents, with no second use after this card.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+
+    <div class="decision" data-decision-id="historical-batch-export" data-decision-kind="single" data-decision-label="Exporting the 887-batch history">
+      <h3>D3 &middot; Does the 887-batch history get an export snapshot before the reader code is deleted?</h3>
+      <label data-option-id="leave-on-disk" data-option-label="A &middot; Leave the JSON on disk, no export (recommendation)"><input type="radio" name="historical-batch-export" value="leave-on-disk" checked><span><b>A &middot; Leave it on disk</b> <span class="badge accent">Recommended</span><span class="d">The files are plain data outside the deleted C# code (T3); the card-level integration proof already lives in Git, independent of the batch store. No reader means no route, not no data.</span></span></label>
+      <label data-option-id="export-snapshot" data-option-label="B &middot; Run the census script once more and keep its output"><input type="radio" name="historical-batch-export" value="export-snapshot"><span><b>B &middot; One more census export</b><span class="d">Cheap insurance (the script already exists and is read-only) if the Owner wants a browsable summary without the Settings UI panel. Does not change what BGR-4 deletes.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+
+    <div class="decision" data-decision-id="ledger-new-home" data-decision-kind="single" data-decision-label="New home for the gate-run ledger">
+      <h3>D4 &middot; Where does the relocated gate-run ledger live?</h3>
+      <label data-option-id="gates-folder" data-option-label="A &middot; backend/Features/Gates/GateRunLedger.cs (recommendation)"><input type="radio" name="ledger-new-home" value="gates-folder" checked><span><b>A &middot; <code class="path">backend/Features/Gates/GateRunLedger.cs</code></b> <span class="badge accent">Recommended</span><span class="d">Sibling of <code class="path">BuildTestGateRunner.cs</code> and <code class="path">BatchLaneAdmission.cs</code>, its main other reader; a one-line namespace move, no behaviour change.</span></span></label>
+      <label data-option-id="new-folder" data-option-label="B &middot; A new backend/Features/Gates/Ledger/ folder"><input type="radio" name="ledger-new-home" value="new-folder"><span><b>B &middot; A new subfolder</b><span class="d">Slightly tidier if more gate-run bookkeeping arrives later; not justified by one file today.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+
+    <div class="decision" data-decision-id="docs-disposition" data-decision-kind="single" data-decision-label="Disposition of the batch gate knowledge pages">
+      <h3>D5 &middot; What happens to the two knowledge pages that describe the running system?</h3>
+      <label data-option-id="archive" data-option-label="A &middot; Archive with a pointer (recommendation)"><input type="radio" name="docs-disposition" value="archive" checked><span><b>A &middot; Archive, with a pointer</b> <span class="badge accent">Recommended</span><span class="d">Move <code class="path">docs/concepts/platform-architecture/batch-gate.md</code> and <code class="path">docs/operations/gates/batch-gate.md</code> to <code class="path">docs/archive/</code> per the existing convention; they remain an accurate record of a system that really ran in production.</span></span></label>
+      <label data-option-id="delete-docs" data-option-label="B &middot; Delete them with the code"><input type="radio" name="docs-disposition" value="delete-docs"><span><b>B &middot; Delete</b><span class="d">Loses the only detailed account of how the lease, fence and publication invariants worked, for no space saved worth mentioning (2,357 lines of documentation against 53,300 lines of code and tests).</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+  </section>
+  <!-- agent-studio:implementation-section:start -->
+  <section id="implementation" data-document-section="implementation">
+    <h2>Implementation</h2>
+    <p>Delivery slices append their current implementation status here. Decision content above remains unchanged. Four bounded slices, each with files, acceptance criteria, saved test time where applicable, and a named way back, defined in <code class="path">workbench.json</code>:</p>
+    <table>
+      <caption>T4 &middot; The four deliveries, in order. Full briefs in <code class="path">workbench.json</code>.</caption>
+      <thead><tr><th class="id">ID</th><th>Delivery</th><th>What stops working for a user</th><th>Way back</th></tr></thead>
+      <tbody>
+        <tr><td class="id">BGR-1</td><th scope="row">Declare zero live usage as the baseline</th><td>Agent Studio can no longer start a new batch; its ten paused batches close out through the existing runbook.</td><td>Restore the two settings values; no code changed.</td></tr>
+        <tr><td class="id">BGR-2</td><th scope="row">Relocate the shared gate-run ledger</th><td>Nothing; this is a pure move plus removing a check that only ever returns "no" after BGR-1.</td><td><code>git revert</code> of this delivery's commit.</td></tr>
+        <tr><td class="id">BGR-3</td><th scope="row">Retire strict, the batch-gate API and operator surface</th><td>The Settings batch-gate panel, its 14 routes and the operator-batch-gate runbooks disappear; every other project setting is unaffected.</td><td><code>git revert</code>; develop commit a7713c1374 holds the originals.</td></tr>
+        <tr><td class="id">BGR-4</td><th scope="row">Delete the implementation, tests and web app</th><td>Nothing reachable; everything deleted here was already unreachable after BGR-3.</td><td><code>git checkout a7713c1374 -- &lt;path&gt;</code> for any single file, or revert the delivery's commit for all of it.</td></tr>
+      </tbody>
+    </table>
+    <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+    </ol>
+  </section>
+  <!-- agent-studio:implementation-section:end -->
+</main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body>
+</html>

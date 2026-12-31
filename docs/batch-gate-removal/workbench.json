@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "id": "batch-gate-removal",
+  "title": "Batch gate removal plan",
+  "summary": "Plan, not code: an inventory of every batch gate file (95 backend product files, 21,598 lines; 83 backend test files, 23,240 lines; plus a 41-file, 2,712-line frontend feature and its 26 tests), sorted into what stays, what is read-only history, and what only `strict` used. One file, the gate-run ledger, is genuinely shared and is relocated, not deleted; one file, the batch-lane host limiter, serves only the batch gate but does not carry the name. Recommends removing all of it in four ordered, independently green deliveries, after the ten paused Agent Studio batches are resolved through the existing operator runbook and the `strict` testing strategy is folded into `balanced`. The stored history of 887 closed batches stays on disk as plain JSON, outside the deleted code; three real cards show the git-level proof (commit, Agent-Studio-Task trailer, outcome) that already survives it. Five open decisions carry a recommendation each.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "phase": "decision-ready",
+  "pattern": "concept",
+  "updatedAt": "2026-12-31T00:00:00Z",
+  "sourceTaskKeys": [
+    "AGT-5779"
+  ],
+  "implementationTasks": [
+    {
+      "id": "BGR-1",
+      "title": "BGR-1 \u00b7 Declare zero live usage as the baseline",
+      "summary": "Agent Studio, the one project with the batch gate enabled, moves its testing strategy from strict to balanced and its batch-gate setting to disabled, and its ten paused batches are resolved to a terminal phase through the existing operator runbook. No source file changes; this is a settings and operator-runbook delivery that can be undone by restoring the two settings values.",
+      "promptMarkdown": "## Goal\nMake \"nothing live depends on the batch gate\" a verified, declared fact instead of an inference, before any code is touched.\n\n## Why\nDocs/batch-gate-removal/index.html (AGT-5779) found that Agent Studio is the only one of 20 projects with `batch-gate.enabled: true` and the only project on the `strict` testing strategy (`TestingStrategies` in backend/Shared/Models/ProjectSettings.cs), and that it holds ten batches parked in the `Paused` phase since 24 November 2026. Deleting the batch gate store code while those batches still sit in a non-terminal phase would strand them with no code left to settle them. Read the Dossier's Open decisions D1 and D2 and Evidence section first.\n\n## Do\n1. Read `GET /api/projects/Agent%20Studio/batch-gate/state` (or the Settings > Batch gate panel) to confirm the ten batches and their member lists are unchanged since the Dossier's evidence was gathered.\n2. For each of the ten paused batches, follow the operator-batch-gate skill's runbook 3 (\"Stuck batch flight\") to drive it to `Published` or `Abandoned`; do not write to the batch store directly and do not eject members to force progress.\n3. Once `GET .../batch-gate/state` reports zero non-terminal batches for Agent Studio, change the project's testing strategy from `strict` to `balanced` and its batch-gate setting to disabled through the Settings UI or `PUT /api/projects/{projectName}/batch-gate`.\n4. Record in `results/status.md` the batch IDs, their resolved phase, and the settings values before and after.\n\n## Not in this card\nDeleting or relocating any source file (BGR-2 through BGR-4). Changing the `TestingStrategies` enum itself (BGR-3).\n\n## Acceptance\n- `GET /api/projects/Agent%20Studio/batch-gate/state` reports phase `Published` or `Abandoned` for all ten previously paused batches.\n- The project's stored settings show `testingStrategy: balanced` and the batch gate disabled.\n- The way back: restore `testingStrategy: strict` and the batch gate enabled flag; no code changed, so reverting the settings alone is sufficient.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "BGR-1 Declare zero live usage as the baseline",
+        "criteria": [
+          "GET /api/projects/Agent%20Studio/batch-gate/state reports phase Published or Abandoned for all ten previously paused batches.",
+          "The project's stored settings show testingStrategy: balanced and the batch gate disabled.",
+          "The way back is a settings-only revert; no source file changed in this delivery."
+        ]
+      },
+      "dependsOn": []
+    },
+    {
+      "id": "BGR-2",
+      "title": "BGR-2 \u00b7 Relocate the shared gate-run ledger",
+      "summary": "GateRunLedger.cs (backend/Features/Gates/BatchGate/GateRunLedger.cs, 440 lines) records one durable fact per invocation of any machine gate and is read by BuildTestGateRunner, team member steering, coding-capacity and quick-change code that has nothing to do with batches. It moves to backend/Features/Gates/GateRunLedger.cs before the batch folder is touched, and the now-dead ActiveBatchMemberGuard check is removed from the seven task-lifecycle call sites that only ever see a no-op outcome once BGR-1 lands.",
+      "promptMarkdown": "## Goal\nMove the one genuinely shared file out of the batch gate folder, and drop the now-always-false active-batch-member check from core task lifecycle code, before the folder is deleted.\n\n## Why\nThe Dossier's inventory script (docs/batch-gate-removal/scripts/inventory.py, develop commit a7713c1374) found that `GateRunLedger.cs` is read by `backend/Features/Gates/BuildTestGateRunner.cs` (the generic per-card gate runner used by every testing strategy), `backend/Features/TeamMembers/SteeringPolicy.cs`, `SteeringEvidence.cs`, `backend/Features/Operator/Capacity/CodingCapacityWaitReader.cs`, `backend/Features/Deploy/Quick/QuickChangePolicy.StoredFiles.cs` and `backend/Features/Git/GitService.IntegrationTimeouts.cs` \u2014 none of them batch-specific. Deleting it with the rest of the batch folder (BGR-4) would break those features. Separately, `ActiveBatchMemberGuard`/`ActiveBatchMemberGuardPolicy` (backend/Features/Gates/BatchGate/ActiveBatchMemberGuard.cs) is read from `TaskTransitionService.cs`, `TaskStateMachine.cs`, `TaskCrudEndpoints.OperatorMove.cs`, `OperatorAdmissionService.cs`, `OperatorAdmissionEndpoints.cs`, `FailureRecoveryHandoff.cs` and `GatesRegistration.cs`; after BGR-1 it can only ever report \"not a batch member\" for every project, so those seven call sites carry a dead branch. Read the Dossier's Findings and Open decision D4 first.\n\n## Do\n1. Move `backend/Features/Gates/BatchGate/GateRunLedger.cs` to `backend/Features/Gates/GateRunLedger.cs` unchanged apart from any namespace-relative `using` adjustment; update its own test file `backend.Tests/GateRunLedgerTests.cs` only if the move changes a namespace, not its assertions.\n2. In the seven call sites listed above, remove the `ActiveBatchMemberGuard`/`ActiveBatchMemberGuardPolicy` check and the branch it guards, keeping the behaviour the branch falls through to today.\n3. Delete `backend/Features/Gates/BatchGate/ActiveBatchMemberGuard.cs` and its dedicated tests inside `backend.Tests/BatchGateStoreTests.cs` (the ledger's own tests in `GateRunLedgerTests.cs` are untouched, per the Dossier's test disposition).\n4. Run the full backend build and the focused tests for every touched file.\n\n## Not in this card\nAny other file under `backend/Features/Gates/BatchGate/`, `backend.Tests/`, `contracts/TaskServer.Contracts/BatchGate/`, `orchestration-decisions/`, or the frontend batch-gate feature (BGR-3, BGR-4).\n\n## Acceptance\n- `scripts/agent-check.sh build` and `scripts/agent-check.sh test --project backend` for `BuildTestGateRunner`, `SteeringPolicy`, `CodingCapacityWaitReader`, `QuickChangePolicy`, `GitService.IntegrationTimeouts`, `GateRunLedgerTests` and `TaskTransitionService` pass unchanged.\n- No remaining reference to `ActiveBatchMemberGuard` outside its own deleted file and test.\n- The way back: `git revert` of this delivery's commit restores the prior file location and the seven checks; develop commit a7713c1374 holds the pre-move state.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "BGR-2 Relocate the shared gate-run ledger",
+        "criteria": [
+          "GateRunLedger.cs lives at backend/Features/Gates/GateRunLedger.cs and every non-batch caller still builds and passes its tests.",
+          "The seven task-lifecycle call sites of ActiveBatchMemberGuard no longer reference it; ActiveBatchMemberGuard.cs is deleted.",
+          "git revert of this delivery's commit fully restores the prior layout."
+        ]
+      },
+      "dependsOn": [
+        "BGR-1"
+      ]
+    },
+    {
+      "id": "BGR-3",
+      "title": "BGR-3 \u00b7 Retire the strict strategy, the batch-gate API and its operator surface",
+      "summary": "Removes the strict value from TestingStrategies, the 14 /api/projects/{project}/batch-gate/* routes in ProjectSettingsEndpoints.cs, the Settings UI batch-gate panel, the .agents/skills/operator-batch-gate/ runbook package, and simplifies the roughly 70 remaining backend call sites (MergeIntoDevelopRunner, PostMergeGateScheduler, TaskTransitionService, AcceptanceReadiness, FullCheckEvidence, ReleaseCandidateEvidence, EngineBatchAdmission, OperationalStallProbe and others) that branch on batch state to their non-batch path.",
+      "promptMarkdown": "## Goal\nMake the batch gate unreachable from every project setting, route and operator tool, while its implementation still exists for one more delivery.\n\n## Why\nThe Dossier (docs/batch-gate-removal/index.html, AGT-5779) recommends removing `strict` rather than giving it a new non-batch meaning (Open decision D1): after BGR-1 no project selects it, and its only mechanism, the batch gate, is being removed. The inventory script found 14 routes in `backend/Features/Projects/Settings/ProjectSettingsEndpoints.cs` (around line 1473 to 1700) and roughly 70 other backend files, plus about 35 frontend files outside `frontend/src/app/features/batch-gate/`, that reference a batch gate type or route without living in the batch folder itself; these are the call sites this delivery simplifies, not deletes wholesale, since most of them (task board, task detail, escalation summary, project settings panel) serve every project and must keep working for fast and balanced after the batch branch is gone.\n\n## Do\n1. Remove `Strict` from `TestingStrategies` (backend/Shared/Models/ProjectSettings.cs) and its `Mode`/`PerCard` derivations; a stored legacy value of `strict` resolves to `balanced` on read, matching the existing handling of other legacy values.\n2. Remove the 14 `/api/projects/{projectName}/batch-gate/*` routes and the batch-gate GET/PUT settings routes from `ProjectSettingsEndpoints.cs`.\n3. In each of the roughly 70 backend callers found by `docs/batch-gate-removal/scripts/inventory.py` (see `data/inventory.json`, field `externalCaller`), remove the branch that reads batch state and keep the branch the other 19 projects already take; do this file by file with its own test run, not as one mechanical pass.\n4. Remove the batch-gate Settings UI panel and its route guard in `frontend/src/app/features/project-detail/components/project-settings-panel/`, and simplify the frontend call sites found in `app.ts`, `task-card.component.ts`, `task-column.ts`, `escalation-summary.component.ts`, `gate-queue-release.component.ts`, `continue-round-panel.component.ts` and `triage-controller.service.ts` the same way.\n5. Remove `.agents/skills/operator-batch-gate/` and its two runbooks that `docs/operations/setup/studio-op.md` no longer needs to list.\n6. Remove `backend/Features/Gates/BatchLaneAdmission.cs` and its test `backend.Tests/BatchLaneAdmissionTests.cs`: the Dossier's Findings section names it as a file that exists only to protect host capacity while a batch gate runs, found by reading rather than by its name.\n\n## Not in this card\nDeleting `backend/Features/Gates/BatchGate/`, its contracts, its orchestration-decisions policies, or the frontend `batch-gate` feature folder itself (BGR-4).\n\n## Acceptance\n- No project setting accepts `strict`; a fixture with a stored legacy `strict` value resolves to `balanced` in a test.\n- The 14 batch-gate routes return 404; every other `/api/projects/**` route used by the Settings page still passes its existing tests.\n- `scripts/agent-check.sh build`, the full backend test project, `frontend-lint` and the Settings-page Playwright spec pass.\n- The way back: the routes, the enum value and each simplified call site revert with `git revert` of this delivery's commits; develop commit a7713c1374 holds the originals.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "BGR-3 Retire the strict strategy, the batch-gate API and its operator surface",
+        "criteria": [
+          "TestingStrategies has no Strict value; a stored legacy strict value resolves to balanced in a test.",
+          "The 14 /api/projects/{project}/batch-gate/* routes are gone and every other Settings-page route still passes its tests.",
+          "The Settings UI batch-gate panel and the operator-batch-gate skill are gone; frontend-lint and the Settings Playwright spec pass.",
+          "git revert restores every simplified call site to its prior branch."
+        ]
+      },
+      "dependsOn": [
+        "BGR-2"
+      ]
+    },
+    {
+      "id": "BGR-4",
+      "title": "BGR-4 \u00b7 Delete the batch gate implementation, tests and web app feature",
+      "summary": "Deletes the remaining 94 backend product files (21,158 lines after BGR-2's move), 83 backend test files (23,240 lines), the 4 orchestration-decisions policy files, the 4 Task Server contract files, and the 41-file, 2,712-line frontend feature with its 26 tests. Archives the two knowledge pages that described the running system.",
+      "promptMarkdown": "## Goal\nDelete the batch gate's planner, flights, isolation, publication, stores, contracts and web app, now that nothing reaches them (BGR-1 to BGR-3).\n\n## Why\nThe Dossier's inventory (docs/batch-gate-removal/data/inventory.json, develop commit a7713c1374) lists every remaining file by path with its line count; after BGR-2 relocated the one shared file and BGR-3 removed every external caller and route, these files have no reachable caller left. Removing them saves the roughly 3,206 seconds of measured batch-gate test time from 27 December 2026 cited in AGT-5779 (about a quarter of the backend suite) on every run that still builds and executes them.\n\n## Do\n1. Delete `backend/Features/Gates/BatchGate/` in full except the already-relocated `GateRunLedger.cs` (BGR-2).\n2. Delete the matching test files under `backend.Tests/` and `backend.Isolated.Tests/` listed in `data/inventory.json` with kind `test`.\n3. Delete `orchestration-decisions/BatchGateAdvisorPolicy.cs`, `BatchGateInvariantPolicy.cs`, `BatchGateLookAheadPlanner.cs`, `BatchGateStartPolicy.cs` and their tests.\n4. Delete `contracts/TaskServer.Contracts/BatchGate/` and `backend/Shared/Models/BatchGateFormationOptions.cs`.\n5. Delete `frontend/src/app/features/batch-gate/`, `frontend/src/app/models/batch-gate.model.ts` (+ spec), `frontend/src/app/services/batch-gate.service.ts` (+ spec), `frontend/src/app/models/batch-isolation-hold.ts` (+ spec) and `frontend/e2e/batch-gate/`.\n6. Move `docs/concepts/platform-architecture/batch-gate.md` and `docs/operations/gates/batch-gate.md` to `docs/archive/` per `docs/archive/README.md`, leaving a pointer at each former location; leave `docs/operations/batch-gate-concept/` and `docs/review-gate-packages/` measurement files in place as a historical record of a delivered concept, per Open decision D5.\n7. Run the full solution build, the full backend test project, `frontend-lint`, `frontend-specs` and the affected `frontend-e2e` suites.\n\n## Not in this card\nAny settings, operator data or route left by BGR-1 through BGR-3 (there should be none reachable); re-running the 27 December test-time measurement is optional evidence for this delivery's own result, not a new feature.\n\n## Acceptance\n- `grep -rl` for `BatchGate` across the repository (excluding `docs/archive/`, `docs/operations/batch-gate-concept/`, `docs/review-gate-packages/` and this Dossier) returns nothing.\n- `scripts/agent-check.sh build`, the full backend test project and `frontend-specs` pass; the measured backend test wall time drops by an amount consistent with the 3,206-second figure, recorded in `results/status.md`.\n- The way back: every deleted file is restorable with `git checkout a7713c1374 -- <path>` or by reverting this delivery's commit; `results/status.md` names the exact commit.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "BGR-4 Delete the batch gate implementation, tests and web app feature",
+        "criteria": [
+          "No remaining reference to a BatchGate type or route outside the archived docs and this Dossier.",
+          "The full backend test project and frontend-specs pass after deletion.",
+          "The measured backend test wall-time reduction and the exact restore commit are recorded in results/status.md."
+        ]
+      },
+      "dependsOn": [
+        "BGR-3"
+      ]
+    }
+  ]
+}
