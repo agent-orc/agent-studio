@@ -1312,6 +1312,8 @@ The quota lease shares fresh readings with other polling daemons on that
 subscription. A changed reset time or lower used share releases the quota
 wait and schedules temporary model refusals for the next probe refresh. The daemon starts
 the probe after receiving server routes in its first capability response.
+The coding daemon publishes new model verdicts on the next claim poll.
+These updates keep the regular probe schedule and the same host acceptance checks.
 A completed host device login invalidates that provider's cached model verdicts
 before the next advertisement; an in-flight probe from the old login cannot
 restore them.

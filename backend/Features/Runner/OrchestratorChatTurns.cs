@@ -537,7 +537,21 @@ public sealed class OrchestratorChatTurnService : IDisposable
 
     /// <summary>Queued follow-up messages of a context, oldest first.</summary>
     public IReadOnlyList<OrchestratorChatFollowUp> FollowUps(string watchPath, OrchestratorContextKey context)
-        => RequireFollowUps().List(watchPath, context);
+    {
+        var store = RequireFollowUps();
+        lock (_followUpGate)
+        {
+            var items = store.List(watchPath, context);
+            // After a restart the queue survives, but the turn that took the message is gone.
+            if (items.Any(item => item.Delivery == ChatFollowUpDeliveryStates.InTurn)
+                && RunningTurn(context.Value) is null)
+            {
+                SettleHandedFollowUps(watchPath, context);
+                return store.List(watchPath, context);
+            }
+            return items;
+        }
+    }
 
     /// <summary>Id of the context's running turn, or null when none runs.</summary>
     public string? RunningTurnId(OrchestratorContextKey context) => RunningTurn(context.Value)?.TurnId;

@@ -142,6 +142,24 @@ public sealed class OrchestratorChatTurnStreamingTests : IDisposable
     }
 
     [Fact]
+    public void Stopping_a_long_stream_keeps_the_entire_partial_answer_beyond_the_replay_limit()
+    {
+        var stream = new OrchestratorChatTurnStream("project:" + Project, "long-turn", Project);
+        var chunk = new string('x', 128);
+        var count = OrchestratorChatTurnStream.MaxEvents + 1;
+        for (var index = 0; index < count; index++)
+            stream.ObserveProgress(new("text.delta", DateTime.UnixEpoch, "Answer", Text: chunk));
+
+        Assert.True(stream.RequestStop());
+        stream.ObserveProgress(new("text.completed", DateTime.UnixEpoch, "Answer", Text: "Late replacement"));
+        stream.Finish(OrchestratorChatTurnStatus.Stopped, "partial", null);
+
+        Assert.Equal(string.Concat(Enumerable.Repeat(chunk, count)), stream.PartialText);
+        Assert.Equal(1, stream.Page(0).DroppedEvents);
+        Assert.Equal(OrchestratorChatTurnEventTypes.TurnStopped, stream.Page(0).Events[^1].Type);
+    }
+
+    [Fact]
     public void Event_log_is_bounded_and_always_keeps_the_terminal_event()
     {
         var stream = new OrchestratorChatTurnStream("project:" + Project, "turn-1", Project);

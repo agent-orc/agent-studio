@@ -379,6 +379,7 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
             CapabilityProtocol.CurrentSchemaVersion, now, 180, 1,
             [new(TeamMemberLeaseProtocol.RoutedExecutor, "executor"), new(TeamMemberLeaseProtocol.CardPlanningExecutor, "executor"),
                 new(CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution", Version: CodexCliRelease.Gpt63MinimumVersion),
+                new(CapabilityProtocol.ProviderAuthentication(CliTypes.Codex), "provider-auth", "ready"),
                 new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt63Astra), "model-acceptance", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1)]));
         services.GetRequiredService<QuotaService>().IngestHostReading(new HostQuotaReadingDto(CliTypes.Codex, new string('b', 64),
