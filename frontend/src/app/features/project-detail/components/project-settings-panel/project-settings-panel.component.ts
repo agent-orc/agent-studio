@@ -438,7 +438,7 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges {
   }
 
   openWorkspaceSettings(): void {
-    this.overlays.openSettings();
+    this.overlays.open('models');
     this.tabs.open({ kind: 'workspace-settings' });
   }
 
