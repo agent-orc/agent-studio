@@ -23,7 +23,41 @@ public sealed record WorkPlacementModesDto(string? DynamicPlacementMode, string?
 }
 
 public sealed record HostBlockDevice(string Device, long? SizeBytes, string? RaidLevel, IReadOnlyList<string> Members,
-    IReadOnlyList<HostFilesystemUsageDto> Filesystems);
+    IReadOnlyList<HostFilesystemUsageDto> Filesystems)
+{
+    // A partition may be mounted outside the installation paths sampled for usage.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Mounted { get; init; }
+}
+
+/// <summary>Storage visible to a runner, also applied to readings from older collectors.</summary>
+public static class HostStorage
+{
+    public static bool IsDataDevice(HostBlockDevice disk)
+    {
+        // Older reports have the kernel name and size but no major number or mount table.
+        if (Numbered(disk.Device, "ram") || Numbered(disk.Device, "zram") || Numbered(disk.Device, "loop"))
+            return false;
+        // A Kata guest can boot from a small, unmounted virtio image. Keep even a
+        // small disk when it has a mount, a sampled filesystem or array members.
+        return disk.Mounted == true || disk.Filesystems.Count > 0 || disk.Members.Count > 0
+            || disk.Device != "vda"
+            || disk.SizeBytes is not (> 0 and <= 128 * 1024 * 1024);
+    }
+
+    private static bool Numbered(string name, string prefix) =>
+        name.StartsWith(prefix, StringComparison.Ordinal) && name.Length > prefix.Length
+        && !name.AsSpan(prefix.Length).ContainsAnyExceptInRange('0', '9');
+
+    public static HostBlockDevice? WorkFilesystem(IEnumerable<HostBlockDevice> devices,
+        IReadOnlyList<HostFilesystemUsageDto>? mounts)
+    {
+        var work = mounts?.FirstOrDefault(m => m.Purpose == "runner work" && m.TotalBytes > 0);
+        if (work is null || devices.Any(d => d.Filesystems.Any(m => m.Path == work.Path))) return null;
+        return new("Runner work", work.TotalBytes, null, [], [work]) { Mounted = true };
+    }
+}
+
 public sealed record CgroupReading(long? CpuUsageMicroseconds, long? MemoryBytes, double? CpuCoresUsed = null);
 public sealed record HostWorkerReading(string? CardKey, CgroupReading? Resources);
 public sealed record HostUnitReading(string Unit, CgroupReading Resources);

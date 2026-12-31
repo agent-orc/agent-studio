@@ -52,6 +52,33 @@ public sealed class StructureInstallationTests
         Assert.All(actual.Links, l => Assert.True(ids.Contains(l.From) && ids.Contains(l.To)));
     }
 
+    [Fact]
+    public void Older_virtual_runner_projects_work_storage_once_and_keeps_mounted_devices()
+    {
+        var capture = JsonSerializer.Deserialize<Capture>(File.ReadAllText(Path.Combine(Fixture, "observations.json")), Json)!;
+        var host = capture.Hosts.Single(h => h.RunnerId == "coding-runner");
+        var telemetry = host.Telemetry!;
+        var work = new HostFilesystemUsageDto("runner work", "/work", 701L << 30, 933L << 30);
+        HostBlockDevice[] devices = [new("ram0", 4096, null, [], []), new("zram0", 4096, null, [], []),
+            new("loop0", 4096, null, [], []), new("vda", 97L << 20, null, [], []),
+            new("vdb", 97L << 20, null, [], [new("runner state", "/state", 50, 100)])];
+        var report = host with { HostId = "guest", Telemetry = telemetry with {
+            Placement = new(HostPlacementKinds.Vm), Filesystems = [work],
+            Structure = telemetry.Structure! with { Devices = devices } } };
+        var result = ObservedStructureProjection.Apply(capture.Declared, [report], [], [], [], null,
+            "not-required", capture.At, context: capture.Context);
+        var disks = result.Nodes.Where(n => n.Kind == "disk" && n.ParentId == "machine:guest").ToArray();
+        Assert.Equal(["Runner work", "vdb"], disks.Select(n => n.Label).Order());
+        Assert.Equal(work, Assert.Single(disks.Single(n => n.Label == "Runner work").Facts!.Device!.Filesystems));
+
+        var mounted = devices.Single(d => d.Device == "vda") with { Mounted = true, Filesystems = [work] };
+        var current = report with { Telemetry = report.Telemetry! with {
+            Structure = report.Telemetry.Structure! with { Devices = [mounted] } } };
+        var updated = ObservedStructureProjection.Apply(capture.Declared, [current], [], [], [], null,
+            "not-required", capture.At, context: capture.Context);
+        Assert.Equal("vda", Assert.Single(updated.Nodes, n => n.Kind == "disk" && n.ParentId == "machine:guest").Label);
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]

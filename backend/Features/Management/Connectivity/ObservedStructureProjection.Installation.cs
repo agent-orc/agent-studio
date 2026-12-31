@@ -46,9 +46,14 @@ public static partial class ObservedStructureProjection
             if (inside)
                 Put(byId[id] with { Facts = (byId[id].Facts ?? new()) with { Resources = reading.Service,
                     DetectedContainer = placement?.DetectedContainer, Sample = stamp, Performance = null } });
-            foreach (var disk in reading.Devices)
+            foreach (var disk in reading.Devices.Where(HostStorage.IsDataDevice))
                 Put(new($"disk:{machine}:{disk.Device}", "disk", disk.Device, machine, null, null, null,
                     "observed", "host block devices", Observation: obs, Facts: new(Sample: stamp, Device: disk)));
+            // Before mount-aware collection, shared work storage was only in heartbeat telemetry.
+            if ((housing.Kind == "vm" || placement?.MachineVirtualization is not null) &&
+                HostStorage.WorkFilesystem(reading.Devices, host.Telemetry.Filesystems) is { } work)
+                Put(new($"disk:{machine}:{work.Device}", "disk", work.Device, machine, null, null, null,
+                    "observed", "runner filesystem", Observation: obs, Facts: new(Sample: stamp, Device: work)));
             if (component is not null)
             {
                 var facts = component.Facts ?? new();

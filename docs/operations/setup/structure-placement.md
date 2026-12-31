@@ -142,6 +142,18 @@ device number. The service and each delegated worker report cumulative CPU
 microseconds, mean cores used since the preceding sample, and current memory
 bytes. Slot records associate card keys with workers.
 
+The structure map lists data devices. Linux skips RAM, compressed RAM and
+loop devices. It also skips an unmounted virtio boot image (`vda` up to
+128 MiB with no reported filesystem or array members). The optional
+`structure.devices[].mounted` flag includes partition mounts outside the
+sampled paths. Older reports omit it, so the map uses the reported filesystems,
+members and size. A work mount without a block device, such as virtiofs,
+appears once as `Runner work` with its measured capacity and free space in
+`filesystems[]`. For older VM reports the map can use the heartbeat's
+`filesystems[]` entry for `runner work`. The VM shows services above storage.
+At overview zoom the map shortens long names with an ellipsis. Select a box
+to read its full name.
+
 When several observers report machine performance, the newest performance
 measurement wins. Its `facts.performance.sample` gives the observer, measurement
 time and 90-second expiry. A later structure collection has its own

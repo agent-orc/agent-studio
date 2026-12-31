@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LiveCamera } from './live-structure.camera';
-import { liveSourcesFixture, liveStructureFixture } from './live-structure.fixtures';
+import { liveSourcesFixture, liveStructureFixture, virtualRunnerFixture } from './live-structure.fixtures';
 import { layoutLiveScene } from './live-structure.layout';
 import { LIVE_LAYERS, buildLiveScene, type LiveLayer, type LiveNode } from './live-structure.model';
 import { closestView, jumpView } from './live-structure.navigation';
@@ -24,10 +24,10 @@ function fakeContext(written: string[]): CanvasRenderingContext2D {
 const palette = new Proxy({}, { get: (_, key: string) => key.startsWith('font') ? 'sans' : '#000' }) as LivePalette;
 const W = 790, H = 690;
 
-function setup(sources = liveSourcesFixture) {
+function setup(sources = liveSourcesFixture, data = liveStructureFixture) {
   const written: string[] = [];
   const context = fakeContext(written);
-  const scene = buildLiveScene(liveStructureFixture, sources), cam = new LiveCamera();
+  const scene = buildLiveScene(data, sources), cam = new LiveCamera();
   cam.reduced = true;
   cam.measure(W, H, { left: 0, top: 44, right: 0, bottom: 48 }, false);
   const layout = layoutLiveScene(scene, 'wide', W / H);
@@ -53,6 +53,34 @@ describe('live structure renderer (AGT-4024)', () => {
     vi.stubGlobal('DOMMatrix', class { scale(): unknown { return this; } });
   });
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  it('names every virtual runner box from overview and keeps full names for selection', () => {
+    const data = virtualRunnerFixture();
+    const vm = data.nodes.find(node => node.kind === 'vm')!;
+    const services = data.nodes.filter(node => node.kind === 'host-service');
+    const disk = data.nodes.find(node => node.kind === 'disk')!;
+    const { scene, cam, draw, written } = setup(NO_SOURCES, data);
+    const host = scene.byId.get(vm.id)!;
+    for (const k of [0.24, 0.4, 0.6, 1]) {
+      cam.go({ ...jumpView(cam, host), k }, true);
+      draw(['perf']);
+      // At minimum width both runners can share a prefix. A single painted
+      // name cannot satisfy both boxes.
+      const titles = [...written];
+      for (const child of [vm, ...services, disk]) {
+        const index = titles.findIndex(text => text === child.label
+          || (text.length > 1 && text.endsWith('…') && child.label.startsWith(text.slice(0, -1))));
+        expect(index, child.id).toBeGreaterThanOrEqual(0);
+        titles.splice(index, 1);
+        expect(scene.byId.get(child.id)!.name).toBe(child.label);
+      }
+    }
+    expect(written).toContain('232 GiB used · 701 GiB free');
+    expect(host.children.map(child => child.id)).toEqual([...services, disk].map(child => child.id));
+    expect(scene.byId.get(disk.id)!.rect.y).toBeGreaterThan(scene.byId.get(services[1].id)!.rect.y);
+    const physical = setup(NO_SOURCES, { ...data, nodes: data.nodes.map(node => node === vm ? { ...node, kind: 'physical' } : node) });
+    expect(physical.scene.byId.get(disk.id)!.rect.y).toEqual(physical.scene.byId.get(services[0].id)!.rect.y);
+  });
 
   it('never draws a bare box at the container level or closer, with any combination of layers', () => {
     for (const sources of [liveSourcesFixture, NO_SOURCES]) {
