@@ -492,6 +492,7 @@ internal sealed class DurableReviewProcess
                        Json)
                    ?? throw new InvalidDataException($"Detached review spec is empty: {specPath}");
         var directory = Path.GetDirectoryName(specPath)!;
+        await using var accounting = WorkerProcessAccounting.Start(directory);
         var options = WorkerOptions(spec);
         var workspace = new RemoteReviewWorkspace(options, spec.Subject, spec.Lease, _ => { });
         if (ReadOfferedReceipts(directory) is { } offered) workspace.EnableVerifyReceipts(offered);
@@ -565,6 +566,7 @@ internal sealed class DurableReviewProcess
 
         if (result.FailureClassification == "DiskFull")
             await RunnerDiskAdmission.WaitForRecoveryAsync(options, Console.Error.WriteLine, CancellationToken.None);
+        if (accounting is not null) await accounting.DisposeAsync();
         if (!await WriteAtomicAsync(
             Path.Combine(directory, "review-result.json"),
             JsonSerializer.Serialize(result, Json)))

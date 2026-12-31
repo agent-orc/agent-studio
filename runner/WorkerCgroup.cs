@@ -4,7 +4,7 @@ using AgentStudio.TaskServer.Contracts;
 namespace AgentRunner;
 
 /// <summary>
-/// What one finished worker actually cost, read back from its own cgroup.
+/// What one finished worker consumed, from its cgroup or the detached worker sampler.
 /// AGT-4234: the memory fields are the effective <c>memory.max</c> (unknown
 /// when the worker ran without a memory limit), <c>memory.peak</c> and the
 /// kernel's <c>oom_kill</c> count inside this worker.
@@ -14,18 +14,26 @@ internal sealed record WorkerResourceUsage(
     int PeakTasks,
     long MemoryMaxBytes = WorkerCgroupPressure.Unknown,
     long MemoryPeakBytes = WorkerCgroupPressure.Unknown,
-    long OomKills = WorkerCgroupPressure.Unknown)
+    long OomKills = WorkerCgroupPressure.Unknown,
+    string Method = "cgroup")
 {
     /// <summary>Peak task count is unavailable on kernels without <c>pids.peak</c>.</summary>
     public const int UnknownTasks = -1;
 
     public bool MemoryLimitEnforced => MemoryMaxBytes > 0;
 
-    public string Describe() => string.Create(
-        CultureInfo.InvariantCulture,
-        $"cpuSeconds={CpuSeconds:0.0} peakTasks={(PeakTasks == UnknownTasks ? "unknown" : PeakTasks.ToString(CultureInfo.InvariantCulture))} "
-        + $"memoryMax={Bytes(MemoryMaxBytes)} memoryPeak={Bytes(MemoryPeakBytes)} "
-        + $"oomKills={(OomKills < 0 ? "unknown" : OomKills.ToString(CultureInfo.InvariantCulture))}");
+    public WorkerResourceMeasurement? Measurement => CpuSeconds > 0 || MemoryPeakBytes > 0
+        ? new(CpuSeconds > 0 ? CpuSeconds : null, MemoryPeakBytes > 0 ? MemoryPeakBytes : null, Method)
+        : null;
+
+    public string Describe()
+    {
+        var seconds = CpuSeconds > 0 ? CpuSeconds.ToString("0.0#####", CultureInfo.InvariantCulture) : "unknown";
+        return string.Create(CultureInfo.InvariantCulture,
+            $"cpuSeconds={seconds} peakTasks={(PeakTasks == UnknownTasks ? "unknown" : PeakTasks.ToString(CultureInfo.InvariantCulture))} "
+            + $"memoryMax={Bytes(MemoryMaxBytes)} memoryPeak={Bytes(MemoryPeakBytes > 0 ? MemoryPeakBytes : -1)} "
+            + $"oomKills={(OomKills < 0 ? "unknown" : OomKills.ToString(CultureInfo.InvariantCulture))}");
+    }
 
     private static string Bytes(long value) => value < 0 ? "unknown" : WorkerResourceEnvelope.FormatBytes(value);
 }
@@ -55,7 +63,8 @@ internal sealed record WorkerEnvelopeObservation(WorkerAttachment Attachment, Wo
         $"applied={(Attachment == WorkerAttachment.Verified ? "yes" : "no")} "
         + $"memoryLimit={(Usage?.MemoryLimitEnforced == true ? "enforced" : "not-enforced")} "
         + $"attachment={Attachment.ToString().ToLowerInvariant()} "
-        + (Usage is null ? "accounting=unavailable" : $"accounting=measured {Usage.Describe()}");
+        + (Usage is null ? "accounting=unavailable" : $"accounting=measured method={Usage.Method} {Usage.Describe()}"
+            + (Usage.MemoryPeakBytes > 0 ? FormattableString.Invariant($" memoryPeakBytes={Usage.MemoryPeakBytes}") : ""));
 }
 
 /// <summary>
@@ -581,6 +590,7 @@ internal sealed class WorkerCgroup
     {
         var receipt = Path.Combine(workerDirectory, WorkerAttachmentFile);
         File.Delete(receipt);
+        if (cgroup is null) File.Delete(Path.Combine(workerDirectory, MarkerFileName));
         return cgroup is null
             ? new(fileName, arguments)
             : new("/bin/sh", ["-c", WorkerAttachScript, "agent-host-worker", cgroup.ProcsPath,
@@ -683,11 +693,7 @@ internal sealed class WorkerCgroup
             var marker = Path.Combine(workerDirectory, ReviewCommandsMarker);
             if (!Exists(marker)) return true;
             var parent = File.ReadAllText(marker);
-            var prefix = ReviewCommandNamePrefix(workerDirectory);
-            var name = Path.GetFileName(parent);
-            if (root is null || !name.StartsWith(prefix, StringComparison.Ordinal)
-                || !Guid.TryParseExact(name[prefix.Length..], "N", out _)
-                || parent != Path.Combine(root, name)
+            if (!IsReviewCommandParent(workerDirectory, root, parent)
                 || !ProcessSignalGuard.MayEmptyCgroup(parent, root, "review-command-cgroup-release", log))
                 throw new IOException("The review command cgroup is outside the expected attempt path.");
 
@@ -723,6 +729,15 @@ internal sealed class WorkerCgroup
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) { return false; }
     }
 
+    private static bool IsReviewCommandParent(string workerDirectory, string? root, string parent)
+    {
+        var prefix = ReviewCommandNamePrefix(workerDirectory);
+        var name = Path.GetFileName(parent);
+        return root is not null && name.StartsWith(prefix, StringComparison.Ordinal)
+            && Guid.TryParseExact(name[prefix.Length..], "N", out _)
+            && parent == Path.Combine(root, name);
+    }
+
     private static string ReviewCommandNamePrefix(string workerDirectory)
         => ReviewCommandsPrefix + NameFor(workerDirectory) + "-";
 
@@ -735,7 +750,7 @@ internal sealed class WorkerCgroup
             ? root : null;
     }
 
-    private static WorkerAttachment ReadWorkerAttachment(string workerDirectory, int? pid)
+    internal static WorkerAttachment ReadWorkerAttachment(string workerDirectory, int? pid)
     {
         try
         {
@@ -751,7 +766,13 @@ internal sealed class WorkerCgroup
     }
 
     internal static WorkerEnvelopeObservation ObserveWorker(string workerDirectory, int? pid)
-        => new(ReadWorkerAttachment(workerDirectory, pid), ReadUsageFor(workerDirectory));
+    {
+        var attachment = ReadWorkerAttachment(workerDirectory, pid);
+        var counters = attachment == WorkerAttachment.Failed ? null : ReadUsageFor(workerDirectory);
+        if (counters is not null && attachment == WorkerAttachment.Verified)
+            return new(attachment, counters);
+        return WorkerProcessAccounting.Read(workerDirectory, pid) ?? new(attachment, counters);
+    }
 
     /// <summary>
     /// What the worker in this directory consumed, or null when it ran without an
@@ -760,7 +781,26 @@ internal sealed class WorkerCgroup
     internal static WorkerResourceUsage? ReadUsageFor(string workerDirectory)
     {
         var directory = ReadMarker(workerDirectory);
-        return directory is null ? null : ReadUsage(directory);
+        if (directory is null || ReadUsage(directory) is not { } usage) return null;
+
+        // A review launches its tool steps in a sibling subtree. Its hierarchical
+        // counters survive leaf removal. Peaks can overlap, so never add them.
+        var marker = Path.Combine(workerDirectory, ReviewCommandsMarker);
+        try
+        {
+            if (!File.Exists(marker)) return usage;
+            var parent = File.ReadAllText(marker);
+            if (IsReviewCommandParent(workerDirectory, Path.GetDirectoryName(directory), parent)
+                && ReadUsage(parent) is { } commands)
+                return usage with
+                {
+                    CpuSeconds = usage.CpuSeconds >= 0 && commands.CpuSeconds >= 0
+                        ? usage.CpuSeconds + commands.CpuSeconds : WorkerCgroupPressure.Unknown,
+                    MemoryPeakBytes = Math.Max(usage.MemoryPeakBytes, commands.MemoryPeakBytes),
+                };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return usage;
     }
 
     /// <summary>
@@ -802,11 +842,12 @@ internal sealed class WorkerCgroup
         try
         {
             var microseconds = ReadEventCounters(Path.Combine(cgroupDirectory, "cpu.stat"), ["usage_usec"])[0];
-            return microseconds < 0 ? null : new WorkerResourceUsage(
-                microseconds / 1_000_000d,
+            var peak = ReadCounter(Path.Combine(cgroupDirectory, "memory.peak"));
+            return microseconds < 0 && peak <= 0 ? null : new WorkerResourceUsage(
+                microseconds < 0 ? WorkerCgroupPressure.Unknown : microseconds / 1_000_000d,
                 ReadTaskPeak(cgroupDirectory),
                 ReadCounter(Path.Combine(cgroupDirectory, "memory.max")),
-                ReadCounter(Path.Combine(cgroupDirectory, "memory.peak")),
+                peak,
                 ReadEventCounters(Path.Combine(cgroupDirectory, "memory.events"), ["oom_kill"])[0]);
         }
         catch (Exception exception) when (

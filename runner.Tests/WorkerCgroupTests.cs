@@ -419,8 +419,8 @@ public sealed class WorkerCgroupTests : IDisposable
         Assert.Contains("worker cgroup attach failed", diagnostics);
         var observation = WorkerCgroup.ObserveWorker(workerDirectory, process.Id);
         Assert.Equal(WorkerAttachment.Failed, observation.Attachment);
-        Assert.Equal(new WorkerResourceUsage(0, 0), observation.Usage);
-        Assert.StartsWith("applied=no memoryLimit=not-enforced attachment=failed accounting=measured", observation.Describe());
+        Assert.Null(observation.Usage);
+        Assert.Equal("applied=no memoryLimit=not-enforced attachment=failed accounting=unavailable", observation.Describe());
     }
 
     [Fact]
@@ -444,7 +444,35 @@ public sealed class WorkerCgroupTests : IDisposable
         var differentPid = WorkerCgroup.ObserveWorker(workerDirectory, 4321);
         Assert.Equal(WorkerAttachment.Unverified, differentPid.Attachment);
         Assert.Equal(0d, differentPid.Usage!.CpuSeconds);
+        Assert.Null(differentPid.Usage.Measurement);
+        Assert.Contains("cpuSeconds=unknown", differentPid.Describe());
         Assert.StartsWith("applied=no memoryLimit=not-enforced attachment=unverified accounting=measured", differentPid.Describe());
+    }
+
+    [Fact]
+    public void Review_usage_includes_the_commands_sibling_subtree_before_release()
+    {
+        var attempt = Path.Combine(_root, "review");
+        var root = FakeDelegatedRoot(WorkerCgroup.NameFor(attempt));
+        Directory.CreateDirectory(attempt);
+        var group = WorkerCgroup.TryCreate(root, attempt, WorkerCgroup.NameFor(attempt),
+            WorkerResourceEnvelope.Compute(12, 2, 2), Ignore)!;
+        var commands = WorkerCgroup.PrepareReviewCommands(attempt, root, Ignore)!;
+        File.WriteAllText(Path.Combine(group.CgroupDirectory, "cpu.stat"), "usage_usec 1250000");
+        File.WriteAllText(Path.Combine(group.CgroupDirectory, "memory.peak"), "123456");
+        File.WriteAllText(Path.Combine(commands, "cpu.stat"), "usage_usec 7500000");
+        File.WriteAllText(Path.Combine(commands, "memory.peak"), "20000000");
+        var observed = WorkerCgroup.ObserveWorker(attempt, null);
+        Assert.Equal("cgroup", observed.Usage!.Method);
+        Assert.Equal(8.75, observed.Usage.CpuSeconds);
+        Assert.Equal(20000000, observed.Usage.MemoryPeakBytes);
+        Assert.Contains("method=cgroup", observed.Describe());
+        WorkerProcessAccounting.Save(attempt, 54321, observed);
+        Directory.Delete(group.CgroupDirectory, true);
+        Assert.Equal(observed, WorkerCgroup.ObserveWorker(attempt, 54321));
+        Assert.Null(WorkerCgroup.ObserveWorker(attempt, 54322).Usage);
+        File.WriteAllText(Path.Combine(attempt, "worker-usage-54321.json"), "{");
+        Assert.Null(WorkerCgroup.ObserveWorker(attempt, 54321).Usage);
     }
 
     [Fact]
@@ -1034,7 +1062,7 @@ public sealed class WorkerCgroupTests : IDisposable
     /// run-*.scope with AGENT_STUDIO_TEST_CGROUP_ROOT set to its absolute cgroup
     /// path opts into moving that test run into a leaf and enabling controllers.
     /// </summary>
-    private static string? WritableDelegatedSubtree()
+    internal static string? WritableDelegatedSubtree()
     {
         if (!OperatingSystem.IsLinux()) return null;
         try
