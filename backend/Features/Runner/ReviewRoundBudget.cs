@@ -20,8 +20,12 @@ public static class ReviewRoundBudgetStore
         {
             try
             {
-                return JsonSerializer.Deserialize<ReviewRoundBudgetLedger>(File.ReadAllText(path), Json)
-                       ?? throw new JsonException("Review round budget was empty.");
+                var ledger = JsonSerializer.Deserialize<ReviewRoundBudgetLedger>(File.ReadAllText(path), Json);
+                if (ledger?.Rounds is null || ledger.Rounds.Any(round =>
+                        round is null || string.IsNullOrWhiteSpace(round.AttemptId)
+                        || round.BlockingAspects is null || round.DegradedAspects is null))
+                    throw new JsonException("Review round budget was incomplete.");
+                return ledger;
             }
             catch (JsonException ex)
             {

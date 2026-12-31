@@ -8,6 +8,27 @@ namespace AgentStudio.Tests;
 
 public sealed class ReviewRoundBudgetTests
 {
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{\"rounds\":null}")]
+    [InlineData("{\"rounds\":[null]}")]
+    [InlineData("{\"rounds\":[{}]}")]
+    [InlineData("{\"rounds\":[{\"attemptId\":\"old\",\"blockingAspects\":null,\"degradedAspects\":[]}]}")]
+    public void Incomplete_budget_can_record_the_next_delivery_once(string contents)
+    {
+        var folder = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, ReviewRoundBudgetStore.FileName), contents);
+            Assert.Equal(0, ReviewRoundBudgetStore.Read(folder).Delivered);
+            var round = new DeliveredReviewRound("next", [], []);
+            ReviewRoundBudgetStore.Record(folder, ReviewRoundBudgetLedger.Empty, round);
+            ReviewRoundBudgetStore.Record(folder, ReviewRoundBudgetLedger.Empty, round);
+            Assert.Equal("next", Assert.Single(ReviewRoundBudgetStore.Read(folder).Rounds).AttemptId);
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
     [Fact]
     public void Corrupt_sidecar_is_empty()
     {
