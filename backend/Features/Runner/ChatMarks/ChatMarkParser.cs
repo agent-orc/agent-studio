@@ -26,18 +26,6 @@ internal static class ChatRoundTurn
     internal static bool AsksTeam(ChatNavigationContext? page) =>
         Asks(page) && page!.PageRef![PageRefPrefix.Length..].Split('/') is [_, TeamPage];
 
-    /// <summary>
-    /// What a member reads for a question to the team. One reply offers one handover, so a second colleague
-    /// is named in the summary and offered by the first one.
-    /// </summary>
-    internal const string TeamInstructions =
-        "The operator asks the whole team from the start page of the morning round. The chief of staff answers first, for everyone. " +
-        "Answer in at most five short sentences. When a colleague you may hand over to knows more, say so in one sentence with the name " +
-        "and add the studio-handover block for that member; the operator then asks that member with one tap. " +
-        "Name at most two colleagues for one question: the block holds the one to ask first, and its summary repeats the question and names the second. " +
-        "When you received the question through a handover, propose another one only to the second colleague its summary names. " +
-        "Without a colleague who knows more, add no studio-handover block.\n";
-
     /// <summary>What the reference and the excerpt of a question from the round are; the Studio chat reads it as well.</summary>
     internal static string Describe(ChatNavigationContext page) => AsksTeam(page)
         ? "This pageRef is no repository page: it is the start page of the morning round, where the operator asks the whole team. pageExcerpt holds the main sentences of the members in today's round, each with its mark and sources. Answer in at most five short sentences."

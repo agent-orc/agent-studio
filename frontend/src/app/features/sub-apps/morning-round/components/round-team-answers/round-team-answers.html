@@ -1,0 +1,49 @@
+@let round = question();
+<div class="question">
+  <h3>{{ round.text }}</h3>
+  @if (round.running) {
+    <button type="button" class="btn btn--ghost btn--danger" data-testid="morning-round-team-stop" [disabled]="!!pending()"
+      [appPendingButton]="stopping()" pendingLabel="Stopping…" (click)="changeQuestion.emit({ questionId: round.id, stop: true })">Stop</button>
+  }
+</div>
+<ol aria-label="Team answers" aria-live="polite">
+  @for (answer of rows(); track answer.member?.instanceId ?? 'studio') {
+    <li [attr.data-state]="answer.status" data-testid="morning-round-team-answer">
+      @if (answer.portrait; as picture) {
+        <img [src]="picture" alt="" width="34" height="34" />
+      } @else {
+        <span class="initial" aria-hidden="true">{{ answer.name.charAt(0) }}</span>
+      }
+      <div class="answer">
+        <div class="speaker">
+          <strong>{{ answer.name }}</strong>
+          @switch (answer.status) {
+            @case ('running') { <sui-status-indicator tone="running" label="Answering" /> }
+            @case ('waiting') {
+              <sui-status-indicator [compact]="true" [tone]="answer.next ? 'info' : 'neutral'" [label]="answer.next ? 'Next' : 'Waiting'" />
+            }
+            @case ('stopped') { <sui-status-indicator [compact]="true" tone="neutral" label="Stopped" /> }
+            @case ('failed') { <sui-status-indicator tone="danger" label="No answer" /> }
+            @case ('skipped') { <sui-status-indicator [compact]="true" tone="neutral" label="Left out" /> }
+          }
+        </div>
+        @if (answer.reason) {
+          <div class="reason">
+            <p>{{ answer.reason }}</p>
+            @if (answer.status === 'skipped' && answer.member; as colleague) {
+              <button type="button" class="btn" data-testid="morning-round-team-ask-too" [disabled]="!!pending()"
+                [appPendingButton]="adding() === colleague.instanceId" pendingLabel="Asking…"
+                (click)="changeQuestion.emit({ questionId: round.id, askInstanceId: colleague.instanceId })">Ask {{ colleague.name }} too</button>
+            }
+          </div>
+        }
+        @if (answer.text) { <cac-markdown data-reference-chips="off" [source]="answer.text" /> }
+        @if (answer.mark; as shown) {
+          <app-round-text-marks [mark]="shown.mark" [sources]="shown.sources" [context]="answer.sources" />
+        } @else if (answer.status === 'completed') {
+          <sui-status-indicator tone="neutral" label="Not marked" />
+        }
+      </div>
+    </li>
+  }
+</ol>

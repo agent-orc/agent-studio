@@ -541,6 +541,42 @@ public sealed class StaleProgressArchiverTests : IDisposable
         Assert.Empty(decisions);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Receipt_does_not_override_a_new_wait(bool steer)
+    {
+        const string slug = "waiting-after-submission";
+        WriteJob(TaskStates.Progress, slug);
+        var folder = Path.Combine(_watchPath, TaskStates.Progress, slug);
+        WriteCliLog(folder, "agent started");
+        var log = Path.Combine(folder, "logs", "cli-output.log");
+        SetMtimeOldEnough(log);
+        var subject = $"stale:{slug}:{File.GetLastWriteTimeUtc(log):O}";
+        var payload = new AiOperatorDecisionPayload(AiOperatorDeciders.StaleProgress, subject,
+            StaleProgress: new StaleProgressFacts(false, 7200, 3600, null));
+        var decision = new AiOperatorDecision(AiOperatorDeciders.StaleProgress, subject,
+            AiOperatorDisposition.Act, AutonomyClass.A1, AiOperatorEffects.RequeueToReady,
+            StaleProgressReasons.RunInterrupted, "requeue");
+        var application = new AiOperatorApplication("receipt", ProjectName, slug, TaskStates.Progress,
+            "receipt:write", payload, decision, "", 0, 0);
+        var (archiver, scanner) = Build();
+        if (steer)
+            SteerPendingMarker.Write(folder, new SteerPendingRecord
+            {
+                WaitStartedAt = LeaseClockStart,
+                Kind = SteerPendingKinds.Steer,
+                Ask = "Which branch?"
+            });
+        else
+            EngineDecisionWaitMarker.Write(folder, "pending-run");
+
+        await archiver.ApplyAsync(application, default);
+
+        scanner.InvalidateCache();
+        Assert.Equal(TaskStates.Progress, scanner.FindJob(slug, _watchPath)?.State);
+    }
+
     [Fact]
     public async Task Receipt_rechecks_the_active_run_before_requeueing()
     {

@@ -34,6 +34,7 @@ const STUDIO_READS: readonly string[] = [
   'GET /api/auth/status',
   'GET /api/v1/studio/auth/status',
   'GET /api/environment',
+  'GET /api/system/restart',
   // The state of the provider sign-ins, for operators.
   'GET /api/v1/management/remote-hosts',
   'GET /api/v1/management/links',
@@ -96,6 +97,7 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       // Whether a member can answer here, and the project chat its answer comes from.
       'POST /api/runner/{chat}/orchestrator-chat/recipient',
       'GET /api/runner/{chat}/orchestrator-chat',
+      'GET /api/runner/{chat}/orchestrator-chat/team-question',
       'GET /api/runner/{chat}/orchestrator-chat/follow-ups',
       'GET /api/runner/{chat}/orchestrator-chat/turns/{turn}/events',
       // Schedule and skills, for the Owner; it reads the schedule, the runs and the board as well.
@@ -121,6 +123,7 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'POST /api/runner/project:{project}/orchestrator-chat/lookups',
       'POST /api/runner/project:{project}/orchestrator-chat/lookups/{id}/stop',
       // A question to a member goes to the project chat, or into its queue while an answer runs.
+      'POST /api/runner/{chat}/orchestrator-chat/team-question',
       'POST /api/runner/{chat}/orchestrator-chat/turns',
       'POST /api/runner/{chat}/orchestrator-chat/turns/{turn}/stop',
       'POST /api/runner/{chat}/orchestrator-chat/follow-ups',

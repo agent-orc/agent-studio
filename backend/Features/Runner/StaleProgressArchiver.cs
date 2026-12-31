@@ -185,9 +185,7 @@ public sealed class StaleProgressArchiver : IAiOperatorEffect
                 // legacy stale-progress sweep must not promote/requeue them
                 // first based on an old NEEDS_INPUT sentinel. A malformed
                 // marker falls through to normal recovery.
-                if (SteerPendingMarker.TryRead(laneFolder.FolderPath, _logger) != null)
-                    continue;
-                if (EngineDecisionWaitMarker.Read(laneFolder.FolderPath) is not null)
+                if (HasPendingDecision(laneFolder.FolderPath))
                     continue;
                 var (measured, _) = MeasureFolder(laneFolder.FolderPath);
                 candidates.Add((laneFolder.Slug, laneFolder.FolderPath, measured, job));
@@ -323,6 +321,8 @@ public sealed class StaleProgressArchiver : IAiOperatorEffect
             return;
         var (lastActivity, _) = MeasureFolder(job.FolderPath);
         if (application.Payload.SubjectKey != $"stale:{application.TaskId}:{lastActivity:O}") return;
+        // Wait markers live outside logs and do not change the activity stamp.
+        if (HasPendingDecision(job.FolderPath)) return;
         if (HoldsRun(job, job.FolderPath, Path.GetFileName(job.FolderPath))) return;
         var facts = application.Payload.StaleProgress
             ?? throw new InvalidDataException("The stale-progress occurrence has no facts.");
@@ -333,6 +333,10 @@ public sealed class StaleProgressArchiver : IAiOperatorEffect
         if (applied.Kind is StaleProgressDecisionKinds.RecoveryFailed or StaleProgressDecisionKinds.RequeueFailed)
             throw new InvalidOperationException(applied.Reason);
     }
+
+    private bool HasPendingDecision(string folder)
+        => SteerPendingMarker.TryRead(folder, _logger) is not null
+           || EngineDecisionWaitMarker.Read(folder) is not null;
 
     private const string RunLeaseHeldReason = "run lease is still held by its host";
 
