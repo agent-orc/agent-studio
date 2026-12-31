@@ -62,6 +62,41 @@ public sealed class SkillSidecarValidatorTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
+    [InlineData(2, """{"anyOf":[],"modes":[],"sessions":["report","investigation","alarm","trigger","manual"]}""", true)]
+    [InlineData(2, """{"anyOf":[{"paths":["**"]}],"modes":["coding"],"sessions":["report"]}""", true)]
+    [InlineData(2, """{"anyOf":[{"paths":["**"]}],"modes":["coding"]}""", true)]
+    [InlineData(2, """{"anyOf":[],"modes":[],"sessions":[]}""", false)]
+    [InlineData(2, """{"anyOf":[],"modes":["coding"]}""", false)]
+    [InlineData(2, """{"anyOf":[{"paths":["**"]}],"modes":[]}""", false)]
+    [InlineData(2, """{"anyOf":[],"modes":[],"sessions":["report","report"]}""", false)]
+    [InlineData(2, """{"anyOf":[],"modes":[],"sessions":["chat"]}""", false)]
+    [InlineData(2, """{"anyOf":[],"modes":[],"sessions":null}""", false)]
+    [InlineData(2, """{"anyOf":[],"modes":["unknown"],"sessions":["manual"]}""", false)]
+    [InlineData(2, """{"anyOf":[{"paths":[]}],"modes":[],"sessions":["manual"]}""", false)]
+    [InlineData(1, """{"anyOf":[{"paths":["**"]}],"modes":["coding"],"sessions":["report"]}""", false)]
+    [InlineData(3, """{"anyOf":[{"paths":["**"]}],"modes":["coding"]}""", false)]
+    public void Schema_and_reader_agree_on_session_triggers(int version, string triggers, bool accepted)
+    {
+        var json = JsonNode.Parse(ValidSidecar)!;
+        json["schemaVersion"] = version;
+        json["triggers"] = JsonNode.Parse(triggers);
+        var text = json.ToJsonString();
+        using var schema = Schema();
+        using var document = JsonDocument.Parse(text);
+        Assert.Equal(accepted, JsonSchemaSubsetValidator.Validate(schema.RootElement, document.RootElement).Count == 0);
+        if (!accepted)
+        {
+            Assert.Throws<JsonException>(() => SkillSidecarValidator.Parse(text));
+            return;
+        }
+
+        var sidecar = SkillSidecarValidator.Parse(text);
+        Assert.Equal(version, sidecar.SchemaVersion);
+        Assert.Equal(json["triggers"]!["sessions"]?.Deserialize<string[]>(), sidecar.Triggers.Sessions);
+    }
+
+    [Theory]
     [InlineData("""{"anyOf":[],"modes":["coding"]}""", "triggers.anyOf")]
     [InlineData("""{"anyOf":[{"paths":[]}],"modes":["coding"]}""", "triggers.anyOf[0].paths")]
     [InlineData("""{"anyOf":[{"paths":["frontend/**"]}],"modes":[]}""", "triggers.modes")]

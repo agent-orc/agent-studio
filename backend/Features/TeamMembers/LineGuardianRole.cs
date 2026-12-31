@@ -10,7 +10,7 @@ public static class LineGuardianRole
     private static JsonElement LoadDescriptor()
     {
         var descriptor = Load("role");
-        AgentRoleDescriptorJson.Read<AgentRoleDescriptorV1>(descriptor);
+        AgentRoleDescriptorJson.Read<AgentRoleDescriptorV1>(descriptor, fromPolicy: true);
         return descriptor;
     }
 

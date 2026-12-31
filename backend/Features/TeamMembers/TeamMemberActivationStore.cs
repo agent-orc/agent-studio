@@ -903,7 +903,8 @@ public sealed partial class TeamMemberActivationStore
             Charter = overrides.Charter?.Trim() ?? basis.Charter, Attributes = attributes, Budget = budget, Scope = scope,
             Model = basis.Model with { CapabilityClass = overrides.Attributes?.ModelCategory ?? basis.Model.CapabilityClass },
         };
-        var errors = TeamMemberDescriptorValidator.Validate(descriptor);
+        // Fork overrides cannot supply skills. The declarations come directly from the catalogue.
+        var errors = TeamMemberDescriptorValidator.Validate(descriptor, fromPolicy: descriptor.Skills == basis.Skills);
         if (errors.Count > 0) throw new SecurityOperationException(400, code, string.Join(" ", errors));
         return descriptor;
     }
