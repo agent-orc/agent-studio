@@ -19,6 +19,10 @@ public sealed class RemoteReviewDaemon
     private readonly Func<int, TaskServerConnectivitySnapshot?, HostTelemetrySample?>? _telemetryProbe;
     private readonly ReviewPlaneBudgetProbe? _planeBudgetProbe;
     internal TimeProvider AdmissionClock { get; init; } = TimeProvider.System;
+    internal Func<WorkerResourceEnvelope>? AdmissionEnvelopeProbe { get; init; }
+    internal WorkerResourceEnvelope AdmissionEnvelope()
+        => AdmissionEnvelopeProbe?.Invoke() ?? WorkerResourceEnvelope.FromOptions(_options);
+
     internal TimeProvider CapabilityClock { get; init; } = TimeProvider.System;
     internal Func<CancellationToken, Task<CodexReviewSandboxProbe>>? CheckoutReadProbeOverride { get; init; }
 
@@ -704,7 +708,7 @@ public sealed class RemoteReviewDaemon
                         var diskPressure = diskAdmission.Observe();
                         return ReviewSlotAdmissionPolicy.Decide(
                             TakeTelemetry(force: true), active.Count, slotCeiling,
-                            loadThreshold, WorkerResourceEnvelope.FromOptions(_options),
+                            loadThreshold, AdmissionEnvelope(),
                             roleQuota, diskPressure, AdmissionClock.GetUtcNow().UtcDateTime,
                             workerPressure.Current());
                     }
