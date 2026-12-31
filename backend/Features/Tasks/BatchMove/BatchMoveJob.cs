@@ -220,8 +220,12 @@ public sealed class BatchMoveItemExecutor(
                 ? authority.GetTaskProjection(held.Key).CurrentRunAttempt
                     ?? authority.GetTaskProjection(card.TaskKey).CurrentRunAttempt
                 : null;
+            // On retry the lane write may have survived without the revoke.
+            // The engine handoff receipt still names the lane where the run settled.
+            var interruptedHandoff = card?.State == TaskStates.Backlog
+                && current?.CompletionReceipt?.TargetState == TaskStates.Progress;
             var revokeRun = current is not null && (current.State == AttemptLifecycleState.Leased
-                || current.CompletionPending || card?.State == TaskStates.Progress) ? current : null;
+                || current.CompletionPending || card?.State == TaskStates.Progress || interruptedHandoff) ? current : null;
 
             var result = await transitions.MoveBatchItemAsync(item, cancellationToken, cause);
             if (result.Status == "moved" && held is not null && item.TargetState == TaskStates.Ready

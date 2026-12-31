@@ -246,8 +246,10 @@ public sealed class RemoteRunDispositionEndpointTests(RemoteRunDispositionEndpoi
         Assert.Equal(receipt, await replay.Content.ReadFromJsonAsync<RemoteRunCompletionResponse>());
     }
 
-    [Fact]
-    public async Task Batch_revoke_to_backlog_abandons_a_settled_delivery_before_a_late_reply()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Batch_revoke_to_backlog_abandons_a_settled_delivery_before_a_late_reply(bool retryAfterLaneMove)
     {
         await using var factory = BuildFactory(engineCoding: true);
         using var client = Client(factory);
@@ -257,9 +259,22 @@ public sealed class RemoteRunDispositionEndpointTests(RemoteRunDispositionEndpoi
         using var completion = await client.PostAsJsonAsync("/api/runner/completion", delivery);
         Assert.Equal(HttpStatusCode.OK, completion.StatusCode);
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
-        Assert.Equal(AttemptLifecycleState.Completed, authority.GetRun(attempt.AttemptId)!.State);
+        var settled = authority.GetRun(attempt.AttemptId)!;
+        Assert.Equal(AttemptLifecycleState.Completed, settled.State);
+        Assert.False(settled.CompletionPending);
+        Assert.Equal(TaskStates.Progress, settled.CompletionReceipt!.TargetState);
         Assert.Equal("pending", Assert.Single(factory.Services.GetRequiredService<MonolithOrchestrationStore>()
             .List("disposition", null)).Status);
+
+        if (retryAfterLaneMove)
+        {
+            // Recreate the durable state after the lane write but before the executor revoked the attempt.
+            var moved = await factory.Services.GetRequiredService<TaskTransitionService>()
+                .MoveAsync(id, TaskStates.Backlog, WatchPath, cause: "human:owner");
+            Assert.Equal(MoveJobStatus.Success, moved.Status);
+            Assert.Equal(TaskStates.Backlog, Current(factory, id).State);
+            Assert.Equal(AttemptLifecycleState.Completed, authority.GetTaskProjection(taskKey).CurrentRunAttempt!.State);
+        }
 
         var result = await factory.Services.GetRequiredService<IBatchMoveItemExecutor>().ExecuteAsync(
             new BatchMoveItem { JobId = id, WatchPath = WatchPath, TargetState = TaskStates.Backlog, RunIntent = "revoke" },
