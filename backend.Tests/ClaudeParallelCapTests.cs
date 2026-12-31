@@ -412,6 +412,7 @@ public sealed partial class ClaudeParallelCapTests : IDisposable
         builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["TaskRepository"] = _workspace,
+            [AgentStudio.Cli.DemoQuotaSnapshots.ModeKey] = AgentStudio.Cli.DemoQuotaSnapshots.EmptyFixtureMode,
             ["WatchPaths:0:Name"] = ProjectName,
             ["WatchPaths:0:Path"] = _watchPath,
             ["WatchPaths:0:RootPath"] = _watchPath,

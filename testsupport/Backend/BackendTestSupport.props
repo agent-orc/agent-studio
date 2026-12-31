@@ -9,6 +9,8 @@
   <ItemGroup>
     <Compile Include="$(MSBuildThisFileDirectory)ScriptedGitCommandTransport.cs" Link="TestSupport\Backend\ScriptedGitCommandTransport.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)GitServiceTestBuilder.cs" Link="TestSupport\Backend\GitServiceTestBuilder.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)InFlightRequestTracker.cs" Link="TestSupport\Backend\InFlightRequestTracker.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)TestHostFactory.cs" Link="TestSupport\Backend\TestHostFactory.cs" />
   </ItemGroup>
 
 </Project>

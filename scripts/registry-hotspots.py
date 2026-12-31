@@ -227,7 +227,9 @@ def main():
     local_data = Path(os.environ.get("LOCALAPPDATA" if os.name == "nt" else "XDG_DATA_HOME",
                                      str(Path.home() / ".local/share")))
     parser.add_argument("--conflicts", type=Path, default=local_data / "agentstudio/integration-conflicts")
-    parser.add_argument("--output", type=Path, default=Path(os.environ.get("JOB_RESULTS_DIR", "results")))
+    parser.add_argument("--output", type=Path,
+                        help="Write JSON and Markdown reports here. Defaults to JOB_RESULTS_DIR or results "
+                             "in report mode. Guard mode writes files only with --output.")
     parser.add_argument("--guard", nargs="?", choices=("integration", "review"),
                         const="review" if os.environ.get("AGENT_REVIEW_NAMESPACE") else "integration",
                         help="Report hot files as warnings with card drafts and exit 0. Review also counts the "
@@ -292,6 +294,12 @@ def main():
         report["cardDrafts"] = list(drafts.values())
         for draft in drafts.values():
             print("Card draft: " + json.dumps(draft))
+    summary = f"{report['integratedCards']} cards; {len(conflicts)} conflicts ({source})"
+    if args.output is None:
+        if args.guard:
+            print(summary)
+            return
+        args.output = Path(os.environ.get("JOB_RESULTS_DIR", "results"))
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "registry-hotspots.json").write_text(json.dumps(report, indent=2) + "\n")
     lines = [f"# Registry hotspots: {start.isoformat()} to {end.isoformat()}",
@@ -301,7 +309,7 @@ def main():
         lines += [f"\n## {title}\n", "| File | Count |", "|---|---:|"]
         lines += [f"| {row['path']} | {row['count']} |" for row in report[key]]
     (args.output / "registry-hotspots.md").write_text("\n".join(lines) + "\n")
-    print(f"{report['integratedCards']} cards; {len(conflicts)} conflicts ({source}); reports: {args.output}")
+    print(f"{summary}; reports: {args.output}")
 
 
 if __name__ == "__main__":

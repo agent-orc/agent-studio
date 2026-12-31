@@ -85,6 +85,13 @@ public static class PostMergeSchedulingPolicy
         => dedicatedAskedAt is { } asked && now - asked <= DedicatedRequestLifetime;
 
     /// <summary>
+    /// AGT-5701: a runner whose drain was requested in Studio takes no window. It keeps a check
+    /// that already runs on its host, under its live grant or as the custody owner that recovers it.
+    /// </summary>
+    public static bool DrainRefusesWindow(bool drained, bool runsCheck, bool ownsGrant, bool recovering)
+        => drained && !(runsCheck && (ownsGrant || recovering));
+
+    /// <summary>
     /// AGT-5344: how long a reservation may keep coding slots closed without its
     /// window starting, and how long the host then takes coding work before the
     /// window reserves again. Source: 437 coding runs of PROJ-002 measured from the

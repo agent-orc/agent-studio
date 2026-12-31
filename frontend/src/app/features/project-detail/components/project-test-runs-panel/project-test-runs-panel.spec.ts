@@ -57,9 +57,15 @@ describe('ProjectTestRunsPanelComponent', () => {
     http.expectOne(root + '/findings').flush({ ...findings, items: [linked] } satisfies Findings);
     await fixture.whenStable();
     fixture.detectChanges();
-    const card = host.querySelector('a[href="#/tasks/FIX-1"]');
-    expect(card?.textContent?.trim()).toBe('FIX-1');
-    expect(card?.getAttribute('title')).toBe('Repair Demo.case');
+    const card = host.querySelector<HTMLAnchorElement>(`a[href="#/tasks/${linked.card}"]`)!;
+    expect(card.textContent?.trim()).toBe(linked.card);
+    card.focus();
+    await vi.waitFor(() => {
+      const description = card.getAttribute('aria-describedby');
+      expect(description && document.getElementById(description)?.textContent).toBe(linked.cardTitle);
+    });
+    card.blur();
+    expect(card.hasAttribute('aria-describedby')).toBe(false);
     expect(host.textContent).not.toContain('Create card');
     http.verify();
   });

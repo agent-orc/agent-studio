@@ -39,8 +39,9 @@ expires after three minutes, and the daemon renews it every minute while it
 owns the project. Treat stale custody as lost and stop using its ID. Keep the
 ID out of logs and UI responses. A repeated eligible claim preserves the ID
 and permissions. A placement-only request for a project on which the instance
-already holds an execution grant receives `204`. A drain stops new claims.
-The current owner may finish its work and release the grant.
+already holds an execution grant receives `204`. A drain stops new claims,
+see [Drained host](#drained-host). The current owner may finish its work and
+release the grant.
 
 One failed renewal does not end a run (AGT-5677). After a time limit, a
 connection error, a `408` or a `5xx` answer the daemon tries again every five
@@ -184,6 +185,32 @@ waits for:
 The dedicated host's own reason replaces the general one, because it names the
 condition on the host that will run the check. `pendingWindow.hostId` names the
 coding host that reported the window, and is null in older records.
+
+### Drained host
+
+A runner whose drain an operator requested in Studio
+(`studio-op host drain <runner>`, `POST /api/clients/{id}/drain`) takes no new
+window, dedicated or not (AGT-5701). A retired runner is treated the same way.
+
+- `POST /{project}/claim` returns `204` with the refusal `runner is drained`. The
+  same call removes the dedicated request of this runner for the project, so other
+  hosts and gates can take the window at once. Another host's claim also removes
+  the request of a drained runner. If no host claims, the request ends after the
+  five minutes above.
+- A check that already runs on the host is finished. While the project's active
+  run belongs to the host, a claim by the owner of the current grant or with the
+  matching `recoveryOwner` stays possible. So do the renewals of the grant and the
+  run custody and the delivery of the result. A grant renewal by a drained runner
+  does not count as a dedicated request, it removes the request.
+- `POST /{project}/placement` returns `409` with the refusal `runner is drained`,
+  also when the drain came after the claim. The host then starts no check and
+  releases its grant. Studio itself can still queue the window on a gate.
+- When Studio removes the request, or refuses the claim or the placement,
+  `pendingWindow.admissionReason` changes from a reason of the drained host to
+  `window waits for an available host`, and `pendingWindow.hostId` becomes null.
+  The start of the wait is kept, and so is the progress of a live run.
+
+After `studio-op host resume <runner>` the next claim is decided by the usual rules.
 
 ## Nightly admission and testing status
 

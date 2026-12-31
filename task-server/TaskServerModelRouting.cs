@@ -30,8 +30,10 @@ public sealed partial class TaskServerStore
         string? prompt = null;
         string? hostId = null;
         long version = 0;
+        var started = UtcNow;
         await using (var command = Command(connection, """
-            SELECT p.name, t.task_key, f.task_type, f.thinking_level, t.title, t.body, t.version, r.host_id
+            SELECT p.name, t.task_key, f.task_type, f.thinking_level, t.title, t.body, t.version, r.host_id,
+                   COALESCE(r.instance_started_at, r.registered_at)
               FROM tasks t JOIN projects p ON p.id = t.project_id
               JOIN runners r ON r.id = $runner
               LEFT JOIN task_studio_fields f ON f.task_id = t.id WHERE t.id = $task;
@@ -46,33 +48,55 @@ public sealed partial class TaskServerStore
                 prompt = reader.IsDBNull(5) ? null : reader.GetString(5);
                 version = reader.GetInt64(6);
                 hostId = reader.GetString(7);
+                started = Parse(reader.GetString(8));
                 if (consumer == SelectionConsumers.Coding && !fixedRoute && thinking is null && !reader.IsDBNull(3))
                     thinking = reader.GetString(3);
             }
+        var now = UtcNow;
         var accepted = new List<SelectionRoute>();
+        var refused = new List<SelectionRoute>();
+        var unavailable = new List<string>();
+        var checking = new List<string>();
+        var auth = new Dictionary<string, (string Status, string? Outcome, bool Fresh)>();
         await using (var command = Command(connection, """
-            SELECT c.capability_key FROM runner_capabilities c JOIN runners r ON r.id = c.runner_id
+            SELECT c.capability_key, c.advertised_status, c.fresh_until > $now,
+                   COALESCE(c.health_outcome, c.signal)
+              FROM runner_capabilities c JOIN runners r ON r.id = c.runner_id
              WHERE c.runner_id = $runner AND c.advertised_instance_id = r.instance_id
-               AND c.advertised_status = 'ready' AND c.fresh_until > $now
-               AND c.capability_key LIKE 'model-acceptance:%' ORDER BY c.capability_key;
-            """, transaction, ("$runner", runnerId), ("$now", Iso(UtcNow))))
+               AND (c.capability_key LIKE 'model-acceptance:%' OR c.capability_key LIKE 'provider-auth:%')
+             ORDER BY c.capability_key;
+            """, transaction, ("$runner", runnerId), ("$now", Iso(now))))
         await using (var reader = await command.ExecuteReaderAsync(ct))
             while (await reader.ReadAsync(ct))
             {
                 var parts = reader.GetString(0).Split(':', 3);
-                if (parts.Length == 3
-                    && await MeetsClaudeVersionFloorAsync(connection, transaction, runnerId, parts[1], parts[2], ct)
-                    && !await ModelCapacityActiveAsync(connection, transaction, runnerId,
-                        parts[1], parts[2], UtcNow, ct))
-                    accepted.Add(new(parts[1], parts[2], null));
+                var status = reader.GetString(1);
+                var fresh = reader.GetBoolean(2);
+                if (parts.Length == 2 && parts[0] == "provider-auth")
+                    auth[parts[1]] = (status, reader.IsDBNull(3) ? null : reader.GetString(3), fresh);
+                if (parts.Length != 3 || parts[0] != "model-acceptance") continue;
+                var route = new SelectionRoute(parts[1], parts[2], null);
+                if (status == "unavailable"
+                    || !await MeetsClaudeVersionFloorAsync(connection, transaction, runnerId, parts[1], parts[2], ct)
+                    || await ModelCapacityActiveAsync(connection, transaction, runnerId, parts[1], parts[2], now, ct))
+                    refused.Add(route);
+                else if (status == "ready" && fresh)
+                    accepted.Add(route);
             }
-        var unavailable = new List<string>();
         foreach (var cli in new[] { "claude", "codex" })
         {
-            var authReady = await IsRunnerCapabilityReadyAsync(connection, transaction, runnerId,
-                CapabilityProtocol.ProviderAuthentication(cli), ct);
-            if ((cli == "codex" && codexCheckoutUnavailable) || !authReady
+            var report = auth.GetValueOrDefault(cli);
+            if ((cli == "codex" && codexCheckoutUnavailable) || report.Status == "unavailable"
+                || report.Outcome is "credential_invalid" or "provider_incident"
                 || await ProviderUnauthorizedOnHostAsync(connection, transaction, runnerId, cli, ct))
+                unavailable.Add(cli);
+            else if (ModelAcceptanceAdmissionPolicy.CheckingSignIn(report.Status, report.Outcome, report.Fresh))
+            {
+                checking.Add(cli);
+                unavailable.Add(cli);
+            }
+            else if (!await IsRunnerCapabilityReadyAsync(connection, transaction, runnerId,
+                         CapabilityProtocol.ProviderAuthentication(cli), ct))
                 unavailable.Add(cli);
         }
         var previous = consumer == SelectionConsumers.Coding && !fixedRoute
@@ -89,7 +113,12 @@ public sealed partial class TaskServerStore
             Continuation = previous is { CapturedSessionId.Length: > 0, Model.Length: > 0 }
                 ? new(previous.Provider, previous.Model, previous.ThinkingLevel) : null,
             Required = new(SameClassOnly: SelectionConsumers.IsReview(consumer)),
-        }, accepted, unavailable), ct);
+        }, accepted, unavailable)
+        {
+            HostProbes = consumer == SelectionConsumers.Coding
+                ? new(ModelAcceptanceAdmissionPolicy.MissingAnswer(started, now) == ModelAcceptanceAdmission.Pending,
+                    checking, refused) : null,
+        }, ct);
         return decision with { DecisionId = decisionId };
     }
 

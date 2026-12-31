@@ -34,8 +34,6 @@ OTHER_PROJECTS = {
     "task-server": "task-server.Tests/TaskServer.Tests.csproj",
     "orchestrator-engine": "orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj",
 }
-# Projects without guard tests: the guard filter would match nothing there, which verify rejects.
-GUARDLESS_PROJECTS = {"backend-isolated"}
 CLASS_DECLARATION = r"^[ \t]*(?:(?:public|internal|sealed|static|abstract|partial|file)\s+)*(?:class|record)\s+{}\b"
 GUARD_FILTER = "FullyQualifiedName~.Architecture.|Category=Guard"
 TEST_FILTER = "Category!=MachineBound"
@@ -88,7 +86,7 @@ def guard_projects():
     projects that hold guard tests."""
     backend = backend_projects()
     guards = [project for project in backend if project.parent.name == "Guards"] or backend
-    return [*guards, *(Path(path) for name, path in OTHER_PROJECTS.items() if name not in GUARDLESS_PROJECTS)]
+    return [*guards, *(Path(path) for path in OTHER_PROJECTS.values())]
 
 
 def test_targets(projects):

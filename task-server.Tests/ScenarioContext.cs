@@ -418,6 +418,7 @@ public sealed partial class ScenarioContext : IDisposable
             "OrchestratorApi.dll",
             null,
             "--urls", backendUrl,
+            "--Quota:Mode", "fixture-empty",
             "--TaskRepository", Path.Combine(legacyRoot, "workspace"),
             "--WatchPaths:0:Name", LegacyProjectName,
             "--WatchPaths:0:Path", watchPath,

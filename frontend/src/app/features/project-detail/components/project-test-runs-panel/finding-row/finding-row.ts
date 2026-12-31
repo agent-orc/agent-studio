@@ -1,6 +1,7 @@
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, input, output, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { FullCheckApi } from '../full-check-api';
@@ -8,7 +9,7 @@ import type { Finding } from '../full-checks';
 
 @Component({
   selector: 'app-finding-row',
-  imports: [DatePipe, StatusIndicatorComponent, PendingButtonDirective],
+  imports: [AppTooltipDirective, DatePipe, StatusIndicatorComponent, PendingButtonDirective],
   templateUrl: './finding-row.html',
   styleUrl: './finding-row.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

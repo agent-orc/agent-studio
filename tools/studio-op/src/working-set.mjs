@@ -324,7 +324,7 @@ const CREATE_RETRIES = 2;
 const CREATION_SOURCE = 'operator-agent';
 const RELATIONS = ['dependsOn', 'relatedTo'];
 // The fields of a card in a create file; any other name is refused before the first card exists.
-const CARD_FIELDS = new Set(['id', 'title', 'project', 'mode', 'type', 'level', 'cli', 'model', 'prompt', 'summary', 'shortVersion', ...RELATIONS]);
+const CARD_FIELDS = new Set(['id', 'title', 'project', 'mode', 'allowWebAccess', 'type', 'level', 'cli', 'model', 'prompt', 'summary', 'shortVersion', ...RELATIONS]);
 
 function validateCards(input) {
   const cards = Array.isArray(input) ? input : input?.cards;
@@ -346,6 +346,8 @@ function validateCards(input) {
       throw usage('invalid-card', `${card.localId}: type must be bug, feature or chore.`);
     if (card.cli !== undefined && !CLI_TYPES.includes(card.cli))
       throw usage('invalid-card', `${card.localId}: cli must be ${CLI_TYPES.join(', ')}.`);
+    if (card.allowWebAccess !== undefined && typeof card.allowWebAccess !== 'boolean')
+      throw usage('invalid-card', `${card.localId}: allowWebAccess must be true or false.`);
     for (const relation of RELATIONS)
       if (card[relation] !== undefined && (!Array.isArray(card[relation]) || card[relation].some(key => typeof key !== 'string')))
         throw usage('invalid-dependencies', `${card.localId}: ${relation} must be an array of local ids or card keys.`);
@@ -444,6 +446,7 @@ function createBody(fields, watchPath, targetState) {
   return {
     id: fields.id, title: fields.title, watchPath, targetState, mode: fields.mode, taskType: fields.type ?? 'chore',
     thinkingLevel: fields.level, model: fields.model, promptMarkdown: fields.prompt, summary: fields.summary, shortVersion: fields.shortVersion,
+    allowWebAccess: fields.allowWebAccess,
     ...(fields.cli ? { agent: fields.cli, cliType: fields.cli } : {}),
     creationSource: CREATION_SOURCE, createdBy: 'studio-op',
   };
@@ -495,6 +498,8 @@ async function createOne(ctx, options) {
   if (options.type && !['bug', 'feature', 'chore'].includes(options.type))
     throw usage('invalid-option', '--type must be bug, feature or chore.');
   if (options.cli && !CLI_TYPES.includes(options.cli)) throw usage('invalid-option', `--cli must be ${CLI_TYPES.join(', ')}.`);
+  if (options.allowWebAccess !== undefined && !['true', 'false'].includes(options.allowWebAccess))
+    throw usage('invalid-option', '--allow-web-access must be true or false.');
   const named = options.dependsOn ?? [];
   if (named.some(key => !CARD_KEY.test(key))) throw usage('invalid-option', '--depends-on takes a card key such as AGT-12.');
   const target = await watchPathFor(ctx, project);
@@ -504,6 +509,7 @@ async function createOne(ctx, options) {
   // card goes to the readable project's resolved watch path. A card with dependencies reaches
   // Ready only after its edges exist.
   const made = await postCard(ctx, createBody({ id: options.id, title, type: options.type, cli: options.cli, mode: options.mode,
+    allowWebAccess: options.allowWebAccess === undefined ? undefined : options.allowWebAccess === 'true',
     model: options.model, level: options.thinking, prompt, summary: shortSummary,
     shortVersion: options.shortVersion === undefined ? undefined : checkedShortVersion(options.shortVersion) }, target.path, dependsOn.length ? lanes.backlog : lane), target.name, new Set());
   try {
@@ -867,7 +873,7 @@ export function workingSetCommands(existing) {
         if (args.length !== 1) throw usage('unexpected-argument', 'create FILE');
         return createCards(ctx, args[0]);
       }, { ready: 'boolean', project: 'string', title: 'string', promptFile: 'string', type: 'string', cli: 'string',
-        id: 'string', mode: 'string', model: 'string', thinking: 'string', dependsOn: 'list', summary: 'string', shortVersion: 'string' }),
+        id: 'string', mode: 'string', allowWebAccess: 'string', model: 'string', thinking: 'string', dependsOn: 'list', summary: 'string', shortVersion: 'string' }),
     quota: command('Subscription usage percent and reset times.', async ctx => {
       const { quota = [] } = await ctx.client.request('GET', '/api/operator/capacity');
       const subscriptions = quota.flatMap(item => {

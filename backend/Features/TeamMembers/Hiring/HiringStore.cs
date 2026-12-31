@@ -89,10 +89,9 @@ internal sealed class HiringStore(IConfiguration configuration)
 
     private SqliteConnection Open()
     {
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = _file }.ToString());
+        var connection = PooledSqliteConnection.Open(new SqliteConnectionStringBuilder { DataSource = _file }.ToString());
         try
         {
-            connection.Open();
             using var command = Command(connection, """
                 CREATE TABLE IF NOT EXISTS shortlist (id TEXT PRIMARY KEY, scope TEXT NOT NULL, body TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS trial (id TEXT NOT NULL, candidate TEXT NOT NULL, body TEXT NOT NULL,
