@@ -1,3 +1,5 @@
+extern alias Runner;
+
 using AgentStudio.Gates;
 using AgentStudio.Integration;
 using AgentStudio.OrchestrationDecisions;
@@ -16,6 +18,64 @@ namespace AgentStudio.Tests;
 public sealed partial class PostMergeIncidentServiceTests
 {
     private const string Repaired = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    [Theory]
+    [InlineData("green")]
+    [InlineData("red")]
+    public async Task Requested_windows_cover_the_held_suite_and_only_two_passes_lift_it(string second)
+    {
+        var hold = Held([Repaired], nightly: true);
+        hold.Check("repair", "green");
+        var before = PostMergeNightlySchedule.Decide(hold.State, hold.Clock.GetUtcNow());
+        Assert.Equal(Now, before.LastResultAtUtc);
+        for (var index = 1; index <= 2; index++)
+        {
+            await hold.Maintain();
+            Assert.Equal(index, hold.State.QuarantineCheckRequests.Count);
+            hold.Restart();
+            var plan = RequestedWindow(hold.State);
+            Assert.Equal(["routine", "night"], plan.Commands);
+            Assert.Equal(["backend-routine", "backend-nightly"], plan.Selection.SelectedSuites);
+            var ordinal = index == 1 ? "first" : "second";
+            Assert.EndsWith($"Awaits the {ordinal} of two green develop checks with backend-nightly; it is requested.",
+                hold.WaitingText("waiting"));
+            var status = index == 1 ? "green" : second;
+            hold.Start("requested-" + index, selection: plan.Selection);
+            hold.Finish("requested-" + index, status);
+            Assert.Equal("window", hold.State.Runs.Last().Kind);
+            Assert.Equal(before, PostMergeNightlySchedule.Decide(hold.State, hold.Clock.GetUtcNow()));
+            if (index == 1 || status == "red") Assert.Single(hold.Service.ActiveQuarantines(hold.Project));
+        }
+        if (second == "green") Assert.Empty(hold.Service.ActiveQuarantines(hold.Project));
+    }
+
+    [Fact]
+    public async Task The_held_card_names_the_host_refusal_while_the_requested_window_waits()
+    {
+        var hold = Held([Repaired], nightly: true);
+        hold.Check("repair", "green");
+        await hold.Maintain();
+        var now = hold.Clock.GetUtcNow();
+        hold.Store.ObserveWindow(hold.Project.Id, new(Repaired, now, now, 30, "no free coding slot"));
+        Assert.EndsWith("with backend-nightly; it is requested but waiting for a host: no free coding slot.",
+            hold.WaitingText("waiting"));
+        hold.Store.CloseWindow(hold.Project.Id, "no connected execution host", now);
+        Assert.EndsWith("waiting for a host: no connected execution host.", hold.WaitingText("waiting"));
+    }
+
+    private static (IReadOnlyList<string> Commands, ReviewSuiteSelectionDto Selection) RequestedWindow(PostMergeProjectState state)
+    {
+        ProjectExecutionDefinition definition = new(1, [], new Dictionary<string, string>(),
+            new("", [], ["routine"], []),
+            [new("backend-routine", "routine", 5, "routine"), new("backend-nightly", "nightly", 5, "night"),
+                new("runner-nightly", "nightly", 5, "other")], [], [], new Dictionary<string, string>(), null, null, null, null, null);
+        var plan = Runner::AgentRunner.PostMergeRunPlan.Plan(definition, "window", [], state.WindowSuites, [],
+            state.PendingQuarantineRequest());
+        return (plan.Commands, plan.Selection with
+        {
+            SuiteCommands = definition.TestSuites.ToDictionary(item => item.Id, item => item.Command),
+        });
+    }
 
     [Fact]
     public async Task Quarantine_check_asks_once_for_the_second_green_run_which_lifts_the_hold_and_merges_the_waiting_card()
@@ -116,6 +176,7 @@ public sealed partial class PostMergeIncidentServiceTests
         hold.Check("other-suite", "green", suite: "other-suite");
         await hold.Maintain();
         Assert.Contains("(check 1 of 2)", hold.State.FreshRun!.Reason);
+        Assert.Equal(["routine"], RequestedWindow(hold.State).Commands);
 
         hold.Check("green-1", "green");
         await hold.Maintain();
@@ -298,17 +359,23 @@ public sealed partial class PostMergeIncidentServiceTests
         Assert.Empty(hold.State.QuarantineCheckRequests);
     }
 
-    private HeldLine Held(params string[] tests) => Held([Repaired], tests);
+    private HeldLine Held(params string[] tests) => Held([Repaired], false, tests);
 
-    private HeldLine Held(string[] repairs, params string[] tests)
+    private HeldLine Held(string[] repairs, bool nightly = false, params string[] tests)
     {
         var (project, clock, scanner, mutations, states, store, _) = Setup();
         var line = new HeldLine(_root, project, clock, store, () => new PostMergeIncidentService(new PostMergeRunStore(store.Root),
             mutations, scanner, states, clock, NullLogger<PostMergeIncidentService>.Instance,
             containsRepair: (_, _, tip) => repairs.Contains(tip)));
         if (tests.Length == 0) tests = ["Demo.Tests.Fails"];
+        var suite = nightly ? "backend-nightly" : "backend-routine";
         Record(line.Store, line.Service, project, TypedRed() with
-            { TestVerdicts = tests.Select(test => TypedRed(test: test).TestVerdicts![0]).ToArray() });
+        {
+            Kind = nightly ? "nightly" : "window",
+            Verdicts = [new("dotnet test", 1, false) { SuiteId = suite }],
+            TestVerdicts = tests.Select(test => TypedRed(nightly ? "nightly" : "routine", test).TestVerdicts![0]
+                with { SuiteId = suite }).ToArray(),
+        });
         Assert.Equal(tests.Length, line.Service.ActiveQuarantines(project).Count(entry => entry.Kind == "held"));
         return line;
     }
@@ -370,11 +437,17 @@ public sealed partial class PostMergeIncidentServiceTests
             Finish(id, status);
         }
 
-        public void Start(string id, string suite = "backend-routine")
+        public void Start(string id, string suite = "backend-routine", ReviewSuiteSelectionDto? selection = null)
         {
             Clock.Advance(TimeSpan.FromMinutes(1));
             _running = Green(id, Clock.GetUtcNow(), suite) with
                 { TipSha = Repaired, Status = "running", Verdicts = [], FinishedAtUtc = null };
+            if (selection is not null)
+                _running = _running with
+                {
+                    SuiteSelection = selection,
+                    Commands = selection.SelectedSuites.Select(id => selection.SuiteCommands[id]).ToArray(),
+                };
             Assert.NotNull(Store.Record(Project.Id, _running));
         }
 
@@ -383,11 +456,16 @@ public sealed partial class PostMergeIncidentServiceTests
             Clock.Advance(TimeSpan.FromMinutes(1));
             var run = _running! with { Status = status, FinishedAtUtc = Clock.GetUtcNow() };
             Assert.Equal(id, run.Id);
+            var selection = run.SuiteSelection!;
+            var suite = selection.SelectedSuites.Last();
+            var verdicts = selection.SelectedSuites.Select(item => new PostMergeCommandVerdict(selection.SuiteCommands[item],
+                status == "red" && item == suite ? 1 : 0, false) { SuiteId = item }).ToArray();
+            run = run with { SuiteSelection = selection with { AttemptedSuites = selection.SelectedSuites } };
             run = status switch
             {
-                "green" => run with { Verdicts = [new("dotnet test", 0, false)] },
-                "red" => run with { Verdicts = [new("dotnet test", 1, false)], Failure = Red().Failure,
-                    TestVerdicts = [new("Demo.Tests.Fails", "backend-routine", "routine",
+                "green" => run with { Verdicts = verdicts },
+                "red" => run with { Verdicts = verdicts, Failure = Red().Failure,
+                    TestVerdicts = [new("Demo.Tests.Fails", suite, suite == "backend-nightly" ? "nightly" : "routine",
                         [new("initial", "fail", null, Repaired), new("repeat", "fail", 10, Repaired)], "ambiguous")
                         { CoveringFolders = ["backend/Features/Pipeline"] }] },
                 _ => run with { Reason = "The host ended the run." },

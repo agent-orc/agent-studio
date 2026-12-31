@@ -53,8 +53,10 @@ public sealed partial class PostMergeIncidentService
             {
                 var runs = CoveringRuns(project, entry).Select(item => item.Fact).ToArray();
                 var repaired = tips.Where(tip => ContainsRepair(project, entry.Card, tip)).ToArray();
-                facts.Add(new(entry.Id, entry.Test, runs, repaired.Contains(newest)));
-                checks.Add(new(entry.Id, MonolithTransitionAdapter.QuarantineAwaitedCheck(runs), repaired));
+                var nightly = MonolithTransitionAdapter.QuarantineNightlySuite(state, entry);
+                facts.Add(new(entry.Id, entry.Test, runs, repaired.Contains(newest), nightly));
+                checks.Add(new(entry.Id, MonolithTransitionAdapter.QuarantineAwaitedCheck(runs), repaired)
+                    { NightlySuiteId = nightly });
             }
             _store.SetQuarantineChecks(project.Id, checks);
             return new(newest, state.Runs.LastOrDefault()?.Id, facts);
@@ -93,7 +95,10 @@ public sealed partial class PostMergeIncidentService
         var reason = "Held quarantines await a green check of a develop tip with the repair: "
             + string.Join(", ", served.Select(item => $"{item.Test} (check "
                 + $"{MonolithTransitionAdapter.QuarantineAwaitedCheck(item.CoveringRuns)} of 2)")) + ".";
-        return new(held.Tip, _clock.GetUtcNow(), reason, served.Select(item => item.QuarantineId).ToArray());
+        return new(held.Tip, _clock.GetUtcNow(), reason, served.Select(item => item.QuarantineId).ToArray())
+        {
+            NightlySuiteIds = served.Select(item => item.NightlySuiteId).OfType<string>().Distinct().ToArray(),
+        };
     }
 
     /// <summary>The request is stored first, with its count. Each row's ID makes a repeat harmless.</summary>
@@ -121,9 +126,16 @@ public sealed partial class PostMergeIncidentService
     private static string DescribeAwaitedCheck(PostMergeProjectState state, string quarantineId)
     {
         var check = state.QuarantineChecks.FirstOrDefault(item => item.QuarantineId == quarantineId);
+        var refusal = state.PendingWindow?.AdmissionReason;
+        if (state.PendingWindow is null && state.FreshRun is { } fresh && state.ClosedWindow is { } closed
+            && closed.TipSha == fresh.TipSha && closed.ClosedAtUtc >= fresh.RequestedAtUtc)
+            refusal = closed.Reason;
         return MonolithTransitionAdapter.DescribeQuarantineCheck(check is null ? 1 : check.AwaitedCheck,
             repairInTip: check?.RepairTips.Count > 0,
-            running: state.ActiveRun is { } active && check?.RepairTips.Contains(active.TipSha) == true,
-            requested: check is not null && MonolithTransitionAdapter.QuarantineCheckRequested(state, check));
+            running: state.ActiveRun is { } active && check?.RepairTips.Contains(active.TipSha) == true
+                && (check.NightlySuiteId is null || active.SuiteSelection?.SelectedSuites.Contains(check.NightlySuiteId) == true),
+            requested: check is not null && MonolithTransitionAdapter.QuarantineCheckRequested(state, check),
+            nightlySuiteId: check?.NightlySuiteId,
+            admissionReason: refusal);
     }
 }

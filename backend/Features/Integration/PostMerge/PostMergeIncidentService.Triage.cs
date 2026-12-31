@@ -812,7 +812,7 @@ public sealed partial class PostMergeIncidentService
         return TestEnvelope.MatchesReference(actual, expected);
     }
 
-    /// <summary>A green merge window never ran a nightly suite; its runner names the control tip.</summary>
+    /// <summary>The runner names the last green tip that attempted a nightly suite.</summary>
     private static string? LastGreen(PostMergeProjectState state, PostMergeRunRecord run, PostMergeTestVerdict test)
         => test.SuiteCategory == ProjectTestSuiteCategories.Nightly
             ? run.FailureFor(test.SuiteId)?.Attribution?.LastGreenSha : state.LastGreenSha;
