@@ -331,7 +331,12 @@ public sealed class CardWriteIndexWaitTests(ITestOutputHelper output) : IDisposa
                 [Contract.ReviewCapabilities.CodingExecutor], BootstrapMaxParallelism: 64))).EnsureSuccessStatusCode();
         (await client.PutAsJsonAsync($"/api/v1/runners/{Runner}/capabilities", new Contract.CapabilityAdvertisementRequest(
             Runner, Runner + ":1", Contract.CapabilityProtocol.CurrentSchemaVersion, now, 300, 1,
-            capabilities.Select(key => new Contract.AdvertisedCapabilityDto(key, "executor", "ready")).ToArray())))
+            capabilities.Select(key => new Contract.AdvertisedCapabilityDto(key, "executor", "ready",
+                    Version: key == Contract.CapabilityProtocol.CliExecution(CliTypes.Claude)
+                        ? Contract.ClaudeCliRelease.Release56MinimumVersion : null))
+                .Append(new Contract.AdvertisedCapabilityDto(
+                    Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, Contract.ClaudeCliRelease.Opus56),
+                    "model-acceptance", "ready")).ToArray())))
             .EnsureSuccessStatusCode();
         (await client.PostAsJsonAsync("/api/clients/register", new { displayName = Runner, kind = "service" })).EnsureSuccessStatusCode();
         (await client.PutAsJsonAsync($"/api/projects/{Project}/execution-runner",

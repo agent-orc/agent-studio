@@ -63,7 +63,14 @@ public sealed class TaskMoveFollowUpWorker(
             catch (FileNotFoundException ex)
             {
                 // Another worker pass already finished it.
+                _attempts.Remove(path);
                 SilentCatch.Note(ex, "TaskMoveFollowUpWorker: follow-up file vanished before it was read.");
+                continue;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                logger.LogWarning(ex, "move-follow-up-read-failed file={File}", Path.GetFileName(path));
+                if (Retry(path) is { } pause) return pause;
                 continue;
             }
             catch (JsonException ex)
@@ -98,19 +105,24 @@ public sealed class TaskMoveFollowUpWorker(
                 continue;
             }
 
-            var attempts = _attempts[path] = _attempts.GetValueOrDefault(path) + 1;
-            var retry = TaskMoveFollowUpPolicy.AfterFailure(attempts);
-            if (retry.Park)
-            {
-                _attempts.Remove(path);
-                queue.Park(path, $"failed {attempts} times");
-                continue;
-            }
-            // Later follow-ups wait, so one card's work keeps its order.
-            logger.LogWarning("move-follow-up-retry kind={Kind} job={JobId} attempt={Attempt} inSeconds={Seconds}",
-                item.Kind, item.JobId, attempts, retry.Pause.TotalSeconds);
-            return retry.Pause;
+            if (Retry(path) is { } retry) return retry;
         }
         return null;
+    }
+
+    private TimeSpan? Retry(string path)
+    {
+        var attempts = _attempts[path] = _attempts.GetValueOrDefault(path) + 1;
+        var retry = TaskMoveFollowUpPolicy.AfterFailure(attempts);
+        if (retry.Park)
+        {
+            _attempts.Remove(path);
+            queue.Park(path, $"failed {attempts} times");
+            return null;
+        }
+        // Later follow-ups wait, so one card's work keeps its order.
+        logger.LogWarning("move-follow-up-retry file={File} attempt={Attempt} inSeconds={Seconds}",
+            Path.GetFileName(path), attempts, retry.Pause.TotalSeconds);
+        return retry.Pause;
     }
 }
