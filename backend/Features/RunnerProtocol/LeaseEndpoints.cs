@@ -1309,6 +1309,25 @@ public static partial class LeaseEndpoints
                 // AGT-5281: a paused Outcome holds its Ready cards out of the claim.
                 var goalPauses = context.RequestServices.GetService<AgentStudio.Goals.GoalPauseReader>();
                 TaskIndexWork.FilterRows(liveSnapshot.Count);
+                if (Environment.GetEnvironmentVariable("AGT5788_DEBUG") == "1")
+                {
+                    foreach (var t in liveSnapshot)
+                    {
+                        var project0 = settings.Get(t.ProjectName);
+                        System.IO.File.AppendAllText("/tmp/agt5788-debug.log",
+                            $"task={t.Id} key={t.Key} state={t.State} fixture={t.Fixture} " +
+                            $"waitingEngine={t.WaitingForEngineDecision} " +
+                            $"goalAdmit={goalPauses?.Decide(t).Admit} " +
+                            $"projectBinding={RunnerProjectBinding.Allows(runnerPrincipal, t.ProjectName, projects)} " +
+                            $"assignedRoutable={RemoteDispatchEligibility.IsAssignedAndRoutable(t, project0, req.RunnerId, req.RunnerName, waitsOn, dependencyStatuses)} " +
+                            $"allowsAutoPickup={ProjectExecutionPolicy.AllowsAutomaticPickup(project0)} " +
+                            $"isAssignedRemote={ProjectExecutionPolicy.IsAssignedRemote(project0, req.RunnerId, req.RunnerName)} " +
+                            $"operatorPark={t.OperatorPark} isDecision={TaskKinds.IsDecision(t.Kind)} " +
+                            $"retired={RetiredContainerTask.IsRetired(t)} autoPickupEligible={AgentTypes.IsAutoPickupEligible(t.Agent)} " +
+                            $"humanDecisionNeeded={TaskSlugs.IsHumanDecisionNeeded(t.Id)} briefCheckHolds={BriefCheckGate.Holds(t)} " +
+                            $"waitsOnEval={waitsOn.EvaluateWaitsOn(t, dependencyStatuses, project0.IntegrationBranch)}\n");
+                    }
+                }
                 var routable = liveSnapshot
                     .Where(t => !t.Fixture && t.State == TaskStates.Ready
                         && !t.WaitingForEngineDecision)
