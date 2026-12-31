@@ -146,6 +146,34 @@ describe('RemoteHostsService client registry hydration', () => {
     expect(service.hosts()[0]).toMatchObject({ status: 'online', cliUpdate: { state: 'succeeded' } });
   });
 
+  it('keeps a confirmed CLI drain and cancellation over registry reads started before confirmation', () => {
+    const { service, runner, http, poll } = standaloneRegistry();
+    const other = { ...runner, runnerId: 'other-coding', hostId: 'other', instanceId: 'other-instance' };
+    const draining = { ...runner, hostAdmission: { admissionState: 'operator-draining' },
+      cliUpdate: { state: 'draining', canCancel: true } };
+    const url = '/api/v1/management/remote-hosts/machine/cli-update';
+    poll().flush([runner, other]);
+
+    const beforeDrain = poll();
+    service.updateClis(runner.runnerId);
+    http.expectOne(url).flush(draining.cliUpdate);
+    beforeDrain.flush([{ ...runner, cliUpdate: { state: 'succeeded' } }, { ...other, name: 'Updated' }]);
+    expect(service.hosts()[0]).toMatchObject({ status: 'draining', cliUpdate: draining.cliUpdate });
+    expect(service.hosts()[1].name).toBe('Updated');
+
+    poll().flush([draining, other]);
+    service.cancelCliUpdate(runner.runnerId);
+    const beforeCancel = poll();
+    const cancelled = { state: 'cancelled', canCancel: false };
+    http.expectOne(url + '/cancel').flush(cancelled);
+    beforeCancel.flush([draining, other]);
+    expect(service.hosts()[0]).toMatchObject({ status: 'online', cliUpdate: cancelled });
+
+    poll().flush([draining, other]);
+    expect(service.hosts()[0]).toMatchObject({ status: 'draining', cliUpdate: draining.cliUpdate });
+    http.verify();
+  });
+
   it('serializes CLI actions across roles on one host and allows a retry after failure', () => {
     const { service, runner, http, poll } = standaloneRegistry();
     const review = { ...runner, runnerId: 'machine-review', instanceId: 'review-instance', name: 'Review' };

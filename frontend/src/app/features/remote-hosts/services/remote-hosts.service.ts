@@ -294,9 +294,11 @@ export class RemoteHostsService {
   // A slow poll may finish after a later refresh has already reported a different fleet.
   private capabilityPoll = 0;
   private settledCapabilityPoll = 0;
+  private readonly lastPollBeforeCliConfirmation = new Map<string, number>();
 
   private hydrateCapabilityRegistry(standalone = false): void {
     if (!this.http) return;
+    if (this.capabilityPoll === this.settledCapabilityPoll) this.lastPollBeforeCliConfirmation.clear();
     const poll = ++this.capabilityPoll;
     this.http.get<TaskServerRunnerCapabilitySnapshot[]>('/api/v1/management/remote-hosts').subscribe({
       next: response => {
@@ -342,6 +344,8 @@ export class RemoteHostsService {
               && (!capability.isFresh || capability.healthState !== 'healthy' || capability.advertisedStatus !== 'ready'));
             const reviewPlaneAlarm = snapshot.telemetry?.reviewPlane?.sustainedThrottling === true;
             const hostDraining = snapshot.hostAdmission.admissionState !== 'open';
+            const staleForCli = current.capacityHostId === snapshot.hostId
+              && poll <= (this.lastPollBeforeCliConfirmation.get(snapshot.hostId) ?? 0);
             const telemetryAt = snapshot.telemetry ? Date.parse(snapshot.telemetry.observedAt) : Number.NaN;
             const telemetryFresh = snapshot.telemetry && Number.isFinite(telemetryAt)
               && now - telemetryAt <= RemoteHostsService.DEGRADED_CLIENT_MS
@@ -373,7 +377,7 @@ export class RemoteHostsService {
               ...current,
               name: snapshot.name,
               serviceRole: serviceRole(snapshot),
-              status,
+              status: staleForCli ? current.status : status,
               ...(standalone ? { liveDataState: 'ready' as const } : {}),
               lastHeartbeatAt: snapshot.lastSeenAt,
               ...mergeCapabilityRelease(current, snapshot),
@@ -389,7 +393,7 @@ export class RemoteHostsService {
               gitPushDetail: gitWorkflowPush?.detail ?? gitPush?.detail ?? current.gitPushDetail,
               gitPushCheckedAt:
                 gitWorkflowPush?.advertisedAt ?? gitPush?.advertisedAt ?? current.gitPushCheckedAt,
-              hostAdmission: snapshot.hostAdmission,
+              hostAdmission: staleForCli ? current.hostAdmission : snapshot.hostAdmission,
               capacityHostId: snapshot.hostId,
               runtimeCapacity: snapshot.runtimeCapacity ?? current.runtimeCapacity ?? null,
               effectiveMaxParallelism:
@@ -407,7 +411,7 @@ export class RemoteHostsService {
               reviewsLost: snapshot.reviewsLost ?? 0,
               reviewRestarts: snapshot.reviewRestarts ?? [],
               installedClis: snapshot.installedClis ?? current.installedClis ?? [],
-              cliUpdate: snapshot.cliUpdate ?? current.cliUpdate ?? null,
+              cliUpdate: staleForCli ? current.cliUpdate : snapshot.cliUpdate ?? current.cliUpdate ?? null,
               runtimeCapacityAppliedAt:
                 snapshot.runtimeCapacityAppliedAt !== undefined
                   ? snapshot.runtimeCapacityAppliedAt
@@ -706,11 +710,17 @@ export class RemoteHostsService {
     this.http.post<NonNullable<RemoteHost['cliUpdate']>>(
       `/api/v1/management/remote-hosts/${encodeURIComponent(hostId)}/cli-update${cancel ? '/cancel' : ''}`, {},
     ).subscribe({
-      next: update => patchRoles(role => {
-        const status = cancel && role.status === 'draining' ? 'online'
-          : !cancel && role.status === 'online' ? 'draining' : role.status;
-        return { ...role, cliUpdate: update, busyAction: null, status };
-      }),
+      next: update => {
+        // Reads already in flight can still carry the previous admission and CLI state.
+        if (this.capabilityPoll > this.settledCapabilityPoll) {
+          this.lastPollBeforeCliConfirmation.set(hostId, this.capabilityPoll);
+        }
+        patchRoles(role => {
+          const status = cancel && role.status === 'draining' ? 'online'
+            : !cancel && role.status === 'online' ? 'draining' : role.status;
+          return { ...role, cliUpdate: update, busyAction: null, status };
+        });
+      },
       error: error => {
         patchRoles(role => role.busyAction === action ? { ...role, busyAction: null } : role);
         this.reportActionFailure(id, error);
