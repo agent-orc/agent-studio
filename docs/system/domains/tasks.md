@@ -4253,9 +4253,13 @@ every byte of it is a byte the client already holds.
   one without the authority lock; the board path makes no `GetTaskProjection`
   call for it. `liveStatus.queue.state` is `reviewing` (the lease holder and
   its start), `queued` (the claimable position or a missing executor
-  registration), `retry-scheduled` or `stalled` (a terminal non-Pass review
-  with nothing scheduled, or no review attempt at all; an operator has to
-  decide). AGT-3690: an infrastructure failure also carries `queue.lost` (the
+  registration), `retry-scheduled`, `integration` or `stalled`. A terminal review
+  waits for integration when the settlement for the current review attempt
+  records `ShouldIntegrate` and `IntegrationPending`. The queue reason keeps the
+  delivery hold and next check, then names the follow-up from that attempt's
+  review round when present. A product failure without a retry or pending
+  integration still needs an operator decision. AGT-3690: an infrastructure
+  failure also carries `queue.lost` (the
   report's failure classification, the lease host and executor, and when the
   attempt ended), and a scheduled retry carries `queue.retry` (number, budget,
   due time) under `retry-scheduled`. A review host restart
