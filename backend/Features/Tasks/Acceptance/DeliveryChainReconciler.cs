@@ -13,6 +13,7 @@ namespace AgentStudio.Tasks;
 public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffect
 {
     internal const int MaxCompletedReopensPerPass = 20;
+    internal const int MaxStaleVerdictReturnsPerPass = 3;
     private static readonly TimeSpan ReconcileInterval = TimeSpan.FromSeconds(30);
     private readonly GitService? _git;
     private readonly TaskScannerService _scanner;
@@ -109,6 +110,7 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
         var recomputed = 0;
         var targetChanged = 0;
         var completedReopens = 0;
+        var recordedReturns = new List<string>();
         foreach (var card in cards)
         {
             ct.ThrowIfCancellationRequested();
@@ -133,7 +135,11 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
                 var facts = requiresIntegration
                     ? CurrentFacts(card, status, completedReopenLimitReached: false, staleVerdict: staleVerdict == true)
                     : null;
-                cached = new ReconciledFacts(folderVersion, verdict, staleVerdict.HasValue, status, facts);
+                cached = new ReconciledFacts(folderVersion, verdict, staleVerdict.HasValue, status, facts)
+                {
+                    RecordedReturn = facts is not null && ReturnsStaleVerdict(card, facts)
+                        && _statuses.HasRecordedIntegration(card),
+                };
                 memo.Facts = cached;
                 if (facts is not null)
                 {
@@ -145,12 +151,20 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
             }
             if (cached.Facts is null) continue;
             if (cached.Facts.AcceptedDeliveryStale) completedReopens++;
+            if (cached.RecordedReturn) recordedReturns.Add(card.Key ?? card.Id);
             candidates.Add((card, status, cached));
         }
 
         // Every stale Completed acceptance contributes, including cached ones.
         // Crossing the bound stops the entire reopen batch.
         var completedAlarm = completedReopens > MaxCompletedReopensPerPass;
+        // AGT-5873: a recorded integration contradicts the verdict. Several such
+        // cards at once point to a fault in the verdict, so none of them moves.
+        var returnAlarm = recordedReturns.Count > MaxStaleVerdictReturnsPerPass;
+        if (returnAlarm)
+            _logger.LogWarning(
+                "delivery-chain-stale-verdict-return-limit count={Count} limit={Limit} cards={Cards}",
+                recordedReturns.Count, MaxStaleVerdictReturnsPerPass, string.Join(", ", recordedReturns));
         var engine = _decisions.EngineDecides;
         var planned = 0;
         var waiting = 0;
@@ -162,11 +176,17 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
             if (status?.Status == IntegrationStatuses.Integrated)
                 _gateCancellation?.Cancel(card.ProjectName, card.Id);
 
-            if (cached.CompletedAlarm != completedAlarm || cached.Payload is null)
+            var returnLimit = returnAlarm && cached.RecordedReturn;
+            if (cached.CompletedAlarm != completedAlarm || cached.ReturnLimit != returnLimit || cached.Payload is null)
             {
-                var facts = cached.Facts! with { CompletedReopenLimitReached = completedAlarm };
+                var facts = cached.Facts! with
+                {
+                    CompletedReopenLimitReached = completedAlarm,
+                    StaleVerdictReturnLimitReached = returnLimit,
+                };
                 cached.Payload = new AiOperatorDecisionPayload(Decider, SubjectKey(card, facts), DeliveryChain: facts);
                 cached.CompletedAlarm = completedAlarm;
+                cached.ReturnLimit = returnLimit;
                 cached.MonolithHold = false;
                 cached.EngineOccurrence = null;
             }
@@ -223,7 +243,10 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
     private sealed record ReconciledFacts(long FolderVersion, DeliveryVerdictInput Verdict, bool VerdictConfirmed,
         TaskIntegrationStatus? Status, DeliveryChainOperatorFacts? Facts)
     {
+        /// <summary>The card would return as stale although its delivery has a recorded integration.</summary>
+        public bool RecordedReturn { get; init; }
         public bool CompletedAlarm;
+        public bool ReturnLimit;
         public bool MonolithHold;
         public string? EngineOccurrence;
         public AiOperatorDecisionPayload? Payload;
@@ -264,8 +287,9 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
             return;
         }
         _statuses.BuildLookup([card]).TryGetValue(card.TaskKey, out var status);
-        if (SubjectKey(card, CurrentFacts(card, status, frozen.CompletedReopenLimitReached))
-            != application.Payload.SubjectKey) return;
+        var currentFacts = CurrentFacts(card, status, frozen.CompletedReopenLimitReached) with
+            { StaleVerdictReturnLimitReached = frozen.StaleVerdictReturnLimitReached };
+        if (SubjectKey(card, currentFacts) != application.Payload.SubjectKey) return;
         if (await ApplyDecisionAsync(card, status, application.Decision, ct) == Applied.Failed)
             throw new InvalidOperationException($"delivery-chain-reconcile-failed task={card.TaskKey}");
     }
@@ -277,6 +301,11 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
             ReviewVerdictStale = staleVerdict ?? _stranding?.HasSupersededVerdict(card) == true,
             GateHostWaitExpired = _gateFailures?.HostWaitExpired(card, status),
         };
+
+    private bool ReturnsStaleVerdict(TaskInfo card, DeliveryChainOperatorFacts facts)
+        => card.State == TaskStates.HumanReview
+            && _decisions.Preview(new AiOperatorDecisionPayload(Decider, SubjectKey(card, facts), DeliveryChain: facts))
+                is { Effect: AiOperatorEffects.ReturnToAutoReview, ReasonCode: DeliveryChainReasons.VerdictStale };
 
     private static bool Verified(TaskIntegrationStatus? status)
         => status?.Status == IntegrationStatuses.Integrated

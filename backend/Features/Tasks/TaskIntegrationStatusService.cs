@@ -1443,9 +1443,10 @@ public sealed partial class TaskIntegrationStatusService
             string.Equals(commit.RunAttemptId, subject.RunAttemptId, StringComparison.OrdinalIgnoreCase)
             || string.Equals(commit.ResultSha, subject.ResultSha, StringComparison.OrdinalIgnoreCase)).ToArray();
         // A retained earlier envelope is history once a newer attributed
-        // generation exists. It cannot prove the current delivery.
+        // generation exists. It cannot prove the current delivery. Commits that
+        // the integration of this delivery rewrote do not retire it (AGT-5873).
         return matching.Length > 0 && matching.All(commit =>
-            TaskCommitSupersession.IsReplaced(commit)
+            TaskCommitSupersession.IsReplacedByLaterDelivery(commit)
             || (commit.DeliveryGeneration ?? 0) < latestGeneration) ? null : subject;
     }
 
@@ -1465,7 +1466,20 @@ public sealed partial class TaskIntegrationStatusService
                 string.Equals(commit.RunAttemptId, subject.RunAttemptId, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(commit.ResultSha, subject.ResultSha, StringComparison.OrdinalIgnoreCase))
                 .ToList();
-            return epochCommits.Count > 0 ? epochCommits : group.ToList();
+            if (epochCommits.Count == 0) return group.ToList();
+            // AGT-5873: the published commit of a net-change integration keeps the
+            // producer of the oldest commit it replaced, often an earlier round.
+            // It carries this delivery, so it is checked as part of it.
+            var published = epochCommits
+                .Where(commit => !TaskCommitSupersession.IsReplacedByLaterDelivery(commit))
+                .Select(commit => commit.SupersededBySha)
+                .OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var generation = epochCommits.Max(commit => commit.DeliveryGeneration);
+            epochCommits.AddRange(group
+                .Where(commit => published.Contains(commit.Sha) && !epochCommits.Any(epoch =>
+                    string.Equals(epoch.Sha, commit.Sha, StringComparison.OrdinalIgnoreCase)))
+                .Select(commit => commit with { DeliveryGeneration = generation }).ToList());
+            return epochCommits;
         }
 
         string? primaryOrigin = null;
@@ -2024,6 +2038,35 @@ public sealed partial class TaskIntegrationStatusService
         return $"{failure.Reason} Start the integration recovery action to run a steer round: "
                + $"rebase '{delivery}' onto the current integration branch '{branchName}', "
                + "resolve the conflicts, and deliver the updated branch.";
+    }
+
+    /// <summary>
+    /// AGT-5873: the card's own records say that its current delivery was
+    /// integrated. Independent of the computed status, so the reconciler can
+    /// recognise a verdict that contradicts the recorded outcome.
+    /// </summary>
+    internal bool HasRecordedIntegration(TaskInfo job)
+    {
+        var subject = ReviewSubjectStore.Read(job.FolderPath);
+        if (subject is null || !ReviewSubjectStore.IsValidResultSha(subject.ResultSha)) return false;
+        var latestAttempt = job.Commits.Where(commit => commit.DeliveryGeneration.HasValue)
+            .MaxBy(commit => commit.DeliveryGeneration)?.DeliveryAttemptId;
+        if (!string.IsNullOrWhiteSpace(latestAttempt)
+            && !string.Equals(latestAttempt, subject.RunAttemptId, StringComparison.OrdinalIgnoreCase)) return false;
+
+        if (ReadVerificationRecord(job.FolderPath) is
+                { State: IntegrationVerificationStates.Verified, GateFailed: false } verified
+            && verified.DeliveryShas.Contains(subject.ResultSha, StringComparer.OrdinalIgnoreCase)) return true;
+        if (job.IntegrationRecords.Any(record =>
+                record.Classification is IntegrationRecordClasses.CuratedMapping or IntegrationRecordClasses.IntegratedVerified
+                && ReviewSubjectStore.IsValidResultSha(record.IntegrationSha)
+                && string.Equals(record.SourceSha, subject.ResultSha, StringComparison.OrdinalIgnoreCase))) return true;
+        // The merge step names no delivery; it belongs to this one when it
+        // finished after the delivery was completed.
+        return subject.CompletedAtUtc != default
+            && ReadLatestMergeStep(job) is { Status: PipelineStepStatus.Passed, CompletedAt: { } mergedAt,
+                Verdict: "merged" or "merged-after-rebase" or "already-merged" or "already-on-integration-branch" }
+            && mergedAt.ToUniversalTime() >= subject.CompletedAtUtc.UtcDateTime;
     }
 
     internal PipelineStepExecution? ReadLatestMergeStep(TaskInfo job)
