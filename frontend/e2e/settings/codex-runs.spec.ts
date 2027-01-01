@@ -31,6 +31,7 @@ for (const width of [390, 1440]) {
         limit: 6, activeAttempts: 4, defaultLimit: 6, minLimit: 1, maxLimit: 40, canChange: true,
       } }));
       await page.addInitScript(value => localStorage.setItem('atp.studio.theme', value), theme);
+      let missingSlots = false;
       await page.route('**/api/cli/quota/codex-runs-per-sign-in', route => {
         expect(route.request().method()).toBe('GET');
         return route.fulfill({ json: {
@@ -38,6 +39,7 @@ for (const width of [390, 1440]) {
           hosts: ['Maple', 'Birch', 'Willow'].map((displayName, index) => ({
             displayName, hostname: displayName.toLowerCase(), override: null, limitInForce: 3, source: 'recommended',
             validSignIns: 1, placesInUse: 2, hostSlotsInForce: [5, 6, 3][index], runsAtMost: 3, state: 'applied',
+            ...(missingSlots && index === 0 ? { hostSlotsInForce: null, runsAtMost: null } : {}),
           })),
         } });
       });
@@ -120,10 +122,27 @@ for (const width of [390, 1440]) {
       await guide.evaluate(el => el.scrollIntoView({block: 'start'}));
       await guide.screenshot({path: join(output,'guide-'+width+'-'+theme+'.png'), animations: 'disabled'});
       await page.setViewportSize({ width, height: width === 390 ? 844 : 960 });
+      missingSlots = true;
+      const coding = { hostId: 'Maple', name: 'Maple', capabilities: [{ key: 'executor:coding' }] };
+      await page.route('**/api/v1/management/remote-hosts', route => route.fulfill({ json: [
+        { ...coding, runnerId: 'old', lastSeenAt: '2026-12-31T11:00:00Z', effectiveMaxParallelism: 5 },
+        { ...coding, runnerId: 'new', lastSeenAt: '2026-12-31T12:00:00Z' },
+      ] }));
       await guide.getByRole('link', {name: 'Back to the setting'}).first().focus();
       await press('Enter');
       await expect(setting).toBeFocused();
-      await expect(setting.getByRole('status')).toContainText('Up to 9 cards');
+      await expect(setting.getByRole('status')).toContainText('Up to 6 cards');
+      await expect(setting.getByRole('status')).toContainText('Missing data for 1 host');
+      const snapshot = async (view: string, target: typeof setting) => {
+        await target.evaluate(el => el.scrollIntoView({block: 'center'}));
+        await capture(view + '-after');
+      };
+      await snapshot('setting', setting);
+      await page.goto('/#/workspace/settings/codex-runs');
+      await expect(guide.getByText('Host slots · Unknown')).toBeVisible();
+      await expect(guide.getByText('Cards at the same time')).toContainText('Missing data for 1 host');
+      await expect(guide.getByText('Not enough readings yet')).toHaveCount(2);
+      await snapshot('simulator', guide.getByText('Cards at the same time'));
       expect(pageErrors).toEqual([]);
     });
   }

@@ -52,9 +52,9 @@ describe('CodexRunsComponent', () => {
     return http.expectOne({ method: 'PUT', url: path });
   };
   const select = () => element.querySelector('select')!;
-  const choose = async (index: number) => {
-    select().selectedIndex = index;
-    select().dispatchEvent(new Event('change'));
+  const choose = async (index: number, host = select()) => {
+    host.selectedIndex = index;
+    host.dispatchEvent(new Event('change'));
     await fixture.whenStable();
   };
 
@@ -106,6 +106,38 @@ describe('CodexRunsComponent', () => {
     expect(element.querySelector('[role=alert]')).toBeNull();
   });
 
+  it('keeps the draft version across polls until a rejected save reloads the conflicting change', async () => {
+    const data = settings();
+    const birch = { ...data.hosts[0], hostname: 'birch', displayName: 'Birch' };
+    await load({ ...data, hosts: [...data.hosts, birch] });
+    await choose(4);
+    const updated: CodexSettings = {
+      ...data, version: 8, hosts: [...data.hosts, { ...birch, override: 2, limitInForce: 2, source: 'host' }],
+    };
+    fixture.componentInstance.refresh();
+    await load(updated);
+    expect(element.textContent).toContain('Saved limit: 2');
+    await choose(5);
+    fixture.componentInstance.refresh();
+    http.expectOne(path).flush({}, { status: 500, statusText: 'Error' });
+    await fixture.whenStable();
+    expect(button('Save').disabled).toBe(true);
+    await click('Reload');
+    await load(updated);
+    const write = await save();
+    expect(write.request.body).toEqual({ version: 7, limit: null, hosts: { maple: 5 } });
+    write.flush({ version: 8 }, { status: 409, statusText: 'Conflict' });
+    await load(updated);
+    expect(select().selectedIndex).toBe(5);
+    expect(element.querySelector('[role=alert]')?.textContent).toContain('saved a change');
+    await choose(2, element.querySelectorAll('select')[1]);
+    const retry = await save();
+    expect(retry.request.body).toEqual({ version: 8, limit: null, hosts: { maple: 5, birch: 2 } });
+    retry.flush({ ...updated, version: 9, hosts: [
+      { ...data.hosts[0], override: 5, limitInForce: 5, source: 'host' }, updated.hosts[1],
+    ] });
+  });
+
   it('locks editing when workspace settings write access is missing', async () => {
     await load({ ...settings(), canChange: false });
     expect(element.textContent).toContain('workspace.settings.write');
@@ -146,6 +178,19 @@ describe('CodexRunsComponent', () => {
     await fixture.whenStable();
     expect(element.textContent).toContain('Update the runner');
     expect(element.querySelector('td strong')?.textContent).toBe('2');
+  });
+
+  it('excludes a host when its newest coding runner has no slot count', async () => {
+    const data = settings();
+    const runner = { hostId: 'Maple', name: 'Maple', capabilities: [{ key: 'executor:coding' }] };
+    http.expectOne(path).flush({ ...data, hosts: [{ ...data.hosts[0], hostSlotsInForce: null, runsAtMost: null }] });
+    http.expectOne('/api/v1/management/remote-hosts').flush([
+      { ...runner, runnerId: 'new', lastSeenAt: '2026-12-31T12:00:00Z' },
+      { ...runner, runnerId: 'old', lastSeenAt: '2026-12-31T11:00:00Z', effectiveMaxParallelism: 5 },
+    ]);
+    await fixture.whenStable();
+    expect(element.querySelector('td strong')?.textContent).toBe('Unknown');
+    expect(element.querySelector('[role=status]')?.textContent).toMatch(/0 cards.*0 hosts.*1 host/s);
   });
 
   it('retains offline overrides, shows pending and host values, and excludes missing counts', async () => {

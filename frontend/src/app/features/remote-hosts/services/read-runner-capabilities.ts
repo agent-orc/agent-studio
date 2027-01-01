@@ -26,11 +26,10 @@ export function codingCapacityReader() {
       const role = serviceRole(runner);
       if (role !== 'coding' && role !== 'runner') continue;
       const name = runner.hostId.toLowerCase();
-      const previous = hosts.get(name);
       const needsUpdate = runner.capabilities.some(item => item.key.startsWith('codex-sign-in:') &&
         item.credentialHealth !== 'invalid' && item.signal !== 'signed-out' && item.placeLimit == null);
       hosts.set(name, {
-        slots: roleSlotTotal(runner) ?? previous?.slots ?? null,
+        slots: roleSlotTotal(runner),
         needsUpdate,
       });
     }

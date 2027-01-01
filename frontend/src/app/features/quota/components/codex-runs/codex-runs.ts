@@ -22,7 +22,10 @@ export class CodexRunsComponent {
   private readonly api = inject(QuotaApiService);
   private readonly capacity = inject(CodexCapacity);
   private revision = 0;
-  readonly edited = signal(false);
+  // Polls refresh host data, but only a conflict reload can advance an open draft.
+  private readonly draftVersion = signal<number | null>(null);
+  private conflictReloadPending = false;
+  readonly edited = computed(() => this.draftVersion() !== null);
   readonly settings = signal<CodexSettings | null>(null);
   readonly choice = signal<CodexChoice>({ limit: null, hosts: {} });
   readonly saving = signal(false);
@@ -73,6 +76,10 @@ export class CodexRunsComponent {
         this.reloading.set(false);
         this.reloadFailed.set(false);
         const previous = this.settings();
+        if (this.conflictReloadPending) {
+          this.draftVersion.set(current.version);
+          this.conflictReloadPending = false;
+        }
         if (this.edited() && previous?.version !== current.version) this.conflict.set(true);
         this.settings.set(current);
         if (this.edited() && this.conflict()) {
@@ -99,7 +106,7 @@ export class CodexRunsComponent {
   }
 
   edit(choice: CodexChoice) {
-    this.edited.set(true);
+    if (!this.edited()) this.draftVersion.set(this.settings()!.version);
     this.saved.set(false);
     this.error.set('');
     this.choice.set(choice);
@@ -117,14 +124,14 @@ export class CodexRunsComponent {
   }
 
   save() {
-    const current = this.settings();
-    if (!current || this.disabled() || !this.edited()) return;
+    const version = this.draftVersion();
+    if (version === null || this.disabled()) return;
     this.saving.set(true);
     this.revision++;
     this.error.set('');
-    this.api.setCodexRuns(this.choice(), current.version).subscribe({
+    this.api.setCodexRuns(this.choice(), version).subscribe({
       next: result => {
-        this.edited.set(false);
+        this.draftVersion.set(null);
         this.saving.set(false);
         this.saved.set(true);
         this.conflict.set(false);
@@ -138,6 +145,7 @@ export class CodexRunsComponent {
         this.saving.set(false);
         if (err.status === 409) {
           this.conflict.set(true);
+          this.conflictReloadPending = true;
           this.refresh();
         } else {
           this.error.set(serverErrorMessage(err, 'Could not save Codex runs per sign-in.'));
