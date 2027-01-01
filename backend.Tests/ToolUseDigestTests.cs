@@ -308,6 +308,98 @@ public sealed class ToolUseDigestTests
         Assert.Equal(1, polling.EmptyWriteStdinCalls);
     }
 
+    [Theory]
+    [InlineData("item.completed", "")]
+    [InlineData("item.updated", "")]
+    [InlineData("item.completed", "continue")]
+    public void Polling_UsesTheFirstExplicitInputAfterAStartWithoutArguments(string phase, string chars)
+    {
+        var lines = Started(T0)
+            .Append(CodexStarted(T0.AddSeconds(1), "check", "dotnet test"))
+            .Append(CodexFrame(2, "item.started", new { id = "w", type = "function_call", name = "write_stdin" }))
+            .Append(CodexFrame(3, phase, new { id = "w", type = "function_call", name = "write_stdin",
+                arguments = new { chars } }));
+        if (phase == "item.updated")
+            lines = lines.Append(CodexFrame(4, "item.completed", new { id = "w", type = "function_call", name = "write_stdin" }));
+
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+
+        Assert.Equal(1, Assert.Single(digest.Calls, c => c.Class == ToolUseClasses.Other).Count);
+        if (chars.Length == 0)
+            Assert.Equal(1, Assert.Single(digest.Polling).EmptyWriteStdinCalls);
+        else
+            Assert.Empty(digest.Polling);
+    }
+
+    [Theory]
+    [InlineData("", "continue")]
+    [InlineData("continue", "")]
+    public void Polling_TextOnEitherFrameRulesOutAPoll(string first, string last)
+    {
+        var lines = Started(T0)
+            .Append(CodexFrame(1, "item.started", new { id = "w", type = "function_call", name = "write_stdin", chars = first }))
+            .Append(CodexFrame(2, "item.completed", new { id = "w", type = "function_call", chars = last }));
+
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+
+        Assert.Empty(digest.Polling);
+    }
+
+    [Fact]
+    public void Polling_InterleavedCallsKeepTheirSessionAndFirstProvenFamily()
+    {
+        var lines = Started(T0)
+            .Append(CodexFrame(1, "item.started", new { id = "a", type = "command_execution", command = "dotnet build", session_id = 41 }))
+            .Append(CodexFrame(2, "item.started", new { id = "b", type = "command_execution", command = "dotnet test", session_id = 42 }))
+            .Append(CodexFrame(3, "item.started", new { id = "w1", type = "function_call", name = "write_stdin", session_id = 41 }))
+            .Append(CodexFrame(4, "item.started", new { id = "w2", type = "function_call", name = "write_stdin", chars = "" }))
+            .Append(CodexFrame(5, "item.completed", new { id = "w1", type = "function_call", chars = "" }))
+            .Append(CodexFrame(5, "item.updated", new { id = "w2", type = "function_call", arguments = new { session_id = 42 } }))
+            .Append(CodexCompleted(T0.AddSeconds(6), "b", "dotnet test", 0))
+            .Append(CodexFrame(7, "item.completed", new { id = "w2", type = "function_call", name = "write_stdin" }))
+            .Append(Exited(T0.AddSeconds(8)));
+
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+
+        Assert.Equal(2, digest.Polling.Count);
+        Assert.Equal(1, Assert.Single(digest.Polling, p => p.CheckFamily == "dotnet build").EmptyWriteStdinCalls);
+        Assert.Equal(1, Assert.Single(digest.Polling, p => p.CheckFamily == "dotnet test").EmptyWriteStdinCalls);
+    }
+
+    [Fact]
+    public void Codex_LateCommandAndExitCodeSurviveASparseCompletion()
+    {
+        var lines = Started(T0)
+            .Append(CodexFrame(1, "item.started", new { id = "a", type = "command_execution", session_id = 41 }))
+            .Append(CodexFrame(2, "item.updated", new { id = "a", type = "command_execution", command = "dotnet build" }))
+            .Append(CodexFrame(3, "item.completed", new { id = "w", type = "function_call", name = "write_stdin", session_id = 41, chars = "" }))
+            .Append(CodexFrame(4, "item.updated", new { id = "a", type = "command_execution", exit_code = 124 }))
+            .Append(CodexFrame(5, "item.completed", new { id = "a", type = "command_execution" }))
+            .Append(Exited(T0.AddSeconds(6)));
+
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+
+        Assert.Equal(4, digest.CheckWallSeconds);
+        Assert.Equal("dotnet build", Assert.Single(digest.Polling).CheckFamily);
+        Assert.Equal("dotnet build", Assert.Single(digest.TimeoutReruns).CheckFamily);
+    }
+
+    [Fact]
+    public void Codex_FunctionExitCodeSurvivesASparseCompletion()
+    {
+        var lines = Started(T0)
+            .Append(CodexFrame(1, "item.updated", new { id = "w", type = "function_call", name = "write_stdin", chars = "q", exit_code = 1 }))
+            .Append(CodexFrame(2, "item.completed", new { id = "w", type = "function_call", name = "write_stdin" }));
+
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+
+        Assert.Equal(1, Assert.Single(digest.Calls).Failed);
+        Assert.Empty(digest.Polling);
+    }
+
+    private static (DateTime, string, string) CodexFrame(int second, string type, object item)
+        => (T0.AddSeconds(second), "stdout", JsonSerializer.Serialize(new { type, item }));
+
     [Fact]
     public void RepeatedReads_MasksTheEntireExternalPathIncludingSpacesInEveryDigestField()
     {
