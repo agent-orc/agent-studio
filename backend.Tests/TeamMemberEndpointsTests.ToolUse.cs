@@ -185,6 +185,9 @@ public sealed partial class TeamMemberEndpointsInstallationTests : TeamMemberEnd
         Directory.CreateDirectory(groundDir);
         await File.WriteAllBytesAsync(Path.Combine(groundDir, claim.ClaimToken + ".json"), body);
 
+        var ledger = services.GetRequiredService<ToolUseFindingLedger>();
+        var key = ToolUseFindingKey.For("G5", "agent-check build");
+        ledger.Publish(workspace, digestView.ScopeKey!, key, "pit_1", TeamMemberItemKinds.Finding, now);
         var query = new TeamMemberToolUseQuery("finding", FindingId: "finding-7");
         var request = new TeamMemberLeaseToolUseRequest(runner.Runner.Id, workspace, admitted.Key, claim.ClaimToken!, query);
         const string path = TeamMemberToolUseOperation.RunnerPath;
@@ -196,8 +199,16 @@ public sealed partial class TeamMemberEndpointsInstallationTests : TeamMemberEnd
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
         for (var turn = 0; turn < 2; turn++)
         {
-            var result = await ReadOk(client.PostAsJsonAsync(path, request));
-            Assert.Empty(result.GetProperty("history").EnumerateArray());
+            var result = await ReadOk(client.PostAsJsonAsync(path, turn == 0 ? request :
+                request with { Query = new("finding", FindingId: key.FindingId) }));
+            if (turn == 0) Assert.Empty(result.GetProperty("history").EnumerateArray());
+            else
+            {
+                var history = Assert.Single(result.GetProperty("history").EnumerateArray());
+                Assert.Equal(key.FindingId, history.GetProperty("findingId").GetString());
+                Assert.Equal("new", history.GetProperty("state").GetString());
+                Assert.Equal("pit_1", Assert.Single(history.GetProperty("itemIds").EnumerateArray()).GetString());
+            }
         }
         using var limit = await client.PostAsJsonAsync(path, request);
         Assert.Equal(HttpStatusCode.Conflict, limit.StatusCode);

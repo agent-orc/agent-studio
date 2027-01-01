@@ -166,6 +166,17 @@ Git ancestry, so moving or completing a card cannot rewrite test evidence.
 Normal writers use `POST /api/projects/{project}/test-runs` and
 `PUT /api/projects/{project}/test-runs/{runId}`.
 
+### Tool-use evidence and findings
+
+The installation state tree holds `tool-use-digest/yyyy-MM-dd.jsonl` and
+`tool-use-findings/<workspace-id>.json` side by side. Digest version 2 adds
+`checksByFamily`, `failedChecksByFamily` and `checkSecondsByFamily`. Older rows
+still load and the run-time backfill can rebuild their family counts.
+The finding file is an atomically replaced array keyed by project scope and
+finding ID. A missing file starts an empty ledger. A malformed file stops
+the update. The ledger contains identifiers, timestamps and numerical
+measurements only. See [Finding publication and measurement](../domains/runner.md#tool-use-evidence-and-reads).
+
 ### Tool-use outlier events
 
 The installation's `tool-use-digest/outliers/` directory holds the UTC

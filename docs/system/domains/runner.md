@@ -756,6 +756,37 @@ the same instance and activation revision. A failed daily run leaves the line
 available for retry. Later daily prompts omit the section. The warden stays
 at A1 with up to six proposals and three draft cards per week.
 
+**Finding publication and measurement (D7).** The weekly source supplies
+`current.findingKeys` and `current.openFindings`. Copy the supplied
+`findingId` onto a finding and its proposal (including a draft card) and
+cite `tool-use-digest`. Other items omit this optional property. Studio
+rejects an unsupported kind, unknown ID or missing measured citation with
+`tool-use-finding-invalid`. Each ID uses `tuf-<class>-<hash>`. The hash is
+the first eight lowercase hex digits of SHA-256 over the UTF-8 class,
+a newline and the classifier's check family. A wrapper change keeps the ID.
+
+The ledger links published item IDs in the workspace and evidence scope.
+Promotion supplies the card key. At the next digest the integration claim
+supplies the carrying merge and its time. The baseline uses the seven
+days immediately before that time, backfilled from run-time evidence as
+needed. The first full investigation week after the merge with at least
+20 distinct attempts using the family supplies the comparison. Attempts
+belong to the half-open window containing their start. G5 counts the
+family's timeout reruns over its checks. G1 counts failed calls over calls.
+G4 uses the runner's repeated-status share for attempts containing the
+family and reporting commands. G7 divides the family's check wall time by
+total attempt wall time. Family `all` covers the whole attempt population.
+
+The entry moves from `new` to `proposed` to `fix-landed`. Missing baselines,
+empty denominators and sparse weeks keep it pending. Studio records
+`improved` for a share at most half the baseline or strictly below the
+class threshold (G5 10%, G4 30%, G1 15%, G7 85%). Otherwise it records
+`not-improved` and publishes `tool-use.finding-not-improved` with floor 60.
+The weekly report carries the measured comparison in `tool-use`. The current
+view lists the ID, class, family, metric, before and after shares and state
+for open findings. Resolving the finding once all linked items are decided
+closes it. A later proposal preserves the prior comparison.
+
 #### Tool-use outlier alarms
 
 After each recent digest append, Studio counts distinct attempts for that
@@ -796,8 +827,12 @@ the runner session with `team-member-tool-use-turn-limit`.
   `durationMs` and `outputBytes`. Missing measurements are null.
 - `{"operation":"tool-use.read","query":{"kind":"finding","findingId":"..."}}`
   accepts 1 to 128 ASCII letters, digits, periods, underscores or hyphens.
-  The server returns empty `history` until the finding ledger ships. Each response contains both
-  arrays, with the unused one empty.
+  The server matches both the saved and live project set in the workspace.
+  `history` contains the matching ledger record with its item IDs, card key,
+  fix commit and time, state, earlier fixes and the two measurements. Each
+  measurement gives `since`, `until`, `attempts` and `share`. A missing or
+  out-of-scope ID returns empty history. Both response arrays are present,
+  with the unused one empty.
 
 A missing or mismatched runner identity returns 401. A stale claim or exhausted
 read budget returns 409. A missing lease capability, activation right or live

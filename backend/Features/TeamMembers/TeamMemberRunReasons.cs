@@ -122,6 +122,7 @@ public static class TeamMemberRunReasons
         ["measurement-unverified"] = "The answer contained a figure without proof.",
         ["project-out-of-scope"] = OutsideScope,
         ["area-out-of-scope"] = OutsideScope,
+        ["tool-use-finding-invalid"] = "The finding ID must match the supplied tool-use evidence.",
         ["area-out-of-focus"] = OutsideScope,
         ["duplicate-in-response"] = "The answer contained the same entry twice.",
         ["duplicate-existing-item"] = AlreadyKnown,

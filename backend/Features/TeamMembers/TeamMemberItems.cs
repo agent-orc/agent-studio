@@ -32,6 +32,8 @@ public sealed record TeamMemberItemDraftV1(string Kind, string Title, string Bod
     string? DraftTitle = null, string? DraftPrompt = null, string? Area = null)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FindingId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<DecisionCitationV1>? Citations { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DesignWalkProposalEvidence? DesignWalk { get; init; }
@@ -152,6 +154,9 @@ public static class TeamMemberFingerprint
 
     public static string Compute(TeamMemberItemDraftV1 draft, TeamMemberGroundsV1? grounds = null)
     {
+        if (draft.FindingId is { } finding)
+            return WatcherFingerprint.Compute(TeamMemberDataNames.LegacyKind, draft.Project ?? "_workspace",
+                $"{draft.Kind}:{finding}:{draft.FingerprintKey.Trim().ToLowerInvariant()}");
         if (draft.EnvironmentPaths is { } paths)
             return WatcherFingerprint.Compute(TeamMemberDataNames.LegacyKind, draft.Project ?? "_workspace",
                 JsonSerializer.Serialize(new { draft.Kind, draft.Title, draft.Body, Paths = paths.Order(StringComparer.Ordinal) }));

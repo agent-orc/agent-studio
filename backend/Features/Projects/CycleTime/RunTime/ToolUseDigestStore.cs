@@ -120,9 +120,10 @@ public sealed partial class ToolUseDigestStore
         return latest.Values.ToList();
     }
 
-    /// <summary>Attempt ids already stored in <c>[from, to)</c>, for the backfill's missing-item check.</summary>
+    /// <summary>Current-format attempts in <c>[from, to)</c>. Backfill older rows to recover family counts.</summary>
     public IReadOnlySet<string> ExistingAttemptIds(DateTime from, DateTime to)
-        => Read(from, to).Select(d => d.AttemptId).ToHashSet(StringComparer.Ordinal);
+        => Read(from, to).Where(d => d.BuilderVersion >= ToolUseDigestBuilder.Version)
+            .Select(d => d.AttemptId).ToHashSet(StringComparer.Ordinal);
 
     private IReadOnlyList<ToolUseDigest> ReadFile(string path)
     {
