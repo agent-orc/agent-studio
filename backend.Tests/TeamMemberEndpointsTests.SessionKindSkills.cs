@@ -99,6 +99,7 @@ public sealed partial class TeamMemberEndpointsSteeringTests
         var later = occurrences.BuildGrounds(next with { WindowEndUtc = next.WindowEndUtc.AddDays(1) },
             member, tomorrow.AddDays(1));
         Assert.DoesNotContain(later.Sources, source => source.Kind == "tool-use");
+        AssertToolUseReducesDecisionBudget(services, next, member, tomorrow, "tool-use");
     }
 
     [Fact]

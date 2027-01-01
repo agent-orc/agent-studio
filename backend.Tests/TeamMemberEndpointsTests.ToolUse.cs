@@ -108,10 +108,40 @@ public sealed partial class TeamMemberEndpointsInstallationTests : TeamMemberEnd
         }
         using var limit = await client.PostAsJsonAsync(path, request);
         Assert.Equal(HttpStatusCode.Conflict, limit.StatusCode);
+        AssertToolUseReducesDecisionBudget(services, weekly, activation, now, "typed-fact");
         var principal = security.FindTeamMemberPrincipal(workspace, activation.InstanceId ?? activation.TeamMemberId)!;
         var grant = Assert.Single(security.ListStandingGrants(principal.Id));
         security.RevokeStandingGrant(grant.Id, new("Grant withdrawn"), principal.CreatedBy!);
         using var denied = await client.PostAsJsonAsync(path, request);
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+    }
+}
+
+public abstract partial class TeamMemberEndpointsTests
+{
+    private protected static void AssertToolUseReducesDecisionBudget(IServiceProvider services,
+        TeamMemberOccurrenceReceipt receipt, TeamMemberActivationV1 activation, DateTime now, string extraKind)
+    {
+        var occurrences = services.GetRequiredService<TeamMemberOccurrenceService>();
+        var items = services.GetRequiredService<TeamMemberItemStore>();
+        var manual = receipt with { TriggerRefs = ["manual"] };
+        var proposal = new TeamMemberItemDraftV1(TeamMemberItemKinds.Proposal, "Retry checks",
+            "Review the timeout.", null, [], 2, 2, .5, "retry-checks");
+        var item = items.Upsert(receipt.WorkspaceId, receipt.TeamMemberId, receipt.RoleId, receipt.Key, proposal, 0, now);
+
+        // Fill the decision share exactly when the digest is the only tool-use source.
+        var baseline = occurrences.BuildGrounds(manual, activation, now);
+        var digest = Assert.Single(baseline.Sources, source => source.ToolUseDigest is not null);
+        var json = JsonSerializerOptions.Web;
+        var share = (18_000 - JsonSerializer.SerializeToUtf8Bytes(digest, json).Length - 1) / 10;
+        var decision = new TeamMemberGroundDecisionV1(item.Id, item.Kind, item.Title, "rejected", "");
+        var used = JsonSerializer.SerializeToUtf8Bytes(new { decisions = new[] { decision } }, json).Length - 1;
+        items.RecordDecision(receipt.WorkspaceId, item.Id, "rejected", new string('x', share - used), now);
+        Assert.Single(occurrences.BuildGrounds(manual, activation, now).Decisions!);
+
+        var grounds = occurrences.BuildGrounds(receipt, activation, now);
+        Assert.Contains(grounds.Sources, source => source.Kind == extraKind);
+        Assert.Contains(item.Id, grounds.OmittedSources);
+        Assert.Null(grounds.Decisions);
     }
 }

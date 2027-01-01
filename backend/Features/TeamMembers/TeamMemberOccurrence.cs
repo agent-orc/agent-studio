@@ -1988,16 +1988,21 @@ public sealed partial class TeamMemberOccurrenceService
         if (HoldsToolUseRead(activation) &&
             _security.HasLiveTeamMemberGrant(receipt.WorkspaceId, activation.InstanceId ?? activation.TeamMemberId))
         {
+            void ReserveToolUseSource(TeamMemberGroundsSourceV1 source)
+            {
+                sources.Insert(0, source);
+                sourceByteLimit -= JsonSerializer.SerializeToUtf8Bytes(source, StrictJson).Length + 1;
+            }
+
             if (ToolUseSource(receipt, activation, toolUseReadSupported, StrictJson) is { } digest)
             {
                 if (TeamMemberSchedulingService.IsInvestigation(receipt) &&
                     TimeoutRerunSource(activation.Descriptor, digest.ToolUseDigest!) is { } fact)
-                    sources.Insert(0, fact);
-                sources.Insert(0, digest);
-                sourceByteLimit -= JsonSerializer.SerializeToUtf8Bytes(digest, StrictJson).Length + 1;
+                    ReserveToolUseSource(fact);
+                ReserveToolUseSource(digest);
             }
             if (WeeklyToolUseSection(receipt, activation) is { } section)
-                sources.Insert(0, section);
+                ReserveToolUseSource(section);
         }
         var (decisionHistory, decisionBytes) = TeamMemberGroundsPolicy.DecisionGrounds(decisions, sourceByteLimit, StrictJson, omissions);
         var (pickedNotes, noteBytes) = TeamMemberGroundsPolicy.NoteGrounds(availableNotes, activation.Scope.Areas,
