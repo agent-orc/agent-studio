@@ -62,6 +62,50 @@ public class AnalysisReportStoreTests : IDisposable
         Assert.Equal(ReportParseStatus.Structured, loaded[0].ParseStatus);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AppendAsync_AfterInterruptedIndexWrite_NextReportSurvivesRestart(bool partialRow)
+    {
+        const string project = "agent-taskboard";
+        var first = NewReport("01HX0000000000000000000013", "queue-health");
+        var next = NewReport("01HX0000000000000000000014", "queue-health");
+        var store = new ReportStore<AnalysisReport>();
+        await store.AppendAsync(_workspace, project, first, MarkdownBody(first));
+        var index = ReportPaths.IndexFile(ReportKind.Analysis, _workspace, project);
+        if (partialRow)
+            File.AppendAllText(index, "{\"reportId\":\"partial");
+        else
+            File.WriteAllText(index, File.ReadAllText(index).TrimEnd());
+
+        var restarted = new ReportStore<AnalysisReport>();
+        Assert.Equal(2, await restarted.AppendAsync(_workspace, project, next, MarkdownBody(next)));
+
+        var fresh = new ReportStore<AnalysisReport>();
+        Assert.Equal(new[] { first.ReportId, next.ReportId },
+            fresh.Snapshot(_workspace, project).Select(r => r.ReportId));
+        Assert.Equal(MarkdownBody(next), fresh.ReadMarkdown(_workspace, project, next.ReportId));
+    }
+
+    [Fact]
+    public async Task AppendAsync_SimultaneousRunsOfSameTopic_ReloadBothBodies()
+    {
+        const string project = "agent-taskboard";
+        var store = new ReportStore<AnalysisReport>();
+        var first = NewReport("01HX0000000000000000000015", "queue-health");
+        var second = NewReport("01HX0000000000000000000016", first.Topic) with { Summary = "Second run" };
+
+        var versions = await Task.WhenAll(
+            store.AppendAsync(_workspace, project, first, MarkdownBody(first)),
+            store.AppendAsync(_workspace, project, second, MarkdownBody(second)));
+
+        Assert.Equal(new long[] { 1, 2 }, versions.Order());
+        var fresh = new ReportStore<AnalysisReport>();
+        Assert.Equal(2, fresh.Snapshot(_workspace, project).Count);
+        Assert.Equal(MarkdownBody(first), fresh.ReadMarkdown(_workspace, project, first.ReportId));
+        Assert.Equal(MarkdownBody(second), fresh.ReadMarkdown(_workspace, project, second.ReportId));
+    }
+
     [Fact]
     public async Task AppendAsync_RejectsReportWithMissingMarkdownBody()
     {

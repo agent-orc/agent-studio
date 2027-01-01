@@ -1,0 +1,60 @@
+@if (points().length < 2) {
+  <section class="deck-panel">
+    <h2>One more state needed</h2>
+    <p>The first full check in the next five-day period adds the next state.</p>
+  </section>
+} @else {
+  <section class="deck-panel line">
+    <h2>{{ summary() }}</h2>
+    <p class="note">Each chart fits its own range. Select a date to compare all six values.</p>
+    <span
+      >{{ points()[0].bucketStart | date: 'd MMM y' : 'UTC' }} to
+      {{ points()[last()].bucketStart | date: 'd MMM y' : 'UTC' }}</span
+    >
+  </section>
+  <div class="charts">
+    @for (chart of charts(); track chart.title) {
+      <section class="deck-panel">
+        <div class="line">
+          <h2>{{ chart.title }}</h2>
+          <b
+            >{{ (chart.values[0] | number: '1.0-2') ?? 'not measured' }} →
+            {{ (chart.values[last()] | number: '1.0-2') ?? 'not measured' }}</b
+          >
+        </div>
+        <div class="plot">
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            <path [attr.d]="chart.path" vector-effect="non-scaling-stroke" />
+          </svg>
+          @for (dot of chart.dots; track dot.bucket; let i = $index) {
+            <button
+              type="button"
+              class="point"
+              [attr.data-testid]="'trend-state-'+dot.bucket"
+              [class.highlighted]="i === active()"
+              [style.left.%]="dot.x"
+              [style.width.%]="100 / points().length"
+              [attr.aria-label]="describe(chart.title, i, dot.v)"
+              (focus)="selected.set(dot.bucket)"
+              (pointerenter)="selected.set(dot.bucket)"
+              (click)="selected.set(dot.bucket)"
+            >
+              @if (dot.y !== null) {
+                <span [style.top.%]="dot.y"></span>
+              }
+            </button>
+          }
+        </div>
+        @let state = points()[active()];
+        <p class="line note">
+          {{ state.bucketStart | date: 'd MMM y' : 'UTC' }}
+          <code data-testid="trend-commit">{{
+            state.commit?.slice(0, 9) ||
+              (active() === last() ? data().commit.slice(0, 9) : 'Commit unavailable')
+          }}</code>
+          <b>{{ (chart.values[active()] | number: '1.0-2') ?? 'not measured' }}</b>
+        </p>
+      </section>
+    }
+  </div>
+}

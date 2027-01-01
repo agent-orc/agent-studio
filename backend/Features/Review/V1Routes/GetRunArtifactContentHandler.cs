@@ -17,9 +17,11 @@ internal sealed class GetRunArtifactContentHandler(RunScreenshotCatalog catalog)
         if (screenshots.FirstOrDefault(item => string.Equals(item.ArtifactId, artifactId, StringComparison.Ordinal))
             is not { } screenshot)
             return Results.NotFound(new Contract.ApiError("artifact-not-found", "Artifact was not found."));
-        if (screenshot.File.Length > Contract.VisualReviewEvidence.MaximumImageBytes)
+        var limit = screenshot.Name == AgentStudio.Tasks.PicturePairFile.RelativePath
+            ? AgentStudio.Tasks.PicturePairFile.MaximumBytes : Contract.VisualReviewEvidence.MaximumImageBytes;
+        if (screenshot.File.Length > limit)
             return Results.Json(new Contract.ApiError("artifact-too-large",
-                    $"The picture has {screenshot.File.Length} bytes; the limit is {Contract.VisualReviewEvidence.MaximumImageBytes}."),
+                    $"The picture has {screenshot.File.Length} bytes; the limit is {limit}."),
                 statusCode: StatusCodes.Status413PayloadTooLarge);
 
         var bytes = File.ReadAllBytes(screenshot.File.FullName);

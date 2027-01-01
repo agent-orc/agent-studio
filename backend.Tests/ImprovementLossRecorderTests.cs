@@ -174,6 +174,26 @@ public sealed class ImprovementLossRecorderTests : IDisposable
         Assert.Contains(path, Assert.Single(UnreadableLogs()));
     }
 
+    [Theory]
+    [InlineData("""{"day":"2026-12-27","finishedCards":2}""")]
+    [InlineData("""{"day":"2026-12-27","losses":[null],"excludedHours":{}}""")]
+    [InlineData("""{"day":"2026-12-26","losses":[],"excludedHours":{}}""")]
+    public void A_partial_list_cannot_hide_the_last_good_day_or_prevent_recomputation(string content)
+    {
+        var project = Project("Open");
+        var day = new DateOnly(2026, 12, 27);
+        _store.Write(project.Id, List(day.AddDays(-1)));
+        var path = Path.Combine(_store.Root, project.Id, "2026-12-27.json");
+        File.WriteAllText(path, content);
+
+        Assert.Null(_store.Read(project.Id, day));
+        Assert.Equal(day.AddDays(-1), _store.ReadNewest(project.Id)!.Day);
+        var recorder = Recorder(new CountingLosses(), "2026-12-27T05:00:00Z");
+        Assert.Equal(1, recorder.Sweep(default));
+        Assert.Empty(_store.Read(project.Id, day)!.Losses);
+        Assert.Equal(0, recorder.Sweep(default));
+    }
+
     [Fact]
     public void A_broken_file_of_the_due_day_is_replaced()
     {

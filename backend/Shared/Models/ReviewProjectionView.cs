@@ -20,6 +20,8 @@ public sealed record ReviewAspectVerdict
     public string? Reviewer { get; init; }
 }
 
+public sealed record ReviewRecheckView(string Id, string Disposition, string? Subject, string? Reason);
+
 /// <summary>
 /// One review round, from either plane, normalized to a single shape (AGT-2717).
 /// Every review surface (escalation banner, Evidence tab, Result header, board
@@ -53,6 +55,8 @@ public sealed record ReviewAttempt
 
     /// <summary>Empty for a local attempt; the local grade step carries no per-aspect breakdown.</summary>
     public IReadOnlyList<ReviewAspectVerdict> Aspects { get; init; } = [];
+
+    public IReadOnlyList<ReviewRecheckView>? FindingRechecks { get; init; }
 
     public string? SubjectSha { get; init; }
     public required string ReportRef { get; init; }

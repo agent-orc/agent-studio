@@ -1,5 +1,6 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal, type WritableSignal } from '@angular/core';
+import { Subject, takeUntil } from 'rxjs';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/pending-button.directive';
 import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -41,7 +42,8 @@ export class RunDistributionComponent {
   protected readonly activeRead = this.read<CardMove[]>('/api/quota-distribution/active');
   protected readonly stepsRead = this.read<StepMove[]>('/api/quota-distribution/step-moves');
   protected readonly roundsRead = this.read<DistributionRound[]>(`/api/quota-distribution/rounds?limit=${ROUND_LIMIT}`);
-  protected readonly modeRead = this.read<DistributionModeState>(MODE_PATH);
+  private readonly modeSaved = new Subject<void>();
+  protected readonly modeRead = firstLoad(this.http.get<DistributionModeState>(MODE_PATH).pipe(takeUntil(this.modeSaved)), REFRESH_MS);
   /** The count of active moves adds both groups, so it needs both answers. */
   protected readonly movesRead = combineReads(this.activeRead, this.stepsRead);
   /** The time of the oldest values shown while a refresh fails. */
@@ -146,6 +148,8 @@ export class RunDistributionComponent {
     this.modePending.set(true);
     this.http.put<{ mode: string }>(MODE_PATH, { mode }).subscribe({
       next: saved => {
+        // Discard any poll started before the save. The next minute starts a fresh read.
+        this.modeSaved.next();
         this.mode.set(saved.mode);
         this.modePending.set(false);
       },

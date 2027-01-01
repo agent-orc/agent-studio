@@ -425,8 +425,11 @@ function projectNameMap(cost: UsageCostProjection | null | undefined): Map<strin
   return new Map((cost?.projects ?? []).filter(p => p.projectId).map(p => [p.projectId!, p.name]));
 }
 
+const USD_DECIMAL = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 2 });
+
 function cents(value: number): number {
-  return Math.round(value * 100);
+  // Round the decimal amount before scaling. Multiplication can turn 1.005 into 100.49999999999999.
+  return Math.round(Number(USD_DECIMAL.format(value)) * 100);
 }
 
 function centsText(value: number): string {

@@ -531,29 +531,19 @@ public sealed class BackendCarExecutionParityTests : IDisposable
         // no process is live.
         RequireNode();
         var fixture = Fixture.Load("p22-rate-limit.codex.fixture");
-        var now = new DateTime(2026, 12, 22, 12, 0, 0, DateTimeKind.Utc);
         var lastFrame = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var probeReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var quota = new CodingAgentRunner.Quota.QuotaService([new ResetSoonProbe(CliTypes.Codex, now, probeReady.Task)]);
         var stopAccepted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var run = await StartFixtureAsync(
             fixture,
             new RunSettings
             {
                 JobKey = "car-quota-wait-stop",
-                WaitOnQuota = new WaitOnQuotaOptions
+                WaitOnQuota = QuotaWait(probeReady.Task, () =>
                 {
-                    Enabled = true,
-                    Threshold = TimeSpan.FromMinutes(30),
-                    QuotaService = quota,
-                    TimeProvider = new FakeTimeProvider(now),
-                    DelayAsync = (_, ct) =>
-                    {
-                        // Fail immediately if the bridge queued the event for a later line.
-                        stopAccepted.TrySetResult(false);
-                        return Task.Delay(Timeout.InfiniteTimeSpan, ct);
-                    },
-                },
+                    // Fail immediately if the bridge queued the event for a later line.
+                    stopAccepted.TrySetResult(false);
+                }),
             },
             onRunEvent: (service, key, evt) =>
             {
@@ -570,6 +560,76 @@ public sealed class BackendCarExecutionParityTests : IDisposable
         probeReady.SetResult();
         Assert.True(await stopAccepted.Task.WaitAsync(TimeSpan.FromSeconds(20)),
             "Stop was not accepted from QuotaWaitStarted before the delay.");
+        await AssertStoppedAndSlotFreeAsync(run);
+    }
+
+    [SkippableFact]
+    public async Task Car_quota_wait_stops_the_live_cli_before_user_stop_and_frees_the_slot()
+    {
+        RequireNode();
+        var lastFrame = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probeReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waitStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delayStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var run = await StartFixtureAsync(
+            Fixture.Load("p22-rate-limit.codex.fixture"),
+            new RunSettings
+            {
+                FakeEnvironment = new Dictionary<string, string> { ["FAKE_CLI_HOLD_OPEN"] = "1" },
+                WaitOnQuota = QuotaWait(probeReady.Task, () => delayStarted.TrySetResult()),
+            },
+            onRunEvent: (_, _, evt) =>
+            {
+                if (evt is CliRunEvent.TurnFailed) lastFrame.TrySetResult();
+                if (evt is CliRunEvent.QuotaWaitStarted) waitStarted.TrySetResult();
+            });
+
+        var process = run.Spawner.SpawnedProcess!;
+        try
+        {
+            await lastFrame.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.False(process.HasExited, "The fixture must still be live when the quota probe answers.");
+            probeReady.SetResult();
+
+            await waitStarted.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.True(process.WaitForExit(10_000), "CAR did not stop the CLI for the quota wait.");
+            await delayStarted.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.False(run.Finished.IsCompleted);
+            Assert.True(run.Service.Stop(run.JobKey, RunStopReason.UserStop));
+        }
+        catch
+        {
+            run.Service.Stop(run.JobKey, RunStopReason.UserStop);
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            }
+            throw;
+        }
+
+        await AssertStoppedAndSlotFreeAsync(run);
+    }
+
+    private static WaitOnQuotaOptions QuotaWait(Task probeReady, Action delayStarted)
+    {
+        var now = new DateTime(2026, 12, 22, 12, 0, 0, DateTimeKind.Utc);
+        return new WaitOnQuotaOptions
+        {
+            Enabled = true,
+            Threshold = TimeSpan.FromMinutes(30),
+            QuotaService = new CodingAgentRunner.Quota.QuotaService([new ResetSoonProbe(CliTypes.Codex, now, probeReady)]),
+            TimeProvider = new FakeTimeProvider(now),
+            DelayAsync = (_, ct) =>
+            {
+                delayStarted();
+                return Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            },
+        };
+    }
+
+    private async Task AssertStoppedAndSlotFreeAsync(StartedRun run)
+    {
         var final = await run.Finished.WaitAsync(TimeSpan.FromSeconds(20));
 
         Assert.Equal(RunStatuses.Stopped, final.Status);

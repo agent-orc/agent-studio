@@ -70,6 +70,20 @@ describe('line', () => {
     expect(lineLayout(chart, labelsOf(chart), 260, 'small')).toMatchObject({ beforePath: null, axis: [], levels: [], values: [], height: 62 });
   });
 
+  it('widens the range for a negative value and a thousandfold peak', () => {
+    const chart: ChartOf<'line'> = {
+      form: 'line', unit: '%', min: 0, max: 10,
+      points: [{ label: 'Mon', value: 2 }, { label: 'Tue', value: -2 }, { label: 'Thu', value: 2000 }, { label: 'Fri', value: 2 }],
+    };
+    const layout = lineLayout(chart, labelsOf(chart), 326, 'large');
+    expect(layout.hits).toHaveLength(4);
+    expect(layout.levels.map(level => level.text)).toEqual(['-2', '999', '2,000']);
+    expect(layout.dataEnd!.y).toBeCloseTo(147.73, 2);
+    expect(layout.dataPath).toContain(' 148.0L');
+    expect(layout.dataPath).toContain(' 14.0L');
+    expect(layout.axis.map(label => label.text)).toEqual(['Mon', 'Tue', 'Thu', 'Fri']);
+  });
+
   it('draws one point, only zeros and values beyond the range without leaving the chart', () => {
     const one = lineLayout(edge('one', 'line'), ['Mon'], 440, 'large');
     expect(one.dataPath).toBeNull();

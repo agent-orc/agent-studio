@@ -165,6 +165,48 @@ public sealed class CodeQualityEndpointsTests : IDisposable
     }
 
     [Fact]
+    public void Coverage_with_a_utf8_bom_survives_restart_replay_and_pruning()
+    {
+        var store = new CodeQualityStore(_root, _clock);
+        var run = Run(Sha1, _clock.GetUtcNow());
+        store.SaveCoverage("demo", run);
+        var path = Assert.Single(Directory.GetFiles(Path.Combine(_root, "demo", "coverage")));
+        System.IO.File.WriteAllText(path, System.IO.File.ReadAllText(path), System.Text.Encoding.UTF8);
+        System.IO.File.SetLastWriteTimeUtc(path, run.MeasuredAtUtc.UtcDateTime.AddDays(-366));
+        store.SaveCoverage("demo", Run(Sha1, run.MeasuredAtUtc.AddHours(-1)));
+
+        var restarted = new CodeQualityStore(_root, _clock);
+        Assert.Equal(run.MeasuredAtUtc, restarted.Coverage("demo", Sha1)?.MeasuredAtUtc);
+        restarted.SaveCoverage("demo", run with { IncompleteSuites = ["cart-unit"] });
+        Assert.Empty(restarted.Coverage("demo", null)!.IncompleteSuites);
+        restarted.Prune();
+        Assert.Equal(run.MeasuredAtUtc, restarted.Coverage("demo", null)?.MeasuredAtUtc);
+    }
+
+    [Fact]
+    public void Damaged_coverage_keeps_the_last_readable_run_until_replay()
+    {
+        var store = new CodeQualityStore(_root, _clock);
+        var first = Run(Sha1, _clock.GetUtcNow());
+        var second = Run(Sha1, first.MeasuredAtUtc.AddHours(1));
+        store.SaveCoverage("demo", first);
+        store.SaveCoverage("demo", second);
+        var newest = Directory.GetFiles(Path.Combine(_root, "demo", "coverage")).Order(StringComparer.Ordinal).Last();
+        System.IO.File.WriteAllText(newest, """{"commit":""");
+
+        var restarted = new CodeQualityStore(_root, _clock);
+        Assert.Equal(first.MeasuredAtUtc, restarted.Coverage("demo", Sha1)!.MeasuredAtUtc);
+        restarted.SaveCoverage("demo", second);
+        Assert.Equal(second.MeasuredAtUtc, restarted.Coverage("demo", Sha1)!.MeasuredAtUtc);
+        System.IO.File.WriteAllText(newest, "");
+        Assert.Equal(first.MeasuredAtUtc, restarted.Coverage("demo", null)!.MeasuredAtUtc);
+        Assert.Null(restarted.Coverage("demo", Sha1)!.ScheduledSuites);
+        _clock.Advance(TimeSpan.FromDays(366));
+        restarted.Prune();
+        Assert.Equal(first.MeasuredAtUtc, restarted.Coverage("demo", null)!.MeasuredAtUtc);
+    }
+
+    [Fact]
     public void Read_prefers_the_same_commit_after_restart_and_suppresses_a_different_base()
     {
         var store = new CodeQualityStore(_root, _clock);
@@ -349,6 +391,60 @@ public sealed class CodeQualityEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Simultaneous_measurements_of_one_commit_publish_one_complete_record()
+    {
+        var store = new CodeQualityStore(_root, _clock);
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<(string Path, CodeQualityStore.SaveResult Result)> Save(string path)
+        {
+            var measurement = Measurement(Sha1, [File(path)]);
+            await start.Task;
+            return (path, store.Save("demo", measurement));
+        }
+
+        var attempts = Task.WhenAll(Save("first.cs"), Save("second.cs"));
+        start.SetResult();
+        var results = await attempts;
+
+        var winner = Assert.Single(results, attempt => attempt.Result == CodeQualityStore.SaveResult.Stored);
+        Assert.Single(results, attempt => attempt.Result == CodeQualityStore.SaveResult.Replay);
+        var latest = new CodeQualityStore(_root, _clock).Latest("demo")!;
+        Assert.Equal(winner.Path, Assert.Single(latest.Measurement.Files).Path);
+    }
+
+    [Fact]
+    public async Task Rejects_an_invalid_trend_before_storage_and_accepts_a_retry_with_legacy_points()
+    {
+        var runner = new RunnerPrincipal("runner-1", "runner-1", "credential", new HashSet<string>()) { Projects = ["demo"] };
+        await using var factory = Host(runner);
+        var project = Project(factory.Services);
+        using var client = Client(factory);
+        var path = $"/api/runner/code-quality/projects/{project}/measurements";
+        var older = new TrendPoint(new(2026, 5, 27), 10, 4, 1, 2, 0, 0);
+        var current = older with { BucketStart = new(2026, 6, 1), Commit = Sha1 };
+        var measurement = Measurement(Sha1);
+        foreach (var invalid in new MeasurementResult[]
+        {
+            measurement with { Trend = [older, current with { Commit = "abc" }] },
+            measurement with { Trend = [older, current with { Commit = new string('z', 40) }] },
+            measurement with { Trend = [null!] },
+            measurement with { Trend = null! },
+        })
+        {
+            using var response = await client.PostAsJsonAsync(path, invalid);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        }
+        Assert.Null(factory.Services.GetRequiredService<CodeQualityStore>().Latest(project));
+
+        var payload = JsonSerializer.SerializeToNode(measurement with { Trend = [older, current] }, JsonSerializerOptions.Web)!;
+        payload["trend"]![0]!.AsObject().Remove("commit");
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync(path, payload)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync(path, payload)).StatusCode);
+        var latest = await client.GetFromJsonAsync<CodeQualityLatestResponse>($"/api/projects/{project}/code-quality/latest");
+        Assert.Equal(new[] { older, current }, latest!.Trend);
+    }
+
+    [Fact]
     public async Task Replaying_the_same_commit_keeps_the_first_record()
     {
         var runner = new RunnerPrincipal("runner-1", "runner-1", "credential", new HashSet<string>()) { Projects = ["demo"] };
@@ -410,6 +506,35 @@ public sealed class CodeQualityEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Page_reads_match_the_serialized_project_fixture()
+    {
+        var runner = new RunnerPrincipal("runner-1", "runner-1", "credential", new HashSet<string>()) { Projects = ["demo"] };
+        await using var factory = Host(runner);
+        var project = Project(factory.Services);
+        using var client = Client(factory);
+        var measurement = Measurement(Sha1,
+            [File("src/Widget.cs") with { Lines = 530, Branches = 12, Uses = ["src/Data.cs"], UsedBy = ["src/App.cs"], TestFilesNamingIt = ["tests/Widget.cs"] }],
+            [new("file-too-long", "src/Widget.cs", "Backend", true, false)]) with
+        {
+            BaseCommit = Sha2, BaseLabel = "Deploy 100",
+            Parts = [new("Backend", new PartSnapshot(1, 530, 0, 530, 530, 3, 10, 0, 0, 1, 0,
+                12, 0, 0, 0, 0, 1, 1, 21, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), null)],
+            Rings = [new("Backend", ["Data", "Widgets"], [new("Data", "Widgets", 1, 1)])],
+            PointsToTrouble = [new("changes", 83)],
+            Trend = [new(new(2026, 6, 1), 530, 21, 1, 12, 0, 1, Sha1)],
+        };
+        var post = await client.PostAsJsonAsync($"/api/runner/code-quality/projects/{project}/measurements", measurement);
+        post.EnsureSuccessStatusCode();
+        var fixture = Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "testdata", "code-quality.json");
+        var responses = new Dictionary<string, JsonElement>();
+        foreach (var endpoint in new[] { "latest", "files", "dependencies", "findings" })
+            responses[endpoint] = await client.GetFromJsonAsync<JsonElement>($"/api/projects/{project}/code-quality/{endpoint}");
+        using var expected = JsonDocument.Parse(await System.IO.File.ReadAllTextAsync(fixture));
+        var actual = JsonSerializer.SerializeToElement(responses);
+        Assert.True(JsonElement.DeepEquals(expected.RootElement, actual), actual.GetRawText());
+    }
+
+    [Fact]
     public async Task Files_endpoint_pages_and_transposes_columns()
     {
         var runner = new RunnerPrincipal("runner-1", "runner-1", "credential", new HashSet<string>()) { Projects = ["demo"] };
@@ -426,6 +551,9 @@ public sealed class CodeQualityEndpointsTests : IDisposable
         Assert.Equal(5, page!.Total);
         Assert.Equal(2, page.Path.Count);
         Assert.Equal(page.Path.Count, page.Part.Count);
+        Assert.All(page.Uses, Assert.Empty);
+        Assert.Equal(new[] { 0, 0 }, page.UsedByCount);
+        Assert.Equal(new[] { 0, 0 }, page.DirectTestCount);
         Assert.Equal("backend/Widgets/File0.cs", page.Path[0]);
     }
 
@@ -447,7 +575,8 @@ public sealed class CodeQualityEndpointsTests : IDisposable
 
         var onlyNew = await client.GetFromJsonAsync<CodeQualityFindingsResponse>(
             $"/api/projects/{project}/code-quality/findings?state=new");
-        Assert.Equal(1, onlyNew!.Total);
+        Assert.Equal(Sha1, onlyNew!.Commit);
+        Assert.Equal(1, onlyNew.Total);
         Assert.Equal("too-complex", onlyNew.Items[0].Rule);
 
         var invalid = await client.GetAsync($"/api/projects/{project}/code-quality/findings?state=bogus");
@@ -468,6 +597,26 @@ public sealed class CodeQualityEndpointsTests : IDisposable
         Assert.True(due!.Due);
         Assert.Null(due.BaseCommit);
         Assert.Null(due.BaseLabel);
+    }
+
+    [Fact]
+    public void Unreadable_pending_measurement_keeps_the_previous_pointer_and_allows_retry()
+    {
+        var store = new CodeQualityStore(_root, _clock);
+        store.Save("demo", Measurement(Sha1));
+        _clock.Advance(TimeSpan.FromHours(13));
+        Assert.Null(store.Reserve("demo", Sha2, _clock.GetUtcNow()).Reason);
+        System.IO.File.WriteAllText(Path.Combine(_root, "demo", Sha2 + ".json"), """{"project":""");
+
+        var restarted = new CodeQualityStore(_root, _clock);
+        restarted.Prune();
+        Assert.Equal(Sha1, restarted.Latest("demo")!.Measurement.Commit);
+        Assert.True(System.IO.File.Exists(Path.Combine(_root, "demo", "pending")));
+        _clock.Advance(TimeSpan.FromHours(13));
+        Assert.Null(restarted.Reserve("demo", Sha2, _clock.GetUtcNow()).Reason);
+        Assert.Equal(CodeQualityStore.SaveResult.Stored, restarted.Save("demo", Measurement(Sha2)));
+        Assert.False(System.IO.File.Exists(Path.Combine(_root, "demo", "pending")));
+        Assert.Equal(Sha2, new CodeQualityStore(_root, _clock).Latest("demo")!.Measurement.Commit);
     }
 
     [Fact]

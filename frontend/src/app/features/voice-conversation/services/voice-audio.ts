@@ -35,21 +35,31 @@ function refusal(error: unknown): string {
 @Injectable()
 export class VoiceAudio {
   /** Call it from a click: browsers start a sound output only for a gesture. */
-  async open(speech: (base64: string) => void, events: VoiceAudioEvents): Promise<VoiceAudioLine> {
+  async open(speech: (base64: string) => void, events: VoiceAudioEvents, signal: AbortSignal): Promise<VoiceAudioLine> {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('The microphone needs an HTTPS address.');
     const context = new AudioContext();
     let microphone: MediaStream | null = null;
+    const release = () => {
+      microphone?.getTracks().forEach(track => track.stop());
+      microphone = null;
+      if (context.state !== 'closed') void context.close();
+    };
+    signal.addEventListener('abort', release);
     try {
       microphone = await navigator.mediaDevices.getUserMedia({
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
+      signal.throwIfAborted();
       await context.audioWorklet.addModule('voice/microphone-worklet.js');
+      signal.throwIfAborted();
       await context.resume();
+      signal.throwIfAborted();
       return this.line(context, microphone, speech, events);
     } catch (error) {
-      microphone?.getTracks().forEach(track => track.stop());
-      void context.close();
+      release();
       throw new Error(refusal(error), { cause: error });
+    } finally {
+      signal.removeEventListener('abort', release);
     }
   }
 

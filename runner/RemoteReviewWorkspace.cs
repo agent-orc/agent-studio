@@ -429,6 +429,7 @@ public sealed partial class RemoteReviewWorkspace
         // Their absence is expected and no step's loss.
         IReadOnlySet<string> unpreparedScopes = new HashSet<string>();
         string? lastCandidateStep = null;
+        IReadOnlyList<ReviewFindingMaterial> recheckMaterial = [];
         string? reviewMaterial = null;
         string? reviewMaterialBaseSha = null;
         var containedDeliveryPaths = resume?.ContainedDeliveryPaths;
@@ -558,6 +559,9 @@ public sealed partial class RemoteReviewWorkspace
                         evidence: new("ReviewInfra", await CurrentProofAsync(ct),
                             commands.ToArray(), artifacts.ToArray(), verdicts.ToArray()));
                 }
+                if (_subject.OpenFindings is { Count: > 0 } open
+                    && pendingAspects.Any(command => CodeQualityReviewPolicy.IsCodeQuality(command.Aspect)))
+                    recheckMaterial = await ReviewFindingMaterial.BuildAsync(open, DeliveredFileAsync, ct);
                 await RunAspectsAsync(pendingAspects);
             }
             RestorePlanOrder(commands, plannedCommands, command => command.StepId, item => item.StepId);
@@ -1077,6 +1081,44 @@ public sealed partial class RemoteReviewWorkspace
                 }
             }
 
+            ReviewVerdictDto? visualResult = null;
+            if (ReviewsPictures(command) && ReviewCommandKinds.IsAgent(command.ExecutionKind)
+                && execution.Process.Success && execution.Signal is null
+                && VisualReviewScreenshotBundle.Continuation(AttemptRoot) is { } continuation)
+            {
+                var first = ReviewVerdictCitationPolicy.Normalize(
+                    ParseVerdict(command, execution.Process), semanticAspect: true);
+                var followUp = plannedCommand with { StepId = plannedCommand.StepId + "-pass-2" };
+                var (nextCommand, nextLaunch) = await PrepareAgentCommandAsync(
+                    followUp, artifacts, ct, continuation, first);
+                CommandExecution? next = null;
+                try
+                {
+                    next = await _agentCommands.RunAsync(nextCommand, nextLaunch, ct);
+                }
+                catch (Exception ex) when (ex is ReviewInfrastructureException or IOException or TimeoutException
+                    || ex is OperationCanceledException && !ct.IsCancellationRequested)
+                {
+                    _log($"second visual review pass failed: {ex.Message}");
+                }
+                var second = next is { Process.Success: true, Signal: null, CheckoutReadFailure: null }
+                    && !AgentCommandUnavailable(nextCommand, next.Process)
+                    ? ReviewVerdictCitationPolicy.Normalize(ParseVerdict(nextCommand, next.Process), semanticAspect: true) : null;
+                if (second?.Classification == ReviewCommandVerdictPolicy.UnparseableClassification)
+                    second = null;
+                visualResult = VisualReviewEvidence.Combine(first, second);
+                _log($"visual review input tokens pass 1={execution.AgentUsage?.InputTokens} " +
+                     $"pass 2={next?.AgentUsage?.InputTokens}");
+                artifacts.Add(await WriteArtifactAsync("review-visual-pass-2.txt",
+                    second is null ? "The second visual review pass failed for a technical reason." : next!.Process.StdOut,
+                    includeContent: true, ct));
+                execution = execution with
+                {
+                    FinishedAt = next?.FinishedAt ?? _utcNow(),
+                    AgentUsage = RemoteAgentUsage.Sum(execution.AgentUsage, next?.AgentUsage),
+                };
+            }
+
             ReviewVerdictDto? contentClaim = null;
             if (ReviewCommandKinds.IsAgent(command.ExecutionKind)
                 && execution.Process.Success
@@ -1581,6 +1623,13 @@ public sealed partial class RemoteReviewWorkspace
                 comparison = comparison with { Diagnosis = BaselineVerdict(command, comparison).Diagnosis };
             if (firstRequiredFailure is not null)
                 commands.Remove(firstRequiredFailure);
+            ReviewVerdictDto? qualityResult = null;
+            if (recheckMaterial.Count > 0 && CodeQualityReviewPolicy.IsCodeQuality(command.Aspect)
+                && ReviewCommandKinds.IsAgent(command.ExecutionKind) && execution.Process.Success)
+            {
+                (qualityResult, execution) = await CodeQualityRecheck.CompleteAsync(
+                    _agentCommands, command, execution, ParseVerdict(command, execution.Process), recheckMaterial, ct);
+            }
             commands.Add(await AddCommandEvidenceAsync(
                 command.StepId,
                 command.Aspect,
@@ -1608,7 +1657,7 @@ public sealed partial class RemoteReviewWorkspace
                 : execution.Signal is null && ReviewTestReportPolicy.EmptySelectionFilter(command, execution.Process) is { } filter
                     ? new ReviewVerdictDto(command.Aspect, "not-applicable", "EmptyTestSelection",
                         $"No tests matched the filter `{filter}`.", $"command:{command.StepId}", "none")
-                    : ParseVerdict(command, execution.Process);
+                    : qualityResult ?? ParseVerdict(command, execution.Process);
             if (contentClaim is not null)
                 verdict = ReviewContentClaimPolicy.SettleRepetition(contentClaim,
                     verdict.Classification == ReviewCommandVerdictPolicy.UnparseableClassification ? null : verdict);
@@ -1622,7 +1671,7 @@ public sealed partial class RemoteReviewWorkspace
                     commands, artifacts, ct);
             if (ReviewsPictures(command))
             {
-                verdict = VisualReviewEvidence.EnforceMissingScreenshots(verdict,
+                verdict = VisualReviewEvidence.EnforceMissingScreenshots(visualResult ?? verdict,
                     containedDeliveryPaths ?? reviewedTargetPaths ?? await DeliveryChangedPathsAsync(ct),
                     VisualReviewScreenshotBundle.HasReadableAfterScreenshot(AttemptRoot),
                     VisualReviewScreenshotBundle.TransferError(AttemptRoot));
@@ -1647,12 +1696,19 @@ public sealed partial class RemoteReviewWorkspace
         }
 
         async Task<(ReviewCommandDto Command, ReviewAspectLaunch Launch)> PrepareAgentCommandAsync(
-            ReviewCommandDto plannedCommand, List<ReviewArtifactEvidenceDto> artifacts, CancellationToken ct)
+            ReviewCommandDto plannedCommand, List<ReviewArtifactEvidenceDto> artifacts, CancellationToken ct,
+            VisualScreenshotIndex? continuation = null, ReviewVerdictDto? previous = null)
         {
             var command = plannedCommand;
-            var screenshots = ReviewsPictures(command)
-                ? VisualReviewScreenshotBundle.PromptSection(_visualScreenshotEvidence, RepositoryPath, AttemptRoot, _subject.Plan.DesignReference)
-                : string.Empty;
+            var screenshots = string.Empty;
+            if (ReviewsPictures(command))
+            {
+                screenshots = VisualReviewScreenshotBundle.PromptSection(_visualScreenshotEvidence, RepositoryPath,
+                    AttemptRoot, _subject.Plan.DesignReference, continuation);
+                var instructions = previous is null ? VisualReviewEvidence.CoverageInstructions
+                    : VisualReviewEvidence.FollowUp(previous);
+                screenshots = instructions + screenshots;
+            }
             var authored = string.Equals(command.Aspect, "concept-fit", StringComparison.OrdinalIgnoreCase)
                 ? ConceptRemoteReviewPolicy.PrepareCheckoutPrompt(command.Prompt!)
                 : command.Prompt!;
@@ -1661,13 +1717,19 @@ public sealed partial class RemoteReviewWorkspace
                 throw new InvalidDataException("Invalid implementation skill block length in review plan.");
             var skillBlock = skillLength == 0 ? string.Empty : authored[^skillLength..];
             if (skillLength != 0) authored = authored[..^skillLength];
-            if (string.Equals(command.Aspect, ReviewFindingIdentity.Aspect, StringComparison.OrdinalIgnoreCase))
-                authored += ReviewFindingIdentity.ReviewInstructions(_subject.OpenFindings);
+            var quality = CodeQualityReviewPolicy.IsCodeQuality(command.Aspect);
+            if (quality) authored += ReviewFindingIdentity.ReviewInstructions(null);
+            if (quality && recheckMaterial.Any(item => item.Reason == "Input limit"))
+            {
+                var omitted = recheckMaterial.Where(item => item.Reason == "Input limit")
+                    .Select(item => $"{item.Claim.Id} {item.Claim.Subject}");
+                artifacts.Add(await WriteArtifactAsync($"review-recheck-omissions-{SafeSegment(command.StepId)}.txt",
+                    string.Join('\n', omitted), includeContent: true, ct));
+            }
             var input = ReviewAspectInputBudget.Compose(
-                authored,
-                reviewMaterial!,
-                screenshots, string.Empty, 0, skillBlock);
-            if (command.SkillOmission is { } omission)
+                authored, reviewMaterial!, screenshots, string.Empty, 0, skillBlock,
+                quality ? ReviewFindingMaterial.Prompt(recheckMaterial) : "");
+            if (previous is null && command.SkillOmission is { } omission)
                 artifacts.Add(await WriteArtifactAsync(
                     $"review-skill-omission-{SafeSegment(command.StepId)}.txt", omission, includeContent: true, ct));
             var prompt = input.Prompt;
@@ -1871,7 +1933,8 @@ public sealed partial class RemoteReviewWorkspace
         {
             for (var index = 0; index < verdicts.Count; index++)
                 if (semanticAspects.Contains(verdicts[index].Aspect))
-                    verdicts[index] = ReviewDiffEvidencePolicy.Normalize(verdicts[index], changedPaths);
+                    verdicts[index] = ReviewDiffEvidencePolicy.Normalize(
+                        ReviewFindingIdentity.BindPriorCitation(verdicts[index], _subject.OpenFindings), changedPaths);
         }
         // Legacy checkpoints can retain verdicts without the paths shown to the reviewer.
         var missingCheckpointMaterial = resume is not null && reviewedTargetPaths is null

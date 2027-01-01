@@ -45,6 +45,7 @@ export interface RepositorySaveFailure {
 export class ProjectRepositoryCardComponent implements OnInit {
   readonly projectName = input.required<string>();
   readonly disabled = input(false);
+  readonly loadError = signal<string | null>(null);
 
   private readonly http = inject(HttpClient);
   private readonly settings = inject(ProjectSettingsReads);
@@ -82,6 +83,7 @@ export class ProjectRepositoryCardComponent implements OnInit {
         this.savedBranch.set(project?.integrationBranch ?? '');
         this.applyCoAuthor(project?.commitCoAuthor ?? null);
       },
+      error: (error: HttpErrorResponse) => this.loadError.set(failureDetail(error)),
     });
   }
 

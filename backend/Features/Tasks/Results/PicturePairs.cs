@@ -3,24 +3,6 @@ using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Tasks;
 
-/// <summary>
-/// One matched pair of delivered pictures: the same view, width and theme,
-/// one taken before the change and one after it. Paths begin with <c>results/</c>.
-/// </summary>
-public sealed record PicturePair(
-    string View,
-    int Width,
-    string? Theme,
-    string Before,
-    string After,
-    IReadOnlyList<PictureMark> Marks);
-
-/// <summary>One changed place: a rectangle in percent of the picture and what was and is there.</summary>
-public sealed record PictureMark(int Number, PictureMarkRect Rect, string Before, string After);
-
-/// <summary>Left, top, width and height in percent of the picture.</summary>
-public sealed record PictureMarkRect(double X, double Y, double Width, double Height);
-
 /// <summary>One delivered picture as the pairing reads it: its path and the width from its header.</summary>
 public sealed record DeliveredPicture(string Path, int? Width);
 
