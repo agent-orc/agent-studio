@@ -547,14 +547,14 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
     }
 
     [Theory]
-    [InlineData("ok 1 - original # SKIP disabled")]
-    [InlineData("not ok 1 - original # TODO later")]
-    [InlineData("ok 1 - unrelated")]
-    [InlineData("ok 1 - original")]
-    public async Task SuccessfulLintRetryRequiresAnObservedPassToClearTheFailure(string repeat)
+    [InlineData("ok 1 - original # SKIP disabled", false)]
+    [InlineData("not ok 1 - original # TODO later", false)]
+    [InlineData("ok 1 - unrelated", false)]
+    [InlineData("ok 1 - original", true)]
+    [InlineData("\u001b[32mok 1 - original\u001b[0m", true)]
+    public async Task SuccessfulLintRetryRequiresAnObservedPassToClearTheFailure(string repeat, bool passed)
     {
         var receipt = await LintReceiptAsync("lint", "not ok 1 - original", 0, repeat);
-        var passed = repeat == "ok 1 - original";
         var verdict = Assert.Single(receipt.Verdicts);
         Assert.Equal(passed ? "green" : "red", receipt.Status);
         Assert.Equal(passed ? [] : new[] { "original" }, verdict.FailedTests);
