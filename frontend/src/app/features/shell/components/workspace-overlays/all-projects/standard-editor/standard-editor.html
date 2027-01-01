@@ -1,6 +1,6 @@
 @let project = review.project();
 @if (!project) {
-  <section class="panel">
+  <section class="settings-card">
     <header>
       <h3>Who follows the standards</h3>
       <p>All {{ projects().length }} projects share the values on this page.</p>
@@ -27,7 +27,7 @@
   </section>
 }
 @for (group of rows(); track group.name) {
-  <section class="panel">
+  <section class="settings-card">
     @if (group.name === more && !project) {
       <button class="disclosure" type="button" [attr.aria-expanded]="moreOpen()" (click)="moreOpen.set(!moreOpen())">
         <app-disclosure-marker [open]="moreOpen()" />{{ more }}

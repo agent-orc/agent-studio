@@ -4,9 +4,10 @@ import { firstValueFrom } from 'rxjs';
 import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../../../models/step-up.model';
 import { refusedStepUp, stepUpMessage } from '../../../../../services/step-up-error';
 import type { Batch, Plan, Snapshot, Standard, Value } from './catalogue';
-import { changeLabel, changeSummary, speechIds } from './standard-rows';
+import { changeGroups, changeLabel, changeSummary, formatted, speechIds, speechValue, transition } from './standard-rows';
 
 type Patch = Record<string, Value>;
+type PlanChange = Plan['changes'][number];
 interface Proposal {
   changes: Patch;
   projectName?: string;
@@ -31,39 +32,85 @@ export class SettingsReview {
   readonly message = signal('');
   readonly verification = signal<StepUpTarget | null>(null);
   readonly byId = computed(() => new Map(this.snapshot()?.settings.map(row => [row.id, row])));
-  readonly changedRows = computed(() => {
-    const ids = new Set(this.edits());
-    if (ids.has(speechIds[1])) {
-      ids.delete(speechIds[1]);
-      ids.add(speechIds[0]);
-    }
-    return ids.size;
-  });
+  readonly changedRows = computed(() => changeGroups(this.edits()).length);
   readonly edits = computed(() => Object.keys(this.draft()));
   readonly affected = computed(() => new Set(this.plan()?.changes.flatMap(change => change.projects.map(p => p.project))).size);
-  readonly drafts = computed(() => this.edits().map(id => {
-    const row = this.byId().get(id)!;
-    const project = this.project()?.name;
-    const before = this.saved(row);
+  readonly drafts = computed(() => changeGroups(this.edits()).map(ids => {
+    const [id] = ids;
+    const rows = ids.map(key => this.byId().get(key)!);
+    const before = this.saved(rows[0]);
     const next = this.draft()[id];
-    return { id, ...changeSummary(id, before, next), before, next,
-      following: project ? 1 : row.following, kept: project ? 0 : row.own.length };
+    const text = speechIds.includes(id) ? this.speech(row => this.saved(row)) + ' → ' + this.speech(row => this.current(row))
+      : transition(id, before, next);
+    const owners = rows.map(row => row.own.map(item => item.project));
+    // A project is out of reach only when it sets every value of this change itself.
+    const unreached = owners[0].filter(name => owners.every(list => list.includes(name))).length;
+    const project = this.project();
+    return { id, ids, ...changeSummary(id, before, next), next, text,
+      following: project ? 1 : rows[0].following + owners[0].length - unreached,
+      kept: project ? 0 : new Set(owners.flat()).size };
   }));
-  readonly impacts = computed(() => this.plan()?.changes.map(change => {
+  readonly impacts = computed(() => {
+    const changes = this.plan()?.changes ?? [];
+    return changeGroups(changes.map(change => change.id)).map(ids => {
+      const group = changes.filter(change => ids.includes(change.id));
+      return speechIds.includes(ids[0]) ? this.speechImpact(group) : this.impact(group[0]);
+    });
+  });
+
+  private speech(read: (row: Standard) => Value | undefined): string {
+    return speechValue(this.targets(speechIds[0]).map(read));
+  }
+
+  private own(row: Standard, project: string | undefined): Value | undefined {
+    return row.own.find(item => item.project.toLowerCase() === project?.toLowerCase())?.value;
+  }
+
+  private bounds(change: PlanChange) {
     const row = this.byId().get(change.id)!;
     const { projectName, changes } = this.proposal()!;
-    const impact = change.projects[0];
-    const old = projectName ? row.own.find(item => item.project.toLowerCase() === projectName.toLowerCase())?.value : row.standard;
     const requested = changes[row.id];
-    const next = requested === undefined ? impact?.newValue ?? row.standard
-      : requested ?? (projectName ? null : row.builtIn);
     const affected = new Set(change.projects.map(item => item.project));
     return {
-      ...change, label: changeLabel(row.id, old, next), old,
-      next,
+      old: projectName ? this.own(row, projectName) : row.standard,
+      next: requested === undefined ? change.projects[0]?.newValue ?? row.standard
+        : requested ?? (projectName ? null : row.builtIn),
       kept: projectName ? [] : row.own.filter(item => !affected.has(item.project)),
     };
-  }) ?? []);
+  }
+
+  private impact(change: PlanChange) {
+    const { id } = change;
+    const { old, next, kept } = this.bounds(change);
+    return {
+      id, label: changeLabel(id, old, next), text: transition(id, old, next),
+      projects: change.projects.map(({ project, oldValue, newValue }) => ({
+        project, now: formatted(id, oldValue, newValue), after: formatted(id, newValue, oldValue),
+      })),
+      kept: kept.map(({ project, value }) => ({ project, value: formatted(id, value, old, next) })),
+    };
+  }
+
+  private speechImpact(group: PlanChange[]) {
+    const scope = this.proposal()!.projectName;
+    const bounds = new Map(group.map(change => [change.id, this.bounds(change)]));
+    const effective = (row: Standard, project?: string) => this.own(row, project) ?? row.standard;
+    const entry = (row: Standard, project: string) =>
+      group.find(change => change.id === row.id)?.projects.find(item => item.project === project);
+    const after = (project: string) => this.speech(row => entry(row, project)?.newValue ?? effective(row, project));
+    const names = (lists: { project: string }[][]) => Array.from(new Set(lists.flat().map(item => item.project)));
+    return {
+      id: speechIds[0], label: changeLabel(speechIds[0], undefined, undefined),
+      text: this.speech(row => effective(row, scope)) + ' → ' + this.speech(row => {
+        const change = bounds.get(row.id);
+        return change ? change.next : effective(row, scope);
+      }),
+      projects: names(group.map(change => change.projects)).map(project => ({
+        project, now: this.speech(row => entry(row, project)?.oldValue ?? effective(row, project)), after: after(project),
+      })),
+      kept: names(Array.from(bounds.values(), item => item.kept)).map(project => ({ project, value: after(project) })),
+    };
+  }
 
   private pendingPage: boolean | undefined;
 
