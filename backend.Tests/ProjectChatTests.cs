@@ -216,6 +216,27 @@ public sealed class ProjectChatStoreAndIndexTests : IDisposable
     }
 
     [Fact]
+    public void Index_EditIsSearchableWhenAnotherTurnIsFutureDated()
+    {
+        var editTime = new DateTime(2026, 5, 2, 0, 0, 0, DateTimeKind.Utc);
+        var turn = new ProjectChatTurn { TurnId = "edited", Ts = editTime, Body = "original" };
+        var path = _store.Write(_projectFolder, turn);
+        File.SetLastWriteTimeUtc(path, editTime.AddDays(-1));
+        var other = _store.Write(_projectFolder, turn with { TurnId = "other", Body = "unrelated" });
+        File.SetLastWriteTimeUtc(other, editTime.AddYears(10));
+        _index.EnsureFresh(_projectFolder);
+        Assert.Single(_index.Search(_projectFolder, "original", 10));
+
+        _store.Write(_projectFolder, turn with { Body = "corrected" });
+        File.SetLastWriteTimeUtc(path, editTime);
+        _index.EnsureFresh(_projectFolder);
+
+        Assert.Equal(turn.TurnId, Assert.Single(_index.Search(_projectFolder, "corrected", 10)).TurnId);
+        Assert.Empty(_index.Search(_projectFolder, "original", 10));
+        Assert.Single(_index.Search(_projectFolder, "unrelated", 10));
+    }
+
+    [Fact]
     public void Index_RebuildsOnFrontmatterChange_AndRanksByBm25()
     {
         // Seed a 100-turn fixture so BM25 ranking is meaningful.

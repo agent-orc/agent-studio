@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
 
 namespace AgentStudio.ProjectChat;
@@ -87,13 +88,9 @@ public sealed class ProjectChatIndex
     }
 
     /// <summary>
-    /// Rebuild the index when (a) the DB is missing or empty, (b) any
-    /// markdown file under <c>chat/</c> has an mtime newer than the
-    /// index's <c>meta.last_built</c>, or (c) the on-disk file count
-    /// disagrees with the indexed row count. The check is bounded by
-    /// the directory walk; on a 5 000-turn project the walk takes
-    /// well under 200 ms, which we amortise across the lifetime of the
-    /// search session.
+    /// Rebuild when the set of markdown paths or their modification times
+    /// changes, or the indexed row count disagrees with the file count.
+    /// A future timestamp on one turn must not hide edits to other turns.
     /// </summary>
     public void EnsureFresh(string projectFolder, CancellationToken ct = default)
     {
@@ -101,12 +98,12 @@ public sealed class ProjectChatIndex
         {
             ct.ThrowIfCancellationRequested();
             using var conn = Open(projectFolder);
-            var (lastBuilt, indexedCount) = ReadMeta(conn);
-            var (latestMtime, fileCount) = ScanCorpus(projectFolder, ct);
+            var (indexedFingerprint, indexedCount) = ReadMeta(conn);
+            var (fingerprint, fileCount) = ScanCorpus(projectFolder, ct);
 
-            if (indexedCount == fileCount && lastBuilt.HasValue && latestMtime <= lastBuilt.Value) return;
+            if (indexedCount == fileCount && indexedFingerprint == fingerprint) return;
 
-            Rebuild(conn, projectFolder, latestMtime, fileCount, ct);
+            Rebuild(conn, projectFolder, fingerprint, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -118,25 +115,26 @@ public sealed class ProjectChatIndex
         }
     }
 
-    private (DateTime LatestMtime, int FileCount) ScanCorpus(
+    private static (string Fingerprint, int FileCount) ScanCorpus(
         string projectFolder, CancellationToken ct)
     {
         var chatRoot = ProjectChatPaths.ChatRoot(projectFolder);
-        if (!Directory.Exists(chatRoot)) return (DateTime.MinValue, 0);
+        using var snapshot = new MemoryStream();
+        using var writer = new BinaryWriter(snapshot);
         int count = 0;
-        DateTime latest = DateTime.MinValue;
         foreach (var month in ProjectChatPaths.EnumerateMonthFolders(chatRoot))
         {
             ct.ThrowIfCancellationRequested();
-            foreach (var f in Directory.EnumerateFiles(month, "*.md"))
+            foreach (var path in Directory.EnumerateFiles(month, "*.md").Order(StringComparer.Ordinal))
             {
                 ct.ThrowIfCancellationRequested();
+                writer.Write(Path.GetRelativePath(chatRoot, path));
+                writer.Write(File.GetLastWriteTimeUtc(path).Ticks);
                 count++;
-                var m = File.GetLastWriteTimeUtc(f);
-                if (m > latest) latest = m;
             }
         }
-        return (latest, count);
+        snapshot.Position = 0;
+        return (Convert.ToHexString(SHA256.HashData(snapshot)), count);
     }
 
     private static void Truncate(SqliteConnection conn)
@@ -146,7 +144,7 @@ public sealed class ProjectChatIndex
         cmd.ExecuteNonQuery();
     }
 
-    private void Rebuild(SqliteConnection conn, string projectFolder, DateTime latestMtime, int fileCount, CancellationToken ct)
+    private void Rebuild(SqliteConnection conn, string projectFolder, string fingerprint, CancellationToken ct)
     {
         using var tx = conn.BeginTransaction();
         Truncate(conn);
@@ -179,8 +177,8 @@ public sealed class ProjectChatIndex
         }
 
         ct.ThrowIfCancellationRequested();
-        // An edit during indexing must still be newer than the scan that triggered it.
-        WriteMeta(conn, latestMtime, fileCount);
+        // Save the pre-rebuild scan so the next refresh detects edits made during indexing.
+        WriteMeta(conn, fingerprint);
         tx.Commit();
     }
 
@@ -353,44 +351,25 @@ public sealed class ProjectChatIndex
             .Replace("&lt;/b&gt;", "</b>");
     }
 
-    private static (DateTime? LastBuilt, int IndexedCount) ReadMeta(SqliteConnection conn)
-    {
-        DateTime? lastBuilt = null;
-        int indexed;
-        using (var meta = conn.CreateCommand())
-        {
-            meta.CommandText = "SELECT key, value FROM meta;";
-            using var reader = meta.ExecuteReader();
-            while (reader.Read())
-            {
-                var key = reader.GetString(0);
-                var value = reader.GetString(1);
-                if (key == "last_built")
-                {
-                    if (DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var t))
-                        lastBuilt = t;
-                }
-            }
-        }
-        using (var count = conn.CreateCommand())
-        {
-            count.CommandText = "SELECT COUNT(*) FROM turns;";
-            indexed = Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture);
-        }
-        return (lastBuilt, indexed);
-    }
-
-    private static void WriteMeta(SqliteConnection conn, DateTime lastBuilt, int indexedCount)
+    private static (string? Fingerprint, int IndexedCount) ReadMeta(SqliteConnection conn)
     {
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO meta(key, value) VALUES('last_built', $built)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value;
-            INSERT INTO meta(key, value) VALUES('indexed_count', $count)
+            SELECT (SELECT value FROM meta WHERE key = 'corpus_fingerprint'), COUNT(*) FROM turns;
+            """;
+        using var reader = cmd.ExecuteReader();
+        reader.Read();
+        return (reader.IsDBNull(0) ? null : reader.GetString(0), reader.GetInt32(1));
+    }
+
+    private static void WriteMeta(SqliteConnection conn, string fingerprint)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO meta(key, value) VALUES('corpus_fingerprint', $fingerprint)
             ON CONFLICT(key) DO UPDATE SET value = excluded.value;
             """;
-        cmd.Parameters.AddWithValue("$built", lastBuilt.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture));
-        cmd.Parameters.AddWithValue("$count", indexedCount.ToString(CultureInfo.InvariantCulture));
+        cmd.Parameters.AddWithValue("$fingerprint", fingerprint);
         cmd.ExecuteNonQuery();
     }
 }
