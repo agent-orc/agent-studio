@@ -5,6 +5,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { By } from '@angular/platform-browser';
+import { NotificationService } from '@studio/ui/services/notification.service';
 import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { ProjectSettingsPanelComponent } from './project-settings-panel.component';
 import { ProjectBasicsCardComponent } from '../project-basics-card/project-basics-card.component';
@@ -84,7 +85,10 @@ describe('ProjectSettingsPanelComponent (smoke)', () => {
       http.expectOne('/api/projects/settings?project=' + name).flush({ [name]: { integrationBranch: branch } });
       fixture.detectChanges();
     };
-    return { fixture, select, http, basics, loadBasics };
+    const readRegistry = () => {
+      for (const request of http.match('/api/v1/workspaces?includeArchived=true')) request.flush(registry);
+    };
+    return { fixture, select, http, basics, loadBasics, readRegistry };
   }
 
   it('keeps the active repository and its draft when the previous registry read finishes last', async () => {
@@ -143,6 +147,48 @@ describe('ProjectSettingsPanelComponent (smoke)', () => {
     write.flush({ wikiSourceBranch: 'trunk' });
     expect(fixture.componentInstance.wikiSourceBranch()).toBe('');
     expect(fixture.componentInstance.wikiSourceSaving()).toBe(false);
+  });
+
+  it('shows the confirmed Wiki branch after returning before the save finishes', async () => {
+    const { fixture, http, select, readRegistry } = await openSettings('settings/general');
+    const panel = fixture.componentInstance;
+    readRegistry();
+    panel.setWikiSourceBranch('release');
+    const write = http.expectOne('/api/projects/' + library.id);
+    select('Garden');
+    readRegistry();
+    expect(panel.wikiSourceSaving()).toBe(false);
+    select('Library');
+    readRegistry();
+    expect.soft(panel.wikiSourceSaving()).toBe(true);
+    expect(panel.wikiSourceBranch()).toBe('');
+    write.flush({ wikiSourceBranch: 'origin/release' });
+    fixture.detectChanges();
+    const picker = fixture.nativeElement.querySelector('#project-settings-wiki-source-select') as HTMLSelectElement;
+    expect(picker.value).toBe('origin/release');
+    expect(picker.disabled).toBe(false);
+  });
+
+  it('reports a failed Wiki save for the original project while another project is saving', async () => {
+    const { fixture, http, select, readRegistry } = await openSettings('settings/general');
+    const panel = fixture.componentInstance;
+    const notifications = TestBed.inject(NotificationService);
+    readRegistry();
+    panel.setWikiSourceBranch('release');
+    const write = http.expectOne('/api/projects/' + library.id);
+    select('Garden');
+    readRegistry();
+    panel.setWikiSourceBranch('trunk');
+    const garden = http.expectOne('/api/projects/' + other.id);
+    write.flush({ error: 'Branch unavailable' }, { status: 400, statusText: 'Bad Request' });
+    expect(panel.wikiSourceSaving()).toBe(true);
+    expect(panel.wikiSourceError()).toBeNull();
+    expect(panel.wikiSourceBranch()).toBe('');
+    expect(notifications.notifications()).toContainEqual(expect.objectContaining({
+      kind: 'error', title: 'Library', message: 'Branch unavailable',
+    }));
+    garden.flush({ wikiSourceBranch: 'trunk' });
+    expect(panel.wikiSourceBranch()).toBe('trunk');
   });
 
   it('keeps a staged branch when the setup checklist refreshes for the same project', async () => {

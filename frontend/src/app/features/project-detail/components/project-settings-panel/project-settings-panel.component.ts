@@ -1,4 +1,4 @@
-import { Subscription } from 'rxjs';
+import { finalize, Subscription } from 'rxjs';
 import { ProjectSettingsReads } from '../../../../services/project-settings-reads.service';
 import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
 import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
@@ -115,7 +115,7 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges, OnDestr
   readonly auth = inject(AuthSessionState);
   readonly projectName = input.required<string>();
   readonly section = input('settings');
-  // Cancel reads on a switch. Writes finish against their original URL and check the scope on return.
+  // Cancel reads on a switch. Writes finish against their original URL and check the project on return.
   private projectScope = new Subscription();
   private projectValue<T>(initial: T) {
     return linkedSignal({ source: this.projectName, computation: () => initial });
@@ -209,7 +209,8 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges, OnDestr
   private readonly workspaceOrchestrator = inject(WorkspaceOrchestratorSettingsService);
   readonly projectId = this.projectValue<string | null>(null);
   readonly wikiSourceBranch = this.projectValue('');
-  readonly wikiSourceSaving = this.projectValue(false);
+  private readonly pendingWikiSaves = signal<readonly string[]>([]);
+  readonly wikiSourceSaving = computed(() => this.pendingWikiSaves().some(id => id === this.projectId()));
   readonly wikiSourceError = this.projectValue<string | null>(null);
   private readonly wikiBranches = this.projectValue<readonly string[]>([]);
   /** The branches of the repository, and the saved one also when it is gone. */
@@ -219,7 +220,6 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges, OnDestr
   readonly quotaWaitSaving = this.projectValue(false);
   readonly buildProfileGate = this.projectValue<BuildProfileGateSummary | null>(null);
   constructor() {
-    // The branch names belong to the Wiki source block of General (AGT-5641).
     effect(() => {
       const project = this.section() === 'settings/general' ? this.projectName() : null;
       if (project) untracked(() => this.loadWikiBranches(project));
@@ -358,28 +358,28 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges, OnDestr
       error: () => { /* Checkout remains available without branch inventory. */ },
     }));
   }
-
   setWikiSourceBranch(branch: string): void {
     const id = this.projectId();
-    if (!id) return;
-    const scope = this.projectScope;
+    if (!id || this.wikiSourceSaving()) return;
+    const name = this.projectName();
+    const isCurrent = () => !this.projectScope.closed && this.projectId() === id;
+    const finish = () => this.pendingWikiSaves.update(ids => ids.filter(pending => pending !== id));
     const selected = branch.trim();
-    this.wikiSourceSaving.set(true);
+    this.pendingWikiSaves.update(ids => [...ids, id]);
     this.wikiSourceError.set(null);
     this.http.put<{ wikiSourceBranch?: string | null }>(`/api/projects/${encodeURIComponent(id)}`, {
       wikiSourceBranch: selected || undefined,
       clearWikiSourceBranch: selected.length === 0,
-    }).subscribe({
+    }).pipe(finalize(finish)).subscribe({
       next: project => {
-        if (scope.closed) return;
+        if (!isCurrent()) return;
         this.wikiSourceBranch.set(project.wikiSourceBranch ?? '');
-        this.wikiSourceSaving.set(false);
         this.notifySaved('Wiki source saved.');
       },
       error: err => {
-        if (scope.closed) return;
-        this.wikiSourceSaving.set(false);
-        this.wikiSourceError.set(err?.error?.error ?? 'Could not update the wiki source.');
+        const message = err?.error?.error ?? 'Could not update the wiki source.';
+        if (isCurrent()) this.wikiSourceError.set(message);
+        else this.notifications.error(message, name);
       },
     });
   }
