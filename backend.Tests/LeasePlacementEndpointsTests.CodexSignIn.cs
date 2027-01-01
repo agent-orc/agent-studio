@@ -398,7 +398,7 @@ public sealed partial class LeasePlacementEndpointsTests
         Assert.Equal("capacity-wait", (string?)status["queue"]!["state"]);
         Assert.Equal("codex-sign-in-busy", (string?)status["queue"]!["reasonCode"]);
         Assert.Equal(since, (DateTime)status["queue"]!["since"]!);
-        Assert.Contains("coding runs use 1 place and reviews use 0 places", (string?)status["queue"]!["reason"]);
+        Assert.Contains("coding runs use 0 places and reviews use 0 places", (string?)status["queue"]!["reason"]);
 
         // The next heartbeat without a wait ends it.
         await RenewAsync(http, claimed, null);
@@ -706,6 +706,37 @@ public sealed partial class LeasePlacementEndpointsTests
             Assert.Equal(RClaimStatus.Empty, result.Status);
             Assert.Contains("coding runs use 0 places and reviews use 6", (string?)(await TaskAsync(http, "LP-X-1"))["waitingReason"]);
         }
+    }
+
+    [Fact]
+    public async Task A_busy_card_counts_only_coding_runs_that_have_finished_waiting()
+    {
+        SeedCodexTask("LP-X-1", 1);
+        SeedCodexTask("LP-X-2", 2);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await PrepareSignInHostAsync(client, http, factory);
+        await AdvertiseHostAsync(http, client, RunnerId, CurrentCodingRoutes(), ["ok"], placesInUse: 0, placeLimit: 6);
+        var first = await ClaimWithSuccessfulPreflightAsync(client, Claim("x1"));
+        var second = await client.ClaimAsync(Claim("x2"), CancellationToken.None);
+        Assert.Equal("LP-X-2", KeyOf(second));
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        var review = ClaimCodexReview(authority, "LP-REVIEW-0", "test-host").ReviewAttempt!;
+        for (var index = 1; index < 6; index++)
+            ClaimCodexReview(authority, $"LP-REVIEW-{index}", "test-host");
+
+        var wait = new Wire.RunCapacityWaitDto(Wire.RunCapacityWaitReasons.CodexSignInBusy, _hostClock!.GetUtcNow().UtcDateTime);
+        await RenewAsync(http, first, wait);
+        await RenewAsync(http, second, wait);
+        var status = (await BoardCardAsync(http, "LP-X-1"))["liveStatus"]!;
+        Assert.Contains("coding runs use 0 places and reviews use 6 places", (string?)status["queue"]!["reason"]);
+
+        var write = new AttemptWriteReference(review.AttemptId, review.LastFence, review.AuthorityEpoch, "build");
+        Assert.True(authority.RenewReview(write, "review-identity", 600, 0).Accepted);
+        await RenewAsync(http, second, null);
+        status = (await BoardCardAsync(http, "LP-X-1"))["liveStatus"]!;
+        Assert.Contains("coding runs use 1 place and reviews use 5 places", (string?)status["queue"]!["reason"]);
     }
 
     private static AttemptWriteResult ClaimCodexReview(AttemptAuthorityService authority, string key, string host)

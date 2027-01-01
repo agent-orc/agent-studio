@@ -243,7 +243,9 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var lease = provider == "codex" ? TryCodex(reviewAspect, ref priority) : TryClaude(heavy);
+                if (provider == "codex" && reviewAspect && priority is null)
+                    priority = await RegisterReviewAsync(cancellationToken);
+                var lease = provider == "codex" ? TryCodex(reviewAspect) : TryClaude(heavy);
                 if (lease is not null) return lease;
                 var reason = provider == "codex"
                     ? CodexHomes().Any(entry => IsSignedIn(entry.Home)) ? CodexBusy : "codex-sign-in-required"
@@ -267,24 +269,38 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
         finally { priority?.Dispose(); }
     }
 
+    private string AdmissionPath => Path.Combine(PoolDirectory, ".admission.lock");
     private string ReviewWaitPath => Path.Combine(PoolDirectory, ".review-wait.lock");
 
-    private ProviderProcessLease? TryCodex(bool reviewAspect, ref FileStream? priority)
+    // Publish priority before competing for admission, even when another worker
+    // holds the gate. Multiple reviews can hold this handle until they get a place.
+    private async Task<FileStream> RegisterReviewAsync(CancellationToken cancellationToken)
+    {
+        CreatePrivateDirectory(PoolDirectory);
+        if (new FileInfo(ReviewWaitPath).LinkTarget is not null)
+            throw new IOException("Provider process reservation file is linked.");
+        while (true)
+        {
+            using var gate = TryLock(AdmissionPath);
+            try
+            {
+                return File.Open(ReviewWaitPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
+            }
+            catch (IOException) when (gate is null)
+            {
+                // A card can briefly hold the exclusive check under the gate.
+                await Task.Delay(TimeSpan.FromMilliseconds(10), cancellationToken);
+            }
+        }
+    }
+
+    private ProviderProcessLease? TryCodex(bool reviewAspect)
     {
         if (!Directory.Exists(codexHome) && !Directory.Exists(PoolDirectory)) return null;
         CreatePrivateDirectory(PoolDirectory);
-        using var gate = TryLock(Path.Combine(PoolDirectory, ".admission.lock"));
+        using var gate = TryLock(AdmissionPath);
         if (gate is null) return null;
-        // A waiting review holds a shared lock until it owns a heavy place.
-        // The admission gate serializes registration with a card's exclusive
-        // check. Cancellation and process exit both release priority.
-        if (reviewAspect)
-        {
-            if (new FileInfo(ReviewWaitPath).LinkTarget is not null)
-                throw new IOException("Provider process reservation file is linked.");
-            priority ??= File.Open(ReviewWaitPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
-        }
-        else if (File.Exists(ReviewWaitPath))
+        if (!reviewAspect && File.Exists(ReviewWaitPath))
         {
             using var turn = TryLock(ReviewWaitPath);
             if (turn is null) return null;

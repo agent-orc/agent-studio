@@ -240,8 +240,10 @@ public sealed class ProviderProcessAdmissionTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => unlimited);
     }
 
-    [Fact]
-    public async Task A_waiting_codex_review_gets_the_next_place_before_a_new_card()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_waiting_codex_review_gets_the_next_place_before_a_new_card(bool gateBusy)
     {
         var home = Directory.CreateDirectory(Path.Combine(_root, ".codex")).FullName;
         File.WriteAllText(Path.Combine(home, "auth.json"), "{}");
@@ -249,11 +251,14 @@ public sealed class ProviderProcessAdmissionTests : IDisposable
         var pool = new ProviderProcessAdmission(home, Path.Combine(_root, ".claude"), clock, codexLimit: 1);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var running = await pool.AcquireAsync("codex", true, null, timeout.Token);
+        using var gate = gateBusy ? File.Open(Path.Combine(home + "-sign-ins", ".admission.lock"),
+            FileMode.Open, FileAccess.ReadWrite, FileShare.None) : null;
         string? reason = null;
         var review = pool.AcquireAsync("codex", true, value => reason = value, timeout.Token, reviewAspect: true);
         Assert.Equal(ProviderProcessAdmission.CodexBusy, reason);
         Assert.False(review.IsCompleted);
         running.Dispose();
+        gate?.Dispose();
 
         // The card makes its first synchronous attempt before the review retries.
         var cardClock = new FakeTimeProvider();

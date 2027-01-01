@@ -232,7 +232,8 @@ public sealed class TaskLiveStatusProjection(
             => string.Equals(executor is null ? fallback : reviewExecutors.HostIdOf(executor) ?? fallback,
                 host, StringComparison.OrdinalIgnoreCase);
         var coding = runs.Values.Count(run => run.State == AttemptLifecycleState.Leased && run.Lease.ExpiresAt > nowUtc
-            && run.Lease.SignInPool == CliTypes.Codex && OnHost(run.Lease.ExecutorId, run.Lease.HostId));
+            && run.Lease.CapacityWait is null && run.Lease.SignInPool == CliTypes.Codex
+            && OnHost(run.Lease.ExecutorId, run.Lease.HostId));
         var reviews = authority.Reviews.Values.Where(review => review.State == AttemptLifecycleState.Leased
             && review.LeaseExpiresAt > nowUtc && review.CodexPlaces > 0 && OnHost(review.ExecutorId, review.HostId))
             .Sum(review => (long)review.CodexPlaces);
