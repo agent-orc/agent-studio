@@ -13,7 +13,7 @@ internal static partial class ReviewBaselineTestResultPolicy
         if (failures.Any(failure => !failure.StartsWith("npm script ", StringComparison.Ordinal)))
             return true;
 
-        var output = stdout + "\n" + stderr;
+        var output = TestConsoleOutput.Read(stdout, stderr);
         return DotNetTotal().IsMatch(output)
                || DotNetPassed().IsMatch(output)
                || NodeTotal().IsMatch(output)
@@ -37,9 +37,7 @@ internal static partial class ReviewBaselineTestResultPolicy
     [GeneratedRegex(@"\bTest Files\s+[1-9]\d*\s+passed\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex VitestFilesPassed();
 
-    // Playwright's list and line reporters end with "  1 passed (12.3s)"
-    // (AGT-4239: the product-start base suite runs a Playwright spec), with
-    // color codes around the count when FORCE_COLOR is set.
-    [GeneratedRegex(@"(?m)^(?:\s|\x1b\[[0-9;]*m)*[1-9]\d*\s+passed(?:\x1b\[[0-9;]*m)*\s+\(\d", RegexOptions.CultureInvariant)]
+    // Playwright's list and line reporters end with "  1 passed (12.3s)".
+    [GeneratedRegex(@"(?m)^\s*[1-9]\d*\s+passed\s+\(\d", RegexOptions.CultureInvariant)]
     private static partial Regex PlaywrightPassed();
 }

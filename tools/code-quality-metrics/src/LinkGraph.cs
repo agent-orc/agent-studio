@@ -49,6 +49,35 @@ public static partial class LinkGraph
         return new Edges(uses, usedBy);
     }
 
+    public sealed record FeatureGraph(IReadOnlyList<FeatureNode> Features, IReadOnlyList<FeatureLink> Links);
+
+    // Version 1 records already contain the current product files and their uses.
+    public static FeatureGraph Dependencies(IReadOnlyList<FileMetrics> files) =>
+        Dependencies(files.Where(file => !file.IsTestFile)
+            .Select(file => (file.Path, file.Part, file.Feature, file.Uses)));
+
+    internal static FeatureGraph Dependencies(
+        IEnumerable<(string Path, string Part, string Feature, IReadOnlyList<string> Uses)> products)
+    {
+        var files = products.ToList();
+        var nodes = files.ToDictionary(file => file.Path, file => new FeatureNode(file.Part, file.Feature),
+            StringComparer.Ordinal);
+        var weights = new Dictionary<(FeatureNode From, FeatureNode To), int>();
+        foreach (var file in files)
+        {
+            var from = nodes[file.Path];
+            var targets = new HashSet<FeatureNode>();
+            foreach (var usedPath in file.Uses)
+            {
+                if (!nodes.TryGetValue(usedPath, out var to) || from == to || !targets.Add(to)) continue;
+                weights[(from, to)] = weights.GetValueOrDefault((from, to)) + 1;
+            }
+        }
+        var links = weights.Select(pair => new FeatureLink(pair.Key.From.Part, pair.Key.From.Feature,
+            pair.Key.To.Part, pair.Key.To.Feature, pair.Value)).ToList();
+        return new FeatureGraph(nodes.Values.Distinct().ToList(), links);
+    }
+
     private static void BuildCSharpEdges(IReadOnlyList<FileSource> files,
         Dictionary<string, List<string>> uses, Dictionary<string, List<string>> usedBy)
     {

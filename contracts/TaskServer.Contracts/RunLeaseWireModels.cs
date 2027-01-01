@@ -328,6 +328,11 @@ public sealed record RunnerClaimResponse(
     // AGT-4781: the runner record's claim load threshold, echoed on every poll
     // so the daemon adopts a change without a restart.
     CentralClaimLoadThresholdDto? ClaimLoadThreshold = null,
+    // AGT-5789: how many heavy Codex runs may share one sign-in, echoed on every poll (granted or
+    // not) so the daemon adopts a change without a restart. Null means "no choice": the daemon
+    // keeps its own RUNNER_CODEX_RUNS_PER_SIGN_IN or the recommendation. An older daemon ignores it.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? CodexRunsPerSignIn = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     string? RunId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

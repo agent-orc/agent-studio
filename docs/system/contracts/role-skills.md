@@ -318,25 +318,25 @@ one of the five session kinds `triggers.sessions` accepts:
 | `alarm` | A department alarm or an outlier trigger (the role's `alarms` list) |
 | `investigation` | The cadence investigation occurrence or an occurrence `TeamMemberSchedulingService.IsInvestigation` recognizes |
 | `trigger` | An unread event with no alarm, manual or investigation cause |
-| `report` | Everything else: the base cadence report and a self-set wake |
+| `report` | The base cadence report, self-set wakes, goal checks and morning rounds without an earlier match |
 
-Candidates come from the role's declarations and the catalogue entries that
-list the role, by ordinal skill id. Reasons are `included`, `excluded-session`
-(declared and has text, but its `triggers.sessions` does not list this session
-kind), `not-in-role` (a catalogue entry for this role the declarations do not
-name), `omitted-budget` and `source-missing` (a declared id outside the
-catalogue, or whose catalogue entry carries no text). The allowance is 3,000
-estimated tokens, `(chars+3)/4`; required candidates are placed first against
-it, so an optional skill never crowds out a required one. A role without
-declarations selects nothing: its prompt, receipt and version set stay
-unchanged.
+Each declaration produces one candidate. An absent `required` field means
+`false`. Candidates with `required: true` come first. Within each group,
+Studio lists skills by ordinal id. The reasons are `included`, `excluded-session`
+(the package lists the role but its `triggers.sessions` omits this session
+kind), `not-in-role` (the package for a declared skill omits the member's role
+from `roles`), `omitted-budget` and `source-missing` (the declared id is
+absent from the catalogue or its entry has no text). Studio allocates 3,000
+estimated tokens, `(chars+3)/4`, to required skills first, then optional skills.
+A role without declarations keeps its original prompt, receipt and version set.
 
-The selected texts open under the same `## Role skills` heading, after the
-charter and before the grounds. For sessions prepared by `PrepareSession`,
-Studio adds the lease estimate of the delivered preface, including its heading
-and separators, to the input allowance before trimming sources. The response
-to `POST /api/runner/team-members/claim` includes this addition in
-`maxInputTokens` and identifies it as `sessionSkillInputTokens`. An absent
+Studio inserts the selected texts under the `## Role skills` heading after
+the charter and before the grounds. Goal, morning round, fleet diagnosis and
+design walk sessions put the texts before their own instructions.
+Studio adds the estimated cost of the full preface, including its heading and
+separators, to the lease input allowance before trimming sources.
+The response to `POST /api/runner/team-members/claim` includes the addition
+in `maxInputTokens` and identifies it as `sessionSkillInputTokens`. An absent
 field means zero. The runner accepts an addition from 0 to 26,000 lease
 tokens and checks the full prompt against the resulting limit.
 

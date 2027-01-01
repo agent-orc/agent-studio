@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using AgentStudio.CodeQuality;
 using AgentStudio.CodeQualityMetrics;
 using AgentStudio.Clients;
@@ -67,7 +68,7 @@ public sealed class CodeQualityEndpointsTests : IDisposable
         Files: files ?? [],
         Findings: findings ?? [],
         Rings: [], BaseRings: [], ChangedTogetherPairs: [], PointsToTrouble: [],
-        History: new CommitHistorySummary(0, 0, 0), Trend: []);
+        History: new CommitHistorySummary(0, 0, 0), Trend: [], Features: [], Links: []);
 
     private static FileMetrics File(string path, string part = "Backend", string feature = "Widgets") => new(
         Path: path, Part: part, Feature: feature, IsTestFile: false, Lines: 10, Branches: 2,
@@ -191,6 +192,27 @@ public sealed class CodeQualityEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Summary_reads_keep_the_file_count_and_file_pages_still_read_the_full_record()
+    {
+        await using var host = Host();
+        var project = Project(host.Services);
+        using var client = Client(host);
+        var files = Enumerable.Range(1, 6300).Select(i => File($"app/A/{i}.cs", "app", "A")).ToArray();
+        var measurement = Measurement(Sha1, files) with { Features = [new("app", "A")] };
+        var store = host.Services.GetRequiredService<CodeQualityStore>();
+        Assert.Equal(CodeQualityStore.SaveResult.Stored, store.Save(project, measurement));
+        var root = $"/api/projects/{project}/code-quality";
+        var latest = await client.GetFromJsonAsync<CodeQualityLatestResponse>($"{root}/latest");
+        Assert.Equal(files.Length, latest!.FileCount);
+        var page = await client.GetFromJsonAsync<CodeQualityFilesResponse>($"{root}/files?page=32&pageSize=200");
+        Assert.Equal(files.Length, page!.Total);
+        Assert.Equal(files[^1].Path, page.Path[^1]);
+        var read = store.Read(project, Sha1);
+        Assert.Equal(files.Length, read!.FileCount);
+        Assert.Equal(files.Length, read.Measurement.Files.Count);
+    }
+
+    [Fact]
     public async Task Ingest_then_latest_reports_the_measurement()
     {
         var runner = new RunnerPrincipal("runner-1", "runner-1", "credential", new HashSet<string>()) { Projects = ["demo"] };
@@ -208,6 +230,92 @@ public sealed class CodeQualityEndpointsTests : IDisposable
         Assert.True(latest!.Measured);
         Assert.Equal(Sha1, latest.Commit);
         Assert.Equal(1, latest.FileCount);
+        Assert.Null(latest.BaseCommit);
+        Assert.Null(latest.BaseLabel);
+        Assert.Equal(0, latest.FindingCount);
+        Assert.All(latest.FindingCounts!, c => Assert.Equal(0, c.Current + c.New + c.Fixed));
+    }
+
+    [Fact]
+    public async Task Latest_counts_active_findings_by_rule_and_returns_ring_cuts()
+    {
+        await using var host = Host();
+        var project = Project(host.Services);
+        using var client = Client(host);
+        var measurement = Measurement(Sha1, findings: [
+            new(RuleFindings.TooComplex, "app/A.cs", "app", true, false),
+            new(RuleFindings.TooComplex, "app/B.cs", "app", false, false),
+            new(RuleFindings.TooComplex, "app/C.cs", "app", false, true),
+            new(RuleFindings.FileTooLong, "app/D.cs", "app", false, true)]) with
+        {
+            BaseCommit = Sha2,
+            Rings = [new("app", ["A", "B"], [new("A", "B", 2, 1)])],
+            BaseRings = [new("app", ["A"], [])]
+        };
+        host.Services.GetRequiredService<CodeQualityStore>().Save(project, measurement);
+        var latest = await client.GetFromJsonAsync<JsonElement>($"/api/projects/{project}/code-quality/latest");
+        Assert.Equal(2, latest.GetProperty("findingCount").GetInt32());
+        var counts = latest.GetProperty("findingCounts").EnumerateArray().ToDictionary(c => c.GetProperty("rule").GetString()!);
+        var complex = counts[RuleFindings.TooComplex];
+        Assert.Equal(2, complex.GetProperty("current").GetInt32());
+        Assert.Equal(1, complex.GetProperty("new").GetInt32());
+        Assert.Equal(1, complex.GetProperty("fixed").GetInt32());
+        Assert.Equal(0, counts[RuleFindings.FileTooLong].GetProperty("current").GetInt32());
+        Assert.Equal(1, counts[RuleFindings.FileTooLong].GetProperty("fixed").GetInt32());
+        Assert.Equal(0, counts[RuleFindings.NoDirectTest].GetProperty("new").GetInt32());
+        Assert.Equal(2, latest.GetProperty("rings")[0].GetProperty("linksToCut")[0].GetProperty("fileCount").GetInt32());
+        Assert.Equal("A", latest.GetProperty("baseRings")[0].GetProperty("features")[0].GetString());
+    }
+
+    [Fact]
+    public async Task Dependencies_round_trip_both_snapshots_through_the_runner_endpoint()
+    {
+        var runner = new RunnerPrincipal("runner-1", "runner-1", "credential", new HashSet<string>()) { Projects = ["demo"] };
+        await using var host = Host(runner);
+        var project = Project(host.Services, "demo");
+        using var client = Client(host);
+        var measurement = Measurement(Sha1) with
+        {
+            BaseCommit = Sha2,
+            Features = [new("app", "A"), new("app", "B"), new("app", "C")],
+            Links = [new("app", "A", "app", "B", 3)],
+            BaseFeatures = [new("app", "A"), new("app", "B")],
+            BaseLinks = [new("app", "B", "app", "A", 2)]
+        };
+        var post = await client.PostAsJsonAsync($"/api/runner/code-quality/projects/{project}/measurements", measurement);
+        Assert.Equal(HttpStatusCode.NoContent, post.StatusCode);
+        var graph = await client.GetFromJsonAsync<CodeQualityDependenciesResponse>($"/api/projects/{project}/code-quality/dependencies");
+        Assert.Equal(measurement.Features, graph!.Features);
+        Assert.Equal(measurement.Links, graph.Links);
+        Assert.Equal(measurement.BaseFeatures, graph.BaseFeatures);
+        Assert.Equal(measurement.BaseLinks, graph.BaseLinks);
+    }
+
+    [Fact]
+    public async Task Dependencies_from_version_one_keep_the_current_graph_without_inventing_a_base()
+    {
+        await using var host = Host();
+        var project = Project(host.Services);
+        using var client = Client(host);
+        var first = File("app/A/first.cs", "app", "A") with { Uses = ["app/B/second.cs"] };
+        var second = File("app/B/second.cs", "app", "B");
+        var dir = Directory.CreateDirectory(Path.Combine(_root, "code-quality", project)).FullName;
+        var record = JsonSerializer.SerializeToNode(new CodeQualityRecord(project, _clock.GetUtcNow(),
+            Measurement(Sha1, [first, second]) with { SchemaVersion = 1, BaseCommit = Sha2 }))!;
+        record.AsObject().Remove("FileCount");
+        foreach (var key in new[] { "Features", "Links", "BaseFeatures", "BaseLinks" })
+            record["Measurement"]!.AsObject().Remove(key);
+        await System.IO.File.WriteAllTextAsync(Path.Combine(dir, Sha1 + ".json"), record.ToJsonString());
+        await System.IO.File.WriteAllTextAsync(Path.Combine(dir, "latest.json"), JsonSerializer.Serialize(new CodeQualityLatestPointer(Sha1)));
+        var graph = await client.GetFromJsonAsync<JsonElement>($"/api/projects/{project}/code-quality/dependencies");
+        Assert.Equal(2, graph.GetProperty("features").GetArrayLength());
+        Assert.Equal("A", graph.GetProperty("links")[0].GetProperty("fromFeature").GetString());
+        Assert.Equal(JsonValueKind.Null, graph.GetProperty("baseLinks").ValueKind);
+        var latest = await client.GetFromJsonAsync<CodeQualityLatestResponse>($"/api/projects/{project}/code-quality/latest");
+        Assert.Equal(2, latest!.FileCount);
+        Assert.Equal(CodeQualityStore.SaveResult.Replay,
+            host.Services.GetRequiredService<CodeQualityStore>().Save(project, Measurement(Sha1)));
+        Assert.Equal(1, host.Services.GetRequiredService<CodeQualityStore>().Latest(project)!.Measurement.SchemaVersion);
     }
 
     [Fact]
@@ -422,7 +530,7 @@ public sealed class CodeQualityEndpointsTests : IDisposable
         var definitions = schema.RootElement.GetProperty("$defs");
         foreach (var type in new[] { typeof(MeasurementResult), typeof(RunInfo), typeof(FileMetrics),
             typeof(PartSnapshot), typeof(PartMetrics), typeof(RuleFinding), typeof(FeatureRing),
-            typeof(LinkToCut), typeof(ChangedTogetherPair), typeof(PointsToTroubleScore),
+            typeof(FeatureNode), typeof(FeatureLink), typeof(LinkToCut), typeof(ChangedTogetherPair), typeof(PointsToTroubleScore),
             typeof(CommitHistorySummary), typeof(TrendPoint) })
         {
             var naming = System.Text.Json.JsonNamingPolicy.CamelCase;

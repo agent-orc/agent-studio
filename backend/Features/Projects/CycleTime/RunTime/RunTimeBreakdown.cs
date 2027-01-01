@@ -50,6 +50,7 @@ public sealed record RunTimeBreakdown
     public DateTime? FinishedAt { get; init; }
     /// <summary>False when the attempt never reached its end marker (killed runner, lost lease, still open at backfill).</summary>
     public bool Finished { get; init; }
+    public string? RunnerId { get; init; }
     public string? Host { get; init; }
     public string? Cli { get; init; }
     public string? Model { get; init; }

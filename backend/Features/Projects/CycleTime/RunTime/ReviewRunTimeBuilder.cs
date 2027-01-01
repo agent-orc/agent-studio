@@ -38,7 +38,7 @@ public static class ReviewRunTimeBuilder
             return new RunTimeBreakdown
             {
                 Kind = RunTimeAttemptKinds.Review, AttemptId = attemptId, TaskKey = taskKey, WatchPath = watchPath,
-                StartedAt = computedAt, FinishedAt = computedAt, Finished = true, Host = host,
+                StartedAt = computedAt, FinishedAt = computedAt, Finished = true, Host = host, RunnerId = Blank(report.ExecutorId),
                 Outcome = report.Outcome, ComputedAt = computedAt,
                 CpuSeconds = cpu, MemoryPeakBytes = memory, MeasurementMethod = method,
             };
@@ -89,6 +89,7 @@ public static class ReviewRunTimeBuilder
             FinishedAt = end,
             Finished = true,
             Host = host,
+            RunnerId = Blank(report.ExecutorId),
             CpuSeconds = cpu,
             MemoryPeakBytes = memory,
             MeasurementMethod = method,

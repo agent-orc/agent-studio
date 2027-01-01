@@ -2706,7 +2706,10 @@ The coding daemon owns the host salvage store and sweeps it on its own timer
   `[<project>-]<card>[-<suffix>]-<HHMM>.tgz` or
   `<card>-<yyyyMMdd>-<HHmmss>.tgz`. They were written by the retired host
   snapshot script `~/salvage/snap.sh`. Do not reinstall that script: durable
-  salvage is the Git ref below. Other files and directories in the store
+  salvage is the Git ref below. For manual salvage, write to a temporary name
+  outside the tarball pattern in this directory, close the file, then rename it
+  to its final name. Publish a replacement the same way. A published tarball
+  is immutable. Other files and directories in the store
   (`snap.sh`, `snap.log`, `*.bundle`, `runner-state-quarantine/`) are measured
   but never deleted.
 - **Salvage refs** `agent-studio/salvage/<runner-id>/<card>/<attempt>/fence-<n>/<sha>`
@@ -2719,7 +2722,7 @@ Policy, decided per entry by `SalvageRetentionPolicy`:
 |---|---|---|
 | Any entry of a card with an active run on this host | Always | Never |
 | Name without a recognizable card key | Always | Never |
-| Tarball | While the card is open, missing, or its state is unknown, and for `RUNNER_SALVAGE_RETENTION_DAYS` after the card became completed or archived | After that window, or when it is older than the card's newest `RUNNER_SALVAGE_MAX_PER_CARD` tarballs |
+| Tarball | Always for 24 hours after the last write. Within the per-card limit, also while the card is open, missing, or its state is unknown, and for `RUNNER_SALVAGE_RETENTION_DAYS` after completion or archival | Only if the last write was at least 24 hours before inventory began and either the card's retention window elapsed or the tarball falls outside the newest `RUNNER_SALVAGE_MAX_PER_CARD` tarballs |
 | Salvage ref | While the card is not completed or archived, or its commit is not contained in the integration branch, or containment is unknown | When the card is completed or archived **and** the commit is on the integration branch, after the window or beyond the newest `RUNNER_SALVAGE_MAX_PER_CARD` integrated refs of the card. Refs not on the integration branch do not consume these slots. |
 
 Card state comes from the Task Server (`GET /api/v1/projects/{project}/tasks/{card}`

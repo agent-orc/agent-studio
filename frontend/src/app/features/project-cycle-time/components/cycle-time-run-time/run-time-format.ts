@@ -6,6 +6,12 @@ import {
   type RunTimeDay,
 } from '../../models/project-run-time.model';
 
+export function peakMemory(bytes: number | null): string {
+  if (bytes === null || !Number.isFinite(bytes)) return '–';
+  if (bytes > 0 && bytes < 1024 ** 2) return '<1 MiB';
+  return bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GiB` : `${Math.round(bytes / 1024 ** 2)} MiB`;
+}
+
 /** `36.5 %`; null and non-finite values render as an en dash. */
 export function formatShare(share: number | null | undefined): string {
   if (share === null || share === undefined || !Number.isFinite(share)) return '–';

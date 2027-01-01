@@ -10,7 +10,7 @@ internal static partial class ReviewTargetedRerunPolicy
         ReviewCommandDto command, IReadOnlyList<string> failures, string output = "", string? signal = null, bool exactTest = false)
     {
         if (signal is not null || ReviewTestFailureAttribution.TestHostAborted(output)
-            || InterruptedRun().IsMatch(output)) return command;
+            || InterruptedRun().IsMatch(TestConsoleOutput.StripAnsi(output))) return command;
         var names = failures
             .Select(name => name.Split('(', 2)[0])
             .ToArray();
@@ -110,7 +110,7 @@ internal static partial class ReviewTargetedRerunPolicy
                     || argument == "build"));
 
     internal static string? PassedTestName(string line)
-        => PassedTest().Match(line) is { Success: true } match ? match.Groups["name"].Value : null;
+        => PassedTest().Match(TestConsoleOutput.StripAnsi(line)) is { Success: true } match ? match.Groups["name"].Value : null;
 
     internal static IReadOnlyList<string> ObservedPassingFailures(
         string output, IReadOnlyList<string> failures)

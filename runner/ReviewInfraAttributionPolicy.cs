@@ -97,7 +97,7 @@ internal static class ReviewInfraAttributionPolicy
         foreach (var rawLine in $"{standardOutput}\n{standardError}"
                      .Split(['\r', '\n'], StringSplitOptions.None))
         {
-            var line = AnsiEscapeSequence.Replace(rawLine, string.Empty);
+            var line = TestConsoleOutput.StripAnsi(rawLine);
             if (IsTestResultLine(line, out var failed))
             {
                 insideTestResult = true;
@@ -185,9 +185,5 @@ internal static class ReviewInfraAttributionPolicy
 
     private static readonly Regex FailedTestSummary = new(
         @"\bFailed:\s*(?<count>\d+)\b",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
-    private static readonly Regex AnsiEscapeSequence = new(
-        "\\x1B(?:\\[[0-?]*[ -/]*[@-~]|\\][^\\x07]*(?:\\x07|\\x1B\\\\))",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 }

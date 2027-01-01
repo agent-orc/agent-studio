@@ -8,13 +8,12 @@ public static class RuleFindings
     public const string FileTooLong = "file-too-long";
     public const string NoDirectTest = "no-direct-test";
 
+    public static IReadOnlyList<string> Rules { get; } = [TooComplex, FileTooLong, NoDirectTest];
+
     public static IReadOnlyDictionary<string, HashSet<string>> Evaluate(IReadOnlyList<FileAnalysis> files,
         IReadOnlyDictionary<string, List<string>> testFilesByPath)
     {
-        var result = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal)
-        {
-            [TooComplex] = [], [FileTooLong] = [], [NoDirectTest] = [],
-        };
+        var result = Rules.ToDictionary(rule => rule, _ => new HashSet<string>(StringComparer.Ordinal));
         foreach (var file in files.Where(f => !f.IsTestFile && !f.LineCountOnly))
         {
             if (file.Branches > 80) result[TooComplex].Add(file.Path);
@@ -31,7 +30,7 @@ public static class RuleFindings
         Func<string, string> partOf)
     {
         var findings = new List<RuleFinding>();
-        foreach (var rule in new[] { TooComplex, FileTooLong, NoDirectTest })
+        foreach (var rule in Rules)
         {
             var current = commitFindings.GetValueOrDefault(rule, []);
             var before = baseFindings.GetValueOrDefault(rule, []);

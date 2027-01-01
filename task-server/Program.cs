@@ -104,6 +104,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.TypeInfoResolver = TeamMemberDataNames.ApiResolver;
 });
 builder.Services.AddSingleton<IResultFinalizationSummaryGenerator, ApplicationResultFinalizationSummaryGenerator>();
+builder.Services.AddSingleton<CodexRunsPerSignInCache>();
 builder.Services.AddSingleton<TaskServerStore>();
 builder.Services.AddSingleton<ITokenPricing, TokenEconomyPriceProvider>();
 builder.Services.AddSingleton<ModelCallStore>();

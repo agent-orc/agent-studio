@@ -30,7 +30,7 @@ public static class SnapshotBuilder
         var codeFiles = new Dictionary<string, (string Raw, LineCounter.Stripped Stripped, string StrippedJoined, string CommentText)>(StringComparer.Ordinal);
         foreach (var (path, blobSha) in measuredEntries)
         {
-            if (!blobs.TryGetValue(blobSha, out var raw)) continue;
+            var raw = blobs[blobSha];
             var language = RepositoryFiles.LanguageOf(path);
             var stripped = LineCounter.Strip(raw, language);
             var strippedJoined = string.Join('\n', stripped.Lines);
@@ -69,7 +69,7 @@ public static class SnapshotBuilder
         Trace(clock, $"per-file analysis ({files.Count} files)");
         foreach (var (path, blobSha) in markupEntries)
         {
-            if (!blobs.TryGetValue(blobSha, out var raw)) continue;
+            var raw = blobs[blobSha];
             var lines = raw.Split('\n').Count(line => line.Trim().Length > 0);
             var signals = ContentSignals.Analyze(raw, raw, "", isTestFile: false, SourceLanguage.Markup);
             files.Add(new FileAnalysis(path, RepositoryFiles.TopLevelPartKey(path), RepositoryFiles.FeatureOf(path),

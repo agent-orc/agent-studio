@@ -758,6 +758,7 @@ public static partial class LeaseEndpoints
             OrchestratorDecisionStore decisionReceipts,
             IReadOnlyDictionary<string, WorkloadFederationTarget> federationTargets,
             StableReleaseIdentity release,
+            AgentStudio.Cli.ModelSelectionPolicyStore modelSelectionPolicy,
             CancellationToken ct) =>
         {
             using var work = scanner.BeginIndexWork("coding-claim");
@@ -824,6 +825,10 @@ public static partial class LeaseEndpoints
             if (!RunnerMatches(context, req.RunnerId, req.RunnerName))
                 return Results.Unauthorized();
 
+            // AGT-5789: the host's own override, else the all-hosts value, else null ("no
+            // choice" - the host keeps its own RUNNER_CODEX_RUNS_PER_SIGN_IN or the recommendation).
+            var codexRunsPerSignIn = AgentStudio.Cli.CodexRunsPerSignInSetting.Of(
+                modelSelectionPolicy.Get(), capabilityRegistry.HostIdOf(req.RunnerId.Trim()) ?? req.Hostname);
             var runnerPrincipal = context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] as RunnerPrincipal;
             var clientId = context.Items["ClientId"] as string ?? context.Request.Headers["X-Client-Id"].ToString();
             if (req.Telemetry is not null && !string.IsNullOrWhiteSpace(clientId))
@@ -832,7 +837,7 @@ public static partial class LeaseEndpoints
                 catch (IOException ex) when (HostDiskWriteFailure.IsDiskFull(ex))
                 {
                     logger.LogError(ex, "runner-claim-infrastructure-disk-full host={Host}", req.Hostname);
-                    return Results.Ok(DiskFullClaim(req.Hostname));
+                    return Results.Ok(DiskFullClaim(req.Hostname) with { CodexRunsPerSignIn = codexRunsPerSignIn });
                 }
             }
             var runnerDiskPressure = telemetry.DiskPressure(clientId ?? req.RunnerId,
@@ -858,7 +863,7 @@ public static partial class LeaseEndpoints
                 { logger.LogWarning(error, "disk-pressure-card-inventory-unavailable host={Host}", req.Hostname); }
                 return Results.Ok(new RunnerClaimResponse(RunnerClaimStatus.Empty,
                     Message: $"Claims paused on {req.Hostname}: {diskPressure.Reason}",
-                    AdmissionReason: "infrastructure:disk-pressure"));
+                    AdmissionReason: "infrastructure:disk-pressure", CodexRunsPerSignIn: codexRunsPerSignIn));
             }
             int? activeSlots = req.ActiveSlots is not null
                 ? Math.Max(0, req.ActiveSlots.Value)
@@ -934,6 +939,7 @@ public static partial class LeaseEndpoints
                     RampStrategy = capacityTargets?.RampStrategy,
                     AdmissionReason = admissionReason ?? response.AdmissionReason,
                     ClaimLoadThreshold = client is null ? null : new(client.RunnerClaimMaxLoadPerCore),
+                    CodexRunsPerSignIn = codexRunsPerSignIn,
                 };
             if (securedRunner is not null && !accessSecurity.RunnerAcceptsClaims(securedRunner.Id))
                 return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
@@ -2003,7 +2009,8 @@ public static partial class LeaseEndpoints
                             $"prompt enrichment blocked dispatch: {ex.Message}");
                         return Results.Ok(new RunnerClaimResponse(
                             RunnerClaimStatus.Empty,
-                            Message: $"Prompt enrichment blocked dispatch: {ex.Message}"));
+                            Message: $"Prompt enrichment blocked dispatch: {ex.Message}",
+                            CodexRunsPerSignIn: codexRunsPerSignIn));
                     }
                     if (enrichmentPreparation?.Skills is { } preparedSkills
                         && AiOperatorDecisionGateway.AdmitSkills(preparedSkills, preparedSkills.Receipt.Candidates) is { } skillFailure)
@@ -2359,7 +2366,7 @@ public static partial class LeaseEndpoints
             catch (Exception ex) when (HostDiskWriteFailure.IsDiskFull(ex))
             {
                 logger.LogError(ex, "runner-claim-infrastructure-disk-full host={Host}", req.Hostname);
-                return Results.Ok(DiskFullClaim(req.Hostname));
+                return Results.Ok(DiskFullClaim(req.Hostname) with { CodexRunsPerSignIn = codexRunsPerSignIn });
             }
             finally
             {

@@ -14,7 +14,11 @@ runner's `code-quality-measure` subcommand or its post-merge trigger, or the
   is the measuring library's top-level orchestration. It takes a repository, a
   commit and an optional base commit, reads the commit's files through git
   plumbing (`git ls-tree`, `git cat-file --batch`, `git log`, `git diff`) and
-  never a checkout, and returns one `MeasurementResult`.
+  never a checkout, and returns one `MeasurementResult`. Tree, history and
+  deployment comparisons use NUL-delimited paths, including names with
+  non-ASCII characters, tabs and line breaks. A failed Git command or a
+  missing or incomplete blob aborts the measurement before publication.
+  A successful history search with no older commit leaves the bucket empty.
 - [docs/app/schemas/code-quality-measurement.schema.json](../../app/schemas/code-quality-measurement.schema.json)
   pins the measurement's wire shape.
 - [backend/Features/CodeQuality/CodeQualityStore.cs](../../../backend/Features/CodeQuality/CodeQualityStore.cs)
@@ -62,7 +66,9 @@ exclusion is in state `noSupportedCode`.
   are visible. TypeScript resolves imports relative to the importing file
   or through the nearest enclosing tsconfig's baseUrl and paths. A direct
   test uses this same graph. Each directed pair of distinct product features
-  counts once, weighted by distinct importing files.
+  counts once, weighted by distinct importing files. A feature belongs to
+  one part. Links can cross parts. Ring calculations use only links within
+  one part. Both snapshots retain isolated features and links outside rings.
 - **Change** / **repair**: history counts every non-merge commit touching
   product code in the preceding 60 days, including paths since deleted.
   Only commits touching at most 40 product files contribute to file counters.

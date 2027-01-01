@@ -19,7 +19,6 @@ public sealed class TsConfigResolver
                      .OrderByDescending(p => p.Count(c => c == '/')))
         {
             var text = git.ReadFile(commit, path);
-            if (text is null) continue;
             try
             {
                 using var document = JsonDocument.Parse(text, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });

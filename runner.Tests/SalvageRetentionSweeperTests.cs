@@ -189,6 +189,104 @@ public sealed class SalvageRetentionSweeperTests : IDisposable
             "salvage-retention would-delete kind=tarball entry=AGT-1-0100.tgz card=AGT-1 bytes=100 reason=retention-elapsed");
     }
 
+    [Theory]
+    [InlineData(SalvageRetentionSweeper.ModeApply)]
+    [InlineData(SalvageRetentionSweeper.ModeReport)]
+    public async Task Tarballs_must_be_a_day_old_at_inventory_for_both_deletion_rules(string mode)
+    {
+        var cutoff = Now.AddDays(-1);
+        Write("AGT-1-0100.tgz", 10, cutoff.AddSeconds(1));
+        Write("AGT-1-0200.tgz", 20, cutoff);
+        // The oldest of four open-card snapshots exceeds the per-card limit.
+        for (var index = 0; index < 4; index++)
+            Write($"AGT-2-000{index}.tgz", 10, cutoff.AddSeconds(index + 1));
+        var now = Now;
+        var sweeper = new SalvageRetentionSweeper(
+            Options(mode),
+            new FixedCards(Cards(
+                new SalvageCardFacts("AGT-1", SalvageCardLifecycle.Terminal, Now.AddDays(-20)),
+                new SalvageCardFacts("AGT-2", SalvageCardLifecycle.Open, null))),
+            null,
+            () =>
+            {
+                now = Now.AddMinutes(1);
+                return [];
+            },
+            _logs.Add,
+            () => now);
+
+        var sweep = await sweeper.SweepOnceAsync(CancellationToken.None);
+
+        Assert.Equal(1, sweep.TarballsEligible);
+        Assert.Equal(20, sweep.TarballBytesEligible);
+        Assert.Equal(mode == SalvageRetentionSweeper.ModeApply ? 1 : 0, sweep.TarballsDeleted);
+        Assert.True(File.Exists(Path.Combine(_salvage, "AGT-1-0100.tgz")));
+        Assert.True(File.Exists(Path.Combine(_salvage, "AGT-2-0000.tgz")));
+    }
+
+    [Theory]
+    [InlineData(100, 0, false)]
+    [InlineData(200, -40, false)]
+    [InlineData(100, -40, true)]
+    public async Task Sweep_keeps_a_replacement_snapshot_written_after_inventory(int bytes, int days, bool publishByRename)
+    {
+        const string name = "AGT-1-0100.tgz";
+        Write(name, 100, Now.AddDays(-40));
+        var replaced = false;
+        var sweeper = Sweeper(
+            Cards(new SalvageCardFacts("AGT-1", SalvageCardLifecycle.Terminal, Now.AddDays(-20))),
+            activeCardKeys: () =>
+            {
+                if (!replaced)
+                {
+                    Write(publishByRename ? "incoming" : name, bytes, Now.AddDays(days));
+                    if (publishByRename)
+                        File.Move(Path.Combine(_salvage, "incoming"), Path.Combine(_salvage, name), overwrite: true);
+                    replaced = true;
+                }
+                return [];
+            });
+
+        var sweep = await sweeper.SweepOnceAsync(CancellationToken.None);
+
+        Assert.Equal(0, sweep.TarballsDeleted);
+        Assert.Equal(1, sweep.Failures);
+        Assert.Equal(0, sweep.TarballBytesDeleted);
+        Assert.Equal(new byte[bytes], File.ReadAllBytes(Path.Combine(_salvage, name)));
+    }
+
+    [Fact]
+    public async Task Apply_restores_an_interrupted_claim_without_overwriting_a_later_publication()
+    {
+        const string name = "AGT-1-0100.tgz";
+        var path = Path.Combine(_salvage, name);
+        var claim = Directory.CreateDirectory(Path.Combine(_salvage, $".salvage-claim-{Guid.NewGuid():N}"));
+        var marker = Path.Combine(claim.FullName, ".lock");
+        File.WriteAllText(marker, "");
+        var claimed = Path.Combine(claim.FullName, name);
+        File.WriteAllText(claimed, "replacement");
+        var cards = Cards(new SalvageCardFacts("AGT-1", SalvageCardLifecycle.Terminal, Now.AddDays(-20)));
+
+        using (File.Open(marker, FileMode.Open, FileAccess.Write, FileShare.None))
+            await Sweeper(cards).SweepOnceAsync(CancellationToken.None);
+        Assert.False(File.Exists(path));
+        await Sweeper(cards, SalvageRetentionSweeper.ModeReport).SweepOnceAsync(CancellationToken.None);
+        Assert.False(File.Exists(path));
+
+        File.WriteAllText(path, "newer");
+        var collision = await Sweeper(Cards()).SweepOnceAsync(CancellationToken.None);
+        Assert.Equal(1, collision.Failures);
+        Assert.Equal("newer", File.ReadAllText(path));
+        Assert.Equal("replacement", File.ReadAllText(claimed));
+
+        File.Delete(path);
+        var retry = await Sweeper(cards).SweepOnceAsync(CancellationToken.None);
+        Assert.Equal(0, retry.Failures);
+        Assert.Equal(0, retry.TarballsDeleted);
+        Assert.Equal("replacement", File.ReadAllText(path));
+        Assert.Single(Directory.EnumerateFileSystemEntries(_salvage));
+    }
+
     [Fact]
     public async Task A_run_that_starts_while_facts_are_collected_still_protects_its_card()
     {
