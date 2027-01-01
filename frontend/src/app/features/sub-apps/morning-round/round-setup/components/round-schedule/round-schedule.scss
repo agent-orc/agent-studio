@@ -39,29 +39,22 @@ h2 {
   app-segmented-control { display: flex; }
 }
 
-.limit {
+.balances {
   display: grid;
-  gap: var(--studio-spacing-2);
+  gap: var(--studio-spacing-1);
   font-size: var(--studio-font-size-md);
   font-variant-numeric: tabular-nums;
 
   b { color: var(--studio-fg-strong); }
-}
 
-.limit__track {
-  height: 10px;
-  overflow: hidden;
-  border-radius: 6px;
-  background: var(--studio-chart-track);
+  div {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--studio-spacing-2);
+    overflow-wrap: anywhere;
 
-  i {
-    display: block;
-    height: 100%;
-    border-radius: 6px;
-    background: var(--studio-chart-data);
+    :last-child { flex: none; }
   }
-
-  .over { background: var(--studio-chart-watch); }
 }
 
 @media (width <= 1000px) {

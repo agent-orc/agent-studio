@@ -86,9 +86,10 @@ export class RoundBoardService {
     return this.post<RoundPlan>('/runs/plan', { scope });
   }
 
-  async start(scope: RoundScope, allowOverLimit: boolean): Promise<RoundOutcome<unknown>> {
+  async start(scope: RoundScope, confirmed: readonly string[] | null): Promise<RoundOutcome<unknown>> {
     const project = this.round.project()!;
-    const outcome = await this.post<unknown>('/runs', { scope, ...(allowOverLimit ? { allowOverLimit } : {}) });
+    const outcome = await this.post<unknown>('/runs', confirmed
+      ? { scope: 'members', instanceIds: confirmed, allowOverLimit: true } : { scope });
     if (outcome.kind === 'done' && project === this.round.project()) await this.readRun(project);
     return outcome;
   }
@@ -124,7 +125,7 @@ export class RoundBoardService {
     if (this.run()) this.timer = setTimeout(() => void this.readRun(project), RUN_POLL_MS);
   }
 
-  /** Reads what the run changed: the texts after each member, the figures and the limit at its end. */
+  /** Reads what the run changed: the texts after each member, the figures and the weekly balances at its end. */
   private follow(before: RoundRun | null, run: RoundRun): void {
     const same = before?.id === run.id;
     if (run.finishedAtUtc && !(same && before.finishedAtUtc)) this.reload(() => true);
