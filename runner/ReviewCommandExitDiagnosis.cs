@@ -19,9 +19,6 @@ internal static class ReviewCommandExitDiagnosis
 
     private const int FailureTextLines = 3;
     private const int FailureLineLimit = 240;
-    private static readonly Regex AnsiEscape = new(
-        "\\x1B(?:\\[[0-?]*[ -/]*[@-~]|\\][^\\x07]*(?:\\x07|\\x1B\\\\))",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     // Lines that explain a failure. A zero count ("0 Error(s)", "Failed: 0")
     // reports the absence of one and is excluded below.
@@ -130,7 +127,7 @@ internal static class ReviewCommandExitDiagnosis
     private static IEnumerable<string> Lines(string? text)
         => (text ?? string.Empty)
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-            .Select(line => AnsiEscape.Replace(line, string.Empty).Trim())
+            .Select(line => TestConsoleOutput.StripAnsi(line).Trim())
             .Where(line => line.Length > 0 && !Noise.IsMatch(line));
 
     private static string RedactTail(string output)

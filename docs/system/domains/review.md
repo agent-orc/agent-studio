@@ -2393,9 +2393,10 @@ configuration, the runner or reporter, or added, removed, or renamed a spec. In
 that case the missing report is a product finding that cites the changed setup
 path. A report retry with a missing declared dependency directory settles as
 `ReviewInfra/DependencyDirectoryMissing` and names the review harness defect;
-it does not charge the card. The result parser accepts Vitest's
-`Test Files N passed` summary as well
-as its `Tests N passed` summary. If Angular finished bundling but Vitest did not
+it does not charge the card. Review strips terminal escapes from console text before
+reading test counts, names, and report diagnostics. Captured stdout and stderr
+retain the original formatting. Both Vitest summaries count as evidence
+when `Test Files N passed` or `Tests N passed` reports a positive count. If Angular finished bundling but Vitest did not
 report a run, the infrastructure summary says so and points to the captured
 stdout artifact. The frontend `test:ci` command writes a JSON report to a
 unique temporary file for each run. Its wrapper waits for Angular to exit,

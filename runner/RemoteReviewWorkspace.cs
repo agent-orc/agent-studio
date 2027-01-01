@@ -5272,7 +5272,7 @@ public sealed partial class RemoteReviewWorkspace
         foreach (var line in $"{result.StdOut}\n{result.StdErr}"
                      .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
         {
-            var normalizedLine = AnsiEscapeSequence.Replace(line, string.Empty);
+            var normalizedLine = TestConsoleOutput.StripAnsi(line);
             var match = DotNetFailedPrefix.Match(normalizedLine);
             if (!match.Success) match = DotNetFailSuffix.Match(normalizedLine);
             if (match.Success)
@@ -5418,10 +5418,6 @@ public sealed partial class RemoteReviewWorkspace
 
     private static readonly Regex FailureHierarchySeparator = new(
         @"\s+(?:›|>)\s+",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
-    private static readonly Regex AnsiEscapeSequence = new(
-        "\\x1B(?:\\[[0-?]*[ -/]*[@-~]|\\][^\\x07]*(?:\\x07|\\x1B\\\\))",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static bool AgentCommandUnavailable(ReviewCommandDto command, ProcessResult result)
