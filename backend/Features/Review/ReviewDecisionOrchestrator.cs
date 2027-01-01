@@ -2751,7 +2751,8 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             .Where(id => PipelineStepConfigResolver.ShouldRun(settings, $"aspect-{id}", conditionContext)
                 && (!string.Equals(id, "visual-review", StringComparison.OrdinalIgnoreCase)
                     || changedPaths is null
-                    || VisualReviewEvidence.IsFrontendVisualChange(changedPaths)))
+                    || VisualReviewEvidence.IsFrontendVisualChange(changedPaths)
+                    || LocalVisualScreenshotEvidence.ReadDesign(current.FolderPath) is not null))
             .ToList();
         var scopedReview = PlanLocalScopedReview(current, entry, enabledAspects, projectSettings);
         enabledAspects = scopedReview.RunAspects.ToList();
