@@ -54,7 +54,7 @@ public sealed partial class AccessSecurityStore
 
     /// <summary>
     /// The decision subject and the bindings that apply to it, direct and
-    /// through groups. A disabled or unknown service account has none.
+    /// through groups. Disabled users and service accounts have no effective bindings.
     /// </summary>
     public (IamSubject Subject, IReadOnlyList<RoleBinding> Bindings) PrincipalBindings(IamPrincipalKind kind, string principalId)
     {
@@ -64,6 +64,8 @@ public sealed partial class AccessSecurityStore
             var subject = kind == IamPrincipalKind.ServiceAccount
                 ? IamSubject.ForServiceAccount(principalId)
                 : UserSubjectLocked(state, principalId);
+            if (kind == IamPrincipalKind.User && !state.Users.Any(user => user.Id == principalId && !user.Disabled))
+                return (subject, []);
             if (kind == IamPrincipalKind.ServiceAccount
                 && !state.ServiceAccounts.Any(account => account.Id == principalId && account.DisabledAt is null))
                 return (subject, []);

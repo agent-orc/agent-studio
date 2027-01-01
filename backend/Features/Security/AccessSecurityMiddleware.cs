@@ -736,9 +736,10 @@ public sealed class AccessSecurityMiddleware
             return;
         }
 
-        var (subject, bindings) = _store.PrincipalBindings(IamPrincipalKind.User, human.User.Id);
-        context.Items[SkipTaskResolutionItem] = WorkspaceBindingsDecide(subject, bindings);
+        // A group can change while the request body supplies the target. Take
+        // the authorization snapshot only once the address is known.
         var target = await TargetAsync(context, path, required, safeMethod);
+        var (subject, bindings) = _store.PrincipalBindings(IamPrincipalKind.User, human.User.Id);
         var decision = PermissionEvaluator.Evaluate(required.Permission, subject, bindings, target, SameProject);
         var projected = PermissionEvaluator.Project(required.Permission, subject, bindings, target, SameProject);
         if (await RejectedByRoleRequirement(context, projected.LegacyRole)) return;
@@ -872,8 +873,8 @@ public sealed class AccessSecurityMiddleware
             await Reject(context, 403, "permission-undeclared", "This route declares no permission.");
             return false;
         }
-        var (subject, bindings) = _store.PrincipalBindings(IamPrincipalKind.User, human.User.Id);
         var target = await TargetAsync(context, path, required, safeMethod: true);
+        var (subject, bindings) = _store.PrincipalBindings(IamPrincipalKind.User, human.User.Id);
         var decision = PermissionEvaluator.Evaluate(required.Permission, subject, bindings, target, SameProject);
         var projected = PermissionEvaluator.Project(required.Permission, subject, bindings, target, SameProject);
         if (await RejectedByRoleRequirement(context, projected.LegacyRole)) return false;
@@ -2022,7 +2023,12 @@ public sealed class AccessSecurityMiddleware
             // scoped account may act only on a task whose project it belongs to. If
             // that project cannot be resolved (unknown id or unavailable
             // scanner), only a workspace binding can reach the handler's 404.
-            if (context.Items[SkipTaskResolutionItem] is true)
+            if (context.Items[HumanPrincipalItem] is HumanPrincipal human)
+            {
+                var (subject, bindings) = _store.PrincipalBindings(IamPrincipalKind.User, human.User.Id);
+                if (WorkspaceBindingsDecide(subject, bindings)) return ProjectRouteAddress.WorkspaceWide;
+            }
+            else if (context.Items[SkipTaskResolutionItem] is true)
                 return ProjectRouteAddress.WorkspaceWide;
             var identity = Uri.UnescapeDataString(taskId);
             if (_taskIndex is null && endpoint is null)

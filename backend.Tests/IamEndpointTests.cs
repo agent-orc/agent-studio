@@ -55,6 +55,25 @@ public sealed class IamEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task A_project_without_a_scope_kind_cannot_create_a_workspace_binding()
+    {
+        using var factory = BuildFactory();
+        var store = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var ownerId = store.Bootstrap(new BootstrapRequest("first.owner", Password, null)).User.Id;
+        var group = store.CreateGroup(new CreateGroupRequest("Developers", null, []), ownerId);
+        using var owner = factory.CreateStepUpClient(arrangeAccess: true);
+        var csrf = await LoginAsync(owner, "first.owner", Password);
+
+        using var response = await SendRawAsync(owner, HttpMethod.Post, "/api/auth/iam/bindings", csrf, new
+        {
+            principalKind = "group", principalId = group.Id, role = "developer", scope = new { project = "alpha" },
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.DoesNotContain(store.ReadIamSnapshot().Bindings, binding => binding.PrincipalId == group.Id);
+    }
+
+    [Fact]
     public async Task Owner_manages_groups_bindings_and_service_accounts_over_http()
     {
         using var factory = BuildFactory();
