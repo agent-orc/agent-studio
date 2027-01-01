@@ -140,15 +140,9 @@ public class TestHostFactory : WebApplicationFactory<Program>
 
     // Tests also resolve lazy services directly through factory.Services, outside
     // the server's execution context. Scope that resolution to the same host.
-    private sealed class StateHost(IHost host, string root, bool owned) : IHost, IAsyncDisposable, IServiceProvider
+    private sealed class StateHost(IHost host, string root, bool owned) : IHost, IAsyncDisposable
     {
-        public IServiceProvider Services => this;
-
-        public object? GetService(Type serviceType)
-        {
-            using var scope = LocalStateRoot.UseTestHostRoot(root);
-            return host.Services.GetService(serviceType);
-        }
+        public IServiceProvider Services { get; } = new StateServices(host.Services, root);
 
         public Task StartAsync(CancellationToken cancellationToken) => host.StartAsync(cancellationToken);
 
@@ -172,6 +166,39 @@ public class TestHostFactory : WebApplicationFactory<Program>
             {
                 if (owned) TestTempRoot.TryDelete(root);
             }
+        }
+    }
+
+    // Serves the host's own provider and every scope created from it. CreateScope
+    // and CreateAsyncScope both ask the provider for IServiceScopeFactory.
+    private sealed class StateServices(IServiceProvider services, string root) : IServiceProvider, IServiceScopeFactory
+    {
+        public object? GetService(Type serviceType)
+        {
+            if (serviceType == typeof(IServiceScopeFactory)) return this;
+            using var state = LocalStateRoot.UseTestHostRoot(root);
+            return services.GetService(serviceType);
+        }
+
+        public IServiceScope CreateScope() => new StateScope(services.CreateScope(), root);
+    }
+
+    private sealed class StateScope(IServiceScope scope, string root) : IServiceScope, IAsyncDisposable
+    {
+        public IServiceProvider ServiceProvider { get; } = new StateServices(scope.ServiceProvider, root);
+
+        public void Dispose()
+        {
+            using var state = LocalStateRoot.UseTestHostRoot(root);
+            scope.Dispose();
+        }
+
+        // Services that are only IAsyncDisposable need the asynchronous path.
+        public async ValueTask DisposeAsync()
+        {
+            using var state = LocalStateRoot.UseTestHostRoot(root);
+            if (scope is IAsyncDisposable asyncScope) await asyncScope.DisposeAsync();
+            else scope.Dispose();
         }
     }
 

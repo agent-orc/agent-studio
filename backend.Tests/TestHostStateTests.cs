@@ -1,4 +1,5 @@
 using AgentStudio.Gates;
+using AgentStudio.Improvements;
 using AgentStudio.Integration;
 using AgentStudio.Projects;
 using AgentStudio.TaskServer.Contracts;
@@ -98,6 +99,30 @@ public sealed class TestHostStateTests
         var scope = new BatchGateScope(ProjectId, "repository", "develop", "full", "digest", "v1");
         Assert.NotNull(first.Services.GetRequiredService<BatchGateLeaseService>().TryAcquire(scope, "owner"));
         Assert.Null(second.Services.GetRequiredService<BatchGateLeaseService>().TryAcquire(scope, "competitor"));
+    }
+
+    // The store must be one that host startup does not create, or the scope is not its first use.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_service_first_created_through_a_scope_uses_the_directory_of_its_host(bool nested)
+    {
+        using var host = Host();
+        using var scope = host.Services.CreateScope();
+        using var inner = nested ? scope.ServiceProvider.CreateScope() : null;
+        var store = (inner ?? scope).ServiceProvider.GetRequiredService<ImprovementLossStore>();
+
+        Assert.StartsWith(Root(host) + Path.DirectorySeparatorChar, store.Root, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_service_first_created_through_an_async_scope_uses_the_directory_of_its_host()
+    {
+        using var host = Host();
+        await using var scope = host.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<ImprovementLossStore>();
+
+        Assert.StartsWith(Root(host) + Path.DirectorySeparatorChar, store.Root, StringComparison.Ordinal);
     }
 
     private static string Root(WebApplicationFactory<Program> host) =>
