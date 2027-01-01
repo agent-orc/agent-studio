@@ -73,10 +73,13 @@ public sealed class ProjectProposalService
             .ThenBy(p => SeverityRank(p.Severity))
             .ThenBy(p => p.Id, StringComparer.OrdinalIgnoreCase)
             .ToList();
-        _evidenceByRoot[root] = items
-            .Where(p => !string.IsNullOrWhiteSpace(p.EvidenceScreenshot))
-            .GroupBy(p => NormalizeEvidencePath(p.EvidenceScreenshot), StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => ResolveEvidencePath(root, group.First().EvidenceScreenshot), StringComparer.OrdinalIgnoreCase);
+        var evidence = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in items)
+        {
+            if (ResolveEvidencePath(root, item.EvidenceScreenshot) is { } full)
+                evidence.TryAdd(NormalizeEvidencePath(item.EvidenceScreenshot), full);
+        }
+        _evidenceByRoot[root] = evidence;
         return items;
     }
 
@@ -330,12 +333,12 @@ public sealed class ProjectProposalService
         if (!document.StartsWith(proposalsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Proposal path escaped docs/concepts/proposals.");
         if (File.Exists(document)) File.Delete(document);
-        if (!string.IsNullOrWhiteSpace(proposal.EvidenceScreenshot))
+        if (ResolveEvidencePath(root, proposal.EvidenceScreenshot) is { } evidence
+            && FilesystemPathBoundary.IsRegularFileUnder(root, evidence))
         {
-            var evidence = ResolveEvidencePath(root, proposal.EvidenceScreenshot);
             var referencedElsewhere = Directory.EnumerateFiles(proposalsRoot, "*.md", SearchOption.AllDirectories)
                 .Any(path => File.ReadAllText(path).Contains(proposal.EvidenceScreenshot, StringComparison.OrdinalIgnoreCase));
-            if (!referencedElsewhere && File.Exists(evidence)) File.Delete(evidence);
+            if (!referencedElsewhere) File.Delete(evidence);
         }
     }
 
@@ -348,13 +351,23 @@ public sealed class ProjectProposalService
     private static string NormalizeEvidencePath(string value) =>
         value.Replace('\\', '/').Trim().TrimStart('/');
 
-    private static string ResolveEvidencePath(string root, string relPath)
+    private static string? ResolveEvidencePath(string root, string relPath)
     {
+        if (string.IsNullOrWhiteSpace(relPath)) return null;
         var proposalsRoot = Path.GetFullPath(Path.Combine(root, ProposalsRel));
-        var full = Path.GetFullPath(Path.Combine(proposalsRoot, relPath));
-        if (!full.StartsWith(proposalsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Proposal evidence path escaped docs/concepts/proposals.");
-        return full;
+        try
+        {
+            var full = Path.GetFullPath(relPath, proposalsRoot);
+            var relative = Path.GetRelativePath(proposalsRoot, full);
+            if (relative is "." or ".." || Path.IsPathRooted(relative)
+                || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                return null;
+            return full;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
     }
 
     private static string Quote(string value) => JsonSerializer.Serialize(value);
