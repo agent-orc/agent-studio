@@ -182,13 +182,21 @@ public sealed partial class StudioDecisionStore
             var deferred = false;
             try
             {
+                // Advance past deferred team changes too. They get another turn on the next drain.
+                long after = 0;
                 while (_changesPending)
                 {
                     _changesPending = false;
                     if (!File.Exists(_versionsPath)) return;
-                    foreach (var change in QueuedChanges())
+                    var batch = QueuedChanges(after);
+                    foreach (var change in batch)
                         if (RecordChange(change)) MarkRecorded(change);
                         else deferred = true;
+                    if (batch.Count == ChangeBatchSize)
+                    {
+                        after = batch[^1].Seq;
+                        _changesPending = true;
+                    }
                 }
                 if (deferred) _changesPending = true;
             }
@@ -201,13 +209,15 @@ public sealed partial class StudioDecisionStore
         }
     }
 
-    private IReadOnlyList<QueuedChange> QueuedChanges()
+    private const int ChangeBatchSize = 200;
+
+    private IReadOnlyList<QueuedChange> QueuedChanges(long after)
     {
         using var connection = OpenVersions();
         using var query = Command(connection, null, """
-            SELECT seq, kind, id, version, before, at, actor, revert FROM object_changes WHERE recorded = 0
-            ORDER BY seq LIMIT 200
-            """);
+            SELECT seq, kind, id, version, before, at, actor, revert FROM object_changes
+            WHERE recorded = 0 AND seq > $after ORDER BY seq LIMIT $limit
+            """, ("$after", after), ("$limit", ChangeBatchSize));
         using var reader = query.ExecuteReader();
         var rows = new List<QueuedChange>();
         while (reader.Read())
