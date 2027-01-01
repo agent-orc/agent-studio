@@ -243,6 +243,22 @@ describe('CliOutputPollService interval and end of run', () => {
     expect(poll.output()).toHaveLength(3);
   });
 
+  it('keeps a stopped poll from restarting alongside a new run', () => {
+    const previous = new Subject<CliOutputDelta>();
+    getJobOutputAfter.mockReturnValueOnce(previous).mockReturnValue(of(whole(log(1))));
+    poll.beginRun(new Date());
+    vi.advanceTimersByTime(1000);
+    poll.stop();
+    poll.beginRun(new Date());
+    previous.next(whole(log(3)));
+    previous.complete();
+
+    expect(poll.output()).toEqual([]);
+    vi.advanceTimersByTime(3000);
+    expect(getJobOutputAfter).toHaveBeenCalledTimes(3);
+    expect(poll.output()).toEqual(log(1));
+  });
+
   it('does not read again when an answer arrives after the page closed', () => {
     const answer = new Subject<CliOutputDelta>();
     getJobOutputAfter.mockReturnValue(answer);
