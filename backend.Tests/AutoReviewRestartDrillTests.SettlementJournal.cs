@@ -48,12 +48,18 @@ public sealed partial class AutoReviewRestartDrillTests
     /// review graded. The base reaches Ready with the folder, the next claim
     /// hands the reviewed result ref to the runner, and the timeline names it.
     /// </summary>
-    [Fact]
-    public void Settled_finding_round_hands_the_reviewed_result_to_the_next_claim()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Settled_finding_round_hands_the_reviewed_result_to_the_next_claim(bool retained)
     {
         var stack = Build();
         var card = SeedPassedDelivery(stack, "finding-base",
             reviewOutcome: ReviewTerminalOutcome.ProductFailure);
+        if (retained)
+            Assert.True(ContinuationBaseStore.Save(card.FolderPath, new ContinuationBaseRecord(
+                "refs/heads/previous", Git(_repo, "rev-parse", "develop"), ContinueRoundBasePolicy.Reason,
+                "previous", DateTime.UnixEpoch, RetainUntilIntegrated: true)));
         var resultRef = Contract.FencedGitRefs.ImmutableResult("run-reviewed", 1, card.DeliverySha);
         var review = stack.Authority.GetReview(card.ReviewAttemptId)!;
         var fixRoundBase = ReviewFixRoundBase.ForReview(
@@ -70,6 +76,7 @@ public sealed partial class AutoReviewRestartDrillTests
         var claimed = ContinuationBaseStore.ConsumeForClaim(moved.FolderPath)!;
         Assert.Equal(resultRef, claimed.Ref);
         Assert.Equal(card.DeliverySha, claimed.CommitSha);
+        Assert.Equal(retained, claimed.RetainUntilIntegrated);
         Assert.Equal(ReviewFixRoundBase.Reason, claimed.Reason);
         Assert.Equal(card.ReviewAttemptId, claimed.AttemptId);
         var recorded = Assert.Single(stack.Timeline.ReadAll(moved.FolderPath),

@@ -77,7 +77,17 @@
   <section class="deck-panel deck-panel--flush">
     <div class="head">
       <h2>Cut these links first</h2>
-      <small>Each one shrinks the ring</small>
+      @if (size() > 1) {
+        <button
+          type="button"
+          class="btn btn--ghost"
+          (click)="city.emit({ question: 'ring', part: current.value })"
+        >
+          See them in the city
+        </button>
+      } @else {
+        <small>Each one shrinks the ring</small>
+      }
     </div>
     <table>
       <thead>

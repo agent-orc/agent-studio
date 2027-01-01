@@ -1,0 +1,61 @@
+:host {
+  display: block;
+  overflow-wrap: anywhere;
+}
+h2,
+h3 {
+  font-size: var(--studio-font-size-lg);
+  margin: var(--studio-spacing-3) 0 var(--studio-spacing-1);
+}
+h3 {
+  font-size: var(--studio-font-size-md);
+}
+ol {
+  margin: 0;
+  padding: 0;
+  list-style-position: inside;
+}
+li {
+  border-top: 1px solid var(--studio-border);
+  padding: var(--studio-spacing-2) 0;
+}
+li::marker {
+  font-size: var(--studio-font-size-sm);
+  color: var(--studio-fg-muted);
+}
+small,
+p {
+  display: block;
+  color: var(--studio-fg-muted);
+  margin: 0;
+  font-size: var(--studio-font-size-sm);
+}
+.file {
+  background: none;
+  border: 0;
+  text-align: start;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+  color: var(--studio-fg);
+  overflow-wrap: anywhere;
+}
+.file:hover b,
+.file:focus-visible b {
+  color: var(--studio-accent-strong);
+  text-decoration: underline;
+}
+.file + .file,
+strong + .file {
+  display: block;
+}
+dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--studio-spacing-1);
+}
+dd {
+  margin: 0;
+  text-align: end;
+  font-weight: 600;
+}

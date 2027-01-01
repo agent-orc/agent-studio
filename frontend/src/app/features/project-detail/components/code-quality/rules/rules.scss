@@ -31,6 +31,13 @@ sui-segmented-control {
   max-width: 100%;
   overflow: auto;
 }
+.finding-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  overflow-wrap: anywhere;
+}
 th:first-child {
   width: 48%;
 }

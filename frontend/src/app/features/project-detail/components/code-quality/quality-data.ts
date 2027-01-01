@@ -77,6 +77,8 @@ export interface Latest {
   trend: Point[];
   fileCount: number;
   findingCount: number;
+  changedTogetherPairs?: { fileA: string; fileB: string; part: string; coChangeCount: number }[];
+  rings?: Ring[];
   coverage?: Coverage;
 }
 // Files and rings carry the folder key. The part summaries carry RepositoryFiles.PartLabel.
@@ -137,12 +139,20 @@ interface Findings extends Page {
   items: Finding[];
 }
 
-const tabs = ['Metrics', 'Dependencies', 'Rules', 'Trend'];
-export const qualityTabs = tabs.map((label) => ({ id: label.toLowerCase(), label }));
+const tabs = ['Metrics', 'Code city', 'Dependencies', 'Rules', 'Trend'];
+export const qualityTabs = tabs.map((label) => ({
+  id: label === 'Code city' ? 'city' : label.toLowerCase(),
+  label,
+}));
 export function address() {
   const params = new URLSearchParams(routeSegmentOf(location.hash)?.split('?')[1]);
   return {
     view: qualityTabs.find((tab) => tab.id === params.get('view'))?.id ?? 'metrics',
+    question: params.get('question'),
+    file: params.get('file'),
+    colour: params.get('colour'),
+    height: params.get('height'),
+    flat: params.get('flat'),
     metric: params.get('metric'),
     part: params.get('part'),
     group: params.get('group'),
@@ -156,6 +166,11 @@ export type Query = Partial<Record<keyof Address, string | null>>;
 export function navigate(view: string, query: Query) {
   replaceStudioRouteQuery({
     view,
+    question: null,
+    file: null,
+    colour: null,
+    height: null,
+    flat: null,
     metric: null,
     part: null,
     group: null,
@@ -214,8 +229,12 @@ export class QualityApi {
     return this.pages<Columns, SourceFile>(root + '/files', unpack, commit);
   }
 
-  findings(root: string, commit: string) {
-    return this.pages<Findings, Finding>(root + '/findings', (page) => page.items, commit);
+  findings(root: string, commit: string, fresh = false) {
+    return this.pages<Findings, Finding>(
+      root + '/findings' + (fresh ? '?state=new' : ''),
+      (page) => page.items,
+      commit,
+    );
   }
 
   dependencies(root: string, commit: string) {

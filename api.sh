@@ -316,12 +316,44 @@ descendant_pids() {
 # Port ownership
 # ---------------------------------------------------------------------------
 
-# One line per listening socket: "PID PORT". Both the port sweep and the
-# "does this process serve some OTHER port" check read this single table, so
-# the two can never disagree. Returns 1 when the host offers no way to ask,
-# which callers turn into a loud failure rather than a silent "nothing is
-# running" - that silence is how a stop came to report success over a live
-# process.
+# Linux exposes the listening port and inode together, but only the fd links
+# identify the owner. Scan those links once, even on hosts with many processes.
+proc_listen_table() {
+  local tables=(/proc/net/tcp)
+  [[ -e /proc/net/tcp6 ]] && tables+=(/proc/net/tcp6)
+  command -v find >/dev/null 2>&1 || return 1
+
+  # A process can exit or deny access during find. Keep every unmatched
+  # listener so an inaccessible owner cannot make a busy port look free.
+  awk '
+    FILENAME != "-" {
+      if ($4 != "0A") next
+      split($2, address, ":")
+      hex = address[2]
+      port = 0
+      for (i = 1; i <= length(hex); i++)
+        port = 16 * port + index("0123456789ABCDEF", substr(hex, i, 1)) - 1
+      ports["socket:[" $10 "]"] = port
+      next
+    }
+    $2 in ports {
+      split($1, path, "/")
+      if (!seen[path[3], $2]++) print path[3], ports[$2]
+      visible[$2] = 1
+    }
+    END {
+      for (socket in ports)
+        if (!(socket in visible)) print "unknown", ports[socket]
+    }' "${tables[@]}" - < <(
+      # Filter before printing. An open file path can contain a newline and
+      # forge a second row, while socket links have kernel-generated targets.
+      find /proc/[0-9]*/fd/ -maxdepth 1 -type l -lname 'socket:*' -printf '%p %l\n' 2>/dev/null
+    )
+}
+
+# Both the port sweep and the foreign port check read the same "PID PORT"
+# rows. An unresolved Linux listener is "unknown PORT". Failure to inspect
+# the table must never be treated as an empty result.
 listen_table() {
   if is_windows; then
     netstat -ano 2>/dev/null | tr -d '\r' | awk '
@@ -362,24 +394,43 @@ listen_table() {
       }'
     return 0
   fi
-  return 1
+  if [[ "$(uname -s)" == Linux ]]; then
+    proc_listen_table
+  else
+    return 1
+  fi
 }
 
 # Fail loudly when the host cannot answer "who owns this port". Guessing here
 # is what produced a hollow stop.
 require_port_inspection() {
-  if listen_table >/dev/null 2>&1; then
-    return 0
-  fi
-  echo "ERROR: no way to inspect listening sockets on this host." >&2
-  echo "       Tried: netstat (Windows), lsof, ss, netstat (POSIX)." >&2
-  echo "       Refusing to act on port ${PORT} without knowing who owns it," >&2
-  echo "       because an unverified stop reports success over a live process." >&2
-  return 1
+  listener_pids >/dev/null
 }
 
 listener_pids() {
-  listen_table 2>/dev/null | awk -v p="${PORT}" '$2 == p { print $1 }' | sort -u
+  local table
+  if ! table="$(listen_table 2>/dev/null)"; then
+    echo "ERROR: cannot inspect listening sockets on port ${PORT}." >&2
+    echo "       Tried: netstat (Windows), lsof, ss, netstat (POSIX), /proc (Linux)." >&2
+    return 1
+  fi
+  local owners
+  if ! owners="$(awk -v p="${PORT}" '
+    $2 == p && $1 == "unknown" { exit 1 }
+    $2 == p { print $1 }
+  ' <<< "${table}")"; then
+    echo "ERROR: port ${PORT} is occupied by an unknown process. Refusing to act." >&2
+    return 1
+  fi
+  [[ -z "${owners}" ]] || sort -u <<< "${owners}"
+}
+
+# Preserve inspection failures when flattening a list. A trailing tr in a
+# pipeline would otherwise turn a refusal into a successful empty result.
+space_list() {
+  local lines
+  lines="$("$@")" || return 1
+  printf '%s' "${lines//$'\n'/ }"
 }
 
 pid_listen_ports() {
@@ -505,8 +556,9 @@ read_pid_file() {
 # restart compares the set before and after; any survivor means the restart
 # did not replace the process.
 identity_set() {
-  local pid
-  { listener_pids; project_pids; } | sort -u | while read -r pid; do
+  local pid listeners
+  listeners="$(listener_pids)" || return 1
+  { printf '%s\n' "${listeners}"; project_pids; } | sort -u | while read -r pid; do
     [[ "${pid}" =~ ^[0-9]+$ ]] || continue
     printf '%s:%s\n' "${pid}" "$(pid_start_time "${pid}" | tr -d ' ')"
   done | sort -u
@@ -573,7 +625,7 @@ get_status() {
   STATUS_MSG="stopped"
 
   local owners stored code
-  owners="$(listener_pids | tr '\n' ' ')"
+  owners="$(space_list listener_pids)" || return 1
   if [[ -n "${owners// /}" ]]; then
     STATUS_RUNNING=1
     STATUS_PID="$(printf '%s' "${owners}" | awk '{ print $1 }')"
@@ -601,11 +653,11 @@ get_status() {
 
 cmd_status() {
   require_port_inspection || return 1
-  get_status
+  get_status || return 1
   echo "API STATUS: ${STATUS_MSG}"
 
   local owners count p
-  owners="$(listener_pids | tr '\n' ' ')"
+  owners="$(space_list listener_pids)" || return 1
   count="$(printf '%s\n' ${owners} | grep -c . || true)"
   if (( count > 1 )); then
     echo "WARN: port ${PORT} has more than one listener: ${owners}" >&2
@@ -644,7 +696,7 @@ sweepable_project_pids() {
 # descendants of all of them.
 stop_targets() {
   local pids="" p
-  for p in $(listener_pids); do pids="${pids} ${p}"; done
+  pids="$(space_list listener_pids)" || return 1
   for p in $(read_pid_file "${PID_FILE}") $(read_pid_file "${LAUNCHER_PID_FILE}"); do
     pid_alive "${p}" && pids="${pids} ${p}"
   done
@@ -661,7 +713,7 @@ cmd_stop() {
   # Re-collect between rounds: a shutting-down backend can spawn a last child,
   # and an orphan only becomes visible once its launcher is gone.
   while (( round < 3 )); do
-    targets="$(stop_targets | tr '\n' ' ')"
+    targets="$(space_list stop_targets)" || return 1
     [[ -n "${targets// /}" ]] || break
     if (( round == 0 )); then
       echo "Stopping the backend for ${SCRIPT_DIR} on port ${PORT}:"
@@ -676,7 +728,7 @@ cmd_stop() {
   # Verify instead of assume. The absence of this check is what let
   # "API stopped." print while the previous process kept serving.
   local left_listeners left_project
-  left_listeners="$(listener_pids | tr '\n' ' ')"
+  left_listeners="$(space_list listener_pids)" || return 1
   left_project="$(sweepable_project_pids 2>/dev/null | tr '\n' ' ')"
   if [[ -n "${left_listeners// /}" || -n "${left_project// /}" ]]; then
     echo "ERROR: stop could not clear the backend on port ${PORT}." >&2
@@ -875,7 +927,7 @@ cmd_start() {
   # "started and healthy" while a stranger answers /healthz is how a rollout
   # silently keeps serving the old build.
   local owners p foreign
-  owners="$(listener_pids | tr '\n' ' ')"
+  owners="$(space_list listener_pids)" || return 1
   if [[ -n "${owners// /}" ]]; then
     foreign=""
     for p in ${owners}; do
@@ -891,7 +943,7 @@ cmd_start() {
       echo "       './api.sh stop' if you are sure the owner may be terminated." >&2
       exit 1
     fi
-    get_status
+    get_status || return 1
     if [[ "${STATUS_HEALTHY}" -eq 1 ]]; then
       echo "API is already running and healthy (PID: ${STATUS_PID})."
       return 0
@@ -902,7 +954,7 @@ cmd_start() {
 
   # Snapshot before launching so a listener that appears afterwards can be
   # told apart from one that was already there.
-  PRE_LAUNCH_IDS="$(identity_set | tr '\n' ' ')"
+  PRE_LAUNCH_IDS="$(space_list identity_set)" || return 1
 
   echo "Starting API on ${BASE_URL}..."
   # Log rotation, not truncate. The truncate-on-start path lost three crash
@@ -952,7 +1004,7 @@ cmd_start() {
     sleep 0.5
     attempts=$((attempts + 1))
 
-    lp="$(listener_pids | tr '\n' ' ')"
+    lp="$(space_list listener_pids)" || exit 1
 
     if [[ -z "${lp// /}" ]] && ! pid_alive "${launched_pid}"; then
       # The launcher PID is gone. On Windows Git Bash that PID is `dotnet
@@ -1006,7 +1058,7 @@ cmd_start() {
   # The budget ran out. Distinguish a confirmed crash (nothing is listening
   # and nothing tied to this project is still running) from a still-active
   # build or slow boot, which is not a crash and must not be reported as one.
-  lp="$(listener_pids | tr '\n' ' ')"
+  lp="$(space_list listener_pids)" || exit 1
   if [[ -n "${lp// /}" ]]; then
     echo "ERROR: API started but did not become healthy within ${START_TIMEOUT_SECS} seconds." >&2
     echo "Check ${LOG_OUT} and ${LOG_ERR} for details." >&2
@@ -1040,7 +1092,7 @@ cmd_restart() {
   require_port_inspection || return 1
 
   local before after survivor overlap=""
-  before="$(identity_set | tr '\n' ' ')"
+  before="$(space_list identity_set)" || return 1
   if [[ -n "${before// /}" ]]; then
     echo "Restarting. Process identities before the stop: ${before}"
   fi
@@ -1048,7 +1100,7 @@ cmd_restart() {
   cmd_stop || return 1
   cmd_start || return 1
 
-  after="$(identity_set | tr '\n' ' ')"
+  after="$(space_list identity_set)" || return 1
   if [[ -z "${after// /}" ]]; then
     echo "ERROR: restart reported a healthy start but no process owns port ${PORT}." >&2
     return 1

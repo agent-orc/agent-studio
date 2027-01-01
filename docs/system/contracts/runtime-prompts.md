@@ -69,9 +69,17 @@ A single-prompt or all-prompts review checks:
   files) and `pipelineStepsByType[<type>][<step>]`; each pipeline type
   (`AgentStudio.Shared.PipelineTypes.All`) is resolved through the same
   fallback as effective rendering (`PipelineTypeSettings.ForType`), so the
-  list always matches what an agent would receive. Types that resolve to
-  identical text collapse into one entry carrying every type it applies to;
-  types with different text stay as separate entries;
+  list always matches what an agent would receive. For each project and step,
+  types with the same normalized text and recorded default revision
+  (`promptBaseDefaultSha`) share one entry listing all applicable types.
+  Loading settings expands older untyped overrides into the coding types.
+  If an entry lacks a recorded revision and the same text has exactly one
+  known revision, the entries merge and use that revision for the warning.
+  Different text or different recorded revisions produce separate entries.
+  When several revisions match the same text, entries without a revision
+  stay together in a separate group. The catalogue and
+  prompt detail return the same entries in `projectOverrides`. The catalogue
+  sets `projectOverrideCount` to the length of that list;
 - overrides whose configured step has no live prompt binding.
 
 An error finding makes the prompt `stale`; a warning makes it `needs-review`.

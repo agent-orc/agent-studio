@@ -372,6 +372,7 @@ public sealed class IntegrationAgentRoundService
             return Task.FromResult(Failed(persistenceError));
         }
 
+        var roundBase = ReviewedRoundBase.ForIntegration(_git, job, subject);
         var prompt = BuildPrompt(job, subject, request, result, conflictedFiles, involvedCards, context);
         var intent = _mutations.SavePendingIntent(
             job.Id,
@@ -391,10 +392,7 @@ public sealed class IntegrationAgentRoundService
         // An older review-fix base deliberately skips the integration merge.
         // Replace it with this exact delivery before clearing the review subject
         // or exposing Ready. The claim must not depend on incidental old state.
-        if (!ContinuationBaseStore.Save(job.FolderPath, new ContinuationBaseRecord(
-                subject.ImmutableResultRef ?? subject.ResultRef!, subject.ResultSha,
-                AgentStudio.TaskServer.Contracts.ContinuationBaseReasons.ContinueRoundResult,
-                subject.RunAttemptId, DateTime.UtcNow, RetainUntilIntegrated: true)))
+        if (!roundBase.TrySave(job.FolderPath))
             return Task.FromResult(Failed("The integration recovery delivery base could not be persisted; no round was charged."));
         var supersession = _mutations.SupersedeCurrentDeliveryOnFolder(
             job.FolderPath,
@@ -439,6 +437,7 @@ public sealed class IntegrationAgentRoundService
             return Task.FromResult(Failed(reason));
         }
 
+        roundBase.RecordIfKept(_timeline, queued.FolderPath, "integration-recovery");
         _timeline.Append(
             queued.FolderPath,
             TimelineEventKinds.IntegrationRecoveryQueued,

@@ -54,7 +54,8 @@ public sealed class AcceptanceReadinessService(
     AttemptAuthorityService? authority = null,
     TimeProvider? time = null,
     IConfiguration? configuration = null,
-    OrchestratorDefaultsProvider? defaults = null)
+    OrchestratorDefaultsProvider? defaults = null,
+    GitCardFactReader? cardFacts = null)
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
@@ -90,9 +91,9 @@ public sealed class AcceptanceReadinessService(
                 $"The completion checks could not run: {ex.Message}");
         }
         var verdict = AcceptanceReadinessPolicy.Classify(new AcceptanceReadinessFacts(admission, card.Mode, card.ParkedBlocker));
-        var latestRef = LatestResultRef(card);
+        var (latestRef, namedRef) = LatestResultRef(card);
         var round = AcceptanceReadinessClasses.OffersRound(verdict.Readiness)
-            ? new AcceptanceReadinessRound(AcceptanceReadinessPolicy.RoundPrompt(verdict, admission.Message, latestRef), latestRef)
+            ? new AcceptanceReadinessRound(AcceptanceReadinessPolicy.RoundPrompt(verdict, admission.Message, namedRef), namedRef)
             : null;
         return new AcceptanceReadinessItem(
             card.Id, card.TaskKey, card.Key, card.ProjectName, card.Title,
@@ -260,14 +261,17 @@ public sealed class AcceptanceReadinessService(
         string? ResultSha, string? ResultRef, AcceptancePendingClaim? PendingClaim, bool Claimed, DateTime? ClaimedAtUtc);
 
     /// <summary>The ref a continue round without a named base starts from (AGT-3483).</summary>
-    private string? LatestResultRef(TaskInfo card)
+    private (string? Latest, string? Named) LatestResultRef(TaskInfo card)
     {
         var key = card.Key ?? card.TaskKey;
         var projection = authority is null || string.IsNullOrWhiteSpace(key) ? null : authority.GetTaskProjection(key);
         var existingBase = ContinuationBaseStore.Read(card.FolderPath);
         var refs = ContinueRoundBasePolicy.Collect(projection, AgentStudio.Review.ReviewSubjectStore.Read(card.FolderPath),
             existingBase);
-        return ContinueRoundBasePolicy.Decide(null, refs, existingBase, startsFromClaim: true,
-            _time.GetUtcNow().UtcDateTime).Base?.Ref;
+        var proposed = ContinueRoundBasePolicy.Decide(null, refs, existingBase, startsFromClaim: true,
+            _time.GetUtcNow().UtcDateTime);
+        var latest = ContinueRoundBasePolicy.Preview(proposed, cardFacts?.Read(card.WatchPath).Facts).Base?.Ref;
+        // Pre-filling a named ref would override the ancestry check at submission.
+        return (latest, existingBase is not null && ContinueRoundBasePolicy.IsDelivery(existingBase) ? null : latest);
     }
 }

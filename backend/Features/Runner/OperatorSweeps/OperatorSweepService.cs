@@ -440,7 +440,10 @@ public sealed class OperatorSweepService : IOperatorSweepRunner
                     fixRoundBase is not null);
                 var opened = await _actions.OpenFixRoundAsync(
                     job, new OperatorSweepFixRound(latestReview.AttemptId, followUp, fixRoundBase), ct).ConfigureAwait(false);
-                if (opened.Started && fixRoundBase is not null)
+                if (opened.Started && opened.ReviewedBase?.Decision.Ancestry is not null)
+                    opened.ReviewedBase.RecordIfKept(_timeline,
+                        (_scanner.FindJob(job.Id, job.WatchPath) ?? job).FolderPath, ReviewFixRoundBase.SourceOperatorSweep);
+                else if (opened.Started && fixRoundBase is not null)
                     ReviewFixRoundBase.RecordOnTimeline(_timeline,
                         (_scanner.FindJob(job.Id, job.WatchPath) ?? job).FolderPath, fixRoundBase,
                         ReviewFixRoundBase.SourceOperatorSweep, Now());

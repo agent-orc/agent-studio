@@ -82,6 +82,7 @@
     "marked": "^18.0.3",
     "qrcode": "^1.5.4",
     "rxjs": "~7.8.0",
+    "three": "0.180.0",
     "tslib": "^2.3.0"
   },
   "devDependencies": {
@@ -92,6 +93,7 @@
     "@playwright/test": "^1.59.1",
     "@types/dompurify": "^3.0.5",
     "@types/qrcode": "^1.5.6",
+    "@types/three": "0.180.0",
     "@vitest/coverage-v8": "^4.1.11",
     "aria-query": "5.3.2",
     "axobject-query": "4.1.0",

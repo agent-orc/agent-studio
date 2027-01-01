@@ -25,6 +25,41 @@ public sealed class ContinueRoundBasePolicyTests
         new(OlderRef, OlderSha, "run-older", Saved.AddHours(-2)),
     ];
 
+    [Theory]
+    [InlineData(true, true, null)]
+    [InlineData(false, true, "not-ancestor")]
+    [InlineData(null, true, "ancestry-check-failed")]
+    [InlineData(true, false, null)]
+    public void Only_a_proven_descendant_advances_a_saved_delivery(bool? contains, bool retained, string? reason)
+    {
+        var saved = new ContinuationBaseRecord(OlderRef, OlderSha, ContinueRoundBasePolicy.Reason,
+            "older", Saved, RetainUntilIntegrated: retained);
+        var latest = new ContinuationBaseRecord(LatestRef, LatestSha, ContinueRoundBasePolicy.Reason,
+            "latest", Saved.AddMinutes(1));
+
+        var decision = ContinueRoundBasePolicy.CompareDelivery(saved, latest, contains);
+
+        Assert.Equal(contains == true ? ContinueRoundBaseAction.Use : ContinueRoundBaseAction.Keep, decision.Action);
+        Assert.Equal(contains == true ? latest with { RetainUntilIntegrated = retained } : saved, decision.Base);
+        Assert.Equal(reason, decision.Ancestry);
+        Assert.Equal(contains == true ? null : LatestSha, decision.Candidate?.CommitSha);
+    }
+
+    [Fact]
+    public void Preview_requires_reachability_for_the_exact_delivery_tip_and_does_not_read_Git()
+    {
+        var saved = new ContinuationBaseRecord(OlderRef, OlderSha, ContinueRoundBasePolicy.Reason,
+            "older", Saved, RetainUntilIntegrated: true);
+        var proposed = ContinueRoundBasePolicy.Decide(null, Refs, saved, true, Saved);
+        var reach = new Dictionary<string, GitReachableSet>();
+        var facts = GitPublishedFacts.Unavailable("project", "develop") with { Reachability = reach };
+        Assert.Equal(saved, ContinueRoundBasePolicy.Preview(proposed, facts).Base);
+        reach[LatestRef] = new(LatestRef, OlderSha, new HashSet<string> { OlderSha });
+        Assert.Equal(saved, ContinueRoundBasePolicy.Preview(proposed, facts).Base);
+        reach[LatestRef] = new(LatestRef, LatestSha, new HashSet<string> { OlderSha, LatestSha });
+        Assert.Equal(LatestSha, ContinueRoundBasePolicy.Preview(proposed, facts).Base?.CommitSha);
+    }
+
     [Fact]
     public void Without_a_named_ref_the_latest_recorded_result_is_the_base()
     {
