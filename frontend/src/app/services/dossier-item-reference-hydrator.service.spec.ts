@@ -85,6 +85,16 @@ describe('DossierItemReferenceHydratorService', () => {
     expect(root.querySelector('a[data-kind="slice"]')?.getAttribute('href')).toBe('#task:AGT-4019');
   });
 
+  it('waits for another scan before retrying unavailable decisions', () => {
+    const reads = vi.spyOn(TestBed.inject(DossierItemReferenceService), 'decisions')
+      .mockReturnValueOnce(of([]));
+    const root = hydrate('<p data-dossier-item-scope="Agent Studio">ES-D12</p>');
+    expect(links(root)).toEqual([]);
+    expect(reads).toHaveBeenCalledOnce();
+    TestBed.inject(DossierItemReferenceHydratorService).refresh();
+    expect(links(root)).toEqual(['ES-D12>operator-elevated-session#d12']);
+  });
+
   it('never links inside code spans or code blocks, nor without a project', () => {
     const root = hydrate('<div data-dossier-item-project="Agent Studio"><cac-markdown>'
       + '<p><code>ES-3</code></p><pre><code>ES-D12</code></pre></cac-markdown></div>'

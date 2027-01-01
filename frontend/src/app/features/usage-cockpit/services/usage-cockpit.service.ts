@@ -41,7 +41,9 @@ export class UsageCockpitService {
     if (!this.shellAccess.operator()) return;
     if (this.consumers++ === 0) {
       this.refresh();
-      this.timer = setVisibleInterval(() => this.refresh(), USAGE_COCKPIT_REFRESH_MS);
+      this.timer = setVisibleInterval(() => {
+        if (!this.inflight || this.inflight.closed) this.refresh();
+      }, USAGE_COCKPIT_REFRESH_MS);
       document.addEventListener('visibilitychange', this.onVisible);
     }
     destroyRef.onDestroy(() => {
@@ -68,7 +70,9 @@ export class UsageCockpitService {
     let params = new HttpParams();
     if (requested) params = params.set('workspaceId', requested);
     this.inflight?.unsubscribe();
-    this.inflight = this.http.get<UsageCockpitResponse>('/api/usage/cockpit', { params }).subscribe({
+    // A stalled request must eventually release the poller through the usual failure path.
+    const timeout = 4 * USAGE_COCKPIT_REFRESH_MS;
+    this.inflight = this.http.get<UsageCockpitResponse>('/api/usage/cockpit', { params, timeout }).subscribe({
       next: snapshot => {
         if (requested !== this.workspaceId) return;
         if (requested && snapshot.workspaceId && snapshot.workspaceId !== requested) return;

@@ -1,0 +1,155 @@
+<section class="deck-panel deck-panel--flush" aria-label="Test coverage">
+  <div class="coverage">
+    @for (stat of tests(); track stat.key) {
+      <div>
+        <h2>{{ stat.label }}</h2>
+        @if (stat.rate !== null) {
+          <strong>{{ stat.rate | number: '1.0-1' }} %</strong>
+          <span>{{ stat.open | number }} open</span>
+          <div class="track"><div [style.width.%]="stat.rate"></div></div>
+        } @else {
+          <p class="note">not measured</p>
+        }
+      </div>
+    }
+  </div>
+</section>
+<div class="split">
+  <section class="deck-panel">
+    <div class="line">
+      <h2>Which numbers point to trouble</h2>
+      <small>Right in how many of 100 pairs</small>
+    </div>
+    @for (item of proof().scores; track item.metric) {
+      <div class="score">
+        <span>{{ item.label }}</span>
+        <div class="track">
+          <div [style.width.%]="item.score > 50 ? (item.score - 50) * 2 : 0"></div>
+        </div>
+        <b>{{ item.score | number: '1.0-1' }}</b>
+      </div>
+    } @empty {
+      <p>No pairs of repaired and other files to compare yet.</p>
+    }
+  </section>
+  <section class="deck-panel">
+    <h2>What that means</h2>
+    @for (statement of proof().statements; track statement) {
+      <p class="take">{{ statement }}</p>
+    }
+    <p class="note">
+      Each pair has one file that needed a repair and one that did not. A score of 50 is chance.
+    </p>
+  </section>
+</div>
+<section class="deck-panel deck-panel--flush">
+  <div class="head">
+    <h2>{{ count }} metrics</h2>
+    <div class="line">
+      <label
+        >Group
+        <select #group (change)="filter({ group: group.value })">
+          @for (option of filters; track option) {
+            <option [selected]="option === selected()" [value]="option">{{ option }}</option>
+          }
+        </select>
+      </label>
+      <label
+        >Topic
+        <select
+          #topic
+          (change)="filter({ topic: topic.value })"
+        >
+          @for (option of topics; track option) {
+            <option [selected]="option === (route().topic || topics[0])" [value]="option">{{ option }}</option>
+          }
+        </select>
+      </label>
+    </div>
+  </div>
+  <div class="scroll" tabindex="0" role="region" aria-label="Metrics by part">
+    <table aria-label="Metrics">
+      <thead>
+        <tr>
+          <th scope="col">Metric</th>
+          <th scope="col">{{ project() }}</th>
+          @for (part of parts(); track part.name) {
+            <th scope="col">{{ part.name }}</th>
+          }
+          <th scope="col">Since {{ data().baseLabel || 'last deploy' }}</th>
+          <th scope="col">Points to trouble</th>
+        </tr>
+      </thead>
+      @for (section of sections(); track section.name) {
+        <tbody>
+          <tr>
+            <th [attr.colspan]="4 + parts().length" class="group" scope="rowgroup">
+              {{ section.name }} <small>{{ section.note }}</small>
+            </th>
+          </tr>
+          @for (row of section.rows; track row.id) {
+            @let open = row.id === route().metric;
+            <tr>
+              <th scope="row">
+                @if (row.available) {
+                  <button
+                    type="button"
+                    class="expand"
+                    [attr.aria-expanded]="open"
+                    [attr.data-testid]="'metric-' + row.id"
+                    (click)="filter({ metric: open ? null : row.id })"
+                  >
+                    <sui-disclosure-marker [open]="open" />{{ row.name }}
+                  </button>
+                } @else {
+                  {{ row.name }}
+                }
+                <small>{{ row.hint }}</small>
+              </th>
+              <td [attr.data-column]="project()">
+                <strong>{{ row.total }}</strong>
+              </td>
+              @for (cell of row.cells; track cell.part) {
+                <td [attr.data-column]="cell.part">{{ cell.text }}</td>
+              }
+              <td [attr.data-column]="'Since ' + (data().baseLabel || 'last deploy')">
+                @if (row.change; as diff) {
+                  <span [class]="diff.tone">{{ diff.text }}</span>
+                } @else {
+                  <small>{{ data().baseCommit ? 'not measured' : 'No base' }}</small>
+                }
+              </td>
+              <td data-column="Points to trouble">
+                {{ row.score === undefined ? 'not measured' : (row.score | number: '1.0-1') }}
+              </td>
+            </tr>
+            @if (open && row.available) {
+              <tr>
+                <td class="detail" [attr.colspan]="4 + parts().length">
+                  @if (files()) {
+                    @for (file of top(); track file.path) {
+                      <div class="line" data-testid="metric-file">
+                        <code>{{ file.path }}</code
+                        ><b>{{ file.value | number: '1.0-2' }}{{ row.percent ? ' %' : '' }}</b>
+                      </div>
+                    } @empty {
+                      No matching files.
+                    }
+                  } @else {
+                    Loading files…
+                  }
+                </td>
+              </tr>
+            }
+          }
+        </tbody>
+      } @empty {
+        <tbody>
+          <tr>
+            <td [attr.colspan]="4 + parts().length">No metrics match both filters.</td>
+          </tr>
+        </tbody>
+      }
+    </table>
+  </div>
+</section>

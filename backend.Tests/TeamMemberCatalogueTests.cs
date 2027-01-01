@@ -95,7 +95,9 @@ public sealed class TeamMemberCatalogueTests
         Assert.All(entries.Where(d => d.Kind == TeamMemberKinds.Manager), d => Assert.Equal(TeamMemberAutonomy.Decide, d.Attributes.Autonomy));
 
         var warden = entries.Single(descriptor => descriptor.Id == "operations-warden");
-        Assert.Equal(("2026.12.7", "operations", (string?)null, "high"),
+        Assert.Contains("tool-use.outlier", warden.Triggers);
+        Assert.Contains("tool-use.outlier", warden.Alarms!);
+        Assert.Equal(("2027.1.2", "operations", (string?)null, "high"),
             (warden.Revision, warden.Aspect, warden.Model.CapabilityClass, warden.Model.Thinking));
         Assert.Equal(new TeamMemberBudgetV1(200_000, 13, 6, 3, 15, 1), warden.Budget);
         Assert.Equal(("P1D", "06:30", "P7D"), (warden.Cadence.Report, warden.Cadence.DueAtLocal, warden.Cadence.Window));
@@ -464,7 +466,8 @@ public sealed class TeamMemberCatalogueTests
         Assert.Contains(RevisionViolations(locked, [unversioned]),
             violation => violation.Contains("changed without a new revision", StringComparison.Ordinal));
 
-        var revision = "2026.12." + (int.Parse(warden.Revision.Split('.')[2]) + 1);
+        var current = warden.Revision.Split('.');
+        var revision = $"{current[0]}.{current[1]}.{int.Parse(current[2]) + 1}";
         var versioned = unversioned with { Revision = revision };
         var pending = Assert.Single(RevisionViolations(locked, [versioned]));
         Assert.Contains("is not recorded", pending, StringComparison.Ordinal);

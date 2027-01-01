@@ -1,3 +1,5 @@
+using AgentStudio.OrchestrationDecisions;
+using AgentStudio.Runner;
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 
@@ -55,15 +57,15 @@ public static class ToolUseWeeklyFold
     public const int MaxViewBytes = 10 * 1024;
     public const int MaxEvidencePerGroup = 5;
 
-    public const string TimeoutRerunShareId = "timeout-rerun-share";
-    public const string RepeatedStatusShareId = "repeated-status-share";
-    public const string FailedCallShareId = "failed-call-share";
-    public const string CheckWallTimeShareId = "check-wall-time-share";
+    public const string TimeoutRerunShareId = ToolUseOutlierPolicy.TimeoutRerunShareId;
+    public const string RepeatedStatusShareId = ToolUseOutlierPolicy.RepeatedStatusShareId;
+    public const string FailedCallShareId = ToolUseOutlierPolicy.FailedCallShareId;
+    public const string CheckWallTimeShareId = ToolUseOutlierPolicy.CheckWallTimeShareId;
 
-    public const double TimeoutRerunThreshold = 0.10;
-    public const double RepeatedStatusThreshold = 0.30;
-    public const double FailedCallThreshold = 0.15;
-    public const double CheckWallTimeThreshold = 0.85;
+    public const double TimeoutRerunThreshold = ToolUseOutlierPolicy.TimeoutRerunThreshold;
+    public const double RepeatedStatusThreshold = ToolUseOutlierPolicy.RepeatedStatusThreshold;
+    public const double FailedCallThreshold = ToolUseOutlierPolicy.FailedCallThreshold;
+    public const double CheckWallTimeThreshold = ToolUseOutlierPolicy.CheckWallTimeThreshold;
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -85,7 +87,8 @@ public static class ToolUseWeeklyFold
                 g.Select(x => x.Digest.TaskKey).Distinct(StringComparer.Ordinal).Take(MaxEvidencePerGroup).ToList()))
             .ToList();
 
-        var thresholds = Figures(digests).Select(f => Threshold(f.Id, Share(f.Part, f.Total), f.Limit)).ToArray();
+        var thresholds = Measures(digests).Select(row =>
+            new ToolUseWeeklyThreshold(row.Id, Math.Round(row.Value, 4), row.Threshold, row.Crossed)).ToArray();
 
         var coverage = new ToolUseWeeklyCoverage(
             digests.Count,
@@ -147,8 +150,19 @@ public static class ToolUseWeeklyFold
         ];
     }
 
-    private static ToolUseWeeklyThreshold Threshold(string id, double share, double threshold)
-        => new(id, Math.Round(share, 4), threshold, share >= threshold);
+    // The rolling alarm uses the same denominators and legacy bounds, before display rounding.
+    internal static IReadOnlyList<ToolUseShare> Measures(IReadOnlyList<ToolUseDigest> digests)
+    {
+        var figures = Figures(digests);
+        double Ratio(string id)
+        {
+            var figure = figures.Single(row => row.Id == id);
+            return Share(figure.Part, figure.Total);
+        }
+
+        return MonolithTransitionAdapter.ToolUseMeasures(Ratio(TimeoutRerunShareId), Ratio(RepeatedStatusShareId),
+            Ratio(FailedCallShareId), Ratio(CheckWallTimeShareId));
+    }
 
     private static double Share(double part, double whole) => whole <= 0 ? 0 : part / whole;
 

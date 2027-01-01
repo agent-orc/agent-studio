@@ -1440,14 +1440,18 @@ public sealed partial class TeamMemberOccurrenceService
         var lead = ImprovementScoutRole.Is(activation) ? ImprovementScoutRole.ReportLine(grounds,
             ReportedSources(receipt.WorkspaceId, activation, receipt.Key), publication.RefusedDrafts ?? []) : null;
         var weeklyDigest = grounds.Sources.Select(s => s.ToolUseDigest).OfType<TeamMemberToolUseDigest>().FirstOrDefault();
-        var leadItemId = lead is null ? null : (await StoreAsync(lead, 0)).Id;
+        var calibration = CalibrationLine(grounds, publication.Response.Items);
         var investigation = TeamMemberSchedulingService.IsInvestigation(receipt) ? weeklyDigest : null;
         var measured = investigation?.Current.OpenFindings.Any(f => f.After.HasValue) == true;
+        if (calibration is not null && measured)
+            calibration = WithMeasurements(calibration, investigation!);
+        lead ??= calibration;
+        var leadItemId = lead is null ? null : (await StoreAsync(lead, 0)).Id;
         if (investigation is not null)
         {
             foreach (var alert in ToolUseAlerts(investigation))
                 await StoreAsync(alert, Math.Max(60, EvidenceFloor(alert, grounds)), alertItem: true);
-            if (measured && !publication.Response.Items.Any(IsToolUseLine))
+            if (calibration is null && measured && !publication.Response.Items.Any(IsToolUseLine))
             {
                 var line = new TeamMemberItemDraftV1(TeamMemberItemKinds.ReportLine, ToolUseSection,
                     "Weekly measurements", null, [new(TeamMemberToolUseDigest.Source, true)],
@@ -1457,6 +1461,7 @@ public sealed partial class TeamMemberOccurrenceService
         }
         foreach (var output in publication.Response.Items)
         {
+            if (calibration is not null && IsToolUseLine(output)) continue;
             var draft = TeamMemberGoals.DescribeDecision(output, grounds);
             var measuredLine = measured && IsToolUseLine(draft);
             if (measuredLine) draft = WithMeasurements(draft, investigation!);
@@ -2038,6 +2043,8 @@ public sealed partial class TeamMemberOccurrenceService
                         { Area = ToolUseArea });
                 ReserveToolUseSource(digest);
             }
+            if (OutlierSource(receipt, activation) is { } evidence)
+                ReserveToolUseSource(evidence);
             if (WeeklyToolUseSection(receipt, activation) is { } section)
                 ReserveToolUseSource(section);
         }

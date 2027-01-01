@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "operations-warden",
-  "revision": "2026.12.7",
+  "revision": "2027.1.2",
   "places": ["installation", "workspace", "project"],
   "title": "Operations warden",
   "aspect": "operations",
@@ -60,7 +60,11 @@
     "credential.expired",
     "deploy.completed",
     "deploy.rolled-back",
-    "audit.chain-broken"
+    "audit.chain-broken",
+    "tool-use.outlier"
+  ],
+  "alarms": [
+    "tool-use.outlier"
   ],
   "budget": {
     "tokensPerWeek": 200000,

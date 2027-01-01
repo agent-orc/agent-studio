@@ -1,13 +1,16 @@
 using AgentStudio.Clients;
 using AgentStudio.Operator;
+using AgentStudio.OrchestrationDecisions;
+using AgentStudio.Projects;
+using AgentStudio.Shared;
 using AgentStudio.Quota;
 using AgentStudio.Registry;
+using AgentStudio.Runner;
 using AgentStudio.Security;
 using AgentStudio.Cli;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Management;
 using AgentStudio.Magazine;
-using AgentStudio.Runner;
 
 namespace AgentStudio.TeamMembers;
 
@@ -40,6 +43,7 @@ public sealed class TeamMemberSweepCoordinator
     private readonly TeamMemberCardPlanning? _planning;
     private readonly QuotaStewardRounds? _steward;
     private readonly TeamGrantReview? _grants;
+    private readonly ToolUseDigestStore? _toolUseDigests;
 
     public TeamMemberSweepCoordinator(TeamMemberActivationStore activations, TeamMemberSchedulingService scheduling,
         WorkspaceRegistry workspaces, ProjectRegistry projects, WorkspaceQuotaService quotas,
@@ -50,7 +54,7 @@ public sealed class TeamMemberSweepCoordinator
         IConfiguration configuration, IHttpClientFactory httpClients, V1ReviewExecutorRegistry executionHosts,
         ILogger<TeamMemberSweepCoordinator> logger, DepartmentSources departments,
         FleetDiagnosisGrounds? fleetGrounds = null, TeamMemberGoals? goals = null, TeamMemberCardPlanning? planning = null,
-        QuotaStewardRounds? steward = null, TeamGrantReview? grants = null)
+        QuotaStewardRounds? steward = null, TeamGrantReview? grants = null, ToolUseDigestStore? toolUseDigests = null)
     {
         _activations = activations;
         _scheduling = scheduling;
@@ -75,6 +79,7 @@ public sealed class TeamMemberSweepCoordinator
         _planning = planning;
         _steward = steward;
         _grants = grants;
+        _toolUseDigests = toolUseDigests;
     }
 
     /// <summary>
@@ -124,6 +129,7 @@ public sealed class TeamMemberSweepCoordinator
         var result = new List<TeamMemberOccurrenceReceipt>();
         var events = _decisions.Read(0, int.MaxValue, e => e.Time >= now - _decisions.Retention).Events;
         IReadOnlyList<TeamMemberTrigger>? wardenFacts = null;
+        var outliers = ReadToolUseAlarms(now);
         var (hosts, clients) = await OpenHostsAsync(now, ct);
         foreach (var workspace in _workspaces.List().Where(entry => onlyWorkspace is null || entry.Id == onlyWorkspace))
         {
@@ -163,6 +169,9 @@ public sealed class TeamMemberSweepCoordinator
                 }
                 var rows = events.Where(e => e.Project is null || projectNames.Contains(e.Project))
                     .Select(e => new TeamMemberTrigger(e.Time, e.Type, e.Id, Project: e.Project)).ToList();
+                if (a.Descriptor.Triggers.Contains(ToolUseOutlierPolicy.EventType) &&
+                    TeamMemberOccurrenceService.HoldsToolUseRead(a))
+                    rows.AddRange(ToolUseAlarms(outliers, TeamMemberOccurrenceService.EvidenceProjects(projects, a)));
                 if (a.Place is { Kind: TeamMemberPlaces.Project } place &&
                     projects.FirstOrDefault(project => project.Id == place.Id && projectNames.Contains(project.Id)) is { } placed)
                     rows.AddRange(_departments.Alarms(a, placed));
@@ -224,6 +233,32 @@ public sealed class TeamMemberSweepCoordinator
         var activations = _activations.Instances(workspaceId)
             .Where(activation => triggers.ContainsKey(activation.InstanceId ?? activation.TeamMemberId)).ToArray();
         Schedule(workspaceId, now, activations, projects, triggers, hosts, clients, client => HasFreeSlot(client, now), roundsOnly: true);
+    }
+
+    private IReadOnlyList<ToolUseOutlierEvent> ReadToolUseAlarms(DateTime now)
+    {
+        if (_toolUseDigests is null || MonolithTransitionAdapter.ToolUseRecordingOnly(_toolUseDigests.DeployedAt, now))
+            return [];
+        try
+        {
+            return _toolUseDigests.Outliers(TeamMemberSchedulingService.WeekStart(now), now);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            _logger.LogWarning(ex, "Tool-use alarms could not be read. The next sweep will retry.");
+            return [];
+        }
+    }
+
+    internal static IEnumerable<TeamMemberTrigger> ToolUseAlarms(IReadOnlyList<ToolUseOutlierEvent> events,
+        IReadOnlyList<ProjectRecord> allowed)
+    {
+        foreach (var row in events.Where(e => !e.Calibration).DistinctBy(e => e.Ref))
+        {
+            var project = allowed.FirstOrDefault(p => WatchPathComparison.PathsEqual(p.StorageLocation, row.Project));
+            if (project is not null)
+                yield return new(row.At, row.Type, row.Ref, Project: project.Id);
+        }
     }
 
     private static bool HasFreeSlot(ClientIdentity client, DateTime now)

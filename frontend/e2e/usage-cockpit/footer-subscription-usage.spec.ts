@@ -455,3 +455,23 @@ test('failed subscriptions retain their values and shared detail navigates each 
     await page.screenshot({ path: join(shots, `quota-failures-1440-${theme}--mocked.png`), animations: 'disabled' });
   }
 });
+
+test('reconciles half-cent prices with the displayed project amounts', async ({ page }) => {
+  await page.clock.setFixedTime(FIXTURE_NOW);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const data = cockpit();
+  data.cost.todayUsd = 1.01;
+  data.cost.projects[0].todayUsd = 1.005;
+  data.cost.projects[1].todayUsd = 0.005;
+  data.cost.projects[2].todayUsd = 0;
+  await page.route('**/api/usage/cockpit**', route => route.fulfill({ json: data }));
+  await page.goto('/');
+  await dismissDevErrorDialog(page);
+  await page.getByTestId('footer-usage-cost').click();
+  const projects = page.getByTestId('usage-detail-projects');
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await projects.screenshot({ path: join(shots, `cost-${theme}.png`) });
+  }
+  await expect(projects.getByTestId('usage-detail-rounding-row')).toContainText('-$0.01');
+});

@@ -971,7 +971,11 @@ finder and defaults to GPT-6.2 Sol with high reasoning. Existing finder override
 still apply. The verifier step defaults to Claude Opus 5.6 with medium effort (Opus 5.5 until 21 December 2026).
 Plans freeze both routes. The verifier
 inspects the delivery checkout and returns a verdict for each proposed blocker.
-A confirmed blocker needs a source location on the cited changed file.
+A new confirmed blocker needs a source location on the cited changed file.
+For an earlier open defect the finder and verifier may cite that same file at
+the reviewed commit, including a file already in the base. Report admission
+matches the subject, contract and violation to the earlier round. The exception
+applies only to that claim. The verifier still checks its shipping consequence.
 Unconfirmed findings and findings the verifier could not check settle as
 `quality-uncorroborated` concerns. A disabled or unavailable verifier is visible
 in the aspect summary.
@@ -1078,12 +1082,22 @@ The sentinel still follows the [verdict citation contract](#verdict-citation-con
   [Skill library](../contracts/role-skills.md#skill-review-findings), keeping
   only skills in that aspect's review run version set. Records without these
   fields behave as before.
-- `REVIEW_FINDING_RECHECK` requires `id` (copied from the open findings supplied in
-  the prompt), `disposition` (`still-present`, `addressed`, or `withdrawn`), and
-  `evidence` (the observation supporting the disposition). For `still-present`,
-  cite a current location on the previously cited file in the delivery diff and
-  include a cited `block` aspect verdict.
-  Use `addressed` for a fix and `withdrawn` for a refuted claim.
+- `REVIEW_FINDING_RECHECK` requires `id` (copied from the supplied open findings),
+  `disposition` and `evidence`. Answer each ID once. Use `addressed` for a fix,
+  `still-present` for a remaining defect and `withdrawn` for a refuted claim.
+  Cite a current repository-relative path and source line with the observation.
+  For a remaining defect cite the earlier file and include a cited block verdict.
+  Use `not-rechecked` when you cannot inspect the evidence.
+
+Code quality alone receives a fenced section of at most 60,000 characters
+inside the 800,000 character limit. It includes numbered lines around each
+earlier citation from the reviewed Git object, even outside the last diff.
+Excerpts share the space and shrink together. Missing locations are labelled.
+Omissions name the finding IDs in the input budget evidence. If a valid
+delivery verdict lacks usable replies, the finder receives one further request
+with only those IDs and their material. An answer without a current location
+cannot resolve a claim. A response to this request cannot create a new finding
+or replace the aspect verdict. A reported recurrence follows normal verification.
 
 ```text
 REVIEW_FINDING {"subject":"runner/ReviewParser.cs ReadAssertion","contract":"Preserve failed test identity.","violation":"A passing sibling contaminates the diagnostic fingerprint.","evidence":"runner/ReviewParser.cs:42"}
@@ -1092,7 +1106,7 @@ REVIEW_FINDING_RECHECK {"id":"rfi_0123456789abcdef0123456789abcdef0123456789abcd
 [[TASK_DONE]]
 ```
 
-Omit unchecked items. A disposition whose evidence explicitly says that the
+A disposition whose evidence explicitly says that the
 recheck did not happen leaves the finding open. A `still-present` recheck with
 insufficient evidence leaves the finding open with its previous evidence unless
 a valid finding record confirms it. Settlement marks these unconfirmed or omitted claims and
@@ -1103,6 +1117,17 @@ blocking aspect to the round history. While a prior finding is open, a
 Code Quality block requires an admitted finding with an ID to route automatic
 fix work. A block that omits all finding records keeps the open findings
 marked as `not-rechecked`.
+
+A delivered round keeps unchecked IDs open. The optional `reason` on a
+`not-rechecked` entry distinguishes `Material missing`, `Input limit` and
+`No model answer`. The grade's prior finding table appends Subject and Reason
+after Evidence. The review projection exposes these rows as optional
+`attempts[].findingRechecks` with the stable finding `id`, `disposition`, `subject`
+and `reason`.
+Review > Evidence counts the latest round and lists unchecked subjects and
+reasons. Older tables can omit the two columns. The page uses the ID and
+shows that the reason is unavailable. A missing check alone has no effect on
+acceptance, and loading an older report never schedules a review.
 
 The Remote Review settlement stores the finding record, and the next claim
 supplies its open findings to Code Quality. Coding starts record the IDs routed
@@ -1390,8 +1415,23 @@ The executor fetches bounded image artifacts from the source run's `results/`
 delivery, preserves the screenshot names, and places read-only copies beside
 the exact-SHA review checkout. The visual prompt receives those paths, the
 authoritative diff, the hard visual rules, and the relevant admin design rules.
-Local and remote review each open at most twelve images. The shared selection
-rule considers readable pictures in this order.
+Local and remote review open up to twelve images per pass. The first pass
+keeps approved mockup pairs first, with both images charged to that pass.
+The reviewer then takes the after pictures from the reviewed run's valid
+`results/picture-pairs.json` in file order, then their before pictures in the
+same order. A missing, stale or invalid file gives no priority. A path outside
+`results/` invalidates the whole file. Test failure captures such as
+`test-failed-1.png` are excluded from selection and omissions.
+
+If listed pictures or current after pictures remain after the first twelve,
+the same review step continues in order with up to twelve more images.
+The first pass reports visible findings and defers coverage to the second.
+The second receives the first verdict and uses the same rules. The step keeps
+the worse status and both sets of findings. A technical failure of the second
+call adds a concern and preserves any block. An omitted picture counts as
+an evidence limit only when the reviewer saw the same view in both themes
+at both widths. Missing coverage, including a view in only one theme, remains
+a concern. Review of the remaining unlisted pictures follows the existing order.
 
 1. After pictures written during the reviewed run come first. The card server
    compares modification times with the run creation time. Local review uses
@@ -1408,7 +1448,7 @@ turn for that view. The view is the path after removing the stage, width,
 theme and source label described in [Before and after pictures](../contracts/protocol-style.md#417-before-and-after-pictures).
 Only images with valid bounded headers use slots. Each artifact read is isolated, so a
 failed remote artifact cannot stop later images from loading.
-The index records every omitted name in `omitted`. The prompt lists readable
+The index stores any second batch in `additional` and every omitted name in `omitted`. The prompt lists readable
 paths first, then omitted names, up to eight failure details and the count of
 further failures. Local review names omissions after its numbered attachments.
 The runner accepts up to 2 MiB per screenshot and 100 MiB in total. Local
@@ -1456,7 +1496,7 @@ longer view winning a tie. The screenshot name parser must find the same
 viewport width and theme. Before pictures cannot complete a pair.
 
 Both reviewers take complete pairs in declaration order, then other delivered
-screenshots up to twelve images total. They list every omitted pair and
+screenshots up to twelve images in the first pass. They list every omitted pair and
 screenshot. A malformed block, an unavailable or invalid picture, or a missing
 matching after screenshot produces a `concerns` finding with its cause. The
 reviewer records each visible difference with view, width, theme, region and

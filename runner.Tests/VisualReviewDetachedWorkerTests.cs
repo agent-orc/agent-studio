@@ -28,6 +28,47 @@ public sealed class VisualReviewDetachedWorkerTests : IDisposable
         _origin = Path.Combine(_root, "origin.git");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Worker_reviews_all_sixteen_listed_after_images_and_keeps_both_findings(bool failed)
+    {
+        var pairs = (from view in new[] { "bars", "notes", "tasks", "people" }
+                     from width in new[] { 390, 1440 }
+                     from theme in new[] { "light", "dark" }
+                     select new { view, width, theme, before = $"results/{view}/before-{width}-{theme}.png",
+                         after = $"results/{view}/after-{width}-{theme}.png" }).ToArray();
+        var png = VisualScreenshotFixture.Png(4, 3);
+        var delivery = pairs.SelectMany(pair => new[] { pair.before, pair.after })
+            .Select((name, i) => (VisualScreenshotFixture.Artifact($"id-{i}", SourceRunId, name, "image/png", png), png)).ToList();
+        var file = JsonSerializer.SerializeToUtf8Bytes(new { pairs });
+        delivery.Add((VisualScreenshotFixture.Artifact("manifest", SourceRunId,
+            "results/picture-pairs.json", "application/json", file), file));
+        var (options, subject, lease) = await SubjectAsync("attempt-two-passes");
+        var daemon = new RemoteReviewWorkspace(options, subject, lease, _ => { }, new StubVisualAspect());
+        using (var http = new HttpClient(new ServedArtifacts([.. delivery])) { BaseAddress = new Uri("http://localhost") })
+        using (var client = new TaskServerClient(http, options.RunnerId))
+            await daemon.PrepareAsync(client, default);
+
+        var aspect = new StubVisualAspect(failed);
+        var worker = new RemoteReviewWorkspace(options, subject, lease, _ => { }, aspect);
+        await worker.AdoptPreparedAsync(default);
+        var result = await worker.ExecutePlanAsync(default);
+        var prompts = aspect.Prompts.ToArray();
+        Assert.Equal(2, prompts.Length);
+        Assert.Contains("Defer coverage", prompts[0]);
+        Assert.Contains("evidence limits", prompts[1]);
+        Assert.Contains("Bars render cleanly.", prompts[1]);
+        var attached = prompts.SelectMany(prompt => prompt.Split('\n')
+            .Where(line => line.StartsWith("- \"results/", StringComparison.Ordinal))
+            .Select(line => JsonSerializer.Deserialize<string>(line[2..(line.IndexOf("\": ", StringComparison.Ordinal) + 1)])));
+        Assert.Equal(pairs.Select(pair => pair.after).Concat(pairs.Take(8).Select(pair => pair.before)), attached);
+        var verdict = Assert.Single(result.Verdicts);
+        Assert.Equal("concerns", verdict.Status);
+        Assert.Contains("Bars render cleanly.", verdict.Summary);
+        Assert.Contains(failed ? "technical reason" : "Clipped label", verdict.Summary);
+    }
+
     [Fact]
     public async Task Worker_that_adopts_a_prepared_attempt_lists_the_daemon_screenshots_for_the_visual_aspect()
     {
@@ -288,7 +329,7 @@ public sealed class VisualReviewDetachedWorkerTests : IDisposable
     /// lists an after screenshot that exists on disk, citing its name, and
     /// otherwise returns the concern the aspect prompt asks for.
     /// </summary>
-    private sealed class StubVisualAspect : IReviewAgentCommandRunner
+    private sealed class StubVisualAspect(bool failed = false) : IReviewAgentCommandRunner
     {
         public ConcurrentQueue<string> Prompts { get; } = new();
 
@@ -304,7 +345,11 @@ public sealed class VisualReviewDetachedWorkerTests : IDisposable
                     Path: JsonSerializer.Deserialize<string>(line[(line.IndexOf("\": ", StringComparison.Ordinal) + 3)..]
                         .Split(" (", 2)[0])!))
                 .FirstOrDefault(item => File.Exists(item.Path));
-            var reply = cited.Name is null
+            if (Prompts.Count == 2 && failed)
+                return Task.FromResult(new CommandExecution(new ProcessResult(125, "", "unavailable"), Now, Now, null));
+            var reply = Prompts.Count == 2
+                ? "[[ASPECT_VERDICT: status=concerns; summary=Clipped label.; evidence_checked=people/after-390-light.png: footer; missing=none]]"
+                : cited.Name is null
                 ? "[[ASPECT_VERDICT: status=concerns; summary=No delivered screenshots to inspect.; "
                   + "evidence_checked=frontend/src/app/bars/bars.component.html; missing=after screenshots]]"
                 : $"[[ASPECT_VERDICT: status=pass; summary=Bars render cleanly.; "

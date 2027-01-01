@@ -602,7 +602,7 @@ internal sealed class WorkerCgroup
     internal async Task<ProcessResult> RunPhysicalAsync(PhysicalHostGrant grant,
         string fileName, IReadOnlyList<string> arguments, string workingDirectory,
         IReadOnlyDictionary<string, string?> environment, CancellationToken ct, Action<string>? onOutput = null,
-        TimeSpan? outputDrainAfterExit = null)
+        TimeSpan? outputDrainAfterExit = null, Action<Task>? onTerminationPending = null)
     {
         var receiptDirectory = Directory.CreateTempSubdirectory("agent-cgroup-attach-");
         try
@@ -612,7 +612,8 @@ internal sealed class WorkerCgroup
             VerifyEffective(grant);
             var result = await ProcessRunner.RunAsync(launch.FileName, launch.Arguments, workingDirectory,
                 onStdOut: onOutput, onStdErr: onOutput, environment: environment, clearEnvironment: true,
-                isolateProcessGroup: true, ct: ct, outputDrainAfterExit: outputDrainAfterExit);
+                isolateProcessGroup: true, ct: ct, outputDrainAfterExit: outputDrainAfterExit,
+                onTerminationPending: onTerminationPending);
             if (!File.Exists(receipt))
                 throw new PhysicalLaunchException(grant, "Gate command did not confirm cgroup attachment.");
             return result;

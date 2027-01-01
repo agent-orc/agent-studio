@@ -329,6 +329,7 @@ public sealed class HostStartMemoryClaimTests : IDisposable
             .WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Test");
+                builder.WithoutAutomaticCheckout();
                 builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
                     new Dictionary<string, string?>
                     {

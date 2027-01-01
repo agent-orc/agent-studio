@@ -11,6 +11,7 @@ import {
   output,
   signal,
 } from '@angular/core';
+import { finalize, type Subscription } from 'rxjs';
 
 import { TaskService } from '../../../../services/task.service';
 import type { TaskScreenshot } from '../../../../features/screenshots';
@@ -98,6 +99,7 @@ export class WorkspaceScreenshotsComponent implements OnInit, OnDestroy {
   });
 
   private timer: ReturnType<typeof setInterval> | null = null;
+  private request?: Subscription;
 
   ngOnInit(): void {
     this.refresh();
@@ -105,6 +107,7 @@ export class WorkspaceScreenshotsComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.request?.unsubscribe();
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
@@ -136,17 +139,20 @@ export class WorkspaceScreenshotsComponent implements OnInit, OnDestroy {
   }
 
   refresh(silent = false): void {
+    if (silent && this.request && !this.request.closed) return;
+    this.request?.unsubscribe();
     if (!silent) this.loading.set(true);
-    this.jobs.getWorkspaceScreenshots(this.windowHours(), this.effectiveProjectFilter()).subscribe({
-      next: (res) => {
-        this.entries.set(res?.screenshots ?? []);
-        this.loaded.set(true);
-      },
-      error: () => {
-        /* keep prior entries */
-      },
-      complete: () => this.loading.set(false),
-    });
+    this.request = this.jobs.getWorkspaceScreenshots(this.windowHours(), this.effectiveProjectFilter())
+      .pipe(finalize(() => this.loading.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.entries.set(res?.screenshots ?? []);
+          this.loaded.set(true);
+        },
+        error: () => {
+          /* keep prior entries */
+        },
+      });
   }
 
   onOpenTask(s: TaskScreenshot): void {

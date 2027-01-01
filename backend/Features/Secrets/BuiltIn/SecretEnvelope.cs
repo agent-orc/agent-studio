@@ -137,8 +137,9 @@ public static class SecretEnvelope
         }
     }
 
-    private static byte[] Decode(string value)
+    private static byte[] Decode(string? value)
     {
+        if (value is null) throw new SecretIntegrityException("The stored version is truncated.");
         try { return Convert.FromBase64String(value); }
         catch (FormatException ex) { throw new SecretIntegrityException("The stored version is not valid base64: " + ex.Message); }
     }

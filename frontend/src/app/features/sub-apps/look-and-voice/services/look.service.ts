@@ -39,6 +39,8 @@ export class LookService {
   private readonly images = new Map<string, string>();
   /** Counts the loads, so that a late answer of another team is dropped. */
   private loads = 0;
+  /** A drawing set can finish loading after a new choice or a replacement draft. */
+  private pictureChoice = 0;
 
   readonly team = signal<LookTeam | null>(null);
   readonly status = signal<'loading' | 'failed' | 'ready'>('loading');
@@ -88,6 +90,7 @@ export class LookService {
 
   async load(team: LookTeam): Promise<void> {
     const load = ++this.loads;
+    this.pictureChoice++;
     this.team.set(team);
     this.status.set('loading');
     this.state.set(null);
@@ -217,6 +220,7 @@ export class LookService {
   }
 
   private replace(draft: LookDraft): void {
+    this.pictureChoice++;
     this.draft.set(draft);
     this.replaced.update(count => count + 1);
   }
@@ -226,11 +230,12 @@ export class LookService {
   }
 
   private async tryOpen(set: string): Promise<boolean> {
+    const choice = ++this.pictureChoice;
     try {
       await this.open(set);
-      return true;
+      return choice === this.pictureChoice;
     } catch {
-      this.problem.set('The drawings of people could not be loaded. Try again.');
+      if (choice === this.pictureChoice) this.problem.set('The drawings of people could not be loaded. Try again.');
       return false;
     }
   }

@@ -1144,13 +1144,15 @@ public sealed partial class TaskServerStore
     }
 
     private static async Task<ReviewFindingRound?> ReadPreviousFindingRoundAsync(
-        SqliteConnection connection, SqliteTransaction? transaction, string taskId, CancellationToken ct)
+        SqliteConnection connection, SqliteTransaction? transaction, string taskId, CancellationToken ct,
+        string? beforeAttempt = null)
     {
         var json = await ScalarAsync(connection, """
             SELECT json_extract(report_json, '$.findingRound') FROM review_attempts
              WHERE task_id = $task AND json_type(report_json, '$.findingRound') = 'object'
+               AND ($before IS NULL OR rowid < (SELECT rowid FROM review_attempts WHERE id = $before))
              ORDER BY reported_at DESC, rowid DESC LIMIT 1;
-            """, ct, transaction, ("$task", taskId));
+            """, ct, transaction, ("$task", taskId), ("$before", beforeAttempt));
         return json is string value ? JsonSerializer.Deserialize<ReviewFindingRound>(value, ReviewJson) : null;
     }
 
@@ -1169,11 +1171,13 @@ public sealed partial class TaskServerStore
             var subject = await ReadReviewSubjectAsync(connection, transaction, attempt.SubjectId, ct)
                 ?? throw new KeyNotFoundException("Review subject was not found.");
             var missingRange = ReviewDeliveryRange.MissingFromContainedReview(request);
+            var previousRound = await ReadPreviousFindingRoundAsync(connection, transaction, subject.TaskId, ct,
+                attempt.ReportIdempotencyKey is null ? null : attemptId);
             request = ReviewVerdictCitationPolicy.NormalizeReport(
                 request,
                 subject.Plan.Commands
                     .Where(command => ReviewCommandKinds.IsAgent(command.ExecutionKind))
-                    .Select(command => command.Aspect), subject.Plan);
+                    .Select(command => command.Aspect), subject.Plan, previousRound?.OpenFindings);
             request = TaskServerTransitionAdapter.ReviewMeasurements(request, subject.Plan,
                 replayInfrastructureOutcome: attempt.ReportIdempotencyKey == request.IdempotencyKey
                     && attempt.Outcome == ReviewOutcomeKinds.ReviewInfra
@@ -1228,7 +1232,7 @@ public sealed partial class TaskServerStore
                 classified = (settledReport.Outcome, settledReport.FailureClassification);
             }
             settledReport = ReviewFindingIdentity.Record(settledReport, subject.TaskId,
-                await ReadPreviousFindingRoundAsync(connection, transaction, subject.TaskId, ct), classified.Outcome);
+                previousRound, classified.Outcome);
             if (_reviewPricing is not null)
                 settledReport = AgentStudio.Tokens.ReviewSettlementPricing.WithMeasuredCost(settledReport, _reviewPricing);
             var received = UtcNow;

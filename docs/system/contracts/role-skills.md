@@ -355,7 +355,7 @@ candidate's reason, so a missing or budget-omitted required skill stays
 visible on the run.
 
 The Operations warden requires `studio/tool-use-inspection` at `^1.0.0`.
-Its only session kind is `investigation`. The shipped policy revision owns
+It runs for `investigation` and `alarm` sessions. The shipped policy revision owns
 the requirement. The [runner contract](../domains/runner.md#tool-use-evidence-and-reads)
 describes the digest and the report handoff.
 

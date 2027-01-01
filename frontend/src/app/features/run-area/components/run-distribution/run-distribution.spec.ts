@@ -218,7 +218,7 @@ describe('RunDistributionComponent (AGT-5248)', () => {
     expect(text(root, 'distribution-moves-count')).toBe('1');
   });
 
-  describe('when a refresh fails (AGT-5440)', () => {
+  describe('during minute refreshes (AGT-5440)', () => {
     const URLS = ['/api/cli/quota/outlook', '/api/quota-distribution/active', '/api/quota-distribution/step-moves',
       '/api/quota-distribution/rounds?limit=20', '/api/model-selection/policy/quota-distribution'];
 
@@ -227,6 +227,26 @@ describe('RunDistributionComponent (AGT-5248)', () => {
     }
 
     afterEach(() => vi.useRealTimers());
+
+    it('keeps the saved mode when a poll started before the save answers late', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      const { fixture, root, http } = await render({ mode: 'shadow', canChange: true });
+      vi.advanceTimersByTime(60_000);
+      for (const url of URLS.slice(0, 4)) http.expectOne(url).flush([]);
+      const poll = http.expectOne(URLS[4]);
+
+      root.querySelector<HTMLButtonElement>('[data-testid="distribution-mode-rules"]')!.click();
+      http.expectOne(URLS[4]).flush({ mode: 'rules' });
+      if (!poll.cancelled) poll.flush({ mode: 'shadow', canChange: true });
+      fixture.detectChanges();
+      expect(root.querySelector('[data-testid="distribution-mode-rules"]')?.getAttribute('aria-pressed')).toBe('true');
+
+      vi.advanceTimersByTime(60_000);
+      for (const url of URLS.slice(0, 4)) http.expectOne(url).flush([]);
+      http.expectOne(URLS[4]).flush({ mode: 'team', canChange: true });
+      fixture.detectChanges();
+      expect(root.querySelector('[data-testid="distribution-mode-team"]')?.getAttribute('aria-pressed')).toBe('true');
+    });
 
     it('keeps the last values with their time until a read succeeds', async () => {
       vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: new Date('2026-12-15T05:41:20Z') });

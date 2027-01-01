@@ -881,11 +881,12 @@ commands, without which Studio refuses the receipt (AGT-5677). Shards of a suite
 that was still running are not part of it. Such a receipt
 does not advance the completed-window tip. Raw inconclusive evidence remains
 under `.post-merge-evidence/`. The command home stays in the checkout. New runs
-reuse a short, owner-checked temp path (`/tmp/pm-<digest>/t` on Unix).
-After collecting reports and stopping the command's processes, the runner empties
-`t` before calculating the checkpoint digest. Parallel shards share this directory
-until the last shard finishes. Commands pass inputs through the checkout or command
-home. Cleanup removes links without following them. A cleanup failure preserves
+use one short, owner-checked temp root. Each command and parallel shard gets
+its own directory under it (`/tmp/pm-<digest>/t<ordinal>` on Unix). The runner
+collects the command output and report, saves them in the journal and stops the
+command's processes before removing that directory. A finished shard releases
+its own space while its peers continue. Commands pass inputs through the checkout
+or command home. Cleanup removes links without following them. A cleanup failure preserves
 the command result and prevents reuse of that checkpoint. The runner logs the
 path and reports each refusal cause once per run.
 Recovery checks the saved digest before any cleanup. The digest covers the checkout

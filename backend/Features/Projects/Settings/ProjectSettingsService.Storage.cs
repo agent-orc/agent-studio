@@ -20,10 +20,14 @@ public sealed record SettingEditResponse(string Id, JsonElement? OldValue, JsonE
 public sealed record SettingChangeResponse(Guid Id, DateTime AtUtc, string Actor, string? Project,
     IReadOnlyList<SettingEditResponse> Changes, Guid? Reverts = null);
 
+internal sealed record RegistrationDefaults(string Branch, string? Visibility, bool Hosted, Guid RegistrationId = default);
+
 internal sealed record InstallationSettings(long Version, SettingValues Standards,
     IReadOnlyList<SettingChangeResponse> History, Dictionary<string, List<DeployAuditEntry>> DeployAudit)
 {
     public IReadOnlyList<SettingEffect> PendingEffects { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, RegistrationDefaults>? PendingRegistrations { get; init; }
 }
 
 public partial class ProjectSettingsService
@@ -33,6 +37,16 @@ public partial class ProjectSettingsService
     private Dictionary<string, SettingValues> _own = new(StringComparer.OrdinalIgnoreCase);
     private Exception? _migrationFailure;
     private static readonly JsonSerializerOptions Storage = new() { PropertyNameCaseInsensitive = true, WriteIndented = true };
+
+    private bool IsRegistrationPendingOnDisk(string projectName, Guid registrationId)
+    {
+        // A callback from an earlier service instance can still see its own cached registration.
+        var root = JsonNode.Parse(File.ReadAllText(ResolveStorePath()));
+        var pending = root?[InstallationKey]?[nameof(InstallationSettings.PendingRegistrations)]
+            ?.Deserialize<Dictionary<string, RegistrationDefaults>>(Storage);
+        return pending?.Any(entry => string.Equals(entry.Key, projectName, StringComparison.OrdinalIgnoreCase)
+            && entry.Value.RegistrationId == registrationId) == true;
+    }
 
     private void LoadSettings(string path)
     {
@@ -50,7 +64,12 @@ public partial class ProjectSettingsService
         {
             _installation = metadata?.Deserialize<InstallationSettings>(Storage)
                 ?? throw new JsonException("Missing installation settings.");
-            _installation = _installation with { DeployAudit = new(_installation.DeployAudit, StringComparer.OrdinalIgnoreCase) };
+            _installation = _installation with
+            {
+                DeployAudit = new(_installation.DeployAudit, StringComparer.OrdinalIgnoreCase),
+                PendingRegistrations = _installation.PendingRegistrations is { } pending
+                    ? new(pending, StringComparer.OrdinalIgnoreCase) : null,
+            };
             root.Remove(InstallationKey);
             _version = _installation.Version;
         }

@@ -1,3 +1,4 @@
+import { CodeQualityComponent } from '../../../project-detail/lazy';
 import { StudioReleasesComponent } from '../../../studio-releases/lazy';
 import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
 import { MagazineViewComponent } from '../../../magazine/magazine-view/magazine-view';
@@ -91,6 +92,7 @@ const RAILS_WITH_CUSTOM_PANEL: ReadonlySet<ProjectRailKey> = new Set<ProjectRail
   selector: 'app-project-hub-view',
   standalone: true,
   imports: [
+    CodeQualityComponent,
     StudioReleasesComponent,
     MagazineViewComponent,
     StructureViewComponent,

@@ -52,11 +52,11 @@ public sealed class GoalStateService(GoalService goals, TaskScannerService scann
         if (goals.Get(projectName, key) is not { } goal) return null;
         var now = _clock.GetUtcNow().UtcDateTime;
         var context = Context(projectName, [goal], new HashSet<string>([goal.Key], StringComparer.Ordinal));
-        var facts = Facts(goal, context, now);
+        var facts = Facts(goal, context, now, out var latestReport);
         var result = GoalStatePolicy.Evaluate(facts);
         var guardrails = goals.List(projectName)?.Items.Where(item => item.Type == GoalContracts.Guardrail).ToArray() ?? [];
         return new(goal.Key, result.State, result.Rule, result.Reasons, result.Forecast, result.ContinuesWhen,
-            facts.LastTeamLeadRunAtUtc, facts.SpendShare, now)
+            latestReport, facts.SpendShare, now)
         {
             Problems = Problems(goal, context, guardrails, now),
         };
@@ -73,7 +73,7 @@ public sealed class GoalStateService(GoalService goals, TaskScannerService scann
         {
             Items = list.Items.Select(goal => goal with
             {
-                ComputedState = Steered(goal) ? GoalStatePolicy.Evaluate(Facts(goal, context, now)).State : goal.ComputedState,
+                ComputedState = Steered(goal) ? GoalStatePolicy.Evaluate(Facts(goal, context, now, out _)).State : goal.ComputedState,
                 ProblemCount = Problems(goal, context, guardrails, now).Count,
             }).ToList(),
         };
@@ -96,7 +96,7 @@ public sealed class GoalStateService(GoalService goals, TaskScannerService scann
         {
             var changed = GoalStanding.Date(goal.LastStateChange?.At);
             if (context is null || !Steered(goal)) return new GoalStanding(goal.State, changed, []);
-            var facts = Facts(goal, context, now);
+            var facts = Facts(goal, context, now, out _);
             var state = GoalStatePolicy.Evaluate(facts).State ?? goal.State;
             var waits = state == GoalSteeringStates.WaitingForOwner ? Waits(goal, context, facts, canRead) : [];
             return new GoalStanding(state, GoalStatePolicy.Since(state, facts, changed,
@@ -173,7 +173,7 @@ public sealed class GoalStateService(GoalService goals, TaskScannerService scann
             .ToArray();
     }
 
-    private GoalStateFacts Facts(GoalView goal, ProjectContext context, DateTime now)
+    private GoalStateFacts Facts(GoalView goal, ProjectContext context, DateTime now, out DateTime? latestReport)
     {
         var cards = context.GoalCards[goal.Key].ToArray();
         var cardKeys = cards.Select(card => card.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -186,10 +186,14 @@ public sealed class GoalStateService(GoalService goals, TaskScannerService scann
                     && record.Places.CardKeys.Any(cardKeys.Contains))
                 .Select(record => Decision(record, namesGoal: false, cardKeys)))
             .ToArray();
+        // Status exposes the newest stored report. A fast clock must not hide an earlier run in the current window.
+        var reports = context.ProjectId is { } id ? journal?.List(id, goal.Key)
+            .Where(entry => entry.Kind == GoalJournalKinds.TeamLeadReport) : null;
+        latestReport = reports?.FirstOrDefault()?.At;
+        var lastRun = latestReport > now ? reports?.FirstOrDefault(entry => entry.At <= now)?.At : latestReport;
         // AGT-5014 T5 and T6 (goal cost account and budget) are not built yet: the spend share is unknown.
         return new(goal.Type, goal.State, goal.PausedUntil, cards, context.ProjectCards, open, goal.Milestones,
-            LastTeamLeadRunAtUtc: context.ProjectId is { } id ? journal?.List(id, goal.Key)
-                .FirstOrDefault(entry => entry.Kind == GoalJournalKinds.TeamLeadReport)?.At : null, SpendShare: null, now);
+            LastTeamLeadRunAtUtc: lastRun, SpendShare: null, now);
     }
 
     private static GoalOpenDecisionFacts Decision(StudioDecisionRecord record, bool namesGoal, IReadOnlySet<string> cardKeys) =>

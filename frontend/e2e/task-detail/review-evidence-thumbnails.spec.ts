@@ -2,7 +2,8 @@ import { test, expect, Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as zlib from 'zlib';
-import { setTheme, dismissDevErrorDialog } from '../helpers/theme';
+import { openPaneTab } from '../helpers/task-panes';
+import { setSettledTheme, setTheme, dismissDevErrorDialog } from '../helpers/theme';
 
 /**
  * AGT-1992: the review-evidence panel renders image references (screenshots
@@ -291,16 +292,76 @@ test.describe('AGT-1992: review-evidence image thumbnails', () => {
     });
   });
 
+  test('Review shows earlier findings and the reasons for missing checks', async ({ page }) => {
+    test.setTimeout(90_000);
+    await installRoutes(page);
+    const id = encodeURIComponent(JOB_ID);
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+    await page.route('**/api/usage/cockpit**', route => route.fulfill({ json: {
+      workspaceId: 'workspace-fixture', clis: [], cost: null,
+    } }));
+    const reviewProjection = {
+      rounds: 2, latestPlane: 'remote', latestOutcome: 'Pass', blockingAspects: [],
+      delivery: { status: 'integrated', reason: null }, decisionRequired: { required: false },
+      attempts: [{
+        attemptId: 'repair', plane: 'remote', outcome: 'Pass', aspects: [],
+        findingRechecks: [
+          ...Array.from({ length: 9 }, (_, i) => ({ id: `fixed-${i}`, disposition: 'addressed' })),
+          { id: 'present', disposition: 'still-present' },
+          { id: 'queue', disposition: 'not-rechecked', subject: 'runner/Queue.cs Release', reason: 'Input limit' },
+          { id: 'lease', disposition: 'not-rechecked', subject: 'runner/Lease.cs Renew', reason: 'Material missing' },
+        ],
+      }],
+    };
+    await page.route(`**/api/v1/projects/*/tasks/${id}?**`, route => route.fulfill({ json: {
+      ...DETAIL, info: { ...DETAIL.info, reviewProjection },
+    } }));
+    await page.route(`**/api/tasks/${id}/details/review**`, route => route.fulfill({ json: {
+      state: 'ready', data: { reviewProjection, evidence: [] },
+    } }));
+    await page.route(`**/api/tasks/${id}/delivery-claim**`, route => route.fulfill({ json: null }));
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/?job=${id}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+      await dismissDevErrorDialog(page);
+      await openPaneTab(page, 'evidence');
+      const panel = page.getByTestId('review-evidence-panel');
+      await expect(panel).toBeVisible();
+      await expect(panel.getByTestId('review-evidence-count')).toHaveText('2 evidence items');
+      for (const theme of ['light', 'dark'] as const) {
+        await setSettledTheme(page, theme);
+        const earlier = panel.getByTestId('earlier-findings');
+        await expect(earlier.getByText('12 earlier findings:', { exact: true })).toBeVisible();
+        await expect(earlier).toContainText('9 fixed, 1 still there, 2 not checked');
+        await expect(earlier.getByRole('listitem')).toHaveText([
+          'runner/Queue.cs Release · Input limit', 'runner/Lease.cs Renew · Material missing',
+        ]);
+        expect(await earlier.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await page.mouse.move(1, 1);
+        await panel.scrollIntoViewIfNeeded();
+        await dismissDevErrorDialog(page);
+        await expect(page.getByTestId('error-dialog-overlay')).toBeHidden();
+        expect(await earlier.evaluate(el => {
+          const box = el.getBoundingClientRect();
+          return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
+        })).toBe(true);
+        await page.screenshot({ path: path.join(RESULTS_DIR, 'review', `after-${width}-${theme}.png`) });
+      }
+    }
+    expect(errors).toEqual([]);
+  });
+
   test('renders image refs as thumbnails, non-image refs as typed rows, opens the shared lightbox', async ({ page }) => {
     test.setTimeout(60_000);
     await installRoutes(page);
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
     await dismissDevErrorDialog(page);
 
-    const evidenceTab = page.getByTestId('prompt-tab-evidence');
-    await expect(evidenceTab).toBeVisible({ timeout: 15_000 });
-    await evidenceTab.click();
-    await expect(evidenceTab).toHaveAttribute('aria-selected', 'true');
+    await openPaneTab(page, 'evidence');
     await dismissDevErrorDialog(page);
 
     const panel = page.getByTestId('review-evidence-panel');

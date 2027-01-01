@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { AuthSessionState } from './auth.service';
+import { AuthService, AuthSessionState } from './auth.service';
 import { STEP_UP_ACTIONS } from '../models/step-up.model';
 import { sessionSecurityInterceptor } from './session-security.interceptor';
 import { refusedStepUp } from './step-up-error';
@@ -61,6 +61,36 @@ describe('sessionSecurityInterceptor', () => {
 
     expect(auth.status()?.authenticated).toBe(false);
     expect(auth.studioAllowed()).toBe(false);
+  });
+
+  it('reports a late 401 to the caller without expiring a newer sign-in', () => {
+    const { http, requests, auth } = configure();
+    auth.status.set({ profile: 'networked', bootstrapRequired: false, authenticated: true });
+    let refused = false;
+    http.get('/api/tasks').subscribe({ error: () => { refused = true; } });
+    auth.expireNetworkedSession();
+    TestBed.inject(AuthService).login('owner', 'fixture').subscribe();
+    requests.expectOne('/api/v1/studio/auth/login')
+      .flush({ profile: 'networked', bootstrapRequired: false, authenticated: true });
+    const signedIn = auth.status();
+    expect(signedIn?.authenticated).toBe(true);
+    requests.expectOne('/api/tasks').flush({}, { status: 401, statusText: 'Unauthorized' });
+
+    expect(refused).toBe(true);
+    expect(auth.status()).toBe(signedIn);
+    requests.verify();
+  });
+
+  it('still expires the same session if its binding projection changed during the read', () => {
+    const { http, requests, auth } = configure();
+    auth.status.set({ profile: 'networked', bootstrapRequired: false, authenticated: true });
+    http.get('/api/tasks').subscribe({ error: () => undefined });
+    TestBed.inject(AuthService).refreshAccessStatus().subscribe();
+    requests.expectOne('/api/auth/status')
+      .flush({ profile: 'networked', bootstrapRequired: false, authenticated: true });
+    requests.expectOne('/api/tasks').flush({}, { status: 401, statusText: 'Unauthorized' });
+    expect(auth.status()?.authenticated).toBe(false);
+    requests.verify();
   });
 
   it('only expires a standalone session on a refusal from its own authority', () => {
