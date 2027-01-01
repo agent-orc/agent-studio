@@ -95,7 +95,7 @@ internal static class VisualReviewScreenshotBundle
                 omittedBySize++;
                 continue;
             }
-            string? temporaryPath = null;
+            string? pendingPath = null;
             try
             {
                 var content = await readContent(artifact, ct);
@@ -123,19 +123,24 @@ internal static class VisualReviewScreenshotBundle
                 var stage = VisualReviewEvidence.IsAfterScreenshot(artifact.Name) ? "after" : "before";
                 var fileName = $"{stage}-image-{copied + 1:D2}{extension}";
                 var path = Path.Combine(directory, fileName);
-                temporaryPath = Path.Combine(directory, $"capture-{Guid.NewGuid():N}.tmp");
-                await File.WriteAllBytesAsync(temporaryPath, bytes, ct);
-                File.Move(temporaryPath, path, overwrite: true);
-                temporaryPath = null;
-                total += bytes.LongLength;
-                copied++;
-                selection.Attach(artifact.Name);
-                copiedImages.Add(new VisualScreenshot(artifact.Name, fileName, mediaType, Theme(artifact.Name)));
-                if (picture is not null)
+                pendingPath = Path.Combine(directory, $"capture-{Guid.NewGuid():N}.tmp");
+                await File.WriteAllBytesAsync(pendingPath, bytes, ct);
+                File.Move(pendingPath, path, overwrite: true);
+                pendingPath = path;
+                if (picture is null)
+                {
+                    selection.Attach(artifact.Name);
+                }
+                else
                 {
                     var written = await CopyPictureAsync(directory, selection.Comparison!.Pairs.Count, picture, readPicture, ct);
                     selection.RecordPair(picture, artifact.Name, written);
+                    if (!written) continue;
                 }
+                pendingPath = null;
+                total += bytes.LongLength;
+                copied++;
+                copiedImages.Add(new VisualScreenshot(artifact.Name, fileName, mediaType, Theme(artifact.Name)));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -144,9 +149,9 @@ internal static class VisualReviewScreenshotBundle
             }
             finally
             {
-                if (temporaryPath is not null)
+                if (pendingPath is not null)
                 {
-                    try { File.Delete(temporaryPath); }
+                    try { File.Delete(pendingPath); }
                     catch (IOException) { }
                     catch (UnauthorizedAccessException) { }
                 }

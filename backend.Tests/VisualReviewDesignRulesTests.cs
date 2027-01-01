@@ -254,25 +254,32 @@ public sealed class VisualReviewDesignRulesTests : IDisposable
         Assert.Contains("settings-light.png", LocalVisualScreenshotEvidence.PromptSection(_jobFolder, RepoRoot()));
     }
 
-    [Fact]
-    public void The_first_six_pairs_win_over_four_earlier_screenshots_and_unmatched_references_are_named()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("approved-6.png")]
+    public void The_first_six_readable_pairs_win_over_standalone_screenshots(string? missing)
     {
         var folder = Directory.CreateDirectory(Path.Combine(_jobFolder, "attachments")).FullName;
         var pictures = Enumerable.Range(1, 8).Select(i =>
             new DesignPicture($"settings-{i}", 1440, "light", $"attachments/approved-{i}.png")).ToArray();
         foreach (var picture in pictures)
         {
-            File.Copy(Fixture("scale-filter-chips.png"), Path.Combine(folder, picture.FileName));
+            if (picture.FileName != missing)
+                File.Copy(Fixture("scale-filter-chips.png"), Path.Combine(folder, picture.FileName));
             File.Copy(Fixture("pill-filter-chips.png"),
                 Path.Combine(_jobFolder, "results", $"{picture.View}-after-1440-light.png"));
         }
         foreach (var name in new[] { "a.png", "b.png", "c.png", "d.png" })
             File.Copy(Fixture("pill-filter-chips.png"), Path.Combine(_jobFolder, "results", name));
         var selection = LocalVisualScreenshotEvidence.Select(_jobFolder, _repository, design: new("settings", pictures));
-        Assert.Equal(pictures.Take(6), selection.Comparison!.Pairs.Select(pair => pair.Picture));
+        var expected = pictures.Where(picture => picture.FileName != missing).Take(6).ToArray();
+        Assert.Equal(expected, selection.Comparison!.Pairs.Select(pair => pair.Picture));
+        Assert.Equal(expected.Select(picture => $"{picture.View}-after-1440-light.png"),
+            selection.Delivered.Select(Path.GetFileName));
         Assert.Equal(12, LocalVisualScreenshotEvidence.Images(selection, _repository).Count);
         Assert.Equal(6, selection.Omitted.Count);
-        Assert.Equal(2, selection.Comparison.Omitted.Count);
+        Assert.Equal(missing is null ? 2 : 1, selection.Comparison.Omitted.Count);
+        if (missing is not null) Assert.Contains(missing, Assert.Single(selection.Comparison.Concerns));
         var prompt = LocalVisualScreenshotEvidence.PromptSection(_jobFolder, _repository, selection);
         Assert.All(selection.Omitted.Concat(selection.Comparison.Omitted), omitted => Assert.Contains(omitted, prompt));
     }

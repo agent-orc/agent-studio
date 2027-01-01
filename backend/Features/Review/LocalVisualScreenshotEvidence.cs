@@ -38,12 +38,18 @@ internal static class LocalVisualScreenshotEvidence
         foreach (var (file, picture) in selection.Candidates(design))
         {
             if (!IsReadableImage(file.FullName)) continue;
+            if (picture is null)
+            {
+                selection.Attach(Name(file));
+            }
+            else
+            {
+                var image = LoadPicture(jobFolderPath, picture);
+                selection.RecordPair(picture, Name(file), image is not null);
+                if (image is null) continue;
+                mockups.Add(image);
+            }
             delivered.Add(file.FullName);
-            selection.Attach(Name(file));
-            if (picture is null) continue;
-            var image = LoadPicture(jobFolderPath, picture);
-            selection.RecordPair(picture, Name(file), image is not null);
-            if (image is not null) mockups.Add(image);
         }
         var references = design is not null ? [] : DesignReviewReferences.Select(repositoryPath,
                 delivered.Select(path => Path.GetRelativePath(results, path).Replace('\\', '/')),

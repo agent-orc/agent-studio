@@ -1,8 +1,8 @@
 namespace AgentStudio.TaskServer.Contracts;
 
 /// <summary>
-/// Review one round per view. Call Attach only after validating and delivering
-/// a candidate, so a failed read leaves the same view first in line for a retry.
+/// Call RecordPair after checking a matching screenshot and its mockup.
+/// Call Attach for standalone screenshots only after successful delivery.
 /// </summary>
 public sealed class VisualScreenshotSelection<T>
 {
@@ -29,6 +29,7 @@ public sealed class VisualScreenshotSelection<T>
     public DesignComparison? Comparison { get; private set; }
 
     private int _delivered;
+    private bool _matchedScreenshot;
     public int Remaining => VisualReviewEvidence.MaximumImages - _delivered - (Comparison?.Pairs.Count ?? 0);
 
     public IEnumerable<(T Item, DesignPicture? Reference)> Candidates(CardDesignReference? design)
@@ -50,12 +51,13 @@ public sealed class VisualScreenshotSelection<T>
                     Comparison.Omitted.Add($"{image.Label} ({image.Image}, {group.First().Name})");
                     continue;
                 }
+                _matchedScreenshot = false;
                 foreach (var candidate in group)
                 {
                     yield return (candidate.Item, image);
-                    if (_attached.Contains(candidate.Name)) break;
+                    if (_matchedScreenshot) break;
                 }
-                if (!group.Any(candidate => _attached.Contains(candidate.Name)))
+                if (!_matchedScreenshot)
                     Comparison.Concerns.Add($"{image.Label}: no readable matching after screenshot for {image.Image}");
             }
         }
@@ -68,8 +70,16 @@ public sealed class VisualScreenshotSelection<T>
 
     public void RecordPair(DesignPicture picture, string screenshot, bool readable)
     {
-        if (readable) Comparison!.Pairs.Add(new(picture, screenshot));
-        else Comparison!.Concerns.Add($"{picture.Label}: {picture.Image} unavailable, oversized or invalid image header");
+        // Another screenshot cannot repair a failed mockup. Leave this one
+        // eligible for the standalone pass after all complete pairs.
+        _matchedScreenshot = true;
+        if (!readable)
+        {
+            Comparison!.Concerns.Add($"{picture.Label}: {picture.Image} unavailable, oversized or invalid image header");
+            return;
+        }
+        Attach(screenshot);
+        Comparison!.Pairs.Add(new(picture, screenshot));
     }
 
     public IEnumerable<T> Candidates()
