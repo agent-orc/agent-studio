@@ -390,7 +390,7 @@ export function factLines(node: Pick<StructureNode, 'facts'>): StructureFactLine
       ? `${gib(performance.memoryUsedBytes)} of ${gib(performance.memoryTotalBytes)}`
       : performance.memoryTotalBytes ? gib(performance.memoryTotalBytes) : null);
     for (const disk of performance.disks ?? [])
-      add(`Disk ${disk.mount}`, `${gib(disk.usedBytes)} used · ${gib(disk.freeBytes)} free · ${disk.purpose}`);
+      add(`Disk ${disk.mount}`, `${size(disk.usedBytes)} used · ${size(disk.freeBytes)} free · ${disk.purpose}`);
     add('Network', performance.networkReceiveBytesPerSecond != null && performance.networkTransmitBytesPerSecond != null
       ? `↓ ${rate(performance.networkReceiveBytesPerSecond)} · ↑ ${rate(performance.networkTransmitBytesPerSecond)}` : null);
   }

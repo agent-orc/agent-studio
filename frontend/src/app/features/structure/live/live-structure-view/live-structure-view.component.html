@@ -47,7 +47,8 @@
         }
       </div>
     </div>
-    <aside class="lsv__panel" aria-label="Details" [attr.data-sheet]="phone() ? sheet() : null" data-testid="live-panel">
+    <aside class="lsv__panel" aria-label="Details" [attr.data-sheet]="phone() ? sheet() : null" data-testid="live-panel"
+           [class.lsv__panel--vm-service]="showVmStorage()">
       @if (phone()) {
         <button type="button" class="lsv__handle" data-testid="live-sheet-handle" [attr.aria-expanded]="sheet() === 'open'" (click)="toggleSheet()">
           <app-disclosure-marker [open]="sheet() === 'open'" />

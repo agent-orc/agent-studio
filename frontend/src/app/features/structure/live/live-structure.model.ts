@@ -179,7 +179,7 @@ function nodeWarnings(node: LiveNode, now: string | null): void {
   for (const disk of node.disks) {
     const level = diskPressure(disk);
     if (level) warn(node, `disk:${disk.mount}`, level, `Disk ${percent(diskUsed(disk))} full`, `disk ${percent(diskUsed(disk))} full`,
-      `${disk.mount} (${disk.purpose}) has ${gib(disk.freeBytes)} free of ${gib(disk.totalBytes)}. The Studio warns at 20 GiB or 15% free and treats 8 GiB or 5% free as critical.`);
+      `${disk.mount} (${disk.purpose}) has ${size(disk.freeBytes)} free of ${size(disk.totalBytes)}. The Studio warns at 20 GiB or 15% free and treats 8 GiB or 5% free as critical.`);
   }
   const warnings = facts?.warnings;
   if (!warnings) return;

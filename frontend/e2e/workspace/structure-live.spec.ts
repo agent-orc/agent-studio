@@ -817,7 +817,14 @@ for (const width of [1440, 390]) {
       const zoom = (await view.getByRole('group', { name: 'Zoom', exact: true }).boundingBox())!;
       expect(canvas.y + peer.y + Math.min(peer.h, 40)).toBeLessThan(zoom.y);
       if (width === 390) expect(zoom.y).toBeGreaterThanOrEqual(canvas.y + canvas.height);
+      const disk = await box(view, storage.id);
+      const crumbs = (await view.getByTestId('live-crumbs').boundingBox())!;
       await capture('details');
+      expect(disk.facts).toBeGreaterThan(0);
+      expect(disk.x).toBeGreaterThanOrEqual(0);
+      expect(disk.x + disk.w).toBeLessThanOrEqual(canvas.width);
+      expect(canvas.y + disk.y).toBeGreaterThanOrEqual(crumbs.y + crumbs.height);
+      expect(disk.y + disk.h).toBeLessThanOrEqual(canvas.height);
       const panel = view.getByTestId('live-panel');
       expect(await panel.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
       expect(await title.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
