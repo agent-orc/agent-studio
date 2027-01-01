@@ -569,6 +569,7 @@ AgentStudio.Projects.RunTimeRecorder | Singleton | AgentStudio.Projects.RunTimeR
 AgentStudio.Projects.RunTimeStore | Singleton | factory -> AgentStudio.Projects.RunTimeStore
 AgentStudio.Projects.StepRouteWriter | Singleton | factory -> AgentStudio.Projects.StepRouteWriter
 AgentStudio.Projects.TelemetryAlertReader | Singleton | AgentStudio.Projects.TelemetryAlertReader
+AgentStudio.Projects.ToolUseDigestStore | Singleton | factory -> AgentStudio.Projects.ToolUseDigestStore
 AgentStudio.Prompts.PromptAdminService | Singleton | AgentStudio.Prompts.PromptAdminService
 AgentStudio.Prompts.PromptCallTelemetryService | Singleton | AgentStudio.Prompts.PromptCallTelemetryService
 AgentStudio.Prompts.PromptEnhancementService | Singleton | AgentStudio.Prompts.PromptEnhancementService
