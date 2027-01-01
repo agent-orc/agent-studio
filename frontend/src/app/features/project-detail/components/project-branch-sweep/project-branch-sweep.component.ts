@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
@@ -63,7 +64,7 @@ export function branchSweepDecisionTone(eligible: boolean): StatusTone {
   selector: 'app-project-branch-sweep',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [SegmentedControlComponent, DisclosureMarkerComponent, InfoButtonComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, SegmentedControlComponent, DisclosureMarkerComponent, InfoButtonComponent, StatusIndicatorComponent],
   templateUrl: './project-branch-sweep.component.html',
   styleUrl: './project-branch-sweep.component.scss',
 })

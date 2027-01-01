@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import type {
   TokenTimelineFreshness,
@@ -15,6 +16,7 @@ import { formatCompactTokens, formatCompactUsd } from '../../token-number-format
  */
 @Component({
   selector: 'app-workspace-token-model-table',
+  imports: [AppTooltipDirective],
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workspace-token-model-table.component.html',

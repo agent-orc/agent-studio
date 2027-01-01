@@ -1,3 +1,4 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { mkdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, join } from 'node:path';
@@ -262,7 +263,7 @@ test('the owner checks and publishes a project team and sees both members of a h
     }
   });
   const currentVersion = surface.getByTestId('active-team-version');
-  await expect(currentVersion).toHaveAttribute('title', initialVersion.version);
+  expect(await readStudioHint(currentVersion)).toBe(initialVersion.version);
   await saveTemplate(surface, 1);
   await dragConnection(page, cost.instanceId, lead.instanceId);
   const rights = surface.getByTestId('team-member-inspector');
@@ -287,7 +288,7 @@ test('the owner checks and publishes a project team and sees both members of a h
   await consequences.screenshot({ path: join(screenshots, 'team-publish-consequences.png'), animations: 'disabled' });
   await consequences.getByTestId('change-preview-confirm').click();
   await expect(surface.getByText('Version published')).toBeVisible();
-  const version = (await currentVersion.getAttribute('title'))!;
+  const version = await readStudioHint(currentVersion);
   expect(version).not.toBe(initialVersion.version);
   const read = await json<TeamEditorState>(await page.request.post(projectRoute + '/load', { headers }));
   expect(read.version).toBe(version);
@@ -315,7 +316,7 @@ test('the owner checks and publishes a project team and sees both members of a h
 
   await surface.getByRole('button', { name: 'Team', exact: true }).click();
   await openManaged(page, 'Edit the team of the workspace');
-  await expect(currentVersion).toHaveAttribute('title', workspaceVersion.version);
+  expect(await readStudioHint(currentVersion)).toBe(workspaceVersion.version);
   await surface.getByRole('button', { name: 'Add team member' }).click();
   await surface.getByRole('button', { name: 'Add an existing member' }).click();
   await surface.getByLabel('Existing team member').selectOption(cost.instanceId);
@@ -430,7 +431,7 @@ test('the owner checks and publishes a project team and sees both members of a h
   await expect(comparison).toContainText('Upward only');
   await captureCatalog(page, catalog);
   await catalog.getByRole('button', { name: 'Open placed team' }).click();
-  await expect(currentVersion).toHaveAttribute('title', placed.version!);
+  expect(await readStudioHint(currentVersion)).toBe(placed.version!);
 
   // AGT-4985: the project team picks V3; only members added afterwards get an alliterating name.
   await surface.getByRole('button', { name: 'Team', exact: true }).click();
@@ -479,7 +480,7 @@ test('the owner checks and publishes a project team and sees both members of a h
   } }));
   await surface.getByRole('button', { name: 'Team', exact: true }).click();
   await openManaged(page, 'Edit the team of Demo App', 'Demo App');
-  await expect(currentVersion).toHaveAttribute('title', withDesign.version);
+  expect(await readStudioHint(currentVersion)).toBe(withDesign.version);
   await surface.getByRole('button', { name: 'Check', exact: true }).click();
   const draftCheck = surface.getByRole('region', { name: 'Draft check' });
   const addDesignRights = draftCheck.getByTestId('add-design-rights');
@@ -500,7 +501,7 @@ test('the owner checks and publishes a project team and sees both members of a h
   await capturePanel(page, inspector, 'design-rights-draft-390');
   await page.setViewportSize({ width: 1440, height: 960 });
   await capturePanel(page, inspector, 'design-rights-draft-1440');
-  await expect(currentVersion).toHaveAttribute('title', withDesign.version);
+  expect(await readStudioHint(currentVersion)).toBe(withDesign.version);
   await surface.getByRole('button', { name: 'Check', exact: true }).click();
   await expect(draftCheck).toContainText('No errors or warnings');
   await surface.getByRole('button', { name: 'Publish', exact: true }).click();

@@ -41,7 +41,7 @@
             @if (item.canary; as canary) { {{ canaryDetail(canary) }} }
           </dd>
           <dt>Last effect check</dt>
-          <dd [attr.data-testid]="'effect-check-' + item.profile" [attr.title]="item.lastEffectCheck?.evidence ?? null">
+          <dd [attr.data-testid]="'effect-check-' + item.profile" [attr.tabindex]="item.lastEffectCheck?.evidence ? 0 : null" [appTooltip]="item.lastEffectCheck?.evidence ?? null">
             @if (item.lastEffectCheck; as check) { {{ check.action }} · }
             @if (effectCheckStatus(item.lastEffectCheck); as effectState) {
               <app-status-indicator [tone]="effectState.tone" [label]="effectState.label" [compact]="true" />

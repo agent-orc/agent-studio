@@ -1,4 +1,4 @@
-import { original, display, type Standard, type Value } from './catalogue';
+import { original, difference, display, type Standard, type Value } from './catalogue';
 
 export interface Field {
   key: string;
@@ -120,9 +120,19 @@ export function formatted(id: string, value: Value | undefined, ...references: (
   return text + ' ' + (amount === 1 ? unit.slice(0, -1) : unit);
 }
 
-export function speechValue(values: Value[]): string {
+export function speechValue(values: (Value | undefined)[]): string {
   return values[0] === values.at(-1) ? formatted(speechIds[0], values[0])
     : 'Daily update ' + formatted(speechIds[0], values[0]) + ' · Morning round ' + formatted(speechIds[1], values[1]);
+}
+
+// One switch stores both speech values, so edits of both are one change.
+export function changeGroups(ids: string[]): string[][] {
+  const speech = speechIds.filter(id => ids.includes(id));
+  return ids.flatMap(id => !speech.includes(id) ? [[id]] : id === speech[0] ? [speech] : []);
+}
+
+export function transition(id: string, before: Value | undefined, after: Value | undefined): string {
+  return id === 'batchGate' ? difference(before, after) : formatted(id, before) + ' → ' + formatted(id, after);
 }
 
 export function changeSummary(id: string, before: Value | undefined, after: Value | undefined) {

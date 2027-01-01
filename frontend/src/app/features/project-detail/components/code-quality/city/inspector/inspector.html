@@ -1,0 +1,52 @@
+@if (selected(); as f) {
+  <button class="btn btn--ghost" type="button" (click)="pickFile.emit(null)">
+    Back to {{ own() ? 'own view' : 'the question' }}
+  </button>
+  <h2 aria-live="polite">{{ name(f) }}</h2>
+  <p>{{ f.path }}</p>
+  <h3>Questions naming it</h3>
+  @for (q of matches(); track q.id) {
+    <p>{{ q.label }} {{ q.hits.get(f.path) }}</p>
+  } @empty {
+    <p>None of the eight questions.</p>
+  }
+  <dl>
+    @for (pair of stats(); track pair[0]) {
+      <dt>{{ pair[0] }}</dt>
+      <dd>{{ pair[1] }}</dd>
+    }
+  </dl>
+  <h3>Strongest links of {{ f.feature }}</h3>
+  @for (edge of links(); track edge.from + '→' + edge.to) {
+    <p>
+      {{ edge.kind === 'uses' ? 'Uses' : 'Is used by' }}
+      {{ edge.kind === 'uses' ? edge.to : edge.from }} · {{ edge.weight }} files
+    </p>
+  } @empty {
+    <p>No links with other features.</p>
+  }
+} @else {
+  <h3>{{ heading() }}</h3>
+  <ol>
+    @for (answer of visible(); track key(answer)) {
+      <li>
+        @if (answer.cut; as edge) {
+          <strong>{{ edge.from }} → {{ edge.to.split('/').slice(1).join('/') }}</strong>
+        }
+        @for (file of answer.cut ? answer.files.slice(0, 1) : answer.files; track file.path) {
+          <button class="file" type="button" [title]="file.path" (click)="pickFile.emit(file.path)">
+            <b>{{ name(file) }}</b> · {{ file.feature }}
+          </button>
+        }
+        <small>{{ answer.reason }}</small>
+      </li>
+    } @empty {
+      <li>No matches in this measurement.</li>
+    }
+  </ol>
+  @if (!own() && rows().length > 8) {
+    <button class="btn btn--ghost" type="button" (click)="expanded.set(!expanded())">
+      {{ expanded() ? 'Show 8' : 'Show ' + (rows().length > 60 ? 60 : rows().length) }}
+    </button>
+  }
+}

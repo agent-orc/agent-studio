@@ -1361,12 +1361,14 @@ export declare class AppTooltipDirective implements OnDestroy {
         label: string;
         href: string;
     }[]>;
+    private readonly parentHint;
     private readonly host;
     private readonly document;
     private readonly tooltipId;
     private showTimer;
     private hideTimer;
     private overlay;
+    onFocusIn(event: FocusEvent): void;
     scheduleShow(): void;
     onFocusOut(event: FocusEvent): void;
     hide(): void;

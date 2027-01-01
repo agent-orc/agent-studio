@@ -40,9 +40,9 @@
       } @else {
         @for (row of visibleProjects(); track row.project.projectId) {
           <div class="deployment__project" [attr.data-testid]="'deployment-project-' + row.project.projectId">
-            <strong [title]="row.project.projectId">{{ row.project.name }}</strong>
+            <strong tabindex="0" [appTooltip]="row.project.projectId">{{ row.project.name }}</strong>
             @if (row.status; as status) {
-              <span class="deployment__project-detail" [title]="status.registration.repositoryUrl + ' · integration ' + status.registration.integrationRef">
+              <span class="deployment__project-detail" tabindex="0" [appTooltip]="status.registration.repositoryUrl + ' · integration ' + status.registration.integrationRef">
                 {{ status.registration.repositoryUrl }}
               </span>
               <app-status-indicator [compact]="true" testId="deployment-project-proof"
@@ -61,7 +61,7 @@
             <summary>{{ missingRepositories().length }} {{ missingRepositories().length === 1 ? 'project' : 'projects' }} without canonical repository</summary>
             @for (row of missingRepositories(); track row.project.projectId) {
               <div class="deployment__project" [attr.data-testid]="'deployment-project-' + row.project.projectId">
-                <strong [title]="row.project.projectId">{{ row.project.name }}</strong>
+                <strong tabindex="0" [appTooltip]="row.project.projectId">{{ row.project.name }}</strong>
                 <span class="deployment__action">Repository missing</span>
                 <span [class.deployment__action]="!row.placement">{{ row.placement ? 'Placement set' : 'Placement missing' }}</span>
               </div>

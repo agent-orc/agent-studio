@@ -39,6 +39,15 @@
 @use './lane-tone';
 
 :root {
+  --studio-city-ramp-0: #3d4056;
+  --studio-city-ramp-1: #7a4a3c;
+  --studio-city-ramp-2: #c4704f;
+  --studio-city-ramp-3: #ffb08c;
+  --studio-city-good-1: #35594a;
+  --studio-city-good-2: #4f9f7a;
+  --studio-city-good-3: #8fe0b8;
+  --studio-city-district: #252738;
+  --studio-city-block: #1b1d2b;
   // Preserve the square initial radius of the previously undeclared alias.
   --studio-radius-sm: 0;
 
@@ -778,6 +787,15 @@
 // Light theme — overrides only Tier 2. Tier-1 primitives stay frozen.
 // =============================================================================
 [data-studio-theme='light'] {
+  --studio-city-ramp-0: #fbfcfe;
+  --studio-city-ramp-1: #edbfa6;
+  --studio-city-ramp-2: #cf7350;
+  --studio-city-ramp-3: #8f2f12;
+  --studio-city-good-1: #b5d8c5;
+  --studio-city-good-2: #4d9f78;
+  --studio-city-good-3: #17694a;
+  --studio-city-district: #eceff4;
+  --studio-city-block: #d5dae4;
   --studio-mobile-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 16px rgba(15, 23, 42, 0.05);
   // Surfaces
   --studio-bg-titlebar:     #ffffff;

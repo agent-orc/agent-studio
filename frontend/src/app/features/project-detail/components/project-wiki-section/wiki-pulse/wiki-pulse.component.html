@@ -140,7 +140,7 @@
                    without a jump to its source forces manual tree hunting. -->
               <button type="button" class="wpulse__warning-open"
                       [attr.data-testid]="'project-wiki-pulse-warning-open-' + warning.relPath"
-                      [title]="'Open ' + warning.relPath"
+                      [cacTooltip]="'Open ' + warning.relPath"
                       (click)="openWarning(warning)">
                 <span class="wpulse__row-top">
                   <span class="wpulse__signal-kind">{{ warning.kind }}</span>

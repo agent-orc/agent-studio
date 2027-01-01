@@ -26,9 +26,9 @@
     </label>
   </header>
   @if (!plan) {
-    @if (review.message()) { <p class="panel notice" role="status">{{ review.message() }}</p> }
+    @if (review.message()) { <p class="settings-card notice" role="status">{{ review.message() }}</p> }
     @if (review.error()) {
-      <div class="panel actions notice" role="alert">
+      <div class="settings-card actions notice" role="alert">
         <sui-status-indicator tone="danger" [label]="review.error()" [wrap]="true" />
         @if (!review.snapshot()) {
           <button class="studio-button studio-button--secondary" type="button" (click)="review.load(section() === 'changes')">Retry</button>
@@ -39,7 +39,7 @@
   @if (!review.snapshot()) {
     @if (busy) { <sui-loading-surface kind="rows" label="Loading settings" /> }
   } @else if (term()) {
-    <section class="panel">
+    <section class="settings-card">
       <h3 aria-live="polite">{{ matchHeading() }}</h3>
       @for (result of searchResults(); track result.field.key) {
         <button class="result" type="button" (click)="navigate(result.field.key)">
@@ -59,14 +59,14 @@
       }
     </section>
   } @else if (section() === 'changes') {
-    <section class="panel" data-testid="changes-history">
+    <section class="settings-card" data-testid="changes-history">
       <h3>Last changes</h3>
       @for (batch of review.history(); track batch.id) {
         <sui-setting-row>
           <div settingHint data-testid="history-edits">
             @for (change of batch.changes; track change.id) {
               <strong>{{ changeLabel(change.id, change.oldValue, change.newValue) }}</strong>
-              <p>{{ historyValue(change.id, change.oldValue, change.newValue) }}</p>
+              <p>{{ transition(change.id, change.oldValue, change.newValue) }}</p>
             }
             <small data-testid="change-author">{{ batch.project || 'Standards' }}. {{ batch.actor }}, {{ batch.atUtc | date:'medium' }}</small>
           </div>
@@ -93,7 +93,7 @@
       @for (edit of names(); track edit.id) {
         <div>
           <button type="button" class="link" (click)="openDraft(edit.key)">{{ edit.label }}</button>
-          {{ project?.name || 'Standards' }}: {{ historyValue(edit.id, edit.before, edit.next) }}.
+          {{ project?.name || 'Standards' }}: {{ edit.text }}.
           Applies to {{ edit.following }} {{ edit.following === 1 ? 'project' : 'projects' }}.
           {{ edit.kept }} {{ edit.kept === 1 ? 'keeps its' : 'keep their' }} own value.
           @let open = expandedDrafts().has(edit.id);
@@ -122,15 +122,15 @@
     @for (change of review.impacts(); track change.id) {
       <section class="impact">
         <h4>{{ change.label }}</h4>
-        <p>{{ historyValue(change.id, change.old, change.next) }}</p>
+        <p>{{ change.text }}</p>
         <table data-testid="settings-impact">
           <thead><tr><th>Project</th><th>Now</th><th>After saving</th></tr></thead>
           <tbody>
             @for (entry of change.projects; track entry.project) {
               <tr>
                 <td data-testid="impact-project">{{ entry.project }}</td>
-                <td>{{ formatted(change.id, entry.oldValue, entry.newValue) }}</td>
-                <td><strong>{{ formatted(change.id, entry.newValue, entry.oldValue) }}</strong></td>
+                <td>{{ entry.now }}</td>
+                <td><strong>{{ entry.after }}</strong></td>
               </tr>
             } @empty { <tr><td colspan="3">No project changes.</td></tr> }
           </tbody>
@@ -138,7 +138,7 @@
         @if (change.kept.length) {
           <h4>Keep their own value</h4>
           @for (entry of change.kept; track entry.project) {
-            <p>{{ entry.project }} · {{ formatted(change.id, entry.value, change.old, change.next) }}</p>
+            <p>{{ entry.project }} · {{ entry.value }}</p>
           }
         }
       </section>

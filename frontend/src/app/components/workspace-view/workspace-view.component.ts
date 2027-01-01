@@ -13,6 +13,7 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
  */
 @Component({
   selector: 'app-workspace-view',
+  host: { '[attr.title]': 'null' },
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workspace-view.component.html',
   styleUrl: './workspace-view.component.scss',

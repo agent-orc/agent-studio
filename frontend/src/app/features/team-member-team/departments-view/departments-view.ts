@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
@@ -27,7 +28,7 @@ const statusTones: Record<DepartmentStatus, StatusTone> = { good: 'success', wat
 
 @Component({
   selector: 'app-departments-view',
-  imports: [DatePipe, DecimalPipe, DepartmentSeriesComponent, DisclosureMarkerComponent, FirstLoadComponent,
+  imports: [AppTooltipDirective, DatePipe, DecimalPipe, DepartmentSeriesComponent, DisclosureMarkerComponent, FirstLoadComponent,
     LoadingSurfaceComponent, TeamMemberReportContentComponent, StatusIndicatorComponent],
   templateUrl: './departments-view.html',
   styleUrl: './departments-view.scss',
@@ -41,6 +42,15 @@ export class DepartmentsViewComponent {
   protected readonly wakeLabels = teamMemberWakeLabels;
   protected readonly trendArrows = { up: '↑', flat: '→', down: '↓' } as const;
   protected readonly statusTones = statusTones;
+
+  comparisonHint(report: TeamMemberReport | null): string {
+    return report?.figures?.map(figure => {
+      const value = figure.trend?.previousValue;
+      const comparison = value == null ? 'No weekly comparison'
+        : 'Previous week: ' + value.toLocaleString('en-US', { maximumFractionDigits: 6 }) + ' ' + figure.unit;
+      return figure.name + ': ' + comparison;
+    }).join('\n') ?? '';
+  }
   protected readonly stubLabel = teamMemberReasonLabel;
   protected readonly rows = signal<Partial<Record<string, WorkspaceRows>>>({});
   protected readonly displayRows = computed(() => this.workspaceRows() ?? this.rows());

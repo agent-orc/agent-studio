@@ -72,7 +72,7 @@
           <button type="button"
                   class="spawn__btn spawn__btn--primary"
                   data-testid="overview-promote-btn"
-                  title="Open the create-task modal pre-filled from this planning report, including its title, prompt, and copied images."
+                  appTooltip="Open the create-task modal pre-filled from this planning report, including its title, prompt, and copied images."
                   [disabled]="promotePending()"
                   (click)="promoteRequested.emit()">
             {{ promotePending() ? 'Preparing…' : 'Promote to coding task' }}

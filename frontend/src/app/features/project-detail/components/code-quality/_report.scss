@@ -1,3 +1,15 @@
+.city-link {
+  background: none;
+  color: var(--studio-accent-strong);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
 :host {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

@@ -1,9 +1,11 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import type { RunnerRecordedEvent } from '../../../../run-timeline';
 import { isSimulated } from '../runner-event-replay';
 
 @Component({
   selector: 'app-runner-replay-metadata',
+  imports: [AppTooltipDirective],
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './runner-replay-metadata.html',

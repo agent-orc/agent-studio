@@ -27,7 +27,7 @@
                       (change)="pick([row], $any($event.target).checked)" /> <strong>{{ row.key }}</strong></label>
                 } @else if (row.key) { <strong>{{ row.key }}</strong> }
                 @if (age(row.since); as elapsed) {
-                  <time [attr.datetime]="row.since" [title]="row.since">{{ elapsed }} waiting</time>
+                  <time [attr.datetime]="row.since" tabindex="0" [appTooltip]="row.since">{{ elapsed }} waiting</time>
                 }
               </div>
               @let standstill = row.decision?.item?.teamStandstill;

@@ -119,18 +119,19 @@ public static class RemoteReviewContinuationProjection
             }
             var fixRoundBase = isReadyRound
                 ? continuation.Base : null;
+            var roundBase = fixRoundBase is null ? null : transitions.PrepareReviewedRoundBase(task, fixRoundBase);
+            fixRoundBase = roundBase?.Selected;
             if (step == RemoteReviewContinuationStep.Move)
             {
                 if (!ownsReviewReport()) return false;
                 // The base travels with the folder, so the card never sits in
                 // Ready without it and no claim can start the round elsewhere.
-                if (fixRoundBase is not null && !ContinuationBaseStore.Save(task.FolderPath, fixRoundBase))
-                    return false;
                 if (isDiagnosisFix)
                     WriteRoundPrompt(task.FolderPath, entry.AttemptId, continuation.FollowUp, isPlanMerge: false);
                 else if (isReadyRound && !isPlanMerge)
                     PrepareFindingRound(task, entry.AttemptId, continuation.FollowUp, continuation.BlockingAspects,
                         entry.Report, continuation.MaximumConcernRounds, logger);
+                if (roundBase is not null && !roundBase.TrySave(task.FolderPath)) return false;
                 var move = await transitions.MoveAsync(
                     task.Id, target, task.WatchPath, ct,
                     cause: $"remote-review-continuation:{entry.AttemptId}",
@@ -154,7 +155,8 @@ public static class RemoteReviewContinuationProjection
                     transitionDetail: isPlanMerge && !isReadyRound ? "machine-blocker-quarantine" : cause).ConfigureAwait(false);
                 if (move.Status != MoveJobStatus.Success)
                 {
-                    if (fixRoundBase is not null) ContinuationBaseStore.Clear(task.FolderPath);
+                    if (roundBase is not null && !roundBase.Restore(task.FolderPath))
+                        logger.LogWarning("Could not restore the continuation base after review {AttemptId}.", entry.AttemptId);
                     return false;
                 }
                 task = task with
@@ -194,8 +196,11 @@ public static class RemoteReviewContinuationProjection
                 receipt["followUpPrompt"] = RunTriggerMetadata.PromptPreview(continuation.FollowUp);
                 if (fixRoundBase is not null)
                 {
-                    ReviewFixRoundBase.RecordOnTimeline(timeline, task.FolderPath, fixRoundBase,
-                        ReviewFixRoundBase.SourceReviewPlane, DateTime.UtcNow);
+                    if (roundBase?.Decision.Ancestry is not null)
+                        roundBase.RecordIfKept(timeline, task.FolderPath, ReviewFixRoundBase.SourceReviewPlane);
+                    else
+                        ReviewFixRoundBase.RecordOnTimeline(timeline, task.FolderPath, fixRoundBase,
+                            ReviewFixRoundBase.SourceReviewPlane, DateTime.UtcNow);
                     receipt["continuationBaseRef"] = fixRoundBase.Ref;
                     receipt["continuationBaseSha"] = fixRoundBase.CommitSha;
                 }

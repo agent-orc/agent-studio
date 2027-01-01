@@ -6,7 +6,7 @@
         @if (simulated()) {
           <span class="replay__origin"
                 data-testid="runner-replay-simulated"
-                title="Replayed from a signed fixed trace. No work was executed.">Simulated</span>
+                tabindex="0" appTooltip="Replayed from a signed fixed trace. No work was executed.">Simulated</span>
         }
         {{ completions().length }} typed {{ completions().length === 1 ? 'event' : 'events' }}
       </span>

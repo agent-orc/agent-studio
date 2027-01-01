@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, effect, inject, input, signal } from '@angular/core';
@@ -46,7 +47,7 @@ function plotSeries(page: SeriesPage, from: number, to: number): FigureHistory {
 
 @Component({
   selector: 'app-department-series',
-  imports: [DatePipe, DecimalPipe, LoadingSurfaceComponent, SegmentedControlComponent],
+  imports: [AppTooltipDirective, DatePipe, DecimalPipe, LoadingSurfaceComponent, SegmentedControlComponent],
   templateUrl: './department-series.html',
   styleUrl: './department-series.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

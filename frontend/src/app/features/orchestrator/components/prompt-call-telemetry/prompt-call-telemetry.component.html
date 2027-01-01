@@ -40,7 +40,7 @@
   <div class="prompt-calls__trend" aria-label="Calls during the last 14 days">
     @for (day of calls.daily; track day.date) {
       <div class="prompt-calls__day"
-        [attr.title]="day.date + ': ' + day.calls + ' calls'"
+        tabindex="0" [appTooltip]="day.date + ': ' + day.calls + ' calls'"
         [attr.aria-label]="day.date + ': ' + day.calls + ' calls'">
         <span [style.height]="barHeight(day.calls)"></span>
       </div>
@@ -63,7 +63,7 @@
         @for (version of calls.versions; track version.version) {
           <tr [class.prompt-calls__version--current]="version.isCurrent">
             <td>
-              <code [title]="version.version">{{ shortVersion(version.version) }}</code>
+              <code tabindex="0" [appTooltip]="version.version">{{ shortVersion(version.version) }}</code>
               @if (version.isCurrent) { <span class="prompt-calls__current">current</span> }
             </td>
             <td>

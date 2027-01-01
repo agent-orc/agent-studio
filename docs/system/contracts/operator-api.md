@@ -69,6 +69,13 @@ absent when the round keeps today's checkout: the card has no result ref, the
 round starts on this host, or it joins a run that is still live. The card
 timeline shows the same base as a "Run base" entry with the base SHA.
 
+When a saved delivery and the latest settled result differ, the default round
+uses the latest result (`latest-result`) if Git proves it descends from the saved
+commit. Otherwise it keeps the saved commit (`existing`). This protects a
+resolution throughout integration. The timeline includes both commit IDs and
+the reason when Git cannot prove ancestry. An acceptance round with a saved
+delivery leaves its optional `baseRef` empty so queueing applies this check.
+
 If a remote round is still running, the follow-up is saved for the next claim
 and leaves the card's authored brief unchanged. The active round keeps its lease.
 Its verified delivery supplies the next round's starting point when no other
@@ -89,7 +96,10 @@ A remote round that delivers after such an edit can produce an
 
 `GET /api/tasks/{id}/continue/base?watchPath=<project path>` answers
 `{ "base": { ... } }` with the base a round without `baseRef` would start
-from, or `{ "base": null }` when it keeps today's checkout. It writes nothing.
+from, or `{ "base": null }` when it keeps today's checkout. The preview uses
+published reachability for the exact result tip. While those facts are missing
+it shows the saved delivery. Queueing checks the commits in the repository
+and returns the selected base. The preview writes nothing.
 The task detail's Continue form on Human review and Accepted cards shows it
 read only and sends the round through the route above (AGT-3582).
 

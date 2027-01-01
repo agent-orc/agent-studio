@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, effect, ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
@@ -26,7 +27,7 @@ const DESIGN_RIGHTS = ['design.rule.change', 'design.review.ui'] as const;
 
 @Component({
   selector: 'app-team-editor',
-  imports: [LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, TeamEditorAddComponent, VersionHistoryComponent,
+  imports: [AppTooltipDirective, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, TeamEditorAddComponent, VersionHistoryComponent,
     TeamEditorCanvasComponent, TeamEditorMemberComponent, TeamEditorNamingComponent, OwnerStepUpComponent, ChangePreviewComponent],
   templateUrl: './team-editor.html',
   styleUrl: './team-editor.scss',

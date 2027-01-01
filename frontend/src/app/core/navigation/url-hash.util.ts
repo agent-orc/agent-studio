@@ -56,7 +56,7 @@ function isRouteSegment(segment: string): boolean {
 
 const ROUTE_QUERY_KEYS = new Set(['view', 'level', 'overlay', 'env', 'focus', 'page', 'folder', 'host', 'link', 'node', 'workspace', 'issue', 'report', 'section', 'dossier', 'board']);
 
-const QUALITY_QUERY_KEYS = new Set(['view', 'metric', 'part', 'group', 'topic', 'state', 'page']);
+const QUALITY_QUERY_KEYS = new Set(['view', 'question', 'file', 'colour', 'height', 'flat', 'metric', 'part', 'group', 'topic', 'state', 'page']);
 
 const CHECK_QUERY_KEYS = new Set(['view', 'run', 'test', 'name', 'card']);
 

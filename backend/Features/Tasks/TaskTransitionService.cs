@@ -73,6 +73,10 @@ public sealed class TaskTransitionService
     /// </summary>
     public event Action<string, string, string, string>? OnJobMoved;
 
+    internal AgentStudio.Runner.ReviewedRoundBase PrepareReviewedRoundBase(
+        TaskInfo card, AgentStudio.Runner.ContinuationBaseRecord delivery)
+        => AgentStudio.Runner.ReviewedRoundBase.Prepare(_git, card, delivery);
+
     public TaskTransitionService(
         TaskScannerService scanner,
         TaskStateMachine states,

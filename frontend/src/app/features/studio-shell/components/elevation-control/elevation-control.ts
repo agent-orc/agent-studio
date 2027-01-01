@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { DialogComponent } from '@studio/ui/components/dialog/dialog.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -12,7 +13,7 @@ import { WorkspaceOverlaysService } from '../../../../core/workspace/workspace-o
 @Component({
   selector: 'app-elevation-control',
   standalone: true,
-  imports: [DialogComponent, StatusIndicatorComponent, AccessElevatedSessionsComponent],
+  imports: [AppTooltipDirective, DialogComponent, StatusIndicatorComponent, AccessElevatedSessionsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './elevation-control.html',
   styleUrl: './elevation-control.scss',

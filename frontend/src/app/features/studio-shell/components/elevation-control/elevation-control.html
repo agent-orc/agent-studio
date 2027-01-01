@@ -1,9 +1,9 @@
 @if (sessions().length) {
-  <button type="button" class="elevation-control" data-testid="studio-elevation-trigger" aria-haspopup="dialog" [attr.title]="label()" [attr.aria-label]="label()" (click)="open.set(true)">
+  <button type="button" class="elevation-control" data-testid="studio-elevation-trigger" aria-haspopup="dialog" [appTooltip]="label()" [attr.aria-label]="label()" (click)="open.set(true)">
     <app-status-indicator tone="neutral" label="Elevated" [compact]="true" />
     <span class="elevation-control__agent">{{ sessions()[0].agent }}</span>
     @if (armingSummary()) { <span class="elevation-control__time">{{ armingSummary() }}</span> }
-    <span class="elevation-control__end" [attr.title]="sessionEnd() === '∞' ? 'Until revoked' : 'Session end'">{{ sessionEnd() }}</span>
+    <span class="elevation-control__end" [appTooltip]="sessionEnd() === '∞' ? 'Until revoked' : 'Session end'">{{ sessionEnd() }}</span>
     @if (lapsing()) { <span class="elevation-control__notice" role="status">Lapses within one hour</span> }
   </button>
 }

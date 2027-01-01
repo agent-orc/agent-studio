@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, effect, inject, input, signal } from '@angular/core';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
@@ -15,7 +16,7 @@ import {
 @Component({
   selector: 'app-version-history',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [LoadingSurfaceComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, LoadingSurfaceComponent, StatusIndicatorComponent],
   templateUrl: './version-history.component.html',
   styleUrl: './version-history.component.scss',
 })

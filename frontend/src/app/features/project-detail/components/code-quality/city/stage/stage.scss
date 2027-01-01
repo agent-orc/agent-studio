@@ -1,0 +1,71 @@
+app-city-stage {
+  background: var(--studio-bg-editor);
+  &,
+  .drawing,
+  .labels {
+    display: block;
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+  }
+  p {
+    position: absolute;
+    inset: 35% var(--studio-spacing-5);
+    text-align: center;
+  }
+  .labels,
+  .tip {
+    pointer-events: none;
+  }
+  .labels span,
+  .tip {
+    position: absolute;
+    top: 0;
+    left: 0;
+    padding: var(--studio-spacing-1) var(--studio-spacing-2);
+    font-size: var(--studio-font-size-sm);
+    background: var(--studio-bg-surface);
+    color: var(--studio-fg);
+    box-shadow: var(--studio-swatch-ring);
+    line-height: 1.2;
+  }
+  .labels span {
+    white-space: nowrap;
+    max-width: 15rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .labels .answer,
+  .tip {
+    color: var(--studio-fg-strong);
+    font-weight: 600;
+    background: var(--studio-bg-elevated);
+  }
+  .labels .answer {
+    box-shadow: var(--studio-swatch-ring), var(--studio-card-shadow);
+  }
+  .labels .district {
+    background: var(--studio-bg-surface);
+    color: var(--studio-fg-muted);
+    font-size: var(--studio-font-size-sm);
+  }
+  @media (width <= 500px) {
+    .labels span {
+      padding: var(--studio-spacing-1);
+      font-size: var(--studio-font-size-sm);
+    }
+  }
+  .tip {
+    max-width: 14rem;
+    overflow-wrap: anywhere;
+  }
+  .drawing canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: grab;
+  }
+  .drawing canvas:active {
+    cursor: grabbing;
+  }
+}

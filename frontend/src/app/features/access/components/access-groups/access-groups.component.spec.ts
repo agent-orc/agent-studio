@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../../testing/studio-hint';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -27,7 +28,7 @@ describe('AccessGroupsComponent', () => {
 
     expect(row.textContent).toContain('Team Website');
     expect(row.textContent).toContain('Website crew');
-    expect(row.querySelector('.chip')!.getAttribute('title')).toBe('Approver · Website · production');
+    expect(studioHint(row.querySelector('.chip'))).toBe('Approver · Website · production');
     expect(row.querySelector('td[data-role="meta"]')!.textContent!.trim()).toBe('Dev User');
     expect(element.querySelector('[data-testid="access-group-status-grp_web"]')!.textContent!.trim()).toBe('Active');
   });

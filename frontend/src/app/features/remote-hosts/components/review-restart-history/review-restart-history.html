@@ -8,10 +8,10 @@
       @for (row of rows(); track row.id) {
         <li class="restart-history__row" data-testid="remote-host-restart-row"
             [attr.data-reviews-lost]="row.reviewsLost">
-          <time [attr.datetime]="row.restartedAt" [attr.title]="row.restartedAt">{{ row.restartedAt | date:'short' }}</time>
+          <time [attr.datetime]="row.restartedAt" tabindex="0" [appTooltip]="row.restartedAt">{{ row.restartedAt | date:'short' }}</time>
           <span class="restart-history__runner">{{ row.runner }}</span>
           <span class="restart-history__count" data-testid="remote-host-restart-lost-count">{{ lostLabel(row.reviewsLost) }}</span>
-          <code class="restart-history__instance" [attr.title]="'Replacement instance ' + row.instanceId">{{ row.instanceId }}</code>
+          <code class="restart-history__instance" tabindex="0" [appTooltip]="'Replacement instance ' + row.instanceId">{{ row.instanceId }}</code>
           @if (row.lostAttempts.length) {
             <ul class="restart-history__lost" aria-label="Lost review attempts">
               @for (lost of row.lostAttempts; track lost.attemptId) {

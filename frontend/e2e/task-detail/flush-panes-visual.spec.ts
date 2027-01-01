@@ -99,7 +99,7 @@ test.describe('Pane frame: one quiet card', () => {
     await page.waitForTimeout(200);
 
     // Switch theme for the second screenshot
-    const themeToggle = page.locator('button[title*="Switch to"]');
+    const themeToggle = page.getByRole('button', { name: /Switch to/ });
     if (await themeToggle.count() > 0) {
       await themeToggle.first().click({ force: true });
       await page.waitForTimeout(500);

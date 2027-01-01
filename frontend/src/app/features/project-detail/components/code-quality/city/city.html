@@ -1,0 +1,174 @@
+<ng-template #partFilter>
+  <label
+    >Part<select
+      #part
+      [value]="scope() || ''"
+      (change)="change({ part: part.value || null, file: null })"
+    >
+      <option value="">All of {{ project() }}</option>
+      @for (key of parts(); track key) {
+        <option [selected]="key === scope()" [value]="key">{{ partLabel(key) }}</option>
+      }
+    </select></label
+  ></ng-template
+>
+<div class="questions" role="radiogroup" aria-label="Questions about the code">
+  @for (q of reports(); track q.id; let i = $index) {
+    <label [class.active]="!own() && active().id === q.id">
+      <input
+        #choice
+        type="radio"
+        name="question"
+        [value]="q.id"
+        [checked]="!own() && active().id === q.id"
+        (keydown)="move($event, i)"
+        (change)="choose(q.id)"
+      />
+      <sui-studio-icon [name]="q.icon" [size]="17" />
+      {{ q.label }} <b>{{ q.rows.length }}</b>
+    </label>
+  }
+</div>
+<section class="deck-panel deck-panel--flush map" aria-label="Code city">
+  <div class="stage">
+    <div class="tools">
+      <button
+        type="button"
+        class="btn btn--ghost"
+        [attr.aria-current]="own() ? 'true' : null"
+        (click)="choose('own')"
+      >
+        <sui-studio-icon name="sliders" />Own view
+      </button>
+      <sui-segmented-control
+        [options]="modes"
+        [value]="picture().flat ? 'flat' : '3d'"
+        ariaLabel="Projection"
+        (valueChange)="change({ flat: $event === 'flat' ? '1' : null })"
+      />
+      <button type="button" class="btn btn--ghost" (click)="home()">
+        <sui-studio-icon name="expand" />Show the whole city
+      </button>
+    </div>
+    <div class="viewport">
+      @if (rows().length) {
+        @defer (on immediate) {
+          <app-city-stage #stage [picture]="picture()" (pickFile)="select($event)" />
+        }
+      } @else {
+        <p>No product files in this measurement.</p>
+      }
+    </div>
+    <div class="key">
+      @if (selected()) {
+        <span><i class="uses"></i>Uses</span><span><i class="used"></i>Is used by</span>
+      } @else if (own()) {
+        <span><i class="scale"></i>{{ colour().label }} · low to high</span>
+      } @else {
+        @switch (report().id) {
+          @case ('good') {
+            <span><i class="good"></i>Good example</span>
+          }
+          @case ('ring') {
+            <span><i></i>In the ring</span><span><i class="arc"></i>Link to cut</span>
+          }
+          @case ('apart') {
+            <span><i class="arc"></i>Change together</span>
+          }
+          @default {
+            <span><i></i>Answers the question</span>
+          }
+        }
+        <span><i class="other"></i>Other files, drawn lower</span>
+      }
+      <span
+        >{{
+          picture().flat
+            ? 'Flat'
+            : 'Height: ' + (own() ? height().label.toLowerCase() : 'branches')
+        }}. Ground: lines</span
+      >
+    </div>
+  </div>
+  <aside #inspector>
+    @if (own()) {
+      <div class="controls">
+        <label
+          >Colour<select #colourChoice (change)="change({ colour: colourChoice.value })">
+            @for (m of options(); track m.key) {
+              <option [selected]="colour().key === m.key" [value]="m.key">
+                {{
+                  m.label === 'New since'
+                    ? m.label + ' ' + (data().baseLabel || 'last deploy')
+                    : m.label
+                }}
+              </option>
+            }
+          </select></label
+        >
+        <label
+          >Height<select #size (change)="change({ height: size.value })">
+            @for (m of dimensions(); track m.key) {
+              <option [selected]="height().key === m.key" [value]="m.key">
+                {{ m.label }}
+              </option>
+            }
+          </select></label
+        >
+        <ng-container [ngTemplateOutlet]="partFilter" />
+      </div>
+    } @else if (!selected()) {
+      @let q = report();
+      @if (q.id === 'ring' && parts().length > 1) {
+        <div class="controls"><ng-container [ngTemplateOutlet]="partFilter" /></div>
+      }
+      <h2 aria-live="polite">{{ q.finding }}</h2>
+      @if (!hasCoverage() && ['risk', 'good', 'reach'].includes(q.id)) {
+        <p>Line coverage is unavailable for this commit.</p>
+      }
+      <h3>{{ q.id === 'good' ? 'How to use them' : 'What to do' }}</h3>
+      <p>{{ q.advice }}</p>
+      @if (q.id === 'good') {
+        <h3>Typical file</h3>
+        <table aria-label="Typical file">
+          <thead>
+            <tr>
+              <th>Median</th>
+              <th>Good</th>
+              <th>Risky</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of comparison(); track row.label) {
+              <tr>
+                <th scope="row">{{ row.label }}</th>
+                <td>
+                  {{ row.good }}{{ row.label === 'Lines covered' && row.good !== '–' ? '%' : '' }}
+                </td>
+                <td>
+                  {{ row.risk }}{{ row.label === 'Lines covered' && row.risk !== '–' ? '%' : '' }}
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      } @else if (canCreate() && q.rows.length) {
+        <button class="btn btn--primary" type="button" (click)="create()">
+          <sui-studio-icon name="plus" />Create card for the first three
+        </button>
+      }
+    }
+    @if (route().file && !selected()) {
+      <p role="status">This file is outside the measured product code.</p>
+    }
+    <app-city-inspector
+      [report]="report()"
+      [reports]="reports()"
+      [rows]="highest()"
+      [selected]="selected()"
+      [links]="links()"
+      [own]="own()"
+      (pickFile)="select($event)"
+    />
+  </aside>
+</section>

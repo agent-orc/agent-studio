@@ -31,7 +31,7 @@
                 <span class="chat-list__metadata">
                   <span class="chat-list__scope">{{ row.scopeLabel }}</span>
                   @if (row.lastActivityAt) {
-                    <time [attr.datetime]="row.lastActivityAt" [attr.title]="row.lastActivityAt | date:'medium'">{{ row.lastActivityAt | date:'MMM d, HH:mm' }}</time>
+                    <time [attr.datetime]="row.lastActivityAt" [appTooltip]="row.lastActivityAt | date:'medium'">{{ row.lastActivityAt | date:'MMM d, HH:mm' }}</time>
                   }
                 </span>
                 <span class="chat-list__title">{{ row.title }}</span>

@@ -74,6 +74,14 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
         Assert.NotNull(item.Round);
         Assert.Equal($"refs/heads/{DeliveryRef}", item.LatestResultRef);
         Assert.Equal(item.LatestResultRef, item.Round!.BaseRef);
+
+        var saved = new ContinuationBaseRecord("refs/heads/protected", deliverySha, ContinueRoundBasePolicy.Reason,
+            "conflict", DateTime.UnixEpoch, RetainUntilIntegrated: true);
+        Assert.True(ContinuationBaseStore.Save(card.FolderPath, saved));
+        var protectedRound = Readiness(deps).Evaluate(card);
+        Assert.Equal(saved.Ref, protectedRound.LatestResultRef);
+        Assert.Null(protectedRound.Round!.BaseRef);
+        Assert.DoesNotContain(saved.Ref, protectedRound.Round.Prompt);
     }
 
     [Fact]

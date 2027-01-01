@@ -90,7 +90,7 @@
               <th scope="col">{{ workspaceInstructions() ? 'Kind' : 'Type' }}</th>
               <th scope="col">Owner</th>
               @if (workspaceInstructions()) {
-                <th scope="col" class="instructions__number" title="Recorded renders per prompt template across versions and origins">7d renders</th>
+                <th scope="col" class="instructions__number" tabindex="0" appTooltip="Recorded renders per prompt template across versions and origins">7d renders</th>
                 <th scope="col">State</th>
               } @else {
                 <th scope="col">Last change</th>
@@ -114,7 +114,7 @@
                 @if (workspaceInstructions()) {
                   <td data-testid="instruction-version">
                     @if (versionLabel(item); as version) {
-                      <code class="instructions__version" [title]="versionTitle(item)">{{ version }}</code>
+                      <code class="instructions__version" [attr.tabindex]="versionTitle(item) ? 0 : null" [appTooltip]="versionTitle(item)">{{ version }}</code>
                       @if (item.version?.source === 'package') { <small>Package version</small> }
                     }
                   </td>

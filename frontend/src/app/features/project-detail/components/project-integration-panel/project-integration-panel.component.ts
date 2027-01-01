@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
 import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { ProjectGitService } from '../../../../services/project-git.service';
@@ -22,7 +23,7 @@ export function integrationStatusTone(status: string): StatusTone {
 @Component({
   selector: 'app-project-integration-panel',
   standalone: true,
-  imports: [LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent],
   templateUrl: './project-integration-panel.component.html',
   styleUrl: './project-integration-panel.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
