@@ -97,7 +97,7 @@ public sealed partial class QuickMasterService(DeployService deploy, DeployStore
             // The lowest red change takes everything above it along. A new change waits until it is gone.
             if (view.Live.FirstOrDefault(QuickRollback.Pending) is { } red)
                 return IsDue(red) ? Begin(view, red, TakeBack, red.Live!.PreviousSiteSha256) : null;
-            if (view.Records.FirstOrDefault(record => record.Job is
+            if (Waiting(view).FirstOrDefault(record => record.Job is
                     { ServerCommit: not null, State: QuickMasterJobStates.Offered }) is { } offered)
                 return Offer(offered);
             ILookup<string, TaskInfo>? cards = null;
@@ -119,7 +119,7 @@ public sealed partial class QuickMasterService(DeployService deploy, DeployStore
     {
         lock (_gate)
         {
-            if (Read() is not { } view || Find(view, id) is not { Job: { } job } || !IsOpenJob(job)) return Unknown<string?>();
+            if (Read() is not { } view || Find(view, id) is not { Job: { } job } record || !IsOpenJob(record)) return Unknown<string?>();
             return DeployOutcome<string?>.Ok(view.Records
                 .Where(record => job.SiteSha256 is not null && record.Check?.SiteSha256 == job.SiteSha256 && record.Check.RunId is not null)
                 .Select(record => outputs.Open(record.Check!.RunId!, QuickCheckRuns.SiteFile)).FirstOrDefault(path => path is not null));
@@ -134,7 +134,7 @@ public sealed partial class QuickMasterService(DeployService deploy, DeployStore
         lock (_gate)
         {
             if (Read() is not { } view || Find(view, id) is not { Job: { } job } record) return Unknown<string>();
-            if (!IsOpenJob(job))
+            if (!IsOpenJob(record))
                 return job.State == (report.State == "busy" ? QuickMasterJobStates.Failed : report.State)
                     ? DeployOutcome<string>.Ok(job.State) : DeployOutcome<string>.Conflict("This job has already ended.");
             if (report.State is "trial" or "waiting" or "restart")
@@ -241,6 +241,12 @@ public sealed partial class QuickMasterService(DeployService deploy, DeployStore
         else
         {
             var began = job.State == QuickMasterJobStates.Switching;
+            // Undo can win the race between the offer and the host taking the deploy lock.
+            if (!began && view.Live.Any(QuickRollback.Pending))
+            {
+                Fail(record, job, QuickMasterPolicy.DeployRunning, true);
+                return DeployOutcome<string>.Conflict(QuickMasterPolicy.DeployRunning);
+            }
             var refusal = !began ? Refusal(view, record, Cards(view.Project))
                 : !QuickMasterPolicy.Same(view.Commit, job.ExpectedLiveCommit) ? new(QuickMasterPolicy.BaseChanged, true) : null;
             if (refusal is null && !expected && !(began && current == job.SiteSha256))
@@ -348,7 +354,10 @@ public sealed partial class QuickMasterService(DeployService deploy, DeployStore
 
     private static bool IsSwitching(QuickChangeRecord record) => record.Job?.State == QuickMasterJobStates.Switching;
 
-    private static bool IsOpenJob(QuickMasterJob job) => job.State is QuickMasterJobStates.Offered or QuickMasterJobStates.Switching;
+    // Older records can retain an offer after a final refusal or a replacement deploy.
+    private static bool IsOpenJob(QuickChangeRecord record)
+        => IsSwitching(record) || record.Job is { State: QuickMasterJobStates.Offered } job
+            && (job.Kind == Switch ? record.State == QuickChangeStates.CheckGreen : QuickRollback.Pending(record));
 
     private bool IsDue(QuickChangeRecord record)
         => record.Job is not { State: QuickMasterJobStates.Failed } failed || Now - failed.AtUtc >= QuickMasterPolicy.RetryAfter;
