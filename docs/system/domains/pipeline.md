@@ -3889,7 +3889,12 @@ comparison before Quality Studio's verdict contract can decide a review.
   delivery diff (AGT-5147). A NuGet version change in a project or lock file
   selects whole test projects through the generated direct and transitive
   reference graph. An npm dependency change in a manifest or lock file selects
-  the package's whole test command. Shared props and unresolved package impact
+  the package's whole test command. The gate adds the tests selected by other
+  changed paths. In this package selection, each path that
+  `DocsOnlyDeliveryPolicy.IsDocsPath` classifies as documentation stays in the
+  diff and adds `documentation path does not select tests: <file>` to the audit.
+  An unmapped non-documentation path still requires the full suite.
+  Shared props and unresolved package impact
   require the declared full suite. Package verification takes precedence over
   compile-only integration and reused compile evidence. The test selection
   audit records each change as `package version changed: <package> <old> -> <new> in <file>`.
