@@ -1415,8 +1415,23 @@ The executor fetches bounded image artifacts from the source run's `results/`
 delivery, preserves the screenshot names, and places read-only copies beside
 the exact-SHA review checkout. The visual prompt receives those paths, the
 authoritative diff, the hard visual rules, and the relevant admin design rules.
-Local and remote review each open at most twelve images. The shared selection
-rule considers readable pictures in this order.
+Local and remote review open up to twelve images per pass. The first pass
+keeps approved mockup pairs first, with both images charged to that pass.
+The reviewer then takes the after pictures from the reviewed run's valid
+`results/picture-pairs.json` in file order, then their before pictures in the
+same order. A missing, stale or invalid file gives no priority. A path outside
+`results/` invalidates the whole file. Test failure captures such as
+`test-failed-1.png` are excluded from selection and omissions.
+
+If listed pictures or current after pictures remain after the first twelve,
+the same review step continues in order with up to twelve more images.
+The first pass reports visible findings and defers coverage to the second.
+The second receives the first verdict and uses the same rules. The step keeps
+the worse status and both sets of findings. A technical failure of the second
+call adds a concern and preserves any block. An omitted picture counts as
+an evidence limit only when the reviewer saw the same view in both themes
+at both widths. Missing coverage, including a view in only one theme, remains
+a concern. Review of the remaining unlisted pictures follows the existing order.
 
 1. After pictures written during the reviewed run come first. The card server
    compares modification times with the run creation time. Local review uses
@@ -1433,7 +1448,7 @@ turn for that view. The view is the path after removing the stage, width,
 theme and source label described in [Before and after pictures](../contracts/protocol-style.md#417-before-and-after-pictures).
 Only images with valid bounded headers use slots. Each artifact read is isolated, so a
 failed remote artifact cannot stop later images from loading.
-The index records every omitted name in `omitted`. The prompt lists readable
+The index stores any second batch in `additional` and every omitted name in `omitted`. The prompt lists readable
 paths first, then omitted names, up to eight failure details and the count of
 further failures. Local review names omissions after its numbered attachments.
 The runner accepts up to 2 MiB per screenshot and 100 MiB in total. Local
@@ -1481,7 +1496,7 @@ longer view winning a tie. The screenshot name parser must find the same
 viewport width and theme. Before pictures cannot complete a pair.
 
 Both reviewers take complete pairs in declaration order, then other delivered
-screenshots up to twelve images total. They list every omitted pair and
+screenshots up to twelve images in the first pass. They list every omitted pair and
 screenshot. A malformed block, an unavailable or invalid picture, or a missing
 matching after screenshot produces a `concerns` finding with its cause. The
 reviewer records each visible difference with view, width, theme, region and

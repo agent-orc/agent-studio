@@ -93,6 +93,13 @@ enables this option. The list adds `fromReviewedRun` to each picture, true when
 its last write time is at or after the requested run's creation time. The
 `runId` remains the review subject used to fetch content. Both requests use
 the same access checks, error responses and transfer limit as the default list.
+The monolith also lists the regular file `results/picture-pairs.json` with
+`application/json` when this option is enabled and the reviewed run wrote
+the file. The same content route accepts its listed ID. The list excludes
+links and files above 256 KiB. If the file grows beyond the limit before a
+read, it no longer qualifies and the route returns 404. The runner reads the
+file as an ordering hint only and falls back to the existing screenshot order
+when it cannot read or validate the file.
 Older clients can omit the query and receive the default selection above.
 Older responses can omit the flag. The runner groups those pictures by run ID
 and treats a list without run IDs as one delivery. The

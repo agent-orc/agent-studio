@@ -124,3 +124,21 @@ public static class PicturePairFile
     private sealed record MarkEntry(int? Number, RectEntry? Rect, string? Before, string? After);
     private sealed record RectEntry(double? X, double? Y, double? Width, double? Height);
 }
+
+/// <summary>
+/// One matched pair of delivered pictures: the same view, width and theme,
+/// one taken before the change and one after it. Paths begin with <c>results/</c>.
+/// </summary>
+public sealed record PicturePair(
+    string View,
+    int Width,
+    string? Theme,
+    string Before,
+    string After,
+    IReadOnlyList<PictureMark> Marks);
+
+/// <summary>One changed place: a rectangle in percent of the picture and what was and is there.</summary>
+public sealed record PictureMark(int Number, PictureMarkRect Rect, string Before, string After);
+
+/// <summary>Left, top, width and height in percent of the picture.</summary>
+public sealed record PictureMarkRect(double X, double Y, double Width, double Height);

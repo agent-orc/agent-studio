@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Http;
 using static AgentStudio.Review.V1ReviewPlaneEndpoints;
+using AgentStudio.Tasks;
 using Contract = AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Review;
@@ -63,7 +64,9 @@ internal sealed class RunScreenshotCatalog(
                 AttributesToSkip = FileAttributes.ReparsePoint,
                 IgnoreInaccessible = false,
             })
-            .Where(file => Contract.VisualReviewEvidence.IsScreenshot(file.Name))
+            .Where(file => Contract.VisualReviewEvidence.IsScreenshot(file.Name)
+                || (includeEarlier && file.DirectoryName == results.FullName && file.Name == PicturePairFile.FileName
+                    && file.LastWriteTimeUtc >= runCreatedAt && file.Length <= PicturePairFile.MaximumBytes))
             .Select(file =>
             {
                 var name = Path.GetRelativePath(taskFolder, file.FullName)
@@ -79,6 +82,7 @@ internal sealed class RunScreenshotCatalog(
 
     private static string MediaType(string extension) => extension.ToLowerInvariant() switch
     {
+        ".json" => "application/json",
         ".png" => "image/png",
         ".webp" => "image/webp",
         _ => "image/jpeg",

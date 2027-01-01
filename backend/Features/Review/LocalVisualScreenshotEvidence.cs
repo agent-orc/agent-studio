@@ -3,6 +3,7 @@ using AgentStudio.Cli;
 using AgentStudio.Prompts;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Shared;
+using AgentStudio.Tasks;
 
 namespace AgentStudio.Review;
 
@@ -11,6 +12,8 @@ internal static class LocalVisualScreenshotEvidence
 {
     internal sealed record Selection(string[] Delivered, IReadOnlyList<DesignReviewReferences.ReferenceImage> References)
     {
+        public Selection? Next { get; init; }
+        public bool HasCardDesign { get; init; }
         public DesignComparison? Comparison { get; init; }
         public List<CliOneShotImage> Mockups { get; init; } = [];
         public IReadOnlyList<string> Omitted { get; init; } = [];
@@ -31,9 +34,10 @@ internal static class LocalVisualScreenshotEvidence
             })
             .Where(file => VisualReviewEvidence.IsScreenshot(file.Name));
         string Name(FileInfo file) => Path.GetRelativePath(results, file.FullName).Replace('\\', '/');
-        var selection = new VisualScreenshotSelection<FileInfo>(files, Name,
-            file => runStartedUtc is null || file.LastWriteTimeUtc >= runStartedUtc);
+        bool Latest(FileInfo file) => runStartedUtc is null || file.LastWriteTimeUtc >= runStartedUtc;
+        var selection = new VisualScreenshotSelection<FileInfo>(files, Name, Latest, ReadPairs(jobFolderPath, Latest));
         var delivered = new List<string>();
+        var additional = new List<string>();
         var mockups = new List<CliOneShotImage>();
         foreach (var (file, picture) in selection.Candidates(design))
         {
@@ -49,19 +53,39 @@ internal static class LocalVisualScreenshotEvidence
                 if (image is null) continue;
                 mockups.Add(image);
             }
-            delivered.Add(file.FullName);
+            (selection.SecondPass ? additional : delivered).Add(file.FullName);
         }
-        var references = design is not null ? [] : DesignReviewReferences.Select(repositoryPath,
-                delivered.Select(path => Path.GetRelativePath(results, path).Replace('\\', '/')),
-                VisualReviewEvidence.MaximumImages - delivered.Count)
-            .Where(reference => IsReadableImage(Path.Combine(repositoryPath!, reference.RelativePath)))
-            .ToArray();
-        return new([.. delivered], references)
+        Selection Batch(List<string> paths)
         {
+            var references = design is not null ? [] : DesignReviewReferences.Select(repositoryPath,
+                paths.Select(path => Path.GetRelativePath(results, path).Replace('\\', '/')),
+                VisualReviewEvidence.MaximumImages - paths.Count)
+                .Where(reference => IsReadableImage(Path.Combine(repositoryPath!, reference.RelativePath)))
+                .ToArray();
+            return new([.. paths], references) { HasCardDesign = design is not null };
+        }
+        return Batch(delivered) with
+        {
+            Next = additional.Count > 0 ? Batch(additional) with { Omitted = selection.Omitted } : null,
             Omitted = selection.Omitted,
             Comparison = selection.Comparison,
             Mockups = mockups,
         };
+    }
+
+    private static string? ReadPairs(string folder, Func<FileInfo, bool> latest)
+    {
+        var path = Path.Combine(folder, PicturePairFile.RelativePath);
+        try
+        {
+            if (!FilesystemPathBoundary.IsRegularFileUnder(folder, path) || !latest(new FileInfo(path)))
+                return null;
+            return BoundedFileRead.ReadAllTextOrNull(path, PicturePairFile.MaximumBytes);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     internal static CardDesignReference? ReadDesign(string folder)
@@ -131,13 +155,16 @@ internal static class LocalVisualScreenshotEvidence
         for (var i = 0; i < paths.Length; i++)
             text.AppendLf($"- Image {i + 1}: {Path.GetRelativePath(Path.Combine(jobFolderPath, "results"), paths[i])}");
         text.AppendLf("The numbered images above are attached to this model call in the same order. Inspect their pixels and cite each relevant filename and region.");
+        if (selection.Next is { } next)
+            text.AppendLf(VisualReviewEvidence.Pending(next.Delivered.Select(path =>
+                Path.GetRelativePath(Path.Combine(jobFolderPath, "results"), path).Replace('\\', '/'))));
         if (selection.Omitted.Count > 0)
             text.AppendLf(VisualReviewEvidence.OmissionNote(selection.Omitted));
         if (selection.Comparison is { } comparison)
             text.Append(comparison.Prompt((i, _) => $"Image {paths.Length + i + 1}"));
         if (repositoryPath is not null)
             text.Append(DesignReviewReferences.PromptSection(DesignReviewReferences.LoadSoftRules(repositoryPath),
-                selection.References, (i, _) => $"Image {paths.Length + i + 1} (reference)", selection.Comparison is not null));
+                selection.References, (i, _) => $"Image {paths.Length + i + 1} (reference)", selection.HasCardDesign));
         return text.ToString();
     }
 

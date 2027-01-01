@@ -418,7 +418,6 @@ public static partial class QuickChangePolicy
         "backend/Features/Tasks/RemoteCompletionAttributionSweep.cs",
         "backend/Features/Tasks/RemoteTokenReceiptService.cs",
         "backend/Features/Tasks/Results/LegacyResultHistory.cs",
-        "backend/Features/Tasks/Results/PicturePairFile.cs",
         "backend/Features/Tasks/Results/ResultVersionStore.cs",
         "backend/Features/Tasks/ReviewEvidenceLog.cs",
         "backend/Features/Tasks/SupersededCommitSweep.cs",

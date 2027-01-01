@@ -1081,6 +1081,44 @@ public sealed partial class RemoteReviewWorkspace
                 }
             }
 
+            ReviewVerdictDto? visualResult = null;
+            if (ReviewsPictures(command) && ReviewCommandKinds.IsAgent(command.ExecutionKind)
+                && execution.Process.Success && execution.Signal is null
+                && VisualReviewScreenshotBundle.Continuation(AttemptRoot) is { } continuation)
+            {
+                var first = ReviewVerdictCitationPolicy.Normalize(
+                    ParseVerdict(command, execution.Process), semanticAspect: true);
+                var followUp = plannedCommand with { StepId = plannedCommand.StepId + "-pass-2" };
+                var (nextCommand, nextLaunch) = await PrepareAgentCommandAsync(
+                    followUp, artifacts, ct, continuation, first);
+                CommandExecution? next = null;
+                try
+                {
+                    next = await _agentCommands.RunAsync(nextCommand, nextLaunch, ct);
+                }
+                catch (Exception ex) when (ex is ReviewInfrastructureException or IOException or TimeoutException
+                    || ex is OperationCanceledException && !ct.IsCancellationRequested)
+                {
+                    _log($"second visual review pass failed: {ex.Message}");
+                }
+                var second = next is { Process.Success: true, Signal: null, CheckoutReadFailure: null }
+                    && !AgentCommandUnavailable(nextCommand, next.Process)
+                    ? ReviewVerdictCitationPolicy.Normalize(ParseVerdict(nextCommand, next.Process), semanticAspect: true) : null;
+                if (second?.Classification == ReviewCommandVerdictPolicy.UnparseableClassification)
+                    second = null;
+                visualResult = VisualReviewEvidence.Combine(first, second);
+                _log($"visual review input tokens pass 1={execution.AgentUsage?.InputTokens} " +
+                     $"pass 2={next?.AgentUsage?.InputTokens}");
+                artifacts.Add(await WriteArtifactAsync("review-visual-pass-2.txt",
+                    second is null ? "The second visual review pass failed for a technical reason." : next!.Process.StdOut,
+                    includeContent: true, ct));
+                execution = execution with
+                {
+                    FinishedAt = next?.FinishedAt ?? _utcNow(),
+                    AgentUsage = RemoteAgentUsage.Sum(execution.AgentUsage, next?.AgentUsage),
+                };
+            }
+
             ReviewVerdictDto? contentClaim = null;
             if (ReviewCommandKinds.IsAgent(command.ExecutionKind)
                 && execution.Process.Success
@@ -1633,7 +1671,7 @@ public sealed partial class RemoteReviewWorkspace
                     commands, artifacts, ct);
             if (ReviewsPictures(command))
             {
-                verdict = VisualReviewEvidence.EnforceMissingScreenshots(verdict,
+                verdict = VisualReviewEvidence.EnforceMissingScreenshots(visualResult ?? verdict,
                     containedDeliveryPaths ?? reviewedTargetPaths ?? await DeliveryChangedPathsAsync(ct),
                     VisualReviewScreenshotBundle.HasReadableAfterScreenshot(AttemptRoot),
                     VisualReviewScreenshotBundle.TransferError(AttemptRoot));
@@ -1658,12 +1696,19 @@ public sealed partial class RemoteReviewWorkspace
         }
 
         async Task<(ReviewCommandDto Command, ReviewAspectLaunch Launch)> PrepareAgentCommandAsync(
-            ReviewCommandDto plannedCommand, List<ReviewArtifactEvidenceDto> artifacts, CancellationToken ct)
+            ReviewCommandDto plannedCommand, List<ReviewArtifactEvidenceDto> artifacts, CancellationToken ct,
+            VisualScreenshotIndex? continuation = null, ReviewVerdictDto? previous = null)
         {
             var command = plannedCommand;
-            var screenshots = ReviewsPictures(command)
-                ? VisualReviewScreenshotBundle.PromptSection(_visualScreenshotEvidence, RepositoryPath, AttemptRoot, _subject.Plan.DesignReference)
-                : string.Empty;
+            var screenshots = string.Empty;
+            if (ReviewsPictures(command))
+            {
+                screenshots = VisualReviewScreenshotBundle.PromptSection(_visualScreenshotEvidence, RepositoryPath,
+                    AttemptRoot, _subject.Plan.DesignReference, continuation);
+                var instructions = previous is null ? VisualReviewEvidence.CoverageInstructions
+                    : VisualReviewEvidence.FollowUp(previous);
+                screenshots = instructions + screenshots;
+            }
             var authored = string.Equals(command.Aspect, "concept-fit", StringComparison.OrdinalIgnoreCase)
                 ? ConceptRemoteReviewPolicy.PrepareCheckoutPrompt(command.Prompt!)
                 : command.Prompt!;
@@ -1684,7 +1729,7 @@ public sealed partial class RemoteReviewWorkspace
             var input = ReviewAspectInputBudget.Compose(
                 authored, reviewMaterial!, screenshots, string.Empty, 0, skillBlock,
                 quality ? ReviewFindingMaterial.Prompt(recheckMaterial) : "");
-            if (command.SkillOmission is { } omission)
+            if (previous is null && command.SkillOmission is { } omission)
                 artifacts.Add(await WriteArtifactAsync(
                     $"review-skill-omission-{SafeSegment(command.StepId)}.txt", omission, includeContent: true, ct));
             var prompt = input.Prompt;
