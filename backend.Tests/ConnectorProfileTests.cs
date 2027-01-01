@@ -618,6 +618,37 @@ public sealed class ConnectorProfileTests(ConnectorProfileFixture shared) : ICla
     }
 
     [Fact]
+    public async Task Interrupted_attach_body_reports_an_unavailable_upstream_and_can_recover()
+    {
+        var options = TestOptions();
+        var clock = new FakeTimeProvider();
+        var credentials = new ConnectorCredentialProvider(options, new MutableCredentialSource("studio-secret"), clock);
+        var transport = new RecordingTransport
+        {
+            Attach = (_, _) => (HttpStatusCode.OK, new StreamContent(new InterruptedStream())
+            {
+                Headers = { ContentType = new("application/json") },
+            }),
+        };
+        var manager = new ConnectorUpstreamManager(options, credentials, transport, new ConnectorSessionStore(),
+            ConnectorProtocolRange.Supported, ConnectorRouteInventory.Load(), clock);
+
+        var probe = await manager.EnsureAttachedAsync(manager.Capture(), default);
+
+        Assert.False(probe.Ready);
+        Assert.Equal(ConnectorAttachFailureCodes.UpstreamUnavailable, probe.FailureCode);
+        transport.Attach = (request, _) => (HttpStatusCode.OK, RecordingTransport.MatchingServer(request));
+        clock.Advance(ConnectorUpstreamManager.RefusedRecheckInterval);
+        Assert.True((await manager.EnsureAttachedAsync(manager.Capture(), default)).Ready);
+    }
+
+    private sealed class InterruptedStream : MemoryStream
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            => throw new HttpIOException(HttpRequestError.ResponseEnded);
+    }
+
+    [Fact]
     public async Task Rotation_between_capture_and_attach_cannot_skip_the_new_credentials_handshake()
     {
         var options = TestOptions();
