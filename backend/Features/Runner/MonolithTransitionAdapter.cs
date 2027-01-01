@@ -30,6 +30,10 @@ public static class MonolithTransitionAdapter
     internal static string SkillDeliveryFailure(string reason, IEnumerable<RunSkillCandidate> entries,
         RunSkillAdmissionFailure? failure = null) => RunSkillPolicy.DeliveryFailure(reason, entries, failure);
 
+    internal static IReadOnlyList<RunSkillCandidate> SessionKindSkills(IReadOnlyList<TeamMemberSkillDeclaration>? declarations,
+        string roleId, IReadOnlyList<TeamMemberSkillEntry> catalogue, string sessionKind)
+        => TeamMemberSkillPolicy.Select(declarations, roleId, catalogue, sessionKind);
+
     internal static bool ParksIncompatibleProjectDefinition(string? outcome)
         => ProjectDefinitionCompatibilityPolicy.ParksPrelaunchRelease(outcome);
 

@@ -298,6 +298,51 @@ and a receipt that cannot be stored finishes it with
 the design rule source for `studio/design`. Team member chat turns are not
 sessions in this map.
 
+### Session-kind skills
+
+A second, independent selection (AGT-5768) delivers a declared skill by the
+session's session kind alone, through the pure `TeamMemberSkillPolicy` next to
+`RunSkillPolicy`. It ignores mode and repository paths, so it also reaches
+`card-planning`, `investigation` and `fleet-diagnosis` sessions, which the
+mode-based selection above never delivers to (their mode is `planning` or
+`research`, so that selection always records `excluded-mode` there). A package
+matches only through schema 2's `triggers.sessions`; a package without that
+field never matches any session kind.
+
+`TeamMemberSchedulingService.SessionKind` maps the occurrence's wake reason to
+one of the five session kinds `triggers.sessions` accepts:
+
+| Session kind | Wake reason |
+|---|---|
+| `manual` | A person's request (`run-now`, `manual.run`) |
+| `alarm` | A department alarm or an outlier trigger (the role's `alarms` list) |
+| `investigation` | The cadence investigation occurrence or an occurrence `TeamMemberSchedulingService.IsInvestigation` recognizes |
+| `trigger` | An unread event with no alarm, manual or investigation cause |
+| `report` | Everything else: the base cadence report and a self-set wake |
+
+Candidates come from the role's declarations and the catalogue entries that
+list the role, by ordinal skill id. Reasons are `included`, `excluded-session`
+(declared and has text, but its `triggers.sessions` does not list this session
+kind), `not-in-role` (a catalogue entry for this role the declarations do not
+name), `omitted-budget` and `source-missing` (a declared id outside the
+catalogue, or whose catalogue entry carries no text). The allowance is 3,000
+estimated tokens, `(chars+3)/4`; required candidates are placed first against
+it, so an optional skill never crowds out a required one. A role without
+declarations selects nothing: its prompt, receipt and version set stay
+unchanged.
+
+The selected texts open under the same `## Role skills` heading, after the
+charter and before the grounds. A required candidate with reason
+`source-missing` or `omitted-budget` never blocks the session: it publishes a
+`skill.required-missing` floor item (kind `finding`, floor 80) naming the
+skill id, and the session runs without it. The selection's whole receipt
+(`sessionId` as `attemptId`, `sessionKind` as `mode`, `roleId`, `roleRevision`
+and one candidate entry each with `skillId`, `version`, `contentDigest`,
+`tokenCount`, `reason` and `required`) is kept as one `skill-session`
+[version](decision-record-versions.md) entry on the run, whatever each
+candidate's reason, so a missing or budget-omitted required skill stays
+visible on the run.
+
 ## Workspace release status
 
 Studio stores a release decision for each workspace, qualified skill id and semantic
