@@ -309,6 +309,100 @@ public sealed class ToolUseDigestTests
     }
 
     [Fact]
+    public void RepeatedReads_MasksTheEntireExternalPathIncludingSpacesInEveryDigestField()
+    {
+        const string path = "/home/user/My Files/report.txt";
+        var lines = Started(T0);
+        for (var i = 1; i <= 3; i++)
+        {
+            lines = lines.Append(ClaudeUse(T0.AddSeconds(i), $"r{i}", "Read", new { file_path = path }))
+                .Append(ClaudeResult(T0.AddSeconds(i + 0.5), $"r{i}", "denied", true));
+        }
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+
+        Assert.Equal("<path>", Assert.Single(digest.RepeatedReads).Path);
+        Assert.Equal("Read <path>", Assert.Single(digest.FailedCalls).Fingerprint);
+        Assert.DoesNotContain("report.txt", JsonSerializer.Serialize(digest));
+    }
+
+    [Theory]
+    [InlineData("cat '/home/user/My Files/report.txt' --help", "cat <str> --help")]
+    [InlineData(@"cat /home/user/My\ Files/report.txt --help", "cat <path> --help")]
+    public void Shape_MasksExternalPathsWithSpacesAndKeepsFollowingArguments(string command, string expected)
+        => Assert.Equal(expected, ToolUseFingerprint.Shape(command));
+
+    [Fact]
+    public void Polling_UsesTheWaitedSessionOnceAndLeavesUnknownSessionsUnassigned()
+    {
+        var lines = Started(T0)
+            .Append(Command(1, "a", "scripts/agent-check.sh build", 41))
+            .Append(Command(2, "b", "dotnet test", 42))
+            .Append(Wait(3, "item.started", "w1", 41))
+            .Append(Wait(4, "item.completed", "w1", 41))
+            .Append(Command(5, "status", "git status", 41))
+            .Append(Wait(6, "item.completed", "w2", 99))
+            .Append(Exited(T0.AddMinutes(7)));
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+
+        Assert.Equal(2, digest.Polling.Count);
+        var build = Assert.Single(digest.Polling, p => p.CheckFamily == "agent-check build");
+        Assert.Equal(1, build.EmptyWriteStdinCalls);
+        Assert.Equal(1, build.StatusCalls);
+        Assert.Equal(1, Assert.Single(digest.Polling, p => p.CheckFamily == ToolUsePolling.NoOpenCheck).EmptyWriteStdinCalls);
+
+        static (DateTime, string, string) Command(int minute, string id, string command, int session)
+            => (T0.AddMinutes(minute), "stdout", JsonSerializer.Serialize(new
+            {
+                type = "item.started", item = new { id, type = "command_execution", command, session_id = session },
+            }));
+
+        static (DateTime, string, string) Wait(int minute, string type, string id, int session)
+            => (T0.AddMinutes(minute), "stdout", JsonSerializer.Serialize(new
+            {
+                type, item = new { id, type = "function_call", name = "write_stdin",
+                    arguments = JsonSerializer.Serialize(new { session_id = session, chars = "" }) },
+            }));
+    }
+
+    [Fact]
+    public void TimeoutReruns_AnOverlappingCheckIsNotARerun()
+    {
+        const string command = "scripts/agent-check.sh build";
+        var lines = Started(T0)
+            .Append(CodexStarted(T0.AddMinutes(1), "a", command))
+            .Append(CodexStarted(T0.AddMinutes(2), "b", command))
+            .Append(CodexCompleted(T0.AddMinutes(3), "a", command, 124))
+            .Append(CodexCompleted(T0.AddMinutes(4), "b", command, 0))
+            .Append(Exited(T0.AddMinutes(5)));
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+
+        var timeout = Assert.Single(digest.TimeoutReruns);
+        Assert.Equal(1, timeout.Timeouts);
+        Assert.Equal(0, timeout.Reruns);
+    }
+
+    [Fact]
+    public void CheckWallTime_OverlappingChecksCoverEachSecondOnceInTheWeeklyShare()
+    {
+        var lines = Started(T0)
+            .Append(CodexStarted(T0.AddMinutes(1), "a", "dotnet build"))
+            .Append(CodexStarted(T0.AddMinutes(2), "b", "dotnet test"))
+            .Append(CodexCompleted(T0.AddMinutes(5), "a", "dotnet build", 0))
+            .Append(CodexCompleted(T0.AddMinutes(6), "b", "dotnet test", 0))
+            .Append(Exited(T0.AddMinutes(7)));
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+        var view = ToolUseWeeklyFold.Fold("Demo", "7d", T0, T0.AddDays(7), [digest]);
+
+        Assert.Equal(300, digest.CheckWallSeconds);
+        var share = Assert.Single(view.Thresholds, t => t.Id == ToolUseWeeklyFold.CheckWallTimeShareId).Share;
+        Assert.Equal(5d / 7, share, 4);
+
+        var legacy = digest with { CheckWallSeconds = 480 };
+        var replay = ToolUseWeeklyFold.Fold("Demo", "7d", T0, T0.AddDays(7), [legacy]);
+        Assert.Equal(1, Assert.Single(replay.Thresholds, t => t.Id == ToolUseWeeklyFold.CheckWallTimeShareId).Share);
+    }
+
+    [Fact]
     public void WeeklyFold_StaysAtOrBelowTenKilobytesWithFiveHundredFingerprintGroups()
     {
         var digests = Enumerable.Range(0, 500).Select(i => new ToolUseDigest
