@@ -105,6 +105,16 @@
   .lsv__panel[data-sheet='peek'] .lsv__tabs, .lsv__panel[data-sheet='peek'] .lsv__scroll { display: none; }
   .lsv__panel[data-sheet='open'] { height: 56%; }
   .lsv__level { left: var(--studio-spacing-3); }
+  // Opening the sheet leaves room for just one service row. Dock the
+  // controls below the canvas so the service and storage labels stay clear.
+  .lsv__body:has(.lsv__panel[data-sheet='open']) {
+    .lsv__stage { margin-bottom: var(--studio-spacing-7); overflow: visible; }
+    .lsv__level, .lsv__zoom { top: 100%; bottom: auto; }
+    .lsv__zoom { flex-direction: row; }
+    .lsv__zoom-btn { border-bottom: 0; border-right: 1px solid var(--studio-border); }
+    .lsv__zoom-btn:last-child { border-right: 0; }
+    .lsv__level-steps { display: none; }
+  }
   // The jump field folds to its sign and opens over the breadcrumb when it is used.
   .lsv__top { max-width: calc(100% - 24px - var(--studio-target-coarse-min) - var(--studio-spacing-2)); }
   .lsv__back { min-height: var(--studio-target-coarse-min); }

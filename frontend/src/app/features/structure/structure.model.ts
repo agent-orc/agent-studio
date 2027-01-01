@@ -57,6 +57,7 @@ export interface StructureCgroup {
 }
 export interface StructureBlockDevice {
   device: string; sizeBytes: number | null; raidLevel: string | null; members: string[];
+  mounted?: boolean | null;
   filesystems: { purpose: string; path: string; freeBytes: number; totalBytes: number }[];
 }
 export interface StructureContainerReading {

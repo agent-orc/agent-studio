@@ -22,7 +22,11 @@ const columns = (count: number, mode: LiveLayoutMode): number => count <= 1 ? 1 
 
 function split(node: LiveNode): { frames: LiveNode[]; units: LiveNode[]; disks: LiveNode[] } {
   const frames: LiveNode[] = [], units: LiveNode[] = [], disks: LiveNode[] = [];
-  for (const child of node.children) (child.kind === 'disk' && !child.source?.facts?.device ? disks : isFrame(child) && child.children.length ? frames : units).push(child);
+  for (const child of node.children) {
+    if (child.kind === 'disk' && (node.kind === 'vm' || !child.source?.facts?.device)) disks.push(child);
+    else if (isFrame(child) && child.children.length) frames.push(child);
+    else units.push(child);
+  }
   return { frames, units, disks };
 }
 

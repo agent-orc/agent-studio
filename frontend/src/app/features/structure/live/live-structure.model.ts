@@ -282,6 +282,8 @@ export function buildLiveScene(data: StructureData, sources: LiveSources): LiveS
     if (!frame) { node.disks = source.facts?.device?.filesystems.map(fs => ({
       mount: fs.path, purpose: fs.purpose, usedBytes: fs.totalBytes - fs.freeBytes, freeBytes: fs.freeBytes, totalBytes: fs.totalBytes,
     })) ?? disks; node.locations = locations; }
+    // Keep the outline and the canvas in the same order, including older disk-first reports.
+    if (kind === 'vm') kids.sort((a, b) => Number(a.kind === 'disk') - Number(b.kind === 'disk'));
     for (const child of kids) if (child.kind !== 'external') node.children.push(add(child, node));
     if (frame && !locations.length && (data.schemaVersion ?? 0) >= 3) node.disks = disks;
     else if (frame && kind !== 'boundary' && (disks.length || locations.length)) {

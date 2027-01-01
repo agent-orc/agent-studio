@@ -3,7 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { afterEach, describe, expect, it } from 'vitest';
-import { liveSourcesFixture, liveStructureFixture } from '../live-structure.fixtures';
+import { liveSourcesFixture, liveStructureFixture, virtualRunnerFixture } from '../live-structure.fixtures';
 import { LiveStructureViewComponent } from './live-structure-view.component';
 
 function setup(initialLayers: string | null = null) {
@@ -70,6 +70,26 @@ describe('LiveStructureViewComponent', () => {
     fixture.detectChanges();
     expect(view.dataset['selected']).toBeUndefined();
     expect(root.querySelector('[data-testid="live-details-name"]')!.textContent).toBe('Agent Studio installation');
+  });
+
+  it('keeps the selected runner and its full title when a refresh reorders siblings', () => {
+    const { fixture, view, root } = setup();
+    const data = virtualRunnerFixture();
+    const runner = data.nodes.find(node => node.kind === 'host-service')!;
+    const fullName = 'coding' + 'runner'.repeat(10);
+    runner.label = fullName;
+    fixture.componentRef.setInput('data', data);
+    fixture.detectChanges();
+    const row = `[data-outline-id="${runner.id}"]`;
+    root.querySelector<HTMLButtonElement>(row)!.click();
+    fixture.detectChanges();
+    const title = root.querySelector('[data-testid="live-details-name"]')!;
+    expect(title.textContent).toBe(fullName);
+    fixture.componentRef.setInput('data', { ...data, nodes: [...data.nodes].reverse(), revision: 2 });
+    fixture.detectChanges();
+    expect(view.dataset['selected']).toBe(runner.id);
+    expect(title.textContent).toBe(fullName);
+    expect(root.querySelector(row)!.getAttribute('aria-current')).toBe('true');
   });
 
   it('jumps from the jump field and always offers the way back', () => {

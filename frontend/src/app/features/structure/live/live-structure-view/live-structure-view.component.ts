@@ -192,9 +192,15 @@ export class LiveStructureViewComponent {
     if (!width || !height || !this.renderer) return;
     this.mode.set(phone || width / height < 0.82 ? 'tall' : 'wide');
     // The way back and the jump field lie over the top of the plan, the level read-out over its foot.
-    this.camera.measure(width, height, { left: 0, top: 44, right: 0, bottom: 48 }, true);
+    // The phone sheet changes the stage height after selection. Keep the
+    // world centre in the remaining space and reveal the selection there.
+    const sheetResize = phone && this.camera.width === width && this.camera.height !== height;
+    const docked = phone && this.sheet() === 'open';
+    this.camera.measure(width, height, { left: 0, top: 44, right: 0, bottom: docked ? 0 : 48 }, !sheetResize);
     this.renderer.resize(width, height);
     this.applyScene(this.scene(), this.mode());
+    const selected = this.selected();
+    if (sheetResize && docked && selected) this.reveal(selected);
   }
 
   /**
