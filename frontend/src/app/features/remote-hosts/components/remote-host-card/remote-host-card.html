@@ -39,7 +39,7 @@
     </dd></div>
     <div><dt>Last contact</dt><dd data-testid="remote-host-heartbeat" tabindex="0" [appTooltip]="h.lastHeartbeatAt || 'No heartbeat reported'">{{ h.lastHeartbeatAt ? (h.lastHeartbeatAt | date:'short') : 'Unknown' }} · {{ heartbeatLabel() }}</dd></div>
     @if (h.taskServerConnection?.lastError; as failed) { <div><dt>Failed request</dt><dd>{{ failed }}</dd></div> }
-    @if (latestRestart(); as r) { <div><dt>Restarted</dt><dd data-testid="remote-host-role-restart" tabindex="0" [appTooltip]="r.restartedAt ?? null">{{ r.restartedAt | date:'short' }} · {{ r.reviewsLost ?? 0 }} {{ r.reviewsLost === 1 ? 'review' : 'reviews' }} lost</dd></div> }
+    @if (latestRestart(); as r) { <div><dt>Restarted</dt><dd data-testid="remote-host-role-restart" [attr.tabindex]="r.restartedAt ? 0 : null" [appTooltip]="r.restartedAt ?? null">{{ r.restartedAt | date:'short' }} · {{ r.reviewsLost ?? 0 }} {{ r.reviewsLost === 1 ? 'review' : 'reviews' }} lost</dd></div> }
     @if (h.serviceRole === 'coding') {
       <div><dt>After-merge work</dt><dd data-testid="remote-host-post-merge">{{ postMergeSetting() }}</dd></div>
     }
@@ -47,8 +47,8 @@
     <div><dt>Release</dt><dd data-testid="remote-host-release"><app-host-release-identity [host]="h" [stableRelease]="stableRelease()" [now]="now()" testIdPrefix="remote-host-release" [showIdentity]="true" /></dd></div>
     @if (reviewImage(); as image) {
       <div><dt>Review image</dt><dd class="host__image" data-testid="remote-host-review-image">
-        <span>Running <code data-testid="remote-host-review-image-running" tabindex="0" [appTooltip]="image.running">{{ shortImageDigest(image.running) ?? 'not reported' }}</code></span>
-        <span>Expected <code data-testid="remote-host-review-image-expected" tabindex="0" [appTooltip]="image.expected">{{ shortImageDigest(image.expected) ?? 'not pinned' }}</code></span>
+        <span>Running <code data-testid="remote-host-review-image-running" [attr.tabindex]="image.running ? 0 : null" [appTooltip]="image.running">{{ shortImageDigest(image.running) ?? 'not reported' }}</code></span>
+        <span>Expected <code data-testid="remote-host-review-image-expected" [attr.tabindex]="image.expected ? 0 : null" [appTooltip]="image.expected">{{ shortImageDigest(image.expected) ?? 'not pinned' }}</code></span>
         <app-status-indicator [tone]="reviewImageTone(image)" [label]="reviewImageLabel(image)" [compact]="true" testId="remote-host-review-image-state" />
       </dd></div>
     }

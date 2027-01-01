@@ -112,7 +112,7 @@
               <td><code tabindex="0" [appTooltip]="approval.parameterDigest">{{ line(approval) }}</code></td>
               <td>{{ sourceText(approval.instructionSource) }}</td>
               <td><app-status-indicator [tone]="approval.state === 'used' || approval.state === 'approved' ? 'success' : 'neutral'" [label]="stateText(approval.state)" [compact]="true" /></td>
-              <td tabindex="0" [appTooltip]="approval.decidedAt ? time(approval.decidedAt) : null">{{ person(approval.decidedBy) }}</td>
+              <td [attr.tabindex]="approval.decidedAt ? 0 : null" [appTooltip]="approval.decidedAt ? time(approval.decidedAt) : null">{{ person(approval.decidedBy) }}</td>
               <td>
                 {{ resultText(approval) }}
                 @if (errors[approval.id]; as reason) {

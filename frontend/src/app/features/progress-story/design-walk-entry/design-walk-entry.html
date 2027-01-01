@@ -26,7 +26,7 @@
       @for (rule of w.rules; track rule.ruleId) {
         <li class="walk__rule" data-testid="design-walk-rule" [attr.data-rule]="rule.ruleId">
           <span class="walk__rule-id">{{ rule.ruleId }}</span>
-          <span class="walk__rule-text" tabindex="0" [appTooltip]="rule.statement">{{ rule.statement ?? 'Soft rule' }}</span>
+          <span class="walk__rule-text" [attr.tabindex]="rule.statement ? 0 : null" [appTooltip]="rule.statement">{{ rule.statement ?? 'Soft rule' }}</span>
           <strong class="walk__number" data-testid="design-walk-rule-count">{{ rule.count }}</strong>
           @if (rule.change !== null) {
             <span class="walk__change" data-testid="design-walk-rule-change">{{ change(rule.change) }}</span>

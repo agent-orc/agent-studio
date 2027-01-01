@@ -575,6 +575,28 @@ describe('WorkbenchDecisionPanelComponent', () => {
     expect(round.textContent).toContain('runner slot');
   });
 
+  it('marks exactly one primary action in the footer and in each confirmation form (DR-20)', () => {
+    fixture.componentRef.setInput('inline', true);
+    fixture.componentRef.setInput('responses', RESPONSES);
+    fixture.detectChanges();
+    const labels = (selector: string) =>
+      Array.from(fixture.nativeElement.querySelectorAll(selector) as NodeListOf<HTMLElement>)
+        .map(button => button.textContent?.trim());
+    const primary = () => labels('.decision-actions__buttons .decision-actions__primary');
+
+    expect(labels('.decision-actions__buttons button'))
+      .toEqual(['Request rework', 'Save answers', 'Start one combined task']);
+    expect(primary()).toEqual(['Start one combined task']);
+
+    click('workbench-decision-start');
+    expect(primary()).toEqual(['Confirm and start']);
+    (fixture.nativeElement.querySelector('.decision-actions__buttons button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    click('workbench-decision-rework');
+    expect(primary()).toEqual(['Confirm rework request']);
+  });
+
   it('explains why no card can run the revision instead of failing silently', () => {
     fixture.componentRef.setInput('document', {
       ...DOCUMENT,

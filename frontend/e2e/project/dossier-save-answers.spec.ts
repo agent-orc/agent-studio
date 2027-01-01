@@ -298,6 +298,35 @@ test.describe('AGT-3875 Dossier answers and action panels', () => {
     }
   }
 
+  for (const theme of ['light', 'dark'] as const) {
+    test(`marks only Start one combined task as the primary footer action (${theme})`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await installMocks(page, 'available');
+      await seedTabs(page, theme);
+      await openDossier(page);
+      await answerAll(page);
+
+      const inline = page.getByTestId('workbench-inline-decision-action');
+      await expect(inline.getByTestId('workbench-decision-start')).toBeEnabled();
+      await inline.getByTestId('workbench-decision-start').scrollIntoViewIfNeeded();
+      await shot(page, `dossier-footer-1280-${theme}.png`);
+
+      const buttons = inline.locator('.decision-actions__buttons').getByRole('button');
+      await expect(buttons).toHaveText(['Request rework', 'Save answers', 'Start one combined task']);
+      const accented = await buttons.evaluateAll(elements => {
+        const probe = document.createElement('i');
+        probe.style.color = 'var(--studio-accent-3)';
+        document.body.append(probe);
+        const accent = getComputedStyle(probe).color;
+        probe.remove();
+        return elements
+          .filter(element => getComputedStyle(element).borderTopColor === accent)
+          .map(element => element.textContent?.trim());
+      });
+      expect(accented).toEqual(['Start one combined task']);
+    });
+  }
+
   for (const viewport of VIEWPORTS) {
     test(`opens one action panel at a time with its confirm button in view (${viewport.name} px)`, async ({ page }) => {
       await page.setViewportSize(viewport);

@@ -54,6 +54,8 @@ describe('ProjectCycleTimePanelComponent', () => {
     const segments = Array.from(root.querySelectorAll('[data-testid="journey-ribbon"] [data-stage]'))
       .map(el => el.getAttribute('data-stage'));
     expect(segments).toEqual(['queueWait', 'coding', 'testGate', 'integration', 'humanReview']);
+    // The ribbon is hidden from assistive technology, so it must not hold a tab stop.
+    expect(root.querySelector('[data-testid="journey-ribbon"] [tabindex]')).toBeNull();
 
     const stageRows = Array.from(root.querySelectorAll('[data-testid="cycle-time-stages"] tbody:not(.cyc__rollups) tr'))
       .map(el => el.getAttribute('data-stage'));

@@ -1,3 +1,4 @@
+import { studioHint } from '../../../testing/studio-hint';
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
@@ -44,5 +45,25 @@ describe('project-scoped tag chips', () => {
     expect(alphaChip.textContent).toContain('Alpha tag');
     expect(betaChip.textContent).toContain('Beta tag');
     http.verify();
+  });
+
+  it('gives a chip a tab stop only while its tag has a description to show', () => {
+    TestBed.configureTestingModule({
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
+    });
+    const store = TestBed.inject(TagRegistryStore);
+    const tag = { id: 'shared', label: 'Shared', color: '#999', kind: 'facet' as const };
+    store.set([{ ...tag, description: '' }]);
+    const fixture = TestBed.createComponent(TagChipsComponent);
+    fixture.componentRef.setInput('ids', ['shared']);
+    fixture.detectChanges();
+    const chip = () => fixture.nativeElement.querySelector('[data-tag-id="shared"]') as HTMLElement;
+    expect(chip().textContent).toContain('Shared');
+    expect(chip().hasAttribute('tabindex')).toBe(false);
+
+    store.set([{ ...tag, description: 'Used by every project' }]);
+    fixture.detectChanges();
+    expect(chip().getAttribute('tabindex')).toBe('0');
+    expect(studioHint(chip())).toBe('Used by every project');
   });
 });

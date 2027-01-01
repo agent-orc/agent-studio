@@ -219,7 +219,7 @@
               <span class="tup__drill-run-model">{{ r.model ?? '—' }}</span>
               <span class="tup__drill-run-total" tabindex="0" [cacTooltip]="fullTokens(r.total)" [attr.aria-label]="fullTokens(r.total)">{{ formatTokens(r.total) }}</span>
               <span class="tup__drill-run-delta"
-                    tabindex="0" [cacTooltip]="(r.deltaVsPrev === null || r.deltaVsPrev === undefined) ? '' : fullTokens(r.deltaVsPrev)"
+                    [attr.tabindex]="r.deltaVsPrev === null || r.deltaVsPrev === undefined ? null : 0" [cacTooltip]="(r.deltaVsPrev === null || r.deltaVsPrev === undefined) ? '' : fullTokens(r.deltaVsPrev)"
                     [attr.aria-label]="(r.deltaVsPrev === null || r.deltaVsPrev === undefined) ? null : fullTokens(r.deltaVsPrev)"
                     [class.tup__drill-run-delta--up]="(r.deltaVsPrev ?? 0) > 0"
                     [class.tup__drill-run-delta--down]="(r.deltaVsPrev ?? 0) < 0">
