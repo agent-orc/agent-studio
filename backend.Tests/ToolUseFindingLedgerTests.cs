@@ -276,6 +276,55 @@ public sealed class ToolUseFindingLedgerTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(true, 20, false)]
+    [InlineData(false, 20, false)]
+    [InlineData(true, 19, false)]
+    [InlineData(true, 20, true)]
+    public void Archived_baseline_retry_after_restart_respects_the_next_fix_and_closure(
+        bool backfill, int attempts, bool close)
+    {
+        var store = new ToolUseFindingLedger(_directory, new AtomicJsonFileWriter());
+        var first = new TeamMemberItemV1("draft", "warden", "operations-warden", "proposal", "Build", "Fix", null,
+            [], 4, 4, 1, 0, 60, "stable", "accepted", Fix.AddDays(-9), Fix, [], PromotedTaskKey: "AGT-7");
+        var second = first with { Id = "follow-up", CreatedAtUtc = Fix.AddDays(1), PromotedTaskKey = "AGT-8" };
+        ToolUseFix Integrated(string card) => card == "AGT-7" ? new("abc", Fix) : new("def", Fix.AddDays(7));
+        var samples = Week(1, 8).Take(attempts).Concat(Week(8, 1)).ToArray();
+        store.Publish("main", "alpha", Key, first.Id, first.Kind, first.CreatedAtUtc);
+        store.Publish("main", "alpha", Key, second.Id, second.Kind, second.CreatedAtUtc);
+        store.Refresh("main", "alpha", [first, second], Integrated, Fix.AddDays(14), (_, _) => samples);
+        var alert = first with { Id = "alert", Kind = "finding", State = "resolved", PromotedTaskKey = null };
+        store.Publish("main", "alpha", Key, alert.Id, alert.Kind, Fix.AddDays(14), alert: true);
+        if (close)
+            store.Refresh("main", "alpha", [first, second, alert], Integrated, null, (_, _) => throw new InvalidOperationException());
+        var original = Assert.Single(store.Read("main", "alpha"));
+        Assert.Equal(close ? "closed" : "improved", original.State);
+        Assert.Equal("missing-baseline", Assert.Single(original.EarlierFixes).State);
+
+        var qualifies = backfill && attempts == 20 && !close;
+        var reopened = new ToolUseFindingLedger(_directory, qualifies ? new AtomicJsonFileWriter() : new InterruptedWriter());
+        var logs = backfill ? Week(-1, 8).Concat(samples).ToArray() : samples;
+        reopened.Refresh("main", "alpha", [first, second], _ => throw new InvalidOperationException(), Fix.AddDays(21),
+            (_, _) => close ? throw new InvalidOperationException() : logs);
+        var row = Assert.Single(reopened.Read("main", "alpha"));
+        Assert.Equal(original with { ItemIds = row.ItemIds, EarlierFixes = row.EarlierFixes }, row);
+        Assert.Equal(original.ItemIds, row.ItemIds);
+        var prior = Assert.Single(row.EarlierFixes);
+        if (!qualifies)
+        {
+            Assert.Equal(Assert.Single(original.EarlierFixes), prior);
+            return;
+        }
+        Assert.Equal("abc", prior.FixCommit);
+        Assert.Equal("not-improved", prior.State);
+        Assert.Equal(Fix.AddDays(-7), prior.Before!.Since);
+        Assert.Equal(.40, prior.Before.Share);
+        Assert.Equal(Fix, prior.After!.Since);
+        Assert.Equal(.40, prior.After.Share);
+        reopened.Refresh("main", "alpha", [first, second], Integrated, Fix.AddDays(28),
+            (_, _) => throw new InvalidOperationException());
+    }
+
     [Fact]
     public void Resolved_findings_close_without_erasing_the_item_link()
     {
