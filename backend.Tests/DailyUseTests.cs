@@ -194,6 +194,59 @@ public sealed class DailyUseTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(2, Assert.Single(joined.Runs).Total);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Regrouping_keeps_each_saved_peak_when_equal_coverage_replay_loses_one(bool reverse)
+    {
+        var day = DateOnly.FromDateTime(Start);
+        var machine = new DailyHostUse(0.08, 20, 20, 20, 4, 800, 800, 1, 1);
+        DailyUseRow[] rows =
+        [
+            new(day, new("one", "First"), new(0.08, 90, 90, 90, 6, 500, 500, 1, 1), []),
+            new(day, new("two", "Second"), new(0.08, null, null, null, null, null, null, 3, 3), []),
+            new(day, new("node-a", "Builder"), machine, []),
+        ];
+        if (reverse) Array.Reverse(rows);
+        Restart().Save(day, new(null, rows));
+
+        var telemetry = Telemetry(new FakeTimeProvider(Start));
+        telemetry.Append("one", Point(Start, 20) with { MemoryUsedBytes = 800, ActiveSlots = 3 });
+        var now = Start.AddDays(1);
+        new DailyUseCollector(telemetry, Attempts, Restart()).Refresh(now, Machines);
+        var document = Restart().Snapshot()[day];
+        var joined = Assert.Single(document.Rows);
+        Assert.Equal("node-a", joined.Machine.Id);
+        Assert.Equal(machine with { CpuMax = 90, SlotsMax = 3 }, joined.Host);
+        Assert.True(joined.Host!.CpuMean <= joined.Host.CpuMax);
+        Assert.True(joined.Host.CpuP95 <= joined.Host.CpuMax);
+        Assert.True(joined.Host.MemoryMeanBytes <= joined.Host.MemoryMaxBytes);
+        Assert.True(joined.Host.SlotsMean <= joined.Host.SlotsMax);
+
+        new DailyUseCollector(telemetry, Attempts, Restart()).Refresh(now, Machines);
+        Assert.Equal(JsonSerializer.Serialize(document), JsonSerializer.Serialize(Restart().Snapshot()[day]));
+    }
+
+    [Theory]
+    [InlineData(6, 6)]
+    [InlineData(6, 4)]
+    public void Regrouping_uses_coverage_then_ordinal_runner_id_when_the_machine_has_less_history(
+        double firstHours, double secondHours)
+    {
+        var day = DateOnly.FromDateTime(Start);
+        var first = new DailyHostUse(firstHours, 30, 40, 50, 2, 400, 500, 1, 2);
+        Restart().Save(day, new(null, [
+            new(day, new("two", "Second"), new(secondHours, 20, 30, 40, 3, 700, 900, 2, 3), []),
+            new(day, new("one", "First"), first, []),
+            new(day, new("node-a", "Builder"), new(1, 10, 10, 10, 1, 300, 300, 4, 4), []),
+        ]));
+
+        new DailyUseCollector(Telemetry(new FakeTimeProvider(Start)), Attempts, Restart())
+            .Refresh(Start.AddDays(1), Machines);
+        var joined = Assert.Single(Restart().Snapshot()[day].Rows);
+        Assert.Equal(first with { MemoryMaxBytes = 900, SlotsMax = 4 }, joined.Host);
+    }
+
     [Fact]
     public void Readings_cross_interval_boundaries_but_expire_after_thirty_seconds()
     {
