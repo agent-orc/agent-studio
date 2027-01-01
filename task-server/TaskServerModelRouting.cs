@@ -12,20 +12,29 @@ public sealed partial class TaskServerStore
         string runId, string taskId, long fence, string executorId, string host, SelectionResult? selection,
         SessionRouteOrigin origin, CancellationToken ct)
     {
-        if (selection is not null)
-            await StoreModelRouteAssignmentsAsync(connection, transaction, taskId, runId, executorId, host,
-                [(selection, null, null)], ct);
-        if (selection?.IsFallback == true) origin = origin with { IsFallback = true };
+        if (selection is null)
+        {
+            // A claim without a selector still needs fenced evidence at completion.
+            await ExecuteAsync(connection, "UPDATE runs SET route_origin_json = $origin WHERE id = $run;",
+                ct, transaction, ("$origin", JsonSerializer.Serialize(origin)), ("$run", runId));
+            return;
+        }
+
+        await StoreModelRouteAssignmentsAsync(connection, transaction, taskId, runId, executorId, host,
+            [(selection, null, null)], ct);
+        if (selection.IsFallback) origin = origin with { IsFallback = true };
         await AppendLifecycleEventAsync(connection, transaction, runId, taskId, fence, "run.model-selection",
-            new { selectionId = selection?.LedgerId, provider = selection?.Route.CliType, selection, routeOrigin = origin }, ct);
+            new { selectionId = selection.LedgerId, provider = selection.Route.CliType, selection, routeOrigin = origin }, ct);
     }
 
     private static async Task<SessionRouteOrigin?> ReadSessionRouteOriginAsync(
         SqliteConnection connection, SqliteTransaction transaction, string runId, CancellationToken ct)
     {
         var json = await ScalarAsync(connection, """
-            SELECT json_extract(payload_json, '$.routeOrigin') FROM events
-             WHERE run_id = $run AND kind = 'run.model-selection' ORDER BY rowid DESC LIMIT 1;
+            SELECT COALESCE(route_origin_json, (
+                SELECT json_extract(payload_json, '$.routeOrigin') FROM events
+                 WHERE run_id = $run AND kind = 'run.model-selection' ORDER BY rowid DESC LIMIT 1
+            )) FROM runs WHERE id = $run;
             """, ct, transaction, ("$run", runId)) as string;
         return json is null ? null : JsonSerializer.Deserialize<SessionRouteOrigin>(json);
     }
@@ -192,6 +201,7 @@ public sealed partial class TaskServerStore
 
     private static async Task ApplyModelRouteAssignmentMigrationAsync(SqliteConnection connection, CancellationToken ct)
     {
+        await EnsureColumnAsync(connection, "runs", "route_origin_json", "TEXT", ct);
         await ExecuteAsync(connection, """
             CREATE TABLE IF NOT EXISTS model_route_assignments(
                 attempt_id TEXT NOT NULL,

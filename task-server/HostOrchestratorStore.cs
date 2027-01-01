@@ -381,12 +381,13 @@ public sealed partial class TaskServerStore
             if (await ReadUnclaimedMechanicalDeltaAsync(connection, transaction, taskId, ct) is not null)
                 await ClaimMechanicalDeltaAsync(connection, transaction, taskId, createdRunId, ct);
             await BindPermitContinuationAsync(connection, transaction, taskId, createdRunId, fence, ct);
+            // Initial acceptance and replay both read the admitted selection from this run.
+            await RecordClaimModelSelectionAsync(connection, transaction, createdRunId, taskId, fence, request.RunnerId,
+                request.HostId, selectedRoute, configured!.Origin, ct);
             await SaveCodingModelCallTriggerAsync(connection, transaction, createdRunId,
                 await ReadRunFollowUpAsync(connection, transaction, taskId, createdRunId, ct),
                 await ReadClaimedMechanicalDeltaAsync(connection, transaction, taskId, createdRunId, ct), ct,
                 await ReadPreviousSessionAsync(connection, transaction, taskId, ct));
-            await RecordClaimModelSelectionAsync(connection, transaction, createdRunId, taskId, fence, request.RunnerId,
-                request.HostId, selectedRoute, configured!.Origin, ct);
             await AuditAsync(connection, transaction, actorId, "work.permit.accepted", "run", createdRunId,
                 JsonSerializer.Serialize(new
                 {
@@ -791,17 +792,7 @@ public sealed partial class TaskServerStore
 
         grant = await ReadPhysicalLaunchGrantAsync(connection, transaction, runId, ct) ?? grant;
         var steps = await ReadPostStepsAsync(connection, transaction, runId, ct);
-        SessionContinuationLedgerEntry? previousSession = null;
-        var previousJson = Convert.ToString(await ScalarAsync(connection, """
-            SELECT payload_json FROM events
-             WHERE task_id = $task AND kind = 'session.continuation'
-             ORDER BY rowid DESC LIMIT 1;
-            """, ct, transaction, ("$task", task.TaskId)), CultureInfo.InvariantCulture);
-        if (!string.IsNullOrWhiteSpace(previousJson))
-        {
-            try { previousSession = JsonSerializer.Deserialize<SessionContinuationLedgerEntry>(previousJson); }
-            catch (JsonException) { /* Corrupt evidence never authorizes a resume. */ }
-        }
+        var previousSession = await ReadPreviousSessionAsync(connection, transaction, task.TaskId, ct);
         var mechanicalDelta = await ReadClaimedMechanicalDeltaAsync(
             connection, transaction, task.TaskId, runId, ct);
         var mechanicalBase = MechanicalFallbackBase(previousSession);

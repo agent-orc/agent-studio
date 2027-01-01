@@ -124,6 +124,21 @@ public sealed class CodingSelectionContinuationTests
     }
 
     [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void Fallback_history_cannot_override_the_card_before_admission(bool isFallback, bool continues)
+    {
+        var card = new TaskInfo { CliType = "codex", Model = "chosen", ThinkingLevel = "high" };
+        var last = new SelectionContinuation("claude", "earlier", "medium");
+        var request = CodingRoutePolicy.Request(card, "project", DateTime.UnixEpoch, last,
+            awaitingSession: false, startFresh: false, isFallback: isFallback);
+
+        Assert.Equal((card.CliType, card.Model, card.ThinkingLevel),
+            (request.Pins.CliType, request.Pins.Model, request.Pins.ThinkingLevel));
+        Assert.Equal(continues ? last : null, request.Continuation);
+    }
+
+    [Theory]
     [InlineData(false, "codex", "other", "high", true)]
     [InlineData(true, "codex", "sibling", "high", true)]
     [InlineData(true, "CODEX", "sibling", "high", true)]

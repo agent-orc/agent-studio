@@ -4189,10 +4189,12 @@ queue write fails. A retry can publish the prompt with that route.
    on the primary route and older records without routing evidence follow the
    existing continuation rules.
 
-For Task Server claims and work permits, the `run.model-selection` event
-saves `routeOrigin` at admission, including when the external selector is
-disabled and `selection` is null. The server copies that attempt's origin to
-`session.continuation` at completion. The next claim or permit returns
+For Task Server claims and work permits, the server saves `routeOrigin` in
+the `run.model-selection` event at admission. When the external selector is
+disabled, the server saves the origin directly on the run and omits the
+selection event. The server copies that attempt's origin to
+`session.continuation` at completion. Permit acceptance and replay use the
+same saved selection to check session reuse. The next claim or permit returns
 `previousSession` only when the session is eligible for the admitted route.
 The saved delivery reference and SHA remain available for a fresh checkout.
 See the [session evidence fields](../contracts/filesystem.md#coding-session-route-evidence).

@@ -9,6 +9,113 @@ namespace TaskServer.Tests;
 public sealed class HostOrchestratorStoreTests
 {
     [Fact]
+    public async Task Failed_route_origin_write_leaves_the_permit_available_after_restart()
+    {
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        var workspace = await store.CreateWorkspaceAsync(new("Workspace"), "test", default);
+        var project = await store.CreateProjectAsync(new(workspace.WorkspaceId, "Project", "TS"), "test", default);
+        var task = await store.CreateTaskAsync(project.ProjectId, new("Task", "Work", "2-ready"), "test", default);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "runner-a", default);
+        await ModelAcceptanceTestSupport.AcceptRoutedModelsAsync(store, task.CreatedAt);
+        var available = await store.AcceptHostReportAsync("runner-a", Report(1, new HostCapacityDto(2, 2, 0, 0, 2)),
+            "runner-a", default);
+        var permit = Assert.Single(available.AvailableWork);
+        var request = new WorkPermitAcceptRequest(HostOrchestratorContract.Current, "host-a", "instance-a", "runner-a",
+            available.AcceptedSequence, available.PolicyVersion, "retry-origin");
+
+        await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TRIGGER reject_route_origin BEFORE UPDATE OF route_origin_json ON runs
+                BEGIN SELECT RAISE(ABORT, 'route origin write failed'); END;
+                """;
+            await command.ExecuteNonQueryAsync();
+            var failure = await Assert.ThrowsAsync<SqliteException>(() =>
+                store.AcceptWorkPermitAsync(permit.PermitId, request, "runner-a", default));
+            Assert.Contains("route origin write failed", failure.Message);
+            command.CommandText = "DROP TRIGGER reject_route_origin;";
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var restarted = Store(temp.Path);
+        await restarted.InitializeAsync();
+        var history = await restarted.GetTaskHistoryAsync(project.ProjectId, task.TaskKey, 0, default);
+        Assert.Empty(history!.Runs);
+        Assert.Equal("2-ready", history.Task.State);
+        var retry = await restarted.AcceptWorkPermitAsync(permit.PermitId, request, "runner-a", default);
+        Assert.Equal("accepted", retry.Status);
+        Assert.Equal(1, retry.Lease.Fence);
+        Assert.Empty(await restarted.ListEventsAsync(retry.Run.RunId, 0, default));
+    }
+
+    [Theory]
+    [InlineData("medium", true)]
+    [InlineData("high", false)]
+    public async Task Permit_acceptance_and_replay_resume_only_the_admitted_fallback(
+        string thinkingLevel, bool resume)
+    {
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
+        var routing = new FallbackRoutingAuthority();
+        var store = Store(temp.Path, routing);
+        await store.InitializeAsync();
+        var workspace = await store.CreateWorkspaceAsync(new("Workspace"), "test", default);
+        var project = await store.CreateProjectAsync(new(workspace.WorkspaceId, "Project", "TS"), "test", default);
+        var task = await store.CreateTaskAsync(project.ProjectId, new("Task", "Work", "2-ready"), "test", default);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "runner-a", default);
+        await ModelAcceptanceTestSupport.AcceptRoutedModelsAsync(store, task.CreatedAt);
+        var claim = await store.ClaimAsync(new("runner-a", "instance-a"), "test", default);
+        var route = claim.ModelSelection!.Route;
+        var session = new SessionContinuationLedgerEntry(
+            claim.Run!.RunId, task.TaskKey, route.CliType, "repo", "tree", "branch",
+            null, null, null, null, "fallback-session", "fresh-run", null, false, 0,
+            null, null, null, null, null, task.CreatedAt, Model: route.Model, ThinkingLevel: route.ThinkingLevel);
+        await store.CompleteRunAsync(claim.Run.RunId, new CompleteRunRequest(
+            "runner-a", "instance-a", claim.Lease!.LeaseId, claim.Lease.Fence,
+            ExecutionOutcomeKind.LaunchFailure.ToString(), IdempotencyKey: "fallback-completion",
+            Sequence: 1, SessionContinuation: session), "test", default);
+        var current = await store.GetTaskAsync(project.ProjectId, task.TaskKey, default);
+        await store.UpdateTaskAsync(project.ProjectId, task.TaskKey,
+            new UpdateTaskRequest(null, null, "2-ready", current!.Version), "test", default);
+
+        routing.ThinkingLevel = thinkingLevel;
+        var available = await store.AcceptHostReportAsync("runner-a", Report(1, new HostCapacityDto(2, 2, 0, 0, 2)),
+            "runner-a", default);
+        var permit = Assert.Single(available.AvailableWork);
+        var request = new WorkPermitAcceptRequest(HostOrchestratorContract.Current, "host-a", "instance-a", "runner-a",
+            available.AcceptedSequence, available.PolicyVersion, "accept-fallback");
+        var accepted = await store.AcceptWorkPermitAsync(permit.PermitId, request, "runner-a", default);
+        var restarted = Store(temp.Path);
+        await restarted.InitializeAsync();
+        var replay = await restarted.AcceptWorkPermitAsync(permit.PermitId, request, "runner-a", default);
+
+        Assert.Equal("accepted", accepted.Status);
+        Assert.Equal("replayed", replay.Status);
+        Assert.Null(accepted.MechanicalFreshRoute);
+        Assert.True(accepted.ModelSelection?.IsFallback);
+        Assert.Equal(thinkingLevel, accepted.ModelSelection?.Route.ThinkingLevel);
+        Assert.Equal(accepted.ModelSelection?.Route, replay.ModelSelection?.Route);
+        Assert.Equal(resume ? session.CapturedSessionId : null, accepted.PreviousSession?.CapturedSessionId);
+        Assert.Equal(accepted.PreviousSession, replay.PreviousSession);
+    }
+
+    private sealed class FallbackRoutingAuthority : IModelRouteAdmission
+    {
+        public string ThinkingLevel { get; set; } = "medium";
+
+        public Task<SelectionResult> SelectAsync(ModelRouteAdmissionRequest request, CancellationToken ct)
+            => Task.FromResult(new SelectionResult
+            {
+                Outcome = SelectionOutcome.Fallback, Primary = new("claude", "claude-sonnet-5", "high"),
+                Route = new("codex", "gpt-6-sol", ThinkingLevel),
+                Rule = SelectionRules.QuotaCap, Reason = "Fixture quota exhausted.",
+            });
+    }
+
+    [Fact]
     public async Task Work_permit_requires_the_physical_allocation_and_retains_the_original_charge_and_principal()
     {
         using var temp = InitializedStoreFixture.CreateInitializedDirectory();
