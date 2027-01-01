@@ -171,10 +171,17 @@ internal static partial class TaskQueryEngine
         else
         {
             matched = [];
-            foreach (var row in rows)
+            try
             {
-                var match = FindMatch(row.Job, query, regex);
-                if (match != null) matched.Add((row, match));
+                foreach (var row in rows)
+                {
+                    var match = FindMatch(row.Job, query, regex);
+                    if (match != null) matched.Add((row, match));
+                }
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                return new TaskQueryResponse { Error = "Regex search timed out." };
             }
         }
 

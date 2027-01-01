@@ -42,9 +42,18 @@ public sealed class TaskServerBoardClient(IHttpClientFactory factory, IConfigura
         if (response.StatusCode == HttpStatusCode.NotFound)
             return new TaskServerBoardRead(TaskServerBoardReadStatus.ProjectMissing, null);
         await EnsureSuccessAsync(response, ct);
-        var model = await response.Content.ReadFromJsonAsync<BoardReadModelResponse>(ct)
-            ?? throw new HttpRequestException("The Task Server answered an empty board.");
-        return new TaskServerBoardRead(TaskServerBoardReadStatus.Ok, model);
+        try
+        {
+            var model = await response.Content.ReadFromJsonAsync<BoardReadModelResponse>(ct)
+                ?? throw new HttpRequestException("The Task Server answered an empty board.");
+            if (model.Lanes is null || model.Lanes.Any(lane => lane?.Cards is null || lane.Cards.Any(card => card is null)))
+                throw new HttpRequestException("The Task Server answered an incomplete board.");
+            return new TaskServerBoardRead(TaskServerBoardReadStatus.Ok, model);
+        }
+        catch (System.Text.Json.JsonException exception)
+        {
+            throw new HttpRequestException("The Task Server answered invalid board JSON.", exception);
+        }
     }
 
     /// <summary>Null when the Task Server does not know the project.</summary>
