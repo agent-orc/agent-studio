@@ -559,7 +559,12 @@ public sealed class BuiltInSecretStoreTests : IDisposable
         var owner = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         Assert.Equal(owner, File.GetUnixFileMode(VersionPath(store, SecretScope.Workspace, "MAIL", 1)));
         Assert.Equal(owner, File.GetUnixFileMode(Path.Combine(item, "metadata.json")));
-        foreach (var directory in directories) Assert.Equal(owner | UnixFileMode.UserExecute, File.GetUnixFileMode(directory));
+        // A directory can inherit setgid from its parent without granting group access.
+        foreach (var directory in directories)
+        {
+            var mode = File.GetUnixFileMode(directory);
+            Assert.Equal(owner | UnixFileMode.UserExecute, mode & ~UnixFileMode.SetGroup);
+        }
     }
 
     /// <summary>A protected DACL (no inherited entries) with one allow entry: full control for the current user.</summary>
