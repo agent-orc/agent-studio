@@ -15,7 +15,7 @@
         } @else if (h.runnerLink) {
           <button type="button" data-testid="remote-host-action-pause-link" (click)="emit('pause-link')" [disabled]="!!h.busyAction">Pause link</button>
         }
-        <button type="button" data-testid="remote-host-action-drain" title="Stop new leases. Running work continues until it finishes."
+        <button type="button" data-testid="remote-host-action-drain" appTooltip="Stop new leases. Running work continues until it finishes."
           (click)="emit('drain')" [disabled]="!!h.busyAction || h.status === 'draining'">Drain</button>
         <button type="button" data-testid="remote-host-action-retire" (click)="emit('retire')" [disabled]="!!h.busyAction">Retire</button>
       }
@@ -26,19 +26,20 @@
     @if (h.taskServerConnection?.lastError; as reason) { <span>{{ reason }}</span> }
     @else if (statusReason(); as reason) { <span>{{ reason }}</span> }
   </div>
+  @if (h.codingPause; as pause) { <app-host-coding-pause [pause]="pause" [now]="now()" [busy]="h.busyAction ?? null" (resumed)="emit('resume')" /> }
   <dl class="host-detail__facts">
     <div><dt>Machine</dt><dd>{{ h.capacityHostId || h.name }}</dd></div>
     <div><dt>Readiness</dt><dd><app-status-indicator [tone]="readinessTone(readiness().state)" [label]="readiness().state" [compact]="true" /> · {{ readiness().reason }}</dd></div>
-    <div><dt>Slots</dt><dd class="host__number" data-testid="remote-host-machine-slots" [attr.title]="runSlotsTooltip()">{{ machineSlotsLabel() }}
+    <div><dt>Slots</dt><dd class="host__number" data-testid="remote-host-machine-slots" tabindex="0" [appTooltip]="runSlotsTooltip()">{{ machineSlotsLabel() }}
       @if (h.claimLoadGate; as gate) {
         <app-status-indicator [tone]="gate.state === 'closed' ? 'warning' : 'success'"
-          [label]="claimLoadGateLabel(gate)" [compact]="true" [wrap]="true"
+          [label]="claimLoadGateLabel(gate)" [detail]="claimLoadGateDetail(gate)" [compact]="true" [wrap]="true"
           testId="remote-host-claim-load-gate" />
       }
     </dd></div>
-    <div><dt>Last contact</dt><dd data-testid="remote-host-heartbeat" [attr.title]="h.lastHeartbeatAt || 'No heartbeat reported'">{{ h.lastHeartbeatAt ? (h.lastHeartbeatAt | date:'short') : 'Unknown' }} · {{ heartbeatLabel() }}</dd></div>
+    <div><dt>Last contact</dt><dd data-testid="remote-host-heartbeat" tabindex="0" [appTooltip]="h.lastHeartbeatAt || 'No heartbeat reported'">{{ h.lastHeartbeatAt ? (h.lastHeartbeatAt | date:'short') : 'Unknown' }} · {{ heartbeatLabel() }}</dd></div>
     @if (h.taskServerConnection?.lastError; as failed) { <div><dt>Failed request</dt><dd>{{ failed }}</dd></div> }
-    @if (latestRestart(); as r) { <div><dt>Restarted</dt><dd data-testid="remote-host-role-restart" [title]="r.restartedAt">{{ r.restartedAt | date:'short' }} · {{ r.reviewsLost ?? 0 }} {{ r.reviewsLost === 1 ? 'review' : 'reviews' }} lost</dd></div> }
+    @if (latestRestart(); as r) { <div><dt>Restarted</dt><dd data-testid="remote-host-role-restart" [attr.tabindex]="r.restartedAt ? 0 : null" [appTooltip]="r.restartedAt ?? null">{{ r.restartedAt | date:'short' }} · {{ r.reviewsLost ?? 0 }} {{ r.reviewsLost === 1 ? 'review' : 'reviews' }} lost</dd></div> }
     @if (h.serviceRole === 'coding') {
       <div><dt>After-merge work</dt><dd data-testid="remote-host-post-merge">{{ postMergeSetting() }}</dd></div>
     }
@@ -46,8 +47,8 @@
     <div><dt>Release</dt><dd data-testid="remote-host-release"><app-host-release-identity [host]="h" [stableRelease]="stableRelease()" [now]="now()" testIdPrefix="remote-host-release" [showIdentity]="true" /></dd></div>
     @if (reviewImage(); as image) {
       <div><dt>Review image</dt><dd class="host__image" data-testid="remote-host-review-image">
-        <span>Running <code data-testid="remote-host-review-image-running" [attr.title]="image.running">{{ shortImageDigest(image.running) ?? 'not reported' }}</code></span>
-        <span>Expected <code data-testid="remote-host-review-image-expected" [attr.title]="image.expected">{{ shortImageDigest(image.expected) ?? 'not pinned' }}</code></span>
+        <span>Running <code data-testid="remote-host-review-image-running" [attr.tabindex]="image.running ? 0 : null" [appTooltip]="image.running">{{ shortImageDigest(image.running) ?? 'not reported' }}</code></span>
+        <span>Expected <code data-testid="remote-host-review-image-expected" [attr.tabindex]="image.expected ? 0 : null" [appTooltip]="image.expected">{{ shortImageDigest(image.expected) ?? 'not pinned' }}</code></span>
         <app-status-indicator [tone]="reviewImageTone(image)" [label]="reviewImageLabel(image)" [compact]="true" testId="remote-host-review-image-state" />
       </dd></div>
     }
@@ -112,7 +113,7 @@
         </section>
 
         <section class="detail" data-testid="remote-host-detail-section-capabilities">
-          <app-remote-host-detail-summary label="Capabilities" [summary]="capabilitySummary()"
+          <app-remote-host-detail-summary class="capabilities" label="Capabilities" [summary]="capabilitySummary()"
             testId="remote-host-detail-toggle-capabilities" [expanded]="isSectionExpanded('capabilities')"
             (toggled)="toggleSection('capabilities')" />
           @if (isSectionExpanded('capabilities')) {
@@ -148,11 +149,7 @@
               <app-git-token-capability mode="badges" [status]="h.gitPushStatus" [detail]="h.gitPushDetail" />
             </div>
           }
-          @if (h.capabilities.length) {
-            <ul class="chips" aria-label="Capabilities">
-              @for (cap of h.capabilities; track cap) { <li>{{ cap }}</li> }
-            </ul>
-          }
+          <app-host-sandbox-checks [checks]="sandboxChecks()" [capabilities]="h.capabilities" />
           @if (h.installedClis?.length) {
             <div class="cli-versions" data-testid="remote-host-cli-versions">
               @for (cli of h.installedClis; track cli.name) {
@@ -164,7 +161,7 @@
                     </span>
                   }
                   <span class="cli-version__path">{{ cli.installPath }}</span>
-                  <span class="cli-version__age" [attr.title]="cli.checkedAt">
+                  <span class="cli-version__age" tabindex="0" [appTooltip]="cli.checkedAt">
                     Checked {{ relativeHeartbeat(cli.checkedAt, now()) }}
                   </span>
                 </div>
@@ -195,7 +192,7 @@
             <ul class="chips" aria-label="Per-CLI quota" data-testid="remote-host-quotas">
               @for (q of h.cliQuotas; track q.cliType + '|' + q.windowLabel) {
                 <li [appTooltip]="q.resetLabel ? 'resets ' + q.resetLabel : null">
-                  <span aria-hidden="true">{{ cliIcon(q.cliType) }}</span>
+                  <app-icon [name]="cliIcon(q.cliType)" />
                   <strong>{{ cliLabel(q.cliType) }}</strong>
                   <span>{{ q.windowLabel }}</span>
                   @if (q.usedPct !== null) { <span class="host__number">{{ q.usedPct }}%</span> }
@@ -204,12 +201,11 @@
             </ul>
           }
           @if (h.serviceRole !== 'review' && h.serviceRole !== 'deploy') { <app-git-token-capability mode="warning" [status]="h.gitPushStatus" [detail]="h.gitPushDetail" /> }
-          <app-capability-health [host]="h" [focusCapability]="linkedCapability()"
+          <app-capability-health [host]="h" [focusCapability]="link()?.capability ?? null"
             (reprobe)="capabilityReprobe.emit({ id: h.id, capability: $event })" />
           }
         </section>
-
-        <section class="detail" appHostCredentials [host]="h" [now]="now()"></section>
+        <section class="detail" appHostCredentials [host]="h" [now]="now()" [expanded]="isSectionExpanded('credentials')" (expandedChange)="toggleSection('credentials')"></section>
         <section class="detail" data-testid="remote-host-detail-section-capacity">
           <app-remote-host-detail-summary label="Capacity and leases" [summary]="capacitySummary()"
             testId="remote-host-detail-toggle-capacity" [expanded]="isSectionExpanded('capacity')"

@@ -77,6 +77,24 @@ if (args is ["deploy-loop", ..])
     return 0;
 }
 
+// AGT-5350: the Studio outage watch on a second host, and the service report of the Studio host.
+if (args is ["studio-watch", ..])
+{
+    using var watchStop = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, e) => { e.Cancel = true; watchStop.Cancel(); };
+    using var watchSigterm = OperatingSystem.IsWindows() ? null
+        : PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => { context.Cancel = true; watchStop.Cancel(); });
+    return await StudioWatchCommand.RunAsync(args[1..], Console.Error, watchStop.Token);
+}
+
+if (args is ["host-services-report"])
+{
+    using var reportStop = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, e) => { e.Cancel = true; reportStop.Cancel(); };
+    try { return await HostServiceReportCommand.RunAsync(Console.Error, reportStop.Token); }
+    catch (OperationCanceledException) when (reportStop.IsCancellationRequested) { return 130; }
+}
+
 // AGT-3005: every process this host starts, daemon or detached worker, inherits
 // the build-server fence, so no dotnet invocation it spawns can leave a reusable
 // MSBuild node or MSBuild server behind after its run.
@@ -130,6 +148,11 @@ if (args is ["coverage-run", ..])
         Console.Error.WriteLine("coverage-run cancelled");
         return 130;
     }
+}
+
+if (args is ["code-quality-measure", ..])
+{
+    return await CodeQualityMeasureCommand.RunAsync(args[1..], Console.Out, Console.Error);
 }
 
 if (args is ["post-merge-run", ..])
@@ -203,7 +226,61 @@ if (args is ["--repository-admin"])
     }
 }
 
-var (options, taskKey, once, help) = RunnerOptions.Parse(args);
+// AGT-5033: a coding or review role on k3s runs as a pod. The daemon enrolls
+// as one of its role's slot identities; the readiness probe (pod-ready) and
+// the preStop hook (pod-drain) find that slot by pod name.
+var podSettings = args is ["--poll"] or ["pod-ready"] or ["pod-drain", ..]
+    ? RunnerPodSettings.FromEnvironment(Environment.GetEnvironmentVariable)
+    : null;
+if (args is ["pod-ready"] or ["pod-drain", ..])
+{
+    if (podSettings is null)
+    {
+        Log($"{args[0]} runs only in a runner pod ({RunnerPodSettings.ReleaseImageVariable} is not set).");
+        return 2;
+    }
+    var ownedSlot = RunnerPodSlots.FindOwned(podSettings);
+    if (args is ["pod-ready"])
+        return RunnerPodRelease.ReadyExitCode(podSettings, ownedSlot, Log);
+    if (ownedSlot is null || !RunnerPodRelease.OpenedAdmission(podSettings, ownedSlot))
+    {
+        // Its daemon never started, so no acknowledgement would ever come.
+        Log("pod-drain: this pod never opened claim admission, so it has no attempts to settle");
+        return 0;
+    }
+    foreach (var (key, value) in ownedSlot.Environment())
+        Environment.SetEnvironmentVariable(key, value);
+    var (drainOptions, _, _, _) = RunnerOptions.Parse(args[1..]);
+    return await RunnerPodRelease.DrainAsync(drainOptions, Log, CancellationToken.None);
+}
+using var podSlot = podSettings is null
+    ? null
+    : await RunnerPodSlots.AcquireAsync(podSettings, Log, CancellationToken.None);
+if (podSlot is not null)
+{
+    foreach (var (key, value) in podSlot.Environment())
+        Environment.SetEnvironmentVariable(key, value);
+}
+
+RunnerOptions options;
+string? taskKey;
+bool once;
+bool help;
+try
+{
+    (options, taskKey, once, help) = RunnerOptions.Parse(args);
+}
+catch (ArgumentException ex) when (ex.ParamName == ProviderProcessAdmission.CodexLimitSetting)
+{
+    Console.Error.WriteLine(ex.Message);
+    return 2;
+}
+if (!help)
+{
+    var signIns = ProviderProcessAdmission.ForHost(log: Log);
+    signIns.MigrateLegacyCodexHome();
+    signIns.SeparateCodexCredentials();
+}
 
 void Log(string message) => Console.Error.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] [agent-host] {message}");
 
@@ -222,17 +299,31 @@ void Log(string message) => Console.Error.WriteLine($"[{DateTime.UtcNow:HH:mm:ss
 // the sweep lock until the probe finishes and links credentials from a later
 // first login (AGT-3216).
 var authProbeContexts = new ProviderAuthProbeContexts(
-    provider => TaskCleanContextStore.Acquire(provider, ProviderAuthProbe.CleanContextIdentity, runnerManaged: true),
+    provider =>
+    {
+        var sourceHome = provider == "codex" ? ProviderProcessAdmission.ForHost().EntryOne : null;
+        return TaskCleanContextStore.Acquire(provider, ProviderAuthProbe.CleanContextIdentity, runnerManaged: true,
+            sourceHome: sourceHome is not null && File.Exists(Path.Combine(sourceHome, "auth.json")) ? sourceHome : null);
+    },
     Log);
 using var client = new TaskServerClient(options);
 using var shutdown = new CancellationTokenSource();
+
+CodexPoolProbe.UseStatusLauncher((binary, home, ct) => ProcessRunner.RunAsync(binary, ["login", "status"],
+    environment: new Dictionary<string, string?> { ["CODEX_HOME"] = home }, ct: ct));
 
 ProviderAuthProbe.Shared.UseLauncher(
     async (fileName, arguments, ct) =>
     {
         var invocation = ProviderAuthProbe.LowPriorityInvocation(fileName, arguments);
         var provider = RunnerCapabilityProbe.Provider(fileName);
+        var pool = provider == "codex" ? ProviderProcessAdmission.ForHost(log: Log) : null;
+        using var statusPlace = pool?.TryCodexProbe(1);
+        if (pool is not null && statusPlace is null && File.Exists(Path.Combine(pool.EntryOne, "auth.json")))
+            return new ProcessResult(1, "", "Codex status probe deferred because all places are in use.");
         using var context = authProbeContexts.Acquire(provider);
+        if (provider == "codex" && context is null)
+            return new ProcessResult(1, "", "Codex auth.json symbolic link unavailable for status probe.");
         var environment = context?.Environment.ToDictionary(kv => kv.Key, kv => (string?)kv.Value)
             ?? new Dictionary<string, string?>();
         // A device sign-in probes its unverified Claude token in this child only (AGT-3225).
@@ -256,9 +347,12 @@ ProviderAuthProbe.Shared.UseRealRequest(
     async (fileName, statusArguments, ct) =>
     {
         var provider = RunnerCapabilityProbe.Provider(fileName);
+        using var probePlace = provider == "codex" ? ProviderProcessAdmission.ForHost(log: Log).TryCodexProbe(1) : null;
+        if (provider == "codex" && probePlace is null)
+            return new ProcessResult(1, "", "Codex request probe deferred because no sign-in place is available.");
         using var context = authProbeContexts.Acquire(provider);
         if (context is null)
-            return new ProcessResult(1, "", "probe isolation unavailable");
+            return new ProcessResult(1, "", "provider probe clean context or credential link unavailable");
         var selection = CliSelection.Resolve(options, new RunSpecDto(CliType: provider));
         if (!string.Equals(selection.FileName, fileName, StringComparison.Ordinal))
             return new ProcessResult(1, "", "configured CLI mismatch");
@@ -294,7 +388,7 @@ ProviderAuthProbe.Shared.UseRealRequest(
                         CleanContextKey: ProviderAuthProbe.CleanContextIdentity),
                     worker,
                     (_, _) => { },
-                    stopToken: deadline);
+                    stopToken: deadline, borrowedCleanContext: context);
             },
             ct);
     },
@@ -302,6 +396,7 @@ ProviderAuthProbe.Shared.UseRealRequest(
     client.ReadProviderComparisonAsync,
     options.Hostname);
 ProviderAuthProbe.Shared.UseCanaryPermit(client.ReserveProviderCanaryAsync);
+ProviderAuthProbe.Shared.UseLiveProbeAdmission(client.AdmitLiveProbeAsync);
 
 // An operator-supplied generation labels an environment login. Otherwise the
 // daemon session is the fallback identity; completed device logins invalidate
@@ -318,10 +413,20 @@ string? ModelProbeCredentialGeneration(string provider)
            ?? environmentCredentialGeneration;
 }
 RunnerModelAcceptanceProbe.Shared.Configure(
-    (provider, model, ct) => ModelAcceptanceProbeProcess.RunAsync(options, authProbeContexts, provider, model, ct),
+    async (provider, model, ct) =>
+    {
+        using var place = provider == "codex" ? ProviderProcessAdmission.ForHost(log: Log).TryCodexProbe(1) : null;
+        if (provider == "codex" && place is null)
+            return new ProcessResult(1, "", "Codex model probe deferred because no sign-in place is available.");
+        return await ModelAcceptanceProbeProcess.RunAsync(options, authProbeContexts, provider, model, ct);
+    },
     ModelProbeCredentialGeneration,
-    quotaRefused: (provider, result, retry) => ProviderAuthProbe.Shared.RecordProcessResult(
-        provider == "codex" ? options.CodexCliBin : options.ClaudeCliBin, result, usageRetry: retry),
+    quotaRefused: (provider, result, retry) =>
+    {
+        if (provider is "claude" or "codex")
+            ProviderAuthProbe.Shared.RecordProcessResult(
+                provider == "codex" ? options.CodexCliBin : options.ClaudeCliBin, result, usageRetry: retry);
+    },
     timeout: TimeSpan.FromSeconds(options.ModelAcceptanceProbeTimeoutSeconds));
 
 if (help)
@@ -400,9 +505,11 @@ try
 {
     // A host supervisor can restart after a crash while its prior child is
     // still alive. The role-local lock keeps the replacement from registering
-    // or reattaching until that exact executor process has exited.
+    // or reattaching until that exact executor process has exited; the
+    // replacement waits for it instead of exiting into a restart loop (AGT-5333).
     using var hostAdapterLock = options.HostAdapter && daemonMode && options.Role is "coding" or "review" or "post" or "gate"
-        ? AcquireHostAdapterLock(options)
+        ? await HostAdapterStartup.AcquireAdapterLockAsync(
+            Path.Combine(options.StateDir, $"host-{options.Role}-adapter.lock"), Log, shutdown.Token)
         : null;
     // IP-1: a run target talks to Studio's deploy routes only, never to Task
     // Server work queues, and opens no listener.
@@ -425,7 +532,29 @@ try
     }
     if (daemonMode && options.Role is ("coding" or "review"))
         ModelAcceptanceProbeProcess.SweepAbandoned(options.Role, Log);
-    await client.EnsureCompatibleAsync(shutdown.Token);
+    if (podSlot is not null)
+    {
+        if (options.Role is not ("coding" or "review"))
+        {
+            Log($"runner pods carry the coding or review role, not {options.Role}");
+            return 2;
+        }
+        // Claim admission stays closed until the pod acknowledges the exact
+        // release: no daemon, and so no claim, starts before this returns 0.
+        var acknowledged = await RunnerPodRelease.AcknowledgeAsync(podSettings!, podSlot, client,
+            RunnerReleaseIdentity.CurrentIdentity, RunnerPodRelease.RunnerVersion, Log, shutdown.Token);
+        if (acknowledged != 0) return acknowledged;
+    }
+    else
+    {
+        // A daemon outlives a short Task Server outage at start instead of
+        // exiting; a real release or protocol mismatch still refuses at once.
+        if (daemonMode)
+            await HostAdapterStartup.EnsureCompatibleWithRetryAsync(
+                client.EnsureCompatibleAsync, options.PollSeconds, Log, shutdown.Token);
+        else
+            await client.EnsureCompatibleAsync(shutdown.Token);
+    }
     options.EnrolledRepositoryIdentity = client.UsesEnrolledRepositoryIdentity;
     RepositoryCredentialRouting.Configure(options.StateDir, options.Role, options.EnrolledRepositoryIdentity);
     if (options.Role == "review" && !options.EnrolledRepositoryIdentity)
@@ -499,6 +628,7 @@ try
             throw new ArgumentException("Remote Review Executor runs as a polling service and does not accept coding task keys.");
         await new RemoteReviewDaemon(options, client, Log).RunAsync(shutdown.Token);
         Log("review daemon stopped");
+        podSlot?.ReleaseIfSettled(options.Role, Log);
         return 0;
     }
     if (daemonMode)
@@ -506,6 +636,7 @@ try
         await new RemoteRunnerDaemon(options, client, Log).RunAsync(shutdown.Token);
         if (codingDaemon) LogCodingDaemonStopped();
         else Log("daemon stopped");
+        podSlot?.ReleaseIfSettled(options.Role, Log);
         return 0;
     }
 
@@ -535,10 +666,15 @@ catch (OperationCanceledException)
     Log("cancelled");
     return 130; // 128 + SIGINT
 }
+catch (TaskServerException ex) when (HostAdapterExitCodes.IsCompatibilityRefusal(ex))
+{
+    Log($"task server refused this release or protocol: {ex.Message}");
+    return HostAdapterExitCodes.CompatibilityHeld;
+}
 catch (TaskServerException ex)
 {
     Log($"task server error: {ex.Message}");
-    return 4;
+    return HostAdapterExitCodes.TaskServerUnavailable;
 }
 catch (RepositoryCredentialCollisionException ex)
 {
@@ -548,7 +684,7 @@ catch (RepositoryCredentialCollisionException ex)
 catch (HttpRequestException ex)
 {
     Log($"could not reach the task server at {options.ServerUrl}: {ex.Message}");
-    return 4;
+    return HostAdapterExitCodes.TaskServerUnavailable;
 }
 catch (Exception ex)
 {
@@ -562,20 +698,13 @@ void LogCodingDaemonStopped()
     Log(started == 0 ? "daemon stopped" : $"coding daemon shutdown complete elapsedMs={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0}");
 }
 
-static FileStream AcquireHostAdapterLock(RunnerOptions options)
-{
-    Directory.CreateDirectory(options.StateDir);
-    return new FileStream(Path.Combine(options.StateDir, $"host-{options.Role}-adapter.lock"),
-        FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-}
-
 static void PrintUsage()
 {
     Console.Error.WriteLine("""
         agent-host - standalone remote task host (RM-5)
 
         Usage:
-          agent-host <TASK-KEY> [options]
+          agent-host <TASK-KEY> [options]   (one-shot run of a card already in Progress)
           agent-host --task <TASK-KEY> [options]
           agent-host --poll [options]
           agent-host --request-enrollment <installation-url> --name <name> --purpose coding|review|deploy [--project <id>]...
@@ -583,6 +712,8 @@ static void PrintUsage()
           agent-host --health-check [--server <url>]
           agent-host --drain --role review [--drain-timeout-seconds <n>]
           agent-host --restart-guard --role review [--hold-admission] [--force]
+          agent-host pod-ready
+          agent-host pod-drain [--drain-timeout-seconds <n>]
 
         Most configuration comes from environment variables (see the runbook,
         docs/operations/setup/linux-runner-host.md). Command-line flags override:
@@ -598,6 +729,14 @@ static void PrintUsage()
           --hold-admission        Keep an accepted restart guard closed until
                                   the replacement helper stops the old daemon.
           --force                 Let --restart-guard pass on busy slots.
+          pod-ready               Readiness probe of a runner pod on k3s: 0 once
+                                  the pod holds a slot and acknowledged the
+                                  release of its image annotation, 1 otherwise.
+          pod-drain               preStop hook of a runner pod: stop claiming,
+                                  let the running attempts settle under their
+                                  leases (0 settled, 3 timed out). Pod mode is
+                                  on when RUNNER_POD_RELEASE_IMAGE is set
+                                  (docs/operations/agt-dev/install.md).
           --drain-timeout-seconds <n>
                                   Drain wait bound     (RUNNER_DRAIN_TIMEOUT_SECONDS, default 3600)
           --review-release-drain 1
@@ -621,10 +760,17 @@ static void PrintUsage()
           --state-dir <path>      Durable slot/process state  (RUNNER_STATE_DIR)
           RUNNER_CLAIM_MAX_LOAD_PER_CORE                      Bootstrap load/core threshold (default 1.5);
                                                               a central value in Studio wins
+          --post-merge-max-load-per-core <n>
+                                  Load/core up to which an after-merge check
+                                  starts here, 0.1 to 4.0, default 0.5
+                                             (RUNNER_POST_MERGE_MAX_LOAD_PER_CORE)
+          --post-merge-dedicated  Set this host aside for after-merge checks
+                                             (RUNNER_POST_MERGE_DEDICATED)
           RUNNER_LOAD_GATE_SUSTAINED_SECONDS                  High-load window (default 120)
           --cli-type <type>       Default provider            (RUNNER_CLI_TYPE, claude|codex)
           --claude-cli <bin>      Claude card binary           (RUNNER_CLAUDE_CLI_BIN)
           --codex-cli <bin>       Codex card/chat binary       (RUNNER_CODEX_CLI_BIN)
+          RUNNER_CODEX_RUNS_PER_SIGN_IN                        Heavy Codex runs per sign-in (1 to 6, default 3)
           --auth-token-file <p>   Protected credential file  (RUNNER_AUTH_TOKEN_FILE)
           --host-certificate-file <p>
                                   Private host identity PEM (RUNNER_HOST_CERTIFICATE_FILE)

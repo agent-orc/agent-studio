@@ -6,20 +6,8 @@ import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ConceptHelpComponent } from './concept-help.component';
 
-/**
- * Cycle 11c smoke. Compiles + instantiates the standalone component.
- * What this catches: broken templateUrl/styleUrl resolution, broken
- * inject() wiring, broken signal init, decorator metadata regressions.
- *
- * What it does NOT catch: full render-path bugs that require seeded
- * inputs or per-component service stubs — those would need a
- * hand-tuned spec. `detectChanges()` is wrapped in try/catch so a
- * missing-input or missing-provider failure surfaces as a console
- * note instead of a red test, which keeps this generator-driven layer
- * stable across template tweaks.
- */
-describe('ConceptHelpComponent (smoke)', () => {
-  it('compiles + instantiates without throwing', async () => {
+describe('ConceptHelpComponent', () => {
+  it.each([['orchestrator', 'i'], ['codex-runs', '?']])('renders the shared help trigger for %s', async (concept, symbol) => {
     await TestBed.configureTestingModule({
       imports: [ConceptHelpComponent],
       providers: [
@@ -30,15 +18,10 @@ describe('ConceptHelpComponent (smoke)', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(ConceptHelpComponent);
-    fixture.componentRef.setInput('concept', undefined);
-
-    // Required inputs seeded with undefined — replace with realistic defaults if needed:
-    // concept
-    try { fixture.detectChanges(); } catch (e) {
-      // Render needs more setup than the generic generator provides.
-      // The instantiation above is still a real smoke check.
-      console.warn('[smoke] ConceptHelpComponent initial render skipped:', (e as Error).message);
-    }
-    expect(fixture.componentInstance).toBeTruthy();
+    fixture.componentRef.setInput('concept', concept);
+    fixture.detectChanges();
+    const trigger = fixture.nativeElement.querySelector('button');
+    expect(trigger.textContent.trim()).toBe(symbol);
+    expect(getComputedStyle(trigger).borderRadius).toBe('var(--studio-compat-radius-6)');
   });
 });

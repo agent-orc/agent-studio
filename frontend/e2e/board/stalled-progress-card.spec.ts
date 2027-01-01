@@ -3,6 +3,8 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTheme } from '../helpers/theme';
 import { captureLocalAxeContrast } from '../helpers/local-axe-contrast';
+import { openSidebarItem } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const EVIDENCE_DIR = process.env.JOB_RESULTS_DIR ?? 'test-results';
 const EVIDENCE_PHASE = process.env.CONTRAST_EVIDENCE_PHASE ?? 'after';
@@ -78,6 +80,7 @@ function groupedPayload() {
 async function installRoutes(page: Page): Promise<void> {
   await page.route('**/api/**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined));
+  await stubMockedStudioSession(page);
   await page.route('**/api/usage/cockpit**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
       snapshotVersion: 1, workspaceId: '', timeZone: 'Europe/Berlin', weekStart: 1,
@@ -147,7 +150,7 @@ test('stalled Progress cards and lane subset are visible at a glance', async ({ 
   await page.goto('/#/board');
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
   await page.getByTestId('error-dialog-overlay').evaluateAll((nodes) => nodes.forEach((node) => node.remove()));
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
+  await openSidebarItem(page, 'taskboard');
 
   const lane = page.locator('[data-testid="lane-3-progress"]');
   await expect(lane).toBeVisible();

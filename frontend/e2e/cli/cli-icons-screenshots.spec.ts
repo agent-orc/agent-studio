@@ -12,14 +12,14 @@ test.describe('CLI icons — screenshots @screenshots', () => {
 
     // 1) CLI-Management cards (cost overview) in the workspace-settings home
     await page.goto('/');
-    await page.getByTestId('studio-titlebar-settings').click();
+    await page.getByTestId('studio-nav-settings').click();
     await page.getByTestId('workspace-settings-rail-caps').click();
     const overlay = page.getByTestId('cli-admin-overlay');
     await overlay.waitFor();
     // Wait briefly so quota cards have a chance to populate.
     await page.waitForTimeout(800);
     await overlay.screenshot({ path: 'test-results/screenshots/quota-strip.png' });
-    await page.getByTestId('workspace-settings-close').click();
+    await page.getByTestId('studio-nav-taskboard').click();
 
     // 2) Job board with preview cards
     await page.screenshot({ path: 'test-results/screenshots/board.png', fullPage: false });

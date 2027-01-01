@@ -22,7 +22,7 @@ public sealed partial class WorkspaceArtifactPushWorker
         string? Error);
 
     private bool CanReplay(WorkspaceArtifactPushRequest request, PushGitResult result) =>
-        _git != null && request.Sha != null && IsNonFastForwardRejection(result.Error);
+        request.AllowReplay && _git != null && request.Sha != null && IsNonFastForwardRejection(result.Error);
 
     internal static bool IsNonFastForwardRejection(string? error) =>
         error != null

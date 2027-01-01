@@ -1,6 +1,6 @@
 import type { FileGenerationMeta } from '../../../models/task.model';
-import type { TokenPriceBasis } from '../../tokens/services/cost-breakdown.service';
-import { formatTokenCostUsd } from '../../tokens/token-cost-tooltip.util';
+import type { TokenPriceBasis } from '../../../domain/tokens/token-price-basis';
+import { formatTokenCostUsd } from '../../../domain/tokens/token-cost-tooltip.util';
 
 export interface GeneratedFileProvenanceView {
   /** Compact one-line summary, kept stable for back-compat callers. */

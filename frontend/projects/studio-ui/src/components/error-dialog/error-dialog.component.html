@@ -11,6 +11,29 @@
       <p class="error-dialog__next" data-testid="error-dialog-next-action">{{ refusal.nextAction }}</p>
     </div>
 
+    @if (override(); as action) {
+      @if (overrideOpen()) {
+        <form class="error-dialog__override" id="error-dialog-override-form" data-testid="error-dialog-override-form"
+              (submit)="submitOverride($event)">
+          <label class="app-dialog__typed">
+            <span class="app-dialog__typed-label">{{ action.reasonPrompt }}</span>
+            <input class="app-dialog__typed-input app-dialog__typed-input--prose"
+                   type="text"
+                   data-testid="error-dialog-override-reason"
+                   aria-describedby="error-dialog-override-hint"
+                   [attr.aria-invalid]="overrideError() ? 'true' : null"
+                   [disabled]="overrideBusy()"
+                   [value]="overrideReason()"
+                   (input)="overrideReason.set($any($event.target).value)" />
+            <span class="app-dialog__typed-label" id="error-dialog-override-hint">At least {{ action.minReasonLength }} characters.</span>
+          </label>
+          @if (overrideError(); as failure) {
+            <p class="error-dialog__override-error" role="alert" data-testid="error-dialog-override-error">{{ failure }}</p>
+          }
+        </form>
+      }
+    }
+
     <button type="button"
             class="error-dialog__disclosure"
             data-testid="error-dialog-technical-toggle"
@@ -37,8 +60,24 @@
     }
 
     <div footer>
-      <button class="btn btn--primary" type="button" data-testid="error-dialog-dismiss"
-              (click)="closeRequest.emit()">Close</button>
+      @if (override(); as action) {
+        @if (overrideOpen()) {
+          <button class="btn btn--ghost" type="button" data-testid="error-dialog-dismiss"
+                  (click)="closeRequest.emit()">Close</button>
+          <button class="btn btn--danger" type="submit" form="error-dialog-override-form"
+                  data-testid="error-dialog-override-submit"
+                  [disabled]="!overrideReasonUsable() || overrideBusy()"
+                  [attr.aria-busy]="overrideBusy() ? 'true' : null">{{ action.submitLabel }}</button>
+        } @else {
+          <button class="btn" type="button" data-testid="error-dialog-override"
+                  (click)="openOverride()">{{ action.actionLabel }}</button>
+          <button class="btn btn--primary" type="button" data-testid="error-dialog-dismiss"
+                  (click)="closeRequest.emit()">Close</button>
+        }
+      } @else {
+        <button class="btn btn--primary" type="button" data-testid="error-dialog-dismiss"
+                (click)="closeRequest.emit()">Close</button>
+      }
     </div>
   </app-dialog>
 } @else {

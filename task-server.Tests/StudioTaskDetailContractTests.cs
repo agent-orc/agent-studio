@@ -143,7 +143,7 @@ public sealed class StudioTaskDetailContractTests
         return client;
     }
 
-    private sealed class BearerFactory(string dataDirectory) : WebApplicationFactory<Program>
+    private sealed class BearerFactory(string dataDirectory) : InitializedTaskServerFactory(dataDirectory)
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -151,7 +151,7 @@ public sealed class StudioTaskDetailContractTests
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
                 new Dictionary<string, string?>
                 {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
+                    ["TaskServer:DataDirectory"] = DataDirectory,
                     ["TaskServer:ListenUrl"] = string.Empty,
                     ["TaskServer:RetentionSchedulerEnabled"] = "false",
                     ["AUTH"] = "bearer",

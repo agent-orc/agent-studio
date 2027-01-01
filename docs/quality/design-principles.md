@@ -215,13 +215,7 @@ If the answer to (1) or (2) is no, redesign. If (3) is yes, suppress the new sig
 
 The chat is the content; everything around it is chrome. The user's cost when chrome grows is real and continuous: every extra row of headers pushes the conversation further from the top of the viewport, and on a long task the user pays that cost on every scroll-to-top. The bar is VS Code, which has spent twenty years tuning the editor-versus-chrome ratio for the same shape of work.
 
-The rules:
-
-- **Chrome above the chat reads in tens of pixels, not hundreds.** Title bar 30 px. Tab bar 30 px. Per-pane header 28 px. Padding 6 px / 12 px. Borders are 1 px hairlines, never decorative frames.
-- **Persistent navigation lives at the edges, not above the content.** Project switcher, owner filter, runs counter, model select, and dev tools belong in an activity bar (left rail) or a status bar (bottom strip), not stacked on top of the conversation.
-- **Meta information is opt-in.** The user opted into a chat-first reading mode by opening the task. Telemetry chips, session ids, token totals, and rate-limit windows are valuable evidence but stay collapsed by default; an "i" affordance reveals them on demand. Reflexively showing them in the header is a regression.
-- **Tabs replace breadcrumbs once two tasks are open.** A 30-px tab strip with kind icon + slug + close button beats a stack of breadcrumb rows; it is also how every code editor handles the same problem.
-- **Persisted layout state survives reloads.** Pane widths, side-bar widths, meta-pane open state, and the active tab are all in `localStorage` because the user expects their workspace to look the same when they come back.
+The rule is [DR-24](design/studio-design-rules.md#dr-24-chrome-stays-dense): chrome heights in tens of pixels, persistent navigation at the edges, opt-in meta information, tabs instead of breadcrumbs once two tasks are open, and layout state that survives reloads.
 
 The first slice ships behind the `Frontend:VsCodeLayout` feature flag, default off; the spec and per-element migration map lived in the `mockups/vscode-layout/` family (retired 2026-07 as design history). When you add a new chrome element, check both: (a) does it survive the density rule, and (b) is there already a taxonomy entry for the destination it belongs in.
 
@@ -257,14 +251,12 @@ When you add a new lane, change a column width, or adjust the card stack, check 
 
 ## Motion
 
-Motion has to feel correct, not just be technically present. The rules below come out of repeated regressions where transient overlays read as a "flash" because the user's eye picked up the lift and the snap-off as two distinct events.
+Motion has to feel correct, not just be technically present. The rules, [DR-25](design/studio-design-rules.md#dr-25-motion-never-flashes) and [DR-10](design/studio-design-rules.md#dr-10-animations-stop-under-reduced-motion), come out of repeated regressions where transient overlays read as a "flash" because the user's eye picked up the lift and the snap-off as two distinct events. How the board implements them:
 
-- **Drag-and-drop never changes brightness on the card or its column.** Only `opacity`, `transform`, and (for hover depth) `box-shadow` may animate during drag-and-drop. `background`, `background-color`, and `filter` are off-limits; transient overlays that snap off on drop register as a flash.
 - **Drop-zone activation fades in via `opacity 0 -> 1`** over ~120 ms, not via a `background` transition that ramps a colour. Glows that leak past the strip's bounds via `box-shadow` are equivalent to a colour ramp and are not allowed.
 - **Drop is optimistic.** The new position is in the DOM within one animation frame of the drop event. The reorder POST is fire-and-forget; the layer that pins this lives in `JobService` (`pendingPersistCount`, `applyOptimisticReorder`, `applyOptimisticMove`). The user-visible card never round-trips through the server before settling.
 - **Sibling reflow uses `transform`.** When a card lands and the rest of the column has to make space, the rhythm is `transition: transform 180ms cubic-bezier(0, 0, 0.2, 1)` (compositor-only, GPU-friendly). `top` / `margin` would trigger layout and break the rhythm.
 - **The drag source eases its opacity restore on release.** The browser's native drag handling drops the source to ~50% opacity, then snaps back to 100% on drop. We tame the snap with a controlled class (`app-job-card.drag-source`) so the source eases back to full opacity instead of popping.
-- **Reduced-motion is honoured.** Under `@media (prefers-reduced-motion: reduce)` the card's transition list, the drop-zone bar's transition, and the drag-source restore all collapse to zero duration. The optimistic state change still applies; only the easing disappears.
 - **Reconcile without re-rendering the lane.** When the server confirms a move, patch the affected rows in place. Re-setting the entire `grouped` snapshot collapses transitions because the DOM nodes are recreated.
 
 The contract is pinned by `frontend/e2e/dnd-no-flash.spec.ts`. When you change drag-and-drop styling, run that spec and add an assertion if your change introduces a new transition surface.

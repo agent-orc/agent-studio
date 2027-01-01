@@ -132,9 +132,9 @@ public sealed class ReleasePageProjectionTests : IDisposable
     [InlineData("agent-rules/core.md", "instruction", "rule", "none", null)]
     [InlineData("prompts/runtime/coding.md", "instruction", "prompt", "prompts", null)]
     [InlineData("backend/Policies/prompt-rules/card-writing-guide.md", "instruction", "prompt", "prompts", null)]
-    [InlineData("backend/Policies/personas/dispatcher.role.v1.json", "instruction", "charter", "none", null)]
-    [InlineData("backend/Policies/personas/historian.persona.json", "persona", "persona", "persona", "historian")]
-    public void Paths_sort_into_documents_instructions_and_personas(string path, string group, string kind,
+    [InlineData("backend/Policies/team-members/dispatcher.role.v1.json", "instruction", "charter", "none", null)]
+    [InlineData("backend/Policies/team-members/historian.team-member.json", "team-member", "team-member", "team-member", "historian")]
+    public void Paths_sort_into_documents_instructions_and_teamMembers(string path, string group, string kind,
         string link, string? target)
         => Assert.Equal(new ReleaseChangedPath(group, kind, path, "changed", null, link, target),
             ReleaseChangeClassifier.Classify(new GitPathChange("M", path)));
@@ -143,8 +143,8 @@ public sealed class ReleasePageProjectionTests : IDisposable
     [InlineData("docs/assets/diagram.png")]
     [InlineData("docs/operator-persona/workbench.json")]
     [InlineData("prompts/runtime/coding.meta.json")]
-    [InlineData("backend/Policies/personas/revisions.lock.json")]
-    [InlineData("backend/Policies/personas/dispatcher.grants.v1.json")]
+    [InlineData("backend/Policies/team-members/revisions.lock.json")]
+    [InlineData("backend/Policies/team-members/dispatcher.grants.v1.json")]
     [InlineData("backend/Features/Deploy/DeployService.cs")]
     public void Assets_sidecars_and_product_code_are_not_listed(string path)
         => Assert.Null(ReleaseChangeClassifier.Classify(new GitPathChange("M", path)));
@@ -192,8 +192,8 @@ public sealed class ReleasePageProjectionTests : IDisposable
                 ],
                 [new ReleaseChangedPath("instruction", "agent-doc", "AGENTS.md", "changed", null, "steering", null)],
                 [
-                    new ReleasePersonaRevision("historian", "Historian", "2026.11.1", "2026.12.1", "changed"),
-                    new ReleasePersonaRevision("scout", "Scout", null, "2026.12.1", "added"),
+                    new ReleaseTeamMemberRevision("historian", "Historian", "2026.11.1", "2026.12.1", "changed"),
+                    new ReleaseTeamMemberRevision("scout", "Scout", null, "2026.12.1", "added"),
                 ]));
 
         Assert.Equal("""
@@ -223,7 +223,7 @@ public sealed class ReleasePageProjectionTests : IDisposable
 
             - Changed agent doc `AGENTS.md`
 
-            ### Personas
+            ### Team members
 
             - Historian (`historian`): revision 2026.11.1 to 2026.12.1
             - Scout (`scout`): added at revision 2026.12.1
@@ -234,7 +234,7 @@ public sealed class ReleasePageProjectionTests : IDisposable
 
     [Theory]
     [InlineData(ReleasePageChangeStates.FirstRelease, "This is the first release of its channel")]
-    [InlineData(ReleasePageChangeStates.Unavailable, "Documents, instructions and personas: not compared (Git is down).")]
+    [InlineData(ReleasePageChangeStates.Unavailable, "Documents, instructions and team members: not compared (Git is down).")]
     public void Changelog_section_says_why_changes_are_missing(string state, string expected)
     {
         var page = new ReleasePageView(new ReleasePageRef("r1", "0.9.6", "abc1234", "default", T0), null, true, [], [],
@@ -252,11 +252,11 @@ public sealed class ReleasePageProjectionTests : IDisposable
         var diffs = 0;
         var store = new DeployStore(new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build());
-        var personas = new Dictionary<(string Commit, string Path), string>
+        var teamMembers = new Dictionary<(string Commit, string Path), string>
         {
-            [(from, "backend/Policies/personas/historian.persona.json")] = """{"title":"Historian","revision":"2026.11.1"}""",
-            [(to, "backend/Policies/personas/historian.persona.json")] = """{"title":"Historian","revision":"2026.12.1"}""",
-            [(to, "backend/Policies/personas/scout.persona.json")] = """{"title":"Scout","revision":"2026.12.1"}""",
+            [(from, "backend/Policies/team-members/historian.team-member.json")] = """{"title":"Historian","revision":"2026.11.1"}""",
+            [(to, "backend/Policies/team-members/historian.team-member.json")] = """{"title":"Historian","revision":"2026.12.1"}""",
+            [(to, "backend/Policies/team-members/scout.team-member.json")] = """{"title":"Scout","revision":"2026.12.1"}""",
         };
         IReadOnlyList<string>? pathspecs = null;
         var index = new ReleaseChangeIndex(store, new FakeTimeProvider(new DateTimeOffset(T0)), NullLogger.Instance,
@@ -269,14 +269,14 @@ public sealed class ReleasePageProjectionTests : IDisposable
                         new GitPathChange("M", "docs/operations/setup/runbook.md"),
                         new GitPathChange("R", "docs/operations/setup/start.md", "docs/operations/setup/first-steps.md"),
                         new GitPathChange("A", ".agents/skills/release/SKILL.md"),
-                        new GitPathChange("M", "backend/Policies/personas/historian.persona.json"),
-                        new GitPathChange("A", "backend/Policies/personas/scout.persona.json"),
-                        new GitPathChange("M", "backend/Policies/personas/revisions.lock.json"),
+                        new GitPathChange("M", "backend/Policies/team-members/historian.team-member.json"),
+                        new GitPathChange("A", "backend/Policies/team-members/scout.team-member.json"),
+                        new GitPathChange("M", "backend/Policies/team-members/revisions.lock.json"),
                         new GitPathChange("M", "docs/assets/diagram.png"),
                     ]
                     : null;
             },
-            (repo, commit, path) => personas.GetValueOrDefault((commit, path)));
+            (repo, commit, path) => teamMembers.GetValueOrDefault((commit, path)));
 
         var first = index.Read("demo", "/repo", from, to);
         Assert.Equal((null, ReleasePageChangeStates.Pending), (first.Changes, first.State));
@@ -289,10 +289,10 @@ public sealed class ReleasePageProjectionTests : IDisposable
             changes!.Paths.Select(path => path.Path));
         Assert.Equal(
             [
-                new ReleasePersonaRevision("historian", "Historian", "2026.11.1", "2026.12.1", "changed"),
-                new ReleasePersonaRevision("scout", "Scout", null, "2026.12.1", "added"),
+                new ReleaseTeamMemberRevision("historian", "Historian", "2026.11.1", "2026.12.1", "changed"),
+                new ReleaseTeamMemberRevision("scout", "Scout", null, "2026.12.1", "added"),
             ],
-            changes.Personas);
+            changes.TeamMembers);
         Assert.Equal(1, diffs);
         Assert.Equal(changes.Paths, new ReleaseChangeIndex(store, new FakeTimeProvider(), NullLogger.Instance,
             (_, _, _, _) => throw new InvalidOperationException("A stored set is never compared again."),

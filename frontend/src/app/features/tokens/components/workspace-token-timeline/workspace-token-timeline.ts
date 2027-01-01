@@ -1,3 +1,4 @@
+import { TooltipDirective } from 'coding-agent-chat/shared';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import {
   ChangeDetectionStrategy,
@@ -17,9 +18,10 @@ import { formatCompactTokens, formatCompactUsd } from '../../token-number-format
 import { colorForProject } from './workspace-token-timeline-color.util';
 import { BetterCandidateUsageReportComponent } from '../better-candidate-usage-report/better-candidate-usage-report.component';
 import { WorkspaceTokenModelTableComponent } from '../workspace-token-model-table/workspace-token-model-table.component';
-import type { UsageLedgerScope } from '../../../usage-cockpit';
+import type { UsageLedgerScope } from '../../../../core/navigation/usage-ledger-hash';
 import { Subscription } from 'rxjs';
 import { formatAgo, formatBucketRange, formatTime, pad2 } from './workspace-token-timeline-format.util';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 const STORAGE_DISABLED_KEY = 'workspaceTokens.disabledProjects';
 const STORAGE_WINDOW_KEY = 'workspaceTokens.windowHours';
@@ -63,7 +65,7 @@ interface BucketSegment {
 @Component({
   selector: 'app-workspace-token-timeline',
   standalone: true,
-  imports: [SegmentedControlComponent, BetterCandidateUsageReportComponent, WorkspaceTokenModelTableComponent],
+  imports: [TooltipDirective, IconComponent, SegmentedControlComponent, BetterCandidateUsageReportComponent, WorkspaceTokenModelTableComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workspace-token-timeline.html',
   styleUrl: './workspace-token-timeline.scss'

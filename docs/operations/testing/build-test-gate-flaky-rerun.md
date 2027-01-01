@@ -32,8 +32,11 @@ most one targeted re-run before it blocks the merge:
    Any selection filter the staged planner had added is replaced, not extended.
 3. **Green re-run** - the gate passes. The names are recorded as flaky; nothing
    is absorbed silently.
-4. **Second red** - the original red is the verdict. The merge is rolled back
-   exactly as before.
+4. **Second red** - the original red is the verdict. If both completed
+   executions report the same non-quarantined failed test and neither run
+   aborted, the gate records a product diagnosis and skips the baseline and
+   clean-candidate repeat. An unconfirmed red retains the existing diagnostic
+   workflow.
 
 The decision is `GateFlakyRerunPolicy.Decide`. It declines the re-run, leaving
 the original red standing, when any of these hold:
@@ -66,7 +69,10 @@ The re-run is charged to the **same** gate-run budget
 allowance and does not itself extend the gate. With no budget left the gate does
 not re-run and the original red stands. The separate contention allowance below
 can extend an active verification command only while no failed test has been
-observed.
+observed. Single-host full gates with parallel groups use their original allowance because
+concurrent sibling stages can otherwise be mistaken for external contention.
+When the dispatcher's recent median exceeds that allowance, the worker logs
+the estimate, budget and selected suites before verification preparation.
 
 In practice the re-run costs a test pass, not a build: `--no-build` reuses the
 artifacts the red run already produced.
@@ -171,7 +177,11 @@ labelled; an empty report says no completed timings were available.
 For a single filterable `dotnet test` invocation the gate adds a TRX logger and
 normal console verbosity. Each command uses a unique filename prefix in the OS
 temporary directory; its TRX files are parsed and removed after extracting
-evidence without creating or deleting task-folder structure. Streaming console
+evidence without creating or deleting task-folder structure. Each process's
+`FailureMessages` in `resource-evidence.json` retains the TRX error message
+(up to 2,048 characters) and the first five stack lines (up to 2,048
+characters), with truncation marked. This includes failed attempts whose
+re-run passed, independently of the last-300-lines output. Streaming console
 timings survive a cutoff before TRX can be finalized. Existing Vitest console
 collection/test timings are read directly. Arbitrary chained shell commands are
 not rewritten; they contribute whichever timings they emit. No durations are

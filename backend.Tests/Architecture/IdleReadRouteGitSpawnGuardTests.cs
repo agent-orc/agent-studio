@@ -7,6 +7,7 @@ using AgentStudio.Git;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace AgentStudio.Tests.Architecture;
@@ -31,6 +32,8 @@ public sealed class IdleReadRouteGitSpawnGuardTests : IAsyncLifetime
     private const string Summary = "/api/git/summary";
     private readonly string _root = Path.Combine(Path.GetTempPath(), "idle-read-guard-" + Guid.NewGuid().ToString("N"));
     private readonly RecordingObserver _observer = new();
+    // The clock of the Git read caches only; the rest of the host keeps its own.
+    private readonly FakeTimeProvider _gitClock = new(DateTimeOffset.Parse("2026-11-15T12:00:00Z"));
     private string Repo => Path.Combine(_root, "repo");
     private string WatchPath => Path.Combine(_root, "workspace", "projects", ProjectName.ToLowerInvariant());
     private Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program>? _factory;
@@ -97,6 +100,7 @@ public sealed class IdleReadRouteGitSpawnGuardTests : IAsyncLifetime
                 // Disable hosted workers. Direct catalogue startup reads still run.
                 TestHostFactory.RemoveBackgroundHostedServices(services);
                 services.AddSingleton<IGitReadRequestObserver>(_observer);
+                services.AddSingleton(sp => ActivatorUtilities.CreateInstance<GitService>(sp, (TimeProvider)_gitClock));
             });
         });
         _client = _factory.CreateClient();
@@ -115,7 +119,7 @@ public sealed class IdleReadRouteGitSpawnGuardTests : IAsyncLifetime
         await Get(Feed);
         Assert.True(Services.GetRequiredService<ProjectDocsService>().PreloadWikiContent(ProjectName));
         var warm = await Get(Feed);
-        Services.GetRequiredService<GitService>().ExpireShortLivedProbesForTesting();
+        ExpireShortLivedGitReads();
         await Get(Feed);
 
         AssertNoSpawns(Feed, expectedRequests: 3);
@@ -135,7 +139,7 @@ public sealed class IdleReadRouteGitSpawnGuardTests : IAsyncLifetime
         await Get(Summary);
         await git.RefreshSummariesAsync().WaitAsync(CompletionTimeout);
         var warm = await Get(Summary);
-        git.ExpireShortLivedProbesForTesting();
+        ExpireShortLivedGitReads();
         await Get(Summary);
 
         AssertNoSpawns(Summary, expectedRequests: 3);
@@ -170,6 +174,13 @@ public sealed class IdleReadRouteGitSpawnGuardTests : IAsyncLifetime
     }
 
     private IServiceProvider Services => _factory!.Services;
+
+    /// <summary>
+    /// Stands for the minutes between two live reads of an unchanged
+    /// repository: HEAD and ref SHAs, status and hygiene expire, every answer
+    /// keyed by an observed commit stays.
+    /// </summary>
+    private void ExpireShortLivedGitReads() => _gitClock.Advance(GitReadCache.LongestProbeTtl + TimeSpan.FromSeconds(1));
 
     private async Task<string> Get(string url)
     {

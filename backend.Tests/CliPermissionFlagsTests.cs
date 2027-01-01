@@ -55,23 +55,42 @@ public sealed class CliPermissionFlagsTests
     public void Codex_Custom_InjectsNothing()
         => Assert.Empty(CliPermissionFlags.For(CliTypes.Codex, CliPermissionModes.Custom));
 
+    // Studio's stored "gemini" id runs agy print mode, so it reports the agy
+    // descriptor's flags. CodingAgentRunner 0.9.0 no longer knows "gemini".
     [Fact]
-    public void Gemini_Yolo_MatchesHistoricSkipTrustY()
+    public void Gemini_Yolo_UsesTheAgyDescriptor()
         => Assert.Equal(
-            ["--skip-trust", "-y"],
+            ["--dangerously-skip-permissions"],
             CliPermissionFlags.For(CliTypes.Gemini, CliPermissionModes.Yolo));
 
     [Fact]
-    public void Gemini_WorkspaceWrite_AutoEditAndKeepsSkipTrust()
+    public void Gemini_WorkspaceWrite_RunsAgyInAutoModeInTheSandbox()
         => Assert.Equal(
-            ["--skip-trust", "--approval-mode", "auto_edit"],
+            ["--mode", "auto", "--sandbox"],
             CliPermissionFlags.For(CliTypes.Gemini, CliPermissionModes.WorkspaceWrite));
 
     [Fact]
-    public void Gemini_Custom_StillSkipsTrustToAvoidHang()
+    public void Gemini_ReadOnly_RunsAgyInPlanMode()
         => Assert.Equal(
-            ["--skip-trust"],
-            CliPermissionFlags.For(CliTypes.Gemini, CliPermissionModes.Custom));
+            ["--mode", "plan"],
+            CliPermissionFlags.For(CliTypes.Gemini, CliPermissionModes.ReadOnly));
+
+    [Fact]
+    public void Gemini_Custom_InjectsNothing()
+        => Assert.Empty(CliPermissionFlags.For(CliTypes.Gemini, CliPermissionModes.Custom));
+
+    [Fact]
+    public void Gemini_ResolvesTheAgyDescriptorFlags()
+    {
+        // CodingAgentRunner 0.9.0 removed the Gemini CLI. Studio's persisted
+        // "gemini" id launches Antigravity through the agy descriptor, so its
+        // flags come from that descriptor and never from a Claude fallback.
+        var flags = CliPermissionFlags.For(
+            GenericCliExecutionService.CarCliTypeFor(CliTypes.Gemini), CliPermissionModes.Yolo);
+
+        Assert.Equal(["--dangerously-skip-permissions"], flags);
+        Assert.Equal(CliTypes.Agy, GenericCliExecutionService.CarCliTypeFor(CliTypes.Gemini));
+    }
 
     [Fact]
     public void NullMode_NormalizesToYolo_PreservingHistoricBehaviour()

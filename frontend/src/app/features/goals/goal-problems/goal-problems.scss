@@ -1,0 +1,27 @@
+@use '../../../../styles/work-panel' as work;
+
+// U4 problems and decisions (AGT-5289): one flat panel in three parts;
+// state reads from the status indicator (DR-5), history stays quiet (DR-15).
+:host { display: block; min-width: 0; }
+
+.problems { @include work.panel; }
+.problems__head { @include work.panel-head; flex-wrap: wrap; align-items: baseline; }
+.problems__head h2 { @include work.panel-title; }
+.problems__meta { @include work.panel-sub; }
+
+.problems__sub { display: flex; flex-direction: column; gap: var(--studio-spacing-2); min-width: 0; padding-top: var(--studio-spacing-3); border-top: 1px solid var(--studio-border-muted); }
+.problems__sub h3 { margin: 0; }
+.problems__head + .problems__sub { padding-top: 0; border-top: 0; }
+
+.problems__items { display: flex; flex-direction: column; gap: var(--studio-spacing-3); margin: 0; padding: 0; list-style: none; }
+.problems__item { display: flex; flex-direction: column; gap: var(--studio-spacing-1); min-width: 0; }
+.problems__line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-1) var(--studio-spacing-2); min-width: 0; }
+
+.problems__ref { color: var(--studio-fg-muted); font-family: var(--font-mono); font-size: var(--studio-font-size-sm); font-variant-numeric: tabular-nums; }
+a.problems__ref { @include work.link; font-family: var(--font-mono); }
+
+.problems__title { min-width: 0; color: var(--studio-fg-strong); font-weight: 600; overflow-wrap: anywhere; }
+
+.problems__fine { margin: 0; color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); font-variant-numeric: tabular-nums; }
+.problems__error { display: flex; flex-direction: column; gap: var(--studio-spacing-2); }
+.problems__error p { margin: 0; }

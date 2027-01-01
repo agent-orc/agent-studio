@@ -4,8 +4,8 @@ using AgentStudio.Security;
 namespace AgentStudio.Dispatch;
 
 public sealed record DispatchWeightsRequest(IReadOnlyDictionary<string, int> Weights, double Gate = 0.8, string? Reason = null);
-public sealed record DispatchExplanationRatingRequest(string EntryId, string Persona, double Score);
-public sealed record DispatchLeaseControlRequest(string Action, long Fence, string? Persona = null, string? GuardId = null);
+public sealed record DispatchExplanationRatingRequest(string EntryId, string TeamMember, double Score);
+public sealed record DispatchLeaseControlRequest(string Action, long Fence, string? TeamMember = null, string? GuardId = null);
 
 public static class DispatchReviewEndpoints
 {
@@ -22,7 +22,7 @@ public static class DispatchReviewEndpoints
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
             if (request.Action is not ("pin" or "stop" or "undo-guard"))
                 return Results.BadRequest(new { error = "Use pin, stop or undo-guard." });
-            try { return Results.Ok(scheduler.Refresh(entry.Name, action: request.Action, persona: request.Persona,
+            try { return Results.Ok(scheduler.Refresh(entry.Name, action: request.Action, teamMember: request.TeamMember,
                 expectedFence: request.Fence, expectedGuard: request.GuardId, actor: owner.User.Id)); }
             catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
             catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
@@ -64,7 +64,7 @@ public static class DispatchReviewEndpoints
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
             try
             {
-                var rating = new DispatchExplanationRating(request.EntryId, request.Persona, request.Score, owner.User.Id, time.GetUtcNow());
+                var rating = new DispatchExplanationRating(request.EntryId, request.TeamMember, request.Score, owner.User.Id, time.GetUtcNow());
                 store.RateExplanation(entry.Name, rating);
                 return Results.Ok(rating);
             }

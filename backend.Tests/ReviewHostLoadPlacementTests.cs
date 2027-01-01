@@ -230,6 +230,53 @@ public sealed class ReviewHostLoadPlacementTests : IDisposable
         Assert.Equal(Contract.ReviewHostPlacementReasons.NoOtherHost, claim.Placement!.Reason);
     }
 
+    // AGT-5630: on 28 December 2026 runner-01 was draining, its own claims were
+    // refused, and KORI still held its reviews for it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Draining_alternative_does_not_hold_the_review_from_its_coding_host(bool switchStarted)
+    {
+        using var factory = BuildFactory();
+        using var http = Client(factory);
+        var attempt = SeedReview(factory.Services);
+        await RegisterAsync(http, Runner01Review, Runner01, Idle());
+        await RegisterAsync(http, KoriReview, CodingHost, Idle());
+        RegisterIdentity(factory.Services, Runner01Review);
+        await PostClientAsync(http, Runner01Review, "drain");
+        if (switchStarted) await PostClientAsync(http, Runner01Review, "deploy-switch");
+        Assert.Equal(Contract.ReviewClaimEmptyReasons.ExecutorDraining, (await ClaimAsync(http, Runner01Review)).Reason);
+
+        var claim = await ClaimAsync(http, KoriReview);
+
+        Assert.True(claim.Status == "claimed", claim.Message ?? claim.Reason);
+        Assert.Equal(attempt, claim.Attempt!.AttemptId);
+        Assert.Equal(CodingHost, claim.Lease!.HostId);
+        Assert.Equal(Contract.ReviewHostPlacementReasons.NoOtherHost, claim.Placement!.Reason);
+    }
+
+    [Fact]
+    public async Task Resumed_alternative_is_preferred_again()
+    {
+        using var factory = BuildFactory();
+        using var http = Client(factory);
+        SeedReview(factory.Services);
+        await RegisterAsync(http, Runner01Review, Runner01, Idle());
+        await RegisterAsync(http, KoriReview, CodingHost, Idle());
+        RegisterIdentity(factory.Services, Runner01Review);
+        await PostClientAsync(http, Runner01Review, "drain");
+        await PostClientAsync(http, Runner01Review, "deploy-switch");
+        await PostClientAsync(http, Runner01Review, "resume");
+
+        var claim = await ClaimAsync(http, KoriReview);
+
+        Assert.Equal("empty", claim.Status);
+        Assert.Equal(Contract.ReviewClaimEmptyReasons.DifferentHostPreferred, claim.Reason);
+        var other = await ClaimAsync(http, Runner01Review);
+        Assert.True(other.Status == "claimed", other.Message ?? other.Reason);
+        Assert.Equal(Runner01, other.Lease!.HostId);
+    }
+
     [Theory]
     [InlineData(false, false, true, false, ReviewHostPlacementDecisionName.Yield)]
     [InlineData(false, false, true, true, ReviewHostPlacementDecisionName.Admit)]
@@ -304,6 +351,17 @@ public sealed class ReviewHostLoadPlacementTests : IDisposable
             new Contract.ReviewClaimRequest(runner, runner + ":1"));
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
         return (await response.Content.ReadFromJsonAsync<Contract.ReviewClaimResponse>())!;
+    }
+
+    // The drain is set on the runner's client identity, as on a real host.
+    private static void RegisterIdentity(IServiceProvider services, string runner)
+        => Assert.Equal(runner, services.GetRequiredService<AgentStudio.Clients.ClientIdentityStore>()
+            .Register(new RegisterClientRequest { DisplayName = runner, Kind = "service" }).Id);
+
+    private static async Task PostClientAsync(HttpClient http, string runner, string action)
+    {
+        using var response = await http.PostAsync($"/api/clients/{runner}/{action}", null);
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
     }
 
     private async Task RegisterAsync(HttpClient http, string runner, string host,

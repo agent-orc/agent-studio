@@ -1,3 +1,5 @@
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentStudio.Integration;
 
 /// <summary>
@@ -60,7 +62,8 @@ public sealed partial class MergeIntoDevelopRunner
         string branch,
         string pipelineType,
         DeliveryRefResolution delivery,
-        MergeIntoIntegrationResult result)
+        MergeIntoIntegrationResult result,
+        Func<bool>? settlesConflict)
     {
         var releaseGate = IsReleaseBranch(branch);
         var deliveryShas = ContainedDeliveryShas(repoRoot, delivery, result);
@@ -129,7 +132,8 @@ public sealed partial class MergeIntoDevelopRunner
             // A no-op runs nothing, but "no gate applies to this delivery" is
             // a path classification, not a gate run. It stays an explicit
             // NotApplicable receipt, exactly as before AGT-3103.
-            var (_, scopeVerdict) = VerificationScope(jobId, jobFolderPath, repoRoot, sha!, BuildProfileFor(project));
+            var (_, scopeVerdict) = VerificationScope(
+                project, jobId, jobFolderPath, repoRoot, branch, sha!, BuildProfileFor(project), settlesConflict);
             if (scopeVerdict?.Verdict == BuildTestGateVerdict.NotApplicable)
             {
                 IntegrationGateReceipts.Record(
@@ -150,14 +154,15 @@ public sealed partial class MergeIntoDevelopRunner
                 ? UnresolvedPublicationPaths(sha!)
                 : await RunVerificationGateAsync(
                     project, jobId, jobFolderPath, repoRoot, branch, sha!, releaseGate,
-                    guardPaths is null ? null : tree ?? string.Empty, guardPaths).ConfigureAwait(false);
+                    guardPaths is null ? null : tree ?? string.Empty, guardPaths, settlesConflict).ConfigureAwait(false);
             Volatile.Write(ref _integrationGateHolder, null);
             IntegrationGateReceipts.Record(
                 jobFolderPath,
                 releaseGate ? PreMainTestGateStep : IntegrationGateJournal.PreDevelopBuildGateStep,
                 gate,
                 _timeline,
-                mergeLockWaitMs: releaseGate ? null : _mergeLockWaitMs.Value);
+                mergeLockWaitMs: releaseGate ? null : _mergeLockWaitMs.Value,
+                fallbackQuarantineUnproven: releaseGate ? null : _fallbackQuarantineUnproven.Value);
             if (!releaseGate)
                 IntegrationLaneEvents.Append(jobFolderPath, project, jobId, "gate-finished",
                     level: "full", durationMs: gate.DurationMs, queueWaitMs: gate.GateQueueWaitMs,
@@ -445,7 +450,8 @@ public sealed partial class MergeIntoDevelopRunner
         string sha,
         bool releaseGate,
         string? guardTree,
-        IReadOnlyList<string>? guardPaths)
+        IReadOnlyList<string>? guardPaths,
+        Func<bool>? settlesConflict)
     {
         if (releaseGate)
         {
@@ -454,16 +460,10 @@ public sealed partial class MergeIntoDevelopRunner
             var settings = _projectSettings.Get(project);
             var (timeout, timeoutSource) = ResolveGateTimeout(project, _preMainTimeout);
             return await _preMainTestGate.RunAsync(
-                new BuildTestGateRequest(repoRoot, sha, "merge-into-main")
+                IntegrationGateRequest(repoRoot, sha, "merge-into-main", project, jobId,
+                    jobFolderPath, branch, timeoutSource) with
                 {
-                    Project = project,
-                    JobId = jobId,
-                    Lane = TaskStates.Completed,
                     TestExecution = settings.TestExecution,
-                    JobFolderPath = jobFolderPath,
-                    SubjectRef = branch,
-                    TimeoutBudgetSource = timeoutSource,
-                    InfrastructureTimeout = ResolveGateInfrastructureTimeout(),
                 },
                 settings.BuildProfile,
                 timeout,
@@ -472,7 +472,7 @@ public sealed partial class MergeIntoDevelopRunner
 
         var profile = BuildProfileFor(project);
         var (changedPaths, scopeVerdict) = guardPaths is null
-            ? VerificationScope(jobId, jobFolderPath, repoRoot, sha, profile)
+            ? VerificationScope(project, jobId, jobFolderPath, repoRoot, branch, sha, profile, settlesConflict)
             : (guardPaths, null);
         if (scopeVerdict is not null) return scopeVerdict;
 
@@ -481,17 +481,12 @@ public sealed partial class MergeIntoDevelopRunner
 
         var (preDevelopTimeout, preDevelopTimeoutSource) = ResolveGateTimeout(project, _preDevelopTimeout);
         return await _preDevelopBuildGate.RunAsync(
-            new BuildTestGateRequest(repoRoot, sha, "merge-into-develop-build-gate")
+            IntegrationGateRequest(repoRoot, sha, "merge-into-develop-build-gate", project, jobId,
+                jobFolderPath, branch, preDevelopTimeoutSource) with
             {
-                Project = project,
-                JobId = jobId,
-                Lane = TaskStates.Completed,
                 TestExecution = TestExecutionFor(project),
-                JobFolderPath = jobFolderPath,
-                SubjectRef = branch,
-                TimeoutBudgetSource = preDevelopTimeoutSource,
-                InfrastructureTimeout = ResolveGateInfrastructureTimeout(),
                 BackendGuardTree = guardTree,
+                DiffBaseSha = guardPaths is null ? null : _git.GetFirstParent(repoRoot, sha),
                 OnMachineGateWaiting = IntegrationGateWaiting(jobFolderPath, project, jobId),
                 OnMachineGateAcquired = IntegrationGateAcquired(jobFolderPath, project, jobId),
             },
@@ -510,7 +505,8 @@ public sealed partial class MergeIntoDevelopRunner
     /// MissingSource failure when no trustworthy scope can be derived.
     /// </summary>
     private (IReadOnlyList<string>? ChangedPaths, BuildTestGateResult? Verdict) VerificationScope(
-        string jobId, string jobFolderPath, string repoRoot, string sha, BuildProfile? profile)
+        string project, string jobId, string jobFolderPath, string repoRoot, string branch, string sha,
+        BuildProfile? profile, Func<bool>? settlesConflict)
     {
         var changedPaths = VerificationChangedPaths(repoRoot, jobId, jobFolderPath, sha);
         // An exact delivery range is unavailable for some fast-forwarded
@@ -535,7 +531,8 @@ public sealed partial class MergeIntoDevelopRunner
             });
         }
 
-        if (!PreDevelopBuildGate.AppliesTo(profile, changedPaths, repoRoot))
+        var documentsOnlyReason = DocumentsOnlySkipReason(project, branch, repoRoot, sha, changedPaths, settlesConflict);
+        if (documentsOnlyReason is not null || !PreDevelopBuildGate.AppliesTo(profile, changedPaths, repoRoot))
         {
             // Written as an explicit receipt: "no gate applies" is itself a
             // gate verdict, and the card must be able to name it.
@@ -544,7 +541,8 @@ public sealed partial class MergeIntoDevelopRunner
                 null,
                 0,
                 string.Empty,
-                "No gate applies to the contained delivery: " + PreDevelopBuildGate.NotApplicableReason + ".",
+                "No gate applies to the contained delivery: "
+                    + (documentsOnlyReason ?? PreDevelopBuildGate.NotApplicableReason) + ".",
                 false,
                 false)
             {
@@ -554,6 +552,28 @@ public sealed partial class MergeIntoDevelopRunner
         }
 
         return (changedPaths, null);
+    }
+
+    /// <summary>
+    /// Strategy fast with the post-merge run: why a merge that changes only
+    /// documents has no build gate, or null when the ordinary gate rules decide.
+    /// An unknown or empty diff and a document missing at <paramref name="sha"/>
+    /// keep the gate, because some documents are embedded in assemblies. So does
+    /// a delivery that settles a recorded merge conflict: its publication needs a
+    /// real gate pass.
+    /// </summary>
+    private string? DocumentsOnlySkipReason(string project, string branch, string repoRoot, string sha,
+        IReadOnlyList<string>? changedPaths, Func<bool>? settlesConflict = null)
+    {
+        if (!DocsOnlyDeliveryPolicy.IsDocsOnly(changedPaths) || IsReleaseBranch(branch)) return null;
+        var settings = ProjectSettingsFor(project);
+        if (TestingStrategies.Normalize(TestingStrategies.Resolve(settings)) != TestingStrategies.Fast
+            || PostMergeModeService.Effective(_postMergeMode, project, settings) != IntegrationTestModes.PostMerge
+            || changedPaths!.Any(path => !_git.FileExistsAtCommit(repoRoot, sha, path))
+            || settlesConflict?.Invoke() == true)
+            return null;
+        return $"no gate ran: the delivery changes only documents ({changedPaths!.Count} files); "
+            + "the post-merge run checks the repository rules";
     }
 
     // Integration gates carry no WatchPath, so they stay out of the pipeline-health
@@ -633,12 +653,7 @@ public sealed partial class MergeIntoDevelopRunner
             // advanced since this card's delivery. Include existing stack
             // entry points so a later docs-only ref cannot write a false
             // NotApplicable receipt for earlier code.
-            var anchors = Directory.EnumerateFiles(repoRoot, "*.sln", SearchOption.TopDirectoryOnly)
-                .Concat(Directory.EnumerateFiles(repoRoot, "*.slnx", SearchOption.TopDirectoryOnly))
-                .Select(path => Path.GetRelativePath(repoRoot, path).Replace('\\', '/'))
-                .ToList();
-            if (File.Exists(Path.Combine(repoRoot, "frontend", "package.json")))
-                anchors.Add("frontend/package.json");
+            var anchors = RecoveryBuildAnchors(repoRoot);
             if (deliveryPaths is null && anchors.Count == 0) return null;
             deliveryPaths = (deliveryPaths ?? []).Concat(anchors).ToList();
         }
@@ -647,6 +662,30 @@ public sealed partial class MergeIntoDevelopRunner
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToList();
+    }
+
+    /// <summary>
+    /// Existing stack entry points that scope recovery adds when the delivery
+    /// diff is not fenced: top-level <c>*.sln</c>/<c>*.slnx</c>,
+    /// <c>frontend/package.json</c>, and the files the repository declares as
+    /// <c>integration.buildAnchors</c> in <c>.agent-studio/project.yml</c>
+    /// (GAT-1). A missing or invalid definition declares no anchors, so the
+    /// defaults stay; the gate itself reports the definition problem.
+    /// </summary>
+    internal static List<string> RecoveryBuildAnchors(string repoRoot)
+    {
+        var anchors = Directory.EnumerateFiles(repoRoot, "*.sln", SearchOption.TopDirectoryOnly)
+            .Concat(Directory.EnumerateFiles(repoRoot, "*.slnx", SearchOption.TopDirectoryOnly))
+            .Select(path => Path.GetRelativePath(repoRoot, path).Replace('\\', '/'))
+            .ToList();
+        if (File.Exists(Path.Combine(repoRoot, "frontend", "package.json")))
+            anchors.Add("frontend/package.json");
+        var declared = ProjectDefinitionReader.ReadWorkspace(repoRoot).Definition?.IntegrationBuildAnchors ?? [];
+        foreach (var anchor in declared)
+            if (!anchors.Contains(anchor, StringComparer.Ordinal)
+                && File.Exists(Path.Combine(repoRoot, anchor.Replace('/', Path.DirectorySeparatorChar))))
+                anchors.Add(anchor);
+        return anchors;
     }
 
     private static BuildTestGateResult UnwiredGate(string gateName, string sha)

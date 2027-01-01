@@ -5,6 +5,7 @@ using AgentStudio.Cli;
 using AgentStudio.Pipeline;
 using AgentStudio.Projects;
 using AgentStudio.Runner;
+using AgentStudio.RunnerProtocol;
 
 namespace AgentStudio.Tasks;
 
@@ -46,13 +47,12 @@ public sealed class TaskLiveStatusProjection(
         // the review queue line stays lock-free and costs one read per call.
         BoardAuthoritySnapshot? authority = null;
         IReadOnlyDictionary<string, ReviewQueueEntry>? reviewQueueEntries = null;
-        if (jobList.Any(job => job.State == TaskStates.AutoReview))
-        {
+        if (jobList.Any(job => job.State is TaskStates.AutoReview or TaskStates.Progress))
             authority = attemptAuthority.ReadBoardAuthoritySnapshot();
+        if (jobList.Any(job => job.State == TaskStates.AutoReview))
             reviewQueueEntries = attemptAuthority.ReadReviewQueue();
-        }
         var nowUtc = (time ?? TimeProvider.System).GetUtcNow().UtcDateTime;
-        var reviewHost = authority is null ? null : reviewExecutors.LatestReviewHostTelemetry(nowUtc);
+        var reviewHost = reviewQueueEntries is null ? null : reviewExecutors.LatestReviewHostTelemetry(nowUtc);
 
         foreach (var job in jobList)
         {
@@ -149,14 +149,16 @@ public sealed class TaskLiveStatusProjection(
             .DefaultIfEmpty()
             .Max();
         DateTime? latestEvent = latestStepEvent == default ? null : latestStepEvent;
+        // The claim starts the coding step, but a run without a sign-in runs nothing.
+        var waiting = queue?.State == TaskLiveQueueStates.CapacityWait;
         latestEvent = Max(latestEvent, execution?.StartedAt, job.LastActivity == default ? null : job.LastActivity);
 
         return new TaskLiveStatus
         {
             Attempt = Math.Max(1, (execution?.Attempt ?? 1) + (awaitingFreshAttempt ? 1 : 0)),
-            ActiveStep = active,
+            ActiveStep = waiting ? null : active,
             NextSteps = upcoming,
-            Queue = active is null ? queue : null,
+            Queue = active is null || waiting ? queue : null,
             LatestEventAt = latestEvent,
         };
     }
@@ -176,6 +178,18 @@ public sealed class TaskLiveStatusProjection(
             if (runnerQueue is not null) return runnerQueue;
         }
 
+        if (job.State == TaskStates.Progress && CapacityWaitOf(job, authority, nowUtc) is { } wait)
+            return new TaskLiveQueue
+            {
+                Kind = "runner",
+                State = TaskLiveQueueStates.CapacityWait,
+                ReasonCode = wait.Reason,
+                Reason = wait.Reason == RunCapacityWaitReasons.CodexSignInBusy
+                    ? CodexWaitSentence(job, authority!, nowUtc)
+                    : CapacityWaitSentence(wait.Reason),
+                Since = wait.SinceUtc,
+            };
+
         if (job.State == TaskStates.AutoReview)
         {
             var authorityKey = CanonicalAuthorityKey(job, authority);
@@ -186,7 +200,7 @@ public sealed class TaskLiveStatusProjection(
                 if (authority!.Reviews.TryGetValue(authorityKey, out var activity)) current = activity;
                 if (reviewQueueEntries?.TryGetValue(authorityKey, out var entry) == true) queued = entry;
             }
-            var reviewLine = ReviewQueueFor(
+            return ReviewQueueFor(
                 authorityKey is not null,
                 current,
                 queued,
@@ -195,12 +209,43 @@ public sealed class TaskLiveStatusProjection(
                 nowUtc,
                 reviewHost,
                 configuration is null ? null : AutoReviewStrandingWatchdog.RetryOverdueLimit(configuration),
-                UnclaimableOf(current));
-            return WithIntegrationQueue(reviewLine, integrationQueue?.PositionOf(job.ProjectName, job.Id));
+                UnclaimableOf(current),
+                job.FolderPath,
+                integrationQueue?.PositionOf(job.ProjectName, job.Id));
         }
 
         return null;
     }
+
+    /// <summary>AGT-5481: the sign-in wait the run of a Progress card last reported, while its lease is live.</summary>
+    internal static RunCapacityWaitDto? CapacityWaitOf(TaskInfo job, BoardAuthoritySnapshot? authority, DateTime nowUtc)
+        => authority?.Runs is { } runs && runs.TryGetValue(TaskIdentity.AuthorityKey(job), out var run)
+            && run.State == AttemptLifecycleState.Leased && run.Lease.ExpiresAt > nowUtc
+            ? run.Lease.CapacityWait : null;
+
+    private string CodexWaitSentence(TaskInfo job, BoardAuthoritySnapshot authority, DateTime nowUtc)
+    {
+        var runs = authority.Runs!;
+        var own = runs[TaskIdentity.AuthorityKey(job)].Lease;
+        var host = reviewExecutors.HostIdOf(own.ExecutorId) ?? own.HostId;
+        bool OnHost(string? executor, string? fallback)
+            => string.Equals(executor is null ? fallback : reviewExecutors.HostIdOf(executor) ?? fallback,
+                host, StringComparison.OrdinalIgnoreCase);
+        var coding = runs.Values.Count(run => run.State == AttemptLifecycleState.Leased && run.Lease.ExpiresAt > nowUtc
+            && run.Lease.CapacityWait is null && run.Lease.SignInPool == CliTypes.Codex
+            && OnHost(run.Lease.ExecutorId, run.Lease.HostId));
+        var reviews = authority.Reviews.Values.Where(review => review.State == AttemptLifecycleState.Leased
+            && review.LeaseExpiresAt > nowUtc && review.CodexPlaces > 0 && OnHost(review.ExecutorId, review.HostId))
+            .Sum(review => (long)review.CodexPlaces);
+        return "All places for Codex sign-ins on this host are in use. " + CodexSignInGate.Breakdown(host, coding, reviews);
+    }
+
+    private static string CapacityWaitSentence(string reason) => reason switch
+    {
+        RunCapacityWaitReasons.CodexSignInRequired => "No Codex sign-in on this host is valid.",
+        RunCapacityWaitReasons.ClaudeParallelCap => "The host runs its maximum number of Claude processes.",
+        _ => $"The host has no free sign-in ({reason}).",
+    };
 
     /// <summary>
     /// AGT-4020: a card that sits in the delivery integration queue names its
@@ -279,10 +324,9 @@ public sealed class TaskLiveStatusProjection(
     /// AGT-3094: the queue line of an Auto Review card. A canonical card is
     /// described from its current ReviewAttempt in the authority snapshot, so
     /// a leased review names its actual lease holder and a review that nothing
-    /// will pick up again reads as stalled instead of as a normal wait. Legacy
-    /// cards, and a canonical card whose review already passed and now waits
-    /// on integration, keep the local post-processing wait (AGT-2842, AGT-2860).
-    /// Pure, so every state is pinned directly.
+    /// will pick up again reads as stalled instead of as a normal wait. After
+    /// review, the settlement for this attempt owns the integration wait.
+    /// Older passed reviews keep their local post-processing wait.
     /// </summary>
     internal static TaskLiveQueue? ReviewQueueFor(
         bool canonical,
@@ -293,7 +337,9 @@ public sealed class TaskLiveStatusProjection(
         DateTime nowUtc,
         AgentStudio.TaskServer.Contracts.HostTelemetrySnapshotDto? host = null,
         TimeSpan? retryOverdueLimit = null,
-        TaskLiveReviewUnclaimable? unclaimable = null)
+        TaskLiveReviewUnclaimable? unclaimable = null,
+        string? taskFolder = null,
+        DeliveryIntegrationQueuePosition? integrationPosition = null)
     {
         if (!canonical)
         {
@@ -301,7 +347,7 @@ public sealed class TaskLiveStatusProjection(
                 && (localPosition.HasValue || localWait is not null)
                 && ReviewHostHold(host) is { } hostHold)
                 return new TaskLiveQueue { Kind = "review", Reason = hostHold };
-            return LocalReviewQueue(localPosition, localWait);
+            return WithIntegrationQueue(LocalReviewQueue(localPosition, localWait), integrationPosition);
         }
 
         // A priority-only entry reads as Completed but has no attempt behind it.
@@ -362,10 +408,21 @@ public sealed class TaskLiveStatusProjection(
             };
         }
 
-        if (review.Outcome is ReviewTerminalOutcome.Pass or ReviewTerminalOutcome.IntegrationBranchDefect)
-            return LocalReviewQueue(localPosition, localWait, postReview: true)
-                ?? new TaskLiveQueue { Kind = "review", State = TaskLiveQueueStates.Integration,
-                    Reason = "waiting for delivery integration" };
+        var pendingDelivery = taskFolder is not null && PendingDeliveryFor(taskFolder, review.AttemptId);
+        if (pendingDelivery
+            || review.Outcome is ReviewTerminalOutcome.Pass or ReviewTerminalOutcome.IntegrationBranchDefect)
+        {
+            const string fallback = "waiting for delivery integration";
+            var wait = LocalReviewQueue(localPosition, localWait, postReview: true)
+                ?? new TaskLiveQueue { Kind = "review", State = TaskLiveQueueStates.Integration, Reason = fallback };
+            var line = WithIntegrationQueue(wait, integrationPosition)!;
+            if (!pendingDelivery) return line;
+
+            var followUp = FollowUpFor(taskFolder!, review.AttemptId);
+            if (string.IsNullOrWhiteSpace(followUp)) return line;
+            var reason = line.Reason ?? (line.Position is { } slot ? $"{fallback} at position {slot}" : fallback);
+            return line with { Reason = $"{reason.TrimEnd('.')}. Findings went to {followUp}." };
+        }
 
         var outcome = OutcomeToken(review);
         // AGT-3690: an infrastructure failure names its classification and the
@@ -410,6 +467,28 @@ public sealed class TaskLiveStatusProjection(
             {
                 Lost = lost,
             };
+    }
+
+    private static bool PendingDeliveryFor(string folder, string attemptId)
+    {
+        if (string.IsNullOrWhiteSpace(folder)) return false;
+        var settlement = RemoteDeliverySettlementStore.Read(folder);
+        return settlement is { ShouldIntegrate: true, Stage: RemoteDeliverySettlementStage.IntegrationPending }
+            && RemoteDeliverySettlementStore.MatchesAttempt(settlement, attemptId);
+    }
+
+    private static string? FollowUpFor(string folder, string attemptId)
+    {
+        try
+        {
+            return ReviewRoundBudgetStore.Read(folder).Rounds?
+                .LastOrDefault(round => round?.AttemptId == attemptId)?.FollowUpTaskKey;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SilentCatch.Note(ex, "TaskLiveStatusProjection: follow-up unavailable during the board read");
+            return null;
+        }
     }
 
     private TaskLiveReviewUnclaimable? UnclaimableOf(BoardReviewActivity? review)

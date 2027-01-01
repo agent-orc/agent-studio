@@ -5,7 +5,7 @@ namespace AgentStudio.Deploy;
 /// instance deploy facts fresh: every two minutes, and soon after a report
 /// took a release live (AGT-3879).
 /// </summary>
-public sealed class InstanceDeployWorker(InstanceDeployService instance, ILogger<InstanceDeployWorker> logger)
+public sealed class InstanceDeployWorker(InstanceDeployService instance, DeployRecordStore records, ILogger<InstanceDeployWorker> logger)
     : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromMinutes(2);
@@ -20,6 +20,7 @@ public sealed class InstanceDeployWorker(InstanceDeployService instance, ILogger
             try
             {
                 if (!recorded) recorded = instance.RecordRunningVersionIfEmpty() || instance.SourceProject is not null;
+                instance.RecordFinishedRuns(records);
                 instance.Refresh();
             }
             catch (Exception exception) when (exception is not OperationCanceledException)

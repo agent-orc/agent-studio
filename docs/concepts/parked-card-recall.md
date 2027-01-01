@@ -4,8 +4,8 @@ Status: implemented (AGT-2492). Owner surface: `backend/Features/Tasks/ParkedCar
 
 A card parked in a human-decision lane records **what it is waiting for** in a
 machine-readable form, a background sweep re-checks that condition, and a card
-whose blocker is provably gone is **reported** to the board. It is never
-re-queued automatically.
+whose blocker is provably gone is **reported** to the board. The authority
+timer can also send an A1 follow-up through the owning retry operation.
 
 ## Why this exists
 
@@ -59,6 +59,7 @@ remember. Leaving a parked lane clears the marker.
 | Blocker type | Condition kind | Clears when |
 |---|---|---|
 | `review-subject-unmaterialisierbar` | `git-ancestor` | The card branch contains the integration branch, so a review baseline can be materialized (the AGT-2220 case) |
+| `auto-review-stranded` | `review-retry-available` | The unchanged immutable delivery can receive a fresh review attempt |
 | everything else | `manual` | Only a person can decide |
 
 The mapping is deliberately conservative. A category leaves `manual` only when a
@@ -93,14 +94,30 @@ a 30-minute sweep does not bury the card's history under ~48 identical rows a da
 evaluates on demand, so an operator who just cleared a precondition sees it
 without waiting for the next tick.
 
-**Report-only, by construction.** `ParkedCardRecall` has no target lane and no
-requeue instruction anywhere on it. "No auto rerun" was a deliberate decision by
-whoever parked the card, and a resolved infrastructure precondition does not
-overrule it - it only means the card is worth a person's attention again.
-Re-queueing stays the existing operator lane move, which opens a fresh
-review-attempt epoch through `OperatorReviewRequeueService`. The sweep performs no
-lane write at all, which is why it is not on the `HumanReviewVerdictDriftTest`
-whitelist.
+The GET route reports and persists probe verdicts only. The timer reads
+`ParkedCards:AutoRecall` on each pass. The default `act` implements owner
+decision E3 (19 December 2026). `off` disables the automatic actions and
+`observe` writes a single "would send" receipt for each eligible park. An
+unrecognized value disables automatic action.
+
+With `act`, a resolved `git-ancestor` condition uses the existing Continue
+operation with the recorded condition, probe result and time as its follow-up
+prompt. A resolved `review-retry-available` watchdog park uses Retry review
+for the unchanged delivery, retaining its exact park receipt and retry-budget
+fences. Both submit facts through the AI Operator decision gateway and
+recheck the frozen park and live facts before dispatch.
+
+Manual, blocked and undeterminable conditions, human decision holds, active run
+or review attempts, pending intents, pickup holds and batch isolation suppress
+automatic action. At most five automatic dispatches per project in a rolling
+hour are admitted, including prior passes and archived cards. A card timeline
+uses `stall_intervention_recorded` rows with actor `studio-recall`, autonomy
+`A1`, condition, action, probe evidence and probe time. The subject identifies
+the recorded park and condition. A durable dispatch receipt precedes the
+owning operation, and its result is recorded as `sent`, `saved` (intent
+persisted, promotion unsuccessful), or `failed`. An interrupted dispatch
+requires inspection before another attempt, so restart cannot send a duplicate
+round. An observe receipt does not consume an action or a budget slot.
 
 ### 3. Aging is visible
 

@@ -12,7 +12,7 @@ const output = resolve(process.env.JOB_RESULTS_DIR ?? 'test-results', diagnostic
 test.use({ trace: 'off', video: 'off' });
 
 async function showBoard(page: Page): Promise<void> {
-  await page.getByTestId('studio-tab-board:__all__').dispatchEvent('click', {}, { timeout: 10_000 });
+  await page.getByTestId('studio-nav-taskboard').dispatchEvent('click', {}, { timeout: 10_000 });
   await expect(page.getByTestId('studio-board')).toBeVisible({ timeout: 30_000 });
 }
 

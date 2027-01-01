@@ -118,11 +118,10 @@ public static class OperatorCapacityEndpoints
         var occupied = tasks.Count(other => other.State == TaskStates.Progress
             && string.Equals(other.ProjectName, task.ProjectName, StringComparison.OrdinalIgnoreCase));
         var decision = selection.Select(CodingSelectionCalls.For(task, task.ProjectName, occupied, now,
-            qualification is null ? null : () => qualification.CorrectnessFloor(task,
-                ProjectRunner.ReadPromptText(Path.Combine(task.FolderPath, "prompt.md"))),
+            qualification,
             preview: true));
         return new CapacityForecast(decision.Result.Primary,
-            ProjectRunner.ApplyPendingModelRoute(decision.Admission, task.PendingIntent?.ModelFallback),
+            ProjectRunner.ApplyPendingModelRoute(decision.Admission, CodingRoutePolicy.PendingFallback(task)),
             decision.PinMode, decision.HasContinuation, decision.QuotaSubscriptionKey);
     }
 

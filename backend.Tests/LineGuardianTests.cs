@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentStudio.OrchestrationDecisions;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
 using Xunit;
@@ -197,6 +197,7 @@ public sealed class LineGuardianTests : IDisposable
         => Assert.Throws<JsonException>(() => LineGuardianClassifier.Parse(json));
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Role_and_rights_are_revision_locked()
     {
         Assert.Equal("guardian", LineGuardianRole.Descriptor.GetProperty("kind").GetString());
@@ -211,7 +212,7 @@ public sealed class LineGuardianTests : IDisposable
             _ => value?.DeepClone(),
         };
         var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Sort(node)!.ToJsonString(new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))));
-        using var locked = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepositoryRoot.Find(), "backend/Policies/personas/revisions.lock.json")));
+        using var locked = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepositoryRoot.Find(), "backend/Policies/team-members/revisions.lock.json")));
         Assert.Equal(locked.RootElement.GetProperty("revisions").GetProperty("line-guardian").GetProperty("2026.11.1").GetString(), digest);
     }
     public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }

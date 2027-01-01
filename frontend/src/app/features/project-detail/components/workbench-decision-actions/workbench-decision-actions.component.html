@@ -34,7 +34,7 @@
     </p>
     <div class="decision-actions__buttons">
       <button type="button" [disabled]="pending()" (click)="closeConfirmation()">Cancel</button>
-      <button type="submit" data-testid="workbench-decision-confirm"
+      <button type="submit" class="decision-actions__primary" data-testid="workbench-decision-confirm"
               [disabled]="!canCreateFeature()" [appPendingButton]="pending()"
               pendingLabel="Starting…">Confirm and start</button>
     </div>
@@ -81,7 +81,7 @@
     </div>
     <div class="decision-actions__buttons">
       <button type="button" [disabled]="pending()" (click)="closeConfirmation()">Cancel</button>
-      <button type="submit" data-testid="workbench-decision-confirm-rework"
+      <button type="submit" class="decision-actions__primary" data-testid="workbench-decision-confirm-rework"
               [disabled]="!canConfirmRework()" [appPendingButton]="pending()"
               pendingLabel="Requesting…">Confirm rework request</button>
     </div>
@@ -91,8 +91,8 @@
     <div class="decision-actions__status">
       <span data-testid="workbench-decision-answer-count">
         {{ decisionPoints().length }} inline decision point{{ decisionPoints().length === 1 ? '' : 's' }}
-        · {{ answeredCount() }} of {{ decisionPoints().length }} answered
-        · {{ decisionPoints().length - answeredCount() }} still open
+        · {{ answeredCount() }} of {{ decisionPoints().length }} chosen
+        · <span data-testid="workbench-decision-confirmed-count">{{ decisionCounts().confirmed }} of {{ decisionCounts().total }} confirmed</span>
         @if (noteCount(); as notes) { · {{ notes }} note{{ notes === 1 ? '' : 's' }} }
       </span>
       @if (saveState() === 'unsaved') {
@@ -108,18 +108,21 @@
         <button type="button" data-testid="workbench-decision-archive"
                 [disabled]="settled() || pending()" (click)="archiveRequested.emit()">Archive</button>
       }
-      <button type="button" data-testid="workbench-decision-rework"
-              [attr.title]="reworkDisabledReason()"
-              [disabled]="!canRequestRework()" (click)="beginRework()">Request rework</button>
+      <span [attr.tabindex]="!canRequestRework() && reworkDisabledReason() ? 0 : null" [appTooltip]="reworkDisabledReason()">
+        <button type="button" data-testid="workbench-decision-rework"
+                [disabled]="!canRequestRework()" (click)="beginRework()">Request rework</button>
+      </span>
       @if (!settled()) {
-        <button type="button" data-testid="workbench-decision-record"
-                title="Saves the answered choices and notes in the Dossier without starting a card."
-                [disabled]="!canSaveAnswers()" [appPendingButton]="saving()" pendingLabel="Saving…"
-                (click)="saveAnswers()">Save answers</button>
+        <span [attr.tabindex]="!canSaveAnswers() ? 0 : null" appTooltip="Saves the answered choices and notes in the Dossier without starting a card.">
+          <button type="button" data-testid="workbench-decision-record"
+                  [disabled]="!canSaveAnswers()" [appPendingButton]="saving()" pendingLabel="Saving…"
+                  (click)="saveAnswers()">Save answers</button>
+        </span>
       }
-      <button type="button" data-testid="workbench-decision-start"
-              title="Creates one combined card for every recorded selection."
-              [disabled]="!canPrepareFeature()" (click)="prepareFeatureCard()">Start one combined task</button>
+      <span [attr.tabindex]="!canPrepareFeature() ? 0 : null" appTooltip="Creates one combined card for every recorded selection.">
+        <button type="button" class="decision-actions__primary" data-testid="workbench-decision-start"
+                [disabled]="!canPrepareFeature()" (click)="prepareFeatureCard()">Start one combined task</button>
+      </span>
     </div>
   </div>
 }

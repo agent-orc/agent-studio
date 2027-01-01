@@ -3,7 +3,8 @@ import type { Page, Route, TestInfo } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { connectStudio, edges, expectKeyboardRing, tapEdge, targetBox } from '../helpers/touch-target';
-import { setTheme } from '../helpers/theme';
+import { setTheme, setThemeThroughControl } from '../helpers/theme';
+import { chooseFullStudio } from '../helpers/mobile-phone';
 
 // The document fields the backend's lifecycle map serves for a Plan in
 // Proposed whose cards suggest In delivery (AGT-4766).
@@ -630,14 +631,14 @@ test('Dossier iframe follows the Studio theme switch while OS stays light', asyn
   await expect.poll(() => frame.locator('body').evaluate(body =>
     getComputedStyle(body).backgroundColor)).toBe('rgb(252, 252, 251)');
   await page.screenshot({ path: evidencePath(testInfo, 'dossier-theme-light--mocked.png') });
-  await page.getByTestId('studio-titlebar-theme').click();
+  await setThemeThroughControl(page, 'dark');
   await expect.poll(() => frame.locator('body').evaluate(body =>
     getComputedStyle(body).backgroundColor)).toBe('rgb(26, 26, 25)');
   await page.screenshot({ path: evidencePath(testInfo, 'dossier-theme-dark--mocked.png') });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: evidencePath(testInfo, 'dossier-theme-dark-390--mocked.png') });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByTestId('studio-titlebar-theme').click();
+  await setThemeThroughControl(page, 'light');
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: evidencePath(testInfo, 'dossier-theme-light-390--mocked.png') });
 });
@@ -648,6 +649,7 @@ test('overview entry settles without a persistent loading surface', async ({
   await installMocks(page);
   await seedWorkbenchOverview(page);
   await page.goto('/');
+  await page.getByRole('group', { name: 'Documents view' }).getByRole('button', { name: 'List' }).click();
   await page.addStyleTag({
     content: '[data-testid="offline-banner"] { display: none !important; }',
   });
@@ -938,6 +940,7 @@ test('compact viewer head centers controls and exposes honest live status with o
 test.describe('Phone touch targets', () => {
   test.describe.configure({ timeout: 180_000 });
   test.use({ viewport: { width: 390, height: 844 }, navigationTimeout: 60_000, actionTimeout: 30_000, hasTouch: true });
+  test.beforeEach(({ page }) => chooseFullStudio(page));
 
   test('Dossier relevance edges open the review and preserve linked content', async ({ page }, testInfo) => {
     await connectStudio(page);

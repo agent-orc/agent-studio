@@ -1,5 +1,5 @@
 @if (sections().length > 0) {
-  <section class="whome" data-testid="wiki-home-links" aria-label="Kuratierte Einstiege">
+  <section class="whome" data-testid="wiki-home-links" aria-label="Curated entry points">
     @for (section of sections(); track section.title) {
       <article class="whome__card" [attr.data-testid]="'wiki-home-section-' + section.title">
         <header class="whome__head">
@@ -7,7 +7,7 @@
             <app-studio-icon name="book" [size]="13"></app-studio-icon>
           </span>
           <div class="whome__head-copy">
-            <span class="whome__kicker">Einstiege</span>
+            <span class="whome__kicker">Entry points</span>
             <h4 class="whome__title">{{ section.title }}</h4>
           </div>
           <span class="whome__count">{{ section.links.length }}</span>
@@ -27,7 +27,7 @@
               } @else {
                 <span class="whome__link whome__link--missing"
                       [attr.data-testid]="'wiki-home-link-' + link.relPath"
-                      cacTooltip="Seite nicht gefunden">
+                      cacTooltip="Page not found">
                   <span class="whome__label">{{ link.label }}</span>
                   @if (link.note) {
                     <span class="whome__note">{{ link.note }}</span>

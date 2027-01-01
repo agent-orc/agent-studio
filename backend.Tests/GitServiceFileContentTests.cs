@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AgentStudio.Deploy;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -22,6 +23,43 @@ public class GitServiceFileContentTests : IDisposable
     private readonly CheckoutFileFixture _checkout = new("git-file-content");
 
     public void Dispose() => _checkout.Dispose();
+
+    [Theory, Trait("Category", "MachineBound")]
+    [InlineData("Map.cs")]
+    [InlineData("Delete.cs")]
+    public void Quick_edits_only_include_content_from_diff_hunks(string file)
+    {
+        var (_, watchPath) = SetupJob();
+        _checkout.Write(file, "class Board { int Size => 1; }");
+        _checkout.Commit();
+        _checkout.Write(file, "class Board { int Size => 2; }");
+        _checkout.Commit();
+        var edit = BuildGitService(watchPath).QuickChangedLines(_checkout.Root, "HEAD^", "HEAD", file);
+        Assert.Equal("-class Board { int Size => 1; }\n+class Board { int Size => 2; }", edit?.ChangedLines);
+    }
+
+    [Theory, Trait("Category", "MachineBound")]
+    [InlineData("app.MapPost(\n    pattern, Run);", "pattern", "otherPath")]
+    [InlineData("app.MapMethods(\n    pattern,\n    methods,\n    handler)\n    .RequireAuthorization(permission);", "methods", "verbs")]
+    [InlineData("app.MapPost(\n    pattern,\n    (int id) =>\n        Run(id))\n    .RequireAuthorization(permission);", "int id", "long id")]
+    [InlineData("app.MapPost(\n    pattern,\n    handler)\n    .RequireAuthorization(\n        permission);", "permission", "otherPolicy")]
+    [InlineData("app.MapPost(\n    pattern,\n    handler);", "handler", "otherHandler")]
+    [InlineData("app.MapPost(\n    pattern,\n    extra,\n    handler);", "    extra,\n", "")]
+    [InlineData("var endpoint = app.MapPost(pattern, Run);\nendpoint.RequireAuthorization(\n    permission);", "permission", "otherPolicy")]
+    public void Quick_edits_refuse_changes_inside_a_route_even_when_the_mapping_line_is_unchanged(
+        string source, string original, string replacement)
+    {
+        var (_, watchPath) = SetupJob();
+        const string file = "backend/Features/Board/Board.cs";
+        _checkout.Write(file, source);
+        _checkout.Commit();
+        _checkout.Write(file, source.Replace(original, replacement));
+        _checkout.Commit();
+        var git = BuildGitService(watchPath);
+        var result = QuickChangePolicy.Evaluate([new("M", file)], QuickScopes.InterfaceAndServer,
+            path => git.QuickChangedLines(_checkout.Root, "HEAD^", "HEAD", path));
+        Assert.Contains("route", Assert.Single(result.Reasons));
+    }
 
     [Fact]
     public void WorkingTree_ReadsLiveFileContent()

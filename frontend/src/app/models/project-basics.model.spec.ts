@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   deriveProjectShortCode,
-  effectiveProjectRootPath,
   projectBasicsAreValid,
   validateProjectBasics,
   type ProjectBasicsValue,
@@ -14,7 +13,7 @@ const base: ProjectBasicsValue = {
   shortCode: 'QS',
   color: '#569cd6',
   repositoryPath: 'C:/Projects/quality-studio',
-  rootPath: 'C:/Projects/quality-studio/frontend',
+  subfolder: 'frontend',
   repositoryUrl: 'https://github.com/example/quality-studio',
   agentOverrideEnabled: true,
   cliDefault: 'claude',
@@ -33,41 +32,30 @@ describe('project basics validation', () => {
     expect(deriveProjectShortCode('123')).toBe('PROJ');
   });
 
-  it('falls the working directory back to the checkout path when saving settings', () => {
-    expect(effectiveProjectRootPath('', 'C:/Projects/quality-studio'))
-      .toBe('C:/Projects/quality-studio');
-    expect(effectiveProjectRootPath('C:/Projects/quality-studio/frontend', 'C:/Projects/quality-studio'))
-      .toBe('C:/Projects/quality-studio/frontend');
-  });
-
   it('accepts complete Windows values and optional blank locations', () => {
     expect(projectBasicsAreValid(validateProjectBasics(base, { projects, workspaces }))).toBe(true);
     expect(projectBasicsAreValid(validateProjectBasics({
       ...base,
       repositoryPath: '',
-      rootPath: '',
+      subfolder: '',
       repositoryUrl: '',
     }, { projects, workspaces }))).toBe(true);
   });
 
-  it('accepts POSIX paths and rejects network paths', () => {
+  it('rejects network paths', () => {
     const errors = validateProjectBasics({
       ...base,
       repositoryPath: '\\\\build-host\\repos\\quality-studio',
-      rootPath: '/srv/quality-studio',
     }, { projects, workspaces });
     expect(errors.repositoryPath).toContain('Network paths are not supported');
-    expect(errors.rootPath).toBeUndefined();
   });
 
   it('rejects bare filesystem roots', () => {
     const errors = validateProjectBasics({
       ...base,
       repositoryPath: 'C:/',
-      rootPath: '/',
     });
     expect(errors.repositoryPath).toBeDefined();
-    expect(errors.rootPath).toBeDefined();
   });
 
   it('rejects malformed codes, duplicate codes, relative paths, and non-http URLs', () => {
@@ -75,17 +63,22 @@ describe('project basics validation', () => {
       ...base,
       shortCode: '1',
       repositoryPath: '../quality-studio',
-      rootPath: 'frontend',
       repositoryUrl: 'ssh://git@example.com/repo.git',
     }, { projects, workspaces })).toMatchObject({
       shortCode: expect.any(String),
       repositoryPath: expect.any(String),
-      rootPath: expect.any(String),
       repositoryUrl: expect.any(String),
     });
 
     expect(validateProjectBasics({ ...base, shortCode: 'used' }, { projects, workspaces }).shortCode)
       .toContain('already in use');
+  });
+
+  it('keeps the subfolder inside the repository', () => {
+    const error = (subfolder: string) => validateProjectBasics({ ...base, subfolder }).subfolder;
+    expect(['', 'frontend', 'apps/web', 'apps\\web'].map(error)).toEqual([undefined, undefined, undefined, undefined]);
+    for (const outside of ['/srv/app', 'C:/app', '../other', 'apps/../../x', 'apps/.git', '\\\\host\\share'])
+      expect(error(outside)).toBe('Enter a folder inside the repository, for example apps/web.');
   });
 
   it('enforces the backend display-name limit', () => {

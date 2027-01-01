@@ -31,6 +31,7 @@ import { resolveProtocolImageSrc } from '../../protocol-pane/protocol-image-reso
  */
 @Component({
   selector: 'app-task-prompt-popover',
+  host: { '[attr.title]': 'null' },
   standalone: true,
   imports: [MarkdownViewComponent, OverlayPortalDirective, TooltipDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,

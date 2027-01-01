@@ -3,6 +3,7 @@ import { api } from '../helpers/api';
 import { createJob } from '../helpers/jobs';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { openPane } from '../helpers/task-panes';
 
 /**
  * Baseline capture for the job-detail / app refactor.
@@ -78,7 +79,7 @@ test.describe('@baseline refactor visual capture', () => {
     try {
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
       await expect(page.getByTestId('pane-prompt')).toBeVisible({ timeout: 10_000 });
-      await page.getByTestId('pane-toggle-git').click();
+      await openPane(page, 'changes');
       await expect(page.getByTestId('pane-git')).toBeVisible();
       await page.waitForTimeout(800);
       await page.screenshot({ path: shot('03-detail-three-panes'), fullPage: true });

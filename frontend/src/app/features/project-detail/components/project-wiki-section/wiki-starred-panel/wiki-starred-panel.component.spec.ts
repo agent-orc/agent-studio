@@ -44,7 +44,7 @@ describe('WikiStarredPanelComponent', () => {
     fixture.detectChanges();
 
     const block = root.querySelector('[data-testid="project-wiki-starred"]')!;
-    expect(block.textContent).toContain('Gestarrt');
+    expect(block.textContent).toContain('Starred');
     // Newest first; each entry shows label + dimmed relPath.
     const opens = [...block.querySelectorAll('[data-testid^="project-wiki-starred-open-"]')];
     expect(opens.map(open => open.getAttribute('data-testid'))).toEqual([

@@ -1,4 +1,4 @@
-<span class="chip" [attr.data-emphasis]="emphasis()" [attr.data-testid]="testId()" [attr.title]="full()">
+<span class="chip" [attr.data-emphasis]="emphasis()" [attr.data-testid]="testId()" role="group" [attr.aria-label]="full()" tabindex="0" [appTooltip]="full()">
   <span class="chip__label">{{ label() }}</span>
   @if (detail(); as text) { <span class="chip__detail">{{ text }}</span> }
   @if (note(); as text) { <span class="chip__note">{{ text }}</span> }

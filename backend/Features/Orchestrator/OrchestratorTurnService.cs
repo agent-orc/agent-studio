@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Runner;
 
@@ -56,6 +57,7 @@ public sealed class OrchestratorTurnService
     private readonly OrchestratorContextDigestService? _contextDigests;
     private readonly OrchestratorWorkbenchPromptContextComposer? _workbenchPromptContext;
     private readonly StartupExecutionAdmission? _executionAdmission;
+    private readonly StudioDecisionStore? _decisions;
     private readonly object _gate = new();
     private readonly Queue<OrchestratorTurnWorkItem> _queued = new();
     private readonly Dictionary<string, CancellationTokenSource> _active = new(StringComparer.Ordinal);
@@ -69,7 +71,7 @@ public sealed class OrchestratorTurnService
         ILogger<OrchestratorTurnService> logger,
         OrchestratorContextDigestService? contextDigests = null,
         StartupExecutionAdmission? executionAdmission = null,
-        OrchestratorWorkbenchPromptContextComposer? workbenchPromptContext = null)
+        OrchestratorWorkbenchPromptContextComposer? workbenchPromptContext = null, StudioDecisionStore? decisions = null)
     {
         _registry = registry;
         _runner = runner;
@@ -78,6 +80,7 @@ public sealed class OrchestratorTurnService
         _contextDigests = contextDigests;
         _executionAdmission = executionAdmission;
         _workbenchPromptContext = workbenchPromptContext;
+        _decisions = decisions;
     }
 
     public OrchestratorTurnResponse Enqueue(string rawContextKey, OrchestratorTurnRequest request,
@@ -217,8 +220,13 @@ public sealed class OrchestratorTurnService
                 OrchestratorContextKey.TaskKind => "card-chat",
                 _ => "orchestrator-session",
             };
+            var decisionId = item.IsDecision
+                ? _decisions?.Open(StudioDecisionWriter.Source("orchestrator-ask", item.ContextKey, item.TurnId),
+                    context?.ProjectId, "How should the orchestrator answer this request?", DateTime.UtcNow, context?.TaskKey)
+                : null;
             using var attribution = ModelInvocationPublisher.Attribute(new(kind, null,
-                context?.ProjectId, context?.TaskKey, item.TurnId, item.Actor, Mode: item.IsDecision ? "live" : null));
+                context?.ProjectId, context?.TaskKey, item.TurnId, item.Actor, Mode: item.IsDecision ? "live" : null,
+                DecisionId: decisionId, Decider: decisionId is null ? null : "orchestrator"));
             OrchestratorDecisionResult result;
 
             if (cliType == CliTypes.Claude && !string.IsNullOrWhiteSpace(before.SessionId))
@@ -257,6 +265,10 @@ public sealed class OrchestratorTurnService
                 result = await _runner.DecideAsync(prompt, model, workingDirectory, ct).ConfigureAwait(false);
             }
 
+            if (decisionId is not null)
+                _decisions!.Append(decisionId, "verdict", StudioDecisionWriter.Step("orchestrator-ask", DateTime.UtcNow,
+                    result.Success ? "answered" : "unavailable", Preview(result.Success ? result.ReplyText : result.ErrorMessage),
+                    "Orchestrator", "engine"));
             PersistResult(item, result);
         }
         catch (OperationCanceledException)

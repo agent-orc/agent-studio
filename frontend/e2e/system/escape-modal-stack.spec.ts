@@ -12,14 +12,31 @@ import { listJobs } from '../helpers/jobs';
  * After the fix, only the topmost overlay reacts. The detail view stays
  * open until a second Escape arrives. These specs lock that contract
  * for the cases listed in the task prompt's "Zu pruefen" block.
+ *
+ * In the Increment 3 shell (AGT-5019) the task detail is the `studio-task`
+ * view and its address is `#/tasks/<key>`.
  */
 
 async function openFirstDetail(page: Page): Promise<void> {
-  await page.goto('/');
-  const firstCard = page.locator('[data-testid="job-card"]').first();
+  await page.goto('/#/board');
+  const firstCard = page.locator('[data-testid="task-card"]').first();
   await expect(firstCard).toBeVisible({ timeout: 10_000 });
   await firstCard.click();
-  await expect(page.getByTestId('back-to-board')).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByTestId('studio-task')).toBeVisible({ timeout: 5_000 });
+}
+
+/** The task view has no Add task button, so the dialog opens through the app shell (test-only access). */
+async function openCreateDialog(page: Page): Promise<void> {
+  const opened = await page.evaluate(() => {
+    const root = document.querySelector('app-root') as HTMLElement | null;
+    // @ts-expect-error - test-only access via Angular's debug hook.
+    const ng = window.ng;
+    const cmp = root && ng?.getComponent ? ng.getComponent(root) : null;
+    if (!cmp?.openCreate) return false;
+    cmp.openCreate();
+    return true;
+  });
+  test.skip(!opened, 'Angular debug API unavailable in this build.');
 }
 
 test.describe('Escape modal-stack arbitration', () => {
@@ -33,28 +50,27 @@ test.describe('Escape modal-stack arbitration', () => {
     await openFirstDetail(page);
 
     // Open Add Task on top of the detail view.
-    await page.getByRole('button', { name: /add task/i }).first().click();
+    await openCreateDialog(page);
     const dialog = page.locator('.create-dialog');
     await expect(dialog).toBeVisible();
 
     // First Escape: only the dialog closes.
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
-    // Detail view stays open — the back-to-board control still shows.
-    await expect(page.getByTestId('back-to-board')).toBeVisible();
-    // URL still carries the job params.
-    expect(new URL(page.url()).searchParams.get('job')).toBeTruthy();
+    // Detail view stays open and its address still names the task.
+    await expect(page.getByTestId('studio-task')).toBeVisible();
+    expect(new URL(page.url()).hash).toMatch(/^#\/tasks\//);
 
-    // Second Escape: now the detail closes and the URL clears.
+    // Second Escape: now the detail closes and the task address clears.
     await page.keyboard.press('Escape');
-    await expect(page.getByTestId('back-to-board')).toBeHidden({ timeout: 5_000 });
-    await expect(page).not.toHaveURL(/[?&]job=/);
+    await expect(page.getByTestId('studio-task')).toBeHidden({ timeout: 5_000 });
+    await expect(page).not.toHaveURL(/#\/tasks\//);
   });
 
   test('Escape closes Add Task when opened directly from the board', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/#/board');
 
-    await page.getByRole('button', { name: /add task/i }).first().click();
+    await page.getByTestId('studio-board-add-task').click();
     const dialog = page.locator('.create-dialog');
     await expect(dialog).toBeVisible();
 
@@ -72,8 +88,8 @@ test.describe('Escape modal-stack arbitration', () => {
     await openFirstDetail(page);
 
     await page.keyboard.press('Escape');
-    await expect(page.getByTestId('back-to-board')).toBeHidden({ timeout: 5_000 });
-    await expect(page).not.toHaveURL(/[?&]job=/);
+    await expect(page.getByTestId('studio-task')).toBeHidden({ timeout: 5_000 });
+    await expect(page).not.toHaveURL(/#\/tasks\//);
   });
 
   test('Escape closes the Verbose Debug overlay above the Task Detail', async ({ page }) => {
@@ -120,7 +136,7 @@ test.describe('Escape modal-stack arbitration', () => {
     await page.keyboard.press('Escape');
     await expect(overlay).toBeHidden({ timeout: 5_000 });
     // Detail view stays open.
-    await expect(page.getByTestId('back-to-board')).toBeVisible();
+    await expect(page.getByTestId('studio-task')).toBeVisible();
   });
 
 });

@@ -33,6 +33,47 @@ public sealed class GateEnvironmentRetryPolicyTests
             GateEnvironmentRetryPolicy.OperatorReplayRefusal(spent with { HumanHold = true, OperatorRequest = true }));
     }
 
+    /// <summary>AGT-5438: which refusals end the wait for the gate host.</summary>
+    [Theory]
+    [InlineData(GateEnvironmentRetryReasons.AcceptanceIntegrationInFlight, GateReplayRefusalKind.CanChange)]
+    [InlineData(GateEnvironmentRetryReasons.HostQuarantined, GateReplayRefusalKind.CanChange)]
+    [InlineData("review-admission-pending", GateReplayRefusalKind.CanChange)]
+    [InlineData(GateEnvironmentRetryReasons.Disabled, GateReplayRefusalKind.Final)]
+    [InlineData(GateEnvironmentRetryReasons.HumanHold, GateReplayRefusalKind.Final)]
+    [InlineData(GateEnvironmentRetryReasons.OutsideLanes, GateReplayRefusalKind.Final)]
+    [InlineData(GateEnvironmentRetryReasons.NoCodeDelivery, GateReplayRefusalKind.Final)]
+    [InlineData(GateEnvironmentRetryReasons.NotAGateEnvironmentFailure, GateReplayRefusalKind.Final)]
+    [InlineData(GateEnvironmentRetryReasons.NoPassedReview, GateReplayRefusalKind.Final)]
+    [InlineData("review-admission-obsolete", GateReplayRefusalKind.Final)]
+    [InlineData("review-admission-refused", GateReplayRefusalKind.Final)]
+    [InlineData("review-admission-missing", GateReplayRefusalKind.Final)]
+    [InlineData("review-admission-settlement-unavailable", GateReplayRefusalKind.Final)]
+    [InlineData("review-admission-follow-up-pending", GateReplayRefusalKind.Final)]
+    [InlineData("review-admission-unreadable", GateReplayRefusalKind.Final)]
+    [InlineData("a-code-nobody-knows", GateReplayRefusalKind.Final)]
+    public void RefusalKind_SplitsEveryReplayRefusal(string code, GateReplayRefusalKind expected)
+        => Assert.Equal(expected, GateEnvironmentRetryPolicy.RefusalKind(code));
+
+    [Fact]
+    public void RunBudgetStopIsNotReplayedOnAnUnchangedSubject_AndGetsOneAttemptAfterAChange()
+    {
+        var stop = HostFacts() with { RunBudgetStop = true };
+
+        var unchanged = GateEnvironmentRetryPolicy.Decide(stop);
+        Assert.Equal(GateEnvironmentRetryAction.Ignore, unchanged.Action);
+        Assert.Equal(GateEnvironmentRetryReasons.RunBudgetUnchanged, unchanged.Reason);
+
+        var changed = GateEnvironmentRetryPolicy.Decide(stop with { RunBudgetSubjectChanged = true });
+        Assert.Equal(GateEnvironmentRetryAction.Retry, changed.Action);
+        Assert.Equal(GateEnvironmentRetryReasons.RunBudgetSubjectChanged, changed.Reason);
+        Assert.Equal(1, changed.MaxAttempts);
+
+        Assert.Equal(GateEnvironmentRetryAction.Ignore, GateEnvironmentRetryPolicy.Decide(
+            stop with { RunBudgetSubjectChanged = true, AttemptsSpent = 1 }).Action);
+        // The operator's Retry integration stays available for its one attempt.
+        Assert.Null(GateEnvironmentRetryPolicy.OperatorReplayRefusal(stop with { OperatorRequest = true }));
+    }
+
     [Fact]
     public void ChangedDeliveryDoesNotReplenishTheHostFingerprintBudget()
     {
@@ -49,6 +90,17 @@ public sealed class GateEnvironmentRetryPolicyTests
             GateEnvironmentRetryPolicy.Decide(facts with { HostRecoverySpent = true }).Action);
         Assert.Equal(GateEnvironmentRetryReasons.HostQuarantined,
             GateEnvironmentRetryPolicy.OperatorReplayRefusal(facts with { HostRecoverySpent = true, OperatorRequest = true }));
+    }
+
+    [Fact]
+    public void ReleasedHostWakesAnUnspentHeldDeliveryButSkipsAnAlreadyReplayedOne()
+    {
+        var facts = HostFacts() with { HostRepairSucceeded = true };
+        Assert.Equal(GateEnvironmentRetryReasons.HostRecovered, GateEnvironmentRetryPolicy.Decide(facts).Reason);
+        Assert.Equal(GateEnvironmentRetryAction.Ignore,
+            GateEnvironmentRetryPolicy.Decide(facts with { HostRecoverySpent = true }).Action);
+        Assert.Equal(GateEnvironmentRetryReasons.Due,
+            GateEnvironmentRetryPolicy.Decide(facts with { HostRepairSucceeded = false }).Reason);
     }
 
     [Fact]

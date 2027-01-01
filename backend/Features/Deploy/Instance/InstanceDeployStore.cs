@@ -25,7 +25,8 @@ public sealed class InstanceDeployStore(IConfiguration configuration)
         var path = StatePath();
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var bounded = state.Runs.Count > MaxRuns
-            ? state with { Runs = state.Runs.OrderBy(item => item.StartedAtUtc).TakeLast(MaxRuns).ToList() }
+            ? state with { Runs = state.Runs.Where(item => item.HistoryRecordPending).Concat(state.Runs
+                .Where(item => !item.HistoryRecordPending).OrderBy(item => item.StartedAtUtc).TakeLast(MaxRuns)).ToList() }
             : state;
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try

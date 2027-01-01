@@ -97,13 +97,146 @@ internal static class CarWorkerExecution
         Action? onLinuxProcessStarted = null,
         Action<RunStopReason>? stopLinuxProcess = null,
         TaskCleanContextLease? borrowedCleanContext = null,
+        StatusCommandGuard? statusGuard = null, ProviderProcessAdmission? processAdmission = null,
+        ReviewCodexActivity? reviewActivity = null)
+    {
+        var cliType = CliSelection.NormalizeCliType(spec.CliType) ?? CliSelection.ClaudeCli;
+        var permission = CliPermissionModes.Normalize(spec.PermissionMode);
+        if (cliType == CliSelection.GeminiCli && permission == CliPermissionModes.WorkspaceWrite
+            && !await AgySandboxProbe.Shared.IsReadyAsync(spec.FileName, stopToken))
+            return Refuse(AgySandboxProbe.Unavailable, "The sandboxed tool returned no proof.", launchFailed: true);
+
+        var checkout = cliType == CliSelection.GeminiCli && permission == CliPermissionModes.ReadOnly
+            ? new AgyReadOnlyCheckout(spec.WorkingDirectory) : null;
+        if (checkout is null)
+            return await RunTurnAsync();
+
+        try
+        {
+            if (!await checkout.CaptureAsync(stopToken))
+                return Refuse(AgyReadOnlyCheckout.CheckUnavailable, "A read-only turn requires a clean checkout.", launchFailed: true);
+        }
+        catch (IOException ex)
+        {
+            return Refuse(AgyReadOnlyCheckout.CheckUnavailable, ex.Message, launchFailed: true);
+        }
+
+        bool unchanged;
+        (ProcessResult Result, bool TimedOut, bool LaunchFailed) result;
+        try { result = await RunTurnAsync(); }
+        finally
+        {
+            try { unchanged = await checkout.VerifyAndRestoreAsync(); }
+            catch (Exception ex) when (ex is IOException or OperationCanceledException)
+            {
+                append("system", $"[runner] {AgyReadOnlyCheckout.Violation}: checkout cleanup failed: {ex.Message}");
+                unchanged = false;
+            }
+        }
+        return unchanged ? result : Refuse(AgyReadOnlyCheckout.Violation, "The agent changed the read-only checkout.", launchFailed: false);
+
+        async Task<(ProcessResult Result, bool TimedOut, bool LaunchFailed)> RunTurnAsync()
+        {
+            if (spec.ProviderFederation is null && cliType == CliSelection.ClaudeCli
+                && (unattendedCoding || CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)
+                && ProviderCredentialMonitor.Inspect("claude", cleanContextUserHome).SignInKind
+                    == ProviderCredentialMonitor.InteractiveClaudeFile)
+            {
+                append("system", ProviderAccessClassifier.InteractiveClaudeUnsupported);
+                return (new ProcessResult(1, "", ProviderAccessClassifier.InteractiveClaudeUnsupported), false, false);
+            }
+
+            // A provider probe supplies its own context. Production coding and review
+            // workers acquire a sign-in before creating or reopening task state.
+            var pool = processAdmission ?? ProviderProcessAdmission.ForHost(cleanContextUserHome,
+                message => append("system", $"[runner] {message}"));
+            DateTime? waitingSince = null;
+            void Waiting(string reason)
+            {
+                append("system", $"[runner] capacity wait: {reason}");
+                waitingSince ??= pool.UtcNow;
+                if (unattendedCoding)
+                    ProviderAdmissionState.Write(workerDirectory, new(new RunCapacityWaitDto(reason, waitingSince.Value)));
+            }
+            using var step = cliType == CliSelection.CodexCli && spec.ProviderFederation is null
+                ? reviewActivity?.Enter() : null;
+            ProviderProcessLease? acquired;
+            try
+            {
+                acquired = (optionsCustomizer is null || processAdmission is not null) && borrowedCleanContext is null
+                    && spec.ProviderFederation is null && spec.RunId != ProviderAuthProbe.CleanContextIdentity
+                    ? await pool.AcquireAsync(cliType, heavy: true,
+                        Waiting, stopToken, maximumWait: spec.SignInWaitLimitSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null,
+                        reviewAspect: reviewActivity is not null)
+                    : null;
+            }
+            catch (ProviderProcessWaitExpiredException ex)
+            {
+                append("system", $"[runner] {RunCapacityWaitReasons.Expired}: {ex.Message}");
+                return (new ProcessResult(125, "", ex.Message) { RunnerFailureReason = RunCapacityWaitReasons.Expired }, false, true);
+            }
+            // Hold the same entry across both launches even if another entry becomes idle.
+            using var admission = acquired;
+            if (admission is not null) step?.Admitted();
+            if (unattendedCoding) ProviderAdmissionState.Write(workerDirectory, new(Wait: null));
+            var retry = false;
+            var attempt = await StartAsync(() => retry = true);
+            if (!retry || stopToken.IsCancellationRequested) return attempt;
+            return await StartAsync(null);
+
+            Task<(ProcessResult Result, bool TimedOut, bool LaunchFailed)> StartAsync(Action? retryOnRefresh)
+                => RunCoreAsync(cliType, spec, workerDirectory, append, admission, retryOnRefresh,
+                    optionsCustomizer, cleanContextRoot, extraCliArguments, stopToken, unattendedCoding,
+                    cleanContextUserHome, onContextFallback, prepareLinuxProcess, onLinuxProcessStarted,
+                    stopLinuxProcess, borrowedCleanContext, statusGuard);
+        }
+
+        (ProcessResult Result, bool TimedOut, bool LaunchFailed) Refuse(string reason, string detail, bool launchFailed)
+        {
+            var message = $"{reason}: {detail}";
+            append("system", $"[runner] {message}");
+            return (new ProcessResult(125, "", message) { RunnerFailureReason = reason }, false, launchFailed);
+        }
+    }
+
+    internal static async Task<ProcessResult> RunAgySandboxProbeAsync(
+        string executable, string prompt, string scratch, CancellationToken ct)
+    {
+        // This fixed diagnostic is the only workspace-write turn that runs
+        // before sandbox proof. It starts in an empty host-owned directory.
+        var worker = Directory.CreateDirectory(Path.Combine(scratch, "worker")).FullName;
+        var checkout = Directory.CreateDirectory(Path.Combine(scratch, "workspace")).FullName;
+        var result = await RunCoreAsync(
+            CliSelection.GeminiCli, new DetachedJobSpec(executable, [], checkout, prompt, worker, 30, CliSelection.GeminiCli,
+                PermissionMode: CliPermissionModes.WorkspaceWrite, ContextMode: CliContextModes.Shared),
+            worker, (_, _) => { }, null, null, stopToken: ct);
+        return result.Result;
+    }
+
+    private static async Task<(ProcessResult Result, bool TimedOut, bool LaunchFailed)> RunCoreAsync(
+        string cliType,
+        DetachedJobSpec spec,
+        string workerDirectory,
+        Action<string, string> append,
+        ProviderProcessLease? admission,
+        Action? retryOnRefresh,
+        Func<CliOptions, CliOptions>? optionsCustomizer = null,
+        string? cleanContextRoot = null,
+        IReadOnlyList<string>? extraCliArguments = null,
+        CancellationToken stopToken = default,
+        bool unattendedCoding = false,
+        string? cleanContextUserHome = null,
+        Action<MechanicalContextFallback>? onContextFallback = null,
+        Action<ProcessStartInfo>? prepareLinuxProcess = null,
+        Action? onLinuxProcessStarted = null,
+        Action<RunStopReason>? stopLinuxProcess = null,
+        TaskCleanContextLease? borrowedCleanContext = null,
         StatusCommandGuard? statusGuard = null)
     {
+        var sourceHome = cliType == CliSelection.CodexCli ? admission?.SourceHome : null;
         var runId = string.IsNullOrWhiteSpace(spec.RunId)
             ? Path.GetFileName(Path.TrimEndingDirectorySeparator(workerDirectory))
             : spec.RunId!;
-        var cliType = CliSelection.NormalizeCliType(spec.CliType) ?? CliSelection.ClaudeCli;
-
         using var trace = CarEventTrace.Open(workerDirectory);
         using var logger = new CarWorkerLogger(Path.Combine(workerDirectory, "car.log"), append);
         var protocolNovelty = new CliProtocolNoveltyTracker(cliType);
@@ -125,30 +258,42 @@ internal static class CarWorkerExecution
                 optionsCustomizer is null ? null : options.EnvironmentOverrides, unattendedCoding,
                 spec.CodexImageEnabled, spec.CodexWebEnabled, statusGuard,
                 capture is null ? null : start => capture.Register(
-                    start.FileName, start.WorkingDirectory, start.Environment, captureResume), spec.ProviderFederation),
+                    start.FileName, start.WorkingDirectory, start.Environment, captureResume), spec.ProviderFederation, spec.CompilationId,
+                codexCleanContext: CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean,
+                webAccess: spec.WebAccess, resultsDirectory: spec.ResultsDirectory),
         };
+        if (spec.WebAccess is not null) append("system", $"[runner] web access: {spec.WebAccess}");
         var runner = new CliRunner(options, logger, new WorkerRunLogPathProvider(workerDirectory));
-        var driver = runner.Get(cliType);
+        var driver = runner.Get(cliType == CliSelection.GeminiCli ? "agy" : cliType);
 
-        if (spec.ProviderFederation is null && cliType == CliSelection.ClaudeCli
-            && (unattendedCoding || CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)
-            && ProviderCredentialMonitor.Inspect("claude", cleanContextUserHome).SignInKind
-                == ProviderCredentialMonitor.InteractiveClaudeFile)
+        CliCleanContextLease? review = null;
+        try
         {
-            append("system", ProviderAccessClassifier.InteractiveClaudeUnsupported);
-            return (new ProcessResult(1, "", ProviderAccessClassifier.InteractiveClaudeUnsupported), false, false);
+            if (sourceHome is not null && !unattendedCoding)
+            {
+                review = driver.AcquireCleanContext(sourceHome);
+                TaskCleanContextStore.BindCodexCredential(sourceHome, review.TempHome);
+            }
         }
-
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            review?.Dispose();
+            const string reason = "Cannot create the Codex review auth.json symbolic link.";
+            append("system", $"[runner] {reason}");
+            return (new ProcessResult(125, "", reason), false, true);
+        }
+        using var processContext = review;
         var cleanContext = borrowedCleanContext;
-        if (spec.ProviderFederation is null && cleanContext is null
-            && CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)
+        if (cliType != CliSelection.GeminiCli && spec.ProviderFederation is null && cleanContext is null
+            && processContext is null
+            && (sourceHome is not null || CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean))
         {
             try
             {
                 cleanContext = TaskCleanContextStore.Acquire(
                     cliType,
                     string.IsNullOrWhiteSpace(spec.CleanContextKey) ? runId : spec.CleanContextKey!,
-                    userHome: cleanContextUserHome, rootOverride: cleanContextRoot, runnerManaged: true);
+                    userHome: cleanContextUserHome, rootOverride: cleanContextRoot, runnerManaged: true, sourceHome: sourceHome);
                 append(
                     "system",
                     $"[runner] clean-context {(cleanContext.Reused ? "reused" : "seeded")} " +
@@ -159,6 +304,15 @@ internal static class CarWorkerExecution
                 append("system", $"[runner] stable clean-context acquisition failed: {ex.Message}");
                 return (new ProcessResult(125, string.Empty, ex.Message), false, true);
             }
+        }
+
+        if (spec.RequireSessionResume
+            && (string.IsNullOrWhiteSpace(spec.ResumeSessionId) || cleanContext is { Reused: false }))
+        {
+            if (borrowedCleanContext is null) cleanContext?.Dispose();
+            const string reason = "The Developer skill extension requires the original CLI session.";
+            append("system", reason);
+            return (new ProcessResult(125, string.Empty, reason), false, true);
         }
 
         if (spec.ResumeSessionId is not null && (spec.MechanicalResume is not null || spec.TokenCeiling is not null))
@@ -284,24 +438,27 @@ internal static class CarWorkerExecution
             {
                 RunId = runId,
                 Prompt = spec.Prompt,
-                WorkingDirectory = spec.WorkingDirectory,
+                WorkingDirectory = RunWebAccess.WorkingDirectory(
+                    spec.WebAccess, cliType, spec.WorkingDirectory, spec.ResultsDirectory),
                 Model = spec.Model,
                 ThinkingLevel = spec.ThinkingLevel,
                 ResumeSessionId = cleanContext is { Reused: false } ? null : spec.ResumeSessionId,
                 // Null normalizes to YOLO — documented T1 behaviour jump: remote
                 // runs used to inject no flag and let the host config decide.
-                PermissionMode = spec.PermissionMode,
+                PermissionMode = spec.WebAccess == RunWebAccess.ReadOnly ? CliPermissionModes.ReadOnly : spec.PermissionMode,
                 // Null normalizes to clean — the second documented jump; safe
                 // since CAR-B links the credential seed instead of copying it.
                 // The host owns a task-stable lease and injects its home. CAR
                 // must not cut a second process-scoped temp home around it.
-                ContextMode = cleanContext is null && spec.ProviderFederation is null
+                CleanContextLease = processContext,
+                ContextMode = cliType != CliSelection.GeminiCli && cleanContext is null && spec.ProviderFederation is null && processContext is null
                     ? CliContextModes.Normalize(spec.ContextMode)
                     : CliContextModes.Shared,
                 ExtraEnvironment = extraEnvironment,
             };
 
             captureResume = request.ResumeSessionId;
+            var credential = admission?.CaptureCodexCredential();
             var (run, error) = await driver.StartAsync(request, stopToken);
             if (run is null)
             {
@@ -358,11 +515,17 @@ internal static class CarWorkerExecution
             if (tokenLimit)
                 return (new ProcessResult(124, stdout.ToString(), "Resumed mechanical token ceiling reached"), true, false);
             captureInterrupted = exitCode != 0;
+            var output = stdout.ToString();
+            var errors = stderr.ToString();
+            if (credential?.ShouldRetry(exitCode, output, errors,
+                    retryOnRefresh is not null && !stopToken.IsCancellationRequested,
+                    message => append("system", message)) == true)
+                retryOnRefresh?.Invoke();
             return (
                 new ProcessResult(
                     exitCode,
-                    stdout.ToString(),
-                    stderr.ToString(),
+                    output,
+                    errors,
                     recordsSignals ? signalRecorder?.ReadRecordedSignal(exitCode) : null),
                 false,
                 LaunchFailed: Volatile.Read(ref processStarted) == 0 || info.ProcessId <= 0);
@@ -405,6 +568,7 @@ internal static class CarWorkerExecution
     {
         ClaudePath = cliType == CliSelection.ClaudeCli ? spec.FileName : null,
         CodexPath = cliType == CliSelection.CodexCli ? spec.FileName : null,
+        AgyPath = cliType == CliSelection.GeminiCli ? spec.FileName : null,
         // CAR-A: keep the remote prompt transport exactly what it always was —
         // stdin — instead of inheriting the library's argv default.
         ClaudePromptTransport = ClaudePromptTransport.Stdin,
@@ -479,37 +643,51 @@ internal static class CarWorkerExecution
         bool codexWebEnabled = false,
         StatusCommandGuard? statusGuard = null,
         Action<ProcessStartInfo>? beforeSpawn = null,
-        FederatedProviderLaunch? providerFederation = null) : ICliProcessSpawner
+        FederatedProviderLaunch? providerFederation = null, string? compilationId = null,
+        bool codexCleanContext = false,
+        string? webAccess = null, string? resultsDirectory = null) : ICliProcessSpawner
     {
+        internal static readonly IReadOnlyList<string> CodexCleanContextOverrides =
+            ["features.plugins=false", "features.apps=false"];
+
         public CliSpawn Spawn(ProcessStartInfo startInfo)
         {
+            // Codex accepts global config overrides before exec, including exec resume.
+            var nextOverride = 0;
+            void Override(string setting)
+            {
+                startInfo.ArgumentList.Insert(nextOverride++, "-c");
+                startInfo.ArgumentList.Insert(nextOverride++, setting);
+            }
             if (unattendedCoding && cliType == CliSelection.CodexCli)
             {
-                // Codex accepts global config overrides before exec, including exec resume.
-                startInfo.ArgumentList.Insert(0, "-c");
-                startInfo.ArgumentList.Insert(1, $"developer_instructions=\"{CodexUnattendedInstructions}\"");
-                startInfo.ArgumentList.Insert(2, "-c");
-                startInfo.ArgumentList.Insert(3, "background_terminal_max_timeout=300000");
+                Override($"developer_instructions=\"{CodexUnattendedInstructions}\"");
+                Override("background_terminal_max_timeout=300000");
+                // codex-cli 0.174 stopped forcing `never` in exec and 0.176 routes
+                // approvals to a human by default; nobody answers an unattended run.
+                Override("approval_policy=\"never\"");
                 // These gates apply before Codex builds the Code Mode host schema.
-                var nextOverride = 4;
-                if (!codexImageEnabled)
-                {
-                    startInfo.ArgumentList.Insert(nextOverride++, "-c");
-                    startInfo.ArgumentList.Insert(nextOverride++, "features.image_generation=false");
-                }
-                if (!codexWebEnabled)
-                {
-                    startInfo.ArgumentList.Insert(nextOverride, "-c");
-                    startInfo.ArgumentList.Insert(nextOverride + 1, "web_search=\"disabled\"");
-                }
+                if (!codexImageEnabled) Override("features.image_generation=false");
+                if (!codexWebEnabled) Override("web_search=\"disabled\"");
+            }
+            if (codexCleanContext && cliType == CliSelection.CodexCli)
+            {
+                // Each clean home would otherwise download its own plugin catalog
+                // and apps tool cache, about 250 MB per task home (AGT-5327).
+                foreach (var setting in CodexCleanContextOverrides) Override(setting);
             }
             WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(startInfo.Environment, cliType, unattendedCoding,
-                federated: providerFederation is not null);
+                federated: providerFederation is not null, compilationId: compilationId);
             statusGuard?.AddHookArguments(startInfo.ArgumentList, cliType);
             if (testEnvironmentOverrides is not null)
                 foreach (var pair in testEnvironmentOverrides) startInfo.Environment[pair.Key] = pair.Value;
             if (providerFederation is not null)
                 ProviderAuthEnvironment.ConfigureFederation(startInfo.Environment, startInfo.ArgumentList, providerFederation);
+            if (cliType == CliSelection.GeminiCli)
+                startInfo.Environment[AgySandboxProbe.DisableAutoUpdate] = "true";
+            // Last, so the check covers every argument added above.
+            if (webAccess is not null)
+                RunWebAccess.Narrow(webAccess, cliType, startInfo.ArgumentList, resultsDirectory!, startInfo.WorkingDirectory);
             beforeSpawn?.Invoke(startInfo);
             if (inner is not null) return inner.Spawn(startInfo);
             if (OperatingSystem.IsWindows())
@@ -524,7 +702,7 @@ internal static class CarWorkerExecution
                 process.StandardOutput, process.StandardError);
         }
 
-        // CAR 0.7.0 keeps its native adapter internal. Bind the pinned contract
+        // CAR keeps its native adapter internal. Bind the pinned contract
         // instead of falling back to broader Windows handle inheritance. Missing
         // members fail the launch closed; the regression test checks this shape.
         internal static MethodInfo WindowsSpawnMethod => typeof(CliRunner).Assembly
@@ -540,7 +718,7 @@ internal static class CarWorkerExecution
                 startInfo.FileName, startInfo.ArgumentList.ToArray(), startInfo.WorkingDirectory,
                 startInfo.Environment.Where(pair => pair.Value is not null)
                     .ToDictionary(pair => pair.Key, pair => pair.Value!),
-                startInfo.RedirectStandardInput, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+                startInfo.RedirectStandardInput, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, null,
             ]) ?? throw new InvalidOperationException("CAR Windows spawn returned no process.");
             object? Read(string name) => method.ReturnType.GetProperty(name)!.GetValue(result);
             return new CliSpawn((Process)Read("Process")!, (Stream?)Read("Stdin") ?? Stream.Null,

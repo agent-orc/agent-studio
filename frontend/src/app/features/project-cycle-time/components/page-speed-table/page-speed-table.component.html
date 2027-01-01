@@ -1,0 +1,50 @@
+<section class="page-speed" aria-labelledby="page-speed-title" data-testid="page-speed">
+  <h2 id="page-speed-title" class="page-speed__title">Speed of the pages</h2>
+
+  @if (failed()) {
+    <p class="page-speed__text" role="alert" data-testid="page-speed-failed">
+      Could not read the speed of the pages.
+      <button type="button" class="studio-button studio-button--ghost" data-testid="page-speed-retry" (click)="load()">Try again</button>
+    </p>
+  } @else if (loading()) {
+    <p class="page-speed__text" role="status">Loading the speed of the pages…</p>
+  } @else if (data(); as result) {
+    @if (result.notice; as notice) { <p class="page-speed__text" data-testid="page-speed-notice">{{ notice }}</p> }
+    @if (!result.setUp) {
+      <p class="page-speed__text" data-testid="page-speed-not-set-up">
+        Studio does not measure its pages yet. An administrator turns this on in the server configuration with PageSpeed:StudioUrl and DesignWalk:DevelopCheckout.
+      </p>
+    }
+    @if (result.deploy; as deploy) {
+      <p class="page-speed__text" data-testid="page-speed-deploy">
+        Measured after {{ deploy.id }} on {{ result.measuredAtUtc | date: 'd MMM y, HH:mm' }}. Each value is followed by its change since the last deploy.
+      </p>
+      <app-data-grid label="Speed of the pages" testId="page-speed-grid" [columns]="columns()" [rows]="result.pages"
+                     [rowId]="rowId" [rowTestId]="rowTestId">
+        <ng-template appGridCell="title" [appGridCellOf]="result.pages" let-row>
+          {{ row.title }}
+          @if (row.reason) { <span class="page-speed__reason">{{ row.reason }}</span> }
+        </ng-template>
+        <ng-template appGridCell="state" [appGridCellOf]="result.pages" let-row>
+          <app-status-indicator [compact]="true" testId="page-speed-state" [tone]="states[row.state].tone" [label]="states[row.state].label" />
+        </ng-template>
+        @for (metric of metrics; track metric.id) {
+          <ng-template [appGridCell]="metric.id" [appGridCellOf]="result.pages" let-row>
+            @if (cell(row, metric.id); as cell) {
+              @if (cell.over) {
+                <app-status-indicator [compact]="true" testId="page-speed-over" tone="danger" [label]="cell.value" />
+              } @else {
+                <span class="page-speed__value">{{ cell.value }}</span>
+              }
+              <span class="page-speed__change">&ngsp;{{ cell.change }}</span>
+            } @else {
+              –
+            }
+          </ng-template>
+        }
+      </app-data-grid>
+    } @else if (result.setUp && !result.notice) {
+      <p class="page-speed__text" data-testid="page-speed-empty">No deploy was measured yet. The first values appear a few minutes after the next deploy.</p>
+    }
+  }
+</section>

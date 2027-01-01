@@ -8,7 +8,7 @@ using Xunit;
 
 namespace TaskServer.Tests;
 
-public sealed partial class ModelCallEndpointTests
+public sealed partial class ModelCallStandingEndpointTests : ModelCallEndpointTestBase
 {
     [Fact]
     public async Task Standing_views_reconcile_creation_coding_review_remediation_and_integration()

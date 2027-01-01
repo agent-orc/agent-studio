@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { api } from '../helpers/api';
 import { createJob } from '../helpers/jobs';
+import { openPane } from '../helpers/task-panes';
 
 /**
  * F31: <cac-markdown> is the canonical surface for client-side markdown
@@ -116,7 +117,7 @@ test.describe('<cac-markdown> central component', () => {
       return;
     }
     await openDetail(page, target.id, target.watchPath);
-    await page.getByTestId('inspector-tab-activity').click();
+    await openPane(page, 'runs');
     await page.getByTestId('activity-log-mode-conversation').click({ force: true });
     const convo = page.getByTestId('activity-log-conversation');
     await expect(convo).toBeVisible({ timeout: 5_000 });

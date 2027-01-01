@@ -29,7 +29,8 @@ public sealed class WorkbenchCatalogueService
     private readonly ManagedRepositoryMutationService _repositoryMutations;
     private readonly IAtomicJsonFileWriter _fileWriter;
     private readonly TaskMutationService? _taskMutations;
-    private readonly AgentStudio.Personas.PersonaCatalogue? _personas;
+    private readonly AgentStudio.TeamMembers.TeamMemberCatalogue? _teamMembers;
+    private readonly TimeProvider _clock;
     private readonly ConcurrentDictionary<string, DecisionCountSnapshot> _decisionCounts =
         new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CreatedDateSnapshot> _createdDates =
@@ -42,12 +43,15 @@ public sealed class WorkbenchCatalogueService
     // AGT-4761: a draft is a current Dossier that has not been proposed yet.
     private static readonly HashSet<string> CurrentStatuses = new(StringComparer.Ordinal)
         { "draft", "active", "decision-pending", "decided" };
+    /// <summary>True for a current document, false for history.</summary>
+    internal static bool IsCurrent(WorkbenchListItem item) => CurrentStatuses.Contains(item.Status);
     private static readonly HashSet<string> AllowedStatuses = new(StringComparer.Ordinal)
         { "draft", "active", "decision-pending", "decided", "documented", "archived" };
-    private static readonly HashSet<string> AllowedPhases = new(StringComparer.Ordinal)
-        { "informational", "shaping", "testing", "decision-ready" };
+    private static readonly string[] AllowedPhaseNames = ["informational", "shaping", "testing", "decision-ready"];
+    private static readonly HashSet<string> AllowedPhases = new(AllowedPhaseNames, StringComparer.Ordinal);
     private static readonly HashSet<string> AllowedReviewVerdicts = new(StringComparer.Ordinal)
         { "current", "partially-superseded", "superseded", "historical" };
+    private static readonly JsonSerializerOptions ImplementationTaskJson = new(JsonSerializerDefaults.Web);
     private readonly int _reviewDueDays;
 
     private sealed record LegacyWorkbench(
@@ -77,7 +81,8 @@ public sealed class WorkbenchCatalogueService
         IConfiguration? configuration = null,
         WikiPublicationService? publication = null,
         TaskMutationService? taskMutations = null,
-        AgentStudio.Personas.PersonaCatalogue? personas = null)
+        AgentStudio.TeamMembers.TeamMemberCatalogue? teamMembers = null,
+        TimeProvider? clock = null)
     {
         _scanner = scanner;
         _registry = registry;
@@ -88,7 +93,8 @@ public sealed class WorkbenchCatalogueService
         _reviewDueDays = Math.Clamp(configuration?.GetValue<int?>("Workbenches:ReviewDueDays") ?? 90, 1, 3650);
         _publication = publication;
         _taskMutations = taskMutations;
-        _personas = personas;
+        _teamMembers = teamMembers;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public WorkbenchCatalogue? List(string projectName, bool includeHistory = false)
@@ -110,11 +116,27 @@ public sealed class WorkbenchCatalogueService
         bool repair = true)
     {
         var root = source.BaseDir;
-
         var project = ResolveProject(projectName);
         if (repair && project != null && source.Info.Writable) EnsureCanonicalKeys(root, project);
 
-        var items = DiscoverCanonical(root, project, repair && source.Info.Writable, projectName, source.Info);
+        var docsRoot = ContainedPath(root, "docs");
+        var additions = docsRoot != null && Directory.Exists(docsRoot) ? CreatedDates(root, projectName, source.Info) : null;
+        var items = DiscoverCatalogue(root, project, repair && source.Info.Writable, additions);
+        if (repair && source.Info.Writable && _taskMutations != null)
+            DossierCardsService.Backfill(projectName, items, _scanner, _taskMutations);
+
+        return WithLinkedTaskKeys(FilterCatalogue(
+            new WorkbenchCatalogue(projectName, true, items.Count, items), includeHistory));
+    }
+
+    /// <summary>Cold graph reads reuse catalogue parsing without deriving Git dates or repairing records.</summary>
+    internal IReadOnlyList<WorkbenchListItem> ReadDescriptorCatalogue(string root) =>
+        DiscoverCatalogue(root, null, false, null);
+
+    private List<WorkbenchListItem> DiscoverCatalogue(string root, ProjectRecord? project, bool requireKey,
+        IReadOnlyDictionary<string, DateTime>? additions)
+    {
+        var items = DiscoverCanonical(root, project, requireKey, additions);
         foreach (var duplicate in items
                      .Where(item => item.Valid)
                      .GroupBy(item => item.Id, StringComparer.Ordinal)
@@ -166,12 +188,7 @@ public sealed class WorkbenchCatalogueService
                 legacy.SourceTaskKeys));
         }
 
-        if (repair && source.Info.Writable && _taskMutations != null)
-            DossierCardsService.Backfill(projectName, items, _scanner, _taskMutations);
-
-        return WithLinkedTaskKeys(FilterCatalogue(
-            new WorkbenchCatalogue(projectName, true, items.Count, items),
-            includeHistory));
+        return items;
     }
 
     /// <summary>
@@ -281,6 +298,12 @@ public sealed class WorkbenchCatalogueService
         var source = ResolveSource(projectName);
         if (source == null) return null;
         return ReadFromSource(projectName, id, source);
+    }
+
+    internal static string? ReadTaggingContent(WikiSourceContext source, WorkbenchListItem item)
+    {
+        var path = ContainedPath(source.BaseDir, item.EntryPath);
+        return path == null ? null : ReadHtmlWithinLimit(path);
     }
 
     internal WorkbenchCatalogue? ListForDecisionDesk(ProjectRecord project, WikiContentSnapshot? published)
@@ -531,13 +554,11 @@ public sealed class WorkbenchCatalogueService
         string root,
         ProjectRecord? project,
         bool requireKey,
-        string projectName,
-        WikiSourceInfo sourceInfo)
+        IReadOnlyDictionary<string, DateTime>? additions)
     {
         var result = new List<WorkbenchListItem>();
         var docsRoot = ContainedPath(root, "docs");
         if (docsRoot == null || !Directory.Exists(docsRoot)) return result;
-        var additions = CreatedDates(root, projectName, sourceInfo);
         foreach (var found in EnumerateWorkbenchDescriptors(docsRoot))
         {
             var dir = Path.GetDirectoryName(found)!;
@@ -582,7 +603,7 @@ public sealed class WorkbenchCatalogueService
                         throw new InvalidDataException("createdAt must be an ISO UTC timestamp ending in Z.");
                     created = explicitCreated.UtcDateTime;
                 }
-                else if (additions.TryGetValue(descriptorRel, out var firstAdded))
+                else if (additions?.TryGetValue(descriptorRel, out var firstAdded) == true)
                     created = firstAdded;
                 var editedBy = schema >= 2 ? RequiredString(obj, "editedBy") : OptionalString(obj, "editedBy");
                 // Schema v1 records its status moves in an optional history (AGT-4761); it is read leniently.
@@ -600,7 +621,16 @@ public sealed class WorkbenchCatalogueService
                 var status = schema >= 2
                     ? StatusFromDecision(lifecycleState!, decision)
                     : RequiredString(obj, "status");
+                // AGT-5238: a phase outside AllowedPhases reads as absent, like an
+                // unknown kind, and the descriptor carries a finding instead of
+                // dropping out of the catalogue.
                 var phase = OptionalString(obj, "phase");
+                var findings = new List<string>();
+                if (phase != null && !AllowedPhases.Contains(phase))
+                {
+                    findings.Add(UnsupportedPhaseFinding(phase));
+                    phase = null;
+                }
                 // AGT-4761: a kind outside the shared map reads as absent instead
                 // of invalidating the Dossier. The board column is derived, never stored.
                 var kind = OptionalString(obj, "kind") is { } storedKind && DossierKinds.IsKind(storedKind) ? storedKind : null;
@@ -613,7 +643,6 @@ public sealed class WorkbenchCatalogueService
                     throw new InvalidDataException(
                         "key must use the project reference form 'PROJECT-W<number>'.");
                 if (!AllowedStatuses.Contains(status)) throw new InvalidDataException($"Unsupported status '{status}'.");
-                if (phase != null && !AllowedPhases.Contains(phase)) throw new InvalidDataException($"Unsupported phase '{phase}'.");
                 if (!IsUtcLifecycleTimestamp(updatedText, out var updated))
                     throw new InvalidDataException($"{(schema >= 2 ? "editedAt" : "updatedAt")} must be an ISO UTC timestamp ending in Z.");
                 var entryFormat = EntryFormatOf(entrypoint)
@@ -642,9 +671,10 @@ public sealed class WorkbenchCatalogueService
                     ImplementationTasks = obj.TryGetProperty("implementationTasks", out var implementations)
                         && implementations.ValueKind == JsonValueKind.Array
                         ? implementations.EnumerateArray()
-                            .Where(entry => entry.ValueKind == JsonValueKind.Object)
-                            .Select(entry => JsonSerializer.Deserialize<ConceptImplementationTask>(
-                                entry.GetRawText(), new JsonSerializerOptions(JsonSerializerDefaults.Web))!)
+                            .Select((entry, index) => (entry, index))
+                            .Where(pair => pair.entry.ValueKind == JsonValueKind.Object)
+                            .Select(pair => ConceptImplementationTaskReader.Read(
+                                pair.entry, pair.index, ImplementationTaskJson))
                             .ToList()
                         : [],
                     ImplementationTaskKeys = obj.TryGetProperty("implementationTasks", out var keyEntries)
@@ -660,9 +690,9 @@ public sealed class WorkbenchCatalogueService
                     Kind = kind,
                     State = DocumentLifecycleMap.Resolve(kind, OptionalString(obj, "state"), status)?.State,
                     Owner = owner,
-                    OwnerTitle = owner == null ? null : PersonaTitle(owner),
+                    OwnerTitle = owner == null ? null : TeamMemberTitle(owner),
                     Contributors = contributors,
-                    ContributorTitles = contributors.Select(PersonaTitle).ToArray(),
+                    ContributorTitles = contributors.Select(TeamMemberTitle).ToArray(),
                     Decision = decision,
                     DecisionStage = DecisionStage(decision),
                     DecisionEntries = decisions,
@@ -672,6 +702,7 @@ public sealed class WorkbenchCatalogueService
                         lifecycleState ?? LifecycleFromStatus(status, phase)),
                     RecordedResponses = ReadRecordedResponses(obj),
                     Review = review,
+                    Findings = findings.ToArray(),
                 });
             }
             catch (Exception ex) when (ex is JsonException or IOException or InvalidDataException)
@@ -925,11 +956,11 @@ public sealed class WorkbenchCatalogueService
         }
     }
 
-    private static WorkbenchListItem Invalid(string folder, string error, string entryPath, string? safePath = null) =>
+    private WorkbenchListItem Invalid(string folder, string error, string entryPath, string? safePath = null) =>
         new(SafeId(folder) ? folder : "invalid-workbench", folder, "Descriptor needs repair.",
             "invalid", null, safePath != null && File.Exists(safePath)
                 ? File.GetLastWriteTimeUtc(safePath)
-                : DateTime.UtcNow,
+                : _clock.GetUtcNow().UtcDateTime,
             entryPath, false, error, []);
 
     private WikiSourceContext? ResolveSource(string projectName) =>
@@ -1084,8 +1115,20 @@ public sealed class WorkbenchCatalogueService
             || !decision.TryGetProperty("outcome", out var outcome)
             || outcome.GetString() != "record-only"
             || !decision.TryGetProperty("responses", out var responses)) return [];
-        return responses.Deserialize<List<WorkbenchDecisionResponse>>(
+        var recorded = responses.Deserialize<List<WorkbenchDecisionResponse>>(
             new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
+        // A receipt written before AGT-5557 has one time for all of its answers.
+        if (recorded.TrueForAll(response => response.AnsweredAt is null))
+            recorded = recorded.ConvertAll(response => !response.IsAnswered ? response
+                : response with { AnsweredAt = OptionalString(decision, "confirmedAt") });
+        // A receipt written before AGT-5555 names one person and time for all of its comments.
+        return recorded.ConvertAll(response =>
+            string.IsNullOrWhiteSpace(response.Comment) || response.CommentEntries is { Count: > 0 } ? response
+                : response with
+                {
+                    CommentEntries = [new(response.Comment.Trim(), OptionalString(decision, "confirmedBy") ?? "",
+                        OptionalString(decision, "confirmedAt") ?? "")],
+                });
     }
 
     private static bool ChangeTouchesPath(string changedPath, string targetPath)
@@ -1453,6 +1496,8 @@ public sealed class WorkbenchCatalogueService
         "done" => "archived",
         _ => "invalid",
     };
+    private static string UnsupportedPhaseFinding(string phase) =>
+        $"Unsupported phase '{phase}' reads as absent; allowed phases are {string.Join(", ", AllowedPhaseNames)}.";
     private static string LifecycleFromStatus(string status, string? phase) => status switch
     {
         "decision-pending" => "review-requested",
@@ -1577,8 +1622,8 @@ public sealed class WorkbenchCatalogueService
         };
     }
 
-    /// <summary>The persona's title; the id when the persona is not in the catalogue.</summary>
-    private string PersonaTitle(string id) => _personas?.Find(id)?.Descriptor.Title ?? id;
+    /// <summary>The team member's title; the id when the team member is not in the catalogue.</summary>
+    private string TeamMemberTitle(string id) => _teamMembers?.Find(id)?.Descriptor.Title ?? id;
 
     private bool ReviewDue(
         WorkbenchReviewProjection? review,
@@ -1595,7 +1640,7 @@ public sealed class WorkbenchCatalogueService
                 task?.State,
                 task?.EnteredLaneAt ?? default);
         }).ToArray();
-        return WorkbenchReviewPolicy.IsDue(reviewedAt, DateTimeOffset.UtcNow, _reviewDueDays, cards);
+        return WorkbenchReviewPolicy.IsDue(reviewedAt, _clock.GetUtcNow(), _reviewDueDays, cards);
     }
 
     private static bool IsUtcLifecycleTimestamp(string value, out DateTimeOffset parsed)
@@ -1652,10 +1697,21 @@ public record WorkbenchListItem(string Id, string Title, string Summary, string 
     public IReadOnlyList<DocumentDecisionEntry>? DecisionEntries { get; init; }
     public string? DecisionRevision { get; init; }
     public List<WorkbenchDecisionResponse> RecordedResponses { get; init; } = [];
+    /// <summary>
+    /// The responsible member of the goal, for the confirmed answers that stand only in the page and so have
+    /// no entry with a progress (AGT-5557). Only the document detail sets it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PlannedBy { get; init; }
     public WorkbenchDocumentationProjection? Documentation { get; init; }
     public WorkbenchReviewProjection? Review { get; init; }
+    /// <summary>
+    /// AGT-5238: descriptor problems that do not invalidate the Dossier, such
+    /// as an unsupported <c>phase</c> that the catalogue reads as absent.
+    /// </summary>
+    public string[] Findings { get; init; } = [];
     public bool ReviewDue { get; init; }
-    /// <summary>Document kind (plan, decision, research, guide, story) from <see cref="DossierKinds"/>; null when unset or unknown.</summary>
+    /// <summary>Document kind (plan, decision, research, guide, story, goal) from <see cref="DossierKinds"/>; null when unset or unknown.</summary>
     public string? Kind { get; init; }
     public string? KindLabel => DocumentLifecycleMap.KindLabel(Kind);
     /// <summary>The stored state in the kind's vocabulary; null for an invalid descriptor.</summary>
@@ -1673,7 +1729,7 @@ public record WorkbenchListItem(string Id, string Title, string Summary, string 
     public string? DerivedReason => Derived?.Reason;
     /// <summary>True when the stored and the derived state differ: the Studio shows <c>check</c>.</summary>
     public bool StateCheck => State != null && Derived != null && Derived.State != State;
-    /// <summary>Owner persona id and the persona's title.</summary>
+    /// <summary>Owner team member id and the team member's title.</summary>
     public string? Owner { get; init; }
     public string? OwnerTitle { get; init; }
     public string[] Contributors { get; init; } = [];

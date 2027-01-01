@@ -1,0 +1,10 @@
+@use '../card-link' as link;
+
+:host {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  min-width: 0;
+}
+
+button { @include link.card-link; }

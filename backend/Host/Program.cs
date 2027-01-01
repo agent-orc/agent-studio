@@ -3,9 +3,11 @@ using AgentStudio.Deploy;
 using AgentStudio.Dispatch;
 using AgentStudio.Docs;
 using AgentStudio.GitHubApp;
+using AgentStudio.Improvements;
 using AgentStudio.Instructions;
+using AgentStudio.Integration;
 using AgentStudio.Magazine;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.QualityStudio;
 using AgentStudio.Quota;
 using AgentStudio.Readiness;
@@ -23,6 +25,13 @@ using Serilog.Events;
 if (RuntimeAssetProbe.TryRun(args, typeof(Program).Assembly, out var runtimeAssetProbeExit))
 {
     Environment.ExitCode = runtimeAssetProbeExit;
+    return;
+}
+
+// AGT-5535: backend/Dockerfile stores this answer in the image for the deploy service.
+if (args is [VersionFacts.Command])
+{
+    Console.Out.WriteLine(VersionFacts.Current.ToJson());
     return;
 }
 
@@ -52,6 +61,12 @@ if (args is ["--downgrade-attempt-authority-schema6", var taskRepository])
 if (args is ["--remote-build-test-gate-worker", var remoteGateRequest])
 {
     Environment.ExitCode = await AgentStudio.Gates.RemoteGateWorker.RunAsync(remoteGateRequest);
+    return;
+}
+
+if (args is [AgentStudio.Gates.QuickWarmCopy.KeeperFlag, var quickWarmRoot])
+{
+    Environment.ExitCode = await AgentStudio.Gates.QuickWarmKeeper.RunProcessAsync(quickWarmRoot);
     return;
 }
 
@@ -85,6 +100,13 @@ if (HostStartupConfiguration.TryRunBackupOrRootKeyCommand(args)) return;
 if (args is [AgentStudio.Gates.BatchGateInstanceInspection.Command, .. var inspectionArgs])
 {
     Environment.ExitCode = AgentStudio.Gates.BatchGateInstanceInspection.RunCommand(inspectionArgs, Console.Out);
+    return;
+}
+
+// AGT-5177: the agent CLI of the work app format (docs/guides/work-apps.md#validate).
+if (args is [AgentStudio.WorkApps.WorkAppCommand.Flag, .. var workAppArgs])
+{
+    Environment.ExitCode = AgentStudio.WorkApps.WorkAppCommand.Run(workAppArgs, Console.Out, Console.Error);
     return;
 }
 
@@ -174,9 +196,14 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
     foreach (var raw in (builder.Configuration["Security:TrustedProxyAddresses"] ?? "")
                  .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
     {
-        if (!System.Net.IPAddress.TryParse(raw, out var address))
+        // AGT-5030: a CIDR range trusts a proxy whose address the platform assigns,
+        // such as an ingress controller pod in the k3s pod network.
+        if (raw.Contains('/') && System.Net.IPNetwork.TryParse(raw, out var network))
+            options.KnownIPNetworks.Add(network);
+        else if (System.Net.IPAddress.TryParse(raw, out var address))
+            options.KnownProxies.Add(address);
+        else
             throw new InvalidOperationException($"Invalid Security:TrustedProxyAddresses entry: {raw}");
-        options.KnownProxies.Add(address);
     }
 });
 // AGT-3230: the networked edge sends a one-year HSTS with includeSubDomains;
@@ -212,6 +239,9 @@ builder.Services.Configure<HostOptions>(o =>
 // migration corruption. Never fires in production (xunit is not loaded).
 if (underTestHost)
 {
+    // A chat session starts the machine's real Claude Code, Codex or agy.
+    // Test hosts keep chat one-shot unless a test selects the session runtime.
+    builder.Configuration["Orchestrator:ChatSessionRuntime"] = ChatSessionPolicy.Off;
     var configuredRepo = builder.Configuration["TaskRepository"];
     var tempRoot = Path.GetTempPath().Replace('\\', '/');
     var repoIsIsolated = string.IsNullOrWhiteSpace(configuredRepo)
@@ -350,11 +380,13 @@ else
 // death. The detector is a production operational feature - naming how the one
 // long-lived backend died between OS-level restarts - and has no meaning across
 // ephemeral in-process test boots.
+PreviousRunReport? previousRunReport = null;
 if (!underTestHost)
 {
     try
     {
         var previousRun = crashRecorder.ClassifyPreviousRunAndArm();
+        previousRunReport = previousRun;
         if (previousRun.Verdict == PreviousRunVerdict.SilentKill)
             Console.Error.WriteLine(
                 $"[startup] previous backend run died silently (pid={previousRun.PreviousPid}, " +
@@ -367,18 +399,31 @@ if (!underTestHost)
     }
 }
 
+// AGT-5350: the operations page names the host's stopped services after an unclean stop.
+builder.Services.AddSingleton(new AgentStudio.Diagnostics.HostRecovery.BackendPreviousRun(previousRunReport));
+
 var registrationOrder = new StartupServiceRegistrationOrder();
 builder.Services.AddAdHoc();
 builder.Services.AddAnalysis();
 builder.Services.AddBus(registrationOrder);
 builder.Services.AddCli(builder.Environment, underTestHost, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddClients(registrationOrder);
+AgentStudio.CodeQuality.CodeQualityRegistration.AddCodeQuality(builder.Services);
 builder.Services.AddConcept();
 builder.Services.AddConfiguration();
 builder.Services.AddDeploy(builder.Environment, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddDesign();
-builder.Services.AddDiagnostics(registrationOrder);
+AgentStudio.Milestones.MilestonesRegistration.AddMilestones(builder.Services);
+AgentStudio.Journal.JournalEndpoints.AddJournal(builder.Services);
+AgentStudio.MorningRound.MorningRoundEndpoints.AddMorningRound(builder.Services, publicDemoExecutionProfile, registrationOrder);
+AgentStudio.Speech.GeminiEndpoints.AddSpeech(builder.Services, registrationOrder);
+AgentStudio.Speech.SpeechEndpoints.AddSpeech(builder.Services, registrationOrder);
+AgentStudio.DailyUpdate.DailyUpdateEndpoints.AddDailyUpdate(builder.Services, publicDemoExecutionProfile, registrationOrder);
+AgentStudio.Benchmarks.BenchRunRegistration.AddBenchRuns(builder.Services, publicDemoExecutionProfile, registrationOrder);
+builder.Services.AddDiagnostics(publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddDocs(underTestHost, publicDemoExecutionProfile, registrationOrder);
+builder.Services.AddSingleton<AgentStudio.FocusGraph.FocusGraphReader>();
+builder.Services.AddSingleton<AgentStudio.FocusGraph.FocusGraphMetrics>();
 builder.Services.AddDrift();
 builder.Services.AddGates(builder.Configuration, builder.Environment, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddGit(publicDemoExecutionProfile, registrationOrder);
@@ -386,6 +431,7 @@ builder.Services.AddGitHubApp(registrationOrder);
 builder.Services.AddHostServices(builder.Configuration, registrationOrder);
 builder.Services.AddPersistence();
 builder.Services.AddState();
+builder.Services.AddImprovements(builder.Configuration, builder.Environment, underTestHost, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddInstructions();
 builder.Services.AddIntegration(publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddMagazine(underTestHost, publicDemoExecutionProfile, registrationOrder);
@@ -393,7 +439,8 @@ builder.Services.AddManagement(builder.Environment, underTestHost, registrationO
 builder.Services.AddModelRouting();
 builder.Services.AddOperator(builder.Configuration, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddOrchestrator(publicDemoExecutionProfile, registrationOrder);
-builder.Services.AddPersonas(publicDemoExecutionProfile, registrationOrder);
+builder.Services.AddTeamMembers(publicDemoExecutionProfile, registrationOrder);
+builder.Services.AddTeamEvaluation(publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddPipeline(registrationOrder);
 builder.Services.AddProjectChat(registrationOrder);
 builder.Services.AddProjectGraph();
@@ -432,6 +479,7 @@ registrationOrder.Apply();
 // instead of numeric values.
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
+    options.SerializerOptions.TypeInfoResolver = TeamMemberDataNames.ApiResolver;
     options.SerializerOptions.Converters.Add(
         new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase));
 });
@@ -504,6 +552,7 @@ if (builder.Environment.IsEnvironment("Test"))
 // Fail before accepting work if the installed mandatory rule catalogue is incomplete.
 _ = PromptRuleCatalogue.Default;
 var app = builder.Build();
+CliRegistration.WarnIfLegacyGeminiPathConfigured(app.Configuration, app.Logger);
 using var rootKeyLease = HostStartupConfiguration.AcquireRootKeyLease(app.Configuration, connectorProfile);
 // Test-host overrides and deployment configuration are final only after Build().
 // Reject a mistyped public-edge setting before the host accepts requests.
@@ -531,11 +580,27 @@ if (connectorProfile)
 }
 
 var networkedSecurityProfile = SecurityProfiles.IsNetworked(app.Configuration);
+// AGT-5348: an empty or unreadable access state starts from its newest good
+// copy, with an audit entry and a Needs you item. Without a good copy the start
+// stops here with one message, and no empty state is created.
+try { app.Services.GetRequiredService<AccessSecurityStore>().RecoverDamagedStateAtStart(); }
+catch (AccessStateUnrecoverableException exception)
+{
+    app.Services.GetRequiredService<ILogger<Program>>().LogCritical("{Message}", exception.Message);
+    Environment.ExitCode = 1;
+    return;
+}
+catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException)
+{
+    app.Services.GetRequiredService<ILogger<Program>>().LogError(exception,
+        "The access state could not be checked at start; the first request that reads it retries.");
+}
 // Load the access state now, so a pending IAM migration (for example the
 // operator token rebinding of OP-1) and its audit entries run at start
-// rather than on the first request. An unreadable state does not stop the
-// host: the load retries on every request, and the exception handler answers
-// each of them with a 500 until the file is repaired.
+// rather than on the first request. A state that cannot be read for another
+// reason (for example a permission problem) does not stop the host: the load
+// retries on every request, and the exception handler answers each of them
+// with a 500 until the file is repaired.
 if (networkedSecurityProfile)
 {
     try { _ = app.Services.GetRequiredService<AccessSecurityStore>().BootstrapRequired; }
@@ -545,9 +610,18 @@ if (networkedSecurityProfile)
             "The access state could not be loaded at start; a pending IAM migration runs on the first request that reads it.");
     }
 }
+// The local Studio data Git snapshot supplies names for newly created
+// members. It must be published before requests or pickup. Its read is
+// independent of task layout, so overlap it with the first disk scan.
+var primeNaming = Task.Run(() => startupPhases.Run("TeamMemberNamingSettings.Prime",
+    () => app.Services.GetRequiredService<TeamMemberNamingSettings>()
+        .Prime(app.Services.GetRequiredService<ILogger<TeamMemberNamingSettings>>())));
+
 var projectScopedSignalRProfile = networkedSecurityProfile || publicDemoExecutionProfile;
 var includeExceptionDetails = SecurityProfiles.IsLocal(app.Configuration)
     && app.Configuration.GetValue<bool>("ErrorHandling:IncludeExceptionDetails");
+
+app.UseMiddleware<AgentStudio.Diagnostics.ApiLatencyMiddleware>();
 
 // Loopback trust (first-owner bootstrap) is decided on the connection peer,
 // which forwarding replaces below (AGT-3230).
@@ -570,6 +644,7 @@ if (networkedSecurityProfile) app.UseStudioResponseHeaders();
 // Before routing, so the versioned core-attach paths Angular calls reach the
 // same legacy handlers, guards, and security checks as before (AGT-2983).
 app.UseStudioV1LegacyRouteAlias(TaskServerPlaneProxy.IsConfigured(app.Configuration));
+app.UseTeamMemberRouteAliases();
 app.UseRouting();
 // Count each request by its route template and caller class (AGT-4739). The
 // template comes from the endpoint routing selected; the caller class is read
@@ -579,6 +654,8 @@ app.UseMiddleware<AgentStudio.Diagnostics.RouteUsageMiddleware>();
 // a read that starts Git outside the frozen S1 exceptions is counted, warned
 // and, in strict mode, rejected (AGT-3321).
 app.UseGitReadRequestGuard(app.Configuration);
+// AGT-4977: a save names the change preview it showed; its change record stores it.
+AgentStudio.DecisionRecords.StudioChangePreviewScope.UseChangePreviewHeader(app);
 // A tab running the previous frontend sees this on its next API response.
 // The value is captured once from the installed artifacts, never from a
 // checkout that might advance while this process is still running.
@@ -617,7 +694,7 @@ if (TaskServerPlaneProxy.IsConfigured(app.Configuration))
         var studioDecisionPath = (HttpMethods.IsGet(context.Request.Method)
                 && path.StartsWithSegments("/api/orchestration/decision-receipts"))
             || path.StartsWithSegments("/api/runner/orchestrator-decisions")
-            || path.StartsWithSegments("/api/runner/personas")
+            || path.StartsWithSegments("/api/runner/team-members")
             || segments is ["api", "workspaces", _, "decision-rules", ..];
         var endpoint = context.GetEndpoint();
         if (context.Request.Path.StartsWithSegments("/api")
@@ -716,9 +793,10 @@ startupPhases.Checkpoint("middleware");
 startupPhases.Run("ClientIdentityStore.EnsureLoaded",
     () => app.Services.GetRequiredService<ClientIdentityStore>().EnsureLoaded());
 
-// Ensure state folders exist and migrate legacy flat jobs
-startupPhases.Run("TaskStateMachine.EnsureStateFoldersAndMigrate",
-    () => app.Services.GetRequiredService<TaskStateMachine>().EnsureStateFoldersAndMigrate());
+// A stopped project change can leave the only copy in a hidden folder.
+// Restore it before the first publication and the derived lane maps.
+var taskStates = app.Services.GetRequiredService<TaskStateMachine>();
+var startupPaths = startupPhases.Run("TaskStateMachine.PrepareStateFolders", taskStates.PrepareStateFolders);
 // Clear abandoned integration-slot index locks before boot recovery invokes git.
 if (!publicDemoExecutionProfile) try
 {
@@ -730,26 +808,13 @@ catch (Exception ex)
     crashRecorder.Record("IntegrationWorktreeStartupLockSweep", ex);
 }
 
-// AGT-3567: the one-time repair, backfill and report sweeps below are
-// idempotent and change nothing on a workspace they already ran on, but the
-// first of them builds the task index that TaskAccess boot then rebuilds. A
+// Routing and identity repairs must finish before the first pickup or move.
 // Test hosts skip them by default and can request the production sweep path
 // with Startup:RepairSweeps=true. Recovery (crash recovery, the stale-progress
 // archiver, run adoption unless Runner:RunLiveness:Enabled is false) still
 // runs. Outside test hosts and Test environments the setting is ignored.
 var runRepairSweeps = !(underTestHost || app.Environment.IsEnvironment("Test") || app.Environment.IsEnvironment("Testing"))
     || app.Configuration.GetValue("Startup:RepairSweeps", !underTestHost);
-
-// Backfill jobs that carry agent:"human" + cliType:null + model:null with owner
-// client defaults. Idempotent; no-op once all jobs are already migrated.
-if (runRepairSweeps)
-{
-    var backfillCount = startupPhases.Run("BackfillAgentDefaults",
-        () => app.Services.GetRequiredService<TaskMutationService>().BackfillAgentDefaults());
-    if (backfillCount > 0)
-        app.Services.GetRequiredService<ILogger<Program>>()
-            .LogInformation("Backfilled agent defaults on {Count} job(s)", backfillCount);
-}
 
 // F45a: populate a missing project registry from configured WatchPaths.
 // An existing registry is authoritative, and an invalid file aborts startup.
@@ -772,6 +837,41 @@ catch (Exception ex)
     crashRecorder.Record("RegistryBootstrap", ex);
 }
 
+// Bind after folder recovery and registry bootstrap so every authority check,
+// migration and interrupted-run lookup shares the board's first publication.
+// Production recovery must read current disk facts even with a restored board.
+var jobIndexCache = app.Services.GetRequiredService<TaskIndexCache>();
+var jobStatsMetadataCache = app.Services.GetRequiredService<JobStatsMetadataCache>();
+var taskScanner = app.Services.GetRequiredService<TaskScannerService>();
+void BootTaskIndex()
+{
+    taskScanner.SetIndexCache(jobIndexCache);
+    taskScanner.SetStatsMetadataCache(jobStatsMetadataCache);
+    taskScanner.SetOrchestrationStore(app.Services.GetRequiredService<MonolithOrchestrationStore>());
+    startupPhases.Run("TaskAccessHost.Boot", () =>
+        app.Services.GetRequiredService<AgentStudio.TaskAccess.ITaskAccessHost>().BootAsync().GetAwaiter().GetResult());
+}
+if (runRepairSweeps) BootTaskIndex();
+var firstPublication = runRepairSweeps
+    ? startupPhases.Run("BoardIndex.FirstPublication", jobIndexCache.GetSnapshotPublication)
+    : null;
+startupPhases.Run("TeamMemberNamingSettings.AwaitPublication", () => primeNaming.GetAwaiter().GetResult());
+// The disk lane maps must be complete before recovery can move a card.
+// Thin test hosts keep the restored-board path and can start with a held scan.
+startupPhases.Run("TaskLayoutIndex.Rebuild", () => taskStates.RebuildLaneMaps(startupPaths,
+    firstPublication));
+
+// Backfill jobs that carry agent:"human" + cliType:null + model:null with owner
+// client defaults. Idempotent; no-op once all jobs are already migrated.
+if (runRepairSweeps)
+{
+    var backfillCount = startupPhases.Run("BackfillAgentDefaults",
+        () => app.Services.GetRequiredService<TaskMutationService>().BackfillAgentDefaults());
+    if (backfillCount > 0)
+        app.Services.GetRequiredService<ILogger<Program>>()
+            .LogInformation("Backfilled agent defaults on {Count} job(s)", backfillCount);
+}
+
 // Backfill task keys (ATP-NNN) on jobs created before key generation was wired
 // into CreateJob. Runs after RegistryBootstrap so project short codes exist.
 // Idempotent; no-op once all jobs carry a key.
@@ -791,10 +891,6 @@ if (runRepairSweeps)
     if (dedupCount > 0)
         app.Services.GetRequiredService<ILogger<Program>>()
             .LogWarning("Resolved duplicate task keys by re-keying {Count} task(s)", dedupCount);
-
-    startupPhases.Run("WarnDuplicateIds", () => TaskProjectionCards.WarnDuplicateIds(
-        app.Services.GetRequiredService<TaskScannerService>().ScanAllJobsWithArchive(),
-        app.Services.GetRequiredService<ILogger<Program>>()));
 }
 
 // ReviewAttempts are claimable only while their owning task remains in Auto
@@ -815,6 +911,7 @@ if (runRepairSweeps) try
 catch (Exception ex)
 {
     crashRecorder.Record("ReviewAttemptTaskLifecycle.BootSweep", ex);
+    throw;
 }
 
 // One-time initialization of durable per-page agent read counters from the
@@ -831,18 +928,12 @@ catch (Exception ex)
     crashRecorder.Record("WikiAgentReadBackfill", ex);
 }
 
-// AGT-4239: the Git-backed commit and attribution repairs below are one-time,
-// idempotent and marker-gated, but each one reads Git per card and, before the
-// task index cache is bound, walked the whole task tree per card. On a 4,000-card
-// workspace that kept the host unhealthy past the deploy window. They now run
-// after the listener, in this order, on one dedicated thread once the first
-// task index publication exists, and each keeps only integration and push
-// admission closed until it ends (MergeIntoDevelopRunner logs the waiting
-// reason). Hosts that do not run hosted services (plain test hosts) keep the
-// synchronous order so their assertions still see the repaired state.
-var startupRepairs = app.Services.GetRequiredService<AgentStudio.Integration.StartupRepairAdmission>();
+// Git attribution guards merges and pushes until the corresponding repair
+// finishes. It does not guard the listener. Only hosts without background
+// workers run this queue synchronously for their assertions.
+var startupRepairs = app.Services.GetRequiredService<StartupRepairAdmission>();
 var deferStartupRepairs = !underTestHost || app.Configuration.GetValue("Startup:HostedServices", false);
-void StartupRepair(string name, Action repair)
+void StartupRepair(string name, Action repair, StartupAdmission closes = StartupAdmission.Integration | StartupAdmission.Push)
 {
     void Guarded()
     {
@@ -851,8 +942,7 @@ void StartupRepair(string name, Action repair)
     }
     if (deferStartupRepairs)
     {
-        startupRepairs.Enqueue(name,
-            AgentStudio.Integration.StartupAdmission.Integration | AgentStudio.Integration.StartupAdmission.Push, Guarded);
+        startupRepairs.Enqueue(name, closes, Guarded);
         return;
     }
     try { startupPhases.Run(name, Guarded); }
@@ -878,19 +968,6 @@ if (runRepairSweeps)
 if (runRepairSweeps)
     StartupRepair("SupersededCommitSweep",
         () => app.Services.GetRequiredService<SupersededCommitSweep>().RunOnce());
-
-// AGT-2818: announce every card currently held in a pickup lane, so the backlog
-// that accumulated while the state was invisible becomes visible once. Purely a
-// report; nothing here changes what the pickup gate admits.
-if (runRepairSweeps) try
-{
-    startupPhases.Run("PickupHoldSweep",
-        () => app.Services.GetRequiredService<AgentStudio.Tasks.PickupHoldSweep>().RunOnce());
-}
-catch (Exception ex)
-{
-    crashRecorder.Record("PickupHoldSweep", ex);
-}
 
 // One-time repair for recent remote completions whose integration branch had
 // already advanced to the result SHA and therefore collapsed commits[] to an
@@ -922,7 +999,8 @@ if (runRepairSweeps)
 // Cap legacy durable CLI logs after the one-time full-history wiki read
 // backfill but before CLI reattachment can append new output. The sweep also
 // ensures the sole rotation file stays outside workspace evidence commits.
-// It is idempotent and cheap once every active/rotated file is bounded.
+// Bound legacy logs before reattachment and expire old attempt shards before
+// retention decisions. Restarts skip the inventory and still expire shards.
 if (runRepairSweeps) try
 {
     startupPhases.Run("CliOutputLogMaintenance",
@@ -933,19 +1011,25 @@ catch (Exception ex)
     crashRecorder.Record("CliOutputLogMaintenance", ex);
 }
 
-// AGT-2438: one-time, idempotent repair for accepted legacy cards whose
-// status.md is missing. The same TaskTransitionService owns the live invariant
-// and this backfill, so both paths synthesize exactly the same honest Result
-// scaffold. Repaired files carry an operator-backfill marker; later boots are
-// no-ops because existing non-empty Result documents are never overwritten.
-if (runRepairSweeps) try
+// Reports and legacy Result scaffolds do not decide claim, integration or
+// move authority. Run them serially after the listener, behind Git attribution
+// so a scaffold can use the repaired integration evidence.
+if (runRepairSweeps)
 {
-    startupPhases.Run("ResultDocumentBackfill",
-        () => app.Services.GetRequiredService<TaskTransitionService>().BackfillMissingResultDocuments());
-}
-catch (Exception ex)
-{
-    crashRecorder.Record("ResultDocumentBackfill", ex);
+    StartupRepair("WarnDuplicateIds", () =>
+    {
+        using var pin = taskScanner.PinBoardRead(jobIndexCache.TryGetPublished());
+        TaskProjectionCards.WarnDuplicateIds(taskScanner.ScanAllJobsWithArchive(),
+            app.Services.GetRequiredService<ILogger<Program>>());
+    }, StartupAdmission.None);
+    StartupRepair("PickupHoldSweep", () =>
+    {
+        using var pin = taskScanner.PinBoardRead(jobIndexCache.TryGetPublished());
+        app.Services.GetRequiredService<PickupHoldSweep>().RunOnce(app.Lifetime.ApplicationStopping);
+    }, StartupAdmission.None);
+    StartupRepair("ResultDocumentBackfill",
+        () => app.Services.GetRequiredService<TaskTransitionService>().BackfillResultsOnBoot(app.Configuration["TaskRepository"]),
+        StartupAdmission.None);
 }
 
 // Reconcile the historical remote-claim bug before runner pickup begins. The
@@ -959,6 +1043,7 @@ if (runRepairSweeps) try
 catch (Exception ex)
 {
     crashRecorder.Record("PendingIntentReconciliation", ex);
+    throw;
 }
 
 // ADR-0020: run the crash-recovery sweep BEFORE the first runner tick. Any
@@ -992,6 +1077,7 @@ if (!publicDemoExecutionProfile) try
 catch (Exception ex)
 {
     crashRecorder.Record("RunLivenessMonitor.AdoptOnBoot", ex);
+    throw;
 }
 
 if (!publicDemoExecutionProfile) try
@@ -1001,9 +1087,8 @@ if (!publicDemoExecutionProfile) try
 }
 catch (Exception ex)
 {
-    // Recovery never blocks boot; a failure here is logged and surfaced
-    // through the crash recorder so the operator can find it.
     crashRecorder.Record("CrashRecoveryService", ex);
+    throw;
 }
 
 // After file-level crash recovery, sweep the 3-progress lane for folders that
@@ -1024,7 +1109,14 @@ if (!publicDemoExecutionProfile) try
 catch (Exception ex)
 {
     crashRecorder.Record("StaleProgressArchiver", ex);
+    throw;
 }
+// Wait for any recovery invalidation before opening admission. A no-op
+// restart reuses the already published generation without a forced disk walk.
+if (runRepairSweeps)
+    startupPhases.Run("BoardIndex.RecoveryPublication", () => jobIndexCache.GetSnapshot());
+else
+    BootTaskIndex();
 startupPhases.Checkpoint("bootSweeps");
 
 // Wire the aggregation cache onto the bus store. Every successful append
@@ -1093,17 +1185,6 @@ app.Services.GetRequiredService<AgentStudio.Host.GitStateHubBroadcaster>();
 // StructureSnapshotService.DeltaPublished. See backend/Host/Hubs/StructureHubBroadcaster.cs.
 app.Services.GetRequiredService<AgentStudio.Host.StructureHubBroadcaster>();
 
-// Cycle 1: bind the in-memory snapshot cache. TaskScannerService.ScanAllJobs
-// now serves from cache; TaskWatcherService.OnJobChanged invalidates it on
-// external file changes, mutation services invalidate it on API writes.
-// Without this two-line bridge the cache exists but nothing fills or
-// invalidates it, and ScanAllJobs falls back to per-call disk walks.
-var jobIndexCache = app.Services.GetRequiredService<TaskIndexCache>();
-var jobStatsMetadataCache = app.Services.GetRequiredService<JobStatsMetadataCache>();
-var taskScanner = app.Services.GetRequiredService<TaskScannerService>();
-taskScanner.SetIndexCache(jobIndexCache);
-taskScanner.SetStatsMetadataCache(jobStatsMetadataCache);
-taskScanner.SetOrchestrationStore(app.Services.GetRequiredService<MonolithOrchestrationStore>());
 watcher.OnJobChanged += path =>
 {
     var taskJson = string.Equals(Path.GetFileName(path), "task.json", StringComparison.OrdinalIgnoreCase)
@@ -1118,12 +1199,17 @@ watcher.OnJobChanged += path =>
 // client to revalidate (a conditional read, so an unmoved board costs a 304).
 jobIndexCache.AttachBulkChangedPublisher(app.Services.GetRequiredService<TaskChangeNotifier>().PublishBulkChanged);
 watcher.OnPathChanged += jobIndexCache.NotifyCoreFileChanged;
+// AGT-5341: a watcher overflow or restart may have lost events; rescan now
+// instead of waiting for the periodic reconciliation.
+watcher.OnWatchError += () => _ = jobIndexCache.QueueReconciliation();
 watcher.OnJobChanged += _ => jobStatsMetadataCache.Invalidate();
 // AGT-2703: the board ETag needs the events the line above filters out. The
 // task index only cares about task.json semantics and folder structure, while
 // the board response also projects generated sidecars, so the validator folds
 // in a counter over the raw path stream.
 app.Services.GetRequiredService<TaskSidecarGeneration>().Attach(watcher);
+// AGT-5413: the workspace feed keeps the owner rows of the timelines until one moves.
+watcher.OnPathChanged += app.Services.GetRequiredService<TimelineLog>().NotePathChanged;
 // AGT-4800: archived card folders are not watched. A card the API restores
 // from the archive is watched again at once instead of at the next timed pass.
 app.Services.GetRequiredService<TaskChangeNotifier>().TaskMoved += move =>
@@ -1158,15 +1244,8 @@ workbenchHubBroadcaster.Attach(
     watcher,
     app.Services.GetRequiredService<WorkbenchChangeNotifier>());
 
-// TaskAccess layer (ADR-0024): the first index publication starts at boot so
-// boot-time disk problems surface early. With a persisted board (Git facts
-// S5) it runs in the background and board reads answer restored; on a first
-// start it is a synchronous read before the listener, as before. The host's
-// other lifecycle calls (ReloadProjectAsync, ShutdownAsync) are wired through
-// the typed interface and used by callers, not at startup.
-_ = startupPhases.Run("TaskAccessHost.Boot", () => app.Services.GetRequiredService<AgentStudio.TaskAccess.ITaskAccessHost>()
-    .BootAsync());
-workbenchHubBroadcaster.InitializeSnapshotsAfterBoot(jobIndexCache);
+startupPhases.Checkpoint("wiring:notifications");
+startupPhases.Run("wiring:WorkbenchSnapshots", () => workbenchHubBroadcaster.InitializeSnapshotsAfterBoot(jobIndexCache));
 
 // Pre-warm AgentMessageBusStore projections for every watched project
 // BEFORE the HTTP listener starts. The grouped-jobs endpoint folds in
@@ -1230,6 +1309,8 @@ workbenchHubBroadcaster.InitializeSnapshotsAfterBoot(jobIndexCache);
     }
 }
 
+startupPhases.Checkpoint("wiring:bus");
+
 // Warm the local Codex catalogue for local execution diagnostics. The standard
 // route and the execution-host catalogue are independent of this probe.
 if (!app.Environment.IsEnvironment("Test")
@@ -1281,6 +1362,14 @@ transitionsForRunner.OnJobMoved += (projectName, jobId, fromState, toState) =>
 // or a human review reaches the stream before the sweep interval ends.
 var operatorDecisionsForTransitions = app.Services.GetRequiredService<OperatorDecisionPublisher>();
 transitionsForRunner.OnJobMoved += (_, _, _, _) => operatorDecisionsForTransitions.Wake();
+// AGT-5469: a written deploy record starts that sweep too, so a green deploy releases its cards at once.
+app.Services.GetRequiredService<AgentStudio.Deploy.DeployRecordStore>().Written += operatorDecisionsForTransitions.Wake;
+
+// AGT-5487: a card that leaves its lane takes its waiting delivery out of the
+// integration queue at once, not at its turn.
+var integrationForTransitions = app.Services.GetRequiredService<RemoteDeliveryIntegrationCoordinator>();
+transitionsForRunner.OnJobMoved += (projectName, _, _, _) =>
+    integrationForTransitions.WithdrawMovedDeliveries(projectName);
 
 var publishActionsForTransitions = app.Services.GetRequiredService<PublishActionService>();
 transitionsForRunner.OnJobMoved += (projectName, jobId, _, toState) =>
@@ -1293,6 +1382,8 @@ transitionsForRunner.OnJobMoved += (projectName, jobId, _, toState) =>
 // the affected project's active runner against its captured task folder. This
 // deliberately avoids a global FindJob/index scan on the watcher callback.
 watcher.OnJobChanged += path => runnerForTransitions.ReconcileRunnerForPath(path);
+
+startupPhases.Checkpoint("wiring:transitions");
 
 // Wire up CLI events → SignalR push (across all CLI backends via the router)
 var cliRouter = app.Services.GetRequiredService<CliRouter>();
@@ -1329,8 +1420,9 @@ cliRouter.OnRunEvent += (cliType, jobId, evt) =>
 // the test host itself - would be blind-killed, taking the whole run down with
 // a "died silently" signature. Boot orphan-reaping belongs to the real,
 // long-lived backend, not to ephemeral test boots.
+startupPhases.Checkpoint("wiring:cliEvents");
 if (!underTestHost)
-    cliRouter.ReattachAll();
+    startupPhases.Run("wiring:CliReattach", () => cliRouter.ReattachAll());
 // A detached ng/esbuild helper is no longer reachable from its original CLI
 // PID and therefore has no useful active-jobs entry. At boot there are no live
 // runs yet, so reclaim helpers whose command line still points into an
@@ -1349,16 +1441,21 @@ if (underTestHost || Environment.GetEnvironmentVariable("ATP_DEV_BACKEND_FROM_FI
 }
 else
 {
-    WindowsWorktreeOrphanSweeper.Sweep(worktreeOrphanLogger);
+    startupPhases.Run("wiring:WorktreeOrphans", () => WindowsWorktreeOrphanSweeper.Sweep(worktreeOrphanLogger));
 }
 
-startupPhases.Checkpoint("wiring");
+startupPhases.Checkpoint("wiring:processRecovery");
 
 // Wire up Runner status → SignalR push
 var taskRunner = app.Services.GetRequiredService<TaskRunnerService>();
 taskRunner.OnRunnerStatusChanged += (projectName, status) =>
     ProjectEventClients(projectName).SendAsync("runnerStatusChanged", projectName, status.Mode, status.ActiveJobId);
 
+startupPhases.Checkpoint("wiring:runnerStatus");
+// The first runner must see the published skill releases.
+startupPhases.Run("WorkspaceSkillStore.InitializeReleases",
+    () => app.Services.GetRequiredService<WorkspaceSkillStore>().InitializeReleases());
+// Endpoint registration installs the admission checks for claims and moves.
 app.MapAllEndpoints();
 app.MapPost("/api/runner/model-calls/invocations",
     (HttpContext http, ClaimedModelInvocation claim, ModelInvocationPublisher publisher, CancellationToken ct) =>
@@ -1374,29 +1471,47 @@ PublicDemoExecutionRouteInventory.ValidateStartup(
     app.Services.GetRequiredService<StartupExecutionAdmission>());
 startupPhases.Checkpoint("mapEndpoints");
 
-// AGT-4239: deferred repairs start now, beside the hosted services, on their own
-// thread. They wait only for the first task index publication (started by the
-// TaskAccess boot above), never for the host to report started, so a hosted
-// service that awaits a merge during its start cannot deadlock against them.
-var startupStopping = app.Lifetime.ApplicationStopping;
-var startupRepairDrain = Task.Factory.StartNew(() =>
+// The first grouped read needs the cold token ledger and runtime projections.
+// Populate the ordinary single-flight gate while the workspace is still quiet.
+if (runRepairSweeps && jobIndexCache.TryGetPublished() is { } board)
 {
     try
     {
-        startupRepairs.Drain(startupPhases,
-            ct => app.Services.GetRequiredService<TaskScannerService>().WaitForFirstPublicationAsync(ct),
-            startupStopping);
+        startupPhases.Run("Board.GroupedWarmup", () =>
+            TaskCrudEndpoints.WarmGroupedBoardAsync(app.Services, board).GetAwaiter().GetResult());
     }
     catch (Exception ex)
     {
-        crashRecorder.Record("StartupRepairDrain", ex);
+        crashRecorder.Record("Board.GroupedWarmup", ex);
+        throw;
     }
-}, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+}
+
+// Admission closed when the Git repairs were queued. Start their dedicated
+// worker only after the listener opens. Hosted services can queue integration
+// during StartAsync and must leave the admission wait to their worker.
+var startupStopping = app.Lifetime.ApplicationStopping;
 var hostStartPhase = startupPhases.Begin("HostStart");
 app.Lifetime.ApplicationStarted.Register(() =>
 {
     hostStartPhase.Dispose();
-    _ = startupRepairDrain.ContinueWith(_ => startupPhases.Finish(), TaskScheduler.Default);
+    _ = Task.Factory.StartNew(() =>
+    {
+        try
+        {
+            startupRepairs.Drain(startupPhases,
+                ct => app.Services.GetRequiredService<TaskScannerService>().WaitForFirstPublicationAsync(ct),
+                startupStopping);
+        }
+        catch (Exception ex)
+        {
+            crashRecorder.Record("StartupRepairDrain", ex);
+        }
+        finally
+        {
+            startupPhases.Finish();
+        }
+    }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 });
 app.Lifetime.ApplicationStopped.Register(startupPhases.Dispose);
 

@@ -178,17 +178,7 @@ public class TaskLayoutTransitionTests : IDisposable
         var beforeKey = File.ReadAllText(TaskLayoutIndex.ByKeyPath(_root));
         var beforeTask = File.ReadAllText(JobJson("TST-1"));
         var logger = new TransitionLogger();
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["TaskRepository"] = _root,
-            ["WatchPaths:0:Name"] = "demo",
-            ["WatchPaths:0:Path"] = _root,
-            ["WatchPaths:0:RootPath"] = _root,
-        }).Build();
-        var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
-        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
-        var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
-        var machine = new TaskStateMachine(scanner, logger, timeline: timeline);
+        var (machine, timeline) = NewMachine(logger);
         var originalMode = File.GetUnixFileMode(folder);
         MoveJobOutcome outcome;
         try
@@ -213,7 +203,7 @@ public class TaskLayoutTransitionTests : IDisposable
     }
 
     [Fact]
-    public void ChangeState_IndexWriteFailure_RetainsAuthorityAndRebuildRepairsIndex()
+    public void ChangeState_IndexWriteFailure_ReportsChangeAndLeavesRebuildableIndex()
     {
         SeedLaneTask(TaskStates.Ready, "t", "TST-1");
         Migrate();
@@ -221,19 +211,19 @@ public class TaskLayoutTransitionTests : IDisposable
         var indexPath = TaskLayoutIndex.ByStatePath(_root);
         var logger = new TransitionLogger();
         // A directory at the destination permits reads to return a missing cache,
-        // but deterministically rejects the atomic index-file replacement.
+        // but deterministically rejects the atomic index-file replacement and
+        // the in-place rebuild, so only the next start can repair the index.
         File.Delete(indexPath);
         Directory.CreateDirectory(indexPath);
         try
         {
-            var error = Assert.Throws<IOException>(() =>
-                TaskLayoutTransition.ChangeState(_root, "TST-1", TaskStates.Progress, logger));
-            Assert.Contains("authoritative state was saved", error.Message);
-            Assert.Contains("rebuild", error.Message);
-            Assert.NotNull(error.InnerException);
+            var result = TaskLayoutTransition.ChangeState(_root, "TST-1", TaskStates.Progress, logger);
+            Assert.True(result.Changed);
+            Assert.Equal(TaskStates.Ready, result.FromState);
             Assert.Equal(TaskStates.Progress, Field(JobJson("TST-1"), "state"));
             Assert.Equal(beforeKey, File.ReadAllText(TaskLayoutIndex.ByKeyPath(_root)));
-            Assert.DoesNotContain(logger.Messages, message => message.StartsWith("task-transition key=", StringComparison.Ordinal));
+            Assert.Contains(logger.Messages, message => message.StartsWith("task-transition-index-failed key=TST-1", StringComparison.Ordinal));
+            Assert.Contains(logger.Messages, message => message.StartsWith("task-transition-index-rebuild-failed key=TST-1", StringComparison.Ordinal));
         }
         finally
         {
@@ -246,6 +236,45 @@ public class TaskLayoutTransitionTests : IDisposable
         Assert.False(repaired.ContainsKey(TaskStates.Ready));
         Assert.Equal(TaskStates.Progress, Field(JobJson("TST-1"), "state"));
         Assert.Equal(beforeKey, File.ReadAllText(TaskLayoutIndex.ByKeyPath(_root)));
+    }
+
+    [Fact]
+    public void MoveJob_IndexUpdateFailure_SucceedsWithLaneEventAndRebuildsIndex()
+    {
+        SeedLaneTask(TaskStates.Ready, "t", "TST-1");
+        Migrate();
+        var folder = Path.GetDirectoryName(JobJson("TST-1"))!;
+        Directory.CreateDirectory(Path.Combine(folder, "logs"));
+        // A malformed derived index makes the index step of the lane change
+        // throw after the authoritative task.json.state write has landed.
+        File.WriteAllText(TaskLayoutIndex.ByStatePath(_root), "{ not json");
+        var (machine, timeline) = NewMachine(new TransitionLogger());
+
+        var outcome = machine.MoveJob("t", TaskStates.Progress, _root);
+
+        Assert.Equal(MoveJobStatus.Success, outcome.Status);
+        Assert.Equal(folder, outcome.NewFolderPath);
+        Assert.Equal(TaskStates.Progress, Field(JobJson("TST-1"), "state"));
+        Assert.NotNull(Field(JobJson("TST-1"), "enteredLaneAt"));
+        Assert.Contains(timeline.ReadAll(folder), row => row.Kind == TimelineEventKinds.LaneChanged);
+        var rebuilt = TaskLayoutIndex.ReadByState(_root);
+        Assert.Equal(new[] { "000/TST-1" }, rebuilt[TaskStates.Progress]);
+        Assert.False(rebuilt.ContainsKey(TaskStates.Ready));
+    }
+
+    private (TaskStateMachine Machine, TimelineLog Timeline) NewMachine(ILogger<TaskStateMachine> logger)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _root,
+            ["WatchPaths:0:Name"] = "demo",
+            ["WatchPaths:0:Path"] = _root,
+            ["WatchPaths:0:RootPath"] = _root,
+        }).Build();
+        var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
+        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
+        var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        return (new TaskStateMachine(scanner, logger, timeline: timeline), timeline);
     }
 
     private sealed class TransitionLogger : ILogger<TaskStateMachine>

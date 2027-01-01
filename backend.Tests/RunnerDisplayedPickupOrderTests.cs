@@ -140,6 +140,46 @@ public sealed class RunnerDisplayedPickupOrderTests : IDisposable
         Assert.Equal("display-order: 2-ready overlaps-integrated", runner.GetStatus().LastPickReason);
     }
 
+    [Fact]
+    public void PausedGoal_HoldsItsReadyCards_LeavesItsRunningCard_AndReleasesThemOnResume()
+    {
+        // AGT-5281: the host reads the goal state, the decision library holds the card.
+        WriteJob(TaskStates.Ready, "paused-goal-head", order: 1, extraJson: ",\"goal\":{\"key\":\"AGT-G7\"}");
+        WriteJob(TaskStates.Ready, "unlinked-next", order: 2);
+        WriteJob(TaskStates.Progress, "paused-goal-running", order: 1, extraJson: ",\"goal\":{\"key\":\"AGT-G7\"}");
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UnixEpoch);
+        var state = "paused";
+        var reads = 0;
+        var goalPauses = new AgentStudio.Goals.GoalPauseReader(project =>
+        {
+            reads++;
+            Assert.Equal(ProjectName, project);
+            return state == "paused"
+                ? [new AgentStudio.Goals.PausedOutcome("AGT-G7", "2026-12-21T09:00:00Z", null)]
+                : [];
+        }, clock);
+
+        var (runner, settings) = BuildRunner(goalPauses);
+        settings.SetDispatchOverlapWindow(ProjectName, OverlapWindows.InFlight);
+        runner.SetMode("auto-continuous");
+
+        Assert.Equal(["unlinked-next"], runner.ListReadyPickupCandidatesInDisplayedOrder().Select(job => job.Id));
+        Assert.Equal("unlinked-next", InvokeDisplayedPicker(runner, slotMax: 1)?.Id);
+        Assert.Equal(1, reads);
+        Assert.True(File.Exists(Path.Combine(_watchPath, TaskStates.Progress, "paused-goal-running", "task.json")));
+        Assert.True(goalPauses.Decide(new TaskInfo
+        {
+            Id = "paused-goal-running", State = TaskStates.Progress, ProjectName = ProjectName,
+            Goal = new TaskGoalLink("AGT-G7"),
+        }).Admit);
+
+        state = "active";
+        clock.Advance(AgentStudio.Goals.GoalPauseReader.PassLifetime);
+
+        Assert.Equal(["paused-goal-head", "unlinked-next"],
+            runner.ListReadyPickupCandidatesInDisplayedOrder().Select(job => job.Id));
+    }
+
     private static TaskInfo? InvokeDisplayedPicker(ProjectRunner runner, int slotMax)
     {
         var method = typeof(ProjectRunner).GetMethod("PickNextDisplayedCandidate", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -158,7 +198,8 @@ public sealed class RunnerDisplayedPickupOrderTests : IDisposable
         if (prompt != null) File.WriteAllText(Path.Combine(dir, "prompt.md"), prompt);
     }
 
-    private (ProjectRunner Runner, ProjectSettingsService Settings) BuildRunner()
+    private (ProjectRunner Runner, ProjectSettingsService Settings) BuildRunner(
+        AgentStudio.Goals.GoalPauseReader? goalPauses = null)
     {
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -221,6 +262,7 @@ public sealed class RunnerDisplayedPickupOrderTests : IDisposable
             orchestratorLog, orchestratorRunner, orchestratorSessions,
             settings, quotaService, quotaCaps, git, pickupFailures, infraBreaker, taskAccess, bus: null,
             localCodingAdmission: AllowLocalCodingForTests.Instance,
+            goalPauses: goalPauses,
             overlapGuard: new AgentStudio.Runner.OverlapDispatchGuard(new OverlapClock(),
                 NullLogger<AgentStudio.Runner.OverlapDispatchGuard>.Instance,
                 new AgentStudio.Runner.OverlapPredictionLedger(Path.Combine(_workspaceRoot, "overlap-predictions"))));

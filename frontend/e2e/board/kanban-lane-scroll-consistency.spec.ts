@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 /**
  * Regression: the Human Review lane developed its own internal vertical
  * scrollbar once it crossed ~50 cards while every other lane scrolled
@@ -13,15 +14,14 @@ import { test, expect, Page } from '@playwright/test';
  *     the same .column__body scroll model (one scrollbar per lane).
  *   - F60 (commit 0a2967a) consolidated further into the studio
  *     super-column layout where .lane-group__lanes is the sole Y-scroll
- *     surface — one scrollbar per super-column, not per lane. The
- *     legacy layout keeps the per-lane .column__body scroll.
+ *     surface — one scrollbar per super-column, not per lane.
  *
  * Either way the contract is the same: every lane the user sees behaves
  * the same way. There is no "the Review lane is special" inconsistency.
  *
  * This spec stocks the densest lane the user reports (Human Review)
  * with enough cards to have previously triggered virtualization, then
- * asserts the consistency invariant against whichever layout is active.
+ * asserts the consistency invariant on the Studio board.
  */
 
 const FIXTURE_WATCH = 'C:/fixtures/lane-scroll-consistency';
@@ -100,6 +100,7 @@ async function installBoardMocks(page: Page): Promise<void> {
     }
     await route.fallback();
   });
+  await stubMockedStudioSession(page);
   await page.route('**/api/watch-paths', async (route) => {
     await route.fulfill({
       status: 200,
@@ -178,51 +179,38 @@ async function installBoardMocks(page: Page): Promise<void> {
 }
 
 /**
- * Land on the kanban board view across both shells:
- *   - Studio shell lands on a Welcome screen and exposes
- *     `data-testid="studio-board"` once a board tab opens.
- *   - Legacy shell shows `data-testid="kanban-dashboard"` straight away.
- * The welcome screen has an "All projects" CTA that opens the board tab.
+ * Land on the Studio board (`data-testid="studio-board"`). When the shell
+ * lands on the Welcome screen, its "All projects" CTA opens the board.
  */
 async function gotoBoard(page: Page): Promise<void> {
   await page.goto('/');
   const studio = page.getByTestId('studio-board');
-  const legacy = page.getByTestId('kanban-dashboard');
   const welcome = page.getByTestId('studio-welcome');
   await Promise.race([
     studio.first().waitFor({ state: 'visible', timeout: 8_000 }),
-    legacy.first().waitFor({ state: 'visible', timeout: 8_000 }),
     welcome.first().waitFor({ state: 'visible', timeout: 8_000 }),
   ]).catch(() => { /* one of the boards may simply be slow */ });
 
   if ((await welcome.count()) > 0 && (await welcome.first().isVisible().catch(() => false))) {
     const allProjects = welcome.first().getByRole('button', { name: 'All projects' });
-    await allProjects.click({ timeout: 3_000 }).catch(() => { /* legacy shell */ });
+    await allProjects.click({ timeout: 3_000 }).catch(() => { /* already on the board */ });
     await studio.first().waitFor({ state: 'visible', timeout: 5_000 }).catch(() => { /* nothing */ });
   }
 
-  const studioReady = (await studio.count()) > 0;
-  const legacyReady = (await legacy.count()) > 0;
-  expect(
-    studioReady || legacyReady,
-    'expected either studio-board or kanban-dashboard to be visible after navigation',
-  ).toBe(true);
+  await expect(studio.first(), 'expected the Studio board to be visible after navigation').toBeVisible();
 }
 
 interface BoardScrollProbe {
-  layout: 'studio' | 'legacy';
   perLaneOverflowY: Array<{ state: string; overflowY: string }>;
   overflowingScrollers: Array<{ tag: string; cls: string; closestLane: string | null }>;
 }
 
 async function probeBoardScrollModel(page: Page): Promise<BoardScrollProbe> {
   return await page.evaluate(() => {
-    const studio = document.querySelector('[data-testid="studio-board"]') as HTMLElement | null;
-    const layout: 'studio' | 'legacy' = studio ? 'studio' : 'legacy';
-    const root = studio ?? (document.querySelector('[data-testid="kanban-dashboard"]') as HTMLElement | null);
+    const root = document.querySelector('[data-testid="studio-board"]') as HTMLElement | null;
     const perLane: BoardScrollProbe['perLaneOverflowY'] = [];
     const overflowing: BoardScrollProbe['overflowingScrollers'] = [];
-    if (!root) return { layout, perLaneOverflowY: perLane, overflowingScrollers: overflowing };
+    if (!root) return { perLaneOverflowY: perLane, overflowingScrollers: overflowing };
 
     const lanes = Array.from(
       root.querySelectorAll('[data-testid^="lane-"]:not([data-testid^="lane-rail-"]):not([data-testid^="lane-group-"]):not([data-testid^="lane-collapse-"])'),
@@ -253,7 +241,7 @@ async function probeBoardScrollModel(page: Page): Promise<BoardScrollProbe> {
         });
       }
     }
-    return { layout, perLaneOverflowY: perLane, overflowingScrollers: overflowing };
+    return { perLaneOverflowY: perLane, overflowingScrollers: overflowing };
   });
 }
 
@@ -301,7 +289,7 @@ test.describe('Kanban lane scroll model stays consistent across every lane', () 
       expect(
         s.cls,
         `unexpected overflowing element <${s.tag} class="${s.cls}"> (closest lane: ${s.closestLane}). ` +
-        `Allowed scroll surfaces are .lane-group__lanes (studio super-column) or .column__body (legacy).`,
+        `Allowed scroll surfaces are .lane-group__lanes (super-column) or .column__body.`,
       ).toMatch(allowedClasses);
     }
 

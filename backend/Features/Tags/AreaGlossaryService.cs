@@ -105,7 +105,7 @@ public sealed class AreaGlossaryService
             mutation.CommitSha);
     }
 
-    private string? ResolveFullPath(string projectName, string areaId)
+    internal string? ResolveFullPath(string projectName, string areaId)
     {
         var root = ProjectRepoResolver.ResolveForProject(projectName, _scanner, _registry);
         if (root == null || !AreaTaxonomy.IsValidId(areaId)) return null;

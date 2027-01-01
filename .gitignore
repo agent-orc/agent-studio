@@ -17,6 +17,9 @@ frontend/build_log.txt
 !.claude/skills/
 .claude/skills/*
 !.claude/skills/visual-design
+!.claude/skills/studio-angular
+!.claude/skills/studio-dotnet
+!.claude/skills/studio-design
 # tools/ holds local binary tooling (PtyProbe, etc.). Use tools/* so we can
 # re-include specific tracked files below; a bare tools/ would prevent any
 # whitelisting under it.
@@ -50,6 +53,11 @@ tools/*
 # build breaks on a fresh checkout.
 !tools/SilentCatchAnalyzer/
 !tools/SilentCatchAnalyzer/**
+# Whitelisted: the code quality measuring library (AGT-5781). Both the
+# backend and the runner csproj reference it as a ProjectReference, so it
+# must be tracked or the build breaks on a fresh checkout.
+!tools/code-quality-metrics/
+!tools/code-quality-metrics/**
 
 .test-output
 # Remote Run harness workspaces, credentials, and exported local evidence.
@@ -163,6 +171,7 @@ frontend/.frontend-dev.log
 /presentation/
 /scenarios/*
 !/scenarios/application-lifecycle/
+!/scenarios/chat-benchmark/
 /results/*
 !/results/evidence.md
 

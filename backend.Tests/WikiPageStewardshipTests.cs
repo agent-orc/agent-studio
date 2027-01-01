@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using AgentStudio.Tags;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -17,6 +17,7 @@ namespace AgentStudio.Tests;
 /// the Dossier descriptor, their order, the tree and folder projections, and
 /// the sidecar writers that must keep the fields.
 /// </summary>
+[Trait("Category", "Guard")]
 public sealed class WikiPageStewardshipTests : IDisposable
 {
     private const string ProjectName = "StewardProj";
@@ -154,12 +155,14 @@ public sealed class WikiPageStewardshipTests : IDisposable
             ["contributors"] = new JsonArray("historian", "historian", "quality-lead"),
         });
         WriteFile("concepts/idea.md", "# Idea\n");
+        WriteFile("goal-page/index.html", "<html><head><title>Goal page</title></head><body></body></html>");
+        WriteFile("goal-page/workbench.json", """{ "entrypoint": "index.html", "kind": "goal" }""");
         WriteFile("board-plan/index.html", "<html><head><title>Board plan</title></head><body></body></html>");
         WriteFile("board-plan/workbench.json", """
             { "entrypoint": "index.html", "kind": "story", "owner": "product-manager", "contributors": ["design-lead"] }
             """);
 
-        var docs = BuildDocsService(new PersonaCatalogue());
+        var docs = BuildDocsService(new TeamMemberCatalogue());
         var tree = docs.GetWikiTree(ProjectName)!;
 
         var install = Page(tree.Root, "operations/setup/install.md").Stewardship!;
@@ -180,6 +183,8 @@ public sealed class WikiPageStewardshipTests : IDisposable
         Assert.Equal(("story", WikiStewardshipSources.Dossier), (dossier.Kind, dossier.KindSource));
         Assert.Equal(("product-manager", WikiStewardshipSources.Dossier), (dossier.Owner, dossier.OwnerSource));
         Assert.Equal(["design-lead"], dossier.Contributors);
+        Assert.Equal("goal", Page(tree.Root, "goal-page/index.html").Stewardship!.Kind);
+        Assert.Null(WikiDocumentKinds.Normalize("goal"));
 
         var folder = docs.GetWikiFolder(ProjectName, "operations/setup")!;
         Assert.Equal(runbook, folder.Children.Single(child => child.Name == "runbook.md").Stewardship);
@@ -253,7 +258,7 @@ public sealed class WikiPageStewardshipTests : IDisposable
     // ---- Shipped contract ----
 
     [Fact]
-    public void The_shipped_rules_name_only_known_personas_and_match_their_schema()
+    public void The_shipped_rules_name_only_known_teamMembers_and_match_their_schema()
     {
         var root = AgentStudio.TestSupport.RepositoryRoot.Find();
         var path = Path.Combine(root, WikiPageRules.RepositoryPath.Replace('/', Path.DirectorySeparatorChar));
@@ -264,16 +269,16 @@ public sealed class WikiPageStewardshipTests : IDisposable
 
         Assert.Empty(JsonSchemaSubsetValidator.Validate(schema.RootElement, document.RootElement));
         var rules = WikiPageRules.Parse(json);
-        var personas = new PersonaCatalogue();
+        var teamMembers = new TeamMemberCatalogue();
         Assert.NotNull(rules.DefaultOwner);
-        Assert.All(rules.NamedOwners, owner => Assert.True(personas.Find(owner) != null, $"Unknown persona '{owner}'."));
+        Assert.All(rules.NamedOwners, owner => Assert.True(teamMembers.Find(owner) != null, $"Unknown team member '{owner}'."));
         Assert.Equal("guide", rules.KindFor("operations/common-problems/x/README.md"));
         Assert.Equal("guide", rules.KindFor("operations/setup/install.md"));
         Assert.Equal("decision", rules.KindFor("system/architecture/decisions/adr-archive.md"));
         Assert.Equal("plan", rules.KindFor("concepts/proposals/x.md"));
     }
 
-    // Owner decision E18 (AGT-4789): one Guide per area, owned by the area's persona.
+    // Owner decision E18 (AGT-4789): one Guide per area, owned by the area's team member.
     [Theory]
     [InlineData("execution-and-runner", "reliability-engineer")]
     [InlineData("delivery-chain", "fleet-operator")]
@@ -284,7 +289,7 @@ public sealed class WikiPageStewardshipTests : IDisposable
     [InlineData("websites", "product-manager")]
     [InlineData("retention", "operations-warden")]
     [InlineData("token-economy", "cost-controller")]
-    public void Every_area_guide_is_a_guide_owned_by_the_area_persona(string areaId, string owner)
+    public void Every_area_guide_is_a_guide_owned_by_the_area_teamMember(string areaId, string owner)
     {
         var root = AgentStudio.TestSupport.RepositoryRoot.Find();
         var rules = WikiPageRules.Parse(File.ReadAllText(
@@ -295,15 +300,16 @@ public sealed class WikiPageStewardshipTests : IDisposable
 
         Assert.Contains(AreaTaxonomy.ProductDefaults, area => area.Id == areaId);
         Assert.Equal("guide", rules.KindFor(relPath));
+        // Other pages of an area (a contract page, the glossary) are not Guides.
+        Assert.Null(rules.KindFor($"areas/{areaId}/execution-contract.md"));
+        Assert.Null(rules.KindFor($"areas/{areaId}/glossary.md"));
         Assert.Equal((owner, WikiStewardshipSources.FolderRule), rules.OwnerFor(relPath));
         Assert.Equal($"docs/{relPath}", sidecar["source"]!["path"]!.GetValue<string>());
         Assert.Equal("guide", sidecar["kind"]!.GetValue<string>());
         Assert.Equal(owner, sidecar["owner"]!.GetValue<string>());
-        var personas = new PersonaCatalogue();
+        var teamMembers = new TeamMemberCatalogue();
         Assert.All(sidecar["contributors"]!.AsArray(), contributor =>
-            Assert.True(personas.Find(contributor!.GetValue<string>()) != null, $"Unknown persona '{contributor}'."));
-        Assert.Equal(sidecar["source"]!["fingerprint"]!["hash"]!.GetValue<string>(),
-            WikiCompanionStore.Fingerprint(File.ReadAllText(source)).Hash);
+            Assert.True(teamMembers.Find(contributor!.GetValue<string>()) != null, $"Unknown team member '{contributor}'."));
     }
 
     [Fact]
@@ -369,7 +375,7 @@ public sealed class WikiPageStewardshipTests : IDisposable
         (JsonObject)JsonNode.Parse(File.ReadAllText(Path.Combine(
             _docsDir, (relPath + ".meta.json").Replace('/', Path.DirectorySeparatorChar))))!;
 
-    private ProjectDocsService BuildDocsService(PersonaCatalogue? personas = null)
+    private ProjectDocsService BuildDocsService(TeamMemberCatalogue? teamMembers = null)
     {
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -385,6 +391,6 @@ public sealed class WikiPageStewardshipTests : IDisposable
             scanner,
             new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance),
             NullLogger<ProjectDocsService>.Instance,
-            personas: personas);
+            teamMembers: teamMembers);
     }
 }

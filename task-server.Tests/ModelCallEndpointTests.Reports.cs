@@ -8,7 +8,7 @@ using Xunit;
 
 namespace TaskServer.Tests;
 
-public sealed partial class ModelCallEndpointTests
+public sealed partial class ModelCallReportsEndpointTests : ModelCallEndpointTestBase
 {
     [Fact]
     public async Task Project_report_policy_returns_current_erasure_cutoff_and_requires_browser_session()

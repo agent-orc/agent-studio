@@ -61,7 +61,11 @@ internal sealed class QuotaChangeAdapter(IQuotaChangePolicyStore store, IQuotaCh
         }));
     }
 
-    internal QuotaChangeReceipt PreviewRestore(Guid id, QuotaRestoreInput input, string actor)
+    /// <summary>
+    /// Prepares the restore of an applied change. <paramref name="early"/> allows it before the change's
+    /// deadline, for a system actor that undoes its own change (AGT-5246 round undo).
+    /// </summary>
+    internal QuotaChangeReceipt PreviewRestore(Guid id, QuotaRestoreInput input, string actor, bool early = false)
     {
         var reason = Reason(input.RequestId, input.Reason);
         var record = evidence.WithReport(report => store.Transact<QuotaChangeRecord?>(policy =>
@@ -79,7 +83,7 @@ internal sealed class QuotaChangeAdapter(IQuotaChangePolicyStore store, IQuotaCh
             if (original.Applied is null || plan.Restores is not null)
                 throw Error(409, "quota-change-not-restorable");
             if (RestoredBy(policy, id) is not null) return (null, null);
-            if (now < plan.Deadline) throw Error(409, "quota-restore-not-due");
+            if (!early && now < plan.Deadline) throw Error(409, "quota-restore-not-due");
             var reading = ReadWindow(report, plan.Window, plan.Field, now);
             if (RestoreRefusal(policy, original, reading) is not null) return (null, null);
 
@@ -156,13 +160,19 @@ internal sealed class QuotaChangeAdapter(IQuotaChangePolicyStore store, IQuotaCh
     {
         var plan = original.Plan;
         if (original.Applied is null || plan.RestoreCondition is not { } condition || now < condition.DueAt
-            || RestoredBy(policy, plan.Id) is not null) return null;
+            || RestoredBy(policy, plan.Id) is not null || ResetRestored(plan, now)) return null;
         var reading = ReadWindow(report, plan.Window, plan.Field, now);
         var latestRefusal = policy.QuotaChanges.Where(row => row.Plan.Restores == plan.Id && row.Refusal is not null)
             .MaxBy(row => row.Refusal!.At)?.Refusal;
         var refusal = RestoreRefusal(policy, original, reading) ?? latestRefusal?.Reason ?? "quota-restore-confirmation-required";
         return new($"quota-restore:{plan.Id:N}", plan.Id, condition.Authority, refusal, condition.DueAt, condition.BeforeReset);
     }
+
+    // A subscription-window cap applies only to its approved reset. When it replaced no configured
+    // cap, that reset already restored the baseline and leaves nothing to confirm (AGT-5244 tail allowance).
+    private static bool ResetRestored(QuotaChangePlan plan, DateTimeOffset now) =>
+        plan.Field == Cap && plan.Restores is null && plan.Window.SubscriptionKey is not null
+        && plan.Baseline.Points is null && now >= plan.Window.ResetAt;
 
     private static string? RestoreRefusal(ModelSelectionPolicy policy, QuotaChangeRecord original, WindowReading reading) =>
         AiOperatorDecisionGateway.ConfirmExactOperatorChange(new(

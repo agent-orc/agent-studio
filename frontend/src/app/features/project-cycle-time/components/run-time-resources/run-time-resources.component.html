@@ -1,0 +1,43 @@
+<div class="rt-table-wrap">
+  <table class="rt-table" data-testid="run-time-resources">
+    <caption>CPU time and peak memory per run by host and run type. Counts show measured runs out of all runs.</caption>
+    <thead>
+      <tr>
+        <th scope="col">Resource</th>
+        <th scope="col" class="rt-num">Measured</th>
+        <th scope="col" class="rt-num">Median</th>
+        <th scope="col" class="rt-num">P90</th>
+        <th scope="col" class="rt-num">Mean</th>
+      </tr>
+    </thead>
+    @for (host of hosts(); track host.key) {
+      <tbody [attr.data-kind]="host.kind" [attr.data-host]="host.host">
+        <tr>
+          <th scope="rowgroup" colspan="5">
+            <div class="resources__host">
+              <strong>{{ host.host === 'unknown' ? 'Unknown host' : host.host }}</strong>
+              <span>{{ host.kind }}</span>
+              @if (host.quota !== null) {
+                <span class="resources__quota">Median CPU quota {{ host.quota }} %</span>
+              }
+            </div>
+          </th>
+        </tr>
+        @for (measure of host.measures; track measure.key) {
+          <tr [attr.data-resource]="measure.key">
+            <th scope="row">{{ measure.label }}</th>
+            <td class="rt-num">{{ measure.runs }} / {{ host.total }}</td>
+            @if (measure.runs) {
+              <td class="rt-num">{{ measure.median }}</td>
+              <td class="rt-num">{{ measure.p90 }}</td>
+              <td class="rt-num">{{ measure.mean }}</td>
+            } @else {
+              <td class="rt-num resources__missing" colspan="3">No readings</td>
+            }
+          </tr>
+        }
+      </tbody>
+    }
+  </table>
+</div>
+<p class="resources__note">Measured runs / total runs. Each statistic uses the runs with readings. Sampling can miss short memory spikes.</p>

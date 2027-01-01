@@ -1,4 +1,5 @@
 using AgentStudio.Security;
+using AgentStudio.TaskServer.Contracts.GitHubApp;
 
 namespace AgentStudio.Management;
 
@@ -6,7 +7,10 @@ namespace AgentStudio.Management;
 /// <param name="CloneCheckouts">Clone project checkouts from their recorded origin and fetch the Studio refs from their bundles.</param>
 /// <param name="EverySourceUnder">When set, a source without a destination goes to <c>&lt;this&gt;/&lt;source name&gt;</c> (restore drill).</param>
 public sealed record BackupRestorePlan(
-    IReadOnlyDictionary<string, string> Destinations, bool CloneCheckouts, string? EverySourceUnder = null);
+    IReadOnlyDictionary<string, string> Destinations, bool CloneCheckouts, string? EverySourceUnder = null)
+{
+    internal Action? InstallSecretKey { get; init; }
+}
 
 public sealed record BackupRestoreResult(
     BackupManifest Manifest,
@@ -132,11 +136,15 @@ public static class BackupRestore
                     Directory.CreateDirectory(relative.Length == 0 ? root : Resolve(root, relative));
                     directories++;
                 });
+            if (destinations.TryGetValue("workspace", out var hostedWorkspace))
+                VerifyHostedRepositories(hostedWorkspace);
             // Only an installation restore has an explicit workspace target. A
             // scheduled verification uses EverySourceUnder and must leave the
             // archived bytes intact while checking their hashes.
             if (destinations.TryGetValue("workspace", out var workspace) && plan.EverySourceUnder is null)
                 RestoreSecurityNotice.MarkRestored(workspace, manifest.Id, manifest.CreatedAt);
+            // Keep the setup copy and rollback scope until the last required write succeeds.
+            plan.InstallSecretKey?.Invoke();
             return new BackupRestoreResult(manifest, contents, files, directories, cloned, skipped);
         }
         catch
@@ -167,6 +175,28 @@ public static class BackupRestore
         if (!full.StartsWith(prefix, StringComparison.Ordinal) && full != root)
             throw new BackupException("backup-corrupt", $"Archive path {relative} leaves its restore target.");
         return full;
+    }
+
+    /// <summary>Verifies that each restored bare repository can serve its protected branches.</summary>
+    private static void VerifyHostedRepositories(string workspace)
+    {
+        var root = Path.Combine(workspace, HostedRepositoryCredentials.DirectoryName);
+        if (!Directory.Exists(root)) return;
+        foreach (var owner in Directory.EnumerateDirectories(root))
+        foreach (var repository in Directory.EnumerateDirectories(owner, "*.git"))
+        {
+            var check = BackupCheckouts.Git(repository, ["fsck", "--connectivity-only"]);
+            var integration = BackupCheckouts.Git(repository, ["config", "--get", "studio.integrationBranch"]);
+            var branches = BackupCheckouts.Git(repository, ["show-ref", "--heads"]);
+            var hook = Path.Combine(repository, "hooks", "pre-receive");
+            var refs = branches.StandardOutput.Split('\n');
+            if (!check.Success || !integration.Success || !branches.Success
+                || !File.Exists(hook)
+                || !OperatingSystem.IsWindows() && !File.GetUnixFileMode(hook).HasFlag(UnixFileMode.UserExecute)
+                || !refs.Any(line => line.EndsWith(" refs/heads/main", StringComparison.Ordinal))
+                || !refs.Any(line => line.EndsWith(" refs/heads/" + integration.StandardOutput.Trim(), StringComparison.Ordinal)))
+                throw new BackupException("restore-hosted-git-invalid", "A restored hosted Git repository is incomplete.");
+        }
     }
 
     /// <summary>

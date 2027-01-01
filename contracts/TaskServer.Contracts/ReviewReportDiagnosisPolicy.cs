@@ -74,15 +74,9 @@ public static class ReviewReportDiagnosisPolicy
         foreach (var command in failed)
         {
             var clean = ReviewRepeatFilterPolicy.DecidingRepeat(command, request.Commands);
-            var precedingBuild = command.Arguments.Any(argument =>
-                    argument.Contains("--no-build", StringComparison.Ordinal))
-                ? plan?.Commands.TakeWhile(step => step.StepId != command.StepId)
-                    .LastOrDefault(step => Path.GetFileName(step.FileName) is "dotnet" or "sh" or "bash" or "dash"
-                        && step.Arguments.Any(argument => argument.Contains("dotnet build", StringComparison.Ordinal)
-                            || argument == "build"))
-                : null;
-            var blockedByBaselineBuild = precedingBuild is not null
-                && request.Commands.Any(baseline => baseline.StepId == precedingBuild.StepId
+            var prerequisites = ReviewToolStepDependencies.PrerequisiteBuilds(plan, command.StepId);
+            var blockedByBaselineBuild = prerequisites.Count > 0
+                && request.Commands.Any(baseline => prerequisites.Any(build => build.StepId == baseline.StepId)
                     && baseline.Phase == "verification"
                     && baseline.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal)
                     && baseline.BaselineSha == command.BaselineSha
@@ -140,13 +134,12 @@ public static class ReviewReportDiagnosisPolicy
                     unproven ??= "DiagnosisEvidenceInvalid";
                 continue;
             }
-            // A no-build test cannot run in a clean clone when its prerequisite
+            // A dependent test cannot run in a clean clone when its prerequisite
             // build fails. The red build is recorded under its own planned step.
-            if (clean is null && command.Arguments.Any(argument =>
-                    argument.Contains("--no-build", StringComparison.Ordinal)))
+            if (clean is null && prerequisites.Count > 0)
             {
                 clean = request.Commands.FirstOrDefault(repeat =>
-                    repeat.StepId == precedingBuild?.StepId
+                    prerequisites.Any(build => build.StepId == repeat.StepId)
                     && repeat.Phase == "clean-repeat"
                     && repeat.WorkspaceRole == "clean-repeat"
                     && repeat.ExitCode is > 0);

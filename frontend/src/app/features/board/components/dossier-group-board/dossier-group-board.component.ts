@@ -1,3 +1,5 @@
+import { BoardDocumentCardDirective } from '../../document-focus/board-document-card';
+import { DossierSliceLinkComponent } from '../../../../components/dossier-slice-link/dossier-slice-link';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import type { TaskInfo } from '../../../../models/task.model';
 import { laneName } from '../../../../models/lane-presentation';
@@ -7,6 +9,7 @@ import { groupCardsByDossier } from './dossier-grouping.util';
 
 @Component({
   selector: 'app-dossier-group-board', standalone: true,
+  imports: [BoardDocumentCardDirective, DossierSliceLinkComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './dossier-group-board.component.html',
   styleUrl: './dossier-group-board.component.scss',

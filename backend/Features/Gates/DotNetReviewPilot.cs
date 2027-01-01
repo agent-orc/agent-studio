@@ -9,50 +9,58 @@ internal static class DotNetReviewPilot
         StagedVerifyPlan affected, IReadOnlyList<string>? paths, IReadOnlyList<DotNetFastReviewCandidates> candidates,
         List<string> inputIssues)
     {
-        var mandatory = PerCardVerifyPlanner.WithDotNetReviewCandidates(declared, affected, paths, candidates,
+        var built = DotNetBuiltProjects.Read(repositoryPath, declared);
+        var mandatory = PerCardVerifyPlanner.WithDotNetReviewCandidates(declared, built, affected, paths, candidates,
             [.. inputIssues], useBudgetedScope: true, measurement: true);
         var commands = mandatory.Commands.ToList();
-        var optionalFileCount = candidates.SelectMany(project => project.OptionalClassFiles.Values)
-            .SelectMany(files => files).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-        var pending = new List<(DotNetFastReviewCandidates Project, string? Omission)>();
+        var budget = DotNetReviewBudget.Select(candidates);
+        var omissions = new Dictionary<(string Project, string Class), string>();
         foreach (var project in candidates)
         {
-            if (project.OptionalClassFiles.Count == 0) continue;
-            var omission = inputIssues.Count > 0 ? "incomplete selection inputs"
-                : optionalFileCount > PerCardVerifyPlanner.OptionalDotNetFileBudget
-                    ? $"file budget: {optionalFileCount} sources exceed {PerCardVerifyPlanner.OptionalDotNetFileBudget}" : null;
-            if (omission is null)
+            if (inputIssues.Count > 0) break;
+            var selected = budget.Classes(project.TestProject).Order(StringComparer.Ordinal);
+            foreach (var (command, classes) in PerCardVerifyPlanner.ReviewBatches(declared, built, project.TestProject, selected))
             {
-                var classes = project.OptionalClassFiles.Keys.Order(StringComparer.Ordinal).ToArray();
-                var command = DeterministicTestScope.DotNetProjectCommand(declared, project.TestProject, classes,
-                    excludeMachineBound: true);
                 if (command is null || !GateFlakyRerunPolicy.IsTargetableDotNetTest(command.Command)
                     || ReviewBaseChecks.HasWholeProjectFilter(command.Command))
-                    omission = "no bounded test invocation";
+                {
+                    foreach (var name in classes) omissions[(project.TestProject, name)] = "no bounded test invocation";
+                }
                 else
                     commands.Add(command with { TestScope = OptionalScope });
             }
-            pending.Add((project, omission));
         }
 
         var fixedPlan = ReviewBaseChecks.Apply(repositoryPath, declared, mandatory with { Commands = commands }, paths);
         var kept = fixedPlan.Commands.Where(command => command.TestScope != OptionalScope
             || !FilterOverflows(command)).ToArray();
-        var matches = pending.SelectMany(entry =>
+        var matches = new List<Match>();
+        foreach (var project in candidates)
         {
-            var planned = fixedPlan.Commands.FirstOrDefault(command => command.TestScope == OptionalScope
-                && ReviewBaseChecks.TestProject(repositoryPath, command) == entry.Project.TestProject);
-            var filter = planned is null ? null : ReviewBaseChecks.ExplicitFilter(planned.Command);
-            var omission = entry.Omission ?? (filter?.Length > DotNetReferenceSelectionPlanner.MaxFilterCharacters
-                ? $"filter budget: {filter.Length} characters exceed {DotNetReferenceSelectionPlanner.MaxFilterCharacters}" : null);
-            var terms = filter?.Split(['(', ')', '&', '|']).ToHashSet(StringComparer.Ordinal);
-            return entry.Project.OptionalClassFiles.Keys.Order(StringComparer.Ordinal).Select(name =>
-                new Match(entry.Project.TestProject, name, entry.Project.OptionalMatchedTokens![name],
-                    entry.Project.OptionalClassFiles[name], omission ?? (terms?.Contains($"FullyQualifiedName~{name}") == true
-                        ? null : "selector removed by fixed checks")));
-        }).ToArray();
-        return (fixedPlan with { Commands = kept }, matches);
+            var selected = budget.Classes(project.TestProject).ToHashSet(StringComparer.Ordinal);
+            var planned = fixedPlan.Commands.Where(command => command.TestScope == OptionalScope
+                && ReviewBaseChecks.TestProject(repositoryPath, command) == project.TestProject).ToArray();
+            var terms = planned.Where(command => !FilterOverflows(command))
+                .SelectMany(command => Terms(command)).ToHashSet(StringComparer.Ordinal);
+            var overflow = planned.Where(FilterOverflows).SelectMany(command => Terms(command)).ToHashSet(StringComparer.Ordinal);
+            foreach (var name in project.OptionalClassFiles.Keys.Order(StringComparer.Ordinal))
+            {
+                var selector = $"FullyQualifiedName~{name}";
+                var omission = inputIssues.Count > 0 ? "incomplete selection inputs"
+                    : !selected.Contains(name) ? "time budget: deferred to the post-merge routine suite"
+                    : omissions.TryGetValue((project.TestProject, name), out var issue) ? issue
+                    : terms.Contains(selector) ? null
+                    : overflow.Contains(selector) ? "filter budget exceeded after fixed checks"
+                    : "selector removed by fixed checks";
+                matches.Add(new(project.TestProject, name, project.OptionalMatchedTokens[name],
+                    project.OptionalClassFiles[name], omission));
+            }
+        }
+        return (fixedPlan with { Commands = kept }, [.. matches]);
     }
+
+    private static string[] Terms(VerifyCommand command)
+        => ReviewBaseChecks.ExplicitFilter(command.Command)?.Split(['(', ')', '&', '|']) ?? [];
 
     private static bool FilterOverflows(VerifyCommand command)
         => ReviewBaseChecks.ExplicitFilter(command.Command)?.Length > DotNetReferenceSelectionPlanner.MaxFilterCharacters;

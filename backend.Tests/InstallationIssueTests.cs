@@ -1,7 +1,7 @@
 extern alias TaskServerAssembly;
 
 using AgentStudio.Magazine;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using OperatorJournalArticle = TaskServerAssembly::AgentStudio.TaskServer.OperatorJournalArticle;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -103,9 +103,9 @@ public sealed class InstallationIssueTests : IDisposable
             new MeasurementInput(121, null, 1, 1, true, null, ["exact-tip"]));
         var duty = new InstallationDutySnapshot(InstallationMeasurements.Integration, "fixture",
             edition.Period, "daily", "covered", [], Now.AddDays(1), [goal], []);
-        var late = new PersonaOccurrenceReceipt("late-receipt", InstallationModelWatch.ScopeId,
+        var late = new TeamMemberOccurrenceReceipt("late-receipt", InstallationModelWatch.ScopeId,
             InstallationMeasurements.QualityRole, InstallationMeasurements.QualityRole, "1",
-            edition.Period.CutoffUtc, clock.GetUtcNow().UtcDateTime, PersonaOccurrenceStates.Completed, "fact-only", [], null)
+            edition.Period.CutoffUtc, clock.GetUtcNow().UtcDateTime, TeamMemberOccurrenceStates.Completed, "fact-only", [], null)
         { InstallationDuty = duty };
         var second = InstallationIssue.Compose(edition, [late], [early, early, early with
         {

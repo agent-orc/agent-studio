@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mkdirSync } from 'fs';
 import { SNAPSHOT } from '../../src/mockups/usage-chips/app/usage-chips.fixtures';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 test.use({ serviceWorkers: 'block', trace: 'off', video: 'off' });
 
@@ -98,6 +99,7 @@ async function installRoutes(page: Page) {
     }
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined);
   });
+  await stubMockedStudioSession(page);
 
   await page.route('**/api/tasks/archive**', route => route.fulfill({
     status: 200, contentType: 'application/json',
@@ -203,7 +205,7 @@ async function gotoBoard(page: Page): Promise<void> {
   await installRoutes(page);
   await page.goto('/?includeFixtures=true', { waitUntil: 'domcontentloaded', timeout: 45_000 });
   await page.waitForLoadState('domcontentloaded');
-  await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+  await expect(page.locator('[data-testid="studio-board"]').first())
     .toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[data-testid="task-card"]').first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('error-dialog')).toHaveCount(0);

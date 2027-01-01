@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { CredentialInventoryComponent } from './credential-inventory.component';
 import { CredentialInventoryService, type CredentialInventory } from '../credential-inventory.service';
-import { WorkspaceOverlaysService } from '../../shell/state/workspace-overlays.service';
+import { WorkspaceOverlaysService } from '../../../core/workspace/workspace-overlays.service';
 import { ProviderAuthStatusService } from '../../remote-hosts/services/provider-auth-status.service';
 import { CodexSignInDialogService } from '../../remote-hosts/services/codex-sign-in-dialog.service';
 

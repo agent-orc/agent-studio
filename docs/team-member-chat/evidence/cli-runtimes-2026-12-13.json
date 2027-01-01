@@ -1,0 +1,325 @@
+{
+ "capturedAt": "2026-12-13T19:58:33.032667+00:00",
+ "host": "kori-docker",
+ "model": "gpt-6.2-sol",
+ "effort": "medium",
+ "contextChars": 23730,
+ "codexVersion": "codex-cli 0.166.0",
+ "claudeVersion": "2.1.305 (Claude Code)",
+ "codexOneshot": [
+  {
+   "question": "Summarise this Dossier and its open decisions in five bullets.",
+   "promptChars": 23948,
+   "firstEventSeconds": 0.34,
+   "firstTextSeconds": 10.43,
+   "finalSeconds": 10.83,
+   "exitCode": 0,
+   "peakTreeRssMb": 502.8,
+   "usage": {
+    "input_tokens": 22627,
+    "cached_input_tokens": 13696,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 369,
+    "reasoning_output_tokens": 0
+   },
+   "eventKinds": [
+    "item.completed",
+    "thread.started",
+    "turn.completed",
+    "turn.started"
+   ],
+   "replyChars": 1661,
+   "stderrTail": ""
+  },
+  {
+   "question": "Which option does it recommend for the turn runtime, and why?",
+   "promptChars": 25574,
+   "firstEventSeconds": 0.21,
+   "firstTextSeconds": 4.76,
+   "finalSeconds": 5.13,
+   "exitCode": 0,
+   "peakTreeRssMb": 448.6,
+   "usage": {
+    "input_tokens": 22987,
+    "cached_input_tokens": 13696,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 103,
+    "reasoning_output_tokens": 0
+   },
+   "eventKinds": [
+    "item.completed",
+    "thread.started",
+    "turn.completed",
+    "turn.started"
+   ],
+   "replyChars": 453,
+   "stderrTail": ""
+  },
+  {
+   "question": "Which slices depend on CH-3?",
+   "promptChars": 26075,
+   "firstEventSeconds": 0.11,
+   "firstTextSeconds": 5.16,
+   "finalSeconds": 5.63,
+   "exitCode": 0,
+   "peakTreeRssMb": 471.5,
+   "usage": {
+    "input_tokens": 23098,
+    "cached_input_tokens": 16000,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 103,
+    "reasoning_output_tokens": 0
+   },
+   "eventKinds": [
+    "item.completed",
+    "thread.started",
+    "turn.completed",
+    "turn.started"
+   ],
+   "replyChars": 352,
+   "stderrTail": ""
+  },
+  {
+   "question": "What did the burst of six turns measure? Give the queue times.",
+   "promptChars": 26509,
+   "firstEventSeconds": 0.26,
+   "firstTextSeconds": 4.06,
+   "finalSeconds": 4.42,
+   "exitCode": 0,
+   "peakTreeRssMb": 466.0,
+   "usage": {
+    "input_tokens": 23215,
+    "cached_input_tokens": 13696,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 52,
+    "reasoning_output_tokens": 0
+   },
+   "eventKinds": [
+    "item.completed",
+    "thread.started",
+    "turn.completed",
+    "turn.started"
+   ],
+   "replyChars": 148,
+   "stderrTail": ""
+  },
+  {
+   "question": "Write a one-paragraph status note for the owner.",
+   "promptChars": 26725,
+   "firstEventSeconds": 0.15,
+   "firstTextSeconds": 5.93,
+   "finalSeconds": 6.33,
+   "exitCode": 0,
+   "peakTreeRssMb": 452.1,
+   "usage": {
+    "input_tokens": 23278,
+    "cached_input_tokens": 13696,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 130,
+    "reasoning_output_tokens": 0
+   },
+   "eventKinds": [
+    "item.completed",
+    "thread.started",
+    "turn.completed",
+    "turn.started"
+   ],
+   "replyChars": 620,
+   "stderrTail": ""
+  }
+ ],
+ "codexAppServer": {
+  "initializeSeconds": 0.1,
+  "idleTreeRssMbAfterInit": 299.8,
+  "processesAfterInit": 1,
+  "threadStartSeconds": 0.03,
+  "turns": [
+   {
+    "acceptedSeconds": 0.01,
+    "firstNotificationSeconds": 0.03,
+    "firstTextDeltaSeconds": 3.35,
+    "finalSeconds": 10.07,
+    "status": "completed",
+    "error": null,
+    "notificationKinds": [
+     "account/rateLimits/updated",
+     "account/updated",
+     "item/agentMessage/delta",
+     "item/completed",
+     "item/started",
+     "mcpServer/startupStatus/updated",
+     "thread/status/changed",
+     "thread/tokenUsage/updated",
+     "turn/completed",
+     "turn/started"
+    ],
+    "replyChars": 1564,
+    "treeRssMbAfter": 477.3,
+    "question": "Summarise this Dossier and its open decisions in five bullets.",
+    "inputChars": 23948
+   },
+   {
+    "acceptedSeconds": 0.03,
+    "firstNotificationSeconds": 0.03,
+    "firstTextDeltaSeconds": 1.28,
+    "finalSeconds": 3.29,
+    "status": "completed",
+    "error": null,
+    "notificationKinds": [
+     "account/rateLimits/updated",
+     "item/agentMessage/delta",
+     "item/completed",
+     "item/started",
+     "thread/status/changed",
+     "thread/tokenUsage/updated",
+     "turn/completed",
+     "turn/started"
+    ],
+    "replyChars": 466,
+    "treeRssMbAfter": 494.8,
+    "question": "Which option does it recommend for the turn runtime, and why?",
+    "inputChars": 61
+   },
+   {
+    "acceptedSeconds": 0.02,
+    "firstNotificationSeconds": 0.03,
+    "firstTextDeltaSeconds": 1.49,
+    "finalSeconds": 3.46,
+    "status": "completed",
+    "error": null,
+    "notificationKinds": [
+     "account/rateLimits/updated",
+     "item/agentMessage/delta",
+     "item/completed",
+     "item/started",
+     "thread/status/changed",
+     "thread/tokenUsage/updated",
+     "turn/completed",
+     "turn/started"
+    ],
+    "replyChars": 366,
+    "treeRssMbAfter": 504.6,
+    "question": "Which slices depend on CH-3?",
+    "inputChars": 28
+   },
+   {
+    "acceptedSeconds": 0.01,
+    "firstNotificationSeconds": 0.02,
+    "firstTextDeltaSeconds": 1.35,
+    "finalSeconds": 2.84,
+    "status": "completed",
+    "error": null,
+    "notificationKinds": [
+     "account/rateLimits/updated",
+     "item/agentMessage/delta",
+     "item/completed",
+     "item/started",
+     "thread/status/changed",
+     "thread/tokenUsage/updated",
+     "turn/completed",
+     "turn/started"
+    ],
+    "replyChars": 223,
+    "treeRssMbAfter": 514.9,
+    "question": "What did the burst of six turns measure? Give the queue times.",
+    "inputChars": 62
+   },
+   {
+    "acceptedSeconds": 0.01,
+    "firstNotificationSeconds": 0.02,
+    "firstTextDeltaSeconds": 0.9,
+    "finalSeconds": 3.15,
+    "status": "completed",
+    "error": null,
+    "notificationKinds": [
+     "account/rateLimits/updated",
+     "item/agentMessage/delta",
+     "item/completed",
+     "item/started",
+     "thread/status/changed",
+     "thread/tokenUsage/updated",
+     "turn/completed",
+     "turn/started"
+    ],
+    "replyChars": 522,
+    "treeRssMbAfter": 516.9,
+    "question": "Write a one-paragraph status note for the owner.",
+    "inputChars": 48
+   }
+  ],
+  "idleTreeRssMbAfterTurns": 536.1,
+  "interrupt": {
+   "firstDeltaSeconds": 0.9,
+   "interruptToCompletedSeconds": 0.03,
+   "status": "interrupted",
+   "partialCharsAfterInterrupt": 0
+  },
+  "steer": {
+   "steerAcceptedSeconds": 0.0,
+   "steerResponse": {
+    "id": 11,
+    "result": {
+     "turnId": "01a270fd-55ad-7b20-be9a-f8317dd22860"
+    }
+   },
+   "steerToCompletedSeconds": 1.29,
+   "status": "completed",
+   "replyEndsWith": "STEERED"
+  },
+  "shutdownSeconds": 0.06,
+  "resume": {
+   "restartAndResumeSeconds": 0.87,
+   "resumeSeconds": 0.55,
+   "resumeOk": true,
+   "turn": {
+    "acceptedSeconds": 0.03,
+    "firstNotificationSeconds": 0.04,
+    "firstTextDeltaSeconds": 2.81,
+    "finalSeconds": 3.39,
+    "status": "completed",
+    "error": null,
+    "notificationKinds": [
+     "account/rateLimits/updated",
+     "account/updated",
+     "item/agentMessage/delta",
+     "item/completed",
+     "item/started",
+     "mcpServer/startupStatus/updated",
+     "thread/status/changed",
+     "thread/tokenUsage/updated",
+     "turn/completed",
+     "turn/started"
+    ],
+    "replyChars": 62,
+    "treeRssMbAfter": 472.7
+   },
+   "reply": "Summarise this Dossier and its open decisions in five bullets."
+  }
+ },
+ "claudeStreamJsonIdle": {
+  "idleTreeRssMbAfter8s": 206.8,
+  "processes": 1,
+  "firstMessageEvents": [
+   {
+    "t": 0.05,
+    "type": "system",
+    "subtype": "init",
+    "result": ""
+   },
+   {
+    "t": 0.13,
+    "type": "assistant",
+    "subtype": null,
+    "result": ""
+   },
+   {
+    "t": 0.15,
+    "type": "result",
+    "subtype": "success",
+    "result": "Not logged in \u00b7 Please run /login"
+   }
+  ],
+  "stillRunningAfterResult": true,
+  "exitAfterStdinCloseSeconds": 0.62
+ }
+}

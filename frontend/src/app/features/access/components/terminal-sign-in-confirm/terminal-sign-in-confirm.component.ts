@@ -1,6 +1,8 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, input, signal } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../../models/step-up.model';
 import { formatAccessTime } from '../../models/access.model';
 import {
   displaySignInCode,
@@ -11,7 +13,7 @@ import {
 } from '../../models/terminal-sign-in.model';
 import { lifetimeLabel } from '../../services/operator-session-limits.service';
 import { TerminalSignInRouteService } from '../../services/terminal-sign-in-route.service';
-import { TerminalSignInService } from '../../services/terminal-sign-in.service';
+import { TerminalSignInService, type TerminalSignInChoice } from '../../services/terminal-sign-in.service';
 
 /**
  * Confirm terminal sign-in (ES-3, decision ES-D2 option S2). The Owner
@@ -25,7 +27,7 @@ import { TerminalSignInService } from '../../services/terminal-sign-in.service';
   selector: 'app-terminal-sign-in-confirm',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [OwnerStepUpComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, OwnerStepUpComponent, StatusIndicatorComponent],
   templateUrl: './terminal-sign-in-confirm.component.html',
   styleUrl: './terminal-sign-in-confirm.component.scss',
 })
@@ -85,6 +87,24 @@ export class TerminalSignInConfirmComponent implements OnInit {
     return null;
   });
   readonly canConfirm = computed(() => !!this.lookup() && !this.noAgents() && this.confirmBlocker() === null);
+  /** What the page sends once an operator agent is chosen. */
+  readonly choice = computed<TerminalSignInChoice | null>(() => {
+    const code = this.checkedCode();
+    const agent = this.agentId();
+    return this.lookup() && code && agent
+      ? { code, operatorAgentId: agent, classes: this.keptClasses(), lifetimeHours: this.lifetime() } : null;
+  });
+  readonly purpose = computed<StepUpTarget | null>(() => {
+    const choice = this.choice();
+    const found = this.lookup();
+    if (!choice || !found) return null;
+    const agent = found.agents.find(candidate => candidate.id === choice.operatorAgentId)?.name ?? choice.operatorAgentId;
+    const classes = found.requestedClasses.filter(actionClass => choice.classes.includes(actionClass.id)).map(actionClass => actionClass.title);
+    return {
+      ...this.signIn.confirmRequest(choice), action: STEP_UP_ACTIONS.operatorSignInConfirm,
+      sentence: `You confirm: sign in ${found.deviceLabel} as ${agent}, lifetime ${lifetimeLabel(choice.lifetimeHours)}, with ${classes.length ? classes.join(', ') : 'no action classes'}.`,
+    };
+  });
   readonly factorAcceptedText = computed(() => {
     const blocker = this.confirmBlocker();
     return blocker ? `Second factor verified. Still open: ${blocker}` : 'Second factor verified - now choose Confirm sign-in.';
@@ -139,10 +159,8 @@ export class TerminalSignInConfirmComponent implements OnInit {
   }
 
   async confirm(): Promise<void> {
-    const code = this.checkedCode();
-    const agent = this.agentId();
-    if (!code || !agent || !this.canConfirm()) return;
-    await this.signIn.confirm({ code, operatorAgentId: agent, classes: this.keptClasses(), lifetimeHours: this.lifetime() });
+    const choice = this.choice();
+    if (choice && this.canConfirm()) await this.signIn.confirm(choice);
   }
 
   async deny(): Promise<void> {

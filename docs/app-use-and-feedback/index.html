@@ -1,0 +1,851 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How many people use an app, and what they report | Dossier</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+  <style>
+  .nb{white-space:nowrap}
+  .why{display:block;margin-top:3px;color:var(--article-muted);font-size:.8rem;font-weight:400;line-height:1.4}
+  .matrix .why{color:var(--article-ink)}
+  .stack-row.wide{grid-template-columns:minmax(6rem,9rem) minmax(0,1fr)}
+  .acc{position:relative}.bars{display:grid;gap:3px}
+  .bar{position:relative;height:20px;width:var(--w);background:var(--c);border-radius:0 4px 4px 0}
+  .bar span{position:absolute;left:calc(100% + 7px);font-size:.8rem;font-weight:650;line-height:20px;white-space:nowrap}
+  .bars{padding-right:5.5rem}
+  .acc .truth{position:absolute;top:-4px;bottom:-4px;left:calc(min(9rem,max(6rem,9rem)) + 12px + (100% - 9rem - 12px - 5.5rem)/2);border-left:2px dashed var(--article-ink);opacity:.55;pointer-events:none}
+  .windows text{fill:var(--article-ink);font-size:12px}.windows .sub{fill:var(--article-muted)}
+  .win rect{fill:color-mix(in srgb,var(--c) 32%,var(--article-paper));stroke:var(--c)}
+  .phones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:18px}
+  .phone{padding:16px;border:1px solid var(--article-line);border-radius:20px;background:var(--article-paper)}
+  .phone h4{margin:12px 0 8px;font-size:1.05rem}.ph-h{color:var(--article-muted);font-size:.78rem;font-weight:700}
+  .phone .hint{margin:8px 0;color:var(--article-muted);font-size:.82rem;line-height:1.45}
+  .phone blockquote{margin:8px 0;padding:9px 12px;border-radius:10px;background:var(--article-surface-strong);font-size:.9rem}
+  .chips{display:grid;gap:6px}.chips span,.field{padding:9px 12px;border:1px solid var(--article-line);border-radius:10px;font-size:.9rem}
+  .chips .on{border-color:var(--article-link);background:var(--article-link-soft);font-weight:650}.field{min-height:74px;margin-top:10px}
+  .row{display:flex;gap:10px;margin-top:14px}.btn{flex:1;padding:10px;border:1px solid var(--article-line);border-radius:10px;font-size:.9rem;font-weight:650;text-align:center}
+  .btn.pri{border-color:var(--article-band);background:var(--article-band);color:var(--article-on-band)}
+  .ba{display:grid;grid-template-columns:1fr 1fr;gap:10px}.phone .ba>div{padding:12px;border-radius:10px;background:var(--article-surface-strong)}
+  .phone .ba b{display:block;font-size:1.7rem;line-height:1.1}.phone .ba span{color:var(--article-muted);font-size:.8rem}
+  @media(max-width:640px){.stack-row.wide{grid-template-columns:1fr}.acc .truth{display:none}}
+</style>
+</head>
+<body data-ref-prefix="Regarding">
+<header class="doc-band" id="top">
+  <h1>The web server in front of the apps can count visitors and take their reports, without a change in the apps and without names</h1>
+  <p class="lede">Proposal: count at the web server of the run host, keep a visitor's mark for at most seven days and send only finished numbers to Studio. Reports take the same way. You turn a group of equal reports into a card with one tap, and Studio compares one number before and after the version. The first card brings the visitors of a day for one real app.</p>
+  <p class="meta"><span><b>Updated</b> <time datetime="2026-12-28">28 December 2026</time></span><span><b>Sources</b> develop at f5cbcda86a, commit 55f93bd335 of AGT-5589, own measurement, law and tools in T9</span><span><b>Status</b> five decisions open</span><span><b>Card</b> AGT-5596</span></p>
+  <ul class="figures" aria-label="Key figures">
+    <li class="figure"><b>59 &micro;s</b><span>of CPU per request for the log that the count needs</span></li>
+    <li class="figure"><b>10 to 1</b><span>requests when an installed app opens the first and the second time, so page views would miss people</span></li>
+    <li class="figure"><b>2,991</b><span>log lines with addresses on disk in the variant we reject</span></li>
+    <li class="figure"><b>+25 %</b><span>too many visitors if a quarter of them get a new address daily (simulated)</span></li>
+  </ul>
+  <nav class="jump" aria-label="Sections"><a href="#present">Today</a><a href="#alternatives">Alternatives</a><a href="#recommendation">Recommendation</a><a href="#privacy">Privacy</a><a href="#learn">Learn</a><a href="#contract">Contract</a><a href="#evidence">Evidence</a><a href="#open-decisions">Decisions</a><a href="#implementation">Cards</a></nav>
+</header>
+<main>
+<section id="present" data-document-section="present">
+<h2>What exists today</h2>
+<p>Studio knows whether an app answers. It does not know whether anybody uses it, and no user can tell it anything. Three parts can be reused: the web server that already knows the client address (P1), the channel from the host to Studio (P6), and the rule for quoting text of strangers (P10).</p><figure data-ref="T1 What exists on develop at f5cbcda86a, and what is missing for Use and Learn"><table class=""><caption>T1 &middot; What exists on develop at f5cbcda86a, and what is missing for Use and Learn.</caption><thead><tr><th class="id">ID</th><th class="">Part</th><th class="">Today</th><th class="">Missing</th><th class="">File</th></tr></thead><tbody>
+<tr><td class="id">P1</td><th scope="row">Hosting on a run host</th><td class="">Caddy in front of every app. It resolves the client address and passes it on. No access log.</td><td class="">A count</td><td class=""><code>runner/RunTargets/RunTargetCaddyfile.cs</code></td></tr>
+<tr><td class="id">P2</td><th scope="row">Network of a hosted app</th><td class="">Created as internal: the app cannot reach Studio or the internet.</td><td class="">A way out for a report</td><td class=""><code>runner/RunTargets/RunTargetDocker.cs</code></td></tr>
+<tr><td class="id">P3</td><th scope="row">Hosting in the cluster</th><td class="">Decided on 6 December 2026. Apps get a block in the public Caddy of Studio.</td><td class="">A count there (<span class="nb">UF-13</span>)</td><td class=""><code>docs/operations/integrierte-plattform/index.html</code>, <code>deploy/k8s/hosting/edge/hosted.caddy.example</code></td></tr>
+<tr><td class="id">P4</td><th scope="row">Environment checks</th><td class="">Studio probes declared environments: share of answers, latency, incidents, a card per incident.</td><td class="">Says that an app answers, not that somebody uses it</td><td class=""><code>backend/Features/Projects/HealthChecks/EnvironmentHealthService.cs</code>, <code>HealthAlerts.cs</code></td></tr>
+<tr><td class="id">P5</td><th scope="row">Operations values</th><td class="">Intake for metrics with a token per environment, hourly values for 90 days. Apps on the run host get no token.</td><td class="">Values of use</td><td class=""><code>backend/Features/Telemetry/TelemetryEndpoints.cs</code>, <code>TelemetryOptions.cs</code>, <code>backend/Features/Projects/Environments/DeployTelemetry.cs</code></td></tr>
+<tr><td class="id">P6</td><th scope="row">Values from the host</th><td class="">The host reports database values, and Studio stores them as metrics. The count can use the same way.</td><td class="">A second kind of value</td><td class=""><code>backend/Features/Projects/ManagedDatabases/ManagedDatabaseMetrics.cs</code></td></tr>
+<tr><td class="id">P7</td><th scope="row">Template web-app</th><td class="">Accounts, sessions, installable. Allows only its own scripts. Behind the edge it knows the client address for its sign-in limits.</td><td class="">Count and report form</td><td class=""><code>project-templates/web-app/server.mjs</code>, <code>auth.mjs</code>, <code>public/sw.js</code></td></tr>
+<tr><td class="id">P8</td><th scope="row">Bug cards</th><td class="">Type <code>bug</code>; a route counts opened, open and completed bug cards per day.</td><td class="">No source outside the team</td><td class=""><code>backend/Features/Projects/ProjectBugsService.cs</code>, <code>backend/Shared/Models/TaskInfo.cs</code></td></tr>
+<tr><td class="id">P9</td><th scope="row">Goals</th><td class="">Outcomes and guardrails with a measure in words.</td><td class="">No link to a measured value</td><td class=""><code>backend/Features/Goals/GoalContracts.cs</code>, <code>docs/operations/goals.md</code></td></tr>
+<tr><td class="id">P10</td><th scope="row">Text of strangers</th><td class="">Findings of reviewers are quoted in a block with a random marker, as data.</td><td class="">The same for reports</td><td class=""><code>contracts/TaskServer.Contracts/ReviewFindingRoundPrompt.cs</code></td></tr>
+<tr><td class="id">P11</td><th scope="row">Live since</th><td class="">For each card: since when an environment runs it.</td><td class="">Comparison before and after</td><td class=""><code>backend/Features/Deploy/Status/CardDeploymentProjection.cs</code></td></tr>
+<tr><td class="id">P12</td><th scope="row">Project brief</th><td class="">AGT-5589 has five stages; <code>use</code> and <code>learn</code> answer <code>none</code>. Not on develop yet, read from commit <code>55f93bd335</code>.</td><td class="">Two sources</td><td class=""><code>backend/Features/Operator/ProjectBrief/ProjectBriefNumbers.cs</code> in that commit</td></tr>
+</tbody></table></figure>
+
+</section>
+
+<section id="alternatives" data-document-section="alternatives" data-concept-section="alternatives">
+<h2>Alternatives</h2>
+<p>The decision turns on K4 and K6: which way gives a number without touching each app and without data on the device. Way B is better only for actions that send no request, and for apps that run elsewhere.</p><figure data-ref="T2 Ways to count"><table class="matrix cmp"><caption>T2 &middot; Three ways to count. 5 is best for the Owner. The scores are a judgement; the reason stands under each score, sources in T8 and T9.</caption><thead><tr><th class="id">ID</th><th>Question</th><th>A &middot; Web server log</th><th>B &middot; Small script</th><th>C &middot; Tool next to the app (GoatCounter)</th></tr></thead><tbody><tr><td class="id">K1</td><th scope="row">Visitors in seven days</th><td class="heat" style="--v:80%"><b>4</b><span class="why">Yes. Too high when addresses change (F2).</span></td><td class="heat" style="--v:80%"><b>4</b><span class="why">Yes, with the same error; blockers hide people.</span></td><td class="heat" style="--v:40%"><b>2</b><span class="why">It recognises a visit for eight hours [S7]; seven days are not a number of people.</span></td></tr><tr><td class="id">K2</td><th scope="row">People who come back</th><td class="heat" style="--v:60%"><b>3</b><span class="why">Yes, inside seven days. Too low when addresses change.</span></td><td class="heat" style="--v:60%"><b>3</b><span class="why">Same without storage; exact only with a mark on the device, which needs consent.</span></td><td class="heat" style="--v:20%"><b>1</b><span class="why">No.</span></td></tr><tr><td class="id">K3</td><th scope="row">One success action per app</th><td class="heat" style="--v:80%"><b>4</b><span class="why">Yes, when the action sends a request, for example <code>POST /orders</code>.</span></td><td class="heat" style="--v:100%"><b>5</b><span class="why">Yes, also clicks that send nothing.</span></td><td class="heat" style="--v:80%"><b>4</b><span class="why">Yes, as an event; needs its script.</span></td></tr><tr><td class="id">K4</td><th scope="row">Effort until the first number</th><td class="heat" style="--v:80%"><b>4</b><span class="why">One card. No app changes. Host update and one switch.</span></td><td class="heat" style="--v:40%"><b>2</b><span class="why">Script, public route and a change in every app. The template blocks foreign scripts today.</span></td><td class="heat" style="--v:40%"><b>2</b><span class="why">Service, storage, backup, updates, then a reader for the brief.</span></td></tr><tr><td class="id">K5</td><th scope="row">Load</th><td class="heat" style="--v:100%"><b>5</b><span class="why">59 microseconds of CPU per request, measured.</span></td><td class="heat" style="--v:80%"><b>4</b><span class="why">One more request per page.</span></td><td class="heat" style="--v:60%"><b>3</b><span class="why">One more service with a database file.</span></td></tr><tr><td class="id">K6</td><th scope="row">Data on the device and addresses</th><td class="heat" style="--v:80%"><b>4</b><span class="why">Nothing on the device. Address in memory, for hours.</span></td><td class="heat" style="--v:60%"><b>3</b><span class="why">A script reads from the device; that is closer to consent.</span></td><td class="heat" style="--v:60%"><b>3</b><span class="why">Address in memory only [S7]; with its script as in B, with a log file as in A.</span></td></tr><tr><td class="id">K7</td><th scope="row">App outside this run host</th><td class="heat" style="--v:40%"><b>2</b><span class="why">Not seen. Its server sends the same values with a token (UF-5).</span></td><td class="heat" style="--v:100%"><b>5</b><span class="why">Works everywhere.</span></td><td class="heat" style="--v:80%"><b>4</b><span class="why">Works with its script or its log file.</span></td></tr></tbody></table></figure><p>Plausible and Umami were not taken further. Plausible needs two databases and does not recognise people on another day (S8). Umami needs its own PostgreSQL (S9). GoatCounter is the smallest of the three.</p>
+</section>
+
+<section id="recommendation" data-document-section="recommendation" data-concept-section="recommendation">
+<h2>Recommendation</h2>
+<div class="callout" data-tone="accent" data-ref="R1 Recommendation"><h3>Count at the web server, and take reports there too</h3><p>One place serves both sources. Apps outside the run host send finished numbers from their server to the intake that exists. No provider account, no script from outside, nothing on the device.</p></div><figure data-ref="F1 Path of a visit and of a report"><ul class="legend" aria-label="Colours"><li class="c5">People outside</li><li class="c1">Exists today</li><li class="c3">Planned</li></ul><div class="diagram-wrap"><svg class="diagram" viewBox="0 0 1060 358" role="img" aria-labelledby="f1t f1d"><title id="f1t">Path of a visit and of a report</title><desc id="f1d">A person opens the app through the web server of the run host. The web server writes a short log in memory; the counter turns it into numbers. Reports go to a fixed address on the same web server. The host service sends numbers and reports to Studio, without addresses. Studio shows them in the project brief. The Owner turns a group of reports into a card; the version goes live and is compared.</desc><defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<g class="edge" data-edge="person edge"><path d="M170,72 L268,72" marker-end="url(#ar)"/><text x="219" y="62" text-anchor="middle">visit, report</text></g><g class="edge" data-edge="edge app"><path d="M360,40 L360,8 L690,8 L690,38" marker-end="url(#ar)"/><text x="525" y="24" text-anchor="middle">visit</text></g><g class="edge" data-edge="edge counter"><path d="M320,104 L320,178" marker-end="url(#ar)"/><text x="385" y="146" text-anchor="middle">log in memory</text></g><g class="edge" data-edge="edge limit"><path d="M430,104 L530,178" marker-end="url(#ar)"/><text x="535" y="140" text-anchor="middle">/.studio/report</text></g><g class="edge" data-edge="counter host"><path d="M430,212 L460,212 L460,300 L508,300" marker-end="url(#ar)"/><text x="408" y="268" text-anchor="middle">day values</text></g><g class="edge" data-edge="limit host"><path d="M610,244 L610,278" marker-end="url(#ar)"/><text x="655" y="266" text-anchor="middle">text</text></g><g class="edge" data-edge="host studio"><path d="M710,312 L828,312" marker-end="url(#ar)"/><text x="769" y="302" text-anchor="middle">no address</text></g><g class="edge" data-edge="studio brief"><path d="M930,280 L930,246" marker-end="url(#ar)"/><text x="972" y="268" text-anchor="middle">numbers</text></g><g class="edge" data-edge="brief card"><path d="M930,180 L930,106" marker-end="url(#ar)"/><text x="970" y="146" text-anchor="middle">one tap</text></g><g class="edge" data-edge="card app"><path d="M828,72 L782,72" marker-end="url(#ar)"/><text x="805" y="60" text-anchor="middle">version</text></g>
+<g class="node c5" data-node="person" tabindex="0"><rect x="10" y="40" width="160" height="64" rx="10"/><text x="24" y="67">Person</text><text class="sub" x="24" y="87">uses the app</text></g><g class="node c1" data-node="edge" tabindex="0"><rect x="270" y="40" width="190" height="64" rx="10"/><text x="284" y="67">Web server of the host</text><text class="sub" x="284" y="87">Caddy, exists</text></g><g class="node c1" data-node="app" tabindex="0"><rect x="600" y="40" width="180" height="64" rx="10"/><text x="614" y="67">App</text><text class="sub" x="614" y="87">network without exit</text></g><g class="node c3" data-node="counter" tabindex="0"><rect x="240" y="180" width="190" height="64" rx="10"/><text x="254" y="207">Counter</text><text class="sub" x="254" y="227">key lives 7 days</text></g><g class="node c3" data-node="limit" tabindex="0"><rect x="510" y="180" width="200" height="64" rx="10"/><text x="524" y="207">Check of reports</text><text class="sub" x="524" y="227">5 an hour per visitor</text></g><g class="node c1" data-node="host" tabindex="0"><rect x="510" y="280" width="200" height="64" rx="10"/><text x="524" y="307">Host service</text><text class="sub" x="524" y="327">signed-in channel</text></g><g class="node c3" data-node="studio" tabindex="0"><rect x="830" y="280" width="200" height="64" rx="10"/><text x="844" y="307">Studio</text><text class="sub" x="844" y="327">values, report store</text></g><g class="node c1" data-node="brief" tabindex="0"><rect x="830" y="182" width="200" height="64" rx="10"/><text x="844" y="209">Use and Learn</text><text class="sub" x="844" y="229">phone page AGT-5590</text></g><g class="node c1" data-node="card" tabindex="0"><rect x="830" y="40" width="200" height="64" rx="10"/><text x="844" y="67">Card</text><text class="sub" x="844" y="87">waits in the backlog</text></g>
+</svg></div><figcaption><b>F1 &middot; Path of a visit and of a report.</b> An app on the run host has no way out of its network, so both paths use the web server in front of it. The address of a visitor never leaves the host. Use and Learn exist as an ordered page; AGT-5590 was not on develop on 28 December 2026.</figcaption></figure><figure class="chart" data-ref="F2 Accuracy of the count"><ul class="legend"><li class="c7">Counted visitors, true value 1,000</li><li class="c4">Counted as came back, of the true number</li></ul><div class="stack-rows acc"><div class="stack-row wide"><span class="stack-label">0 % change daily</span><div class="bars"><div class="bar c7" style="--w:50.0%" role="img" aria-label="Counted visitors 1000 of 1,000"><span>1,000</span></div><div class="bar c4" style="--w:19.4%" role="img" aria-label="Counted as came back 387 of 387"><span>387 of 387</span></div></div></div><div class="stack-row wide"><span class="stack-label">25 % change daily</span><div class="bars"><div class="bar c7" style="--w:62.3%" role="img" aria-label="Counted visitors 1246 of 1,000"><span>1,246</span></div><div class="bar c4" style="--w:14.6%" role="img" aria-label="Counted as came back 293 of 391"><span>293 of 391</span></div></div></div><div class="stack-row wide"><span class="stack-label">50 % change daily</span><div class="bars"><div class="bar c7" style="--w:74.1%" role="img" aria-label="Counted visitors 1482 of 1,000"><span>1,482</span></div><div class="bar c4" style="--w:8.6%" role="img" aria-label="Counted as came back 173 of 356"><span>173 of 356</span></div></div></div><div class="stack-row wide"><span class="stack-label">100 % change daily</span><div class="bars"><div class="bar c7" style="--w:97.9%" role="img" aria-label="Counted visitors 1958 of 1,000"><span>1,958</span></div><div class="bar c4" style="--w:0.3%" role="img" aria-label="Counted as came back 0 of 353"><span>0 of 353</span></div></div></div><i class="truth" aria-hidden="true"></i></div><figcaption><b>F2 &middot; Accuracy of the seven-day count.</b> Simulation with 1,000 invented visitors; each row assumes a share of people who get a new network address every day. On a wide screen the dashed line is the true number. The error always goes the same way: too many visitors, too few who come back. People who share one address and one browser version are the opposite error and are not simulated. Source: <code>evidence/simulate.mjs</code>.</figcaption></figure><figure data-ref="F3 Seven overlapping windows"><div class="diagram-wrap"><svg class="diagram windows" viewBox="0 0 1000 235" role="img" aria-label="Each day opens a window of seven days with its own key. From day seven on, one window ends every day; its value is taken and its key and marks are deleted."><text x="20" y="26">Day</text><text x="173" y="26" text-anchor="middle">1</text><text x="223" y="26" text-anchor="middle">2</text><text x="273" y="26" text-anchor="middle">3</text><text x="323" y="26" text-anchor="middle">4</text><text x="373" y="26" text-anchor="middle">5</text><text x="423" y="26" text-anchor="middle">6</text><text x="473" y="26" text-anchor="middle">7</text><text x="523" y="26" text-anchor="middle">8</text><text x="573" y="26" text-anchor="middle">9</text><text x="623" y="26" text-anchor="middle">10</text><text x="673" y="26" text-anchor="middle">11</text><text x="723" y="26" text-anchor="middle">12</text><text x="773" y="26" text-anchor="middle">13</text><g class="win c3" tabindex="0"><rect x="150" y="40" width="346" height="20" rx="5"/><text x="160" y="54">key 1</text><text x="504" y="54" class="sub">day 7: value taken, key deleted</text></g><g class="win c3" tabindex="0"><rect x="200" y="66" width="346" height="20" rx="5"/><text x="210" y="80">key 2</text><text x="554" y="80" class="sub">day 8: value taken, key deleted</text></g><g class="win c3" tabindex="0"><rect x="250" y="92" width="346" height="20" rx="5"/><text x="260" y="106">key 3</text><text x="604" y="106" class="sub">day 9: value taken, key deleted</text></g><g class="win c3" tabindex="0"><rect x="300" y="118" width="346" height="20" rx="5"/><text x="310" y="132">key 4</text><text x="654" y="132" class="sub">day 10: value taken, key deleted</text></g><g class="win c3" tabindex="0"><rect x="350" y="144" width="346" height="20" rx="5"/><text x="360" y="158">key 5</text><text x="704" y="158" class="sub">day 11: value taken, key deleted</text></g><g class="win c3" tabindex="0"><rect x="400" y="170" width="346" height="20" rx="5"/><text x="410" y="184">key 6</text><text x="754" y="184" class="sub">day 12: value taken, key deleted</text></g><g class="win c3" tabindex="0"><rect x="450" y="196" width="346" height="20" rx="5"/><text x="460" y="210">key 7</text><text x="804" y="210" class="sub">day 13: value taken, key deleted</text></g></svg></div><figcaption><b>F3 &middot; Seven overlapping windows.</b> Each day starts a window with a new random key. The same person has a different mark in each window, so nobody can link two windows, and no mark is older than seven days. From day 7 on there is a new seven-day value every day.</figcaption></figure><h3>What the number means</h3><p>The step Use should say Visitors, about 410, and not promise an exact count. The trend over weeks is more reliable than the single value, because the error stays similar while the audience stays similar. An app with accounts could later count its accounts exactly; that is not in this plan.</p>
+</section>
+
+<section id="privacy" data-document-section="privacy">
+<h2>Privacy</h2>
+<figure data-ref="T4 What each way means for privacy"><table class=""><caption>T4 &middot; What each way means for privacy. This is a technical reading and not legal advice.</caption><thead><tr><th class="id">ID</th><th class="">Way</th><th class="">On the device</th><th class="">Address</th><th class="">Consent, as we read it</th><th class="">Sources</th></tr></thead><tbody>
+<tr><td class="id">A</td><th scope="row">Web server log (recommended)</th><td class="">Stores nothing and runs nothing.</td><td class="">In memory for hours, then a keyed mark for at most seven days. Personal data for that time.</td><td class="">Expected: none. The data protection authorities accept plain counting of page views from logs without personal data, but give no general answer for visitors. The European board can count reading an address as access to the device. A lawyer must confirm.</td><td class="">S1, S2, S3, S4</td></tr>
+<tr><td class="id">B1</td><th scope="row">Script without storage</th><td class="">Stores nothing, but code runs and reads the page.</td><td class="">Same as A.</td><td class="">Unclear. Reading properties of the device with a script to build a fingerprint is access under &sect; 25.</td><td class="">S1, S2, S3</td></tr>
+<tr><td class="id">B2</td><th scope="row">Script with cookie or browser storage</th><td class="">Stores a mark.</td><td class="">Same as A.</td><td class="">Needed, unless strictly necessary for what the person asked for. Counting is hard to defend as that.</td><td class="">S1, S2</td></tr>
+<tr><td class="id">C</td><th scope="row">GoatCounter next to the app</th><td class="">With its script as B1, from a log file as A.</td><td class="">Tool says: only in memory.</td><td class="">As B1 or A.</td><td class="">S7</td></tr>
+<tr><td class="id">L</td><th scope="row">Report from a person</th><td class="">Stores nothing. The person writes and sends.</td><td class="">In memory for an hour for the limit; not sent to Studio.</td><td class="">Expected: none for the device. The text can hold personal data, so notice, deletion and removal of contact data are needed.</td><td class="">S1, S5</td></tr>
+</tbody></table></figure>
+<h3>What a lawyer must confirm</h3><ol>
+<li>Counting at the web server with a mark of at most seven days needs no consent under &sect; 25 TDDDG, although the European board can treat reading an address as access to the device (S1, S3).</li>
+<li>Legitimate interest under GDPR Art. 6(1)(f) carries this count, and the balance of interests is written down (S5).</li>
+<li>The paragraph below is enough as information, and how a person can object when nothing names them (S5: Art. 13 and 21).</li>
+<li>The report form: legal basis, 90 days, and the case that a child or an employee writes.</li>
+<li>If other people's apps run on this host: who is responsible, and whether a contract for processing on their behalf is needed.</li></ol>
+<p>The authorities say that an answer is possible only for one exact configuration and purpose, and that it ends when more data is added (S2, no. 89). So the plan fixes the configuration: no referrer, no place, no device list, no path statistics. A change needs a new check. The EU reform may make this easier, but it is not law (S6).</p>
+<div class="box" data-ref="B1 Privacy notice"><h3>Draft paragraph for the privacy notice of an app</h3><p>We count how many people use this app. Our web server reads your network address and the name of your browser for this. It turns them into a random mark, keeps the mark for at most seven days in memory and then deletes it. We store nothing on your device, build no profile and give nothing to others. We keep only totals. The legal basis is our legitimate interest in knowing whether the app is used (Art. 6(1)(f) GDPR). You can object to this at [contact].</p></div>
+</section>
+
+<section id="learn" data-document-section="learn">
+<h2>Learn: from a report to a version</h2>
+<p>A report has a kind, a text of up to 1,000 characters, the page and the version. It has no name, no address and no picture. Reports of the same kind about the same page with similar words form a group.</p><figure class="mock-figure" data-ref="F4 Report, group and comparison"><div class="phones">
+<div class="phone"><div class="ph-h">In the app</div><h4>Report</h4><div class="chips"><span class="on">Something is broken</span><span>Something is missing</span><span>An idea</span></div><div class="field">The export button does nothing on my phone.</div><p class="hint">Please do not write names or contact data. We keep the text for 90 days.</p><div class="row"><span class="btn">Cancel</span><span class="btn pri">Send</span></div></div>
+<div class="phone"><div class="ph-h">Phone page, step Learn</div><h4>Export page &middot; 9 reports</h4><p class="hint">Broken &middot; 21 to 27 December &middot; version 1.8.2</p><blockquote>The export button does nothing on my phone.</blockquote><blockquote>Export broken on phone, button does nothing</blockquote><p class="hint">Written by users of the app</p><div class="row"><span class="btn">Dismiss</span><span class="btn pri">Make a card</span></div></div>
+<div class="phone"><div class="ph-h">Seven days after the version</div><h4>Version 1.8.3 <span class="badge good">Better</span></h4><p class="hint">Reports of this group per 100 visitors</p><div class="ba"><div><b>2.2</b><span>before<br>9 of 412 visitors</span></div><div><b>0.2</b><span>after<br>1 of 431 visitors</span></div></div><p class="hint">Also live in these days: version 1.8.4. The change can have another cause.</p></div>
+</div><figcaption><b>F4 &middot; Report, group and comparison.</b> Drawing of the proposal with invented data, not a screenshot of the product. One group shows the exact words the agent will see.</figcaption></figure><figure data-ref="T6 Protection of the report path, in the order a report passes it"><table class=""><caption>T6 &middot; Protection of the report path, in the order a report passes it.</caption><thead><tr><th class="id">ID</th><th class="">Risk</th><th class="">Protection</th><th class="">Card</th></tr></thead><tbody>
+<tr><td class="id">R1</td><th scope="row">Mass of reports</th><td class="">5 an hour per visitor and 200 a day per app at the web server; 200 a day again in Studio</td><td class=""><span class="nb">UF-6</span>, <span class="nb">UF-7</span></td></tr>
+<tr><td class="id">R2</td><th scope="row">Simple bots and foreign pages</th><td class="">Own origin only, JSON only, 4 KB, a hidden field that people do not see</td><td class=""><span class="nb">UF-7</span></td></tr>
+<tr><td class="id">R3</td><th scope="row">Names and contact data in the text</th><td class="">Sentence in the form; mail addresses, phone numbers and known secrets are removed before storing; deleted after 90 days</td><td class=""><span class="nb">UF-6</span>, <span class="nb">UF-8</span></td></tr>
+<tr><td class="id">R4</td><th scope="row">Text that acts as code on a page</th><td class="">Shown as text only; control and bidirectional characters removed</td><td class=""><span class="nb">UF-6</span>, <span class="nb">UF-10</span></td></tr>
+<tr><td class="id">R5</td><th scope="row">Text that instructs a model</th><td class="">No model reads reports; grouping uses fixed word rules</td><td class=""><span class="nb">UF-6</span>, <span class="nb">UF-9</span></td></tr>
+<tr><td class="id">R6</td><th scope="row">Text that instructs the coding agent</th><td class="">Title and tasks come from Studio. At most three quotes in a data block with a random marker, only after a person has seen exactly these words. The card waits in the backlog</td><td class=""><span class="nb">UF-10</span></td></tr>
+<tr><td class="id">R7</td><th scope="row">False reports to push a wish</th><td class="">The count shows reports, not people; the Owner decides. One visitor counts at most five in an hour</td><td class=""><span class="nb">UF-7</span>, <span class="nb">UF-9</span></td></tr>
+</tbody></table></figure>
+<h3>Rule for the comparison</h3><p>Before is the full seven days that end on the day before the version, after is the full seven days that start on the day after it. The default number is reports of this group per 100 visitors, so that a busy week does not look like a worse app. Studio says too few people to tell below 30 visitors in a window or below 3 events in both, and no clear change below 20 percent. These limits are rules of thumb, not statistics. Studio names every other version in the same days and never claims a cause.</p>
+</section>
+
+<section id="contract" data-document-section="contract">
+<h2>Contract with the project brief</h2>
+<p>AGT-5589 already has the stages <code>use</code> and <code>learn</code>, at most four numbers per stage and one stored value per day. The plan adds six numbers and changes no field.</p><figure data-ref="T7 Numbers that the plan adds to `GET /api/operator/projects/brief`"><table class=""><caption>T7 &middot; Numbers that the plan adds to <code>GET /api/operator/projects/brief</code>. All ids are new and stable. Each has <code>series</code> with at most eight weekly values, oldest first.</caption><thead><tr><th class="id">ID</th><th class="">`id`</th><th class="">Stage</th><th class="">Name, unit, better</th><th class="">Means</th><th class="">How</th><th class="">Card</th></tr></thead><tbody>
+<tr><td class="id">N1</td><th scope="row"><code>visitors</code></th><td class="">use</td><td class="">Visitors, people, higher</td><td class="">People who used the app in seven days.</td><td class="">Counted at the web server, without names.</td><td class=""><span class="nb">UF-4</span></td></tr>
+<tr><td class="id">N2</td><th scope="row"><code>returning-visitors</code></th><td class="">use</td><td class="">Came back, percent, higher</td><td class="">Visitors seen on two or more days.</td><td class="">Share of the visitors of seven days.</td><td class=""><span class="nb">UF-4</span></td></tr>
+<tr><td class="id">N3</td><th scope="row"><code>success-actions</code></th><td class="">use</td><td class="">Success, actions, higher</td><td class="">The action that counts as success.</td><td class="">Successful requests in seven days.</td><td class=""><span class="nb">UF-4</span></td></tr>
+<tr><td class="id">N4</td><th scope="row"><code>reports</code></th><td class="">learn</td><td class="">Reports, reports, lower</td><td class="">Users said something is broken or missing.</td><td class="">Reports in seven days.</td><td class=""><span class="nb">UF-11</span></td></tr>
+<tr><td class="id">N5</td><th scope="row"><code>waiting-report-groups</code></th><td class="">learn</td><td class="">Waiting reports, groups, lower</td><td class="">Groups of equal reports without a card.</td><td class="">Counts open groups.</td><td class=""><span class="nb">UF-11</span></td></tr>
+<tr><td class="id">N6</td><th scope="row"><code>cards-that-helped</code></th><td class="">learn</td><td class="">Cards that helped, percent, higher</td><td class="">The compared number got better.</td><td class="">Seven days before and after, eight weeks.</td><td class=""><span class="nb">UF-12</span></td></tr>
+</tbody></table></figure>
+<pre><code>{
+  &quot;id&quot;: &quot;use&quot;, &quot;state&quot;: &quot;ok&quot;,
+  &quot;numbers&quot;: [
+    { &quot;id&quot;: &quot;visitors&quot;, &quot;name&quot;: &quot;Visitors&quot;, &quot;value&quot;: 412, &quot;unit&quot;: &quot;people&quot;,
+      &quot;better&quot;: &quot;higher&quot;, &quot;state&quot;: &quot;ok&quot;,
+      &quot;means&quot;: &quot;People who used the app in seven days.&quot;,
+      &quot;how&quot;: &quot;Counted at the web server, without names.&quot;,
+      &quot;series&quot;: [288, 301, 340, 335, 372, 398, 405, 412] }
+  ]
+}</code></pre><ul><li>Not switched on: no number, the stage stays <code>none</code>, the phone page shows Not measured. Zero reports is a different answer and shows 0.</li><li>Switched on, but no value for two days: the stage is listed in <code>unread</code>.</li><li>Totals: <code>visitors</code> for <code>use</code> and <code>reports</code> for <code>learn</code>. A person who uses two apps counts twice.</li><li>Size: with all 16 numbers the answer of 58,000 bytes drops the weekly series above 13 projects, instead of above 20 today, and the explaining sentences above 21, instead of 32. Estimated with an example project; UF-4 tests it.</li></ul>
+</section>
+
+<section id="evidence" data-document-section="evidence" data-concept-section="evidence">
+<h2>Evidence</h2>
+<p>The measurement runs the template web-app behind a real Caddy. Load and visitors are artificial. M1 to M5 come from <code>evidence/edge-probe.mjs</code> (<code>measurement.json</code>), the filter in M4 and M6 from <code>evidence/edge-config.mjs</code> (<code>edge-config.json</code>).</p><figure data-ref="T8 Measured on 28 December 2026 with Caddy 2"><table class=""><caption>T8 &middot; Measured on 28 December 2026 with Caddy 2.11.2 and the unchanged template web-app on a shared host with 11 cores.</caption><thead><tr><th class="id">ID</th><th class="">Question</th><th class="">Result</th><th class="">Consequence</th></tr></thead><tbody>
+<tr><td class="id">M1</td><th scope="row">What does the access log cost?</th><td class="">Median CPU per request 189 &micro;s without and 247 &micro;s with a log file; three rounds of 15,000 requests each. Rounds differ by up to 80 &micro;s, because the host was busy.</td><td class="">100,000 requests a day cost about six seconds of CPU.</td></tr>
+<tr><td class="id">M2</td><th scope="row">What if the reader of the log stops?</th><td class="">With a log sent to a socket, no request failed, but 2,991 of 4,000 lines with addresses went to the container log on disk.</td><td class="">Use a file in memory with a limit, not a socket.</td></tr>
+<tr><td class="id">M3</td><th scope="row">What does the web server see when an installed app opens again?</th><td class="">10 requests the first time, then only <code>GET /session</code>; the page itself comes from the device.</td><td class="">Count every request, not page views.</td></tr>
+<tr><td class="id">M4</td><th scope="row">Is there a name in a log line?</th><td class="">Cookie is replaced by REDACTED. Address, user agent and full path are there; 739 bytes from a browserless request. With the filter of <span class="nb">UF-1</span>: 356 bytes instead of 684 for the same request, no query, no referrer, no cookie.</td><td class="">Filter the line before it is written.</td></tr>
+<tr><td class="id">M5</td><th scope="row">Is the hash filter of Caddy enough?</th><td class="">No. It has no key; a loop found the address behind a hash after 29,006 tries in under a second.</td><td class="">Use a random key that is deleted.</td></tr>
+<tr><td class="id">M6</td><th scope="row">Does the edge always see the visitor?</th><td class="">Only if the proxy in front is trusted: with an untrusted proxy Caddy logged 127.0.0.1 for every visitor. Whether this happens on runner-01 cannot be seen from the repository.</td><td class=""><span class="nb">UF-1</span> refuses to count when all requests share one private address.</td></tr>
+</tbody></table></figure>
+<figure data-ref="T9 Sources on law and tools"><table><caption>T9 &middot; Sources on law and tools.</caption><thead><tr><th class="id">ID</th><th>What it says</th><th>Source</th><th>Date</th></tr></thead><tbody><tr id="s1"><td class="id">S1</td><td>&sect; 25 TDDDG: storing on or reading from a device needs consent, unless strictly necessary for a service the person asked for</td><td><a href="https://www.gesetze-im-internet.de/ttdsg/__25.html">gesetze-im-internet.de</a></td><td>Read 28 December 2026</td></tr><tr id="s2"><td class="id">S2</td><td>Guidance of the German data protection authorities (DSK) for digital services, version 1.2: nos. 23 to 25 on fingerprints, 87 to 90 on counting</td><td><a href="https://datenschutzkonferenz-online.de/media/oh/OH_Digitale_Dienste.pdf">OH Digitale Dienste</a></td><td>November 2024, read 28 December 2026</td></tr><tr id="s3"><td class="id">S3</td><td>EDPB Guidelines 2/2023, version 2.0: nos. 54 to 56, an address can fall under Art. 5(3) ePrivacy Directive; that does not always mean consent</td><td><a href="https://www.edpb.europa.eu/system/files/2024-10/edpb_guidelines_202302_technical_scope_art_53_eprivacydirective_v2_en_0.pdf">edpb.europa.eu</a></td><td>7 October 2024, read 28 December 2026</td></tr><tr id="s4"><td class="id">S4</td><td>Court of Justice, C-582/14 Breyer: a dynamic address is personal data if the operator has legal means to identify the person. Read in a summary, not in the judgment</td><td><a href="https://cms.law/en/aut/legal-updates/are-dynamic-ip-addresses-personal-data-europe-s-highest-court-says-they-are-in-certain-circumstances">cms.law</a></td><td>Judgment 19 October 2016, read 28 December 2026</td></tr><tr id="s5"><td class="id">S5</td><td>GDPR Art. 6(1)(f) legitimate interests, Art. 13 information, Art. 21 right to object. Read in an unofficial copy</td><td><a href="https://gdpr-info.eu/art-6-gdpr/">Art. 6</a>, <a href="https://gdpr-info.eu/art-13-gdpr/">13</a>, <a href="https://gdpr-info.eu/art-21-gdpr/">21</a></td><td>Read 28 December 2026</td></tr><tr id="s6"><td class="id">S6</td><td>EU reform: the Council wants to drop consent for measuring an audience. Parliament has no position; this is not law</td><td><a href="https://iapp.org/news/a/eu-member-states-finalize-digital-omnibus-negotiating-stance">iapp.org</a></td><td>22 October 2026, read 28 December 2026</td></tr><tr id="s7"><td class="id">S7</td><td>GoatCounter: a visit is recognised by address and browser for eight hours, in memory. SQLite or PostgreSQL, reads log files of Caddy, licence EUPL 1.2, version 2.7.0 of 15 December 2025</td><td><a href="https://www.goatcounter.com/help/sessions">Sessions</a>, <a href="https://github.com/arp242/goatcounter">repository</a></td><td>Read 28 December 2026</td></tr><tr id="s8"><td class="id">S8</td><td>Plausible: daily changing key, does not recognise people on another day. Its own server needs PostgreSQL and ClickHouse, 2 GB of memory recommended, version 3.2.2</td><td><a href="https://plausible.io/data-policy">Data policy</a>, <a href="https://github.com/plausible/community-edition">community edition</a></td><td>Policy December 2026, read 28 December 2026</td></tr><tr id="s9"><td class="id">S9</td><td>Umami: no cookies, needs PostgreSQL</td><td><a href="https://docs.umami.is/docs/faq">docs.umami.is</a></td><td>Undated, read 28 December 2026</td></tr><tr id="s10"><td class="id">S10</td><td>Caddy: a site writes an access log only with a <code>log</code> directive; <code>hash</code> is the first 4 bytes of SHA-256; a lost socket sends lines to stderr</td><td><a href="https://caddyserver.com/docs/caddyfile/directives/log">caddyserver.com</a></td><td>Undated, read 28 December 2026</td></tr></tbody></table></figure><h3>What could not be established</h3><ul><li>Which real apps run on the run host today. The repository holds only examples such as <code>bench-v1.omgai.dev</code>. The Owner names the first app in the Owner step of UF-1; it has to be on the run host and not in the cluster.</li><li>Whether the edge on runner-01 sees real addresses (M6). UF-1 checks it and gives no number otherwise.</li><li>Version 8 of the phone prototype is not in the repository. The names of the steps come from the card.</li><li>The memory of the counter: the prototype keeps about 110 bytes per visitor and seven windows; real use was not measured.</li></ul>
+</section>
+
+<section id="open-decisions" data-document-section="open-decisions" data-concept-section="open-decisions">
+<h2>Open decisions</h2>
+<p>Five decisions. The recommended option is the working choice until you select another.</p><div class="decision" data-decision-id="uf-d1" data-decision-kind="single" data-decision-label="How visitors are counted"><h3>UF-D1 &middot; How are visitors counted?</h3><p class="d">All three give visitors of seven days. They differ in what has to run where.</p>
+<label data-option-id="a" data-option-label="A &middot; At the web server of the run host (recommendation)"><input type="radio" name="uf-d1" value="a" checked><span><b>A &middot; At the web server of the run host</b> <span class="badge accent">Recommended</span><span class="d">No change in an app and nothing on the device. The count is too high when addresses change: by 25 percent if a quarter of the visitors get a new address every day (simulated). Apps elsewhere send their own numbers.</span></span></label>
+<label data-option-id="b" data-option-label="B &middot; A small script in every app"><input type="radio" name="uf-d1" value="b"><span><b>B &middot; A small script in every app</b><span class="d">Can also count actions that send no request. Every app has to change, blockers hide visitors, and reading data on the device raises the question of consent.</span></span></label>
+<label data-option-id="c" data-option-label="C &middot; GoatCounter next to the apps"><input type="radio" name="uf-d1" value="c"><span><b>C &middot; GoatCounter next to the apps</b><span class="d">A finished page with statistics. One more service to update, back up and secure, one visit is recognised for eight hours only, and its numbers have to be fetched for the brief.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note on UF-D1" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="uf-d2" data-decision-kind="single" data-decision-label="How long a visitor is recognised"><h3>UF-D2 &middot; For how long may the counter recognise the same visitor?</h3><p class="d">The mark is a keyed hash in the memory of the run host. It is still personal data while its key exists.</p>
+<label data-option-id="a" data-option-label="A &middot; Seven days (recommendation)"><input type="radio" name="uf-d2" value="a" checked><span><b>A &middot; Seven days</b> <span class="badge accent">Recommended</span><span class="d">Gives visitors of seven days and people who come back. The mark is deleted after at most seven days.</span></span></label>
+<label data-option-id="b" data-option-label="B &middot; One day"><input type="radio" name="uf-d2" value="b"><span><b>B &middot; One day</b><span class="d">The least data. No number for people who come back, and seven days added up counted twice as many people in the simulation.</span></span></label>
+<label data-option-id="c" data-option-label="C &middot; Not at all, only requests"><input type="radio" name="uf-d2" value="c"><span><b>C &middot; Not at all, only requests</b><span class="d">No personal data in the count. No number of people; the step Use would show requests.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note on UF-D2" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="uf-d3" data-decision-kind="single" data-decision-label="When counting starts"><h3>UF-D3 &middot; When does counting start for an app?</h3><p class="d">Whoever runs an app has to inform its visitors before it is counted.</p>
+<label data-option-id="a" data-option-label="A &middot; Off until you switch it on for an app (recommendation)"><input type="radio" name="uf-d3" value="a" checked><span><b>A &middot; Off until you switch it on for an app</b> <span class="badge accent">Recommended</span><span class="d">One switch per app, with the text for the privacy notice next to it. The step Use stays at Not measured until then.</span></span></label>
+<label data-option-id="b" data-option-label="B &middot; On for every production app"><input type="radio" name="uf-d3" value="b"><span><b>B &middot; On for every production app</b><span class="d">Numbers for all apps at once. An app without the paragraph in its privacy notice would be counted too.</span></span></label>
+<label data-option-id="c" data-option-label="C &middot; On for every new app, off for existing ones"><input type="radio" name="uf-d3" value="c"><span><b>C &middot; On for every new app, off for existing ones</b><span class="d">No forgotten switch for new apps. Two rules to explain.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note on UF-D3" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="uf-d4" data-decision-kind="single" data-decision-label="Who may send a report"><h3>UF-D4 &middot; Who may send a report from an app?</h3><p class="d">More people means more reports and more spam.</p>
+<label data-option-id="a" data-option-label="A &middot; Everybody who can open the app (recommendation)"><input type="radio" name="uf-d4" value="a" checked><span><b>A &middot; Everybody who can open the app</b> <span class="badge accent">Recommended</span><span class="d">No account needed. Limits: 5 an hour for a visitor, 200 a day for an app, a hidden field against simple bots.</span></span></label>
+<label data-option-id="b" data-option-label="B &middot; Only people who are signed in to the app"><input type="radio" name="uf-d4" value="b"><span><b>B &middot; Only people who are signed in to the app</b><span class="d">Less spam. The app has to check it, apps without accounts have no reports, and a broken sign-in cannot be reported.</span></span></label>
+<label data-option-id="c" data-option-label="C &middot; Only people with a link from you"><input type="radio" name="uf-d4" value="c"><span><b>C &middot; Only people with a link from you</b><span class="d">Almost no spam and very few reports. Fits a test group.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note on UF-D4" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="uf-d5" data-decision-kind="single" data-decision-label="What an agent sees of a report"><h3>UF-D5 &middot; What does the agent that works on the card see of a report?</h3><p class="d">A stranger can write a text that looks like an instruction to an agent.</p>
+<label data-option-id="a" data-option-label="A &middot; Up to three quotes that you have read, marked as data (recommendation)"><input type="radio" name="uf-d5" value="a" checked><span><b>A &middot; Up to three quotes that you have read, marked as data</b> <span class="badge accent">Recommended</span><span class="d">One tap. The card waits in the backlog. A quote can still try to mislead an agent; marker, your reading and the review stand against it.</span></span></label>
+<label data-option-id="b" data-option-label="B &middot; Only facts and one sentence that you write"><input type="radio" name="uf-d5" value="b"><span><b>B &middot; Only facts and one sentence that you write</b><span class="d">No text of a stranger reaches an agent. Each card needs typing on the phone.</span></span></label>
+<label data-option-id="c" data-option-label="C &middot; A summary by a model"><input type="radio" name="uf-d5" value="c"><span><b>C &middot; A summary by a model</b><span class="d">One tap and a clean text. The model reads the text of a stranger, can be misled itself, and costs a call for each group.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note on UF-D5" placeholder="Note (optional)"></textarea></div></div>
+
+</section>
+
+<!-- agent-studio:implementation-section:start -->
+<section id="implementation" data-document-section="implementation">
+<h2>Cards</h2>
+<p>UF-1 brings the first real number. UF-1 to UF-4 fill the step Use, UF-6 to UF-11 fill the step Learn, and UF-12 closes the loop. The full card texts are in <code>workbench.json</code>. If you choose B or C in UF-D1, UF-1 to UF-3 have to be written again; the other cards stay.</p>
+<figure data-ref="T10 Planned cards in delivery order"><table class=""><caption>T10 &middot; Planned cards in delivery order. AGT-5589 and AGT-5590 are not part of this list and have to be delivered first where named.</caption><thead><tr><th class="id">ID</th><th class="">Card</th><th class="">Result</th><th class="num">Hours</th><th class="">After</th></tr></thead><tbody>
+<tr><td class="id"><span class="nb">UF-1</span></td><th scope="row">The web server of the run host counts the visitors of one app per day</th><td class="">First real number: visitors of a day for one app</td><td class="num">3</td><td class="">none</td></tr>
+<tr><td class="id"><span class="nb">UF-2</span></td><th scope="row">The Owner switches counting on for each app and names its success action</th><td class="">Switch and success action per app in Studio</td><td class="num">2 to 3</td><td class=""><span class="nb">UF-1</span></td></tr>
+<tr><td class="id"><span class="nb">UF-3</span></td><th scope="row">Visitors of seven days, people who come back, and the success action</th><td class="">Three numbers for seven days, each day</td><td class="num">3</td><td class=""><span class="nb">UF-1</span>, <span class="nb">UF-2</span></td></tr>
+<tr><td class="id"><span class="nb">UF-4</span></td><th scope="row">The project brief shows how many people use each app</th><td class="">Step Use on the phone page has numbers</td><td class="num">2</td><td class=""><span class="nb">UF-3</span>, <span class="nb">AGT-5589</span></td></tr>
+<tr><td class="id"><span class="nb">UF-5</span></td><th scope="row">Apps that run elsewhere can send their own numbers of use</th><td class="">Same three numbers for an app outside the run host</td><td class="num">2</td><td class=""><span class="nb">UF-4</span></td></tr>
+<tr><td class="id"><span class="nb">UF-6</span></td><th scope="row">Studio accepts short reports from the users of an app</th><td class="">Nothing visible; reports can be stored safely</td><td class="num">3</td><td class="">none</td></tr>
+<tr><td class="id"><span class="nb">UF-7</span></td><th scope="row">Reports from a hosted app reach Studio through the web server</th><td class="">An app on the run host can send a report</td><td class="num">3</td><td class=""><span class="nb">UF-2</span>, <span class="nb">UF-6</span></td></tr>
+<tr><td class="id"><span class="nb">UF-8</span></td><th scope="row">New web apps have a button to report a problem</th><td class="">People can report from inside an app</td><td class="num">2</td><td class=""><span class="nb">UF-7</span></td></tr>
+<tr><td class="id"><span class="nb">UF-9</span></td><th scope="row">Equal reports become one group</th><td class="">A list of groups instead of single reports</td><td class="num">2 to 3</td><td class=""><span class="nb">UF-6</span></td></tr>
+<tr><td class="id"><span class="nb">UF-10</span></td><th scope="row">One tap turns a group of reports into a card</th><td class="">A report becomes a card on the phone</td><td class="num">3</td><td class=""><span class="nb">UF-9</span>, <span class="nb">AGT-5590</span></td></tr>
+<tr><td class="id"><span class="nb">UF-11</span></td><th scope="row">The project brief shows what users report</th><td class="">Step Learn on the phone page has numbers</td><td class="num">1 to 2</td><td class=""><span class="nb">UF-4</span>, <span class="nb">UF-9</span></td></tr>
+<tr><td class="id"><span class="nb">UF-12</span></td><th scope="row">Studio shows whether a version helped</th><td class="">The loop closes: before and after a version</td><td class="num">3</td><td class=""><span class="nb">UF-3</span>, <span class="nb">UF-10</span>, <span class="nb">UF-11</span></td></tr>
+<tr><td class="id"><span class="nb">UF-13</span></td><th scope="row">Count the visitors of apps in the hosting cluster</th><td class="">Same numbers for sites in the cluster</td><td class="num">2 to 3</td><td class=""><span class="nb">UF-3</span></td></tr>
+</tbody></table></figure>
+
+  <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+  </ol>
+</section>
+<!-- agent-studio:implementation-section:end -->
+</main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body>
+</html>

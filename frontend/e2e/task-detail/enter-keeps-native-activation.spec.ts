@@ -5,6 +5,7 @@ import { api, BACKEND } from '../helpers/api';
 import { createJob, getJob, moveJob } from '../helpers/jobs';
 import { dismissDevErrorDialog, setTheme, type Theme } from '../helpers/theme';
 import { SNAPSHOT } from '../../src/mockups/usage-chips/app/usage-chips.fixtures';
+import { openPane } from '../helpers/task-panes';
 
 /**
  * AGT-3828 - playthrough AGT-3796, finding F1. While a card detail was open, a
@@ -141,7 +142,7 @@ test.describe('Enter keeps native activation while a card detail is open (AGT-38
 
         // Previous results opens its list inside the card.
         await openReadyCard(page, jobId, wp.path);
-        await page.getByTestId('inspector-tab-protocol').click();
+        await openPane(page, 'result');
         const previous = page.getByTestId('previous-results-toggle');
         await expect(previous).toBeVisible({ timeout: 15_000 });
         await expect(previous).toHaveAttribute('aria-expanded', 'false');
@@ -162,8 +163,8 @@ test.describe('Enter keeps native activation while a card detail is open (AGT-38
 
         // Settings opens Workspace settings.
         await openReadyCard(page, jobId, wp.path);
-        await pressEnterOn(page.getByTestId('studio-titlebar-settings'));
-        await expect(page.getByTestId('workspace-settings-title')).toBeVisible({ timeout: 15_000 });
+        await pressEnterOn(page.getByTestId('studio-nav-settings'));
+        await expect(page.getByTestId('workspace-settings-inline')).toBeVisible({ timeout: 15_000 });
         await saveScreenshot(page, `agt-3828-enter-settings-1280-${theme}.png`);
         await expectNoMove(page, moves, 'Settings');
 
@@ -197,7 +198,7 @@ test.describe('Enter keeps native activation while a card detail is open (AGT-38
     const moves = recordMoves(page);
     try {
       await openReadyCard(page, jobId, wp.path);
-      await page.getByTestId('inspector-tab-protocol').click();
+      await openPane(page, 'result');
       const surface = page.getByTestId('pane-protocol-body');
       await expect(async () => {
         await surface.focus();

@@ -14,6 +14,38 @@ namespace AgentStudio.Tests;
 /// </summary>
 public sealed class ProjectDefinitionSchemaTwoTests
 {
+    [Theory]
+    [Trait("Category", "Guard")]
+    [InlineData("nightly", null)]
+    [InlineData("unit", null)]
+    [InlineData("nightlly", "suite-category-unknown")]
+    [InlineData("Nightly", "suite-category-unknown")]
+    public void Test_suite_categories_accept_nightly_and_reject_unknown_values(string category, string? code)
+    {
+        var read = ProjectDefinitionReader.Parse(WithSuite(category, "npm run processes"));
+        Assert.Equal(code is null ? [] : new[] { code }, read.Issues.Select(issue => issue.Code));
+        using var schema = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepositoryRoot.Find(),
+            "docs/app/schemas/project-execution.schema.json")));
+        var allowed = schema.RootElement.GetProperty("properties").GetProperty("testSuites").GetProperty("items")
+            .GetProperty("properties").GetProperty("category").GetProperty("enum").EnumerateArray()
+            .Select(item => item.GetString()!).ToArray();
+        Assert.Equal(ProjectTestSuiteCategories.All, allowed);
+        Assert.Equal(code is null, allowed.Contains(category));
+    }
+
+    [Theory]
+    [InlineData("nightly", false)]
+    [InlineData("routine", true)]
+    public void A_nightly_suite_cannot_share_a_command_that_also_runs_by_day(string category, bool valid)
+    {
+        var read = ProjectDefinitionReader.Parse(WithSuite(category, "npm test"));
+        Assert.Equal(valid ? [] : new[] { "nightly-command-shared" }, read.Issues.Select(issue => issue.Code));
+    }
+
+    private static string WithSuite(string category, string command) => Head.Replace("testSuites:\n",
+        $"testSuites:\n  - id: extra\n    category: {category}\n    expectedDurationSeconds: 5\n    command: {command}\n",
+        StringComparison.Ordinal);
+
     private const string Head = """
         schemaVersion: 2
         stack: [node]
@@ -552,6 +584,7 @@ public sealed class ProjectDefinitionSchemaTwoTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void The_repository_schema_one_definition_stays_valid()
     {
         var root = RepositoryRoot.Find();
@@ -578,6 +611,7 @@ public sealed class ProjectDefinitionSchemaTwoTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Json_schema_environment_entries_declare_the_validator_keys()
     {
         using var schema = JsonDocument.Parse(File.ReadAllText(
@@ -589,6 +623,7 @@ public sealed class ProjectDefinitionSchemaTwoTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Json_schema_declares_the_validator_vocabulary()
     {
         using var schema = JsonDocument.Parse(File.ReadAllText(
@@ -675,6 +710,7 @@ public sealed class ProjectDefinitionSchemaTwoTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Json_schema_uses_the_validator_patterns()
     {
         using var schema = JsonDocument.Parse(File.ReadAllText(

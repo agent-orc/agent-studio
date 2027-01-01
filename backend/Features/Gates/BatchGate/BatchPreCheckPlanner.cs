@@ -9,6 +9,11 @@ public static class BatchPreCheckPlanner
 
     public static StagedVerifyPlan Plan(string repositoryPath, VerifyPlan verifyPlan,
         IReadOnlyList<string> changedFiles, string? lane)
+        => HostStartGateCheck.Apply(repositoryPath, verifyPlan,
+            PlanCore(repositoryPath, verifyPlan, changedFiles, lane), changedFiles);
+
+    internal static StagedVerifyPlan PlanCore(string repositoryPath, VerifyPlan verifyPlan,
+        IReadOnlyList<string> changedFiles, string? lane)
     {
         var commands = verifyPlan.Commands.Where(command => command.Kind == VerifyCommandKind.Build).ToList();
         var guardCommands = verifyPlan.Commands.Where(command => command.Kind == VerifyCommandKind.Test

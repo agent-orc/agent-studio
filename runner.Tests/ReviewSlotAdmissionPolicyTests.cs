@@ -8,6 +8,17 @@ namespace AgentRunner.Tests;
 
 public sealed class ReviewSlotAdmissionPolicyTests
 {
+    [Fact]
+    public void Review_daemon_defaults_to_the_envelope_from_runner_options()
+    {
+        using var root = new AdmissionDirectory();
+        var options = root.Options("review", hostCodingSlots: 2, hostReviewSlots: 5);
+        using var client = new TaskServerClient(options);
+        var daemon = new RemoteReviewDaemon(options, client, _ => { });
+
+        Assert.Equal(WorkerResourceEnvelope.FromOptions(options), daemon.AdmissionEnvelope());
+    }
+
     [Theory]
     [InlineData(8.99, 6, 1.5, true)]
     [InlineData(9.00, 6, 1.5, false)]

@@ -53,6 +53,11 @@
               {
                 "glob": "**/*",
                 "input": "public"
+              },
+              {
+                "glob": "*.svg",
+                "input": "src/assets/portraits",
+                "output": "assets/portraits"
               }
             ],
             "styles": [
@@ -126,7 +131,9 @@
               "src/test-locale.ts",
               "src/test-lazy-imports.ts",
               "src/test-browser-storage-guard.ts",
-              "src/test-dom-prototype-guard.ts"
+              "src/test-browser-address-guard.ts",
+              "src/test-dom-prototype-guard.ts",
+              "src/test-overlay-cleanup.ts"
             ],
             "include": [
               "**/*.spec.ts",
@@ -941,7 +948,7 @@
         }
       }
     },
-    "usage-header-mockup": {
+    "report-widgets-mockup": {
       "projectType": "application",
       "root": "",
       "sourceRoot": "src",
@@ -950,11 +957,11 @@
         "build": {
           "builder": "@angular/build:application",
           "options": {
-            "browser": "src/mockups/usage-header/main.ts",
-            "index": "src/mockups/usage-header/index.html",
-            "tsConfig": "tsconfig.mockup.json",
+            "browser": "src/mockups/report-widgets/main.ts",
+            "index": "src/mockups/report-widgets/index.html",
+            "tsConfig": "src/mockups/report-widgets/tsconfig.json",
             "inlineStyleLanguage": "scss",
-            "outputPath": "dist/usage-header-mockup",
+            "outputPath": "dist/report-widgets-mockup",
             "assets": [
               {
                 "glob": "**/*",
@@ -963,7 +970,7 @@
             ],
             "styles": [
               "src/styles.scss",
-              "src/mockups/usage-header/styles.scss"
+              "src/mockups/report-widgets/styles.scss"
             ]
           },
           "configurations": {
@@ -998,10 +1005,82 @@
           },
           "configurations": {
             "production": {
-              "buildTarget": "usage-header-mockup:build:production"
+              "buildTarget": "report-widgets-mockup:build:production"
             },
             "development": {
-              "buildTarget": "usage-header-mockup:build:development"
+              "buildTarget": "report-widgets-mockup:build:development"
+            }
+          },
+          "defaultConfiguration": "development"
+        }
+      }
+    },
+    "round-player-mockup": {
+      "projectType": "application",
+      "root": "",
+      "sourceRoot": "src",
+      "prefix": "mockup",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:application",
+          "options": {
+            "browser": "src/mockups/round-player/main.ts",
+            "index": "src/mockups/round-player/index.html",
+            "tsConfig": "tsconfig.round-player.json",
+            "inlineStyleLanguage": "scss",
+            "outputPath": "dist/round-player-mockup",
+            "assets": [
+              {
+                "glob": "**/*",
+                "input": "public"
+              },
+              {
+                "glob": "*.svg",
+                "input": "src/assets/portraits",
+                "output": "assets/portraits"
+              }
+            ],
+            "styles": [
+              "src/styles.scss",
+              "src/mockups/round-player/styles.scss"
+            ]
+          },
+          "configurations": {
+            "production": {
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "600kB",
+                  "maximumError": "1MB"
+                },
+                {
+                  "type": "anyComponentStyle",
+                  "maximumWarning": "40kB",
+                  "maximumError": "48kB"
+                }
+              ],
+              "outputHashing": "all"
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular/build:dev-server",
+          "options": {
+            "port": 4036,
+            "host": "127.0.0.1"
+          },
+          "configurations": {
+            "production": {
+              "buildTarget": "round-player-mockup:build:production"
+            },
+            "development": {
+              "buildTarget": "round-player-mockup:build:development"
             }
           },
           "defaultConfiguration": "development"
@@ -1025,7 +1104,8 @@
             ],
             "buildTarget": "studio-ui-catalogue:build:unit-test",
             "setupFiles": [
-              "src/test-locale.ts"
+              "src/test-locale.ts",
+              "src/test-browser-address-guard.ts"
             ]
           }
         }

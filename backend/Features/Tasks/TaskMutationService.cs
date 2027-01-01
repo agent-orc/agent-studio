@@ -1123,6 +1123,10 @@ public partial class TaskMutationService
         string folderPath,
         Func<TaskCommitInfo, bool> isContained)
     {
+        // Most cards wait for no replacement; those need no Git reads (AGT-5691).
+        if (ReadPersistedCommitChain(folderPath) is { } chain
+            && !chain.Any(TaskCommitSupersession.IsReplacementPending))
+            return new CommitSupersessionWriteResult(true, 0);
         var metadata = PrepareCommitMetadata(folderPath, []);
         lock (TaskJsonFile.SyncRoot(folderPath))
         {
@@ -1151,8 +1155,9 @@ public partial class TaskMutationService
     /// </summary>
     public bool SetCompletionClaimOnFolder(string folderPath, TaskCompletionClaim? claim)
     {
-        return TaskJsonFile.UpdateField(folderPath, "completionClaim", claim!, _logger)
-            && Updated(folderPath);
+        if (!TaskJsonFile.UpdateField(folderPath, "completionClaim", claim!, _logger)) return false;
+        _scanner.PublishRoutingFromKnownFolder(folderPath);
+        return true;
     }
 
     /// <summary>
@@ -1679,7 +1684,7 @@ public partial class TaskMutationService
 
     private static TaskReferences AuthorizeDependencyChanges(TaskInfo info, TaskReferences clean)
     {
-        if (OperatorActorScope.Current is { PersonaId: { } persona } actor)
+        if (OperatorActorScope.Current is { TeamMemberId: { } teamMember } actor)
         {
             var old = info.References?.DependsOn ?? [];
             var approved = actor.ApprovalId is not null && actor.ApprovedBy is not null;
@@ -1689,13 +1694,13 @@ public partial class TaskMutationService
                 if (replacement == edge) continue;
                 // Approval metadata is installed only after middleware redeems a live, use-capped owner approval.
                 var permitted = AgentStudio.Runner.MonolithTransitionAdapter.DispatchDependencyRemoval(
-                    persona, edge.Origin, approved);
+                    teamMember, edge.Origin, approved);
                 if (!permitted) throw new AgentStudio.Security.SecurityOperationException(403,
                     "dispatch-foreign-edge", "Removing or changing another actor's dependency requires an explicit T2 approval.");
             }
             clean = clean with { DependsOn = clean.DependsOn.Select(edge =>
                 old.Any(e => e.Key.Equals(edge.Key, StringComparison.OrdinalIgnoreCase)) ? edge
-                    : edge with { Origin = "dispatch:" + persona }).ToList() };
+                    : edge with { Origin = "dispatch:" + teamMember }).ToList() };
         }
         return clean;
     }
@@ -1823,7 +1828,7 @@ public partial class TaskMutationService
     /// refused, unparking never is.
     /// </summary>
     internal OperatorParkOutcome SetOperatorPark(string jobId, string? watchPath, string? reason, string actor,
-        Func<TaskInfo, string?> liveRun)
+        Func<TaskInfo, string?> liveRun, bool readyOnly = false)
     {
         var found = _scanner.FindJob(jobId, watchPath);
         if (found is null) return new(OperatorParkStatus.NotFound);
@@ -1835,6 +1840,8 @@ public partial class TaskMutationService
                 return new(OperatorParkStatus.Busy, Message: $"Run admission of this card is in progress ({admittedBy}). Retry the park.");
             var info = _scanner.FindJob(jobId, watchPath);
             if (info is null) return new(OperatorParkStatus.NotFound);
+            if (readyOnly && (info.State != TaskStates.Ready || info.OperatorPark?.Reason == reason))
+                return new(OperatorParkStatus.Unchanged, info);
             if (reason is null)
             {
                 if (info.OperatorPark is null) return new(OperatorParkStatus.Unchanged, info);
@@ -1878,6 +1885,95 @@ public partial class TaskMutationService
         _logger.LogInformation("operator-park job={JobId} parked={Parked} lane={Lane} actor={Actor}",
             info.Id, park is not null, info.State, actor);
         Updated(info);
+        return status;
+    }
+
+    /// <summary>
+    /// AGT-5029: marks a card to run alone in its project, or clears the mark
+    /// (<paramref name="reason"/> null). Runs under the card's lane mutex and
+    /// admission mark like the operator park, so a claim of this card either
+    /// holds the mark already (the write is refused as busy) or re-reads the
+    /// card after it. A running card may be marked: from then on no other
+    /// card of its project starts until it ends.
+    /// </summary>
+    internal ExclusiveMarkOutcome SetExclusiveMark(string jobId, string? watchPath, string? reason, string actor)
+    {
+        var found = _scanner.FindJob(jobId, watchPath);
+        if (found is null) return new(ExclusiveMarkStatus.NotFound);
+        using var lane = _laneMutex.Acquire(found.WatchPath);
+        lock (TaskJsonFile.SyncRoot(found.FolderPath))
+        {
+            using var admission = LeaseEndpoints.TryEnterCardAdmission(found, "exclusive mark", out var admittedBy);
+            if (admission is null)
+                return new(ExclusiveMarkStatus.Busy, Message: $"Run admission of this card is in progress ({admittedBy}). Retry the change.");
+            var info = _scanner.FindJob(jobId, watchPath);
+            if (info is null) return new(ExclusiveMarkStatus.NotFound);
+            if (reason is null)
+            {
+                if (info.Exclusive is null) return new(ExclusiveMarkStatus.Unchanged, info);
+                var cleared = WriteExclusiveMark(info, null, actor);
+                return cleared == TaskJsonWriteStatus.Persisted
+                    ? new(ExclusiveMarkStatus.Done, info) : new(ExclusiveMarkStatus.WriteFailed, info, cleared);
+            }
+            if (info.State is TaskStates.Completed or TaskStates.Archive)
+                return new(ExclusiveMarkStatus.Terminal, info, Message: $"The card is in {info.State}; only an open card is marked to run alone.");
+            if (TaskModes.IsReportOnly(info.Mode))
+                return new(ExclusiveMarkStatus.ReadOnly, info,
+                    Message: $"The card runs in the read-only mode '{info.Mode}'; it writes no files and never holds its project.");
+            if (info.Exclusive is { } current && string.Equals(current.Reason, reason, StringComparison.Ordinal))
+                return new(ExclusiveMarkStatus.Unchanged, info, Mark: current);
+            var mark = new ExclusiveMark { Reason = reason, At = DateTime.UtcNow, By = actor };
+            var written = WriteExclusiveMark(info, mark, actor);
+            return written == TaskJsonWriteStatus.Persisted
+                ? new(ExclusiveMarkStatus.Done, info, Mark: mark) : new(ExclusiveMarkStatus.WriteFailed, info, written);
+        }
+    }
+
+    private TaskJsonWriteStatus WriteExclusiveMark(TaskInfo info, ExclusiveMark? mark, string actor)
+    {
+        var status = mark is null
+            ? TaskJsonFile.ClearField(info.FolderPath, ExclusiveMark.FieldName, _logger, _keyFileWriter)
+            : TaskJsonFile.UpdateFieldWithStatus(info.FolderPath, ExclusiveMark.FieldName, mark, _logger, _keyFileWriter);
+        if (status != TaskJsonWriteStatus.Persisted)
+        {
+            InvalidateUnconfirmedWrite(info, status);
+            return status;
+        }
+        _timeline?.Append(
+            info.FolderPath,
+            TimelineEventKinds.ExclusiveMarkChanged,
+            actor,
+            summary: mark is null
+                ? "Parallel runs allowed: the card no longer runs alone in its project"
+                : $"Runs alone in project: {mark.Reason}",
+            details: new()
+            {
+                ["exclusive"] = mark is null ? "false" : "true",
+                ["lane"] = info.State,
+                ["reason"] = mark?.Reason ?? "",
+                ["previousReason"] = info.Exclusive?.Reason ?? "",
+            });
+        _logger.LogInformation("exclusive-mark job={JobId} exclusive={Exclusive} lane={Lane} actor={Actor}",
+            info.Id, mark is not null, info.State, actor);
+        Updated(info);
+        return status;
+    }
+
+    /// <summary>The stored improvement of a card, read under the caller's <see cref="TaskJsonFile.SyncRoot"/>.</summary>
+    internal TaskImprovement? ReadImprovement(TaskInfo card)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(card.FolderPath, "task.json")));
+        return TaskScannerService.ReadImprovement(document.RootElement);
+    }
+
+    /// <summary>AGT-5422: stores or removes <c>task.json.improvement</c>; the improvement service owns the rules.</summary>
+    internal TaskJsonWriteStatus WriteImprovement(TaskInfo card, TaskImprovement? improvement)
+    {
+        var status = improvement is null
+            ? TaskJsonFile.ClearField(card.FolderPath, TaskImprovement.FieldName, _logger, _keyFileWriter)
+            : TaskJsonFile.UpdateFieldWithStatus(card.FolderPath, TaskImprovement.FieldName, improvement, _logger, _keyFileWriter);
+        if (status == TaskJsonWriteStatus.Persisted) Updated(card);
+        else InvalidateUnconfirmedWrite(card, status);
         return status;
     }
 
@@ -1985,6 +2081,36 @@ public partial class TaskMutationService
 
     internal TaskTextMutationResult WriteJobSummary(string jobId, string? summary, string? watchPath)
         => WriteTaskText(jobId, watchPath, "summary", TaskSummaryText.Normalize(summary));
+
+    internal void PublishShortVersion(TaskInfo card, string language, string hash, string? answer)
+    {
+        // A rejected answer consumes this input. Only an unavailable model (null) should retry.
+        var normalized = CardShortVersion.Normalize(answer);
+        var text = CardShortVersion.Valid(normalized) ? normalized : null;
+        object value = answer is null ? JsonSerializer.SerializeToElement<string?>(null) : new { text, hash };
+        using var lane = _laneMutex.Acquire(card.WatchPath);
+        var current = _scanner.FindJob(card.Id, card.WatchPath);
+        if (current is null || current.TaskKey != card.TaskKey || !CardShortVersion.Eligible(current)
+            || !string.Equals(current.FolderPath, card.FolderPath, StringComparison.Ordinal)
+            || CardShortVersion.Digest(CardShortVersion.Input(current, language)) != hash) return;
+
+        lock (TaskJsonFile.SyncRoot(current.FolderPath))
+        {
+            using var document = JsonDocument.Parse(TaskIndexWork.ReadText(Path.Combine(current.FolderPath, "task.json")));
+            var raw = document.RootElement;
+            var previousHash = CardShortVersion.Hash(raw);
+            if (previousHash == hash || previousHash != card.ShortVersionHash
+                || CardShortVersion.Text(raw) is not null && previousHash is null
+                || BriefCheckEntry.ReadString(raw, "summary") != current.Summary
+                || (BriefCheckEntry.ReadString(raw, "title") ?? "") != current.Title) return;
+            var receipt = TaskJsonFile.UpdateFieldWithReceipt(current.FolderPath, "shortVersion", value, _logger, _keyFileWriter);
+            if (receipt.Status == TaskJsonWriteStatus.Persisted) Updated(current);
+            else InvalidateUnconfirmedWrite(current, receipt.Status);
+        }
+    }
+
+    internal TaskTextMutationResult WriteShortVersion(string jobId, string? text, string? watchPath)
+        => WriteTaskText(jobId, watchPath, "shortVersion", CardShortVersion.Normalize(text));
 
     private TaskTextMutationResult WriteTaskText(string jobId, string? watchPath, string field, string? value)
     {
@@ -2101,36 +2227,68 @@ public partial class TaskMutationService
         return Updated(folderPath);
     }
 
+    private readonly object _releaseGate = new();
+
     /// <summary>
     /// Sets the explicit content-release approval consumed by release-gated
     /// dependsOn edges. Terminal lane movement intentionally does not call this
-    /// method: approval must come from an operator or a dedicated release step.
+    /// method: approval must come from an operator, a dedicated release step, or
+    /// the green-deploy policy the Owner switched on for the project.
     ///
     /// <para>AGT-2709: because nothing else in the lifecycle produces this
     /// decision, it gets its own <c>task_released</c> timeline row carrying the
     /// actor and the release-gated dependents it unblocks. <paramref name="actor"/>
     /// is a <see cref="TimelineActors"/> value; callers that are not an operator
     /// leave it null and the row is attributed to the system.</para>
+    ///
+    /// <para>AGT-5469: every row names the current delivery, so a release that a
+    /// person takes back stays back for that delivery. The green-deploy policy
+    /// passes <paramref name="policy"/>. It writes nothing when the card, its
+    /// delivery or its last release decision changed since the policy decided,
+    /// and it keeps no release that the timeline does not name.</para>
     /// </summary>
-    public bool SetJobReleased(string jobId, bool released, string? watchPath = null, string? actor = null)
+    public bool SetJobReleased(string jobId, bool released, string? watchPath = null, string? actor = null,
+        PolicyRelease? policy = null)
+    {
+        lock (_releaseGate) return WriteReleased(jobId, released, watchPath, actor, policy);
+    }
+
+    private bool WriteReleased(string jobId, bool released, string? watchPath, string? actor, PolicyRelease? policy)
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return false;
+        var delivery = CurrentDelivery.Read(info.FolderPath)?.Sha;
+        if (policy is not null && (_timeline is null || info.Released || !WaitsOnEvaluator.IsFulfilledState(info.State)
+                || delivery != policy.Delivery || ReleaseDecision.Last(_timeline, info.FolderPath)?.At != policy.LastDecisionAt))
+            return false;
         if (!TaskJsonFile.UpdateField(info.FolderPath, "released", released, _logger))
             return false;
         var dependents = ReleaseGatedDependentKeys(info);
-        _timeline?.Append(
+        var details = new Dictionary<string, string>
+        {
+            ["released"] = released ? "true" : "false",
+            ["dependents"] = string.Join(", ", dependents),
+        };
+        if (delivery is not null) details["delivery"] = delivery;
+        if (policy is not null)
+        {
+            details["policy"] = AiOperatorDeciders.GreenDeployRelease;
+            details["commit"] = policy.Commit;
+            details["check"] = policy.Check;
+        }
+        var recorded = _timeline?.Append(
             info.FolderPath,
             TimelineEventKinds.TaskReleased,
             string.IsNullOrWhiteSpace(actor) ? TimelineActors.System : actor,
-            summary: released
-                ? "Released for release-gated dependents"
+            summary: policy is not null ? $"Released by the green deploy policy. {policy.Reason}"
+                : released ? "Released for release-gated dependents"
                 : "Release withdrawn from release-gated dependents",
-            details: new()
-            {
-                ["released"] = released ? "true" : "false",
-                ["dependents"] = string.Join(", ", dependents),
-            });
+            details: details) ?? false;
+        if (policy is not null && !recorded)
+        {
+            TaskJsonFile.UpdateField(info.FolderPath, "released", false, _logger);
+            return false;
+        }
         _logger.LogInformation(
             "task-release-set job={JobId} released={Released} dependents={Dependents}",
             jobId, released, dependents.Count);
@@ -2227,6 +2385,9 @@ public partial class TaskMutationService
             // actually rewrites. Preparing it for every card ran Git and a full
             // task-tree walk per card on every boot, and kept a 4,000-card
             // workspace unhealthy for longer than the deploy window.
+            // The shared scan hydrates both legacy and array commits, including
+            // archive. Only candidates need their pre-normalization wire fields.
+            if (task.Commits.Count == 0) continue;
             if (NormalizeLegacyRepositories(ReadPersistedCommitChain(task.FolderPath)) is null) continue;
             var metadata = PrepareCommitMetadata(task.FolderPath, [], task);
             lock (TaskJsonFile.SyncRoot(task.FolderPath))
@@ -2275,6 +2436,7 @@ public partial class TaskMutationService
                          TaskStates.Archive,
                          StringComparison.OrdinalIgnoreCase)))
         {
+            if (task.Commits.Count == 0) continue;
             var missing = ReadMissingCommitMetadataShas(task.FolderPath);
             if (missing.Count == 0) continue;
 
@@ -2365,11 +2527,14 @@ public partial class TaskMutationService
             if (knownTask is not null && string.Equals(NormalizePath(knownTask.FolderPath), normalizedFolder,
                     StringComparison.OrdinalIgnoreCase))
                 return EnrichCommitMetadataAtRoot(knownTask, commits, resolvedShas);
-            var task = _scanner.ScanAllJobsWithArchive().FirstOrDefault(candidate =>
-                string.Equals(
-                    NormalizePath(candidate.FolderPath),
-                    normalizedFolder,
-                    StringComparison.OrdinalIgnoreCase));
+            // The resident card of this folder names its repository; only a
+            // folder the index does not know needs a look at every card.
+            var task = _scanner.FindResidentByFolder(folderPath)
+                ?? _scanner.ScanAllJobsWithArchive().FirstOrDefault(candidate =>
+                    string.Equals(
+                        NormalizePath(candidate.FolderPath),
+                        normalizedFolder,
+                        StringComparison.OrdinalIgnoreCase));
             if (task is null) return commits.ToList();
 
             var metadata = _git.GetCommitMeta(
@@ -2631,7 +2796,7 @@ public partial class TaskMutationService
             var sameDeclaration = existing is not null && MagazineDeliverableContract.Preview(key, existing) == preview;
             if (existing is not null && !sameDeclaration
                 && (existing.Scope != declaration.Scope || existing.Slug != declaration.Slug
-                    || existing.PersonaId != declaration.PersonaId || existing.RoleId != declaration.RoleId
+                    || existing.TeamMemberId != declaration.TeamMemberId || existing.RoleId != declaration.RoleId
                     || existing.ReportingWindow != declaration.ReportingWindow
                     || completed && existing.Publication is { Status: "pending" or "published" }))
                 return Results.Conflict(new { error = "This card already has a Magazine declaration." });
@@ -2679,24 +2844,43 @@ public partial class TaskMutationService
     }
 
     internal string? CreateJobWithMagazineDeclaration(CreateTaskRequest request, MagazineDeliverableDeclaration? declaration,
-        WatchPathEntry destination)
-        => CreateJob(request, initialReferences: null, declaration: declaration, destination: destination);
+        WatchPathEntry destination, TaskImprovement? improvement = null)
+        => CreateJob(request, initialReferences: null, declaration: declaration, destination: destination, improvement: improvement);
 
     /// <summary>The stable key a create wrote to task.json, for the create answer.</summary>
     internal string? CreatedTaskKey(string jobId, WatchPathEntry destination)
         => _scanner.FindPublishedJob(jobId, destination.Path)?.Key;
 
+    internal string? CreateSubAppCard(CreateTaskRequest request)
+        => CreateJob(request, initialReferences: null, createExact: true);
+
+    internal string? CreateTestFindingCard(CreateTaskRequest request)
+        => CreateJob(request, initialReferences: null, createExact: true);
+
+    internal string? CreateBenchmarkCard(CreateTaskRequest request)
+        => CreateJob(request, initialReferences: null, createExact: true);
+
     internal string? CreateReviewGapFollowUp(CreateTaskRequest request)
-        => CreateJob(request, initialReferences: null, createExactReviewGap: true);
+        => CreateJob(request, initialReferences: null, createExact: true);
 
     internal string? CreateInstallationResearch(CreateTaskRequest req) =>
-        CreateJob(req, initialReferences: null, authenticatedPersona: true);
+        CreateJob(req, initialReferences: null, authenticatedTeamMember: true);
 
     /// <summary>GP-D8 B: the server-side Steering case path, after its scoped admission.</summary>
     internal string? CreateSteeringCard(CreateTaskRequest req) =>
         AgentStudio.Runner.MonolithTransitionAdapter.IsSteeringCard(req.CreationSource)
-            ? CreateJob(req, initialReferences: null, authenticatedPersona: true)
+            ? CreateJob(req, initialReferences: null, authenticatedTeamMember: true)
             : null;
+
+    /// <summary>A card promoted from a concept; <paramref name="improvement"/> is null for every card without a loss to reduce.</summary>
+    internal string? CreatePromotedCard(CreateTaskRequest request, TaskImprovement? improvement) =>
+        CreateJob(request, initialReferences: null, improvement: improvement);
+
+    internal string? CreatePlannedCard(CreateTaskRequest request, TaskReferences references) =>
+        CreateJob(request, references, authenticatedTeamMember: true);
+
+    internal string? CreateGoalBreachCard(CreateTaskRequest request) =>
+        CreateJob(request, initialReferences: null, authenticatedTeamMember: true);
 
     internal string? CreatePostMergeTestRepair(string projectId, CreateTaskRequest req) =>
         CreateJob(req with
@@ -2704,7 +2888,7 @@ public partial class TaskMutationService
             Project = projectId,
             CreationSource = HumanReviewEscalationCategories.PostMergeRepairCreationSource,
         }, initialReferences: null,
-            authenticatedPersona: req.CreatedBy == AgentStudio.Personas.LineGuardianStore.Principal(projectId));
+            authenticatedTeamMember: req.CreatedBy == AgentStudio.TeamMembers.LineGuardianStore.Principal(projectId));
 
     internal WatchPathEntry? ResolveCreationProject(CreateTaskRequest req)
     {
@@ -2731,15 +2915,18 @@ public partial class TaskMutationService
     }
 
     private string? CreateJob(CreateTaskRequest req, TaskReferences? initialReferences,
-        bool authenticatedPersona = false, MagazineDeliverableDeclaration? declaration = null, WatchPathEntry? destination = null,
-        bool createExactReviewGap = false)
+        bool authenticatedTeamMember = false, MagazineDeliverableDeclaration? declaration = null, WatchPathEntry? destination = null,
+        bool createExact = false, TaskImprovement? improvement = null, QuickMark? quick = null)
     {
-        if (TaskSummaryText.IsTooLong(req.Summary)) return null;
+        if (TaskSummaryText.IsTooLong(req.Summary) || !CardShortVersion.Valid(req.ShortVersion)) return null;
         var entry = destination ?? ResolveCreationProject(req);
         if (entry == null) return null;
-        if (!authenticatedPersona && (req.CreationSource?.Trim().StartsWith("installation-persona:", StringComparison.OrdinalIgnoreCase) == true
+        var storedSource = req.CreationSource is { } source ? TeamMemberDataNames.LegacyToken(source.Trim()) : null;
+        if (!authenticatedTeamMember && (storedSource?.StartsWith("installation-persona:", StringComparison.OrdinalIgnoreCase) == true
+            || req.CreationSource?.Trim().StartsWith(AgentStudio.TeamMembers.TeamMemberCardPlanning.CreationSourcePrefix, StringComparison.OrdinalIgnoreCase) == true
+            || storedSource?.StartsWith(AgentStudio.TeamMembers.TeamMemberGoals.BreachSourcePrefix, StringComparison.OrdinalIgnoreCase) == true
             || AgentStudio.Runner.MonolithTransitionAdapter.IsSteeringCard(req.CreationSource?.Trim())
-            || TimelineActors.IsPersona(req.CreatedBy))) return null;
+            || TimelineActors.IsTeamMember(req.CreatedBy))) return null;
         if (!AgentStudio.Dispatch.DispatchSourceMetadata.Valid(req)) return null;
 
         var acceptanceScope = TaskAcceptanceScopes.Normalize(req.AcceptanceScope);
@@ -2764,10 +2951,12 @@ public partial class TaskMutationService
             {
                 Status = DecisionStatuses.Pending,
                 ChosenOptionId = null,
+                OwnAnswer = false,
                 Rationale = null,
                 DecidedBy = null,
                 DecidedAt = null,
                 RecordPath = null,
+                DecisionId = null,
                 History = [],
                 Dependants = (req.Decision?.Dependants ?? [])
                     .Where(key => !string.IsNullOrWhiteSpace(key))
@@ -2838,8 +3027,8 @@ public partial class TaskMutationService
                 // existing card, never let EnsureUniqueJobId add a suffix.
                 if ((req.CreationSource?.StartsWith("concept-promotion:", StringComparison.Ordinal) == true
                         || req.CreationSource?.StartsWith("decision-apply:", StringComparison.Ordinal) == true
-                        || req.CreationSource?.StartsWith("persona-proposal:", StringComparison.Ordinal) == true
-                        || (authenticatedPersona && !string.IsNullOrWhiteSpace(req.Id)))
+                        || storedSource?.StartsWith("persona-proposal:", StringComparison.Ordinal) == true
+                        || (authenticatedTeamMember && !string.IsNullOrWhiteSpace(req.Id)))
                     && used.Contains(baseSlug))
                     return null;
                 var foreign = jobs
@@ -2872,7 +3061,7 @@ public partial class TaskMutationService
                         taskKey = $"{project.ShortCode}-{_projectRegistry.IssueNextTaskKey(project.Id)}";
                 }
 
-                if (createExactReviewGap && used.Contains(baseSlug)) return null;
+                if (createExact && used.Contains(baseSlug)) return null;
                 jobId = EnsureUniqueJobId(entry.Path, baseSlug, used);
                 if (taskKey is not null)
                     _reservedJobIds.GetOrAdd(entry.Path, _ => new HashSet<string>(StringComparer.OrdinalIgnoreCase))
@@ -2894,12 +3083,15 @@ public partial class TaskMutationService
                 }
                 Directory.CreateDirectory(jobDir);
                 var orderKey = entry.Path + "::" + targetState;
-                var residentMax = jobs
+                var laneOrders = jobs
                     .Where(job => WatchPathComparison.PathsEqual(job.WatchPath, entry.Path)
                         && job.State == targetState)
-                    .Select(job => (int?)job.Order).Max() ?? 0;
+                    .Select(job => job.Order);
+                var residentMax = laneOrders.DefaultIfEmpty().Max();
                 var nextOrder = Math.Max(residentMax, _lastCreateOrder.GetValueOrDefault(orderKey)) + 10;
-                resolvedOrder = AgentStudio.Runner.MonolithTransitionAdapter.DispatchWaveOrder(req.Order, nextOrder, req.WaveId);
+                resolvedOrder = quick is null
+                    ? AgentStudio.Runner.MonolithTransitionAdapter.DispatchWaveOrder(req.Order, nextOrder, req.WaveId)
+                    : FirstReadyOrder(laneOrders);
                 _lastCreateOrder[orderKey] = Math.Max(residentMax, resolvedOrder);
             }
         }
@@ -2959,12 +3151,19 @@ public partial class TaskMutationService
             ["agent"] = effectiveAgent,
             ["ownerClientId"] = ownerClientId
         };
+        if (quick is not null) jobJson[QuickMark.FieldName] = quick;
+        if (req.TriggeredBy is { } triggeredBy)
+            jobJson["triggeredBy"] = triggeredBy;
         if (TaskSummaryText.Normalize(req.Summary) is { } summary)
             jobJson["summary"] = summary;
+        if (CardShortVersion.Normalize(req.ShortVersion) is { } shortVersion)
+            jobJson["shortVersion"] = shortVersion;
         if (initialReferences is not null)
             jobJson["references"] = initialReferences;
         if (acceptanceScope is not null)
             jobJson["acceptanceScope"] = acceptanceScope;
+        if (improvement is not null)
+            jobJson[TaskImprovement.FieldName] = improvement;
         if (!string.IsNullOrWhiteSpace(effectiveModel))
             jobJson["model"] = effectiveModel;
         jobJson["modelExplicit"] = req.ModelExplicit ?? !string.IsNullOrWhiteSpace(req.Model);
@@ -3024,11 +3223,11 @@ public partial class TaskMutationService
             var promptPath = Path.Combine(jobDir, "prompt.md");
             var prompt = declaration is null ? req.PromptMarkdown
                 : MagazineDeliverableContract.Instructions(req.PromptMarkdown, declaration);
-            if (authenticatedPersona || declaration is not null || createExactReviewGap)
+            if (authenticatedTeamMember || declaration is not null || createExact || req.TriggeredBy is not null)
             {
                 // The scanner only recognizes a card once its metadata is
                 // visible. Publish it after the required prompt is written.
-                if (createExactReviewGap)
+                if (createExact)
                     (_keyFileWriter ?? new AtomicJsonFileWriter()).Write(promptPath, prompt!);
                 else
                     File.WriteAllText(promptPath, prompt!);
@@ -3053,7 +3252,7 @@ public partial class TaskMutationService
         _timeline?.Append(
             jobDir,
             TimelineEventKinds.PromptCreated,
-            authenticatedPersona ? req.CreatedBy!
+            authenticatedTeamMember ? req.CreatedBy!
                 : string.Equals(req.CreationSource, TimelineActors.Orchestrator, StringComparison.OrdinalIgnoreCase)
                 ? TimelineActors.Orchestrator
                 : TimelineActors.ForAutomatedCreator(req.CreatedBy)
@@ -3343,7 +3542,7 @@ public partial class TaskMutationService
         ModelFallbackInfo? modelFallback = null,
         string? author = null,
         RunTriggerMetadata? triggerMetadata = null,
-        string? intentId = null, bool protectExisting = false)
+        string? intentId = null, bool protectExisting = false, string? decisionId = null, bool useCardRoute = false)
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return null;
@@ -3360,6 +3559,7 @@ public partial class TaskMutationService
             TriggerReason = triggerMetadata?.TriggerReason,
             SavedAgainstActiveJobId = activeJobId,
             ModelFallback = modelFallback,
+            UseCardRoute = useCardRoute,
         };
         try
         {
@@ -3373,12 +3573,21 @@ public partial class TaskMutationService
                     return existing?.IntentId == intentId && existing?.Prompt == prompt ? existing : null;
                 }
             }
+            var document = JsonSerializer.SerializeToNode(intent, _pendingIntentWriteOpts)!.AsObject();
+            if (decisionId is not null)
+                document["decision"] = JsonSerializer.SerializeToNode(new { triggeredBy = decisionId });
+            if (File.Exists(path) && ReadDecisionRound(path) is { } previous &&
+                previous.Id != intent.IntentId && !RecordDecisionRound(info.FolderPath, previous.TriggeredBy, previous.Id))
+                return null;
             (_keyFileWriter ?? new AtomicJsonFileWriter()).ReplaceExisting(
-                path, JsonSerializer.Serialize(intent, _pendingIntentWriteOpts));
+                path, document.ToJsonString(_pendingIntentWriteOpts));
+            DeliveryFailureEvidence.FinishDeferredClear(info.FolderPath);
+            // The durable intent already supersedes the last run's quota plan.
+            // Clear the badge only after the replacement prompt is safe.
+            if (useCardRoute) QuotaFallbackMarker.Clear(info.FolderPath, _logger);
             // PendingIntent appears on TaskInfo (kanban card shows the intent),
-            // so the snapshot must be invalidated for the next read to see it.
-            _scanner.InvalidateCache(changedPath: path);
-            _scanner.PublishCoreFromKnownFolder(info.FolderPath);
+            // so the next read of the board must see it. Only this card changed.
+            _scanner.PublishRoutingFromFolder(info.FolderPath, info.WatchPath, info.ProjectName, info.State);
             return intent;
         }
         catch (Exception ex)
@@ -3387,6 +3596,26 @@ public partial class TaskMutationService
             return null;
         }
     }
+
+    internal static (string Id, string TriggeredBy)? ReadDecisionRound(string path)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            return DecisionRound(document.RootElement);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException) { return null; }
+    }
+
+    private static (string Id, string TriggeredBy)? DecisionRound(JsonElement value) =>
+        value.TryGetProperty("decision", out var nested) && nested.TryGetProperty("triggeredBy", out var trigger)
+            && trigger.GetString() is { } decision && value.TryGetProperty("intentId", out var id)
+            && id.GetString() is { } intent ? (intent, decision) : null;
+
+    internal bool RecordDecisionRound(string folder, string decisionId, string roundId, string? runId = null,
+        string? author = null) => _timeline?.Append(folder, TimelineEventKinds.FollowUpQueued,
+            author ?? TimelineActors.System, "Continue round linked to its triggering decision.", runId: runId,
+            details: new() { ["triggeredBy"] = decisionId, ["intentId"] = roundId }) == true;
 
     private static readonly JsonSerializerOptions _pendingIntentWriteOpts = new()
     {
@@ -3501,6 +3730,7 @@ public partial class TaskMutationService
                     // The receipt was durable but stash deletion failed. Only
                     // remove the exact intent named in that receipt.
                     File.Delete(stash);
+                    DeliveryFailureEvidence.FinishDeferredClear(jobFolder);
                     _scanner.InvalidateCache(changedPath: Path.Combine(jobFolder, "pending-intent.json"));
                     _scanner.PublishCoreFromKnownFolder(jobFolder);
                 }
@@ -3511,6 +3741,13 @@ public partial class TaskMutationService
             if (!string.Equals(actual, promptSha256, StringComparison.OrdinalIgnoreCase))
                 return PendingIntentAcknowledgeResult.HashMismatch;
 
+            var details = PendingIntentDetails(intent, actual, "delivered", source, intentId);
+            if (DecisionRound(stored.RootElement) is { } round)
+            {
+                details["triggeredBy"] = round.TriggeredBy;
+                if (source.StartsWith("local-process-start", StringComparison.Ordinal))
+                    details["ledgerRun"] = round.Id;
+            }
             if (_timeline is not null
                 && !_timeline.Append(
                     jobFolder,
@@ -3518,11 +3755,12 @@ public partial class TaskMutationService
                     string.IsNullOrWhiteSpace(intent.Author) ? TimelineActors.System : intent.Author!,
                     summary: $"Follow-up delivered to run {runId} ({intent.Mode}).",
                     runId: runId,
-                    details: PendingIntentDetails(intent, actual, "delivered", source, intentId)))
+                    details: details))
                 return PendingIntentAcknowledgeResult.HistoryWriteFailed;
 
             PendingIntentCheckpoint?.Invoke("acknowledgement-receipt");
             File.Delete(stash);
+            DeliveryFailureEvidence.FinishDeferredClear(jobFolder);
             _scanner.InvalidateCache(changedPath: Path.Combine(jobFolder, "pending-intent.json"));
             _scanner.PublishCoreFromKnownFolder(jobFolder);
             return PendingIntentAcknowledgeResult.Consumed;
@@ -3551,10 +3789,17 @@ public partial class TaskMutationService
         try
         {
             var evidencePath = File.Exists(canonical) ? canonical : stash;
-            var intent = JsonSerializer.Deserialize<PendingIntent>(File.ReadAllText(evidencePath), TaskJsonFile.ReadOpts);
+            using var stored = JsonDocument.Parse(File.ReadAllText(evidencePath));
+            var intent = stored.RootElement.Deserialize<PendingIntent>(TaskJsonFile.ReadOpts);
+            if (evidencePath == canonical && ReadDecisionRound(stash) is { } reserved &&
+                !RecordDecisionRound(jobFolder, reserved.TriggeredBy, reserved.Id))
+                return false;
             if (intent is not null)
             {
                 var hash = AgentStudio.TaskServer.Contracts.FollowUpPromptDigest.Compute(intent.Prompt);
+                var details = PendingIntentDetails(intent, hash, resolution, source, intent.IntentId);
+                if (DecisionRound(stored.RootElement) is { } round)
+                    details["triggeredBy"] = round.TriggeredBy;
                 if (_timeline is not null
                     && !_timeline.Append(
                         jobFolder,
@@ -3562,11 +3807,12 @@ public partial class TaskMutationService
                         TimelineActors.System,
                         summary: "Queued follow-up superseded by task completion.",
                         runId: runId,
-                        details: PendingIntentDetails(intent, hash, resolution, source, intent.IntentId)))
+                        details: details))
                     return false;
             }
             if (File.Exists(canonical)) File.Delete(canonical);
             if (File.Exists(stash)) File.Delete(stash);
+            DeliveryFailureEvidence.FinishDeferredClear(jobFolder);
             _scanner.InvalidateCache(changedPath: canonical);
             _scanner.PublishCoreFromKnownFolder(jobFolder);
             return true;
@@ -3584,7 +3830,11 @@ public partial class TaskMutationService
         var path = Path.Combine(card.FolderPath, "pending-intent.json");
         var stash = Path.Combine(card.FolderPath, "pending-intent.consumed.json");
         if (Matches(stash)) return false;
-        if (Matches(path)) File.Delete(path);
+        if (Matches(path))
+        {
+            File.Delete(path);
+            DeliveryFailureEvidence.FinishDeferredClear(card.FolderPath);
+        }
         ContinuationBaseStore.ClearRecoveryOperation(card.FolderPath, key);
         _scanner.InvalidateCache(changedPath: path);
         _scanner.PublishCoreFromKnownFolder(card.FolderPath);
@@ -3623,8 +3873,13 @@ public partial class TaskMutationService
         {
             var canonical = Path.Combine(jobFolder, "pending-intent.json");
             var stash = Path.Combine(jobFolder, "pending-intent.consumed.json");
+            foreach (var path in new[] { canonical, stash })
+                if (ReadDecisionRound(path) is { } round &&
+                    !RecordDecisionRound(jobFolder, round.TriggeredBy, round.Id))
+                    return false;
             if (File.Exists(canonical)) File.Delete(canonical);
             if (File.Exists(stash)) File.Delete(stash);
+            DeliveryFailureEvidence.FinishDeferredClear(jobFolder);
             _scanner.InvalidateCache(changedPath: canonical);
             _scanner.PublishCoreFromKnownFolder(jobFolder);
             return true;
@@ -3652,7 +3907,11 @@ public partial class TaskMutationService
         {
             if (File.Exists(canonical))
             {
+                if (ReadDecisionRound(stash) is { } round &&
+                    !RecordDecisionRound(jobFolder, round.TriggeredBy, round.Id))
+                    return;
                 File.Delete(stash);
+                DeliveryFailureEvidence.FinishDeferredClear(jobFolder);
             }
             else
             {
@@ -3705,7 +3964,7 @@ public partial class TaskMutationService
         if (info == null) return false;
 
         var timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
-        var block = $"\n\n---\n\n## Continuous Session Note - {timestamp}\n\n{followupPrompt.TrimEnd()}\n";
+        var block = $"\n\n---\n\n{AgentStudio.TaskServer.Contracts.ReviewFindingRoundPrompt.ContinuationNoteHeading}{timestamp}\n\n{followupPrompt.TrimEnd()}\n";
 
         AppendWithLeadingNewline(Path.Combine(info.FolderPath, "prompt.md"), block);
         return true;
@@ -3771,7 +4030,7 @@ public partial class TaskMutationService
     public int BackfillAgentDefaults()
     {
         var count = 0;
-        foreach (var job in _scanner.ScanAllJobs())
+        foreach (var job in _scanner.ScanAllJobsWithArchive())
         {
             if (!string.Equals(job.Agent, AgentTypes.Human, StringComparison.OrdinalIgnoreCase))
                 continue;
@@ -3931,13 +4190,14 @@ public partial class TaskMutationService
     public int BackfillTaskKeys()
     {
         var stamped = 0;
+        var jobs = _scanner.ScanAllJobsWithArchive();
 
         // Raise every keyed project's floor past its on-disk high-water mark
         // before issuing any new number. This repairs a counter that drifted
         // below disk (the same root cause as the duplicate-key bug) so the
         // stamps below land above existing keys.
         var byProject = new Dictionary<string, (string shortCode, int max)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var job in _scanner.ScanAllJobs())
+        foreach (var job in jobs)
         {
             var project = _projectRegistry.FindByStorageLocation(job.WatchPath);
             if (project == null) continue;
@@ -3950,7 +4210,7 @@ public partial class TaskMutationService
         foreach (var (projectId, info) in byProject)
             _projectRegistry.EnsureTaskKeyFloor(projectId, info.max + 1);
 
-        foreach (var job in _scanner.ScanAllJobs())
+        foreach (var job in jobs)
         {
             if (!string.IsNullOrWhiteSpace(job.Key)) continue;
 
@@ -3987,7 +4247,7 @@ public partial class TaskMutationService
         // Group keyed tasks by (projectId, key). A group with >1 member is a
         // collision.
         var groups = new Dictionary<(string ProjectId, string Key), List<TaskInfo>>();
-        foreach (var job in _scanner.ScanAllJobs())
+        foreach (var job in _scanner.ScanAllJobsWithArchive())
         {
             if (string.IsNullOrWhiteSpace(job.Key)) continue;
             var project = _projectRegistry.FindByStorageLocation(job.WatchPath);
@@ -4102,6 +4362,12 @@ public sealed record BackfillThinkingLevelEntry
     public string Model { get; init; } = "";
     public string ResolvedThinkingLevel { get; init; } = "";
 }
+
+/// <summary>AGT-5029: what setting or clearing the exclusive mark did; the endpoint maps it to the HTTP answer.</summary>
+internal enum ExclusiveMarkStatus { Done, Unchanged, NotFound, Busy, Terminal, ReadOnly, WriteFailed }
+
+internal sealed record ExclusiveMarkOutcome(ExclusiveMarkStatus Status, TaskInfo? Card = null,
+    TaskJsonWriteStatus Write = TaskJsonWriteStatus.Persisted, string? Message = null, ExclusiveMark? Mark = null);
 
 /// <summary>AGT-4782: what a park or unpark did; the endpoint maps it to the HTTP answer.</summary>
 internal enum OperatorParkStatus { Done, Unchanged, NotFound, Busy, RunLive, Terminal, WriteFailed }

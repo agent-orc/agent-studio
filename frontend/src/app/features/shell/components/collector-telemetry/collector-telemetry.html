@@ -1,0 +1,104 @@
+<section class="collector-telemetry" aria-labelledby="collector-telemetry-title" data-testid="collector-telemetry">
+  <header class="collector-telemetry__actions">
+    <h3 id="collector-telemetry-title">Cluster telemetry</h3>
+    <button type="button" class="btn" data-testid="collector-refresh" [appPendingButton]="pending() === 'refresh'"
+      [disabled]="!!pending()" pendingLabel="Refreshing…" (click)="refresh()">Refresh</button>
+  </header>
+  @if (error(); as message) { <p role="alert">{{ message }}</p> }
+  @if (configuration(); as state) {
+    <section class="collector-telemetry__section" aria-labelledby="collector-credentials-title">
+      <h4 id="collector-credentials-title">Collector credentials</h4>
+      <p>Each credential sends metrics for one cluster. Rotating it replaces the previous credential.</p>
+      @for (name of state.activeClusters; track name) {
+        <div class="collector-telemetry__row">
+          <strong>{{ name }}</strong>
+          <div class="collector-telemetry__actions">
+            <button type="button" class="btn btn--ghost btn--danger" [appPendingButton]="pending() === 'rotate:' + name"
+              [disabled]="!!pending()" pendingLabel="Rotating…" [attr.aria-label]="'Rotate credential for ' + name"
+              (click)="rotate(name)">Rotate</button>
+            <button type="button" class="btn btn--ghost btn--danger" [appPendingButton]="pending() === 'revoke:' + name"
+              [disabled]="!!pending()" pendingLabel="Revoking…" [attr.aria-label]="'Revoke credential for ' + name"
+              (click)="revoke(name)">Revoke</button>
+          </div>
+        </div>
+      }
+      <div class="collector-telemetry__fields">
+        <label>New cluster name
+          <input #newCluster maxlength="63" data-testid="collector-new-cluster" [value]="credentialCluster()" (input)="credentialCluster.set(newCluster.value)">
+        </label>
+        <button type="button" class="btn btn--primary" data-testid="collector-issue" [appPendingButton]="pending() === 'issue'"
+          pendingLabel="Issuing…" [disabled]="!!pending() || !validLabel(credentialCluster()) || state.activeClusters.includes(credentialCluster())"
+          (click)="issue(credentialCluster())">Issue credential</button>
+      </div>
+      @if (credential(); as issued) {
+        <div class="collector-telemetry__section" aria-live="polite">
+          <p>Copy these values for {{ issued.cluster }}. The credential is shown once.</p>
+          <label>Metrics endpoint <input readonly [value]="issued.metricsEndpoint"></label>
+          <label>Collector token <input readonly [value]="issued.secret" data-testid="collector-issued-token"></label>
+          <button type="button" class="btn btn--ghost" (click)="credential.set(null)">Hide credential</button>
+        </div>
+      }
+    </section>
+
+    <section class="collector-telemetry__section" aria-labelledby="collector-unmapped-title">
+      <h4 id="collector-unmapped-title">Points received without a mapping</h4>
+      @for (row of state.unmapped; track row.cluster + '/' + row.namespace) {
+        <div class="collector-telemetry__row">
+          <span><strong>{{ row.namespace }}</strong> · {{ row.cluster }} · {{ row.count }} discarded</span>
+          @if (validLabel(row.namespace)) {
+            <a href="#collector-namespace-mapping" (click)="edit($event, row, clusterField)">Add or edit mapping</a>
+          }
+        </div>
+      } @empty {
+        <p>No discarded points recorded.</p>
+      }
+    </section>
+
+    <section class="collector-telemetry__section" aria-labelledby="collector-mappings-title">
+      <h4 id="collector-mappings-title">Namespace mappings</h4>
+      @for (row of state.mappings; track row.cluster + '/' + row.namespace) {
+        <div class="collector-telemetry__row">
+          <span><strong>{{ row.namespace }}</strong> · {{ row.cluster }} → {{ row.project }} / {{ row.environment }}</span>
+          <div class="collector-telemetry__actions">
+            <a href="#collector-namespace-mapping" (click)="edit($event, row, clusterField)">Edit</a>
+            <button type="button" class="btn btn--ghost btn--danger"
+              [appPendingButton]="pending() === 'remove:' + row.cluster + '/' + row.namespace" [disabled]="!!pending()"
+              pendingLabel="Removing…" [attr.aria-label]="'Remove mapping for ' + row.namespace + ' in ' + row.cluster"
+              (click)="remove(row)">Remove</button>
+          </div>
+        </div>
+      }
+      <div class="collector-telemetry__fields" id="collector-namespace-mapping">
+        <label>Cluster
+          <input #clusterField maxlength="63" [value]="cluster()" (input)="cluster.set(clusterField.value)">
+        </label>
+        <label>Namespace
+          <input #namespaceField maxlength="63" [value]="namespace()" (input)="namespace.set(namespaceField.value)">
+        </label>
+        <label>Project
+          <select #projectField [value]="project()" (change)="project.set(projectField.value); environment.set('')">
+            <option value="">Select a project</option>
+            @for (item of projects(); track item.id) {
+              <option [value]="item.displayName" [selected]="item.displayName === project()">{{ item.displayName }}</option>
+            }
+          </select>
+        </label>
+        <label>Environment
+          <select #environmentField [value]="environment()" [disabled]="!environments().length"
+            (change)="environment.set(environmentField.value)">
+            <option value="">Select an environment</option>
+            @for (item of environments(); track item.id) {
+              <option [value]="item.id" [selected]="item.id === environment()">{{ item.name }}</option>
+            }
+          </select>
+        </label>
+        <button type="button" class="btn btn--primary" [appPendingButton]="pending() === 'save'"
+          pendingLabel="Saving…" [disabled]="!!pending() || !canSave()"
+          (click)="save()">Save mapping</button>
+      </div>
+      @if (environmentError(); as message) { <p role="alert">{{ message }}</p> }
+    </section>
+  } @else if (pending() === 'refresh') {
+    <sui-loading-surface kind="list" label="Loading collector settings…" />
+  }
+</section>

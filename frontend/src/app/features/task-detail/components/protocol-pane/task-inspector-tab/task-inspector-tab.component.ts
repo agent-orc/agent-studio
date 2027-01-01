@@ -1,3 +1,5 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
+import { SourceCitationsComponent } from '../../../../decision-records/source-citations/source-citations.component';
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
 import type { PromptEnrichmentReport } from '../../../../../models/task.model';
@@ -12,7 +14,7 @@ const ENRICHMENT_EXPANDED_KEY = 'taskboard.taskInspector.enrichmentExpanded';
   selector: 'app-task-inspector-tab',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MarkdownViewComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, SourceCitationsComponent, MarkdownViewComponent, StatusIndicatorComponent],
   templateUrl: './task-inspector-tab.component.html',
   styleUrl: './task-inspector-tab.component.scss',
 })
@@ -21,6 +23,7 @@ export class TaskInspectorTabComponent {
   readonly enrichmentReport = input<PromptEnrichmentReport | null>(null);
   readonly refinements = input<readonly TaskRefinementEntry[]>([]);
   readonly jobId = input<string | null>(null);
+  readonly projectName = input<string | null>(null);
   readonly watchPath = input<string | null>(null);
   readonly enrichmentExpanded = signal(readEnrichmentExpanded());
   readonly decisions = computed(() => {
@@ -33,6 +36,7 @@ export class TaskInspectorTabComponent {
         status: `${rule.decision} · ${rule.reason}`,
         source: `${rule.source} · ${rule.sourcePath}`,
         digest: rule.digestSha256,
+        rulePath: rule.sourcePath.startsWith('.agent-studio/') ? rule.sourcePath : null,
       })),
       ...report.candidates.map((candidate) => ({
         key: candidate.id,
@@ -40,6 +44,7 @@ export class TaskInspectorTabComponent {
         status: `${candidate.decision} · ${candidate.reason} · ~${candidate.estimatedTokens} tokens`,
         source: candidate.source,
         digest: null,
+        rulePath: null,
       })),
     ];
   });

@@ -1,6 +1,7 @@
 import { test, expect, Locator, Page } from '@playwright/test';
 import * as path from 'path';
 import { setTheme } from '../helpers/theme';
+import { openPipeline } from '../helpers/task-panes';
 
 /**
  * Visual + behavioural evidence for the agent-run-metrics bug fix
@@ -616,6 +617,7 @@ async function openDetail(page: Page): Promise<void> {
     `/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`,
   );
   await dismissErrorDialog(page);
+  await openPipeline(page);
   await expect(page.getByTestId('overview-pipeline')).toBeVisible({ timeout: 10_000 });
 }
 

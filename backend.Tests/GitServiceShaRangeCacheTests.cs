@@ -42,6 +42,97 @@ public class GitServiceShaRangeCacheTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
+    public void RangeReadsFollowBranchAdvancement()
+    {
+        var (root, start, _) = BuildTwoCommitRepo();
+        using var builder = new GitServiceTestBuilder()
+            .WithWatchPath("Repo", root)
+            .WithSetting("WatchPaths:0:Path", root);
+        var advance = false;
+        var git = builder.WithScript(call =>
+        {
+            if (!advance || call.Command != "diff") return null;
+            // Move main after Git has answered the first part of the file read.
+            var answer = ScriptedGitCommandTransport.RunLocal(call);
+            advance = false;
+            File.AppendAllText(Path.Combine(root, "added.txt"), "extra\n");
+            WriteFile(root, "next.txt", "next\n");
+            RunGit(root, "add added.txt next.txt");
+            RunGit(root, "commit -q -m next");
+            return answer;
+        }).Build();
+        Assert.Single(git.GetCommitsInShaRange("any-job-id", root, start, "main"));
+        Assert.DoesNotContain("next.txt", git.GetDiffInShaRange("any-job-id", root, start, "main", null));
+
+        advance = true;
+        var original = Assert.Single(git.GetFilesChangedInRangeAtRoot(root, start, "main"));
+        Assert.False(advance);
+        Assert.Equal(("added.txt", 2), (original.Path, original.Added));
+
+        Assert.Multiple(
+            () => Assert.Contains(git.GetCommitsInShaRange("any-job-id", root, start, "main"), commit => commit.Subject == "next"),
+            () => Assert.Contains(git.GetFilesChangedInRangeAtRoot(root, start, "main"), file => file.Path == "next.txt"),
+            () => Assert.Contains("next.txt", git.GetDiffInShaRange("any-job-id", root, start, "main", null)));
+    }
+
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData("Über uns.txt")]
+    [InlineData("line\nbreak.txt")]
+    public void StatusMatchesLineCountsToLiteralPaths(string path)
+    {
+        if (OperatingSystem.IsWindows() && path.Contains('\n')) return;
+        var (root, _, _) = BuildTwoCommitRepo(path);
+        RunGit(root, "config core.quotePath true");
+        File.AppendAllText(Path.Combine(root, path), "extra\n");
+
+        var status = BuildGitService(("Repo", root)).GetStatusForRepoRoot(root);
+
+        Assert.Null(status.Error);
+        Assert.Contains(new GitFileChange(" M", path, 1, 0), status.Files);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void GetCommitFilesAtRoot_AnnotatedTagObjectReturnsTaggedCommitFiles()
+    {
+        var (root, start, head) = BuildTwoCommitRepo();
+        RunGit(root, $"tag -a release -m release {start}");
+        var tag = RevParse(root, "refs/tags/release");
+        Assert.NotEmpty(tag);
+        Assert.NotEqual(start, tag);
+        Assert.NotEqual(head, tag);
+        var git = BuildGitService(("Repo", root));
+
+        var file = Assert.Single(git.GetCommitFilesAtRoot(root, tag));
+
+        Assert.Equal(("A", "seed.txt", 1, 0), (file.Status, file.Path, file.Added, file.Removed));
+    }
+
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FileStatsFollowTheRenameDestinationAndPreserveLiteralNames(bool singleCommit)
+    {
+        var (root, _, start) = BuildTwoCommitRepo("old.txt");
+        var path = OperatingSystem.IsWindows() ? "Über uns.txt" : "\nÜber uns.txt";
+        File.Move(Path.Combine(root, "old.txt"), Path.Combine(root, path));
+        File.AppendAllText(Path.Combine(root, path), "extra\n");
+        RunGit(root, "add -A -- *.txt");
+        RunGit(root, "commit -q -m rename");
+        var end = CurrentSha(root);
+        var git = BuildGitService(("Repo", root));
+
+        var files = singleCommit ? git.GetCommitFilesAtRoot(root, end) : git.GetFilesChangedInRangeAtRoot(root, start, end);
+
+        var file = Assert.Single(files);
+        Assert.StartsWith("R", file.Status);
+        Assert.Equal((path, 1, 0), (file.Path, file.Added, file.Removed));
+    }
+
+    [Fact]
     public void GetCommitsInShaRange_SecondCallReturnsCachedInstance()
     {
         var (repoRoot, baseSha, headSha) = BuildTwoCommitRepo();
@@ -283,12 +374,14 @@ public class GitServiceShaRangeCacheTests : IDisposable
         File.WriteAllText(full, content);
     }
 
-    private static string CurrentSha(string repoRoot)
+    private static string CurrentSha(string repoRoot) => RevParse(repoRoot, "HEAD");
+
+    private static string RevParse(string repoRoot, string revision)
     {
         var psi = new ProcessStartInfo
         {
             FileName = "git",
-            Arguments = "rev-parse HEAD",
+            Arguments = $"rev-parse --verify {revision}",
             WorkingDirectory = repoRoot,
             RedirectStandardOutput = true,
             RedirectStandardError = true,

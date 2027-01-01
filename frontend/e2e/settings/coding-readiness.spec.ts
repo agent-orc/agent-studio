@@ -149,7 +149,6 @@ test.describe('Coding readiness on the host screen', () => {
   test.beforeEach(async ({ page }) => {
     mkdirSync(SHOT_DIR, { recursive: true });
     await page.setViewportSize({ width: 1600, height: 1400 });
-    await page.addInitScript(() => { try { localStorage.setItem('atp.flag.vsCodeLayout', '0'); } catch { /* ignore */ } });
   });
 
   test('owner gets the coding-role device login as the next step while claims stay closed', async ({ page }) => {

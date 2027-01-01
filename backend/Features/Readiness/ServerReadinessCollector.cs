@@ -1,4 +1,6 @@
 using AgentStudio.Pipeline;
+using AgentStudio.Clients;
+using AgentStudio.Projects.HostedGit;
 using AgentStudio.Projects;
 using AgentStudio.Registry;
 using AgentStudio.Security;
@@ -23,7 +25,8 @@ public sealed class ServerReadinessCollector(
     TaskScannerService scanner,
     ProjectRegistry projects,
     ProjectSettingsService settings,
-    ILogger<ServerReadinessCollector> logger)
+    ILogger<ServerReadinessCollector> logger,
+    HostedGitRepository hosted, HostedRepositoryCredentials hostedCredentials, ClientIdentityStore clients)
 {
     public async Task<ServerReadinessFacts> CollectAsync(CancellationToken ct)
     {
@@ -121,6 +124,12 @@ public sealed class ServerReadinessCollector(
             if (repository is null) continue;
             var projectSettings = settings.Get(entry.Name);
             var leaf = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(repository)));
+            var url = RemoteProjectRepositoryResolver.ResolveRepositoryUrl(record);
+            var isHosted = hostedCredentials.Owns(url);
+            var reached = isHosted && clients.ListAll().Any(client => client.RunnerProjectPreflights.Any(
+                proof => proof.ProjectId == record!.Id && proof.RepositoryUrl == url && proof.Status == "ready"
+                    && proof.TargetBranch == projectSettings.IntegrationBranch
+                    && ProjectDeliveryPreflightPolicy.IsFresh(proof, now.UtcDateTime)));
             facts.Add(new ProjectReadinessFact(
                 entry.Name,
                 Path.GetFullPath(repository),
@@ -128,7 +137,8 @@ public sealed class ServerReadinessCollector(
                 projectSettings.IntegrationBranch,
                 git.Refs(repository),
                 ReadinessFileProbes.DataFolder(entry.Name, repository, $"projects/{leaf}", mounts, mountError),
-                ReadinessFileProbes.GitLocks(repository, now)));
+                ReadinessFileProbes.GitLocks(repository, now),
+                isHosted ? hosted.Exists(record!) : null, reached));
         }
         return facts;
     }

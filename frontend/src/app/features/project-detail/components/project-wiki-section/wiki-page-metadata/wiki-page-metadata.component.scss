@@ -1,0 +1,29 @@
+@use '../../../../../../styles/mixins' as m;
+
+.wiki-page-facts {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  margin: 0;
+  padding: var(--studio-spacing-3);
+}
+
+dt {
+  @include m.type-label;
+  color: var(--studio-fg-muted);
+}
+
+dd {
+  margin: 0;
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+dd > span {
+  display: block;
+}
+
+.wiki-page-facts__subject {
+  margin-top: var(--studio-spacing-1);
+  color: var(--studio-fg-muted);
+}

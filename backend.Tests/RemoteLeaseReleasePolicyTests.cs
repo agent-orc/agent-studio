@@ -20,6 +20,7 @@ public sealed class RemoteLeaseReleasePolicyTests
     [InlineData("continuation-base-moved", RemoteLeaseReleaseRoute.ContinuationBaseUnavailable)]
     [InlineData("continuation-base-incomplete", RemoteLeaseReleaseRoute.ContinuationBaseUnavailable)]
     [InlineData("continuation-base-unreadable", RemoteLeaseReleaseRoute.ContinuationBaseUnavailable)]
+    [InlineData("provider-capacity-wait-expired", RemoteLeaseReleaseRoute.ProviderCapacityWait)]
     [InlineData("worker-lost", RemoteLeaseReleaseRoute.LostWorker)]
     [InlineData(" Worker-Lost ", RemoteLeaseReleaseRoute.LostWorker)]
     [InlineData("released", RemoteLeaseReleaseRoute.Plain)]

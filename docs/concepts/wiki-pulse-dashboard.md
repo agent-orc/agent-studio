@@ -131,7 +131,8 @@ bar above stays unchanged; the LLM grade *supplements* it. See
   `GitService.GetCommitAuthorDatesUnderPaths` backs the drift count. Endpoint in
   `ProjectDocsEndpoints` (before the `/wiki/files` catch-all).
 - Frontend: `app-wiki-pulse` (`features/project-detail/.../wiki-pulse/`) renders
-  the view; the wiki section opens on it when no page is selected.
+  the view. Choose Overview to open Pulse. It is also the default when the
+  Wiki has no [root entry page](../start/wiki-editing-and-branch-flow.md#reading-a-page).
 - Tests: `backend.Tests/WikiPulseTests.cs` (real temp git repo),
   `wiki-pulse.component.spec.ts`, and the wiki-section spec.
 

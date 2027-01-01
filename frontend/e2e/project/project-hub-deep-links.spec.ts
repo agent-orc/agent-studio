@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT_ID = 'PROJ-900';
 const PROJECT_NAME = 'Durable Links';
@@ -31,6 +32,7 @@ async function installRoutes(page: Page, fallbackStatus = 200): Promise<void> {
   await page.route('**/api/**', route => route.fulfill({
     status: fallbackStatus, contentType: 'application/json', body: '[]',
   }));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', route => json(route, {
     profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   }));
@@ -96,7 +98,16 @@ async function installRoutes(page: Page, fallbackStatus = 200): Promise<void> {
     override: null,
     source: 'repository',
   }));
-  await page.route('**/api/projects/settings', route => json(route, {
+  await page.route('**/api/projects/*/execution/proposal-preview', route => json(route, {
+    detectedStacks: [], reasoning: 'No stack detected.', definition: '', prepareScript: '',
+    reviewCommands: { build: [], test: [], lint: [] },
+  }));
+  await page.route('**/api/projects/*/milestones*', route => json(route, {
+    milestones: [], days: [],
+    summary: { unreadCount: 0, openCourseCorrections: [], autonomyShare: null,
+      teamMemberDecisions: 0, ownerDecisions: 0, codeChangeByArea: [] },
+  }));
+  await page.route('**/api/projects/settings*', route => json(route, {
     [PROJECT_NAME]: {
       autoCommit: true,
       crashRecoveryEnabled: true,
@@ -105,6 +116,12 @@ async function installRoutes(page: Page, fallbackStatus = 200): Promise<void> {
       executionLocation: 'local',
       integrationBranch: 'develop',
     },
+  }));
+  const usage = { modelTokens: 0, modelCostUsd: 0, computeCoreHours: 0, hostingSlots: 0 };
+  await page.route('**/api/workspaces/WS-LINKS/projects/PROJ-900/quota', route => json(route, {
+    workspaceId: 'WS-LINKS', projectId: PROJECT_ID, weekStartUtc: '2026-07-20T00:00:00Z', weekEndUtc: '2026-07-27T00:00:00Z',
+    limits: null, usage, remaining: usage, status: 'ok', biggestConsumers: [], biggestProjects: [], dailyTrend: [],
+    meterComplete: true, overrideActive: false, codingAllowed: true, hostingAllowed: true, message: null,
   }));
   await page.route('**/api/cli/quota**', route => json(route, {
     at: '2026-07-22T12:00:00Z', ttlSeconds: 600, snapshots: [],
@@ -167,7 +184,8 @@ async function installRoutes(page: Page, fallbackStatus = 200): Promise<void> {
 
 async function expectRail(page: Page, rail: string): Promise<void> {
   await expect(page.getByTestId(`project-shell-panel-${rail}`)).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByTestId(`project-shell-rail-${rail}`)).toHaveAttribute('aria-current', 'page');
+  if (rail === 'wiki') await expect(page.getByTestId('studio-nav-wiki')).toHaveAttribute('aria-current', 'page');
+  else await expect(page.getByTestId(`project-shell-rail-${rail.startsWith('settings/') ? 'settings' : rail}`)).toHaveAttribute('aria-current', 'page');
 }
 
 async function expectRoute(page: Page, route: string): Promise<void> {
@@ -180,7 +198,6 @@ test.beforeEach(async ({ page }) => {
   fs.mkdirSync(RESULTS_DIR, { recursive: true });
   await installRoutes(page);
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '1');
     localStorage.removeItem('atp.studio.tabs.v1');
   });
 });
@@ -192,6 +209,7 @@ test('an id-based Project Hub URL survives reload and rail history', async ({ pa
 
   await page.reload();
   await expectRail(page, 'settings');
+  await page.getByRole('tab', { name: 'Execution and quota' }).click();
   const noVerifyNotice = page.getByTestId('project-settings-no-verify-commands');
   await expect(noVerifyNotice).toBeVisible();
   await expect(noVerifyNotice).toContainText('No BuildProfile is declared');
@@ -223,8 +241,8 @@ test('an id-based Project Hub URL survives reload and rail history', async ({ pa
   await expectRoute(page, `/projects/${PROJECT_ID}/project-urls`);
 
   await page.goBack();
-  await expectRail(page, 'settings');
-  await expectRoute(page, `/projects/${PROJECT_ID}/settings`);
+  await expectRail(page, 'settings/execution');
+  await expectRoute(page, `/projects/${PROJECT_ID}/settings/execution`);
 
   await page.screenshot({
     path: path.join(RESULTS_DIR, 'project-hub-stable-deep-link.png'),
@@ -265,7 +283,7 @@ test('missing verify definition explains accepted test output in both themes and
       examplePrepareScript: '#!/bin/sh\nset -eu\n',
     },
   }));
-  await page.goto(`/#/projects/${PROJECT_ID}/settings`);
+  await page.goto(`/#/projects/${PROJECT_ID}/settings/execution`);
   const notice = page.getByTestId('project-settings-no-verify-commands');
   await expect(notice).toBeVisible();
   await expect(notice).toContainText('A successful exit is accepted as review evidence');
@@ -291,5 +309,5 @@ test('a legacy Wiki page route redirects to the id and restores the exact page',
   await expectRoute(page, `/projects/${PROJECT_ID}/wiki?page=concepts%2Foverview.md`);
   await expect(page.getByTestId('project-wiki-viewer-path'))
     .toContainText('concepts/overview.md');
-  await expect(page.getByTestId('project-shell')).toHaveCount(1);
+  await expect(page.getByTestId('project-shell-panel-wiki')).toHaveCount(1);
 });

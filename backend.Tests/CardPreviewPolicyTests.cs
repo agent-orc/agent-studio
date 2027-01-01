@@ -13,10 +13,16 @@ public sealed class CardPreviewPolicyTests
     [Fact]
     public void AddressIsStablePerCardAndProjectAndRejectsInvalidDomain()
     {
-        Assert.Equal("https://agt-3180.web-project.preview.internal",
+        Assert.Equal("https://agt-3180-web-project-a9dbeb247f0b.preview.internal",
             CardPreviewPolicy.Address("AGT-3180", "Web Project", "preview.internal"));
+        Assert.Equal("https://agt-3180-web-project-a9dbeb247f0b.omgai.dev",
+            CardPreviewPolicy.Address("AGT-3180", "Web Project", "omgai.dev"));
         Assert.NotEqual(CardPreviewPolicy.Address("AGT-3180", "web-project", "preview.internal"),
             CardPreviewPolicy.Address("AGT-3181", "web-project", "preview.internal"));
+        Assert.NotEqual(CardPreviewPolicy.Address("a-b", "c", "preview.internal"),
+            CardPreviewPolicy.Address("a", "b-c", "preview.internal"));
+        Assert.True(new Uri(CardPreviewPolicy.Address(new string('a', 63), new string('b', 63), "preview.internal"))
+            .Host.Split('.')[0].Length <= 63);
         Assert.Throws<ArgumentException>(() => CardPreviewPolicy.Address("AGT-3180", "web-project", "bad/domain"));
     }
 

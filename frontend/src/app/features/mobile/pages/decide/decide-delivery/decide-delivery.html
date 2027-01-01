@@ -1,0 +1,6 @@
+<p class="m-meta decide-checks" data-testid="decide-checks">
+  @for (check of checks(); track check.label) { <app-status-indicator [tone]="check.tone" [label]="check.label" /> }
+</p>
+@if (pictures().length > 0) {
+  <app-mobile-pictures data-testid="decide-pictures" [pictures]="pictures()" />
+}

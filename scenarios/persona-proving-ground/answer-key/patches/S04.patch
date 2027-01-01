@@ -1,8 +1,0 @@
---- a/src/shelf.ts
-+++ b/src/shelf.ts
-@@ -86,4 +86,5 @@
-     if (!book) throw new Error(`Unknown book ${id}.`);
-     book.finished = finished;
-+    this.#summary = undefined;
-   }
- }

@@ -90,7 +90,7 @@ const html = (f: { nativeElement: unknown }) => f.nativeElement as HTMLElement;
 describe('WikiPulseComponent', () => {
   beforeEach(() => TestBed.resetTestingModule());
 
-  it('shows a compact feed (8 rows) and reveals the rest behind "Alle anzeigen"', async () => {
+  it('shows a compact feed (8 rows) and reveals the rest behind "Show all"', async () => {
     const items = Array.from({ length: 11 }, (_, i) => ({
       relPath: `notes-${i}.md`,
       title: `Note ${i}`,
@@ -111,11 +111,11 @@ describe('WikiPulseComponent', () => {
 
     // Pure UI state: expanding shows every row, collapsing trims back to 8.
     const toggle = () => root.querySelector<HTMLButtonElement>('[data-testid="project-wiki-pulse-feed-toggle"]')!;
-    expect(toggle().textContent).toContain('Alle anzeigen');
+    expect(toggle().textContent).toContain('Show all');
     toggle().click();
     fixture.detectChanges();
     expect(rows().length).toBe(11);
-    expect(toggle().textContent).toContain('Weniger anzeigen');
+    expect(toggle().textContent).toContain('Show less');
     toggle().click();
     fixture.detectChanges();
     expect(rows().length).toBe(8);
@@ -154,7 +154,7 @@ describe('WikiPulseComponent', () => {
     expect(emitted).toEqual({ relPath: 'notes.md', type: 'md' });
   });
 
-  it('drops the Aufmerksamkeit card entirely when warnings and inbox are clear', async () => {
+  it('drops the Attention card entirely when warnings and inbox are clear', async () => {
     const fixture = await mount(makePulse({
       inbox: { available: true, reason: null, count: 0, items: [] },
       warnings: { available: true, reason: 'All clear.', count: 0, items: [] },
@@ -162,7 +162,7 @@ describe('WikiPulseComponent', () => {
     expect(html(fixture).querySelector('[data-testid="project-wiki-pulse-attention"]')).toBeNull();
   });
 
-  it('keeps the Aufmerksamkeit card when warnings exist even though the inbox is clear', async () => {
+  it('keeps the Attention card when warnings exist even though the inbox is clear', async () => {
     const fixture = await mount(makePulse({ inbox: { available: true, reason: null, count: 0, items: [] } }));
     const root = html(fixture);
     expect(root.querySelector('[data-testid="project-wiki-pulse-attention"]')).toBeTruthy();

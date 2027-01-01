@@ -91,6 +91,17 @@ public sealed class WorkspaceRepositoryMaintenanceService
     {
         "/logs/bus/",
         "/.metadata/attempt-authority*",
+        // AGT-5318: pending lane-move follow-ups are runtime state.
+        "/.metadata/move-follow-ups/",
+        // AGT-5420: failure events of the last 30 days are runtime state.
+        "/.metadata/failure-fingerprints/",
+        // AGT-5543: morning rounds expire after 90 days; a commit would keep them.
+        "/.metadata/morning-rounds/",
+        // AGT-5606: spoken sounds are deleted after about a week, and the budget changes with every sound.
+        "/.metadata/speech/",
+        // AGT-5594: the episodes of the daily update are deleted after a week.
+        "/.metadata/daily-update/",
+        "/.metadata/journal-visits/",
         "*.bak",
         AgentStudio.Git.SecurityStorePathPolicy.IgnorePattern,
         AgentStudio.Magazine.MagazineStorePathPolicy.IgnorePattern,

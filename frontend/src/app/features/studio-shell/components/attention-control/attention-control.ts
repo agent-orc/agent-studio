@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, Injector, afterNextRender, computed, effect, inject, input, output, signal } from '@angular/core';
 import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
+import { TechnicalDetailsComponent } from '../../../../components/technical-details/technical-details';
 import { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service';
 import { DialogComponent } from '@studio/ui/components/dialog/dialog.component';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
@@ -8,13 +9,15 @@ import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.d
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { ProjectLookupService } from '../../../../services/project-lookup.service';
-import { withRouteSegment } from '../../../../services/url-hash.util';
+import { parseStudioRoute } from '../../../../core/navigation/studio-route';
+import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
 import { NowTickService } from '../../../../services/now-tick.service';
 import { BatchPanelComponent } from '../../../batch-gate/batch-panel/batch-panel';
 import { enrollmentMemory, formatAccessTime, HOST_PURPOSE_LABELS } from '../../../access';
 import { readinessPresentation } from '../../../acceptance-readiness';
 import {
   OperatorAttentionService,
+  R3CountsService,
   attentionActionLabel,
   attentionAge,
   attentionCard,
@@ -23,16 +26,16 @@ import {
   type DecisionTaskLink,
   type OperatorAttentionItem,
 } from '../../../operator-attention';
-import { WorkspaceOverlaysService, type WorkspaceSettingsSection } from '../../../shell';
-import { StudioPanelStateService } from '../../services/studio-panel-state.service';
-import { StudioTabStateService } from '../../services/studio-tab-state.service';
+import { PendingReleaseNavigationService } from '../../../../services/pending-release-navigation.service';
+import { WorkspaceOverlaysService, type WorkspaceSettingsSection } from '../../../../core/workspace/workspace-overlays.service';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { nameWithVisibleText } from '@studio/ui/utils/accessible-name';
 
 /** The Needs you entry and the existing attention shortcuts. */
 @Component({
   selector: 'app-attention-control',
   standalone: true,
-  imports: [CountBadgeComponent, DialogComponent, StudioIconComponent, StatusIndicatorComponent, AppTooltipDirective, BatchPanelComponent],
+  imports: [CountBadgeComponent, DialogComponent, StudioIconComponent, StatusIndicatorComponent, AppTooltipDirective, BatchPanelComponent, TechnicalDetailsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './attention-control.html',
   styleUrl: './attention-control.scss',
@@ -43,17 +46,17 @@ export class AttentionControlComponent {
   readonly dismissing = signal(false);
   readonly attention = inject(OperatorAttentionService);
   private readonly references = inject(TaskReferenceNavigationService);
+  private readonly releases = inject(PendingReleaseNavigationService);
   private readonly clock = inject(NowTickService);
   private readonly overlays = inject(WorkspaceOverlaysService);
   private readonly tabs = inject(StudioTabStateService);
-  private readonly panels = inject(StudioPanelStateService);
   private readonly modalStack = inject(ModalStackService);
   private readonly injector = inject(Injector);
   private readonly projects = inject(ProjectLookupService);
   private returnFocus: HTMLElement | null = null;
   private cancelHandoff: (() => void) | null = null;
   readonly deskActive = input(false);
-  readonly deskOpened = output<void>();
+  readonly decisionsRequested = output<void>();
   private releaseModal: (() => void) | null = null;
 
   readonly overlapPending = signal<string | null>(null);
@@ -63,23 +66,41 @@ export class AttentionControlComponent {
   private readonly openedAt = signal(Date.now());
   // Dynamic dependencies detach the shared clock while the list is closed.
   readonly now = computed(() => this.open() ? Math.max(this.openedAt(), this.clock.now()) : this.openedAt());
-  readonly count = this.attention.count;
+  private readonly r3 = inject(R3CountsService);
+  readonly count = computed(() => this.r3.counts().decisionsTotal);
+  readonly otherCount = computed(() => this.r3.counts().otherDecisionsCount);
+  /** AGT-5403: each counter stays blank, in its own room, until its sources answered. */
+  protected readonly countKnown = computed(() => this.r3.decisionsRead.loadedAt() !== null);
+  protected readonly otherKnown = computed(() => this.attention.countRead.loadedAt() !== null);
+  protected readonly noticesKnown = computed(() => this.attention.noticesRead.loadedAt() !== null);
+  /** Only a known count or a reported gap tints the control. */
+  protected readonly needsOperator = computed(() => (this.countKnown() && this.count() > 0)
+    || (this.otherKnown() && this.otherCount() > 0) || this.partial());
   readonly reviewHostDrift = computed(() => this.attention.items().some(item => item.type === 'review-host.drift'));
   readonly sections = this.attention.sections;
   readonly enrollmentMemory = enrollmentMemory;
   readonly enrollmentTime = formatAccessTime;
   readonly enrollmentPurpose = HOST_PURPOSE_LABELS;
   readonly readinessPresentation = readinessPresentation;
+  readonly partial = computed(() => this.attention.coverageLabel() === 'Partial coverage');
+  /** Names the missing sources so the warning icon explains itself. */
   readonly triggerLabel = computed(() => {
     const count = this.count();
-    const coverage = this.attention.coverageLabel();
-    if (count === 0 && this.attention.noticeCount() === 0) return coverage || 'Nothing needs you';
-    const label = count ? `${count} ${count === 1 ? 'decision needs' : 'decisions need'} you` : 'No decisions need you';
+    const coverage = this.partial() ? `${this.attention.coverageLabel()} (${this.attention.coverageDetail()})`
+      : this.attention.coverageLabel();
+    if (!this.countKnown()) return coverage || 'Decisions are not available';
+    if (count === 0 && this.otherCount() === 0 && this.attention.noticeCount() === 0) return coverage || 'Nothing needs you';
+    const label = count ? `${count} ${count === 1 ? 'decision needs' : 'decisions need'} you` : 'No task decisions need you';
     const detail = this.reviewHostDrift() ? `${label}; review host differs from Stable` : label;
     return coverage ? `${detail}; ${coverage}` : detail;
   });
   /** Starts with the visible "Needs you <count>" (WCAG 2.5.3). */
-  readonly accessibleName = computed(() => nameWithVisibleText(`Needs you ${this.count()} Notices ${this.attention.noticeCount()}`, this.triggerLabel()));
+  readonly accessibleName = computed(() => {
+    const other = this.otherKnown() ? this.otherCount() : 0;
+    const label = (this.countKnown() ? `Needs you ${this.count()}` : 'Needs you') + (other ? ` Other decisions ${other}` : '')
+      + (this.noticesKnown() ? ` Notices ${this.attention.noticeCount()}` : ' Notices');
+    return nameWithVisibleText(label, this.triggerLabel());
+  });
   readonly closeBatch = () => this.batchProject.set(null);
 
   constructor() {
@@ -100,11 +121,9 @@ export class AttentionControlComponent {
     });
   }
 
-  openDesk(): void {
+  openDecisions(): void {
     this.attention.refresh();
-    this.tabs.open({ kind: 'decision-desk' });
-    this.panels.noteEditorActivation();
-    this.deskOpened.emit();
+    this.decisionsRequested.emit();
   }
 
   toggle(): void {
@@ -191,6 +210,14 @@ export class AttentionControlComponent {
           if (href?.startsWith('/workspace/settings/access?')) window.location.hash = withRouteSegment(window.location.hash, href);
         }
         return;
+      case 'team': {
+        const route = parseStudioRoute('#' + (item.evidence?.[0]?.href ?? ''));
+        this.tabs.open(route?.kind === 'team' ? route : { kind: 'team', teamMemberId: null, tab: 'manage' });
+        return;
+      }
+      case 'release':
+        this.releases.open(item.cardKey!);
+        return;
       case 'operations':
         this.openOperations(item);
         return;
@@ -199,7 +226,6 @@ export class AttentionControlComponent {
           this.tabs.open({ kind: 'workbench', projectName: item.project, workbenchId: item.dossierId,
             title: item.title || 'Dossier', key: item.cardKey || undefined });
         } else this.tabs.open({ kind: 'workbenches', projectName: item.project });
-        this.panels.noteEditorActivation();
         return;
       case 'backups':
         this.openSettings('operations');
@@ -216,10 +242,15 @@ export class AttentionControlComponent {
         return;
       case 'hosts':
         this.openSettings('remote-hosts');
-        if (item.type === 'review-host.drift') {
-          const href = item.evidence?.find(link => link.label === 'Review host')?.href;
+        if (item.type === 'review-host.drift' || item.type === 'provider.sign-in-required') {
+          const href = item.type === 'review-host.drift'
+            ? item.evidence?.find(link => link.label === 'Review host')?.href : item.evidence?.[0]?.href;
           if (href?.startsWith('/workspace/settings/environment?host=')) window.location.hash = withRouteSegment(window.location.hash, href);
         }
+        return;
+      case 'page-speed':
+        this.tabs.open({ kind: 'welcome', page: 'insights' });
+        this.revealPageSpeed();
         return;
       case 'activity':
         this.openActivity();
@@ -231,13 +262,11 @@ export class AttentionControlComponent {
     if (!item.project) return;
     this.close(false);
     this.tabs.open({ kind: 'hub', projectName: item.project, section: 'operations' });
-    this.panels.noteEditorActivation();
   }
 
   openActivity(): void {
     this.close(false);
     this.tabs.open({ kind: 'feed' });
-    this.panels.noteEditorActivation();
   }
 
   openLinkedTask(task: DecisionTaskLink, focusDecision = false): boolean {
@@ -272,7 +301,17 @@ export class AttentionControlComponent {
     });
   }
 
-  /** Settings sections can render after their tab opens. */
+  private revealPageSpeed(): void {
+    this.revealDestination(() => {
+      const table = document.querySelector<HTMLElement>('[data-testid="page-speed"]');
+      if (!table) return false;
+      table.scrollIntoView({ block: 'start' });
+      // The journeys load above the table; reveal it again after that layout settles.
+      return !table.closest('[data-testid="workspace-journeys"]')?.querySelector('[role="status"]');
+    });
+  }
+
+  /** A destination can render after its tab opens. */
   private revealDestination(reveal: () => boolean): void {
     this.cancelHandoff?.();
     if (reveal()) return;

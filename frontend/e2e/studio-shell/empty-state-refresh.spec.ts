@@ -225,7 +225,7 @@ test.describe('studio-shell · refreshed empty state', () => {
 
     if (capture !== 'before') {
       await expect(page.getByTestId('studio-empty-subtitle'))
-        .toHaveText('No tabs open.');
+        .toHaveText('No view open.');
       await expect(page.getByTestId('studio-welcome-chat-hint'))
         .toContainText('Open project chat');
       await expect(page.getByTestId('studio-welcome-open-chat')).toBeVisible();

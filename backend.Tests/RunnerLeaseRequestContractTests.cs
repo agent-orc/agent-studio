@@ -25,6 +25,24 @@ public sealed class RunnerLeaseRequestContractTests
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
     };
 
+    private sealed record LegacyReviewHeartbeat(string LeaseId, int? CodexSteps);
+
+    [Fact]
+    public void Review_heartbeat_keeps_the_total_for_older_servers_and_accepts_older_hosts()
+    {
+        var request = new ReviewLeaseRenewRequest("worker", "instance", "lease", 1, "heartbeat",
+            CodexSteps: 3, CodexWaitingSteps: 1);
+        var options = RunnerClient.RequestJson(typeof(ReviewLeaseRenewRequest));
+        var current = JsonSerializer.SerializeToElement(request, options);
+        Assert.Equal(1, current.GetProperty("codexWaitingSteps").GetInt32());
+        Assert.Equal(new LegacyReviewHeartbeat("lease", 3), current.Deserialize<LegacyReviewHeartbeat>(WireJson));
+
+        var previous = request with { CodexWaitingSteps = null };
+        var legacy = JsonSerializer.SerializeToElement(previous, options);
+        Assert.False(legacy.TryGetProperty("codexWaitingSteps", out _));
+        Assert.Equal(previous, legacy.Deserialize<ReviewLeaseRenewRequest>(WireJson));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -46,14 +64,15 @@ public sealed class RunnerLeaseRequestContractTests
             BootstrapMaxParallelism: 3,
             CapabilityInstanceId: "instance-1",
             RequiredCapabilities: ["coding-executor"],
-            RepositoryCredentialGeneration: "generation-1");
+            RepositoryCredentialGeneration: "generation-1",
+            EnforcesWebAccess: true, CodexResultsWrite: new(false, "Sandbox unavailable."));
 
         var sent = AssertReadsAllFields(request, typeof(RunnerClaimRequest));
         AssertPropertyNames(sent, """
             runnerId runnerName hostname pid backendName requestedTtlSeconds telemetry availableSlots activeSlots
             idempotencyKey activeTaskKeys inventory projectPreflight effectiveMaxParallelism
             effectiveMaxParallelismAppliedAt bootstrapMaxParallelism capabilityInstanceId requiredCapabilities
-            repositoryCredentialGeneration
+            repositoryCredentialGeneration enforcesWebAccess codexResultsWrite
             """);
     }
 
@@ -68,12 +87,13 @@ public sealed class RunnerLeaseRequestContractTests
             IdempotencyKey: "renew-1",
             Inventory: Inventory(),
             StartedPromptSha256: new string('a', 64),
-            Finalizing: true);
+            Finalizing: true,
+            CodingBaseCommit: new string('b', 40));
 
         var sent = AssertReadsAllFields(request, typeof(RunLeaseHeartbeatRequest));
         AssertPropertyNames(sent, """
             taskKey leaseId fencingToken runnerId requestedTtlSeconds attemptId authorityEpoch idempotencyKey
-            inventory startedPromptSha256 finalizing
+            inventory startedPromptSha256 finalizing codingBaseCommit
             """);
     }
 
@@ -102,12 +122,13 @@ public sealed class RunnerLeaseRequestContractTests
     [InlineData(typeof(ArtifactTransferReportRequest), typeof(ArtifactTransferReportRequest))]
     [InlineData(typeof(RemoteChatWorkClaimRequest), typeof(RemoteChatWorkClaimRequest))]
     [InlineData(typeof(RemoteChatWorkRenewRequest), typeof(RemoteChatWorkRenewRequest))]
+    [InlineData(typeof(RemoteChatWorkProgressRequest), typeof(RemoteChatWorkProgressRequest))]
     [InlineData(typeof(RemoteChatWorkCompletionRequest), typeof(RemoteChatWorkCompletionRequest))]
     [InlineData(typeof(RunTargetObservedReport), typeof(RunTargetObservedReport))]
     [InlineData(typeof(Runner::AgentRunner.ClientRegisterRequest), typeof(RegisterClientRequest))]
     [InlineData(typeof(Runner::AgentRunner.RunnerGitCapabilityRequest), typeof(AgentStudio.Shared.RunnerGitCapabilityRequest))]
     [InlineData(typeof(Runner::AgentRunner.RunnerEventIngestRequest), typeof(RunnerEventIngestRequest))]
-    [InlineData(typeof(Runner::AgentRunner.PersonaLeaseCompletionWire), typeof(AgentStudio.Personas.PersonaLeaseCompletion))]
+    [InlineData(typeof(Runner::AgentRunner.TeamMemberLeaseCompletionWire), typeof(AgentStudio.TeamMembers.TeamMemberLeaseCompletion))]
     public void Monolith_reads_each_runner_request_with_all_fields_set(Type runnerType, Type serverType)
         => AssertReadsAllFields(RunnerRequestSamples.Create(runnerType, WireJson), serverType);
 
@@ -118,12 +139,13 @@ public sealed class RunnerLeaseRequestContractTests
         using var http = new HttpClient(transport) { BaseAddress = new Uri("https://studio.example.test/") };
         var client = new Runner::AgentRunner.RunTargets.RunTargetClient(http, "host-1");
 
-        Assert.True(await client.ReportJobAsync(new("example", "job-1", "lease-1", true, "health-ok"), default));
+        Assert.True(await client.ReportJobAsync(new("example", "job-1", "lease-1", true, "health-ok", ["run-v1.omgai.dev"]), default));
         var report = transport.Body.Deserialize<AgentStudio.Projects.DeployReportRequest>(StrictWireJson);
         Assert.Equal("lease-1", report?.LeaseToken);
         Assert.Equal("health-ok", report?.Evidence);
         Assert.True(report?.Healthy);
-        AssertPropertyNames(transport.Body, "leaseToken healthy evidence");
+        Assert.Equal(["run-v1.omgai.dev"], report?.DeployedHostnames);
+        AssertPropertyNames(transport.Body, "leaseToken healthy evidence deployedHostnames");
 
         Assert.Null(await client.ReadAsync("example", "prod", "secret://example/db", default));
         var credential = transport.Body.Deserialize<AgentStudio.Secrets.ResolveSecretRequest>(StrictWireJson);

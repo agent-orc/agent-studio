@@ -9,7 +9,7 @@ using Xunit;
 
 namespace TaskServer.Tests;
 
-public sealed partial class ModelCallEndpointTests
+public sealed partial class ModelCallReconciliationEndpointTests : ModelCallEndpointTestBase
 {
     [Fact]
     public async Task Backfill_replays_without_moving_watermarks_or_counting_unproven_residuals()
@@ -37,7 +37,7 @@ public sealed partial class ModelCallEndpointTests
         var batch = new ModelCallBackfillBatch([
             Fact("card", 'a', 'a', "covering", "run", 30),
             Fact("session", 'b', 'a', "partial", "response", 10),
-            Fact("persona", 'c', 'b', "disjoint", "receipt", 7),
+            Fact("team-member", 'c', 'b', "disjoint", "receipt", 7),
             Fact("chat", 'd', null, "unlinked", "turn", null),
             Fact("one-shot", 'e', null, "unlinked", "turn", 10),
             Fact("review", 'f', null, "unlinked", "process-span", null),

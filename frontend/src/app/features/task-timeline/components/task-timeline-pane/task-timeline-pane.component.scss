@@ -324,3 +324,8 @@
   color: var(--studio-fg);
   border-radius: var(--studio-radius-sm);
 }
+
+.tl-decisions {
+  display: grid;
+  gap: var(--studio-spacing-2);
+}

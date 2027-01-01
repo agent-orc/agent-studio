@@ -6,7 +6,7 @@ import { dossierRoute, type DossierReference } from './dossier-reference.util';
 // the module cycle that left a component def undefined at evaluation time
 // (Angular NG0919). See TaskReferenceNavigationService for the same seam.
 // eslint-disable-next-line no-restricted-imports
-import { StudioTabStateService } from '../features/studio-shell/services/studio-tab-state.service';
+import { StudioTabStateService } from '../core/navigation/studio-tab-state.service';
 // eslint-disable-next-line no-restricted-imports
 import { toProjectSlug } from '../features/project-detail/components/project-shell/project-shell.config';
 

@@ -1,0 +1,25 @@
+@for (question of questions(); track question.id; let i = $index) {
+  <div class="m-card" data-testid="read-question" [attr.data-question-id]="question.id">
+    <p class="m-meta">Question {{ i + 1 }} of {{ questions().length }}</p>
+    <h2 [id]="'read-question-' + question.id">{{ question.text }}</h2>
+    @if (question.options.length) {
+      <div class="read-options" [attr.role]="question.several ? 'group' : 'radiogroup'"
+           [attr.aria-labelledby]="'read-question-' + question.id">
+        @for (option of question.options; track option.id) {
+          <button type="button" class="m-option" data-testid="read-option" [attr.data-option-id]="option.id"
+                  [attr.role]="question.several ? 'checkbox' : 'radio'" [attr.aria-checked]="question.choice.includes(option.id)"
+                  [disabled]="locked()" (click)="choose(question, option.id)">
+            <span class="ring" aria-hidden="true"></span>
+            <b>{{ option.label }}</b>
+            @if (option.recommended) { <p><em>Recommended.</em> {{ option.note }}</p> }
+          </button>
+        }
+      </div>
+    } @else {
+      <p class="m-meta">This question has no choices. Answer it in the full Studio.</p>
+    }
+    @if (pages().get(question.id); as page) {
+      <a class="m-link m-link--left" appMobileLink="decide" [subPath]="[page]" data-testid="read-question-page">What waits for it, and other answers</a>
+    }
+  </div>
+}

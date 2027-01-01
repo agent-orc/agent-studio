@@ -31,11 +31,11 @@ public sealed record ReleasePagePlan(string? DossierPath, string? DossierId, str
 public sealed record ReleaseCardPlan(string DossierPath, string? DossierId, string Title);
 
 public sealed record ReleasePageChanges(string State, string? Reason, IReadOnlyList<ReleaseChangedPath> Documents,
-    IReadOnlyList<ReleaseChangedPath> Instructions, IReadOnlyList<ReleasePersonaRevision> Personas);
+    IReadOnlyList<ReleaseChangedPath> Instructions, IReadOnlyList<ReleaseTeamMemberRevision> TeamMembers);
 
 /// <summary>
 /// What shipped in one release: where it is live, its cards grouped by plan
-/// with their notes, and the documents, instructions and personas that
+/// with their notes, and the documents, instructions and team members that
 /// changed since the previous release. <see cref="Preview"/> is true until
 /// the release succeeded in Production, as for the release notes.
 /// </summary>
@@ -56,12 +56,13 @@ public static class ReleasePageProjection
     /// <summary>
     /// The release a page compares with: the newest earlier release of the same
     /// channel and record kind at another commit. Instance releases (AGT-3879)
-    /// compare only with instance releases.
+    /// compare only with instance releases. A quick release (AGT-5567) is no
+    /// step of the normal line, so nothing compares with it.
     /// </summary>
     public static Release? Previous(IReadOnlyList<Release> releases, Release release)
         => releases.Where(item => item.Id != release.Id
                 && string.Equals(item.Channel, release.Channel, StringComparison.Ordinal)
-                && IsInstance(item) == IsInstance(release)
+                && IsInstance(item) == IsInstance(release) && item.Quick is null
                 && !string.Equals(item.CommitSha, release.CommitSha, StringComparison.OrdinalIgnoreCase)
                 && (item.CreatedAtUtc < release.CreatedAtUtc
                     || item.CreatedAtUtc == release.CreatedAtUtc && string.CompareOrdinal(item.Id, release.Id) < 0))
@@ -116,7 +117,7 @@ public static class ReleasePageProjection
             : new ReleasePageChanges(ReleasePageChangeStates.Ready, null,
                 changes.Paths.Where(item => item.Group == ReleaseChangeGroups.Document).ToArray(),
                 changes.Paths.Where(item => item.Group == ReleaseChangeGroups.Instruction).ToArray(),
-                changes.Personas);
+                changes.TeamMembers);
 
     private static bool IsInstance(Release release)
         => release.Id.StartsWith(InstanceDeployService.ReleaseIdPrefix, StringComparison.Ordinal);

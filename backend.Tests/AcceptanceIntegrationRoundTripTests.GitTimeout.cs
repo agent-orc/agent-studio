@@ -174,11 +174,12 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
         client.DefaultRequestHeaders.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={token}");
         client.DefaultRequestHeaders.Add("Origin", "http://localhost");
         using var response = await client.PostAsync($"/api/tasks/{Slug}/integration/retry?watchPath={Uri.EscapeDataString(_watchPath)}", null);
-        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        Assert.True(response.StatusCode == System.Net.HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
         var replay = await response.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal("integrated", replay.GetProperty("status").GetString());
+        Assert.Equal("queued", replay.GetProperty("status").GetString());
         Assert.Equal(delivery, replay.GetProperty("deliverySha").GetString());
         Assert.True(replay.GetProperty("reviewReused").GetBoolean());
+        await WaitUntilAsync(() => !retries.IsReplayInFlight(parked));
         Assert.Equal(TaskStates.HumanReview, deps.Scanner.FindJob(Slug, _watchPath)!.State);
         Assert.Single(deps.Authority.GetTaskProjection(TaskKey).RunAttempts);
         Assert.Single(deps.Authority.GetTaskProjection(TaskKey).ReviewAttempts);

@@ -39,8 +39,8 @@ public sealed class HoldScopePolicyTests
     public void Hold_covers_exact_directories_test_file_and_confirmed_suspect_files(string path, bool allowed)
     {
         var scope = HoldScopePolicy.Create("backend.Tests/FailingTests.cs", ["backend/Feature"],
-            ["contracts/Suspect.cs"], ["backend", "backend.Tests"]);
-        Assert.Empty(scope.SuiteAreas);
+            ["contracts/Suspect.cs"]);
+        Assert.False(scope.Fallback);
         Assert.Equal(allowed, HoldScopePolicy.MayIntegrate([path], [new(scope, "repair")], "card"));
     }
 
@@ -48,15 +48,104 @@ public sealed class HoldScopePolicyTests
     [InlineData(0, true)]
     [InlineData(12, false)]
     [InlineData(13, true)]
-    public void Empty_or_more_than_twelve_covering_folders_falls_back_to_suite_area(int count, bool fallback)
+    public void Empty_or_more_than_twelve_covering_folders_hold_only_the_test_folder(int count, bool fallback)
     {
         var folders = Enumerable.Range(0, count).Select(i => $"backend/Folder{i}").ToArray();
-        var scope = HoldScopePolicy.Create("backend.Tests/Test.cs", folders, ["contracts/Suspect.cs"], ["backend", "backend.Tests"]);
-        Assert.Equal(fallback, scope.SuiteAreas.Count > 0);
-        Assert.Equal(!fallback, HoldScopePolicy.MayIntegrate(["backend/Other/Nested/A.cs"], [new(scope, "repair")], "card"));
-        Assert.True(HoldScopePolicy.MayIntegrate(["backend-other/A.cs"], [new(scope, "repair")], "card"));
+        var scope = HoldScopePolicy.Create("backend.Tests/Area/Test.cs", folders, ["contracts/Suspect.cs"]);
+        Assert.Equal(fallback, scope.Fallback);
+        Assert.Equal(fallback ? new[] { "backend.Tests/Area" } : folders, scope.CoveringFolders.ToArray());
+        Assert.Equal(fallback, HoldScopePolicy.MayIntegrate(["backend/Folder0/A.cs"], [new(scope, "repair")], "card"));
+        Assert.Equal(!fallback, HoldScopePolicy.MayIntegrate(["backend.Tests/Area/Neighbour.cs"], [new(scope, "repair")], "card"));
+        Assert.True(HoldScopePolicy.MayIntegrate(["backend/Other/Nested/A.cs"], [new(scope, "repair")], "card"));
+        Assert.False(HoldScopePolicy.MayIntegrate(["backend.Tests/Area/Test.cs"], [new(scope, "repair")], "card"));
         Assert.False(HoldScopePolicy.MayIntegrate(["contracts/Suspect.cs"], [new(scope, "repair")], "card"));
     }
+
+    [Theory]
+    // The test names no type.
+    [InlineData(0, "backend/Features/Goals/GoalService.cs", true)]
+    [InlineData(0, "backend.Tests/Other/OtherTests.cs", true)]
+    [InlineData(0, "backend.Tests/Area/Sub/NestedTests.cs", true)]
+    [InlineData(0, "backend.Tests/Area/FailingTests.cs", false)]
+    [InlineData(0, "backend.Tests/Area/NeighbourTests.cs", false)]
+    [InlineData(0, "contracts/Wire/Suspect.cs", false)]
+    [InlineData(0, "contracts/Wire/Other.cs", true)]
+    // The test names types in more folders than allowed.
+    [InlineData(13, "backend/Folder3/A.cs", true)]
+    [InlineData(13, "backend.Tests/Other/OtherTests.cs", true)]
+    [InlineData(13, "backend.Tests/Area/FailingTests.cs", false)]
+    [InlineData(13, "backend.Tests/Area/NeighbourTests.cs", false)]
+    [InlineData(13, "contracts/Wire/Suspect.cs", false)]
+    public void Fallback_hold_covers_test_file_its_folder_and_confirmed_suspects_only(int folders, string path, bool allowed)
+    {
+        var quarantine = Quarantine("backend.Tests/Area/FailingTests.cs",
+            Enumerable.Range(0, folders).Select(i => $"backend/Folder{i}").ToArray(), ["contracts/Wire/Suspect.cs"]);
+        var holds = HoldScopePolicy.ActiveHolds([quarantine], At);
+        Assert.True(Assert.Single(holds).FallbackScope);
+        Assert.Equal(allowed, HoldScopePolicy.IntegrationBlock([path], holds, "ordinary") is null);
+    }
+
+    [Fact]
+    public void A_quarantine_stored_with_suite_areas_gets_the_narrow_scope_at_the_next_evaluation()
+    {
+        // Replays the PromptCoverageGuardTests quarantine of 21 December 2026, whose
+        // suite-area fallback held backend, backend.Tests and docs for more than a day.
+        var stored = Quarantine("backend.Tests/Architecture/PromptCoverageGuardTests.cs", [], [])
+            with { SuiteAreas = ["backend", "backend.Tests", "docs"] };
+        var holds = HoldScopePolicy.ActiveHolds([stored], At);
+
+        var hold = Assert.Single(holds);
+        Assert.Empty(hold.SuiteAreas);
+        Assert.Equal(new[] { "backend.Tests/Architecture" }, hold.CoveringFolders);
+        Assert.Null(HoldScopePolicy.IntegrationBlock(["backend/Features/Goals/GoalEndpoints.cs"], holds, "ordinary"));
+        Assert.Null(HoldScopePolicy.IntegrationBlock(["docs/start/README.md"], holds, "ordinary"));
+        Assert.Null(HoldScopePolicy.IntegrationBlock(["backend.Tests/GoalTests.cs"], holds, "ordinary"));
+        Assert.Equal("Quarantine quarantine-one: AgentStudio.Tests.Guard holds backend.Tests/Architecture; repair repair.",
+            HoldScopePolicy.IntegrationBlock(["backend.Tests/Architecture/OtherGuardTests.cs"], holds, "ordinary"));
+        Assert.Equal("Quarantine quarantine-one: AgentStudio.Tests.Guard holds backend.Tests/Architecture/PromptCoverageGuardTests.cs; repair repair.",
+            HoldScopePolicy.IntegrationBlock(["backend.Tests/Architecture/PromptCoverageGuardTests.cs"], holds, "ordinary"));
+        Assert.Null(HoldScopePolicy.IntegrationBlock(["backend.Tests/Architecture/OtherGuardTests.cs"], holds, "repair"));
+    }
+
+    [Fact]
+    public void A_fallback_quarantine_without_a_known_test_file_holds_only_its_suspects()
+    {
+        var holds = HoldScopePolicy.ActiveHolds([Quarantine(null, [], ["contracts/Suspect.cs"])
+            with { SuiteAreas = [""] }], At);
+        Assert.Empty(Assert.Single(holds).CoveringFolders);
+        Assert.Equal(new[] { "contracts/Suspect.cs" }, holds[0].Files);
+        Assert.Null(HoldScopePolicy.IntegrationBlock(["README.md"], holds, "ordinary"));
+        Assert.Contains("holds contracts/Suspect.cs;", HoldScopePolicy.IntegrationBlock(["contracts/Suspect.cs"], holds, "ordinary"));
+    }
+
+    [Fact]
+    public void Reason_names_a_held_covering_folder_or_the_repository_root()
+    {
+        var holds = HoldScopePolicy.ActiveHolds([Quarantine("RootTests.cs", ["backend/Feature"], [])], At);
+        Assert.Equal("Quarantine quarantine-one: AgentStudio.Tests.Guard holds backend/Feature; repair repair.",
+            HoldScopePolicy.IntegrationBlock(["backend/Feature/A.cs"], holds, "ordinary"));
+        var root = HoldScopePolicy.ActiveHolds([Quarantine("RootTests.cs", [], [])], At);
+        Assert.Contains("holds repository root;", HoldScopePolicy.IntegrationBlock(["Directory.Build.props"], root, "ordinary"));
+    }
+
+    [Fact]
+    public void Only_fallback_quarantines_are_listed_as_not_proving_a_passing_delivery()
+    {
+        var holds = HoldScopePolicy.ActiveHolds([
+            Quarantine("backend.Tests/Architecture/PromptCoverageGuardTests.cs", [], []),
+            Quarantine("backend.Tests/ClearTests.cs", ["backend/Feature"], []) with { Id = "clear", Test = "Clear" },
+        ], At);
+        Assert.False(holds.Single(hold => hold.QuarantineId == "clear").FallbackScope);
+        Assert.Equal(new[] { "AgentStudio.Tests.Guard@quarantine-one" }, HoldScopePolicy.UnprovenByFallback(holds));
+        Assert.Empty(HoldScopePolicy.UnprovenByFallback([]));
+    }
+
+    private static readonly DateTimeOffset At = new(2026, 12, 21, 9, 0, 0, TimeSpan.Zero);
+
+    private static ProjectTestQuarantine Quarantine(string? testFile, string[] coveringFolders, string[] suspects)
+        => new("quarantine-one", "AgentStudio.Tests.Guard", "repair", DateOnly.MaxValue, null, "confirmed twice",
+            "held", "system:post-merge", At, At.AddHours(24), "fingerprint", [], coveringFolders)
+        { TestFile = testFile, ConfirmedSuspectPaths = suspects };
 
     [Theory]
     [InlineData("repair", true)]
@@ -65,7 +154,7 @@ public sealed class HoldScopePolicyTests
     [InlineData("ordinary", false)]
     public void Exempt_cards_pass_their_hold(string card, bool allowed)
     {
-        var scope = HoldScopePolicy.Create("tests/Test.cs", ["source"], [], []);
+        var scope = HoldScopePolicy.Create("tests/Test.cs", ["source"], []);
         Assert.Equal(allowed, HoldScopePolicy.MayIntegrate(["source/A.cs"],
             [new(scope, "repair", "revert", ["owner-exempt"])], card));
     }
@@ -73,7 +162,7 @@ public sealed class HoldScopePolicyTests
     [Fact]
     public void An_exemption_from_one_hold_does_not_exempt_another()
     {
-        var scope = HoldScopePolicy.Create("tests/Test.cs", ["source"], [], []);
+        var scope = HoldScopePolicy.Create("tests/Test.cs", ["source"], []);
         Assert.False(HoldScopePolicy.MayIntegrate(["source/A.cs"],
             [new(scope, "repair"), new(scope, "other-repair")], "repair"));
         Assert.True(HoldScopePolicy.MayIntegrate(["source/A.cs"], [], "ordinary"));
@@ -82,8 +171,8 @@ public sealed class HoldScopePolicyTests
     [Fact]
     public void Normalized_distinct_folders_determine_the_fallback_bound()
     {
-        var scope = HoldScopePolicy.Create("tests\\Test.cs", Enumerable.Repeat("source\\Feature/", 13).ToArray(), [], []);
-        Assert.Empty(scope.SuiteAreas);
+        var scope = HoldScopePolicy.Create("tests\\Test.cs", Enumerable.Repeat("source\\Feature/", 13).ToArray(), []);
+        Assert.False(scope.Fallback);
         Assert.False(HoldScopePolicy.MayIntegrate(["source/Feature/A.cs"], [new(scope, "repair")], "ordinary"));
         Assert.False(HoldScopePolicy.MayIntegrate(["tests/Test.cs"], [new(scope, "repair")], "ordinary"));
     }
@@ -105,6 +194,6 @@ public sealed class HoldScopePolicyTests
         // RT-3: the runner records coveringFallback with the same rule Create applies.
         var covering = Enumerable.Range(0, folders).Select(i => $"source/F{i}").ToArray();
         Assert.Equal(fallback, HoldScopePolicy.UsesSuiteAreaFallback(covering));
-        Assert.Equal(fallback, HoldScopePolicy.Create("tests/T.cs", covering, [], ["source"]).SuiteAreas.Count > 0);
+        Assert.Equal(fallback, HoldScopePolicy.Create("tests/T.cs", covering, []).Fallback);
     }
 }

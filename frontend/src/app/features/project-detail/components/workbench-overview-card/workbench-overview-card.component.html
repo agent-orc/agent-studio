@@ -14,7 +14,7 @@
       <app-copyable-task-key [key]="keyLabel()" [label]="keyLabel()" variant="reference"
                              [testId]="keyTestId()" ariaLabel="Copy Dossier key" />
       <span class="workbench-overview__project" [style.--workbench-project]="project().color"
-            [attr.title]="project().displayName" [attr.aria-label]="'Project ' + project().displayName">
+            tabindex="0" [appTooltip]="project().displayName" [attr.aria-label]="'Project ' + project().displayName">
         <i aria-hidden="true"></i>{{ project().shortCode || project().displayName }}
       </span>
       @if (kindLabel(); as kind) {

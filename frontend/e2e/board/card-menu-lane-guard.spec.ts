@@ -179,12 +179,21 @@ async function injectInto<T>(route: Route, add: (body: T) => T): Promise<void> {
   }
 }
 
-async function installMockedBoard(page: Page, onDelete: (url: URL) => void): Promise<void> {
+/** AGT-5128: answers the archive override of the pending demo card. */
+type ArchiveAnswer = (body: Record<string, unknown>) => { status: number; body: unknown };
+
+async function installMockedBoard(page: Page, onDelete: (url: URL) => void, onArchive?: ArchiveAnswer): Promise<void> {
   const paths = await api<WatchPathInfo[]>('/api/watch-paths');
-  const cards = demoCards(paths[0]);
+  let cards = demoCards(paths[0]);
   await page.route('**/api/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
+    if (onArchive && request.method() === 'POST' && url.pathname.endsWith('/tasks/agt3624-demo-pending/move')) {
+      const body = request.postDataJSON() as Record<string, unknown>;
+      const answer = onArchive(body);
+      if (answer.status === 200) cards = cards.filter((item) => item['id'] !== 'agt3624-demo-pending');
+      return json(route, answer.body, answer.status);
+    }
     if (request.method() === 'DELETE' && url.pathname.endsWith('/tasks/agt3624-demo-pending')) {
       onDelete(url);
       return route.fulfill({ status: 200, body: '' });
@@ -296,5 +305,60 @@ test.describe('Card menu refusals and delete with the API mocked', () => {
 
     await confirm.click();
     await expect.poll(() => deleteUrl?.searchParams.get('reason') ?? null).toBe('Superseded by DEMO-3');
+  });
+
+  test('Archive anyway archives a started card with a written reason (AGT-5128)', async ({ page }) => {
+    const sent: Array<Record<string, unknown>> = [];
+    let permitted = false;
+    await installMockedBoard(page, () => undefined, (body) => {
+      sent.push(body);
+      return permitted
+        ? { status: 200, body: { id: 'agt3624-demo-pending', state: '7-archive' } }
+        : { status: 403, body: { error: 'operator-authority-required',
+          message: 'Archiving undelivered work requires project.cards.override.', permission: 'project.cards.override' } };
+    });
+    await openMockedBoard(page);
+    const pending = page.locator('[data-testid="task-card"]', { hasText: PENDING_TITLE });
+    await expect(pending).toBeVisible({ timeout: 20_000 });
+
+    await pending.click({ button: 'right' });
+    const archive = page.getByTestId('card-ctx-item-move-card:7-archive');
+    await expect(archive).toBeEnabled();
+    await archive.click();
+
+    const dialog = page.getByTestId('error-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('Cannot move to Archive');
+    await expect(page.getByTestId('error-dialog-next-action')).toHaveText(
+      'Integrate its work first, or archive it anyway with a written reason. The delivered commits stay on their branch.');
+    await expect(dialog).not.toContainText('delete the card');
+    await captureThemes(page, 'agt5128-archive-refusal', async () => undefined);
+
+    await page.getByTestId('error-dialog-override').click();
+    const reason = page.getByTestId('error-dialog-override-reason');
+    await expect(reason).toBeFocused();
+    const submit = page.getByTestId('error-dialog-override-submit');
+    await reason.fill('short');
+    await expect(submit).toBeDisabled();
+    await reason.fill('Develop already contains this fix.');
+    await expect(submit).toBeEnabled();
+    await captureThemes(page, 'agt5128-archive-anyway-reason', async () => undefined);
+
+    await submit.click();
+    await expect(page.getByTestId('error-dialog-override-error'))
+      .toHaveText('Only the Owner or an Admin can archive a card with undelivered work.');
+    await expect(dialog).not.toContainText('operator-authority-required');
+    await captureThemes(page, 'agt5128-archive-anyway-forbidden', async () => undefined);
+    expect(sent).toEqual([{ targetState: '7-archive', archiveOverride: true, reason: 'Develop already contains this fix.' }]);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await setTheme(page, 'light');
+    await evidence(page, 'agt5128-archive-anyway-forbidden-390');
+
+    permitted = true;
+    await submit.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText('DEMO-2 was archived.')).toBeVisible();
+    await expect(pending).toHaveCount(0);
   });
 });

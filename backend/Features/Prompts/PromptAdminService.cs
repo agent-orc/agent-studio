@@ -263,7 +263,7 @@ public sealed class PromptAdminService
 
     /// <summary>
     /// Creates / replaces the override and records the default SHA it was based
-    /// on. <paramref name="owner"/> records the override's own owner persona; null
+    /// on. <paramref name="owner"/> records the override's own owner team member; null
     /// keeps the owner an earlier save recorded.
     /// </summary>
     public PromptDetail? SaveOverride(string name, string content, string? owner = null)
@@ -429,7 +429,7 @@ public sealed class PromptCatalogItem
     public DateTimeOffset? LastChangedAt { get; set; }
     public string? LastChangedSha { get; set; }
     public DateTimeOffset? LastReviewedAt { get; set; }
-    /// <summary>Owner persona id from the review companion; null when unowned.</summary>
+    /// <summary>Owner team member id from the review companion; null when unowned.</summary>
     public string? Owner { get; set; }
     public string? ReviewStatus { get; set; }
     public int ReviewFindingCount { get; set; }
@@ -455,7 +455,7 @@ public sealed class PromptDetail
     public string? BaseDefaultSha { get; set; }
     public bool DefaultChangedSinceOverride { get; set; }
     public DateTimeOffset? OverrideUpdatedAt { get; set; }
-    /// <summary>Owner persona id of the shipped prompt, from its review companion.</summary>
+    /// <summary>Owner team member id of the shipped prompt, from its review companion.</summary>
     public string? Owner { get; set; }
     /// <summary>Owner recorded with the application-wide override; null means it keeps <see cref="Owner"/>.</summary>
     public string? OverrideOwner { get; set; }
@@ -549,6 +549,8 @@ internal static class PromptDescriptionCatalog
             "Docs-only Dossier contract injected for concept-mode runs.", "Runner"),
         ["mode-framing-verification-scope.md"] = new("Mode framing: verification scope",
             "Coding-mode verification scope and the author checklist for changed public contracts.", "Runner"),
+        ["mode-framing-picture-pairs.md"] = new("Mode framing: picture pairs",
+            "Before and after pictures with numbered marks for coding runs that change the interface.", "Runner"),
         ["documentation-impact-severity.md"] = new("Documentation impact severity",
             "Shared severity rules for coding authors and the documentation-impact review aspect.", "Review"),
         ["code-quality-checklist.md"] = new("Code quality checklist",
@@ -557,8 +559,16 @@ internal static class PromptDescriptionCatalog
             "Append-only implementation-log contract injected for cards linked to a living Dossier.", "Runner"),
         ["mode-framing-web.md"] = new("Mode framing: web access",
             "Framing block injected when a run is allowed to access the web.", "Runner"),
+        ["mode-framing-web-readonly.md"] = new("Mode framing: web research",
+            "Names the tools and the one writable folder of a research run with web access.", "Runner"),
         ["commit-message.md"] = new("Commit message",
             "Generates the git commit message for the agent-produced change set.", "Runner"),
+        ["card-short-version.md"] = new("Card short version",
+            "Explains an open card and the next action in the reader's language.", "Runner"),
+        ["morning-round-voice.md"] = new("Morning round: voice conversation",
+            "Instructions of the fast model that speaks for a team member: answer from the page, look everything else up.", "Orchestrator"),
+        ["phone-voice.md"] = new("Phone: voice conversation",
+            "Instructions of the fast model that speaks for a team member on Today, on a question and on Team.", "Orchestrator"),
         ["summary-protocol.md"] = new("Summary protocol",
             "Closing Result assessment: status.md plus the structured outcome and inconsistency block (post-summary-assessment).", "Runner"),
 

@@ -36,7 +36,7 @@ public sealed record OperatorPolicyDecision(
     /// <summary>
     /// The confirmation level that applied to an operator token or operator
     /// session request (<see cref="OperatorConfirmationLevels"/>, AGT-4747);
-    /// <c>null</c> for a persona request, which keeps the tier path.
+    /// <c>null</c> for a team member request, which keeps the tier path.
     /// </summary>
     public string? Level { get; init; }
 
@@ -118,10 +118,11 @@ public static class OperatorPolicy
     }
 
     public static bool IsLive(StandingGrant grant, DateTime now)
-        => grant.RevokedAt is null && grant.IssuedAt <= now && grant.ExpiresAt > now;
+        => grant.RevokedAt is null && grant.PausedAt is null && grant.IssuedAt <= now && grant.ExpiresAt > now;
 
     public static string State(StandingGrant grant, DateTime now)
         => grant.RevokedAt is not null ? StandingGrantStates.Revoked
+            : grant.PausedAt is not null || grant.UntilEnded && grant.ExpiresAt <= now ? StandingGrantStates.Paused
             : grant.ExpiresAt <= now ? StandingGrantStates.Expired
             : StandingGrantStates.Active;
 

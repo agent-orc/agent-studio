@@ -17,7 +17,8 @@ internal sealed class GitReadRequestGuardMiddleware(RequestDelegate next, ILogge
     {
         if (!HttpMethods.IsGet(context.Request.Method)
             || context.GetEndpoint() is not RouteEndpoint endpoint
-            || endpoint.Metadata.GetMetadata<HubMetadata>() is not null)
+            || endpoint.Metadata.GetMetadata<HubMetadata>() is not null
+            || endpoint.Metadata.GetMetadata<GitProtocolEndpoint>() is not null)
         {
             await next(context);
             return;
@@ -56,6 +57,9 @@ internal sealed class GitReadRequestGuardMiddleware(RequestDelegate next, ILogge
         foreach (var observer in observers) observer.OnCompleted(record);
     }
 }
+
+/// <summary>Marks Git smart HTTP RPC endpoints, which serve Git protocol responses.</summary>
+internal sealed class GitProtocolEndpoint;
 
 /// <summary>Spawn evidence of one finished GET request, for census tests and diagnostics.</summary>
 public sealed record GitReadRequestRecord(

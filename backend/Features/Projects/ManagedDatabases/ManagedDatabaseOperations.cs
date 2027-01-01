@@ -18,6 +18,8 @@ public sealed record ManagedDatabaseOperationRecord(string Id, string Environmen
     public DateTime? FinishedAt { get; init; }
     public string? Message { get; init; }
 
+    public string? BenchmarkSql { get; init; }
+
     public bool IsOpen => State is "awaiting-approval" or "queued";
 }
 
@@ -154,11 +156,12 @@ public static class ManagedDatabaseOperationPolicy
 
     public static RunTargetDatabaseOperation Wire(string project, ManagedDatabaseOperationRecord operation)
         => new(operation.Id, project, operation.EnvironmentId, operation.SourceDatabase, operation.Kind, operation.BackupId,
-            operation.Kind == "restore" ? operation.TargetDatabase : null);
+            operation.Kind == "restore" ? operation.TargetDatabase : null, operation.BenchmarkSql);
 
     public static IReadOnlyList<ManagedDatabaseOperationView> Views(IReadOnlyList<ManagedDatabaseOperationRecord> operations,
         string environmentId, string name)
-        => operations.Where(item => item.EnvironmentId == environmentId && (item.SourceDatabase == name || item.TargetDatabase == name))
+        => operations.Where(item => item.BenchmarkSql is null && item.EnvironmentId == environmentId
+                && (item.SourceDatabase == name || item.TargetDatabase == name))
             .OrderByDescending(item => item.RequestedAt).Take(ShownPerDatabase)
             .Select(item => new ManagedDatabaseOperationView(item.Id, item.Kind, item.BackupId, item.SourceDatabase,
                 item.TargetDatabase, item.State, item.RequestedBy, item.RequestedAt, item.ApprovedBy, item.ApprovedAt,

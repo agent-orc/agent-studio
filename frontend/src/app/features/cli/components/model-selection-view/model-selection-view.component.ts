@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { browserTimeZone, formatZonedWithUtc } from '../../../../services/usage-time.util';
 import { UsageCockpitService } from '../../../usage-cockpit/services/usage-cockpit.service';
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
@@ -47,7 +48,7 @@ export function selectionQuery(filters: SelectionFilters, now = new Date()): Rec
 
 @Component({
   selector: 'app-model-selection-view', standalone: true,
-  imports: [DisclosureMarkerComponent],
+  imports: [AppTooltipDirective, DisclosureMarkerComponent],
   templateUrl: './model-selection-view.component.html',
   styleUrl: './model-selection-view.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

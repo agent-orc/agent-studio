@@ -2,6 +2,8 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentStudio.TaskServer.Contracts;
+using DialCli = TokenEconomy.DialCli;
+using EffortDial = TokenEconomy.EffortDial;
 
 namespace AgentStudio.ModelRouting;
 
@@ -47,6 +49,7 @@ public sealed record ModelRoutingPolicyDocument
 
 public sealed record ModelRoutingRecommendation
 {
+    public DialSelection? Dial { get; init; }
     public string PolicyVersion { get; init; } = "";
     public string PolicyWikiPath { get; init; } = "";
     public string TaskType { get; init; } = "";
@@ -96,6 +99,91 @@ public sealed class ModelRoutingPolicyRegistry
                 policy.TaskTypeDefaults, StringComparer.OrdinalIgnoreCase),
         };
     }
+
+    // Keep the retired Copilot id on the catalogue path when reading older cards.
+    // The execution router defaults unknown ids to Claude.
+    internal static string CardProvider(string? provider)
+        => string.Equals(provider, "copilot", StringComparison.OrdinalIgnoreCase) ? "copilot" : CliTypes.Normalize(provider);
+
+    public static bool UsesDial(string? provider)
+        => CardProvider(provider) is CliTypes.Codex or CliTypes.Claude;
+
+    public ModelRoutingRecommendation RecommendCard(TaskInfo card, string prompt, bool economyMode,
+        CliModelCatalog? catalogue = null)
+    {
+        var cli = CardProvider(card.CliType);
+        var size = EstimatedSize(card);
+        if (!UsesDial(cli))
+            return Recommend(card.TaskType, catalogue ?? throw new ArgumentNullException(nameof(catalogue)),
+                economyMode, card.Title, prompt, size);
+
+        var floor = CorrectnessFloor(card.TaskType, card.Title, prompt);
+        // A bug has a baseline floor even when the prompt contains no correctness signal.
+        var critical = floor is not null && floor.Rank >= Tier("sol-medium").Rank;
+        var type = TaskTypes.Normalize(card.TaskType);
+        var large = size == TaskComplexity.Large;
+        var workClass = (critical, card.Mode is TaskModes.Research or TaskModes.Concept, type, large) switch
+        {
+            (true, _, _, _) => "hard",
+            (_, true, _, _) => "research",
+            (_, _, TaskTypes.Chore, false) => "mechanical",
+            _ => "feature-logic",
+        };
+        var conditions = DialConditions(card, prompt, workClass, critical);
+
+        var dial = EffortDial.Default;
+        var provider = cli == CliTypes.Codex ? DialCli.Codex : DialCli.Claude;
+        var position = economyMode ? 25 : dial.DefaultPosition;
+        var rung = dial.Pick(position, workClass, provider, conditions).Rung;
+        if (large && workClass == "feature-logic"
+            && dial.Escalate(workClass, provider, rung.Id) is { } next && dial.IsSelectable(next))
+            rung = next;
+        string? level = rung.Effort.ToString().ToLowerInvariant();
+        var model = rung.ModelId;
+        if (floor is not null && !DialMeetsFloor(cli, model, level, floor))
+        {
+            var vendor = cli == CliTypes.Claude ? floor.VendorOverrides.GetValueOrDefault("anthropic") : null;
+            model = vendor?.Model ?? floor.Model;
+            level = vendor?.ThinkingLevel ?? floor.ThinkingLevel;
+        }
+        var version = typeof(EffortDial).Assembly.GetName().Version!.ToString(3);
+        var evidence = new DialSelection(version, workClass, position, rung.Id);
+        return new ModelRoutingRecommendation
+        {
+            Dial = evidence,
+            PolicyVersion = Policy.Version,
+            PolicyWikiPath = Policy.WikiPath,
+            TaskType = type,
+            Tier = rung.Id,
+            Model = model,
+            ThinkingLevel = level,
+            EconomyMode = economyMode,
+            CorrectnessFloorTier = floor?.Id,
+            Reason = evidence.Explain(cli, model, level),
+        };
+    }
+
+    private static readonly Regex DocumentationScope = new(
+        @"\b(?:docs?|documentation|config(?:uration)?)\s*[- ]only\b|\bonly (?:touch|edit|update|change) (?:the )?(?:docs?|documentation|config(?:uration)?)\b",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    internal static IReadOnlyList<string> DialConditions(TaskInfo card, string prompt, string workClass, bool critical)
+    {
+        var conditions = new List<string>();
+        if (critical) conditions.Add("correctness-critical");
+        if (workClass != "research" && TaskTypes.Normalize(card.TaskType) == TaskTypes.Chore
+            && !DocumentationOnly(card, prompt))
+            conditions.Add("code-change");
+        return conditions;
+    }
+
+    private static bool DocumentationOnly(TaskInfo card, string prompt)
+        => IsDocumentation(card.TaskType)
+            || card.Tags.Any(tag => IsDocumentation(tag) || tag is "config-only" or "configuration-only")
+            || DocumentationScope.IsMatch(card.Title) || DocumentationScope.IsMatch(prompt);
+
+    private static bool IsDocumentation(string value)
+        => value?.Trim().ToLowerInvariant() is "docs" or "documentation" or "docs-only" or "documentation-only";
 
     public ModelRoutingRecommendation Recommend(
         string? taskType,
@@ -226,6 +314,17 @@ public sealed class ModelRoutingPolicyRegistry
             value => CliTypes.Normalize(value));
 
     /// <summary>
+    /// The declared Claude sibling that an older Claude Code release already
+    /// offers (Opus 5.6 to Opus 5.5), or null. A host below the requested
+    /// model's CLI floor runs a non-hard route on it.
+    /// </summary>
+    public string? OlderReleaseSibling(string? cliType, string? model)
+        => CliTypes.Normalize(cliType) == CliTypes.Claude
+            && ProviderRejectionFallback(cliType, model) is { } sibling
+            && ClaudeCliRelease.IsOlderReleaseSibling(model, sibling.ToModel)
+                ? sibling.ToModel : null;
+
+    /// <summary>
     /// Computes only the hard correctness floor. It deliberately ignores live
     /// model availability and economy state, so a recovery decision cannot
     /// weaken because a catalogue probe failed after the original run.
@@ -263,6 +362,53 @@ public sealed class ModelRoutingPolicyRegistry
     public bool RouteMeetsFloor(string model, string? thinkingLevel, ModelRoutingTier? floor)
         => ModelSelectionPlanner.RouteMeetsFloor(
             Policy.Tiers, model, thinkingLevel, floor, ModelMetadataRegistry.NormalizeId);
+
+    internal bool EffortMeetsFloor(string cli, ModelRoutingRecommendation pick, string? thinkingLevel)
+        => pick.CorrectnessFloorTier is not { } tier || DialMeetsFloor(cli, pick.Model, thinkingLevel, Tier(tier));
+
+    /// <summary>
+    /// Whether a dial pick clears the card's correctness floor. The ladder
+    /// only lists the exact model+thinking combinations its own tiers use by
+    /// default, so a Claude family upgrade the dial picked on its own (e.g.
+    /// Opus at a thinking level the ladder never pairs with Opus) is not a
+    /// registered route even though Opus already outranks a Sonnet floor at
+    /// any thinking level. For Claude, compare model family first and only
+    /// fall back to the ladder lookup when the family itself is unknown; for
+    /// every other provider the ladder lookup still applies unchanged
+    /// (AGT-5661).
+    /// </summary>
+    private bool DialMeetsFloor(string cli, string model, string? thinkingLevel, ModelRoutingTier floor)
+    {
+        if (cli != CliTypes.Claude)
+            return RouteMeetsFloor(model, thinkingLevel, floor);
+        var floorRoute = floor.VendorOverrides.GetValueOrDefault("anthropic");
+        var floorModel = floorRoute?.Model ?? floor.Model;
+        var floorLevel = floorRoute?.ThinkingLevel ?? floor.ThinkingLevel;
+        var modelFamily = ClaudeFamilyRank(ModelSelectionPlanner.NormalizeModelForFloor(model));
+        var floorFamily = ClaudeFamilyRank(ModelSelectionPlanner.NormalizeModelForFloor(floorModel));
+        if (modelFamily is null || floorFamily is null)
+            return RouteMeetsFloor(model, thinkingLevel, floor);
+        return modelFamily != floorFamily
+            ? modelFamily > floorFamily
+            : ClaudeThinkingAtLeast(thinkingLevel, floorLevel);
+    }
+
+    private static int? ClaudeFamilyRank(string model) => model switch
+    {
+        ModelIds.ClaudeHaiku55 => 0,
+        ModelIds.ClaudeSonnet56 => 1,
+        ModelIds.ClaudeOpus56 => 2,
+        _ => null,
+    };
+
+    private static readonly string[] ClaudeThinkingOrder = ["low", "medium", "high", "xhigh", "max"];
+
+    private static bool ClaudeThinkingAtLeast(string? actual, string? required)
+    {
+        var actualRank = Array.FindIndex(ClaudeThinkingOrder, v => string.Equals(v, actual, StringComparison.OrdinalIgnoreCase));
+        var requiredRank = Array.FindIndex(ClaudeThinkingOrder, v => string.Equals(v, required, StringComparison.OrdinalIgnoreCase));
+        return actualRank >= 0 && requiredRank >= 0 && actualRank >= requiredRank;
+    }
 
     private static ModelRoutingTier Stronger(ModelRoutingTier? left, ModelRoutingTier right)
         => left == null || right.Rank > left.Rank ? right : left;

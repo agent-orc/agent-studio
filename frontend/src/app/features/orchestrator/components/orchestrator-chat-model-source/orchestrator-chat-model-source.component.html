@@ -1,0 +1,22 @@
+@if (artifactAvailable() || hint()) {
+  <div class="model-source">
+    @if (artifactAvailable()) {
+      <button type="button" class="artifact-switch" data-testid="orch-chat-artifact-switch"
+              [attr.aria-pressed]="artifact()"
+              appTooltip="Write a prototype, app or report as a file. This message runs in its own process."
+              (click)="artifact.set(!artifact())">
+        <sui-studio-icon name="grid" [size]="14" />
+        <span>Artifact</span>
+      </button>
+    }
+    @if (hint(); as text) {
+      <div class="model-source__model" data-testid="orch-chat-model-source">
+        <span class="model-source__text">{{ text }}</span>
+        @if (model.source() === 'conversation') {
+          <button type="button" class="btn btn--ghost" data-testid="orch-chat-model-reset"
+                  (click)="model.resetToMember()">{{ resetLabel() }}</button>
+        }
+      </div>
+    }
+  </div>
+}

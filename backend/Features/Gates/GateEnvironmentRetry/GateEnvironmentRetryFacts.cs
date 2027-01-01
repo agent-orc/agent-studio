@@ -200,7 +200,12 @@ public static class GateEnvironmentRetryFactsReader
            || integration?.Failure is { Code: AcceptedIntegrationFailureCodes.ServerCheckoutMissing, ReplayAvailable: true }
            || integration?.Failure is { Code: AcceptedIntegrationFailureCodes.GitCommandTimeout, ReplayAvailable: true }
            || integration?.Failure is { Code: AcceptedIntegrationFailureCodes.RebaseAttributionFailed, ReplayAvailable: true }
-           || integration?.Failure?.Code == AcceptedIntegrationFailureCodes.ConceptDossierRejected;
+           || integration?.Failure?.Code == AcceptedIntegrationFailureCodes.ConceptDossierRejected
+           || IsRuntimeCatalogRetry(integration);
+
+    internal static bool IsRuntimeCatalogRetry(TaskIntegrationStatus? integration)
+        => integration?.Failure?.Code is RuntimeAssetPublicationPolicy.CatalogWaiting
+            or RuntimeAssetPublicationPolicy.CatalogTimedOut;
 
     /// <summary>
     /// The host-side integration faults this ladder replays. CAC-18 keeps a gate
@@ -238,10 +243,16 @@ public static class GateEnvironmentRetryFactsReader
         => integration?.Failure?.Code == AcceptedIntegrationFailureCodes.GateEnvironmentFailure
            && GateEnvironmentKinds.NamesOomKill(integration.Failure.Reason);
 
+    /// <summary>
+    /// A fault of the gate host itself, which the host repair custody owns. A
+    /// used-up gate-run budget is not one (AGT-5316): the same tree with the
+    /// same limit stops again on any host.
+    /// </summary>
     public static bool IsPersistentHostFailure(TaskIntegrationStatus? integration, string? gateFailureReason = null)
         => (gateFailureReason is not null || IsGateEnvironmentFailure(integration))
            && !IsTransportFailure(integration) && !ResumesWithoutRung(integration)
-           && !IsOomKilled(integration) && !GateEnvironmentKinds.NamesOomKill(gateFailureReason);
+           && !IsOomKilled(integration) && !GateEnvironmentKinds.NamesOomKill(gateFailureReason)
+           && !GateFailureTriagePolicy.NamesRunBudgetStop(gateFailureReason ?? integration?.Failure?.Reason);
 
     private static bool IsGateHostFailure(TaskIntegrationStatus? integration)
         => integration?.Failure?.Code is AcceptedIntegrationFailureCodes.GateEnvironmentFailure

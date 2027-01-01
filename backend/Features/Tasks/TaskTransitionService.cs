@@ -73,6 +73,10 @@ public sealed class TaskTransitionService
     /// </summary>
     public event Action<string, string, string, string>? OnJobMoved;
 
+    internal AgentStudio.Runner.ReviewedRoundBase PrepareReviewedRoundBase(
+        TaskInfo card, AgentStudio.Runner.ContinuationBaseRecord delivery)
+        => AgentStudio.Runner.ReviewedRoundBase.Prepare(_git, card, delivery);
+
     public TaskTransitionService(
         TaskScannerService scanner,
         TaskStateMachine states,
@@ -128,6 +132,10 @@ public sealed class TaskTransitionService
         _time = timeProvider ?? TimeProvider.System;
         _guardedDelivery = configuration?.GetValue("DeliveryChain:Guarded", true) ?? true;
     }
+
+    /// <inheritdoc cref="TaskStateMachine.DeliveryLaneRefusal"/>
+    internal string? DeliveryLaneRefusal(TaskInfo card, string targetState)
+        => _states.DeliveryLaneRefusal(card, targetState);
 
     /// <summary>
     /// Returns an agent-reported integration prerequisite to Ready under the
@@ -212,9 +220,13 @@ public sealed class TaskTransitionService
         string? operationId = null,
         bool requireCoveringPublicationProof = false,
         bool requireVerifiedPublication = false,
-        Func<TaskInfo, IDisposable?>? acquireMoveGuard = null)
+        Func<TaskInfo, IDisposable?>? acquireMoveGuard = null,
+        PreparedPublication? preparedPublication = null)
     {
-        var info = _scanner.FindJob(jobId, watchPath);
+        // AGT-5318: self time of this span is the preflight; the lane write
+        // and the follow-up work have spans of their own.
+        using var admissionSpan = TaskSwitchTrace.Span("move.admission");
+        var info = _scanner.FindCurrentJob(jobId, watchPath);
         if (info == null) return new MoveJobOutcome(MoveJobStatus.NotFound);
         if (!AgentStudio.Runner.MonolithTransitionAdapter.AssignmentAllowsLane(info.CreationSource, targetState))
             return new MoveJobOutcome(MoveJobStatus.Failure, AgentStudio.OrchestrationDecisions.AssignmentCardPolicy.Refusal);
@@ -269,7 +281,8 @@ public sealed class TaskTransitionService
 
         var settledRunRecovery = engineDecisionRequeue
             ? SettledRunRecoveryPreparation.None
-            : PrepareSettledRunRecovery(info, targetState, cause, acceptOlderBriefDelivery);
+            : TaskSwitchTrace.Run("admission.recovery",
+                () => PrepareSettledRunRecovery(info, targetState, cause, acceptOlderBriefDelivery));
         if (settledRunRecovery.Error is not null)
         {
             return new MoveJobOutcome(
@@ -335,10 +348,15 @@ public sealed class TaskTransitionService
             && integrationRequired
             && (fromState == TaskStates.HumanReview || queuedAcceptance)
             && targetState == TaskStates.Completed;
+        var designBlockers = targetState == TaskStates.HumanReview && targetState != fromState
+            ? _services?.GetService<DesignReviewDecisions>()?.ForDelivery(info, _attemptAuthority)
+                .Where(item => item.BlocksAcceptance).ToArray()
+            : null;
         var admission = AdmitTransition(info, jobId, watchPath, targetState, settings, integrationRequired,
             acceptsIntegratedDelivery, operatorOverride, reason, cause, preview: false, ct,
             requireCoveringPublicationProof: requireCoveringPublicationProof,
-            requireVerifiedPublication: requireVerifiedPublication, queuedRound: queuedAcceptance);
+            requireVerifiedPublication: requireVerifiedPublication, queuedRound: queuedAcceptance,
+            preparedPublication: preparedPublication);
         if (admission.Refusal is not null) return admission.Refusal;
         info = admission.Info;
         var projectName = info.ProjectName;
@@ -347,14 +365,18 @@ public sealed class TaskTransitionService
         var contentDecision = admission.ContentDecision;
         var completionIntegrationStatus = admission.IntegrationStatus;
         var boundCompletionClaim = admission.BoundClaim;
+        // AGT-5228: read before the lane write, while the review files sit in
+        // the Human Review folder; recorded once the acceptance has landed.
+        var docsOnlyEvidence = fromState == TaskStates.HumanReview && targetState == TaskStates.Completed
+            ? TaskSwitchTrace.Run("admission.evidence", () => ReadDocsOnlyEvidence(info, completionIntegrationStatus)) : null;
 
         var checksOperatorAcceptance = operatorOverride
             && (fromState == TaskStates.HumanReview || queuedAcceptance)
             && targetState == TaskStates.Completed
             && integrationRequired;
         var operatorAcceptance = checksOperatorAcceptance
-            ? BuildDurableOperatorAcceptance(info, cause, reason, completionIntegrationStatus,
-                boundCompletionClaim)
+            ? TaskSwitchTrace.Run("admission.evidence", () => BuildDurableOperatorAcceptance(info, cause, reason,
+                completionIntegrationStatus, boundCompletionClaim))
             : null;
         if (checksOperatorAcceptance && operatorAcceptance is null
             && NeedsDurableOperatorAcceptance(completionIntegrationStatus))
@@ -431,6 +453,7 @@ public sealed class TaskTransitionService
                 }
                 return null;
             }
+            using var laneWrite = TaskSwitchTrace.Span("move.lane-write");
             var moved = _states.MoveJob(
                 jobId,
                 targetState,
@@ -447,7 +470,8 @@ public sealed class TaskTransitionService
                 expectedSourceEnteredLaneAt: expectedSourceEnteredLaneAt,
                 expectedSourceTaskJsonWriteTicks: expectedSourceTaskJsonWriteTicks,
                 recutArchive: recutArchive, operationId: operationId,
-                acquireMoveGuard: acquireMoveGuard, acceptedResearchFields: magazineFields);
+                acquireMoveGuard: acquireMoveGuard, acceptedResearchFields: magazineFields,
+                designBlockers: designBlockers);
             if (!archiveOverride || moved.Status != MoveJobStatus.Success)
                 return moved;
 
@@ -558,6 +582,7 @@ public sealed class TaskTransitionService
             ? MoveWithTerminalLifecycle()
             : await occurrenceStore.WithCardMoveAsync(projectName, info.Id, fromState, targetState,
                 () => Task.FromResult(MoveWithTerminalLifecycle()), ct);
+        using var followUpSpan = TaskSwitchTrace.Span("move.follow-up");
         if (outcome.Status == MoveJobStatus.Success && magazinePublication is not null)
             magazinePublisher!.Complete(magazinePublication);
 
@@ -759,9 +784,31 @@ public sealed class TaskTransitionService
         // lane - not where the user dropped it. Apply the slot after the
         // folder is on disk so the lane scan sees the moved job in its
         // new state when it rewrites every sibling's order field.
-        if (outcome.Status == MoveJobStatus.Success && targetIndex.HasValue && fromState != targetState)
+        // Inside a lane the slot is the whole request (AGT-5452): a slot that
+        // could not be applied is an error there. After a change of lane the
+        // move itself has landed, so its answer stays a success.
+        // MoveJob returns early without checking the guard when the target
+        // lane was already reached, including by a move that won the race.
+        var guarded = acquireMoveGuard is not null && outcome.EnteredLaneAtUtc is null;
+        if (outcome.Status == MoveJobStatus.Success && (targetIndex.HasValue || guarded))
         {
-            _states.SetOrderInLane(jobId, watchPath, targetIndex.Value);
+            var insideLane = outcome.EnteredLaneAtUtc is null;
+            using var laneLock = guarded ? _states.TryAcquireLaneMutation(info.WatchPath) : null;
+            if (guarded && laneLock is null)
+                return new MoveJobOutcome(MoveJobStatus.DirectoryLocked, "The lane is busy. Retry the reorder.");
+            var current = guarded ? _states.FindJobForLaneMutation(jobId, info.WatchPath) : info;
+            using var orderGuard = guarded && current?.State == targetState ? acquireMoveGuard!(current) : null;
+            if (guarded && orderGuard is null)
+                return new MoveJobOutcome(MoveJobStatus.SourceStateMismatch, "The card changed before the reorder.");
+            if (targetIndex is { } index)
+            {
+                var placed = _states.SetOrderInLane(jobId, watchPath, index,
+                    expectedState: insideLane ? targetState : null);
+                if (!placed && insideLane)
+                    return new MoveJobOutcome(MoveJobStatus.Failure,
+                        $"{info.Key ?? info.Id} could not be placed at position {index} in {targetState}.",
+                        info.FolderPath);
+            }
         }
 
         if (outcome.Status == MoveJobStatus.Success && fromState != targetState)
@@ -792,6 +839,9 @@ public sealed class TaskTransitionService
                     if (acceptanceLineage?.Admission == AcceptanceLineageAdmission.AcceptOnDeliveryEvidence)
                         RecordAcceptanceWithoutRunAttempt(
                             accepted, cause, reason, acceptanceLineage, completionIntegrationStatus);
+                    if (docsOnlyEvidence is { Satisfied: true } && _timeline is not null)
+                        DocsOnlyAcceptanceEvidenceReader.Record(_timeline, accepted.FolderPath, docsOnlyEvidence,
+                            cause ?? TimelineActors.System);
                 }
             }
 
@@ -827,12 +877,24 @@ public sealed class TaskTransitionService
             // task/<id> tip + integration head at this lane crossing so the board
             // can graph "where does this work live" historically. Best-effort and
             // fully guarded inside the service - it runs after the move has landed,
-            // so it can never undo the transition. Re-find post-move so the record
-            // is written to the folder's new location with fresh provenance.
+            // so it can never undo the transition. AGT-5318: the request pins the
+            // refs from the ref files; the Git reads and the task.json write run
+            // after the answer, in move order, through the durable follow-up queue.
             if (_provenance != null && !suppressProductExecution)
             {
-                var anchored = _scanner.FindJob(jobId, watchPath);
-                if (anchored != null) _provenance.RecordTransition(anchored, targetState);
+                using var provenanceSpan = TaskSwitchTrace.Span("move.provenance");
+                // A folder that kept its path (flat layout) needs no lookup.
+                var movedFolder = outcome.NewFolderPath ?? info.FolderPath;
+                var anchored = WatchPathComparison.PathsEqual(movedFolder, info.FolderPath)
+                    ? info with { State = targetState }
+                    : _scanner.FindJob(jobId, watchPath);
+                if (anchored != null)
+                {
+                    var anchor = _provenance.CaptureAnchor(anchored, targetState,
+                        outcome.EnteredLaneAtUtc ?? _time.GetUtcNow().UtcDateTime);
+                    if (!EnqueueFollowUp(anchored, TaskMoveFollowUpKinds.Provenance, targetState, anchor.AtUtc, anchor))
+                        _provenance.CompleteTransition(anchored, anchor);
+                }
             }
 
             if (targetState == TaskStates.Completed && autoPushStrategy != AutoPushStrategies.Never && !isReadOnly)
@@ -856,6 +918,7 @@ public sealed class TaskTransitionService
 
             try
             {
+                using var events = TaskSwitchTrace.Span("move.events");
                 OnJobMoved?.Invoke(projectName, jobId, fromState, targetState);
             }
             catch (Exception ex)
@@ -865,6 +928,14 @@ public sealed class TaskTransitionService
 
             if (targetState == TaskStates.Archive)
                 TriggerBranchReclaimAfterArchive(jobId, watchPath, projectName, info);
+
+            // AGT-5487: the lane is written, so the publication of this card's
+            // delivery either sees the new lane or has recorded its start.
+            outcome = outcome with
+            {
+                Notice = AgentStudio.Integration.DeliveryLaneRule.MoveNotice(
+                    info, targetState, cause, outcome.NewFolderPath ?? info.FolderPath, _timeline),
+            };
         }
 
         return pendingIntentSupersedeFailed
@@ -902,7 +973,28 @@ public sealed class TaskTransitionService
         // already relocated the folder, so re-resolve it post-move for the
         // timeline echo.
         var archivedFolderPath = _scanner.FindJob(jobId, watchPath)?.FolderPath;
+        // AGT-5318: the reclaim deletes refs (and may reach origin); it runs
+        // after the answer, behind this card's provenance anchor.
+        if (EnqueueFollowUp(info with { FolderPath = archivedFolderPath ?? info.FolderPath, State = TaskStates.Archive },
+                TaskMoveFollowUpKinds.BranchReclaim, TaskStates.Archive, _time.GetUtcNow().UtcDateTime,
+                repositoryRoot: repoRoot, taskKey: taskKey))
+            return;
         _branchReclaim.ReclaimAfterArchive(projectName, repoRoot, taskKey, archivedFolderPath);
+    }
+
+    /// <summary>
+    /// Hands lane-move work that does not decide about the move to the durable
+    /// follow-up queue (AGT-5318). False without a queue or when the follow-up
+    /// could not be written; the caller then runs the work in the request.
+    /// </summary>
+    private bool EnqueueFollowUp(TaskInfo card, string kind, string lane, DateTime atUtc,
+        TaskProvenanceAnchor? anchor = null, string? repositoryRoot = null, string? taskKey = null)
+    {
+        using var span = TaskSwitchTrace.Span("move.deferred-enqueue");
+        return _services?.GetService<TaskMoveFollowUpQueue>() is { } queue
+            && queue.TryEnqueue(new TaskMoveFollowUp(Guid.NewGuid().ToString("N"), 0, kind,
+                card.ProjectName, card.WatchPath, card.Id, taskKey ?? card.Key ?? card.TaskKey, card.FolderPath,
+                lane, atUtc, anchor, repositoryRoot));
     }
 
     private bool HasFailedIntegrationRound(string folderPath)
@@ -1083,12 +1175,28 @@ public sealed class TaskTransitionService
         public static SettledRunRecoveryPreparation None { get; } = new(null, null);
     }
 
+    // Only the historical boot migration uses a receipt. The explicit operator
+    // repair still checks every eligible document. Include watched roots so an
+    // installation adding a legacy project runs the migration for it too.
+    internal void BackfillResultsOnBoot(string? root)
+    {
+        var receipt = new StartupMigrationReceipt(root, _scanner, "result-document-backfill-v1");
+        if (receipt.Completed)
+        {
+            _logger.LogInformation("result-document-backfill already complete");
+            return;
+        }
+        var result = BackfillMissingResultDocuments();
+        if (result.Failures.Count > 0)
+            throw new IOException($"Result migration left {result.Failures.Count} card(s) to retry.");
+        receipt.Complete();
+    }
+
     /// <summary>
     /// One-time, idempotent operator repair for legacy accepted cards whose
     /// Result tab is empty or still shows a scaffold over a real prior result.
     /// Existing non-scaffold status documents are preserved.
-    /// The startup caller invokes this once per process; subsequent boots are
-    /// no-ops because every repaired card now owns a marked status.md.
+    /// Startup records completion only after all candidates succeeded.
     /// </summary>
     public ResultDocumentBackfillOutcome BackfillMissingResultDocuments(DateTime? nowUtc = null)
     {
@@ -1146,38 +1254,34 @@ public sealed class TaskTransitionService
             }
         }
 
-        foreach (var task in missing)
+        foreach (var (task, stale) in missing.Select(task => (task, false))
+                     .Concat(staleScaffolds.Select(task => (task, true))))
         {
-            var integration = integrationByKey.GetValueOrDefault(
+            // The state may have changed since the background pass batched its
+            // integration lookup. Respect the same lane and Result locks as a
+            // foreground transition. Contention keeps this boot retryable.
+            using var lane = _states.TryAcquireLaneMutation(task.WatchPath);
+            if (lane is null || !TaskJsonFile.TryReadStringField(task.FolderPath, "state", _logger, out var current)
+                || (current is not null && current != task.State))
+            {
+                failures.Add($"{task.TaskKey}: lane changed or unavailable");
+                continue;
+            }
+
+            var integration = stale ? null : integrationByKey.GetValueOrDefault(
                 task.TaskKey,
                 _integrationStatus == null
                     ? "Not computed (integration projection unavailable)"
                     : "Unknown (integration projection unavailable for this card)");
-            if (TryEnsureResultDocument(
-                    task,
-                    task.State,
-                    operatorBackfill: true,
-                    refreshOwnedScaffold: false,
-                    at,
-                    integration,
-                    out var error))
+            lock (ResultVersionStore.StatusLock(Path.Combine(task.FolderPath, "status.md")))
             {
-                repaired++;
+                if (TryEnsureResultDocument(task, task.State,
+                        operatorBackfill: !stale, refreshOwnedScaffold: stale,
+                        at, integration, out var error))
+                    repaired++;
+                else
+                    failures.Add($"{task.TaskKey}: {error}");
             }
-            else
-            {
-                failures.Add($"{task.TaskKey}: {error}");
-            }
-        }
-
-        foreach (var task in staleScaffolds)
-        {
-            if (TryEnsureResultDocument(task, task.State,
-                    operatorBackfill: false, refreshOwnedScaffold: true,
-                    at, integrationReferenceOverride: null, out var error))
-                repaired++;
-            else
-                failures.Add($"{task.TaskKey}: {error}");
         }
 
         if (repaired > 0)
@@ -1211,7 +1315,12 @@ public sealed class TaskTransitionService
         {
             var intent = task.PendingIntent;
             var stashedIntent = _mutations.ReadStashedPendingIntent(task.FolderPath);
-            if (intent is null && stashedIntent is null) continue;
+            if (intent is null && stashedIntent is null)
+            {
+                if (!DeliveryFailureEvidence.FinishDeferredClear(task.FolderPath))
+                    failures.Add($"{task.TaskKey}: gate-receipt-cleanup-failed");
+                continue;
+            }
             inspected++;
             var stashedForReconciliation = false;
             try
@@ -1822,16 +1931,24 @@ public sealed class TaskTransitionService
         CancellationToken ct,
         bool requireCoveringPublicationProof = false,
         bool requireVerifiedPublication = false,
-        bool queuedRound = false)
+        bool queuedRound = false,
+        PreparedPublication? preparedPublication = null)
     {
         var fromState = info.State;
         var acceptanceLineage = acceptsIntegratedDelivery
-            ? DecideAcceptanceLineage(info, operatorOverride)
+            ? TaskSwitchTrace.Run("admission.lineage", () => DecideAcceptanceLineage(info, operatorOverride))
             : null;
         CompletionContentFacts? contentEvidence = null;
         CompletionContentDecision? contentDecision = null;
         TransitionAdmission Refuse(string stage, MoveJobOutcome outcome)
             => new(info, acceptanceLineage, contentEvidence, contentDecision, null, null, stage, outcome);
+
+        if (targetState == TaskStates.Completed && targetState != fromState
+            && _services?.GetService<DesignReviewDecisions>() is { } design
+            && TaskSwitchTrace.Run("admission.design", () => design.ForDelivery(info, _attemptAuthority))
+                .FirstOrDefault(item => item.BlocksAcceptance) is { } blocker)
+            return Refuse(CompletionAdmissionStages.Decision,
+                new MoveJobOutcome(MoveJobStatus.DesignDecisionRequired, blocker.Message) { DesignDecision = blocker });
 
         // AGT-3076: the content verdict lives in the same authority store as
         // the lost RunAttempt, so the content gaps would only be symptoms.
@@ -1842,7 +1959,8 @@ public sealed class TaskTransitionService
                 new MoveJobOutcome(MoveJobStatus.IntegrationFailed, acceptanceLineage.Message, info.FolderPath));
         if (targetState == TaskStates.Completed && fromState != TaskStates.Completed)
         {
-            contentEvidence = CompletionContentEvidence.Read(info, _attemptAuthority);
+            contentEvidence = TaskSwitchTrace.Run("admission.content",
+                () => CompletionContentEvidence.Read(info, _attemptAuthority));
             contentDecision = CompletionContentPolicy.Decide(contentEvidence with
             {
                 OperatorOverride = operatorOverride,
@@ -1871,8 +1989,8 @@ public sealed class TaskTransitionService
         var recordedContainment = false;
         if ((targetState == TaskStates.HumanReview && fromState == TaskStates.AutoReview
              || targetState == TaskStates.Completed && (fromState == TaskStates.HumanReview || queuedRound))
-            && BatchGateReleaseFailure(info, ct, out recordedContainment,
-                repairContainedFallback: !preview && fromState == TaskStates.HumanReview, preview) is { } batchFailure)
+            && TaskSwitchTrace.Run("admission.batch-gate", () => BatchGateReleaseFailure(info, ct, out recordedContainment,
+                repairContainedFallback: !preview && fromState == TaskStates.HumanReview, preview, preparedPublication)) is { } batchFailure)
             return Refuse(CompletionAdmissionStages.BatchGate,
                 new MoveJobOutcome(MoveJobStatus.IntegrationFailed, batchFailure, info.FolderPath));
         // AGT-3139: the containment mapping is integration evidence. The status
@@ -1881,12 +1999,24 @@ public sealed class TaskTransitionService
             && contained.State == fromState)
             info = contained;
 
+        // AGT-5691: every check of this admission reads the same integration
+        // status; nothing between them writes to the card or the repository.
+        TaskIntegrationStatus? integrationStatus = null;
+        var integrationRead = false;
+        TaskIntegrationStatus? Integration()
+        {
+            if (integrationRead) return integrationStatus;
+            integrationStatus = TaskSwitchTrace.Run("admission.integration", () => ReadIntegrationForAcceptance(info, preview));
+            integrationRead = true;
+            return integrationStatus;
+        }
+
         // Human acceptance is a quality decision, never an integration trigger.
         // Coding deliveries must already be present in the effective integration
         // branch. This check retains current-attempt lineage validation and
         // refuses a stale, failed, or pending delivery without invoking Git.
         if (acceptsIntegratedDelivery
-            && ValidateIntegratedAcceptance(info, settings, operatorOverride, acceptanceLineage, preview, requireCoveringPublicationProof,
+            && ValidateIntegratedAcceptance(info, settings, operatorOverride, acceptanceLineage, Integration, requireCoveringPublicationProof,
                 requireVerifiedPublication) is { } integrationRefusal)
             return Refuse(acceptanceLineage?.Admission == AcceptanceLineageAdmission.Refuse
                     ? CompletionAdmissionStages.Lineage : CompletionAdmissionStages.IntegrationMissing,
@@ -1913,15 +2043,15 @@ public sealed class TaskTransitionService
         if (targetState == TaskStates.Completed
             && fromState != TaskStates.Completed)
         {
-            completionIntegrationStatus = ReadIntegrationForAcceptance(info, preview);
-            completionContract = DecideCompletionContract(
+            completionIntegrationStatus = Integration();
+            completionContract = TaskSwitchTrace.Run("admission.contract", () => DecideCompletionContract(
                 info,
                 settings,
                 integrationRequired,
                 operatorOverride,
                 reason,
                 cause ?? (operatorOverride ? "operator:unspecified" : null),
-                completionIntegrationStatus);
+                completionIntegrationStatus));
             // Every completion needs a delivery claim, including automated
             // transitions when the legacy guarded-delivery setting is off.
             if (!completionContract.Accepted || completionContract.Claim is null)
@@ -1983,7 +2113,8 @@ public sealed class TaskTransitionService
             };
         }
         var boundCompletionClaim = contentClaim is null
-            ? null : BindCompletionClaim(info, contentClaim, preview, completionIntegrationStatus);
+            ? null : TaskSwitchTrace.Run("admission.claim",
+                () => BindCompletionClaim(info, contentClaim, preview, completionIntegrationStatus));
         if (_guardedDelivery && targetState == TaskStates.Completed && integrationRequired
             && contentDecision?.Overridden != true
             && (boundCompletionClaim?.Basis != CompletionClaimBases.IntegratedDelivery
@@ -2021,7 +2152,7 @@ public sealed class TaskTransitionService
         }
     }
 
-    private AcceptanceLineageDecision? DecideAcceptanceLineage(TaskInfo reviewed, bool operatorOverride)
+    internal AcceptanceLineageDecision? DecideAcceptanceLineage(TaskInfo reviewed, bool operatorOverride)
     {
         var reviewSubject = TaskIntegrationStatusService.CurrentReviewSubject(reviewed);
         if (reviewSubject is null || _attemptAuthority is null) return null;
@@ -2044,7 +2175,7 @@ public sealed class TaskTransitionService
         ProjectSettings settings,
         bool operatorOverride,
         AcceptanceLineageDecision? lineage,
-        bool preview,
+        Func<TaskIntegrationStatus?> integration,
         bool requireCoveringPublicationProof, bool requireVerifiedPublication)
     {
         // A lineage refusal is a decision about this card, never a server
@@ -2057,7 +2188,7 @@ public sealed class TaskTransitionService
                 reviewed.FolderPath);
         }
 
-        var status = ReadIntegrationForAcceptance(reviewed, preview);
+        var status = integration();
         var verification = status?.Verification;
         if (IsIntegratedForAcceptance(status))
         {
@@ -2112,25 +2243,15 @@ public sealed class TaskTransitionService
         };
     }
 
+    internal bool HasAcceptanceBatchGateRefusal(TaskInfo task, CancellationToken ct)
+        => BatchGateReleaseFailure(task, ct, out _, repairContainedFallback: false, preview: true) is not null;
+
     private string? BatchGateReleaseFailure(TaskInfo task, CancellationToken ct,
-        out bool recordedContainment, bool repairContainedFallback, bool preview = false)
+        out bool recordedContainment, bool repairContainedFallback, bool preview = false, PreparedPublication? prepared = null)
     {
         recordedContainment = false;
-        AgentStudio.Gates.BatchGateOwnership? ownership;
-        try { ownership = AgentStudio.Gates.BatchGateOwnershipStore.Read(task.FolderPath); }
-        catch { return "batch-gate-evidence-missing"; }
-        if (ownership is null) return null;
-        if (_attemptAuthority is null || _batchGateStore is null)
-            return "batch-gate-evidence-missing";
-        // Same identity rule as the batch gate: the first key the authority knows.
-        var authorityKey = new[] { task.Key, task.TaskKey, task.Id }
-            .Where(value => !string.IsNullOrWhiteSpace(value))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .FirstOrDefault(value => !_attemptAuthority.GetTaskProjection(value!).LegacyTask)
-            ?? task.Key ?? task.Id;
-        var projection = _attemptAuthority.GetTaskProjection(authorityKey);
-        var failure = AgentStudio.Gates.BatchGateOwnershipStore.ReleaseFailure(
-            ownership, projection, _batchGateStore, task.FolderPath);
+        var failure = ReadBatchGateFailure(task, out var ownership, out var projection, out var authorityKey);
+        if (ownership is null || projection is null) return failure;
         if (failure is null)
         {
             if (!preview && ownership.ContainedInSha is not null
@@ -2147,18 +2268,25 @@ public sealed class TaskTransitionService
         {
             var repo = _git.ResolveRepoRootForWatchPath(task.WatchPath);
             if (repo is null) return failure;
-            var tip = _git.FetchBatchIntegrationTip(repo, ownership.Subject.IntegrationBranch, ct);
+            // A branch fetched before the claim gate needs no network call under it.
+            var branch = ownership.Subject.IntegrationBranch;
+            var tip = PublishedTipPolicy.Decide(prepared, branch) switch
+            {
+                PublishedTipSource.Remote => _git.FetchBatchIntegrationTip(repo, branch, ct),
+                PublishedTipSource.LastFetch => _git.GetBranchTip(repo, $"origin/{branch}"),
+                _ => null,
+            };
             if (tip is null || !_git.IsDeliveryPublished(repo, ownership.Subject.ResultSha, tip))
                 return failure;
             // The review and marker can both change while the network fetch runs.
-            projection = _attemptAuthority.GetTaskProjection(authorityKey);
+            projection = _attemptAuthority!.GetTaskProjection(authorityKey);
             if (!AgentStudio.Gates.BatchGateOwnershipStore.IsCurrentGeneration(
                     ownership, projection)) return failure;
             var contained = AgentStudio.Gates.BatchGateOwnershipStore.TryRecordContainment(
                 task.FolderPath, ownership, tip, _time);
             if (contained is null) return failure;
             var release = AgentStudio.Gates.BatchGateOwnershipStore.ReleaseFailure(
-                contained, projection, _batchGateStore, task.FolderPath);
+                contained, projection, _batchGateStore!, task.FolderPath);
             if (release is null) recordedContainment = RecordContainmentMapping(task, contained);
             return release;
         }
@@ -2168,6 +2296,31 @@ public sealed class TaskTransitionService
                 "Batch gate containment repair failed for {TaskKey}", task.TaskKey);
             return failure;
         }
+    }
+
+    /// <summary>
+    /// The release failure of the card's batch gate as its files and the attempt
+    /// authority say it. Null facts mean that the card has no readable marker.
+    /// </summary>
+    private string? ReadBatchGateFailure(TaskInfo task, out AgentStudio.Gates.BatchGateOwnership? ownership,
+        out AttemptAuthorityProjection? projection, out string authorityKey)
+    {
+        (ownership, projection, authorityKey) = (null, null, task.Key ?? task.Id);
+        try { ownership = AgentStudio.Gates.BatchGateOwnershipStore.Read(task.FolderPath); }
+        catch { return "batch-gate-evidence-missing"; }
+        if (ownership is null) return null;
+        if (_attemptAuthority is null || _batchGateStore is null)
+            return "batch-gate-evidence-missing";
+        // Same identity rule as the batch gate: the first key the authority knows.
+        var attempts = _attemptAuthority;
+        authorityKey = new[] { task.Key, task.TaskKey, task.Id }
+            .Where(value => !string.IsNullOrWhiteSpace(value))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault(value => !attempts.GetTaskProjection(value!).LegacyTask)
+            ?? task.Key ?? task.Id;
+        projection = attempts.GetTaskProjection(authorityKey);
+        return AgentStudio.Gates.BatchGateOwnershipStore.ReleaseFailure(
+            ownership, projection, _batchGateStore, task.FolderPath);
     }
 
     /// <summary>
@@ -2258,6 +2411,30 @@ public sealed class TaskTransitionService
     }
 
     /// <summary>
+    /// AGT-5228: the <c>docs-only</c> acceptance evidence of a Human Review
+    /// card, or null when it cannot be read. The operator accept path, the
+    /// acceptance rail and the team acceptance right read it here.
+    /// </summary>
+    internal DocsOnlyAcceptanceEvidence? ReadDocsOnlyEvidence(TaskInfo info, TaskIntegrationStatus? integration = null)
+    {
+        try
+        {
+            // Only a documentation page is read from the reviewed commit.
+            return DocsOnlyAcceptanceEvidenceReader.Read(info, _attemptAuthority,
+                integration ?? _integrationStatus?.ReadForAcceptance(info),
+                (sha, path) => _git.ResolveRepoRootForWatchPath(info.WatchPath) is { } repository
+                    ? _git.GetFileAtCommitCached(repository, sha, path) : null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+                                       or System.ComponentModel.Win32Exception)
+        {
+            // The evidence class only annotates an admitted acceptance; it never decides this move.
+            _logger.LogWarning(ex, "docs-only-evidence-read-failed project={Project} job={JobId}", info.ProjectName, info.Id);
+            return null;
+        }
+    }
+
+    /// <summary>
     /// AGT-3098 - undoes a claim staged for a move that did not land. The card
     /// keeps the claim it had before, or none.
     /// </summary>
@@ -2269,15 +2446,17 @@ public sealed class TaskTransitionService
             return;
         }
         TaskJsonFile.RemoveField(info.FolderPath, "completionClaim", _logger);
-        _scanner.InvalidateCache();
-        _scanner.PublishCoreFromKnownFolder(info.FolderPath);
+        _scanner.PublishRoutingFromKnownFolder(info.FolderPath);
     }
 
     private TaskCompletionClaim BindCompletionClaim(TaskInfo reviewed, TaskCompletionClaim claim,
-        bool preview, TaskIntegrationStatus? previewStatus)
+        bool preview, TaskIntegrationStatus? admittedStatus)
     {
         var subject = TaskIntegrationStatusService.CurrentReviewSubject(reviewed);
-        var status = preview ? previewStatus : _integrationStatus?.BuildLookup([reviewed]).GetValueOrDefault(reviewed.TaskKey);
+        // The admission has just read this status for a card in Human Review.
+        var status = preview || reviewed.State == TaskStates.HumanReview
+            ? admittedStatus
+            : _integrationStatus?.BuildLookup([reviewed]).GetValueOrDefault(reviewed.TaskKey);
         var latest = reviewed.Commits
             .Where(TaskCommitSupersession.IsEffectiveDelivery)
             .OrderBy(commit => commit.DeliveryGeneration ?? 0)
@@ -2423,6 +2602,35 @@ public sealed class TaskTransitionService
         return "Acceptance needs a passing verification gate for this delivery; the integration verification check expected "
             + $"{IntegrationVerificationStates.Verified} gate evidence for a tree that contains it and found {found}. "
             + verification.Reason.Trim();
+    }
+
+    /// <summary>
+    /// The slow reads of an acceptance, done before the caller takes the claim
+    /// gate (AGT-5691). The integration facts are cached for the refs they were
+    /// read from. A card whose batch evidence does not match its delivery needs
+    /// the published branch from the remote; the result of that fetch is returned
+    /// for <see cref="MoveAsync"/>. Decides and writes nothing; the admission
+    /// checks every fact itself.
+    /// </summary>
+    internal PreparedPublication? PrepareAcceptance(TaskInfo card, CancellationToken ct)
+    {
+        if (card.State is not (TaskStates.HumanReview or TaskStates.Ready or TaskStates.Escalated)) return null;
+        try
+        {
+            ReadIntegrationForAcceptance(card, preview: true);
+            if (card.State != TaskStates.HumanReview
+                || ReadBatchGateFailure(card, out var ownership, out var projection, out _) is null
+                || ownership is null || projection is null
+                || !AgentStudio.Gates.BatchGateOwnershipStore.IsCurrentGeneration(ownership, projection)
+                || _git.ResolveRepoRootForWatchPath(card.WatchPath) is not { } repo) return null;
+            var branch = ownership.Subject.IntegrationBranch;
+            return new PreparedPublication(branch, _git.FetchBatchIntegrationTip(repo, branch, ct) is not null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "acceptance-preparation-failed task={TaskKey}", card.TaskKey);
+            return null;
+        }
     }
 
     private TaskIntegrationStatus? ReadIntegrationForAcceptance(TaskInfo job, bool preview)
@@ -2872,7 +3080,7 @@ public sealed class TaskTransitionService
         return outcome.Status switch
         {
             MoveJobStatus.Success =>
-                new BatchMoveItemResult { JobId = item.JobId, Status = "moved" },
+                new BatchMoveItemResult { JobId = item.JobId, Status = "moved", Message = outcome.Notice },
             MoveJobStatus.NotFound =>
                 new BatchMoveItemResult { JobId = item.JobId, Status = "not-found" },
             MoveJobStatus.TargetFolderExists =>

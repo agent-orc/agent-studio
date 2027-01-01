@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using AgentStudio.DecisionRecords;
 using AgentStudio.Operator;
 using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Projects;
@@ -160,7 +161,7 @@ public sealed partial class DecisionDeskActionTests : IDisposable
         var login = security.Login("desk.owner", Password, "desk-test", SecondFactorCodes.CurrentTotp(secret, _clock.GetUtcNow().UtcDateTime));
         owner = security.AuthenticateSession(login.SessionToken)!;
         _clock.Advance(TimeSpan.FromSeconds(30));
-        security.VerifyStepUp(owner, SecondFactorCodes.CurrentTotp(secret, _clock.GetUtcNow().UtcDateTime));
+        owner = security.ConfirmStepUp(owner, StepUpActions.OperatorApprovalDecide, SecondFactorCodes.CurrentTotp(secret, _clock.GetUtcNow().UtcDateTime));
         security.DecideOperatorApproval(approvalId, true, new DecideOperatorApprovalRequest(null), owner);
 
         var refused = await Receipt(Command(client, "accept-with-reason", detail, approval: approvalId), HttpStatusCode.Conflict);
@@ -207,6 +208,10 @@ public sealed partial class DecisionDeskActionTests : IDisposable
         Assert.Contains(recovered.Evidence, link => link.Href == recovered.Timeline);
         Assert.Equal(id, (await Receipt(Command(retry, "send-back", detail, instruction: instruction), HttpStatusCode.OK)).Id);
         Assert.Contains(instruction, Find(restarted).PendingIntent!.Prompt);
+        Assert.NotNull(recovered.DecisionId);
+        var cost = await retry.GetFromJsonAsync<StudioDecisionCost>($"/api/decision-records/{recovered.DecisionId}/cost");
+        var round = Assert.Single(cost!.Consequences.Items);
+        Assert.Equal(("round", id), (round.Kind, round.Id));
         Assert.Single(Events(restarted), row => row.Kind == TimelineEventKinds.HumanReviewDecided);
         Assert.Single(Events(restarted), row => row.Kind == TimelineEventKinds.LaneChanged
             && row.Details?.GetValueOrDefault("operationId") == id);
@@ -375,7 +380,7 @@ public sealed partial class DecisionDeskActionTests : IDisposable
         bool failAppliedReceipt = false, bool failPendingIntent = false, bool failEffectCheckpoint = false)
     {
         Directory.CreateDirectory(Repository);
-        var host = new TestHostFactory().WithWebHostBuilder(builder =>
+        var host = new TestHostFactory { SharedStateRoot = Path.Combine(_root, "state") }.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>

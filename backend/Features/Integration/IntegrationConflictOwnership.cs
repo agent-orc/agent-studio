@@ -395,16 +395,16 @@ public sealed partial class IntegrationConflictOwnership(TaskScannerService scan
         return fallback;
     }
 
-    /// <summary>The resolution of the same conflict that holds the repair card's saved delivery.</summary>
+    /// <summary>The resolution of the same conflict that holds the card's saved delivery.</summary>
     internal ContinuationBaseRecord? ResolutionForContinue(TaskInfo card, string branch, ContinuationBaseRecord pin)
     {
-        if (!IsRepair(card)) return null;
         try
         {
             var conflict = ForClaim(card, branch, pin)?.Conflict;
             return conflict is { Publication: null, Candidate: null, SupersededBy: null,
                     Resolution: { CommitSha.Length: > 0, Ref.Length: > 0, AttemptId.Length: > 0 } resolution }
-                && conflict.RepairCardId == card.Id && conflict.Owner?.CardId == card.Id
+                && (conflict.OriginalCardId == card.Id || conflict.RepairCardId == card.Id)
+                && conflict.Owner?.CardId == card.Id
                 && !MatchesResolution(pin, resolution) ? resolution : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -534,10 +534,13 @@ public sealed partial class IntegrationConflictOwnership(TaskScannerService scan
         }
     }
 
+    internal bool HasPublicationLink(TaskInfo card)
+        => IsRepair(card) || File.Exists(Path.Combine(card.FolderPath, QuarantineFile))
+            || File.Exists(SelectedPath(card));
+
     internal LinkedIntegrationConflict? ForDelivery(TaskInfo card, string branch)
     {
-        if (!IsRepair(card) && !File.Exists(Path.Combine(card.FolderPath, QuarantineFile))
-            && !File.Exists(SelectedPath(card))) return null;
+        if (!HasPublicationLink(card)) return null;
         var subject = ReviewSubjectStore.Read(card.FolderPath);
         var selected = ForClaim(card, branch)?.Conflict;
         if (subject is null)
@@ -662,5 +665,8 @@ public sealed partial class IntegrationConflictOwnership(TaskScannerService scan
     }
 
     private static void Write<T>(string path, T value)
-        => new AtomicJsonFileWriter().ReplaceExisting(path, JsonSerializer.Serialize(value, Json));
+    {
+        new AtomicJsonFileWriter().ReplaceExisting(path, JsonSerializer.Serialize(value, Json));
+        SidecarFileGeneration.MarkFolderChanged(path);
+    }
 }

@@ -11,20 +11,18 @@ export {
   formatTokenCostDisplay,
   formatTokenCostUsd,
   incompleteTokenCostLabel,
-  tokenPriceGapReason,
-} from './token-cost-tooltip.util';
+} from '../../domain/tokens/token-cost-tooltip.util';
 export type {
   TokenCostDisplayOptions,
   TokenCostTooltipOptions,
   TokenPricingGap,
-} from './token-cost-tooltip.util';
+} from '../../domain/tokens/token-cost-tooltip.util';
 export { formatCompactTokens, formatCompactUsd } from './token-number-format.util';
 export {
   RecordedModelUsageGroupingStore,
   DEFAULT_MODEL_USAGE_GROUPING_THRESHOLD,
 } from './services/recorded-model-usage-grouping.store';
 export type {
-  TaskTokenCall,
   TaskTokenSummary,
   TokenSummaryByModel,
   TokenSummaryByProject,

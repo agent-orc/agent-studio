@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "studio/design",
+  "version": "1.0.0",
+  "kind": "area-best-practice",
+  "ownerRoleId": "design-lead",
+  "roles": [
+    "developer",
+    "design-lead"
+  ],
+  "triggers": {
+    "anyOf": [
+      {
+        "paths": [
+          "frontend/**",
+          "docs/quality/design/**"
+        ]
+      }
+    ],
+    "modes": [
+      "coding",
+      "concept"
+    ]
+  },
+  "deliveryFiles": [],
+  "generatedFrom": "docs/quality/design/studio-design-rules.md"
+}

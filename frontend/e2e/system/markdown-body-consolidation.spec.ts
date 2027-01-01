@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { api } from '../helpers/api';
 import { createJob, listJobs } from '../helpers/jobs';
+import { openPane } from '../helpers/task-panes';
 
 /**
  * Markdown typography consolidation — regression coverage.
@@ -166,6 +167,7 @@ test.describe('Markdown typography consolidation', () => {
       await expect(promptBody).toHaveClass(/markdown-body/);
 
       // Protocol: only assert when the chosen job carries a status.md.
+      await openPane(page, 'result');
       const protocolTab = page.getByTestId('inspector-tab-protocol');
       const protocolRendered = page.getByTestId('results-rendered');
       let protocolVisible = false;

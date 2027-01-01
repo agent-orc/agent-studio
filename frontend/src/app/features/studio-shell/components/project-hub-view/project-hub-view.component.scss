@@ -23,6 +23,14 @@
 
 .project-area > a { color: var(--studio-link-ink); }
 
+/* The Wiki section brings its own three-pane layout and scrolling. */
+.project-area--wiki {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--studio-bg-editor);
+}
+
 .releases-link {
   display: flex;
   align-items: center;

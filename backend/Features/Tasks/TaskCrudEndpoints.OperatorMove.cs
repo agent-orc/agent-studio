@@ -1,3 +1,4 @@
+using AgentStudio.Review;
 using static AgentStudio.Tasks.TaskEndpointHelpers;
 
 namespace AgentStudio.Tasks;
@@ -17,16 +18,31 @@ public static partial class TaskCrudEndpoints
         bool requireCoveringPublicationProof = false, bool fenceSourceGeneration = false,
         bool requireVerifiedPublication = false)
     {
+        expectedState ??= request.ExpectedSourceState;
+        var attention = context.RequestServices.GetRequiredService<AgentStudio.Operator.OperatorCoordinationStore>();
+        // The slow Git reads of an acceptance run before the gate. The admission
+        // under the gate decides from its own reads, which then cost only what
+        // changed in between (AGT-5691). A move that the lane or the card's
+        // lease refuses anyway prepares nothing; the gate gives that answer.
+        PreparedPublication? preparedPublication = null;
+        if (request.TargetState == TaskStates.Completed)
+            using (TaskSwitchTrace.Span("move.prepare"))
+                if (scanner.FindCurrentJob(jobId, watchPath) is { } ahead
+                    && (expectedState is null || ahead.State == expectedState)
+                    && CheckCardWriteCoordination(context, ahead, attention, requireRevision: false) is null)
+                    preparedPublication = transitions.PrepareAcceptance(ahead, ct);
         // Completion and claim use this same gate. Keep the lane move and its
         // authority decision in one ordering so neither can settle in between.
-        await LeaseEndpoints.ClaimGate.WaitAsync(ct);
+        using (TaskSwitchTrace.Span("lock.claim-gate"))
+            await LeaseEndpoints.ClaimGate.WaitAsync(ct);
+        // AGT-5318: the stage breakdown of the timing line names each part.
+        var checks = TaskSwitchTrace.Span("move.checks");
         try
         {
-            var card = scanner.FindJob(jobId, watchPath);
+            var card = scanner.FindCurrentJob(jobId, watchPath);
             if (card is null) return Results.NotFound();
             if (approvalItemGuard?.Invoke(card) is { } batchRefusal) return batchRefusal;
             if (beforeMove is not null && await beforeMove(card) is { } refusal) return refusal;
-            expectedState ??= request.ExpectedSourceState;
             if (request.RequireUnstarted && (card.ExecutionLocation?.StartedAt is not null || card.SessionChain.Count > 0
                 || card.SessionName is not null || card.LastUsage is not null || card.Commits.Count > 0
                 || authority.GetTaskProjection(card.Key ?? card.TaskKey).CurrentRunAttempt is not null))
@@ -42,7 +58,6 @@ public static partial class TaskCrudEndpoints
                 if (request.TargetState != TaskStates.Archive || !request.RequireUnstarted || recutPermit is null)
                     return Results.Conflict(new { error = "recut-archive-refused" });
             }
-            var attention = context.RequestServices.GetRequiredService<AgentStudio.Operator.OperatorCoordinationStore>();
             var actor = AgentStudio.Operator.OperatorEndpoints.Actor(context);
             var owner = context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human
                 && human.User.Role == StudioRoles.Owner;
@@ -76,18 +91,25 @@ public static partial class TaskCrudEndpoints
             var intent = RunDispositionPolicy.ParseMoveIntent(request.RunIntent);
             var toBacklog = request.TargetState == TaskStates.Backlog;
             var revokeToBacklog = toBacklog && intent == RunMoveIntent.Revoke;
-            // Remote claims normally use the visible card key. Older callers
-            // can still hold a lease under the storage key.
-            var live = request.TargetState != card.State
-                ? (toBacklog && card.Key is { } key ? leases.Peek(key).Lease : null)
-                    ?? leases.Peek(card.TaskKey).Lease
-                : null;
-            var backlogRun = revokeToBacklog
-                ? authority.GetTaskProjection(live?.TaskKey ?? card.Key ?? card.TaskKey).CurrentRunAttempt
+            // AGT-5331: a move out of Progress takes the card's run with it,
+            // whatever the target lane is.
+            var revokeFromProgress = intent == RunMoveIntent.Revoke
+                && card.State == TaskStates.Progress && request.TargetState != card.State;
+            var held = leases.FindLive(card);
+            var live = request.TargetState != card.State ? held.Lease : null;
+            var currentRun = revokeToBacklog || revokeFromProgress
+                ? authority.GetTaskProjection(held.Key).CurrentRunAttempt
                     ?? authority.GetTaskProjection(card.TaskKey).CurrentRunAttempt
                 : null;
             if (live is not null && intent is null)
+            {
+                // Report the stale delivery before asking for intent that acceptance cannot supply.
+                if (request.TargetState == TaskStates.Completed
+                    && transitions.DecideAcceptanceLineage(card, request.OperatorOverride)
+                        is { Check: ReviewSubjectAttemptCheck.Stale } lineage)
+                    return MoveResult(new MoveJobOutcome(MoveJobStatus.IntegrationFailed, lineage.Message, card.FolderPath));
                 return Results.BadRequest(new { error = "Moving a card with a live remote run requires runIntent: revoke or steer." });
+            }
             if (live is not null && intent == RunMoveIntent.Steer
                 && card.PendingIntent?.RunIntent != "steer")
                 return Results.BadRequest(new { error = "Steer requires a queued follow-up." });
@@ -111,12 +133,14 @@ public static partial class TaskCrudEndpoints
                     Reason = InterventionOwnerDecisionPolicy.Reason(request.Reason),
                 };
 
-            // Studio-op can promote with an operator API token. Preserve its
-            // service-account attribution and mark the authorized promotion.
+            // Preserve service-account attribution for legacy operator API
+            // tokens and accounts that hold operator authority.
             var transitionCause = request.TargetState == TaskStates.Ready
                 && card.State is TaskStates.Backlog or TaskStates.Preparation
                 && context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem]
-                    is ServiceAccountPrincipal { Origin: ServiceAccountOrigins.ApiToken }
+                    is ServiceAccountPrincipal serviceAccount
+                && (serviceAccount.Origin == ServiceAccountOrigins.ApiToken
+                    || ProjectAccessAuthorization.HasOperatorAuthority(context))
                     ? LaneChangeCauses.Promoted
                     : null;
             Task<MoveJobOutcome> Move() => transitions.MoveAsync(
@@ -131,9 +155,12 @@ public static partial class TaskCrudEndpoints
                 batchWithdrawalId: activeBatch?.BatchId,
                 operationId: operationId, requireCoveringPublicationProof: requireCoveringPublicationProof,
                 expectedSourceEnteredLaneAt: fenceSourceGeneration ? card.EnteredLaneAt : null,
-                requireVerifiedPublication: requireVerifiedPublication);
+                requireVerifiedPublication: requireVerifiedPublication,
+                preparedPublication: preparedPublication);
+            checks.Dispose();
             var moved = activeBatch is null ? await Move()
                 : await batchGuard.WithdrawAsync(activeBatch, Move);
+            using var followUp = TaskSwitchTrace.Span("move.follow-up");
             if (moved.Status != MoveJobStatus.Success
                 && TimelineActors.IsHuman(OperatorActor(context)))
                 timeline.Append(card.FolderPath, TimelineEventKinds.OwnerMoveRefused,
@@ -162,8 +189,8 @@ public static partial class TaskCrudEndpoints
             }
             // A lease can expire before the move while retaining finalization
             // custody. A settled run in Progress can still own the engine handoff.
-            var revokeRun = backlogRun is not null && (backlogRun.State == AttemptLifecycleState.Leased
-                || backlogRun.CompletionPending || card.State == TaskStates.Progress) ? backlogRun : null;
+            var revokeRun = currentRun is not null && (currentRun.State == AttemptLifecycleState.Leased
+                || currentRun.CompletionPending || card.State == TaskStates.Progress) ? currentRun : null;
             if (moved.Status == MoveJobStatus.Success && (revokeRun?.AttemptId ?? live?.AttemptId) is { } attemptId
                 && intent == RunMoveIntent.Revoke)
             {
@@ -185,7 +212,7 @@ public static partial class TaskCrudEndpoints
             if (moved.Status == MoveJobStatus.Success && owner)
                 await attention.OwnerActionAsync(card.TaskKey, card.ProjectName, actor, ct);
             if (moved.Status == MoveJobStatus.Success && request.TargetState == TaskStates.Ready)
-                WarnReadyWithPendingCompletion(leases, timeline, card.TaskKey,
+                WarnReadyWithPendingCompletion(leases, timeline, held.Key,
                     moved.NewFolderPath ?? scanner.FindJob(jobId, watchPath)?.FolderPath ?? card.FolderPath,
                     OperatorActor(context));
             if (operatorArchive && moved.Status == MoveJobStatus.Success)
@@ -194,6 +221,7 @@ public static partial class TaskCrudEndpoints
         }
         finally
         {
+            checks.Dispose();
             LeaseEndpoints.ClaimGate.Release();
         }
     }

@@ -1,9 +1,11 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 import { dismissDevErrorDialog, setTheme, type Theme } from '../helpers/theme';
 
 const PROJECTS = ['Agent Studio', 'Runbook', 'Taskboard'];
+const FEED = '/api/runner/orchestrator-feed';
 const WATCH_PATH = '/tmp/agent-studio';
 const EMPTY_GROUPED = {
   backlog: [], preparation: [], orchestratorPrep: [], ready: [], progress: [],
@@ -215,6 +217,9 @@ async function mockStudio(page: Page, currentEntries: () => readonly FeedEntry[]
         disclaimer: '',
       });
     }
+    if (url.pathname.endsWith('/milestones')) return json(fixtureMilestoneList([]));
+    if (url.pathname.endsWith('/design-walks')) return json({ walks: [] });
+    if (url.pathname === '/api/deploy/run-hosts') return json([]);
     if (url.pathname === '/api/crash-recovery/pending') return json({ pending: [] });
     if (url.pathname === '/api/v1/management/remote-hosts') return json([]);
     if (url.pathname === '/api/v1/management/links') return json([]);
@@ -286,7 +291,7 @@ test('Created and reissued owner rows show project codes and display keys at 128
   await page.screenshot({ path: join(evidenceDir(testInfo), 'owner-created-reissued-390.png'), fullPage: true });
 });
 
-test('Activity shortcut focuses the workspace tab and clears its badge', async ({ page }, testInfo) => {
+test('the Overview Activity view tab focuses the workspace feed', async ({ page }, testInfo) => {
   const entries = buildEntries().slice(0, 3);
   await page.addInitScript(() => {
     localStorage.setItem('atp.orchestrator-feed.alerts-seen-at', '2026-01-01T00:00:00Z');
@@ -296,21 +301,22 @@ test('Activity shortcut focuses the workspace tab and clears its badge', async (
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   await dismissDevErrorDialog(page);
 
-  const activityShortcut = page.getByTestId('studio-ab-activity');
-  await expect(activityShortcut).not.toHaveAttribute('aria-current', 'page');
-  await expect(page.getByTestId('studio-ab-badge-activity')).toHaveText('3');
-  await activityShortcut.click();
+  // AGT-5019: the feed is the Activity view tab of the sidebar Overview area.
+  await page.getByTestId('studio-nav-overview').click();
+  const activityTab = page.getByTestId('studio-view-tab-feed');
+  await expect(activityTab).toHaveAttribute('aria-selected', 'false');
+  await activityTab.click();
 
   await expect(page).toHaveURL(/#\/feed$/);
-  await expect(page.getByTestId('studio-tab-feed')).toContainText('Activity across projects');
+  await expect(page.getByTestId('studio-view-title')).toContainText('Activity across projects');
   await expect(page.getByTestId('orchestrator-feed')).toHaveAttribute('data-mode', 'embedded');
   await expect(page.locator('app-project-overlays app-orchestrator-feed')).toHaveCount(0);
-  await expect(activityShortcut).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByTestId('studio-ab-badge-activity')).toHaveCount(0);
+  await expect(activityTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('studio-nav-overview')).toHaveAttribute('aria-current', 'page');
 
-  await activityShortcut.click();
+  await activityTab.click();
   await expect(page).toHaveURL(/#\/feed$/);
-  await expect(page.getByTestId('studio-tab-feed')).toHaveCount(1);
+  await expect(page.getByTestId('orchestrator-feed')).toHaveCount(1);
   await expect(page.locator('app-project-overlays app-orchestrator-feed')).toHaveCount(0);
   await page.screenshot({ path: join(evidenceDir(testInfo), 'activity-shortcut-tab.png'), fullPage: false });
 });
@@ -378,15 +384,14 @@ test('Feed main view: route, Activity icon, fresh-alert badge, windowing, live s
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   await dismissDevErrorDialog(page);
 
-  const activityIcon = page.getByTestId('studio-ab-activity');
-  await expect(activityIcon).toBeVisible();
-  await expect(page.getByTestId('studio-ab-badge-activity')).toHaveText('3');
+  await page.getByTestId('studio-nav-overview').click();
+  const activityTab = page.getByTestId('studio-view-tab-feed');
+  await expect(activityTab).toBeVisible();
 
-  await activityIcon.click();
+  await activityTab.click();
   await expect(page).toHaveURL(/#\/feed$/);
   await expect(page.getByTestId('orchestrator-feed')).toHaveAttribute('data-mode', 'embedded');
-  await expect(activityIcon).toHaveClass(/studio-ab__btn--active/);
-  await expect(page.getByTestId('studio-ab-badge-activity')).toHaveCount(0);
+  await expect(activityTab).toHaveAttribute('aria-selected', 'true');
 
   const renderedEntries = page.getByTestId('orchestrator-feed-entry');
   await expect(renderedEntries).toHaveCount(100);
@@ -512,9 +517,9 @@ test('Feed main view: route, Activity icon, fresh-alert badge, windowing, live s
     });
   }
 
-  await page.getByTestId('studio-ab-explorer').click();
-  await expect(page.getByTestId('studio-sidebar')).toHaveCount(0);
+  // Below 820 px the sidebar is a closed drawer, so the feed takes the width.
   await page.setViewportSize({ width: 760, height: 1000 });
+  await expect(page.getByTestId('studio-sidebar')).toBeHidden();
   await expect(page.getByTestId('global-orchestrator-scope')).toBeVisible();
   await expect(page.getByTestId('global-orchestrator-model')).toBeVisible();
   await expect(page.getByTestId('global-orchestrator-booted')).toBeVisible();
@@ -543,4 +548,85 @@ test('Feed main view: route, Activity icon, fresh-alert badge, windowing, live s
   await expect(page.getByTestId('orchestrator-feed-entry').first()).toHaveAttribute('data-project', 'Runbook');
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
+});
+
+/** The list as the server sends it: shortened rows, a tag, and 304 for the same tag. */
+async function mockFeed(page: Page, onFeed: () => void = () => undefined): Promise<void> {
+  const rows = ['Loads', 'Fails'].map((name, index) => ({
+    ...buildEntries()[index + 3], topic: `text-${name}`, summary: `${name} ${'summary '.repeat(23)}…`,
+    reasoning: `${name} ${'reason '.repeat(33)}…`, truncated: true, textId: name,
+  }));
+  await mockStudio(page, () => rows);
+  await page.route('**/cycle-time**', route => route.fulfill({ status: 503, json: {} }));
+  await page.route(`**${FEED}`, route => {
+    onFeed();
+    return route.request().headers()['if-none-match'] === '"feed-1"'
+      ? route.fulfill({ status: 304, headers: { ETag: '"feed-1"' } })
+      : route.fulfill({ json: { entries: rows }, headers: { ETag: '"feed-1"' } });
+  });
+}
+
+test('an opened entry loads its full text; a failed request keeps the shortened text and says so', async ({ page }, testInfo) => {
+  await mockFeed(page);
+  let release: () => void = () => undefined;
+  const held = new Promise<void>(done => { release = done; });
+  await page.route(`**${FEED}/entry**`, async route => {
+    const id = new URL(route.request().url()).searchParams.get('textId');
+    if (id === 'Fails') return route.fulfill({ status: 500, json: { error: 'unavailable' } });
+    await held;
+    return route.fulfill({ json: { summary: 'The complete summary.', reasoning: 'The complete reason.' } });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/#/feed', { waitUntil: 'domcontentloaded' });
+  await dismissDevErrorDialog(page);
+
+  const rows = page.getByTestId('orchestrator-feed-entry');
+  const summary = page.getByTestId('orchestrator-detail-summary');
+  const reasoning = page.getByTestId('orchestrator-detail-reasoning');
+  const error = page.getByTestId('orchestrator-detail-text-error');
+  await expect(rows).toHaveCount(2);
+  await rows.nth(0).click();
+  await expect(summary).toContainText('Loads summary');
+  await expect(reasoning).toContainText('Loads reason');
+  await expect(error).toHaveCount(0);
+  release();
+  await expect(summary).toHaveText('The complete summary.');
+  await expect(reasoning).toHaveText('The complete reason.');
+
+  await rows.nth(1).click();
+  await expect(error).toHaveText('The full text could not be loaded.');
+  await expect(summary).toContainText('Fails summary');
+  await expect(reasoning).toContainText('Fails reason');
+  for (const theme of ['light', 'dark'] as Theme[]) {
+    await setTheme(page, theme);
+    await error.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(evidenceDir(testInfo), `text-error-${theme}.png`) });
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await error.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(evidenceDir(testInfo), 'text-error-390-dark.png') });
+});
+
+test('only the Activity view polls the feed', async ({ page }, testInfo) => {
+  let requests = 0;
+  await mockFeed(page, () => { requests += 1; });
+  await page.clock.install();
+  const counts: Record<string, number> = {};
+  for (const [name, hash] of [
+    ['Insights', '#/insights'], ['Progress', '#/progress'], ['Team', '#/team'], ['Board', '#/board'], ['Activity', '#/feed'],
+  ]) {
+    await page.goto(`/${hash}`, { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('app-studio-shell')).toBeVisible();
+    requests = 0;
+    // Six poll intervals; each step lets the previous answer arrive first.
+    for (let step = 0; step < 6; step += 1) {
+      await page.clock.runFor(10_000);
+      await page.evaluate(() => new Promise<void>(done => queueMicrotask(done)));
+    }
+    counts[name] = requests;
+  }
+  await testInfo.attach('feed-requests-per-minute', { body: JSON.stringify(counts), contentType: 'application/json' });
+  console.log(`feed requests per minute: ${JSON.stringify(counts)}`);
+  expect(counts).toMatchObject({ Insights: 0, Progress: 0, Team: 0, Board: 0 });
+  expect(counts['Activity']).toBeGreaterThan(0);
 });

@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
+import { openPane } from '../helpers/task-panes';
 
 /**
  * AGT-2453 Git-View topology and layout evidence shots.
@@ -377,6 +378,7 @@ test.describe('AGT-2453 Git-View topology and layout shots (mocked)', () => {
       // Guard: keep any transient (mock-fixture) error dialog from obscuring the
       // layout evidence. With the JSON diff mock this should not fire at all.
       await page.addStyleTag({ content: '[data-testid="error-dialog-overlay"]{display:none !important;}' }).catch(() => { /* pre-nav */ });
+      await openPane(page, 'changes');
       await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 15_000 });
       await setTheme(page, theme);
       await dismissErrorDialog(page);
@@ -389,9 +391,8 @@ test.describe('AGT-2453 Git-View topology and layout shots (mocked)', () => {
       await page.evaluate(() => document.querySelector<HTMLElement>('[data-testid="git-tree-file"]')?.click());
       await expect(page.getByTestId('git-diff')).toBeVisible({ timeout: 15_000 });
 
-      // Maximize the pane into the tree-left / diff-right split.
+      // The wide Changes pane shows the tree-left / diff-right split.
       await dismissErrorDialog(page);
-      await page.evaluate(() => document.querySelector<HTMLElement>('[data-testid="pane-maximize-git"]')?.click());
       await expect(page.getByTestId('git-tree-col')).toBeVisible({ timeout: 10_000 });
       await expect(page.getByTestId('git-diff-col')).toBeVisible();
       await page.waitForTimeout(200);

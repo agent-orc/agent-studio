@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { api } from '../helpers/api';
 import { createJob } from '../helpers/jobs';
 import { setTheme, type Theme } from '../helpers/theme';
+import { openPane } from '../helpers/task-panes';
 
 interface WatchPath { path: string; name?: string }
 
@@ -142,8 +143,8 @@ test.describe('Git pane — tree view and split layout', () => {
       await waitForDetailVisible(job.id, watchPath);
 
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
-      await expect(page.getByTestId('pane-protocol')).toBeVisible({ timeout: 10_000 });
-      await page.getByTestId('studio-pane-toggle-git').click();
+      await expect(page.getByTestId('task-header')).toBeVisible({ timeout: 10_000 });
+      await openPane(page, 'changes');
       await expect(page.getByTestId('pane-git')).toBeVisible();
 
       // Tree shape: top-level rows are README.md (file) and frontend/; below
@@ -176,8 +177,7 @@ test.describe('Git pane — tree view and split layout', () => {
 
       await page.screenshot({ path: 'e2e/_baselines/git-tree-inpane.png', fullPage: false });
 
-      // Maximize the pane: expect tree on the left, diff on the right.
-      await page.locator('[data-testid="pane-maximize-git"]:visible').click();
+      // The Changes pane is wide: expect tree on the left, diff on the right.
       const treeCol = page.getByTestId('git-tree-col');
       const diffCol = page.getByTestId('git-diff-col');
       await expect(treeCol).toBeVisible();

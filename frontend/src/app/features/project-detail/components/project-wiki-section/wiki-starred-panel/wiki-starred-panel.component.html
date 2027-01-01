@@ -1,13 +1,13 @@
 @if (entries().length > 0) {
   <section class="wstar"
            data-testid="project-wiki-starred"
-           aria-label="Gestarrte Seiten"
+           aria-label="Starred pages"
            cacTooltip="Your personal shortlist">
     <header class="wstar__head">
       <span class="wstar__head-icon" aria-hidden="true">
         <app-studio-icon name="starFilled" [size]="13"></app-studio-icon>
       </span>
-      <h3 class="wstar__title">Gestarrt</h3>
+      <h3 class="wstar__title">Starred</h3>
       <span class="wstar__count">{{ entries().length }}</span>
     </header>
     <ul class="wstar__list">

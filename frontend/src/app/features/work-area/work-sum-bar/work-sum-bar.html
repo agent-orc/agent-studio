@@ -1,0 +1,22 @@
+<div class="sum-bar" role="img" data-testid="work-sum-bar"
+     [attr.aria-label]="'Open cards by lane, ' + summary().total + ' in total'">
+  @for (lane of summary().lanes; track lane.state) {
+    @if (lane.count > 0) {
+      <span class="sum-bar__segment" [attr.data-lane-tone]="laneTone(lane.state)" [style.flex-grow]="lane.count"
+            [attr.data-state]="lane.state"></span>
+    }
+  }
+</div>
+<ul class="sum-legend" data-testid="work-sum-legend">
+  @for (group of summary().groups; track group.id) {
+    <li class="sum-legend__group">
+      <span class="sum-legend__group-name">{{ group.label }} <b>{{ group.total }}</b></span>
+      @for (lane of group.lanes; track lane.state) {
+        <span class="sum-legend__lane" data-testid="work-sum-legend-lane" [attr.data-state]="lane.state">
+          <i class="sum-legend__dot" [attr.data-lane-tone]="laneTone(lane.state)" aria-hidden="true"></i>{{ lane.name }}
+          <b data-testid="work-sum-legend-count">{{ lane.count }}</b>
+        </span>
+      }
+    </li>
+  }
+</ul>

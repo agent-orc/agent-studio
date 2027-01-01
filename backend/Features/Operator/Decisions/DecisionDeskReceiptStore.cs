@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Text.Json;
 using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Security;
@@ -36,6 +37,10 @@ internal sealed record DecisionDeskReceipt(string Id, DecisionDeskIntent Intent,
     public long? AuditSequence { get; init; }
     public string? Timeline { get; init; }
     public IReadOnlyList<OperatorEvidenceLink> Evidence { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? SourceRunIds { get; init; }
     public IReadOnlyList<string> SourceDecisionIds { get; init; } = [];
     public string? SourceTaskId { get; init; }
     public HumanReviewDecisionEndpoints.ReviewerIdentity? Reviewer { get; init; }
@@ -50,7 +55,8 @@ internal sealed record DecisionDeskReceipt(string Id, DecisionDeskIntent Intent,
 }
 
 /// <summary>Durable command identity lives beside the installation's other operator state.</summary>
-internal sealed class DecisionDeskReceiptStore(IConfiguration configuration, IAtomicJsonFileWriter writer)
+internal sealed class DecisionDeskReceiptStore(IConfiguration configuration, IAtomicJsonFileWriter writer,
+    StudioDecisionStore decisions)
 {
     internal SemaphoreSlim Gate { get; } = new(1, 1);
 
@@ -69,7 +75,38 @@ internal sealed class DecisionDeskReceiptStore(IConfiguration configuration, IAt
         catch (DirectoryNotFoundException) { return null; }
     }
 
-    internal void Save(DecisionDeskReceipt receipt) => writer.WriteJson(PathFor(receipt.Id), receipt);
+    internal void Save(DecisionDeskReceipt receipt)
+    {
+        if (receipt is { DecisionId: { } id, ResolvedAtUtc: { } at, Status: "applied" or "failed" })
+        {
+            decisions.Append(id, "settled", Step(receipt, at, StudioDecisionStatuses.Decided), _ =>
+            {
+                Write(receipt);
+                return true;
+            });
+            return;
+        }
+        Write(receipt);
+    }
+
+    internal DecisionDeskReceipt Record(DecisionDeskReceipt receipt)
+    {
+        decisions.WriteChoice(StudioDecisionWriter.Source("decision-desk", receipt.Id), receipt.Intent.Project,
+            $"Decision Desk action for {receipt.Intent.SubjectKey}", receipt.Intent.SubjectKey,
+            Step(receipt, receipt.RecordedAtUtc, StudioDecisionStatuses.Open), id =>
+            {
+                receipt = receipt with { DecisionId = id };
+                Write(receipt);
+                return true;
+            });
+        return receipt;
+    }
+
+    private static StudioDecisionStep Step(DecisionDeskReceipt receipt, DateTimeOffset at, string status) =>
+        StudioDecisionWriter.Step(receipt.Status, at.UtcDateTime, receipt.Intent.Action,
+            receipt.Intent.Reason, receipt.Actor, StudioDecisionDecider.ActorKind(receipt.Actor), status);
+
+    private void Write(DecisionDeskReceipt receipt) => writer.WriteJson(PathFor(receipt.Id), receipt);
 
     internal IEnumerable<string> ReceiptIds()
     {

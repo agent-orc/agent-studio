@@ -24,6 +24,7 @@ namespace AgentRunner;
 /// </summary>
 public sealed class RemoteRunnerDaemon
 {
+    private static readonly TimeSpan OrphanCliMaxAge = TimeSpan.FromHours(24);
     private static readonly TimeSpan SlotFlushTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan AuxiliaryShutdownTimeout = TimeSpan.FromSeconds(40);
     private const string HostPermitReleaseFailed = "the exact local slot could not be released";
@@ -31,15 +32,20 @@ public sealed class RemoteRunnerDaemon
     private readonly RunnerOptions _options;
     private readonly TaskServerClient _client;
     private readonly Action<string> _log;
+    private readonly CodexResultsWriteCheck _resultsWrite;
     private readonly OneShotClaimRouteObservation _oneShotClaimRoute = new();
     private readonly Func<int, TaskServerConnectivitySnapshot?, HostTelemetrySample?>? _telemetryProbe;
 
     // Test seams for the host-local admission facts. Production leaves them unset
     // and reads the host; telemetry uses the constructor's telemetryProbe.
     internal TimeProvider AdmissionClock { get; init; } = TimeProvider.System;
+
+    /// <summary>Clock of the startup authority-deadline watch over persisted coding slots.</summary>
+    internal TimeProvider AuthorityClock { get; init; } = TimeProvider.System;
     internal Func<double>? AdmissionRoleQuotaProbe { get; init; }
     internal Func<HostDiskPressureDecision>? AdmissionDiskProbe { get; init; }
     internal Func<WorkerResourceEnvelope>? AdmissionEnvelopeProbe { get; init; }
+    internal Func<IReadOnlyList<WorkerMemoryPressure>>? AdmissionWorkerPressureProbe { get; init; }
 
     /// <param name="telemetryProbe">
     /// Test seam: replaces the host sampler so load-gate behaviour is
@@ -51,6 +57,7 @@ public sealed class RemoteRunnerDaemon
         _options = options;
         _client = client;
         _log = log;
+        _resultsWrite = new CodexResultsWriteCheck(options, log);
         _telemetryProbe = telemetryProbe;
     }
 
@@ -114,8 +121,7 @@ public sealed class RemoteRunnerDaemon
         var state = new RunnerStateStore(_options.StateDir);
         var preparationCopies = new RunnerPreparationCopies(_options, state, _log,
             RunnerPreparationCopies.ResolveLegacyPilotCacheRoot());
-        var cleanContexts = new RunnerCleanContexts(TaskCleanContextStore.ResolveRoot(), state.LoadAll,
-            _client.GetTerminalCleanContextHashesAsync, _log);
+        var cleanContexts = new RunnerCleanContexts(TaskCleanContextStore.ResolveRoot(), state.LoadAll, _log);
         preparationCopies.Sweep(startup: true);
         var hostJournal = new HostOrchestratorJournal(
             Path.Combine(_options.StateDir, "host-orchestrator.json"));
@@ -164,8 +170,14 @@ public sealed class RemoteRunnerDaemon
             StraySweepContextFor(persistedAtStartup),
             "detached workers",
             _log);
-        if (!envelopeAvailable)
-            _client.PostMergeEnvelopeRefusal = AgentStudio.TaskServer.Contracts.PostMergeClaimProtocol.EnvelopeUnavailable;
+        var dedicated = _options is { Role: "coding", PostMergeEnabled: true, PostMergeDedicated: true };
+        var delegated = envelopeAvailable
+            || dedicated && !_options.WorkerEnvelopeEnabled && PostMergeEnvelopeProbe.TestEnvelopeKind() == "worker";
+        _options.CheckContainer = PostMergeContainer.Detect(delegated, dedicated, out var cleanupRefusal);
+        var postMergeAvailable = envelopeAvailable || _options.CheckContainer is not null;
+        if (!postMergeAvailable)
+            _client.PostMergeEnvelopeRefusal = cleanupRefusal
+                ?? AgentStudio.TaskServer.Contracts.PostMergeClaimProtocol.EnvelopeUnavailable;
         string clientId;
         try
         {
@@ -190,9 +202,11 @@ public sealed class RemoteRunnerDaemon
 
         var inventory = new RunnerProcessInventoryTracker();
         var active = new List<ActiveSlot>();
+        var teamMembers = new TeamMemberLeaseRunner(_options, _client, _log);
+        var teamMemberSlots = 0;
         var recoveredHostWork = _client.UsesHostOrchestrator ? journalAtStartup : [];
         int OccupiedCodingSlots()
-            => active.Count + (_client.UsesHostOrchestrator
+            => active.Count + teamMemberSlots + (_client.UsesHostOrchestrator
                 ? hostJournal.Snapshot().Count(item => item.Phase == "running"
                     && !active.Any(slot => slot.Permit is { } permit && item.Matches(permit)))
                 : 0);
@@ -206,7 +220,8 @@ public sealed class RemoteRunnerDaemon
                 HoldHostPermit(hostJournal, work, "local slot and permit ownership could not be matched");
                 continue;
             }
-            var taskRunner = new RemoteTaskRunner(_options, _client, _log, state, inventory, hostJournal);
+            var taskRunner = new RemoteTaskRunner(_options, _client, _log, state, inventory, hostJournal)
+            { SandboxFailed = _resultsWrite.Revoke };
             if (work is { Settled: true })
             {
                 await taskRunner.ReleaseSettledAsync(persisted, "host journal records central settlement");
@@ -370,34 +385,33 @@ public sealed class RemoteRunnerDaemon
                 $"runner-provider-auth status={logStatus} binary={check.Binary} " +
                 $"detail={check.Status.Detail}");
         }
-        // AGT-3005: stale MSBuild and VBCSCompiler reuse nodes left by earlier
-        // runs are terminated at startup and once per hour, before they can make
-        // a later preparation hang in "Determining projects to restore".
-        var nextBuildNodeSweep = DateTime.MinValue;
-        void SweepBuildNodesIfDue()
+        // Run process cleanup after startup reconciliation and reuse the hourly build-node cadence.
+        var nextProcessSweep = DateTime.MinValue;
+        void SweepProcessesIfDue()
         {
-            if (DateTime.UtcNow < nextBuildNodeSweep) return;
-            nextBuildNodeSweep = DateTime.UtcNow.Add(BuildNodeSweep.Interval);
+            if (DateTime.UtcNow < nextProcessSweep) return;
+            nextProcessSweep = DateTime.UtcNow.Add(BuildNodeSweep.Interval);
             try
             {
                 var tracked = inventory.Snapshot().Processes;
-                BuildNodeSweep.Run(
-                    tracked.Select(process => process.Pid),
-                    tracked.Select(process => process.Cwd)
-                        .Concat(state.LoadAll().Select(slot => slot.WorktreePath)),
-                    _log);
+                var protectedPaths = tracked.Select(process => process.Cwd)
+                    .Concat(state.LoadAll().SelectMany(slot => new[] { slot.WorktreePath, slot.WorkerDirectory }))
+                    .ToArray();
+                BuildNodeSweep.Run(tracked.Select(process => process.Pid), protectedPaths, _log);
+                CliProcessReaper.RecordExternalReap(CliOrphanSweep.Sweep(
+                    [_options.WorkDir], OrphanCliMaxAge, _log, protectedPaths));
             }
             catch (Exception exception)
             {
-                _log($"build-node-sweep failed; retrying next interval: {exception.Message}");
+                _log($"coding process sweep failed; retrying next interval: {exception.Message}");
             }
         }
-        SweepBuildNodesIfDue();
+        SweepProcessesIfDue();
         await using var modelProbes = new ModelAcceptanceProbeRefresh(_options, _log, shutdown);
         var capabilityGeneration = DateTime.UtcNow.Ticks;
-        await cleanContexts.SweepAsync(DateTimeOffset.UtcNow, shutdown);
+        cleanContexts.Sweep(DateTimeOffset.UtcNow, shutdown);
         var telemetry = new HostTelemetrySampler(_options, preparationCopyBytes: () => preparationCopies.Bytes,
-            cleanContextUsage: () => cleanContexts.Usage);
+            cleanContextUsage: () => cleanContexts.Usage, log: _log);
         // Claim admission and salvage deletion share this gate. A claim is
         // protected from the server mutation until its card is visible here.
         var salvageAdmissionGate = new SemaphoreSlim(1, 1);
@@ -420,7 +434,8 @@ public sealed class RemoteRunnerDaemon
                 ProtectedTaskKeys,
                 _log,
                 runAdmissionGate: salvageAdmissionGate,
-                worktreeSweep: worktreeRetention.SweepOnceAsync)
+                worktreeSweep: worktreeRetention.SweepOnceAsync,
+                repositoryMaintenance: new SharedRepositoryMaintenance(_options, _log).SweepOnceAsync)
             : null;
         using var auxiliaryStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         var modelCalls = _client.CanDeliverCodexCalls
@@ -438,11 +453,11 @@ public sealed class RemoteRunnerDaemon
             {
                 latestTelemetry = force
                     ? _telemetryProbe is { } probe
-                        ? probe(active.Count, connectivity.Snapshot)
-                        : telemetry.SampleNow(active.Count, connectivity.Snapshot)
+                        ? probe(OccupiedCodingSlots(), connectivity.Snapshot)
+                        : telemetry.SampleNow(OccupiedCodingSlots(), connectivity.Snapshot)
                     : (_telemetryProbe is { } dueProbe
-                        ? dueProbe(active.Count, connectivity.Snapshot)
-                        : telemetry.SampleIfDue(active.Count, connectivity.Snapshot)) ?? latestTelemetry;
+                        ? dueProbe(OccupiedCodingSlots(), connectivity.Snapshot)
+                        : telemetry.SampleIfDue(OccupiedCodingSlots(), connectivity.Snapshot)) ?? latestTelemetry;
                 return latestTelemetry;
             }
             catch (Exception ex)
@@ -451,6 +466,10 @@ public sealed class RemoteRunnerDaemon
                 return null;
             }
         }
+
+        await using var workerPressure = WorkerPressureObserver.Start();
+        IReadOnlyList<WorkerMemoryPressure> WorkerPressure()
+            => AdmissionWorkerPressureProbe?.Invoke() ?? workerPressure.Current();
 
         TakeTelemetry();
         // AGT-4781: the gate starts on the threshold the client knows now (the
@@ -479,7 +498,7 @@ public sealed class RemoteRunnerDaemon
         AgentStudio.TaskServer.Contracts.ClaimLoadGateDto? ClaimLoadGateSnapshot()
         {
             if (lastLoadDecision is not { } decision) return null;
-            var memory = HostMemoryAdmission.Decide(latestTelemetry);
+            var memory = HostMemoryAdmission.Decide(latestTelemetry, WorkerPressure());
             var now = AdmissionClock.GetUtcNow().UtcDateTime;
             memoryClosedSince = memory.Closed ? memoryClosedSince ?? now : null;
             var memoryOnly = memory.Closed && !decision.Throttle;
@@ -493,7 +512,9 @@ public sealed class RemoteRunnerDaemon
                 active.Count,
                 loadGateThresholdSource), decision.Throttle ? memory with { Reason = null } : memory);
         }
-        var interactiveChat = new InteractiveChatAdmission(_options, _client, _log);
+        // Chat sessions close with the daemon, after the chat drain below.
+        await using var chatSessions = new RunnerChatSessions(_options, _log);
+        var interactiveChat = new InteractiveChatAdmission(_options, _client, _log, chatSessions);
         var roleBudgetProbe = new ReviewPlaneBudgetProbe();
         var diskAdmission = new RunnerDiskAdmission(_options);
         var nextCapabilityAdvertisement = DateTime.MinValue;
@@ -512,10 +533,11 @@ public sealed class RemoteRunnerDaemon
             var decision = HostAdmissionPolicy.DecideResources(
                 sample, occupied + interactiveChat.HeavyCount, _client.HostMaxParallelism,
                 loadGate.Threshold, envelope, quota, disk, isReview: false, now,
-                declaredReviewSlots: _options.HostReviewSlots);
+                declaredReviewSlots: _options.HostReviewSlots, workers: WorkerPressure());
             if (sustainedLoad && decision.HoldCode is null)
                 decision = new(0, $"Sustained load gate closed at the {loadGate.Threshold:0.00} load/core threshold.",
                     decision.LoadPerCore, HoldCode: "host-load-gate");
+            decision = HostAdmissionPolicy.ReservePostMergeCapacity(decision, _client.PostMergeReservation);
 
             if (decision.HoldCode != claimHold?.Code)
                 nextCapabilityAdvertisement = DateTime.MinValue;
@@ -533,7 +555,12 @@ public sealed class RemoteRunnerDaemon
             return (decision, sample);
         }
 
+        await _resultsWrite.RefreshIfDueAsync(AdmissionClock, shutdown);
+        _resultsWrite.Changed();
         CheckCodingCapacity(OccupiedCodingSlots(), lastLoadDecision?.Throttle == true);
+        // Read before taking the snapshot so a verdict arriving during the send
+        // still triggers a fresh advertisement on the next claim poll.
+        var advertisedModelSequence = RunnerModelAcceptanceProbe.Shared.Sequence;
         await CapabilityAdvertisementRecovery.ExecuteAsync(
             "capability advertisement",
             async ct =>
@@ -547,7 +574,8 @@ public sealed class RemoteRunnerDaemon
                         connectivity: connectivity.Snapshot,
                         repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal,
                         postMergeEnvelopeRefusal: _client.PostMergeEnvelopeRefusal,
-                        postMergeAdmissionRefusal: _client.PostMergeAdmissionRefusal),
+                        postMergeAdmissionRefusal: _client.PostMergeAdmissionRefusal,
+                        codexResultsWrite: _resultsWrite.Current),
                     RunnerCapabilityProbe.Telemetry(latestTelemetry, salvageStore: salvage?.Current,
                         claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current,
                         claimHold: claimHold),
@@ -605,13 +633,15 @@ public sealed class RemoteRunnerDaemon
         var codingOccupancy = OccupiedCodingSlots();
         var interactivePoll = interactiveChat.PollAsync(auxiliaryStop.Token);
         using var postMergeStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
-        var postMergePoll = _options.Role == "coding" && _options.PostMergeEnabled && envelopeAvailable
+        var postMergePoll = _options.Role == "coding" && _options.PostMergeEnabled && postMergeAvailable
             ? PostMergeHostScheduler.RunForHostAsync(_options, _client,
-                () => Volatile.Read(ref codingOccupancy) + interactiveChat.HeavyCount, _log, postMergeStop.Token)
+                () => Volatile.Read(ref codingOccupancy)
+                    + (_options.CheckContainer is null ? interactiveChat.HeavyCount : interactiveChat.ActiveCount),
+                _log, postMergeStop.Token,
+                () => HostMemoryAdmission.Decide(latestTelemetry, WorkerPressure()) is { Closed: true } memory ? memory.Detail : null)
             : Task.CompletedTask;
         var invocationPoll = ClaimedInvocationCapture.PollAsync(_options, _client, _log, auxiliaryStop.Token);
         var decisionPoll = new OrchestratorDecisionJobAdmission(_options, _client, _log).PollAsync(auxiliaryStop.Token);
-        var personaPoll = new PersonaLeaseRunner(_options, _client, _log).PollAsync(auxiliaryStop.Token);
         var oneShotPoll = new OneShotJobAdmission(_options, _client, _log, route: _oneShotClaimRoute).PollAsync(auxiliaryStop.Token);
         var repositoryProbePoll = new RunnerProjectRepositoryProbe(_options, _client,
             new PlatformRepositoryGitProof(_ => null, _options.StateDir), _log).PollAsync(
@@ -631,7 +661,10 @@ public sealed class RemoteRunnerDaemon
         HostRoleDrainControl.Request? completedDrain = null;
         while (!shutdown.IsCancellationRequested)
         {
-            idleWatchdog.RecordActiveSlots(active.Count);
+            // Release completed slots at the poll boundary, before choosing
+            // between a team member and the next card.
+            teamMemberSlots = teamMembers.OccupiedSlots;
+            idleWatchdog.RecordActiveSlots(active.Count + teamMemberSlots);
             for (var i = active.Count - 1; i >= 0; i--)
             {
                 if (!active[i].Execution.IsCompleted) continue;
@@ -642,8 +675,9 @@ public sealed class RemoteRunnerDaemon
                     admittedCardKeys.TryRemove(completedKey, out _);
                 active.RemoveAt(i);
             }
-            idleWatchdog.RecordActiveSlots(active.Count);
+            idleWatchdog.RecordActiveSlots(active.Count + teamMemberSlots);
             Volatile.Write(ref codingOccupancy, OccupiedCodingSlots());
+            SweepProcessesIfDue();
 
             try
             {
@@ -667,7 +701,7 @@ public sealed class RemoteRunnerDaemon
                         && item.HoldReason is null && slotsForRedrive.Any(item.Matches))?.Acceptance;
                     active.Add(new ActiveSlot(redrive.TaskKey, redrive.Execution, permit));
                     admittedCardKeys.TryAdd(redrive.TaskKey, 0);
-                    idleWatchdog.RecordActiveSlots(active.Count);
+                    idleWatchdog.RecordActiveSlots(active.Count + teamMemberSlots);
                 }
                 // AGT-4545: a run whose finalization left this host's authority
                 // frees its permit. Pending, held and attached permits stay with
@@ -689,7 +723,7 @@ public sealed class RemoteRunnerDaemon
                 {
                     auxiliaryStop.Cancel();
                     var persisted = state.LoadAll();
-                    var occupied = Math.Max(active.Count, persisted.Count)
+                    var occupied = Math.Max(active.Count, persisted.Count) + teamMemberSlots
                                    + hostJournal.RecoverAcceptedWork().Count + (postMergePoll.IsCompleted ? 0 : 1);
                     if (drain is not null)
                         CodingDrainGuard.Acknowledge(_options.StateDir, drain, occupied);
@@ -716,16 +750,19 @@ public sealed class RemoteRunnerDaemon
                             && item.Version == cliUpdate.CodexTargetVersion)
                         && advertised.Any(item =>
                             item.Key == AgentStudio.TaskServer.Contracts.CapabilityProtocol.CliExecution("claude")
-                            && item.Version == cliUpdate.ClaudeTargetVersion);
+                            && item.Version == cliUpdate.ClaudeTargetVersion)
+                        && (cliUpdate.AgyTargetVersion is null || advertised.Any(item =>
+                            item.Key == AgentStudio.TaskServer.Contracts.CapabilityProtocol.HostAgyInstallation
+                            && item.Version == cliUpdate.AgyTargetVersion));
                     if (cliUpdate.State == AgentStudio.TaskServer.Contracts.CliUpdateStates.Upgrading && targetsInstalled)
                     {
                         await _client.RecordCliUpdateResultAsync(
                             AgentStudio.TaskServer.Contracts.CliUpdateStates.Probing,
-                            "Replacement daemon found both target versions; login and model probes passed during staged activation.",
+                            "Replacement daemon found the requested CLI versions; login and model probes passed during staged activation.",
                             shutdown);
                         await _client.RecordCliUpdateResultAsync(
                             AgentStudio.TaskServer.Contracts.CliUpdateStates.Succeeded,
-                            "Replacement daemon reported both target versions after version, login, and model probes.",
+                            "Replacement daemon reported the requested CLI versions after version, login, and model probes.",
                             shutdown);
                         cliUpdateAttempted = false;
                     }
@@ -741,11 +778,11 @@ public sealed class RemoteRunnerDaemon
                                 AgentStudio.TaskServer.Contracts.CliUpdateStates.Upgrading,
                                 "Host is drained; starting the allowlisted pinned package update.",
                                 shutdown);
-                        var update = await ProcessRunner.RunAsync(
-                            "sudo",
-                            ["-n", "/usr/local/sbin/agent-runner-deploy", "update-clis",
-                                cliUpdate.CodexTargetVersion, cliUpdate.ClaudeTargetVersion],
-                            ct: shutdown);
+                        List<string> arguments = ["-n", "/usr/local/sbin/agent-runner-deploy", "update-clis",
+                            cliUpdate.CodexTargetVersion, cliUpdate.ClaudeTargetVersion];
+                        if (cliUpdate.AgyTargetVersion is { } agyTarget)
+                            arguments.Add($"agy={agyTarget}");
+                        var update = await ProcessRunner.RunAsync("sudo", arguments, ct: shutdown);
                         if (!update.Success)
                         {
                             await _client.RecordCliUpdateResultAsync(
@@ -754,6 +791,9 @@ public sealed class RemoteRunnerDaemon
                                 shutdown);
                         }
                     }
+                    if (cliUpdate.State is AgentStudio.TaskServer.Contracts.CliUpdateStates.Cancelled
+                        or AgentStudio.TaskServer.Contracts.CliUpdateStates.Failed)
+                        cliUpdateAttempted = false;
                     if (cliUpdate.State is AgentStudio.TaskServer.Contracts.CliUpdateStates.Draining
                         or AgentStudio.TaskServer.Contracts.CliUpdateStates.Ready
                         or AgentStudio.TaskServer.Contracts.CliUpdateStates.Upgrading
@@ -763,9 +803,16 @@ public sealed class RemoteRunnerDaemon
                         continue;
                     }
                 }
-                if (DateTime.UtcNow >= nextCapabilityAdvertisement)
+                await _resultsWrite.RefreshIfDueAsync(AdmissionClock, shutdown);
+                if (_resultsWrite.Changed())
+                    nextCapabilityAdvertisement = DateTime.MinValue;
+                var modelSequence = RunnerModelAcceptanceProbe.Shared.Sequence;
+                var refreshDue = DateTime.UtcNow >= nextCapabilityAdvertisement;
+                if (refreshDue || modelSequence != advertisedModelSequence)
                 {
-                    await RunnerCapabilityProbe.RefreshDueCanariesAsync(_options, _client, _log, shutdown);
+                    // Publishing new evidence must not start another round of paid probes.
+                    if (refreshDue)
+                        await RunnerCapabilityProbe.RefreshDueCanariesAsync(_options, _client, _log, shutdown);
                     var capabilityTelemetry = TakeTelemetry();
                     var generation = ++capabilityGeneration;
                     await CapabilityAdvertisementRecovery.ExecuteAsync(
@@ -779,7 +826,8 @@ public sealed class RemoteRunnerDaemon
                                 connectivity: connectivity.Snapshot,
                                 repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal,
                                 postMergeEnvelopeRefusal: _client.PostMergeEnvelopeRefusal,
-                                postMergeAdmissionRefusal: _client.PostMergeAdmissionRefusal),
+                                postMergeAdmissionRefusal: _client.PostMergeAdmissionRefusal,
+                                codexResultsWrite: _resultsWrite.Current),
                             RunnerCapabilityProbe.Telemetry(capabilityTelemetry, salvageStore: salvage?.Current,
                                 claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current,
                                 claimHold: claimHold),
@@ -795,15 +843,18 @@ public sealed class RemoteRunnerDaemon
                         TimeSpan.FromSeconds(_options.ServerRequestTimeoutSeconds),
                         _log,
                         shutdown);
-                    if (_options.Role == "coding") modelProbes.Start();
-                    nextCapabilityAdvertisement = DateTime.UtcNow.AddMinutes(1);
+                    advertisedModelSequence = modelSequence;
+                    if (refreshDue)
+                    {
+                        if (_options.Role == "coding") modelProbes.Start();
+                        nextCapabilityAdvertisement = DateTime.UtcNow.AddMinutes(1);
+                    }
                 }
                 // Record the attempt before entering any claim-path HTTP call.
                 // A request which never returns must still count as the last
                 // observed poll for the independent stall deadline.
                 idleWatchdog.RecordPollStarted();
                 var claimedAny = false;
-                SweepBuildNodesIfDue();
                 ApplyClaimLoadThreshold();
                 var loadDecision = loadGate.Observe(
                     TakeTelemetry(),
@@ -822,7 +873,8 @@ public sealed class RemoteRunnerDaemon
                                 gitCapability.Detail, connectivity: connectivity.Snapshot,
                                 repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal,
                                 postMergeEnvelopeRefusal: _client.PostMergeEnvelopeRefusal,
-                                postMergeAdmissionRefusal: _client.PostMergeAdmissionRefusal),
+                                postMergeAdmissionRefusal: _client.PostMergeAdmissionRefusal,
+                                codexResultsWrite: _resultsWrite.Current),
                             RunnerCapabilityProbe.Telemetry(latestTelemetry, salvageStore: salvage?.Current,
                                 claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current,
                                 claimHold: claimHold),
@@ -853,6 +905,26 @@ public sealed class RemoteRunnerDaemon
                         DateTime.UtcNow,
                         "claim-resumed",
                         $"Sustained load gate reopened after {loadDecision.SustainedFor.TotalSeconds:0}s closed; load/core {loadDecision.LoadPerCore:0.00} is below {loadGate.Threshold:0.00}."));
+                }
+                // One lease covers all claim paths, including team members, host permits and preflight.
+                // Publish occupancy before releasing it, including exceptional exits.
+                using var codingClaim = _options.CheckContainer?.TryClaimCoding(
+                    () => Volatile.Write(ref codingOccupancy, OccupiedCodingSlots()));
+                if (_options.CheckContainer is not null && codingClaim is null)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(_options.PollSeconds), shutdown);
+                    continue;
+                }
+                // The team member claim owns the free slot before a card can
+                // claim it or start from an accepted host permit.
+                if (!draining && !loadDecision.Throttle && teamMemberSlots == 0 && teamMembers.CanPoll
+                    && CheckCodingCapacity(OccupiedCodingSlots()).Decision.Admitted)
+                {
+                    claimedAny = await claimAcknowledgement.WaitAsync("team member claim",
+                        ct => teamMembers.TryStartAsync(ct, auxiliaryStop.Token));
+                    if (claimedAny) teamMemberSlots = 1;
+                    Volatile.Write(ref codingOccupancy, OccupiedCodingSlots());
+                    idleWatchdog.RecordActiveSlots(active.Count + teamMemberSlots);
                 }
                 if (_client.UsesHostOrchestrator)
                 {
@@ -963,12 +1035,13 @@ public sealed class RemoteRunnerDaemon
                             Environment.ProcessId, _options.BackendName, _options.TtlSeconds,
                             latestTelemetry,
                             AvailableSlots: 0,
-                            ActiveSlots: active.Count,
+                            ActiveSlots: active.Count + teamMemberSlots,
                             IdempotencyKey: $"load-gate:{_options.RunnerId}:{Guid.NewGuid():N}",
                             ActiveTaskKeys: ActiveTaskKeys(inventorySnapshot, state),
                             Inventory: inventorySnapshot), shutdown);
                         AcknowledgeInventory(inventory, inventorySnapshot, response);
                     }
+                    codingClaim?.Dispose();
                     await Task.Delay(TimeSpan.FromSeconds(_options.PollSeconds), shutdown);
                     consecutiveFaults = 0;
                     if (connectivity.RecordSuccess(DateTime.UtcNow, "claim poll"))
@@ -992,7 +1065,7 @@ public sealed class RemoteRunnerDaemon
                         _log($"host permit {acceptance.PermitId} admitted for start, {admission.Reason}");
                         active.Add(StartHostPermit(hostJournal, state, inventory, acceptance, shutdown));
                         Volatile.Write(ref codingOccupancy, OccupiedCodingSlots());
-                        idleWatchdog.RecordActiveSlots(active.Count);
+                        idleWatchdog.RecordActiveSlots(active.Count + teamMemberSlots);
                         continue;
                     }
 
@@ -1008,10 +1081,12 @@ public sealed class RemoteRunnerDaemon
                             Environment.ProcessId, _options.BackendName, _options.TtlSeconds,
                             sample,
                             AvailableSlots: admission.AvailableSlots,
-                            ActiveSlots: active.Count,
+                            ActiveSlots: active.Count + teamMemberSlots,
                             IdempotencyKey: $"claim:{_options.RunnerId}:{Guid.NewGuid():N}",
                             ActiveTaskKeys: activeTaskKeys,
-                            Inventory: inventorySnapshot);
+                            Inventory: inventorySnapshot,
+                            EnforcesWebAccess: true,
+                            CodexResultsWrite: _resultsWrite.Current);
                         // Give an in-flight authority mutation a grace period to return its fence.
                         var claim = admission.Admitted
                             ? await ClaimWithProjectPreflightAsync(claimRequest,
@@ -1040,7 +1115,8 @@ public sealed class RemoteRunnerDaemon
                             _client,
                             _log,
                             state,
-                            inventory);
+                            inventory)
+                        { SandboxFailed = _resultsWrite.Revoke };
                         if (shutdown.IsCancellationRequested)
                         {
                             var workspace = new GitWorkspace(
@@ -1099,7 +1175,7 @@ public sealed class RemoteRunnerDaemon
                                 claim.ContinuationBaseReason,
                                 claimSubjectId: claim.JobId, physicalGrant: claim.PhysicalGrant)));
                         admittedCardKeys.TryAdd(claim.TaskKey, 0);
-                        idleWatchdog.RecordActiveSlots(active.Count);
+                        idleWatchdog.RecordActiveSlots(active.Count + teamMemberSlots);
                     }
                     finally
                     {
@@ -1107,6 +1183,7 @@ public sealed class RemoteRunnerDaemon
                     }
                 }
 
+                codingClaim?.Dispose();
                 if (!claimedAny)
                     await Task.Delay(TimeSpan.FromSeconds(_options.PollSeconds), shutdown);
                 consecutiveFaults = 0;
@@ -1163,7 +1240,7 @@ public sealed class RemoteRunnerDaemon
             ("interactive chat poll", interactivePoll),
             ("orchestrator decision poll", decisionPoll),
             ("model-call invocation delivery", invocationPoll),
-            ("persona poll", personaPoll),
+            ("team member run", teamMembers.Completion),
             ("one-shot poll", oneShotPoll),
             ("repository probe", repositoryProbePoll),
             ("Git setup poll", gitSetupPoll),
@@ -1407,7 +1484,8 @@ public sealed class RemoteRunnerDaemon
             throw new InvalidDataException($"Accepted permit '{accepted.PermitId}' has no executable lease or task identity.");
 
         _log($"starting host permit {accepted.PermitId} for {claim.ProjectName}/{claim.TaskKey}");
-        var runner = new RemoteTaskRunner(_options, _client, _log, state, inventory, journal);
+        var runner = new RemoteTaskRunner(_options, _client, _log, state, inventory, journal)
+        { SandboxFailed = _resultsWrite.Revoke };
         return new ActiveSlot(claim.TaskKey, RunAcceptedPermitAsync(journal, accepted, runner.RunClaimedAsync(
             claim.TaskKey, claim.Lease, CancellationToken.None, claim.ProjectId,
             claim.RepositoryUrl, claim.DefaultBranch, claim.TaskKind, claim.RunId, claim.LeaseInstanceId,
@@ -1442,9 +1520,9 @@ public sealed class RemoteRunnerDaemon
         var stopBefore = durable is null || persistedLeaseStopBefore > durable.StopBeforeUtc
             ? persistedLeaseStopBefore
             : durable.StopBeforeUtc;
-        var remaining = stopBefore - DateTime.UtcNow;
+        var remaining = stopBefore - AuthorityClock.GetUtcNow().UtcDateTime;
         if (remaining > TimeSpan.Zero)
-            await Task.Delay(remaining, adopted);
+            await Task.Delay(remaining, AuthorityClock, adopted);
         adopted.ThrowIfCancellationRequested();
 
         _log(
@@ -1543,10 +1621,13 @@ public sealed class RemoteRunnerDaemon
         if (!admission.Admitted)
             return claim with { Status = RunnerClaimStatus.Empty, Message = admission.Reason };
 
+        // A preflight can span an upgrade or a namespace failure in a different slot.
+        await _resultsWrite.RefreshIfDueAsync(AdmissionClock, preflightCancellation);
         return await acknowledgement.WaitAsync("coding claim after preflight", ct => _client.ClaimAsync(request with
         {
             Telemetry = sample,
             AvailableSlots = admission.AvailableSlots,
+            CodexResultsWrite = _resultsWrite.Current,
             ProjectPreflight = new RunnerProjectPreflightReport(
                 claim.ProjectId,
                 claim.RegistrationFingerprint,

@@ -111,6 +111,29 @@ public class TaskStateMachine
         }
     }
 
+    /// <summary>
+    /// The delivery chain's reason against an ordinary move of this card, or
+    /// null when the lane rule admits it. Reads only; <see cref="MoveJob"/>
+    /// decides again under the lane lock.
+    /// </summary>
+    internal string? DeliveryLaneRefusal(TaskInfo card, string targetState)
+    {
+        if (!_guardedDelivery || _integrationStatus is null || card.State == targetState) return null;
+        var status = ReadDeliveryStatus(_integrationStatus, card, targetState);
+        var admission = DeliveryLanePolicy.Decide(card.State, targetState,
+            AcceptanceIntegrationPolicy.IsIntegrationRequired(card), status?.Status);
+        return admission.Allowed ? null : DescribeRefusal(admission, status);
+    }
+
+    private static TaskIntegrationStatus? ReadDeliveryStatus(
+        TaskIntegrationStatusService integration, TaskInfo card, string targetState)
+        => targetState is TaskStates.Completed or TaskStates.Archive
+            ? integration.BuildForCompletion(card)
+            : integration.BuildLookup([card]).GetValueOrDefault(card.TaskKey);
+
+    private static string DescribeRefusal(DeliveryLaneDecision admission, TaskIntegrationStatus? status)
+        => $"{admission.Category}: {admission.RecoveryAction} Current status: {status?.Status ?? "unknown"}.";
+
     /// <param name="cause">
     /// T2b: coarse trigger for the lane-change ledger row (the "ausloeser").
     /// One of <see cref="TimelineActors"/> (or <c>human:&lt;email&gt;</c>);
@@ -152,7 +175,9 @@ public class TaskStateMachine
         AgentStudio.Dispatch.DispatchRecutArchivePermit? recutArchive = null,
         string? operationId = null,
         Func<TaskInfo, IDisposable?>? acquireMoveGuard = null,
-        IReadOnlyDictionary<string, object>? acceptedResearchFields = null)
+        IReadOnlyDictionary<string, object>? acceptedResearchFields = null,
+        TaskCompletionClaim? checkoutIncidentAcceptance = null,
+        IReadOnlyList<TaskDesignDecision>? designBlockers = null)
     {
         if (!TaskStates.All.Contains(targetState))
             return new MoveJobOutcome(MoveJobStatus.Failure, $"Invalid state: {targetState}");
@@ -161,11 +186,14 @@ public class TaskStateMachine
         // the first scan. An uncached scan enumerates every lane separately;
         // without this early lock it can miss a different task that another
         // writer moves between those enumerations.
-        using var requestedPathLock = string.IsNullOrWhiteSpace(watchPath)
-            ? null
-            : acceptedResearchFields is null
-                ? _laneMutex.Acquire(watchPath)
-                : _laneMutex.TryAcquireStrict(watchPath);
+        IDisposable? acquiredPathLock;
+        using (TaskSwitchTrace.Span("lock.lane"))
+            acquiredPathLock = string.IsNullOrWhiteSpace(watchPath)
+                ? null
+                : acceptedResearchFields is null
+                    ? _laneMutex.Acquire(watchPath)
+                    : _laneMutex.TryAcquireStrict(watchPath);
+        using var requestedPathLock = acquiredPathLock;
         if (acceptedResearchFields is not null && requestedPathLock is null)
             return new MoveJobOutcome(MoveJobStatus.DirectoryLocked, "The card is moving. Retry the Magazine review transition.");
         var info = FindJobForLaneMutation(jobId, watchPath);
@@ -237,22 +265,29 @@ public class TaskStateMachine
             return new MoveJobOutcome(MoveJobStatus.Failure,
                 "Historical acceptance repair requires a written operator override on a Human Review card.");
 
+        var checkoutIncidentRepair = checkoutIncidentAcceptance is not null
+            && targetState == TaskStates.Completed && cause == TimelineActors.System
+            && _timeline is not null && _mutations is not null
+            && checkoutIncidentAcceptance.IntegrationBranch is { Length: > 0 } checkoutBranch
+            && AgentStudio.Integration.CheckoutIncidentAcceptanceRecovery.ReadClaim(recheck, _timeline, checkoutBranch)
+                == checkoutIncidentAcceptance;
+        if (checkoutIncidentAcceptance is not null && !checkoutIncidentRepair)
+            return new MoveJobOutcome(MoveJobStatus.Failure, "Checkout incident acceptance repair no longer matches the card.");
+
         if (_guardedDelivery && _integrationStatus is not null && !archiveOverrideRollback
             && !(targetState == TaskStates.Archive && recutArchive?.Allows(recheck) == true))
         {
             // Archive reads the card's own status in every lane: a queue-lane
             // card has no board projection, and the guard must still see
             // whether it ever delivered (AGT-4743).
-            var status = targetState is TaskStates.Completed or TaskStates.Archive
-                ? _integrationStatus.BuildForCompletion(recheck)
-                : _integrationStatus.BuildLookup([recheck]).GetValueOrDefault(recheck.TaskKey);
+            var status = ReadDeliveryStatus(_integrationStatus, recheck, targetState);
             var authorizedPark = operatorDecisionPark && cause == "engine-decision"
                 && authorityWrite is not null && expectedSourceState == TaskStates.AutoReview
                 && recheck.State == TaskStates.AutoReview && targetState == TaskStates.HumanReview;
             var admission = DeliveryLanePolicy.Decide(recheck.State, targetState,
                 AcceptanceIntegrationPolicy.IsIntegrationRequired(recheck), status?.Status,
                 archiveOverride, authorizedPark);
-            if (!admission.Allowed && !historicalAcceptanceRepair)
+            if (!admission.Allowed && !historicalAcceptanceRepair && !checkoutIncidentRepair)
             {
                 if (recheck.State == TaskStates.AutoReview && targetState == TaskStates.HumanReview
                     && recheck.Phase != LifecyclePhases.Integrating)
@@ -261,8 +296,7 @@ public class TaskStateMachine
                     _scanner.InvalidateCache();
                     _scanner.PublishCoreFromKnownFolder(recheck.FolderPath);
                 }
-                return new MoveJobOutcome(MoveJobStatus.IntegrationFailed,
-                    $"{admission.Category}: {admission.RecoveryAction} Current status: {status?.Status ?? "unknown"}.");
+                return new MoveJobOutcome(MoveJobStatus.IntegrationFailed, DescribeRefusal(admission, status));
             }
             if (targetState == TaskStates.Archive && !archiveOverride
                 && !DeliveryLanePolicy.IsNeverDelivered(recheck.State, status?.Status)
@@ -285,6 +319,8 @@ public class TaskStateMachine
         // inside the lane lock so a failed write leaves the source lane intact.
         if (beforeMove?.Invoke(recheck) is { } resultFailure)
             return resultFailure;
+        if (checkoutIncidentRepair && !_mutations!.SetCompletionClaimOnFolder(recheck.FolderPath, checkoutIncidentAcceptance))
+            return new MoveJobOutcome(MoveJobStatus.Failure, "The earlier acceptance could not be recorded.");
 
         // BP-03: Ready opens a reissue generation and Progress opens an
         // execution generation. A folder-scoped remote review subject belongs
@@ -339,9 +375,11 @@ public class TaskStateMachine
                 var result = TaskLayoutTransition.ChangeState(recheck.WatchPath, key, targetState, _logger,
                     targetState == TaskStates.Ready ? operationId : null, acceptedResearchFields);
                 if (result.Location == null) return new MoveJobOutcome(MoveJobStatus.NotFound);
+                DateTime? enteredLaneAt = null;
                 if (result.Changed)
                 {
-                    TaskJsonFile.UpdateField(recheck.FolderPath, "enteredLaneAt", DateTime.UtcNow.ToString("o"), _logger);
+                    enteredLaneAt = DateTime.UtcNow;
+                    TaskJsonFile.UpdateField(recheck.FolderPath, "enteredLaneAt", enteredLaneAt.Value.ToString("o"), _logger);
                     if (recheck.State == TaskStates.Completed && targetState != TaskStates.Archive)
                         TaskJsonFile.RemoveField(recheck.FolderPath, "completionClaim", _logger);
                     ClearIncompatiblePhase(recheck.FolderPath, targetState, recheck.State);
@@ -349,16 +387,21 @@ public class TaskStateMachine
                         && _briefCheck?.OnReadyEntry(recheck.FolderPath, recheck, cause, transitionCause) is { } briefCheckDetail)
                         transitionDetail ??= briefCheckDetail;
                     RecordLaneChange(recheck.FolderPath, recheck.State, targetState, cause, authorityWrite, reason,
-                        transitionCause, transitionDetail, operationId);
+                        transitionCause, transitionDetail, operationId, designBlockers);
                     RecordParkedBlocker(recheck.FolderPath, recheck.State, targetState, cause, reason, transitionCause, transitionDetail);
-                    _scanner.InvalidateCache();
-                    _scanner.PublishCoreFromFolder(recheck.FolderPath, recheck.WatchPath, recheck.ProjectName, targetState);
+                    // AGT-5318: the folder stays, so the move publishes the card
+                    // instead of sending the next lookup to a full workspace scan.
+                    using (TaskSwitchTrace.Span("move.board-projection"))
+                        _scanner.PublishMovedFromFolder(recheck.FolderPath, recheck.WatchPath, recheck.ProjectName, targetState);
                     EnqueueEvidence(recheck.WatchPath, recheck.ProjectName, recheck.Id, recheck.State, targetState);
                     ClearReviewPriorityOnExit(recheck, targetState);
                     UpdateCompletionGateCancellation(recheck, targetState);
                     ReleaseSettledConflict(recheck, targetState, recheck.FolderPath);
                 }
-                return new MoveJobOutcome(MoveJobStatus.Success, NewFolderPath: recheck.FolderPath);
+                return new MoveJobOutcome(MoveJobStatus.Success, NewFolderPath: recheck.FolderPath)
+                {
+                    EnteredLaneAtUtc = enteredLaneAt,
+                };
             }
             catch (Exception ex)
             {
@@ -431,8 +474,9 @@ public class TaskStateMachine
             // Lane-entry sort anchor: the task just entered targetState, so
             // re-stamp its entry time. Drives the lane-entry default sort
             // (newest entry on top). Migration paths deliberately skip this.
+            var enteredLaneAt = DateTime.UtcNow;
             if (!stagedResearchMetadata)
-                TaskJsonFile.UpdateField(targetDir, "enteredLaneAt", DateTime.UtcNow.ToString("o"), _logger);
+                TaskJsonFile.UpdateField(targetDir, "enteredLaneAt", enteredLaneAt.ToString("o"), _logger);
             if (recheck.State == TaskStates.Completed && targetState != TaskStates.Archive)
                 TaskJsonFile.RemoveField(targetDir, "completionClaim", _logger);
             ClearIncompatiblePhase(targetDir, targetState, recheck.State);
@@ -442,7 +486,7 @@ public class TaskStateMachine
             // T2b: write the lane-change ledger row to the *new* folder (the
             // source folder is gone after the move above).
             RecordLaneChange(targetDir, recheck.State, targetState, cause, authorityWrite, reason,
-                transitionCause, transitionDetail, operationId);
+                transitionCause, transitionDetail, operationId, designBlockers);
             RecordParkedBlocker(targetDir, recheck.State, targetState, cause, reason, transitionCause, transitionDetail);
             // Keep the canonical id in lockstep with the (possibly suffixed)
             // folder name so FindJob resolves the moved folder immediately,
@@ -453,9 +497,12 @@ public class TaskStateMachine
             // sequence (e.g. drag a card, frontend re-polls) never sees the
             // pre-move snapshot. The 250 ms FileSystemWatcher debounce alone
             // is too slow for that round-trip.
-            _scanner.InvalidateCache();
-            _scanner.MoveCoreFromFolder(recheck.FolderPath, targetDir,
-                recheck.WatchPath, recheck.ProjectName, targetState);
+            using (TaskSwitchTrace.Span("move.board-projection"))
+            {
+                _scanner.InvalidateCache();
+                _scanner.MoveCoreFromFolder(recheck.FolderPath, targetDir,
+                    recheck.WatchPath, recheck.ProjectName, targetState);
+            }
             EnqueueEvidence(recheck.WatchPath, recheck.ProjectName, targetSlug, recheck.State, targetState);
             ClearReviewPriorityOnExit(recheck, targetState);
             UpdateCompletionGateCancellation(recheck, targetState);
@@ -463,7 +510,10 @@ public class TaskStateMachine
             // Hand the post-move path back to the caller so chat-log writes
             // and follow-up files cannot land in the now-vanished source
             // folder via a stale FindJob result (see MoveJobOutcome docs).
-            return new MoveJobOutcome(MoveJobStatus.Success, NewFolderPath: targetDir);
+            return new MoveJobOutcome(MoveJobStatus.Success, NewFolderPath: targetDir)
+            {
+                EnteredLaneAtUtc = enteredLaneAt,
+            };
         }
         catch (Exception ex)
         {
@@ -578,7 +628,7 @@ public class TaskStateMachine
             }
         }
 
-        return _scanner.FindJob(jobId, watchPath);
+        return _scanner.FindCurrentJob(jobId, watchPath);
     }
 
     /// <summary>
@@ -605,7 +655,7 @@ public class TaskStateMachine
         string? expectedSourceState = null,
         bool beforePendingIntents = false, string? operationId = null)
     {
-        var info = _scanner.FindJob(jobId, watchPath);
+        var info = _scanner.FindCurrentJob(jobId, watchPath);
         if (info == null) return 0;
 
         if (operationId is not null && info.State != expectedSourceState) return 0;
@@ -623,9 +673,7 @@ public class TaskStateMachine
         // order (placed cards by order, then key), and cards nobody placed
         // keep the unpinned sentinel so they keep flowing by lane entry
         // below the placed head instead of being frozen in scan order.
-        var ready = _scanner.ScanAllJobs()
-            .Where(j => j.WatchPath == info.WatchPath && j.State == TaskStates.Ready)
-            .ToList();
+        var ready = _scanner.ReadCurrentLane(info.WatchPath, TaskStates.Ready);
         ready.Sort(LaneSortStrategies.GetComparer(LaneSortStrategies.LaneEntry));
 
         // Build the new ordering: existing pending-intent jobs first (keep
@@ -647,12 +695,7 @@ public class TaskStateMachine
         ordered.AddRange(rest);
 
         var step = 10;
-        for (int i = 0; i < ordered.Count; i++)
-        {
-            TaskJsonFile.UpdateOrder(ordered[i].FolderPath, (i + 1) * step, _logger);
-            _scanner.PublishCoreFromFolder(ordered[i].FolderPath, ordered[i].WatchPath, ordered[i].ProjectName, ordered[i].State);
-        }
-        _scanner.InvalidateCache();
+        WriteOrders(ordered.Select((card, i) => (card, (i + 1) * step)));
         _notifier?.PublishBulkChanged();
 
         return ordered.FindIndex(j => j.Id == id) + 1;
@@ -1155,7 +1198,8 @@ public class TaskStateMachine
         string? reason = null,
         string? transitionCause = null,
         string? transitionDetail = null,
-        string? operationId = null)
+        string? operationId = null,
+        IReadOnlyList<TaskDesignDecision>? designBlockers = null)
     {
         if (_timeline == null) return;
         try
@@ -1169,6 +1213,12 @@ public class TaskStateMachine
             if (operationId is not null) details["operationId"] = operationId;
             if (!string.IsNullOrWhiteSpace(reason))
                 details["reason"] = reason.Trim();
+            if (designBlockers is { Count: > 0 })
+            {
+                details["designDecisionIds"] = string.Join(",", designBlockers.Select(item => item.Id));
+                details["designDecisionReason"] = string.Join(" ", designBlockers.Select(item =>
+                    $"Acceptance depended on {item.Id} ({item.Kind}). {item.Question}"));
+            }
             var resolvedCause = ResolveTransitionCause(actor, fromState, toState, transitionCause);
             if (resolvedCause is not null)
                 details[LaneChangeCauses.DetailKey] = resolvedCause;
@@ -1312,9 +1362,10 @@ public class TaskStateMachine
 
         var operationId = Guid.NewGuid().ToString("N");
         var sourceParent = Path.GetDirectoryName(recheck.FolderPath)!;
-        var sourceStage = Path.Combine(sourceParent, $".moving-{Path.GetFileName(recheck.FolderPath)}-{operationId}");
+        var sourceStage = Path.Combine(sourceParent,
+            ChangeProjectRecoveryPolicy.SourceStageName(Path.GetFileName(recheck.FolderPath), operationId));
         var targetParent = Path.GetDirectoryName(targetDir)!;
-        var targetStage = Path.Combine(targetParent, $".incoming-{destinationKey}-{operationId}");
+        var targetStage = Path.Combine(targetParent, ChangeProjectRecoveryPolicy.TargetStageName(destinationKey, operationId));
         var sourceStaged = false;
         var targetPromoted = false;
         var referenceUpdates = BuildReferenceUpdates(recheck.Key, destinationKey, recheck.FolderPath, targetDir);
@@ -1464,10 +1515,13 @@ public class TaskStateMachine
         TaskReferences Rewritten);
 
     public void EnsureStateFoldersAndMigrate()
+        => RebuildLaneMaps(PrepareStateFolders(), null);
+
+    internal IReadOnlyList<string> PrepareStateFolders()
     {
-        foreach (var entry in _scanner.GetWatchPaths())
+        var watchPaths = _scanner.GetWatchPaths().Select(entry => entry.Path).ToList();
+        foreach (var watchPath in watchPaths)
         {
-            var watchPath = entry.Path;
             if (!Directory.Exists(watchPath))
             {
                 Directory.CreateDirectory(watchPath);
@@ -1475,14 +1529,158 @@ public class TaskStateMachine
 
             Directory.CreateDirectory(TaskStorageLayout.JobsRoot(watchPath));
             Directory.CreateDirectory(TaskStorageLayout.IndexRoot(watchPath));
+        }
 
+        // A stopped project change leaves the card in a dot-prefixed staging
+        // folder that the index rebuild skips. Bring it back first; a failed
+        // recovery must not stop the start.
+        try
+        {
+            RecoverInterruptedProjectChanges(watchPaths);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "change-project-recovery-failed; staged project changes stay hidden until the next start");
+        }
+
+        return watchPaths;
+    }
+
+    internal void RebuildLaneMaps(IReadOnlyList<string> watchPaths, TaskIndexPublication? publication)
+    {
+        var cards = new Dictionary<string, TaskInfo>(FileSystemPathComparer.Instance);
+        if (publication is not null)
+        {
+            foreach (var task in publication.Live.Concat(publication.Archive))
+                cards[task.FolderPath] = task;
+        }
+        foreach (var watchPath in watchPaths)
+        {
             // Derived index (id/by-key.json + by-state.json) is rebuilt from
             // the task.json source-of-truth so it always reflects on-disk state.
             // No data-moving migration runs at boot: the layout is fixed and
             // there is a single local instance (an auto-migrating boot against
             // the shared workspace is exactly what corrupted it twice).
-            TaskLayoutIndex.Rebuild(watchPath, _logger);
+            TaskLayoutIndex.Rebuild(watchPath, _logger, cards);
         }
+    }
+
+    /// <summary>
+    /// Start-time recovery for <see cref="ChangeProject"/> runs that stopped
+    /// before their commit point. A staged source whose copy never became
+    /// visible in the destination is renamed back to its own folder. A staged
+    /// source whose copy is already live, or whose name is taken, stays hidden.
+    /// Nothing is deleted: kept staging folders and partial destination copies
+    /// are reported for the operator. Runs only at start, before any move can
+    /// hold a staging folder.
+    /// </summary>
+    internal IReadOnlyList<ChangeProjectRecoveryReport> RecoverInterruptedProjectChanges(IReadOnlyList<string> watchPaths)
+    {
+        var reports = new List<ChangeProjectRecoveryReport>();
+        // The global key conflict check protects a staged source. Most boots
+        // have no staging folders, so first probe only the bucket names.
+        if (!watchPaths.Select(TaskStorageLayout.JobsRoot).Where(Directory.Exists)
+                .SelectMany(root => Directory.EnumerateDirectories(root))
+                .Where(bucket => !Path.GetFileName(bucket).StartsWith('.'))
+                .Any(bucket => Directory.EnumerateDirectories(bucket, ".*").Any()))
+            return reports;
+
+        var visibleKeys = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var previousKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var watchPath in watchPaths)
+        {
+            var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var jobDir in TaskStorageLayout.EnumerateJobDirs(watchPath))
+            {
+                var (key, previousKey) = ReadKeys(jobDir);
+                if (!string.IsNullOrWhiteSpace(key)) keys.Add(key);
+                if (!string.IsNullOrWhiteSpace(previousKey)) previousKeys.Add(previousKey);
+            }
+            visibleKeys[watchPath] = keys;
+        }
+
+        foreach (var watchPath in watchPaths)
+        {
+            var jobsRoot = TaskStorageLayout.JobsRoot(watchPath);
+            if (!Directory.Exists(jobsRoot)) continue;
+            foreach (var bucketDir in Directory.EnumerateDirectories(jobsRoot))
+            {
+                if (Path.GetFileName(bucketDir).StartsWith('.')) continue;
+                foreach (var stageDir in Directory.EnumerateDirectories(bucketDir, ".*").Order(StringComparer.Ordinal).ToList())
+                {
+                    var stageName = Path.GetFileName(stageDir);
+                    if (ChangeProjectRecoveryPolicy.IsTargetStage(stageName))
+                    {
+                        _logger.LogWarning(
+                            "change-project-recovery-incoming-kept path={Path}; a partial destination copy of a stopped project change, safe to delete",
+                            stageDir);
+                        reports.Add(new(stageDir, null, ChangeProjectRecoveryAction.KeepIncoming));
+                        continue;
+                    }
+                    if (!ChangeProjectRecoveryPolicy.TryParseSourceStage(stageName, out var folderName)) continue;
+
+                    var stagedKey = ReadKeys(stageDir).Key;
+                    if (string.IsNullOrWhiteSpace(stagedKey)) stagedKey = folderName;
+                    var originalDir = Path.Combine(bucketDir, folderName);
+                    var action = ChangeProjectRecoveryPolicy.Decide(new StagedSourceFacts(
+                        VisibleFolderExists: Directory.Exists(originalDir),
+                        VisibleKeyExists: visibleKeys[watchPath].Contains(stagedKey),
+                        PromotedInOtherProject: previousKeys.Contains(stagedKey)));
+                    if (action == ChangeProjectRecoveryAction.Restore)
+                    {
+                        try
+                        {
+                            Directory.Move(stageDir, originalDir);
+                            visibleKeys[watchPath].Add(stagedKey);
+                            _logger.LogWarning(
+                                "change-project-recovery-restored key={Key} path={Path}; a stopped project change left the card hidden",
+                                stagedKey, originalDir);
+                            reports.Add(new(originalDir, stagedKey, action));
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogError(ex,
+                                "change-project-recovery-restore-failed key={Key} stage={Stage}", stagedKey, stageDir);
+                            reports.Add(new(stageDir, stagedKey, ChangeProjectRecoveryAction.RestoreFailed));
+                        }
+                        continue;
+                    }
+                    if (action == ChangeProjectRecoveryAction.KeepPromoted)
+                        _logger.LogWarning(
+                            "change-project-recovery-promoted-stage-kept key={Key} stage={Stage}; the card lives in its destination project, the staged source is safe to delete",
+                            stagedKey, stageDir);
+                    else
+                        _logger.LogError(
+                            "change-project-recovery-conflict key={Key} stage={Stage}; a visible card already holds this name or key, compare both before deleting",
+                            stagedKey, stageDir);
+                    reports.Add(new(stageDir, stagedKey, action));
+                }
+            }
+        }
+        return reports;
+    }
+
+    private (string? Key, string? PreviousKey) ReadKeys(string jobDir)
+    {
+        var path = Path.Combine(jobDir, "task.json");
+        if (!File.Exists(path)) return (null, null);
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            return (StringProperty(doc.RootElement, "key"), StringProperty(doc.RootElement, "previousKey"));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "change-project-recovery: unreadable task.json at {Dir}", jobDir);
+            return (null, null);
+        }
+
+        static string? StringProperty(JsonElement root, string name) =>
+            root.ValueKind == JsonValueKind.Object
+            && root.TryGetProperty(name, out var value)
+            && value.ValueKind == JsonValueKind.String
+                ? value.GetString()
+                : null;
     }
 
     internal static bool IsFlatLayoutJobDir(string jobDir)
@@ -1503,19 +1701,22 @@ public class TaskStateMachine
     /// in its current lane (within the same project / watch path) and
     /// rewrite every job's <c>order</c> field to a dense 1..N sequence so
     /// the resulting order is stable. Used by the move endpoint when a
-    /// drag-and-drop cross-lane drop carries a desired insertion slot:
-    /// without this the moved folder keeps its source-lane <c>order</c>
-    /// value and snaps to a position the user did not choose.
+    /// move carries a desired insertion slot, for a change of lane and
+    /// inside the lane: without this a card that changed lanes keeps its
+    /// source-lane <c>order</c> value and snaps to a position the user did
+    /// not choose.
     /// </summary>
     /// <returns><c>true</c> when the job was found and the lane was
-    /// rewritten; <c>false</c> when the job cannot be located.</returns>
-    public bool SetOrderInLane(string jobId, string? watchPath, int targetIndex)
+    /// rewritten; <c>false</c> when the job cannot be located, is no longer in
+    /// <paramref name="expectedState"/>, or an <c>order</c> value could not be
+    /// saved.</returns>
+    public bool SetOrderInLane(string jobId, string? watchPath, int targetIndex, string? expectedState = null)
     {
-        var info = _scanner.FindJob(jobId, watchPath);
+        var info = _scanner.FindCurrentJob(jobId, watchPath);
         if (info == null) return false;
+        if (expectedState is not null && info.State != expectedState) return false;
 
-        var laneJobs = _scanner.ScanAllJobs()
-            .Where(j => j.WatchPath == info.WatchPath && j.State == info.State)
+        var laneJobs = _scanner.ReadCurrentLane(info.WatchPath, info.State)
             .OrderBy(j => j.Order)
             .ThenBy(j => j.Id, StringComparer.Ordinal)
             .ToList();
@@ -1532,14 +1733,55 @@ public class TaskStateMachine
         ordered.Add(moved);
         ordered.AddRange(others.Skip(slot));
 
-        for (int i = 0; i < ordered.Count; i++)
+        var placed = WriteOrders(ordered.Select((card, i) => (card, i + 1)));
+        // A sibling that left the lane since the scan no longer affects its order.
+        return ordered.All(card => placed.Contains(card.FolderPath)
+            || (card != moved && !Directory.Exists(card.FolderPath)));
+    }
+
+    /// <summary>
+    /// Saves the lane positions of cards just read from their files and
+    /// publishes those cards only (AGT-5691). A card already in its place is
+    /// not written. Returns the folders whose card has its position.
+    /// </summary>
+    private HashSet<string> WriteOrders(IEnumerable<(TaskInfo Card, int Order)> positions)
+    {
+        using var trace = TaskSwitchTrace.Span("lane.order");
+        var placed = new HashSet<string>(StringComparer.Ordinal);
+        var changed = new List<TaskInfo>();
+        foreach (var (card, order) in positions)
         {
-            TaskJsonFile.UpdateOrder(ordered[i].FolderPath, i + 1, _logger);
-            _scanner.PublishCoreFromFolder(ordered[i].FolderPath, ordered[i].WatchPath,
-                ordered[i].ProjectName, ordered[i].State);
+            if (card.Order != order)
+            {
+                changed.Add(card);
+                if (!TaskJsonFile.UpdateOrder(card.FolderPath, order, _logger)) continue;
+            }
+            placed.Add(card.FolderPath);
+        }
+        _scanner.PublishRouting(changed);
+        return placed;
+    }
+
+    internal void OrderReadyByGoal(string watchPath, IReadOnlyList<AgentStudio.Goals.GoalView> goals,
+        AgentStudio.RunnerProtocol.RunLeaseService leases)
+    {
+        using var lane = _laneMutex.Acquire(watchPath);
+        var ready = _scanner.ScanAllAutomationJobs()
+            .Where(card => WatchPathComparison.PathsEqual(card.WatchPath, watchPath) && card.State == TaskStates.Ready)
+            .OrderBy(card => card.Order).ThenBy(card => card.Id, StringComparer.Ordinal).ToArray();
+        if (ready.Length < 2 || ready.Any(card => leases.Peek(card.TaskKey).Lease is not null)) return;
+        var ordered = AgentStudio.TeamMembers.TeamMemberGoals.OrderReady(ready, goals);
+        if (ready.SequenceEqual(ordered)) return;
+        var written = true;
+        for (var index = 0; index < ordered.Length; index++)
+        {
+            var card = ordered[index];
+            written &= TaskJsonFile.UpdateOrder(card.FolderPath, index + 1, _logger);
+            _scanner.PublishCoreFromKnownFolder(card.FolderPath, onBoard: false);
         }
         _scanner.InvalidateCache();
-        return true;
+        _notifier?.PublishBulkChanged();
+        if (!written) throw new IOException("Ready goal ordering could not be saved.");
     }
 
     public bool ReorderJobs(List<TaskOrderItem> jobs)
@@ -1580,7 +1822,7 @@ public class TaskStateMachine
                 if (folder == null) continue;
             }
             TaskJsonFile.UpdateOrder(folder, i + 1, _logger);
-            _scanner.PublishCoreFromKnownFolder(folder);
+            _scanner.PublishCoreFromKnownFolder(folder, onBoard: false);
         }
         _scanner.InvalidateCache();
         // A bulk reorder rewrites many order fields, possibly across lanes;

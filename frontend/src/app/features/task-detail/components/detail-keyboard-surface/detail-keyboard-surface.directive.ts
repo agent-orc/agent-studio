@@ -55,6 +55,10 @@ export class DetailKeyboardSurfaceDirective implements AfterViewInit {
       // and an open dialog such as a refused Accept's override keeps it too (AGT-3873).
       if (this.decisionFocus.wants() || document.activeElement?.closest(KEEPS_FOCUS_SELECTOR)) return;
       const host = this.host.nativeElement;
+      // A pane mounts each time its tab is chosen (AGT-5021): focus already
+      // inside the task detail, such as on the pane tab, stays where it is.
+      const active = document.activeElement;
+      if (active && active !== document.body && host.closest('.detail')?.contains(active)) return;
       const detail = host.closest('.detail__panes, app-task-detail, app-job-detail') ?? host.parentElement;
       const prompt = detail?.querySelector<HTMLElement>('[data-testid="pane-prompt-body"]') ?? null;
       const protocol = detail?.querySelector<HTMLElement>('[data-testid="pane-protocol-body"]') ?? null;

@@ -1,0 +1,200 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.journeys {
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.journeys__filters,
+.journeys__profile-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--studio-spacing-3);
+}
+
+.journeys__filters {
+  padding-block: var(--studio-spacing-3);
+  border-block: 1px solid var(--studio-border);
+}
+
+.journeys__control {
+  display: grid;
+  gap: var(--studio-spacing-1);
+}
+
+.journeys__control input {
+  min-height: 28px;
+  padding-inline: var(--studio-spacing-2);
+  background: var(--studio-bg-surface);
+  color: inherit;
+  font: inherit;
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-compat-radius-7);
+}
+
+.journeys__metrics {
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  margin-block: var(--studio-spacing-3);
+}
+
+.journeys .studio-metric {
+  padding: var(--studio-spacing-3);
+}
+
+.journeys .studio-metric__value {
+  font-size: var(--studio-font-size-2xl);
+}
+
+.journeys small,
+.journeys p {
+  color: var(--studio-fg-dim);
+}
+
+.journeys p {
+  margin: var(--studio-spacing-1) 0;
+}
+
+.journeys h3 {
+  margin: 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-lg);
+}
+
+.journeys__section {
+  padding-block: var(--studio-spacing-3);
+  border-bottom: 1px solid var(--studio-border);
+}
+
+.journeys__profile-head {
+  justify-content: space-between;
+  align-items: start;
+  margin-bottom: var(--studio-spacing-3);
+}
+
+.journeys__ribbon {
+  display: flex;
+  min-height: 32px;
+  overflow: hidden;
+  border-radius: var(--studio-compat-radius-7);
+  margin: var(--studio-spacing-2) 0;
+}
+
+.journeys__ribbon > div,
+.journeys__table tr {
+  --journey-ink: var(--studio-fg-muted);
+}
+
+.journeys [data-wait="0"] { --journey-ink: var(--studio-accent-4); }
+.journeys [data-wait="100"] { --journey-ink: var(--studio-accent-3); }
+
+.journeys__ribbon > div {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  color: var(--studio-fg-strong);
+  background: color-mix(in srgb, var(--journey-ink) 24%, var(--studio-bg-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--journey-ink) 55%, var(--studio-border));
+}
+
+.journeys__ribbon span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-inline: var(--studio-spacing-1);
+}
+
+.journeys__filters button[aria-expanded='true'] {
+  background: var(--studio-bg-selected);
+  border-color: var(--studio-border-strong);
+}
+
+.journeys__table-scroll {
+  overflow-x: auto;
+}
+
+.journeys__table {
+  border-collapse: collapse;
+  width: 100%;
+  white-space: nowrap;
+}
+
+.journeys__table th,
+.journeys__table td {
+  padding: var(--studio-spacing-2);
+  text-align: right;
+}
+
+.journeys__table th:first-child { text-align: left; }
+.journeys__table thead { color: var(--studio-fg-dim); }
+.journeys__table tbody tr { border-block: 1px solid var(--studio-border); }
+.journeys__table tbody small { display: block; font-weight: 400; }
+
+.journeys__plot-column {
+  width: 100%;
+  min-width: 200px;
+}
+
+.journeys__table .journeys__plot-column { text-align: left; }
+
+.journeys__plot,
+.journeys__ticks {
+  position: relative;
+  margin-inline: var(--studio-spacing-2);
+}
+
+.journeys__plot { height: 24px; }
+.journeys__plot span { position: absolute; box-sizing: border-box; }
+
+.journeys__guide {
+  inset-block: 0;
+  border-inline-start: 1px solid var(--studio-border);
+}
+
+.journeys__whisker {
+  top: 50%;
+  border-top: 1px solid var(--journey-ink);
+}
+
+.journeys__whisker::before,
+.journeys__whisker::after {
+  content: '';
+  position: absolute;
+  top: -5px;
+  width: 1px;
+  height: 9px;
+  background: var(--journey-ink);
+}
+
+.journeys__whisker::after { right: 0; }
+
+.journeys__box {
+  top: 5px;
+  height: 14px;
+  border: 1px solid var(--journey-ink);
+  background: color-mix(in srgb, var(--journey-ink) 25%, var(--studio-bg-surface));
+}
+
+.journeys__median {
+  top: 3px;
+  width: 2px;
+  height: 18px;
+  background: var(--journey-ink);
+}
+
+.journeys__ticks {
+  height: 1em;
+  color: var(--studio-fg-dim);
+}
+
+.journeys__ticks span {
+  position: absolute;
+  transform: translateX(-50%);
+}

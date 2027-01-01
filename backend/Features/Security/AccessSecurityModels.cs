@@ -119,7 +119,11 @@ public sealed record StudioUser
     public List<StudioPasskey> Passkeys { get; init; } = [];
 }
 
-public sealed record StudioPasskey(string Id, string Name, string PublicKey, uint SignCount, DateTime CreatedAt);
+public sealed record StudioPasskey(string Id, string Name, string PublicKey, uint SignCount, DateTime CreatedAt)
+{
+    // A missing flag on a legacy registration cannot establish device binding.
+    public bool DeviceBound { get; init; }
+}
 
 public sealed record StudioSession
 {
@@ -134,7 +138,14 @@ public sealed record StudioSession
     public string? Device { get; init; }
     public string? Address { get; init; }
     public bool SecondFactorEnrollmentOnly { get; init; }
+    public string? VerifiedDeviceId { get; init; }
+    public string? VerifiedKeyId { get; init; }
+    public bool VerifiedRecoveryCode { get; init; }
+    public string? ConfirmationRequestId { get; init; }
+    public bool ConfirmedEnrollmentStarted { get; init; }
     public DateTime? StepUpVerifiedAt { get; init; }
+    /// <summary>What the confirmation at <see cref="StepUpVerifiedAt"/> admits. A mark without one admits nothing.</summary>
+    public StepUpPurpose? StepUpPurpose { get; init; }
     public DateTime? RecoveryCodeUsedAt { get; init; }
     public int? RecoveryCodesRemaining { get; init; }
     public bool RecoveryEnrollmentAllowed { get; init; }
@@ -200,13 +211,20 @@ public sealed record RunnerEnrollment
     public List<string>? Projects { get; init; }
 }
 
+public sealed record ConfirmingDevice(string Id, string UserId, string Hash, DateTime MarkedAt);
+
 public sealed record SecurityState
 {
+    // One staged decision on a detached mutation. Only a successful state file replacement spends it.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? ConfirmationToSpend { get; set; }
+
     /// <summary>
     /// Rights-model schema. 0 is the legacy role-per-user state; loading it
     /// migrates every user to role bindings (see <see cref="LegacyRoleMapping"/>).
     /// </summary>
     public int IamVersion { get; set; }
+    public List<ConfirmingDevice> ConfirmingDevices { get; init; } = [];
     public List<StudioUser> Users { get; init; } = [];
     public List<StudioInvitation> Invitations { get; init; } = [];
     public List<StudioSession> Sessions { get; init; } = [];
@@ -223,10 +241,17 @@ public sealed record SecurityState
     /// </summary>
     public List<StudioApiToken> ApiTokens { get; init; } = [];
     public List<TelemetryIngestToken> TelemetryIngestTokens { get; init; } = [];
+    [System.Text.Json.Serialization.JsonInclude]
+    internal List<TelemetryCollectorCredential> TelemetryCollectors { get; init; } = [];
+    [System.Text.Json.Serialization.JsonInclude]
+    internal List<TelemetryNamespaceMapping> TelemetryNamespaceMappings { get; init; } = [];
     /// <summary>Deploy reporter tokens of the instance deploy record API (AGT-3879).</summary>
     public List<DeployReporterToken> DeployReporterTokens { get; init; } = [];
+    public List<UsageReaderToken> UsageReaderTokens { get; init; } = [];
     /// <summary>Operator agents' T1 authority (security model SM-4); only the Owner changes it.</summary>
     public List<StandingGrant> StandingGrants { get; init; } = [];
+    /// <summary>The Owner's duration of team grants per workspace (AGT-5466); a state without entries has the default.</summary>
+    public List<TeamGrantDurationSetting> TeamGrantDurations { get; init; } = [];
     /// <summary>Owner approvals of T2 operator requests (security model SM-5).</summary>
     public List<OperatorApproval> OperatorApprovals { get; init; } = [];
     public List<OperatorBatch> OperatorBatches { get; init; } = [];
@@ -305,9 +330,10 @@ public static class TelemetrySignals
 }
 
 /// <summary>
-/// Credential of the operator deploy scripts (AGT-3879). Its only scope,
-/// <see cref="DeployReporterScopes.Report"/>, records instance deploy runs and
-/// steps; it reads nothing and grants no Studio session or workspace write.
+/// Credential of the operator deploy scripts (AGT-3879). It has one scope:
+/// <see cref="DeployReporterScopes.Report"/> records instance deploy runs and
+/// steps, <see cref="DeployReporterScopes.Quick"/> claims and reports quick
+/// interface changes (AGT-5570). It grants no Studio session or workspace write.
 /// Only the hash is stored; the plaintext is returned once.
 /// </summary>
 public sealed record DeployReporterToken
@@ -320,18 +346,32 @@ public sealed record DeployReporterToken
     public DateTime? ExpiresAt { get; init; }
     public DateTime? LastUsedAt { get; init; }
     public DateTime? RevokedAt { get; init; }
+    /// <summary>Null in tokens from before AGT-5570, which only report deploys.</summary>
+    public string? Scope { get; init; }
 }
 
 public static class DeployReporterScopes
 {
     public const string Report = "deploy.report";
+    public const string Quick = "quick";
+
+    public static string Of(DeployReporterToken token) => token.Scope ?? Report;
 }
 
-public sealed record DeployReporterPrincipal(string TokenId, string Name);
+public sealed record DeployReporterPrincipal(string TokenId, string Name, string Scope = DeployReporterScopes.Report);
 
 public sealed record TelemetryIngestPrincipal(string TokenId, string Project, string Environment, IReadOnlySet<string> Signals);
 
-public sealed record HumanPrincipal(StudioUser User, StudioSession Session);
+public sealed record HumanPrincipal(StudioUser User, StudioSession Session)
+{
+    /// <summary>
+    /// The parameter digest of the running request, set while the session
+    /// holds an unspent step-up confirmation; the store compares the two.
+    /// </summary>
+    public string? RequestDigest { get; init; }
+    internal StepUpPurposeRequest? ConfirmationContent { get; init; }
+    internal string? DeviceHash { get; init; }
+}
 /// <summary>
 /// An authenticated runner credential with its SM-9 binding: the enrolled host
 /// identity, its scopes (the role) and the projects it may work on.
@@ -353,7 +393,9 @@ public sealed record LoginRequest(string Username, string Password, string? Seco
     PasskeyAssertionProof? Passkey = null);
 public sealed record ConfirmTotpRequest(string Code);
 public sealed record PasskeyAssertionOptionsRequest(string Username);
-public sealed record StepUpRequest(string? Code = null, PasskeyAssertionProof? Passkey = null);
+/// <summary>A code names its purpose here; a passkey named it with <see cref="StepUpOptionsRequest"/>.</summary>
+public sealed record StepUpRequest(string? Code = null, PasskeyAssertionProof? Passkey = null, StepUpPurposeRequest? Purpose = null);
+public sealed record StepUpOptionsRequest(StepUpPurposeRequest? Purpose = null);
 public sealed record SessionResponse(string Id, string? Device, string? Address, DateTime CreatedAt, DateTime LastUseAt, bool Current);
 public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 public sealed record CreateUserRequest(string Username, string DisplayName, string Role, IReadOnlyList<string>? Projects, string? TemporaryPassword, IReadOnlyList<IamGrantRequest>? Bindings = null);
@@ -391,3 +433,15 @@ public sealed record RunSecurityAuditEvent(
     string? CredentialId,
     long? FencingToken = null,
     string? Outcome = null);
+
+public sealed record UsageReaderToken
+{
+    public required string Id { get; init; }
+    public required string Name { get; init; }
+    public required string Project { get; init; }
+    public required string SecretHash { get; init; }
+    public DateTime CreatedAt { get; init; }
+    public string? CreatedBy { get; init; }
+    public DateTime? ExpiresAt { get; init; }
+    public DateTime? RevokedAt { get; init; }
+}

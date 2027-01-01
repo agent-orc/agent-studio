@@ -2,6 +2,7 @@ import { test, expect, type Page, type TestInfo } from '@playwright/test';
 import * as path from 'path';
 import { mkdirSync, writeFileSync } from 'fs';
 
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 /**
  * DtC step 6 — CooldownRetry banner on a 3-progress card (task
  * `dtc-t6-ui---cooldownretry-banner`).
@@ -119,6 +120,7 @@ async function installRoutes(page: Page): Promise<void> {
   // Catch-all first (lowest priority); specific routes registered later win.
   await page.route('**/api/**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/board**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(grouped) }));
   await page.route('**/api/watch-paths**', (route) =>
@@ -192,7 +194,7 @@ async function gotoBoard(page: Page): Promise<void> {
   await installRoutes(page);
   await page.goto('/?includeFixtures=true');
   await page.waitForLoadState('domcontentloaded');
-  await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+  await expect(page.locator('[data-testid="studio-board"]').first())
     .toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[data-testid="task-card"]').first()).toBeVisible({ timeout: 15_000 });
 }

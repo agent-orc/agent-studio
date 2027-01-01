@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { api } from '../helpers/api';
 import { setTheme, type Theme } from '../helpers/theme';
+import { openProjectPage } from '../helpers/studio-nav';
 
 type State = 'not-connected' | 'unreachable' | 'version-too-old' | 'not-registered' | 'ready';
 const states: State[] = ['not-connected', 'unreachable', 'version-too-old', 'not-registered', 'ready'];
@@ -43,13 +44,12 @@ for (const role of ['viewer', 'operator'] as const) {
   test(`${role} does not see an unconfigured integration`, async ({ page }) => {
     await prepare(page, 'not-connected', 'light', role);
     await expect(page.getByTestId('project-shell-rail-quality-studio')).toHaveCount(0);
-    await expect(page.locator('[data-testid^="studio-explorer-project-quality-"]')).toHaveCount(0);
   });
 }
 
 for (const theme of ['light', 'dark'] as const) {
   for (const state of states) {
-    test(`${state} panel and Explorer row in ${theme}`, async ({ page }) => {
+    test(`${state} panel and project rail in ${theme}`, async ({ page }) => {
       await prepare(page, state, theme);
       const panel = page.getByTestId('quality-studio-panel');
       await expect(panel.locator('[data-state]')).toHaveAttribute('data-state', state);
@@ -57,11 +57,12 @@ for (const theme of ['light', 'dark'] as const) {
       else await expect(page.getByTestId('quality-studio-open')).toBeDisabled();
       await expect(page.getByTestId('project-shell-rail-quality-studio')).toBeVisible();
       await panel.screenshot({ path: path.join(results, `quality-studio-${state}-${theme}--mocked.png`) });
-      const project = page.getByTestId(`studio-explorer-project-row-${projectName}`);
-      await expect(project).toBeVisible();
-      if (!(await project.locator('.studio-tree-children').count()))
-        await page.getByTestId(`studio-explorer-project-${projectName}`).click();
-      await expect(page.getByTestId(`studio-explorer-project-quality-${projectName}`)).toBeVisible();
+      await openProjectPage(page, projectName);
+      const qualityRail = page.getByTestId('project-shell-rail-quality-studio');
+      await expect(qualityRail).toBeVisible();
+      // The project page rail opens the Quality Studio panel again.
+      await qualityRail.click();
+      await expect(panel).toBeVisible();
       if (state === 'ready') {
         await page.evaluate(() => {
           (window as Window & { qualityOpen?: string; qualityFeatures?: string }).qualityOpen = '';

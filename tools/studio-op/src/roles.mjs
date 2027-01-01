@@ -45,13 +45,13 @@ export const roleCommands = {
     async run({ client }, positionals, options) {
       if (positionals.length) throw usage('unexpected-argument', 'role list takes --workspace ID.');
       const workspaceId = await workspaceOf(client, options);
-      const path = `/api/workspaces/${enc(workspaceId)}/personas`;
+      const path = `/api/workspaces/${enc(workspaceId)}/team-members`;
       const [catalogue, reports] = await Promise.all([client.request('GET', path), client.request('GET', `${path}/reports`)]);
       const latest = new Map();
-      for (const { personaId, publishedAtUtc } of reports)
-        if (!latest.has(personaId) || Date.parse(latest.get(personaId)) < Date.parse(publishedAtUtc))
-          latest.set(personaId, publishedAtUtc);
-      const roles = catalogue.personas.map(({ id, title, activation, descriptor }) => ({
+      for (const { teamMemberId, publishedAtUtc } of reports)
+        if (!latest.has(teamMemberId) || Date.parse(latest.get(teamMemberId)) < Date.parse(publishedAtUtc))
+          latest.set(teamMemberId, publishedAtUtc);
+      const roles = catalogue.teamMembers.map(({ id, title, activation, descriptor }) => ({
         id, title, state: activation?.state ?? 'inactive',
         autonomy: (activation ?? descriptor).attributes.autonomy,
         tokensPerWeek: (activation?.allowance ?? descriptor.budget).tokensPerWeek,
@@ -76,7 +76,7 @@ export const roleCommands = {
       if (options.reason !== undefined) body.reason = checkedText(options.reason, 'reason');
       const headers = options.approval === undefined ? undefined : { 'X-Operator-Approval': required(options, 'approval') };
       const workspaceId = await workspaceOf(client, options);
-      const path = `/api/workspaces/${enc(workspaceId)}/personas`;
+      const path = `/api/workspaces/${enc(workspaceId)}/team-members`;
       if (command === 'activate' && id === 'steering') {
         const preview = await client.request('GET', `${path}/steering/operator-activation-preview`);
         if (preview.steering) body.steering = preview.steering;

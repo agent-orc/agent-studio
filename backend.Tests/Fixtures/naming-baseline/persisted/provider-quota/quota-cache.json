@@ -1,0 +1,13 @@
+[
+  {
+    "cliType": "claude",
+    "subscriptionKey": "subscription-fixture",
+    "fetchedAt": "2026-12-09T10:00:00Z",
+    "plan": "Max",
+    "windows": [
+      { "label": "Session", "usedPct": 12.5, "resetAt": "2026-12-09T14:00:00Z" },
+      { "label": "Weekly", "usedPct": 41, "resetAt": "2026-12-12T00:00:00Z" }
+    ],
+    "suspicious": false
+  }
+]

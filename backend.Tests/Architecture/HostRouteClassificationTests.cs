@@ -21,7 +21,7 @@ namespace AgentStudio.Tests.Architecture;
 [Trait("Category", "Guard")]
 public sealed class HostRouteClassificationTests : IDisposable
 {
-    /// <summary>Runner HTTP clients, including partial clients such as TaskServerClient.Persona.cs.</summary>
+    /// <summary>Runner HTTP clients, including partial clients such as TaskServerClient.TeamMember.cs.</summary>
     private static IEnumerable<string> Sources()
         => Directory.EnumerateFiles(Path.Combine(RepoRoot(), "runner"), "*.cs", SearchOption.AllDirectories)
             .Where(file => !Path.GetRelativePath(Path.Combine(RepoRoot(), "runner"), file)
@@ -47,6 +47,9 @@ public sealed class HostRouteClassificationTests : IDisposable
 
     private sealed record HostRoute(string Methods, string Template, Monolith Monolith, string? Reason = null);
 
+    private const string ExecutionChoiceReason =
+        "The executor choice is a field of standalone Task Server attempt records; without the route the host launches with its persisted choice (AGT-5038).";
+
     private static readonly HostRoute[] Classified =
     [
         new("GET", "/healthz", Monolith.Anonymous),
@@ -57,6 +60,10 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("GET", "/api/runner/artifacts/limits", Monolith.RunnerScope),
         new("POST", "/api/runner/artifacts/outcome", Monolith.RunnerScope),
         new("POST", "/api/runner/claim", Monolith.RunnerScope),
+        new("GET", "/api/runner/code-quality/projects/{}/coverage", Monolith.RunnerScope),
+        new("GET", "/api/runner/code-quality/projects/{}/next", Monolith.RunnerScope),
+        new("POST", "/api/runner/code-quality/projects/{}/coverage", Monolith.RunnerScope),
+        new("POST", "/api/runner/code-quality/projects/{}/measurements", Monolith.RunnerScope),
         new("POST", "/api/runner/completion", Monolith.RunnerScope),
         new("POST", "/api/runner/events", Monolith.RunnerScope),
         new("POST", "/api/runner/lease/acquire", Monolith.RunnerScope),
@@ -67,8 +74,10 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("POST", "/api/runner/model-calls/invocations", Monolith.RunnerScope),
         new("POST", "/api/runner/orchestrator-decisions/claim", Monolith.RunnerScope),
         new("POST", "/api/runner/orchestrator-decisions/complete", Monolith.RunnerScope),
-        new("POST", "/api/runner/personas/claim", Monolith.RunnerScope),
-        new("POST", "/api/runner/personas/complete", Monolith.RunnerScope),
+        new("POST", "/api/runner/team-members/claim", Monolith.RunnerScope),
+        new("POST", "/api/runner/team-members/complete", Monolith.RunnerScope),
+        new("POST", "/api/runner/team-members/history", Monolith.RunnerScope),
+        new("POST", "/api/runner/team-members/tool-use", Monolith.RunnerScope),
         new("GET", "/api/runner/post-merge/projects/{}", Monolith.RunnerScope),
         new("GET", "/api/runner/post-merge/projects", Monolith.RunnerScope),
         new("POST", "/api/runner/post-merge/projects/{}/claim", Monolith.RunnerScope),
@@ -81,6 +90,7 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("POST", "/api/runner/project-chat/claim", Monolith.RunnerScope),
         new("POST", "/api/runner/project-chat/complete", Monolith.RunnerScope),
         new("POST", "/api/runner/project-chat/renew", Monolith.RunnerScope),
+        new("POST", "/api/runner/project-chat/progress", Monolith.RunnerScope),
         new("GET", "/api/system/about", Monolith.RunnerScope),
         new("GET", "/api/tasks/{}/attachments/{}", Monolith.RunnerScope),
         new("GET", "/api/tasks/{}/files/{}", Monolith.RunnerScope),
@@ -92,8 +102,9 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("POST", "/api/v1/author-checks/attempts/{}/source", Monolith.Optional, "Remote author checks require the standalone authority for source staging and receipt settlement."),
         new("POST", "/api/v1/author-checks/attempts/{}/settle", Monolith.Optional, "Remote author checks require the standalone authority for source staging and receipt settlement."),
         new("POST", "/api/v1/author-checks/attempts/{}/contained", Monolith.Optional, "Remote author checks require the standalone authority for source staging and receipt settlement."),
-        new("GET,POST", "/api/v1/failure-fingerprints", Monolith.Optional, "Fingerprint history and cross-host aggregation require the standalone failure ledger."),
+        new("GET,POST", "/api/v1/failure-fingerprints", Monolith.RunnerScope),
         new("POST", "/api/v1/gates/attempts/{}/containment", Monolith.RunnerScope),
+        new("POST", "/api/v1/gates/attempts/{}/execution-choice", Monolith.Optional, ExecutionChoiceReason),
         new("POST", "/api/v1/gates/attempts/{}/phase", Monolith.RunnerScope),
         new("POST", "/api/v1/gates/attempts/{}/renew", Monolith.RunnerScope),
         new("POST", "/api/v1/gates/attempts/{}/report", Monolith.RunnerScope),
@@ -114,6 +125,7 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("POST", "/api/v1/protocol/compatibility", Monolith.RunnerScope),
         new("GET", "/api/v1/reviews/attempts/{}", Monolith.RunnerScope),
         new("POST", "/api/v1/reviews/attempts/{}/cleanup", Monolith.RunnerScope),
+        new("POST", "/api/v1/reviews/attempts/{}/execution-choice", Monolith.Optional, ExecutionChoiceReason),
         new("POST", "/api/v1/reviews/attempts/{}/lease/renew", Monolith.RunnerScope),
         new("POST", "/api/v1/reviews/attempts/{}/reclaim", Monolith.RunnerScope),
         new("POST", "/api/v1/reviews/attempts/{}/report", Monolith.RunnerScope),
@@ -139,21 +151,25 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("POST", "/api/v1/runners/{}/model-calls/invocations", Monolith.Optional, "The versioned model-call ingestion routes require Task Server attribution and delivery receipts."),
         new("POST", "/api/v1/runners/{}/project-probes/{}", Monolith.Optional, "Repository origin probes require durable repository registrations and per-runner, per-instance admission receipts used by standalone placement."),
         new("POST", "/api/v1/runners/{}/provider-canary/{}", Monolith.Optional, "Provider comparison and canary reservation require fleet-wide observations and reservation state."),
+        new("POST", "/api/v1/runners/{}/live-probe/{}", Monolith.Optional, "The DEV live-probe cap needs the Task Server's durable admission ledger; runners on a server without it stay uncapped."),
         new("GET", "/api/v1/runners/{}/provider-comparison", Monolith.Optional, "Provider comparison and canary reservation require fleet-wide observations and reservation state."),
         new("POST", "/api/v1/runners/{}/quota/claim", Monolith.RunnerScope),
         new("PUT", "/api/v1/runners/{}/quota/report", Monolith.RunnerScope),
         new("POST", "/api/v1/runners/{}/reports", Monolith.Optional, "Host-owned orchestration requires the standalone permit and run ledger, including restart reconciliation."),
         new("POST", "/api/v1/runners/{}/repository-credentials", Monolith.RunnerScope),
         new("POST", "/api/v1/runners/{}/review-claims", Monolith.RunnerScope),
-        new("GET,POST", "/api/v1/runs/{}/artifacts", Monolith.Optional, "The versioned artifact protocol depends on the standalone run ledger and resumable chunk storage."),
+        new("GET", "/api/v1/runs/{}/artifacts", Monolith.RunnerScope),
+        new("POST", "/api/v1/runs/{}/artifacts", Monolith.Optional, "The versioned artifact protocol depends on the standalone run ledger and resumable chunk storage."),
+        new("POST", "/api/v1/runs/{}/artifacts/package", Monolith.Optional, "The versioned artifact protocol depends on the standalone run ledger and resumable chunk storage."),
         new("GET", "/api/v1/runs/{}/artifact-chunks/{}", Monolith.Optional, "The versioned artifact protocol depends on the standalone run ledger and resumable chunk storage."),
         new("POST", "/api/v1/runs/{}/artifact-chunks", Monolith.Optional, "The versioned artifact protocol depends on the standalone run ledger and resumable chunk storage."),
         new("POST", "/api/v1/runs/{}/artifact-chunks/complete", Monolith.Optional, "The versioned artifact protocol depends on the standalone run ledger and resumable chunk storage."),
-        new("GET", "/api/v1/runs/{}/artifacts/{}/content", Monolith.Optional, "The versioned artifact protocol depends on the standalone run ledger and resumable chunk storage."),
+        new("GET", "/api/v1/runs/{}/artifacts/{}/content", Monolith.RunnerScope),
         new("POST", "/api/v1/runs/{}/completion", Monolith.Optional, "Host-owned orchestration requires the standalone permit and run ledger, including restart reconciliation."),
         new("POST", "/api/v1/runs/{}/credentials/{}", Monolith.Optional, "The work-container canary requires the standalone attempt credential broker and executor receipt authority."),
         new("POST", "/api/v1/runs/{}/events", Monolith.Optional, "Host-owned orchestration requires the standalone permit and run ledger, including restart reconciliation."),
         new("POST", "/api/v1/runners/{}/clean-context/terminal", Monolith.RunnerScope),
+        new("POST", "/api/v1/runs/{}/execution-choice", Monolith.Optional, ExecutionChoiceReason),
         new("POST", "/api/v1/runs/{}/executor-receipt", Monolith.Optional, "The work-container canary requires the standalone attempt credential broker and executor receipt authority."),
         new("POST", "/api/v1/runs/{}/lease/release", Monolith.Optional, "Host-owned orchestration requires the standalone permit and run ledger, including restart reconciliation."),
         new("POST", "/api/v1/runs/{}/lease/renew", Monolith.Optional, "Host-owned orchestration requires the standalone permit and run ledger, including restart reconciliation."),
@@ -192,6 +208,7 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("POST", HostedAppIdentityProtocol.IssuePath, Monolith.Mapped),
         new("POST", "/api/repos/{}/sensors/coverage/scan", Monolith.External, "Coverage scans target the configured Quality Studio service."),
         new("GET,PUT", "/api/v1/hosts/{}/placement-advertisement", Monolith.Optional, "Host placement advertisements and capacity versions require the standalone allocation store."),
+        new("POST", "/api/v1/one-shot-jobs/capacity", Monolith.Mapped),
         new("POST", "/api/v1/one-shot-jobs/claim", Monolith.Mapped),
         new("POST", "/api/v1/one-shot-jobs/complete", Monolith.Mapped),
         new("POST", "/api/v1/one-shot-jobs/usage", Monolith.Optional, "The one-shot usage receipt requires the standalone model-call ledger and one-shot authority."),
@@ -217,7 +234,9 @@ public sealed class HostRouteClassificationTests : IDisposable
             + "in AccessSecurityMiddleware or give a reason for an optional route):\n  " + string.Join("\n  ", unclassified));
         var stale = classified.Where(template => !called.Contains(template)).Order(StringComparer.Ordinal).ToList();
         Assert.True(stale.Count == 0, "Classified routes the host no longer calls:\n  " + string.Join("\n  ", stale));
-        Assert.Equal(Classified.Length, classified.Count);
+        // One template may have a row per method, but each method of a template has one row.
+        var rows = Classified.SelectMany(route => route.Methods.Split(','), (route, method) => (method, route.Template)).ToList();
+        Assert.Equal(rows.Count, rows.Distinct().Count());
     }
 
     [Fact]

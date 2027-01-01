@@ -1,0 +1,38 @@
+<dl class="wiki-page-facts">
+  <div>
+    <dt>File</dt>
+    <dd><code>{{ path() }}</code></dd>
+  </div>
+  @if (pageRevision(); as revision) {
+    <div>
+      <dt>Revision</dt>
+      <dd><code>{{ revision }}</code></dd>
+    </div>
+  }
+  @if (stewardship(); as stewardship) {
+    @if (stewardship.ownerTitle || stewardship.owner; as owner) {
+      <div>
+        <dt>Owner</dt>
+        <dd>{{ owner }}</dd>
+      </div>
+    }
+  }
+  <div>
+    <dt>Category</dt>
+    <dd>{{ folder() }}</dd>
+  </div>
+  <div>
+    <dt>Words</dt>
+    <dd>{{ wordCount() }}</dd>
+  </div>
+  @if (!revisionSha() && lastCommit(); as last) {
+    <div data-testid="project-wiki-last-modified">
+      <dt>Last modified</dt>
+      <dd>
+        <span data-testid="project-wiki-last-modified-when">{{ formatTimestamp(last.authorDateUtc) }}</span>
+        <span data-testid="project-wiki-last-modified-author">{{ last.author }}</span>
+        <span class="wiki-page-facts__subject" data-testid="project-wiki-last-modified-subject">{{ last.subject }}</span>
+      </dd>
+    </div>
+  }
+</dl>

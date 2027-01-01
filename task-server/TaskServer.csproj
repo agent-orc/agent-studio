@@ -7,6 +7,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>task-server</AssemblyName>
     <RootNamespace>AgentStudio.TaskServer</RootNamespace>
+    <!-- AGT-5210: compile minimal API handlers at build time to speed up host startup.
+         RequestDelegateGeneratorCoverageTests names any route that falls back. -->
+    <EnableRequestDelegateGenerator>true</EnableRequestDelegateGenerator>
   </PropertyGroup>
 
   <Target Name="StampTaskServerBuildIdentity" BeforeTargets="GenerateAssemblyInfo">
@@ -31,7 +34,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Diagnostics.NETCore.Client" Version="0.2.510501" />
     <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.1.21" />
-    <PackageReference Include="TokenEconomy" Version="[0.3.9]" />
+    <PackageReference Include="TokenEconomy" Version="[0.6.0]" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
     <ProjectReference Include="..\contracts\TaskServer.Contracts\TaskServer.Contracts.csproj" />
@@ -50,7 +53,7 @@
          the ArchitectureBoundaryTests project-reference allowlist. -->
     <EmbeddedResource Include="..\backend\Policies\model-routing-policy.v1.json"
                       Link="Policies\model-routing-policy.v1.json" />
-    <EmbeddedResource Include="..\backend\Policies\personas\*.persona.json"
+    <EmbeddedResource Include="..\backend\Policies\team-members\*.team-member.json"
                       LogicalName="MagazineCatalogue.%(Filename)" />
     <!-- I9 executes the reviewed runbook catalogue itself; steps are allowlisted opcodes. -->
     <EmbeddedResource Include="..\docs\credentials-and-logins\runbooks.json"

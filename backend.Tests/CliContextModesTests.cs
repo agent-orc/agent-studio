@@ -63,7 +63,8 @@ public sealed class CliContextModesTests : IDisposable
     {
         Assert.True(CliContextModes.SupportsClean(CliTypes.Claude));
         Assert.True(CliContextModes.SupportsClean(CliTypes.Codex));
-        Assert.False(CliContextModes.SupportsClean(CliTypes.Gemini));
+        // Studio's "gemini" launches through CAR's agy descriptor, which runs shared.
+        Assert.False(CliContextModes.SupportsClean(GenericCliExecutionService.CarCliTypeFor(CliTypes.Gemini)));
     }
 
     // --- CleanContextPreparer (Claude) -----------------------------------
@@ -278,10 +279,10 @@ public sealed class CliContextModesTests : IDisposable
         // Idempotent release: a second dispose is a no-op, never throws.
         prep.Dispose();
 
-        var cleanup = TaskCleanContextStore.Cleanup(
-            CleanRoot(userHome),
-            DateTimeOffset.UtcNow.AddDays(TaskCleanContextStore.DefaultRetentionDays + 1),
-            TaskCleanContextStore.DefaultRetention);
+        var now = DateTimeOffset.UtcNow;
+        Assert.Equal(0, TaskCleanContextStore.Cleanup(CleanRoot(userHome), now.AddDays(89)).Deleted);
+        Assert.True(Directory.Exists(home));
+        var cleanup = TaskCleanContextStore.Cleanup(CleanRoot(userHome), now.AddDays(91));
         Assert.Equal(1, cleanup.Deleted);
         Assert.False(Directory.Exists(home));
     }

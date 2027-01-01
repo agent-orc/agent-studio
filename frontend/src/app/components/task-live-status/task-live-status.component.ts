@@ -1,9 +1,10 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, Injector, computed, effect, inject, input, signal } from '@angular/core';
 import { HostAliasService } from '../identity-chip/host-alias.service';
-import type { TaskInfo } from '../../models/task.model';
+import type { TaskInfo, TaskLiveStatus } from '../../models/task.model';
 import { TaskState } from '../../models/task.model';
 import { NowTickService } from '../../services/now-tick.service';
-import { deriveActiveTaskRun, isTaskRunActive, resolveRunActivityKind } from '../../services/run-activity.util';
+import { deriveActiveTaskRun, isCapacityWait, isTaskRunActive, resolveRunActivityKind, resultUploadHeadline } from '../../services/run-activity.util';
 import { PickupHoldComponent } from '../pickup-hold/pickup-hold.component';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { runnerWaitCode, runnerWaitHeadline } from '../../models/ready-wait-reason';
@@ -18,7 +19,7 @@ import { batchAction, humanReviewAction, nextForHold, nextForTask, postProcessin
   type CauseHold } from './task-live-next';
 import { perTaskGateFor, perTaskGateView } from './task-live-per-task-gate';
 import {
-  activityDetail, cliLabel, clock, dependencyWaitHeadline, elapsed, holdHeadline, idleHeadline, latestActivityAt, stepPrefix, timestamp,
+  activityDetail, capacityWaitHeadline, cliLabel, clock, dependencyWaitHeadline, elapsed, holdHeadline, idleHeadline, latestActivityAt, stepPrefix, timestamp,
 } from './task-live-status.util';
 
 export type TaskLiveStatusVariant = 'card' | 'detail';
@@ -67,7 +68,7 @@ const STALE_AFTER_MS = 10 * 60 * 1000;
   selector: 'app-task-live-status',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [PickupHoldComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, PickupHoldComponent, StatusIndicatorComponent],
   templateUrl: './task-live-status.component.html',
   styleUrl: './task-live-status.component.scss',
 })
@@ -127,6 +128,8 @@ export class TaskLiveStatusComponent {
   }
 
   readonly openHost = openReviewLossHost;
+  readonly capacityWait = computed(() => isCapacityWait(this.task()));
+  readonly wrapWait = computed(() => this.capacityWait() || this.task().liveStatus?.queue?.state === 'integration');
   readonly view = computed<LiveStatusView | null>(() => {
     const task = this.task();
     const status = task.liveStatus;
@@ -146,8 +149,11 @@ export class TaskLiveStatusComponent {
 
     const batchWorkflow = batchAction(this.batchMember());
     const next = nextForTask(task, status, causeHeld, batchWorkflow);
+    if (isCapacityWait(task)) return capacityWaitView(status, next);
+    // The agent has ended; the run still holds its slot until its files are sent.
+    const upload = resultUploadHeadline(task);
     const active = status.activeStep;
-    if (active) {
+    if (active && !upload) {
       const startedAt = timestamp(active.startedAt);
       const duration = startedAt === null ? null : elapsed(this.now() - startedAt);
       const startClock = startedAt === null
@@ -177,8 +183,9 @@ export class TaskLiveStatusComponent {
       const host = taskLiveStatusHost(task, this.aliases);
       return {
         tone: 'active',
-        headline: `Running remote on ${host}`,
-        detail: duration ? `Active for ${duration}` : null,
+        headline: upload ?? `Running remote on ${host}`,
+        detail: [upload && host ? `on ${host}` : null, duration ? `Active for ${duration}` : null]
+          .filter(part => part).join(' · ') || null,
         next,
         attempt: status.attempt,
       };
@@ -292,14 +299,17 @@ export class TaskLiveStatusComponent {
       };
     }
 
-    if (status.queue) {
-      const queuedHeadline = status.queue.kind === 'runner' ? 'Queued for runner'
-        : status.queue.state === 'integration' ? 'Waiting for delivery integration' : 'Waiting for review slot';
-      const workflowWait = wait?.kind === 'workflow' && status.queue.state !== 'integration' ? wait.action : null;
-      const headline = workflowWait ? `Waiting for ${workflowWait.toLowerCase()}` : (status.queue.position != null
-        ? `${queuedHeadline} · position ${status.queue.position}`
-        : status.queue.reason
-          ? `${queuedHeadline} · ${status.queue.reason}`
+    const queue = status.queue;
+    if (queue) {
+      const integration = queue.state === 'integration';
+      const queuedHeadline = queue.kind === 'runner' ? 'Queued for runner'
+        : integration ? 'Waiting for delivery integration' : 'Waiting for review slot';
+      const workflowWait = wait?.kind === 'workflow' && !integration ? wait.action : null;
+      const showPosition = queue.position != null && !(integration && queue.reason);
+      const headline = workflowWait ? `Waiting for ${workflowWait.toLowerCase()}` : (showPosition
+        ? `${queuedHeadline} · position ${queue.position}`
+        : queue.reason
+          ? `${queuedHeadline} · ${queue.reason}`
           : queuedHeadline);
       return {
         tone: 'waiting',
@@ -373,6 +383,18 @@ function causeHold(task: TaskInfo): CauseHold | null {
   return {
     causeKey: wait.causeKey,
     summary: wait.summary?.trim() || 'review keeps failing for the same cause',
+  };
+}
+
+/** AGT-5481: the claimed run has no sign-in yet; its reason and start time replace the running state. */
+function capacityWaitView(status: TaskLiveStatus, next: string[]): LiveStatusView {
+  return {
+    tone: 'waiting',
+    headline: capacityWaitHeadline(status.queue?.since),
+    detail: status.queue?.reason ?? null,
+    next,
+    attempt: status.attempt,
+    waitReason: runnerWaitCode(status.queue) ?? undefined,
   };
 }
 

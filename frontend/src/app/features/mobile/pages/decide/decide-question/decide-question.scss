@@ -1,0 +1,25 @@
+// The page fills the scroll area of the phone root.
+:host {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.m-question:focus-visible { outline: none; }
+
+.decide-undo { font-weight: 600; color: var(--studio-fg-strong); }
+
+// The agent's own words sit on a muted block, apart from what Studio says.
+.decide-agent {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  padding: var(--studio-spacing-3);
+  border-radius: var(--studio-mobile-radius);
+  background: var(--studio-bg-elevated);
+  overflow-wrap: anywhere;
+
+  p { font-size: var(--studio-mobile-small); color: var(--studio-fg-muted); }
+  blockquote { margin: 0; }
+}
+
+.decide-unseen { margin-block-end: var(--studio-spacing-3); }

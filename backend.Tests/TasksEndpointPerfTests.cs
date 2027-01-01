@@ -56,6 +56,7 @@ public class JobsEndpointPerfTests : IDisposable
     }
 
     [Fact]
+    [Trait("Measurement", "true")]
     public void WithRuntime_Over200Jobs_FinishesWellUnderOneSecond()
     {
         // Arrange — populate the watch path with 200 jobs split across the
@@ -129,6 +130,7 @@ public class JobsEndpointPerfTests : IDisposable
     }
 
     [Fact]
+    [Trait("Measurement", "true")]
     public void GroupedPath_Over300JobsWithWarmBusProjection_FinishesUnderVerifierBudget()
     {
         const int jobCount = 300;
@@ -170,6 +172,7 @@ public class JobsEndpointPerfTests : IDisposable
     }
 
     [Fact]
+    [Trait("Measurement", "true")]
     public async Task JobsGroupedEndpoint_Over300SyntheticJobs_ReturnsWithinFiveSecondRegressionBudget()
     {
         const int jobCount = 300;
@@ -225,6 +228,7 @@ public class JobsEndpointPerfTests : IDisposable
     }
 
     [Fact]
+    [Trait("Measurement", "true")]
     public async Task TaskListEndpoints_ColdAndHeadChurn_StartNoGitProcessAndReturnUnderOneSecond()
     {
         var root = Path.Combine(Path.GetTempPath(), "task-list-git-perf-" + Guid.NewGuid().ToString("N"));
@@ -332,6 +336,9 @@ public class JobsEndpointPerfTests : IDisposable
                             provider.GetRequiredService<IConfiguration>(),
                             provider.GetRequiredService<ILogger<AgentStudio.Review.AttemptAuthorityService>>(),
                             utcNow: () => budgetNow));
+                        // Test hosts start no product worker unless a test asks for
+                        // it (AGT-3862); this test observes the index runs.
+                        services.AddHostedService(provider => provider.GetRequiredService<GitStateIndexService>());
                     });
                 });
 
@@ -806,7 +813,7 @@ internal sealed class FakeRunningCliService : ICliExecutionService
     public string GetCliPath() => throw new NotImplementedException();
     public bool IsAvailable() => throw new NotImplementedException();
     public (bool Available, string? Version, string Path) TestCliPath(string? path = null) => throw new NotImplementedException();
-    public Task<(CliExecution? Execution, string? Error)> StartAsync(string jobId, string jobKey, string prompt, string workingDirectory, string? sessionName = null, bool resumeSession = false, string? model = null, string? thinkingLevel = null, string? jobFolderPath = null, string? permissionMode = null, string? contextMode = null, IReadOnlyDictionary<string, string>? environment = null, CancellationToken ct = default) => throw new NotImplementedException();
+    public Task<(CliExecution? Execution, string? Error)> StartAsync(string jobId, string jobKey, string prompt, string workingDirectory, string? sessionName = null, bool resumeSession = false, string? model = null, string? thinkingLevel = null, string? jobFolderPath = null, string? permissionMode = null, string? contextMode = null, IReadOnlyDictionary<string, string>? environment = null, CancellationToken ct = default, string? webAccess = null) => throw new NotImplementedException();
     public bool Stop(string jobKey, RunStopReason reason = RunStopReason.UserStop) => throw new NotImplementedException();
     public bool SendInput(string jobKey, string input) => throw new NotImplementedException();
     public List<CliOutputLine> GetOutput(string jobKey) => throw new NotImplementedException();

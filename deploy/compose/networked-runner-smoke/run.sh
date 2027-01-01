@@ -10,6 +10,7 @@ if [[ ! -f "$SMOKE_APP_DIR/OrchestratorApi.dll" ]]; then
   exit 2
 fi
 
+ports="$(node "$repo_root/scripts/find-free-port.mjs" --count 2)"
 smoke_dir=$(mktemp -d)
 SMOKE_WORKSPACE="$smoke_dir/workspace"
 SMOKE_HOME="$smoke_dir/home"
@@ -21,11 +22,7 @@ SMOKE_GID=$(id -g)
 mkdir -p "$SMOKE_WORKSPACE/projects/networked-smoke/2-ready" "$SMOKE_CADDY_DATA" "$SMOKE_HOME"
 task_dir="$SMOKE_WORKSPACE/projects/networked-smoke/3-progress/AGT-NETWORKED-SMOKE"
 
-free_port() {
-  python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
-}
-SMOKE_API_PORT=$(free_port)
-SMOKE_HTTPS_PORT=$(free_port)
+read -r SMOKE_API_PORT SMOKE_HTTPS_PORT <<< "$ports"
 cat > "$SMOKE_CADDYFILE" <<EOF
 {
     auto_https disable_redirects
@@ -77,9 +74,22 @@ session=$(curl --silent --show-error --fail --cacert "$ca" -c "$cookie" -b "$coo
   '{username:"smoke.owner",password:$password,displayName:"Smoke Owner"}')" \
   "$origin/api/auth/bootstrap")
 csrf=$(jq -er '.csrfToken' <<< "$session")
-enrollment=$(curl --silent --show-error --fail --cacert "$ca" -c "$cookie" -b "$cookie" \
-  -H 'Content-Type: application/json' -H "X-CSRF-Token: $csrf" -H "Origin: $origin" \
-  -d '{"name":"smoke-runner"}' "$origin/api/auth/runner-enrollments")
+owner_post() {
+  curl --silent --show-error --fail --cacert "$ca" -c "$cookie" -b "$cookie" \
+    -H 'Content-Type: application/json' -H "X-CSRF-Token: $csrf" -H "Origin: $origin" --data-binary @- "$origin$1"
+}
+# An enrollment code hands out access, so the Owner confirms it with a second factor.
+totp_secret=$(printf '{}' | owner_post /api/auth/totp/start | jq -er '.secret')
+recovery_code=$(printf '%s' "$totp_secret" | node --input-type=module -e '
+  import { readFileSync } from "node:fs";
+  const { totp } = await import(process.argv[1]);
+  process.stdout.write(JSON.stringify({ code: totp(readFileSync(0, "utf8"), Date.now()) }));
+' "$repo_root/scripts/release/product-scenario/session.mjs" | owner_post /api/auth/totp/confirm | jq -er '.recoveryCodes[0]')
+enrollment_request='{"name":"smoke-runner"}'
+printf '%s' "$recovery_code" | jq -Rsc --arg body "$enrollment_request" '{code:., purpose:{
+  action:"runner-enrollment.create", method:"POST", path:"/api/auth/runner-enrollments", query:"", body:$body}}' \
+  | owner_post /api/auth/step-up >/dev/null
+enrollment=$(printf '%s' "$enrollment_request" | owner_post /api/auth/runner-enrollments)
 code=$(jq -er '.enrollmentCode' <<< "$enrollment")
 identity=$(curl --silent --show-error --fail --cacert "$ca" -H 'Content-Type: application/json' \
   -d "$(jq -nc --arg code "$code" '{code:$code}')" "$origin/api/auth/runner-enroll")

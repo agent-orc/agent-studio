@@ -321,9 +321,8 @@ public sealed class OneShotJobClientTests
         {
             Environment.SetEnvironmentVariable(variable, "runtime-test-" + Guid.NewGuid().ToString("N"));
             var cli = Path.Combine(directory, "fake-cli.sh");
-            await File.WriteAllTextAsync(cli,
+            ExecutableScript.Write(cli,
                 "#!/bin/sh\ncat >/dev/null\nif [ -n \"$CONNECTOR_AGT3505_TEST\" ]; then echo leaked; else echo clean; fi\n");
-            File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             var runner = new OneShotJobAdmission(new RunnerOptions
             {
                 ServerUrl = "http://localhost/", RunnerId = "test-runner", RunnerName = "test-runner",
@@ -352,8 +351,7 @@ public sealed class OneShotJobClientTests
         try
         {
             var cli = Path.Combine(directory, "fake-cli.sh");
-            await File.WriteAllTextAsync(cli, "#!/bin/sh\ncat ./payload\nsleep 20\n");
-            File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            ExecutableScript.Write(cli, "#!/bin/sh\ncat ./payload\nsleep 20\n");
             await File.WriteAllTextAsync(Path.Combine(directory, "payload"), new string('x', 12_000));
             var runner = new OneShotJobAdmission(new RunnerOptions
             {
@@ -384,8 +382,7 @@ public sealed class OneShotJobClientTests
         try
         {
             var cli = Path.Combine(directory, "fake-cli.sh");
-            await File.WriteAllTextAsync(cli, "#!/bin/sh\ncat ./payload\nsleep 20\n");
-            File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            ExecutableScript.Write(cli, "#!/bin/sh\ncat ./payload\nsleep 20\n");
             await File.WriteAllTextAsync(Path.Combine(directory, "payload"), new string('x', 12_000));
             var runner = new OneShotJobAdmission(new RunnerOptions
             {
@@ -434,6 +431,7 @@ public sealed class OneShotJobClientTests
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public async Task Image_turn_rejects_oversize_output_before_the_deadline()
     {
         if (!OperatingSystem.IsLinux()) return;
@@ -442,8 +440,7 @@ public sealed class OneShotJobClientTests
         try
         {
             var cli = Path.Combine(directory, "fake-cli.sh");
-            await File.WriteAllTextAsync(cli, "#!/bin/sh\ncat ./payload\nsleep 20\n");
-            File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            ExecutableScript.Write(cli, "#!/bin/sh\ncat ./payload\nsleep 20\n");
             await File.WriteAllTextAsync(Path.Combine(directory, "payload"), new string('x', 270_000));
             var runner = new OneShotJobAdmission(new RunnerOptions
             {
@@ -467,6 +464,7 @@ public sealed class OneShotJobClientTests
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public async Task Text_turn_rejects_raw_output_even_when_it_has_no_reply()
     {
         if (!OperatingSystem.IsLinux()) return;
@@ -475,8 +473,7 @@ public sealed class OneShotJobClientTests
         try
         {
             var cli = Path.Combine(directory, "fake-cli.sh");
-            await File.WriteAllTextAsync(cli, "#!/bin/sh\ncat ./payload\nsleep 20\n");
-            File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            ExecutableScript.Write(cli, "#!/bin/sh\ncat ./payload\nsleep 20\n");
             await File.WriteAllTextAsync(Path.Combine(directory, "payload"), new string('x', 1000));
             var runner = new OneShotJobAdmission(new RunnerOptions
             {
@@ -516,6 +513,97 @@ public sealed class OneShotJobClientTests
             new(1, 2, 0, 0, "gpt-6-sol")), default));
         Assert.Contains("claim-1", handler.CompletionBody);
         Assert.Contains("instance-a", handler.CompletionBody);
+    }
+
+    [Theory]
+    [InlineData("codex", ProviderProcessAdmission.CodexBusy, 3)]
+    [InlineData("claude", ProviderProcessAdmission.ClaudeBusy, ProviderProcessAdmission.ClaudeHeavyLimit)]
+    public async Task Heavy_claim_waits_past_run_timeout_then_completes(string cli, string reason, int slots)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var directory = Directory.CreateTempSubdirectory("one-shot-capacity-");
+        var pool = ProviderProcessAdmission.ForHost(directory.FullName);
+        var held = new List<ProviderProcessLease>();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        try
+        {
+            Directory.CreateDirectory(pool.EntryOne);
+            File.WriteAllText(Path.Combine(pool.EntryOne, "auth.json"), "{}");
+            for (var index = 0; index < slots; index++)
+                held.Add(await pool.AcquireAsync(cli, true, null, stop.Token));
+            var binary = CarStubCli.Write(directory.FullName, cli == "codex"
+                ? """
+                  cat >/dev/null
+                  printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"I will answer now."}}'
+                  printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}'
+                  """
+                : """
+                  cat >/dev/null
+                  printf '%s\n' '{"type":"result","result":"ok"}'
+                  """);
+            var work = new OneShotJobWork(Guid.NewGuid().ToString("N"), "claim-1",
+                new(cli, "test-model", "hello", null, 2, 4096, Heavy: true));
+            var handler = new CapacityHandler(work, held[0], stop);
+            using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server/") };
+            using var client = new TaskServerClient(http, "runner-a", runnerInstanceId: "instance-a");
+            var logs = new List<string>();
+            var admission = new OneShotJobAdmission(new RunnerOptions
+            {
+                ServerUrl = "http://task-server/", RunnerId = "runner-a", RunnerName = "runner-a",
+                Hostname = "localhost", BackendName = "test", WorkDir = directory.FullName,
+                BaseBranch = "develop", CodexCliBin = binary, ClaudeCliBin = binary, StateDir = directory.FullName,
+            }, client, logs.Add, processAdmission: pool);
+
+            await admission.PollAsync(stop.Token);
+
+            Assert.Equal(new string?[] { reason, reason, null }, handler.Reasons);
+            Assert.Contains(logs, line => line.Contains(reason));
+            Assert.True(handler.Completion?.Success, handler.Completion?.Error);
+            Assert.Equal("ok", handler.Completion?.Text);
+        }
+        finally
+        {
+            foreach (var lease in held) lease.Dispose();
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private sealed class CapacityHandler(OneShotJobWork work, ProviderProcessLease held,
+        CancellationTokenSource stop) : HttpMessageHandler
+    {
+        public List<string?> Reasons { get; } = [];
+        public OneShotJobCompletion? Completion { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            string response;
+            switch (path)
+            {
+                case "/api/v1/one-shot-jobs/claim":
+                    response = JsonSerializer.Serialize(work, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                    break;
+                case "/api/v1/one-shot-jobs/capacity":
+                    var update = JsonSerializer.Deserialize<OneShotJobCapacityUpdate>(
+                        await request.Content!.ReadAsStringAsync(ct), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+                    Assert.Equal(work.ClaimToken, update.ClaimToken);
+                    Reasons.Add(update.Reason);
+                    if (Reasons.Count == 2 && update.Reason is not null)
+                        held.Dispose();
+                    response = "true";
+                    break;
+                case "/api/v1/one-shot-jobs/complete":
+                    Completion = JsonSerializer.Deserialize<OneShotJobCompletion>(
+                        await request.Content!.ReadAsStringAsync(ct), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                    stop.Cancel();
+                    response = "true";
+                    break;
+                default:
+                    throw new InvalidOperationException(path);
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            { Content = new StringContent(response, Encoding.UTF8, "application/json") };
+        }
     }
 
     private sealed class Handler : HttpMessageHandler

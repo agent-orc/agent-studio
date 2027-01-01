@@ -38,14 +38,14 @@ async function render(
 describe('WikiPageStewardshipComponent (AGT-4786)', () => {
   afterEach(() => TestBed.resetTestingModule());
 
-  it('shows the kind chip, the owner persona and the product state badge in the page header', async () => {
+  it('shows the kind chip, the owner team member and the product state badge in the page header', async () => {
     const host = await render(guide, changed);
     expect(host.querySelector('[data-testid="page-kind"]')?.textContent?.trim()).toBe('Guide');
     expect(host.querySelector('[data-testid="page-owner"]')?.textContent).toContain('Operations warden');
     expect(host.querySelector('[data-testid="page-state"]')?.textContent).toContain('Changed on develop, not released');
   });
 
-  it('renders the owner as a persona glyph and the state as a toned dot in compact rows', async () => {
+  it('renders the owner as a team member glyph and the state as a toned dot in compact rows', async () => {
     const host = await render(guide, changed, true);
     const owner = host.querySelector('[data-testid="page-owner"]');
     expect(owner?.getAttribute('aria-label')).toBe('Owner Operations warden');

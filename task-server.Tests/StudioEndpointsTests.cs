@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Security;
@@ -107,6 +108,39 @@ public sealed class StudioEndpointsTests
 
         Assert.Contains(board!.Backlog, task => task.Title == "Backlog task");
         Assert.Contains(board.Ready, task => task.Title == "Ready task");
+    }
+
+    [Fact]
+    public async Task First_failed_start_exposes_the_reason_on_the_ready_card_and_board()
+    {
+        using var temp = new TempDirectory();
+        await using var factory = new StudioApiFactory(temp.Path);
+        using var client = Client(factory);
+        var store = factory.Services.GetRequiredService<TaskServerStore>();
+        var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Workspace"), "test", default);
+        var project = await store.CreateProjectAsync(
+            new CreateProjectRequest(workspace.WorkspaceId, "Project", "FIX"), "test", default);
+        var task = await store.CreateTaskAsync(
+            project.ProjectId, new CreateTaskRequest("Repair", State: "2-ready"), "test", default);
+        var route = $"/api/v1/projects/{project.ProjectId}/tasks/{task.TaskId}";
+        var initial = await client.GetFromJsonAsync<JsonElement>(route);
+        Assert.False(initial.TryGetProperty("remoteClaimFailure", out _));
+        Assert.Null(initial.Deserialize<TaskDto>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!.RemoteClaimFailure);
+        await store.RegisterRunnerAsync("runner-a", new RegisterRunnerRequest(
+            "runner", "host-a", "instance-a", "1.0.0", TaskServerProtocol.Current,
+            [ReviewCapabilities.CodingExecutor]), "test", default);
+        var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+        const string reason = "GET task attachment 'receipt.md' failed with 500.";
+        await store.ReleaseLeaseAsync(claim.Run!.RunId, new LeaseReleaseRequest(
+            "runner-a", "instance-a", claim.Lease!.LeaseId, claim.Lease.Fence,
+            "runner-environment-preparation-failed", Detail: reason), "runner-a", default);
+
+        var detail = await client.GetFromJsonAsync<TaskDto>(route);
+        Assert.Equal("2-ready", detail!.State);
+        Assert.Equal(new RemoteClaimFailureResponse(1, reason), detail.RemoteClaimFailure);
+        Assert.Null(RunnerRouteAuthorization.LifecycleOnly(detail).RemoteClaimFailure);
+        var board = await client.GetFromJsonAsync<StudioBoardResponse>("/api/v1/studio/board");
+        Assert.Equal(detail.RemoteClaimFailure, Assert.Single(board!.Ready).RemoteClaimFailure);
     }
 
     [Fact]
@@ -403,7 +437,7 @@ public sealed class StudioEndpointsTests
 
     private sealed record TotpSetup(string Secret);
 
-    private sealed class StudioApiFactory(string dataDirectory, TimeProvider? clock = null) : WebApplicationFactory<Program>
+    private sealed class StudioApiFactory(string dataDirectory, TimeProvider? clock = null) : InitializedTaskServerFactory(dataDirectory)
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -411,7 +445,7 @@ public sealed class StudioEndpointsTests
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
                 new Dictionary<string, string?>
                 {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
+                    ["TaskServer:DataDirectory"] = DataDirectory,
                     ["TaskServer:ListenUrl"] = string.Empty,
                     ["TaskServer:RetentionSchedulerEnabled"] = "false",
                 }));

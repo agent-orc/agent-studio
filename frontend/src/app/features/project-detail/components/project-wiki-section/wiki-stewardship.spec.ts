@@ -105,7 +105,7 @@ describe('wiki stewardship filters (AGT-4786)', () => {
   it('offers every kind, owner and state with page counts', () => {
     const options = wikiStewardshipOptions(roots, states);
     expect(options.kinds.map(option => [option.value, option.count])).toEqual([
-      ['plan', 1], ['decision', 0], ['research', 0], ['guide', 1], ['story', 0], [WIKI_FILTER_UNSET, 2],
+      ['plan', 1], ['decision', 0], ['research', 0], ['guide', 1], ['story', 0], ['goal', 0], [WIKI_FILTER_UNSET, 2],
     ]);
     expect(options.owners.map(option => [option.label, option.count])).toEqual([
       ['Operations warden', 2], ['Product manager', 1], ['No owner', 1],
@@ -114,7 +114,7 @@ describe('wiki stewardship filters (AGT-4786)', () => {
     expect(options.states.find(option => option.value === 'live')?.count).toBe(1);
   });
 
-  it('names an unknown persona by its id in words', () => {
+  it('names an unknown team member by its id in words', () => {
     expect(wikiOwnerLabel(steward(null, 'release-scout'))).toBe('Release scout');
     expect(wikiOwnerLabel(steward(null, 'quality-lead', 'Quality lead'))).toBe('Quality lead');
     expect(wikiOwnerLabel(null)).toBeNull();

@@ -1,0 +1,13 @@
+@let value = record();
+@let time = value.timeline.at(-1)?.atUtc;
+<article data-testid="decision-summary">
+  <div class="meta">
+    <a [href]="'#/decisions/' + value.id">{{ value.id }}</a>
+    <time [attr.datetime]="time">{{ time | date:'medium' }}</time>
+  </div>
+  <p class="question">{{ value.question }}</p>
+  <div class="outcome">
+    <strong>{{ choice() }}</strong>
+    <span>{{ deciders() }}</span>
+  </div>
+</article>

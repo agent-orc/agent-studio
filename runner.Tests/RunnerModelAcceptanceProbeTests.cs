@@ -42,6 +42,20 @@ public sealed class RunnerModelAcceptanceProbeTests
             modelUsage = new Dictionary<string, object> { [observed] = new { inputTokens = 10, outputTokens = 1 } },
         }), "");
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task A_single_request_returns_the_raw_result_and_changes_no_verdict(int exitCode)
+    {
+        const string model = "claude-haiku-4-5";
+        var answer = new ProcessResult(exitCode, "answer", "model: claude-haiku-4-5 not found");
+        var probe = new RunnerModelAcceptanceProbe();
+        probe.Configure((_, _, _) => Task.FromResult(answer), _ => "host-login");
+        var before = Assert.Single(probe.Snapshot("claude", [model]));
+        Assert.Same(answer, await probe.SendRequestAsync("claude", model, CancellationToken.None));
+        Assert.Equal(before, Assert.Single(probe.Snapshot("claude", [model])));
+    }
+
     [Fact]
     public async Task Host_flight_contention_is_retried_on_the_next_refresh()
     {
@@ -109,7 +123,8 @@ public sealed class RunnerModelAcceptanceProbeTests
             calls++;
             return Task.FromResult(refused
                 ? new ProcessResult(1, "", """{"type":"error","status":403,"error":{"type":"permission_error","message":"The model claude-sonnet-5-5 is not available for your account."}}""")
-                : new ProcessResult(0, "OK", ""));
+                // A Claude 5.5 route is proven only when the reply names the model that ran.
+                : ClaudeReply(model));
         }, _ => "host-login", clock.GetUtcNow);
 
         await probe.RefreshAsync([("claude", model)], default);
@@ -279,7 +294,8 @@ public sealed class RunnerModelAcceptanceProbeTests
     [Theory]
     [InlineData(CodexCliRelease.Gpt62Sol)]
     [InlineData(CodexCliRelease.Gpt62Astra)]
-    public async Task Gpt62_route_gets_its_own_host_acceptance_evidence(string model)
+    [InlineData(CodexCliRelease.Gpt63Astra)]
+    public async Task Version_gated_codex_route_gets_its_own_host_acceptance_evidence(string model)
     {
         var probe = new RunnerModelAcceptanceProbe();
         probe.Configure((provider, probed, _) =>

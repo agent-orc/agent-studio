@@ -2,11 +2,12 @@
   <header class="wsm__head">
     <h2 class="wsm__title">Workspaces</h2>
     <p class="wsm__desc">
-      Every workspace and its projects. Rename, recolor, reorder, move projects
-      between workspaces, archive, or delete. Managed globally, applies to all.
+      Every workspace and its projects. Add projects, rename, recolor, reorder, move
+      projects between workspaces, archive, or delete. Managed globally, applies to all.
     </p>
   </header>
 
+  <app-workspace-orchestrator-defaults [workspaces]="registryWorkspaces()" />
   <app-section-header title="Workspaces"
                       [count]="registryWorkspaces().length"
                       testid="settings-workspaces-head" />
@@ -91,12 +92,13 @@
             </span>
             @if (!isUnassignedWorkspace(ws)) {
             <div class="studio-settings-workspace-actions">
-              <button type="button"
-                      class="studio-settings-workspace-action"
-                      data-testid="settings-workspace-edit-color"
-                      [cacTooltip]="'Set color'"
+              <button type="button" class="studio-settings-workspace-action studio-settings-workspace-action--text"
+                      data-testid="settings-workspace-add-project" [attr.aria-label]="'Add project to ' + ws.displayName"
+                      [disabled]="registryWorkspaceBusyId() === ws.id" (click)="onAddProject(ws)">Add project</button>
+              <button type="button" class="studio-settings-workspace-action"
+                      data-testid="settings-workspace-edit-color" aria-label="Set color" cacTooltip="Set color"
                       [disabled]="registryWorkspaceBusyId() === ws.id"
-                      (click)="editRegistryWorkspaceColor(ws)">🎨</button>
+                      (click)="editRegistryWorkspaceColor(ws)"><app-icon name="palette" /></button>
               <button type="button"
                       class="studio-settings-workspace-action"
                       data-testid="settings-workspace-move-up"
@@ -156,12 +158,10 @@
                               [cacTooltip]="'Edit short code'"
                               [disabled]="isProjectBusy(p.id)"
                               (click)="editRegistryProjectShortCode(p.id, p.shortCode)">#</button>
-                      <button type="button"
-                              class="studio-settings-workspace-action"
-                              data-testid="settings-project-color"
-                              [cacTooltip]="'Set project color'"
+                      <button type="button" class="studio-settings-workspace-action"
+                              data-testid="settings-project-color" aria-label="Set project color" cacTooltip="Set project color"
                               [disabled]="isProjectBusy(p.id)"
-                              (click)="editRegistryProjectColor(p.id, p.color)">🎨</button>
+                              (click)="editRegistryProjectColor(p.id, p.color)"><app-icon name="palette" /></button>
                       <button type="button"
                               class="studio-settings-workspace-action"
                               data-testid="settings-project-workspace"
@@ -211,8 +211,8 @@
     @for (ws of registryWorkspaces(); track ws.id) { <app-workspace-quota-disclosure [workspaceId]="ws.id" [workspaceName]="ws.displayName" /> }
     <p class="wsm__note wsm__note--muted"
        data-testid="settings-workspaces-note">
-      Click a workspace name to rename it. Use the project actions to edit, move,
-      archive, restore, or delete a project.
+      Click a workspace name to rename it. Use "Add project" to onboard a project into
+      a workspace, and the project actions to edit, move, archive, restore, or delete a project.
     </p>
   </div>
   <app-menu

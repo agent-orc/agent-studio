@@ -5,7 +5,7 @@ import { AuthService } from '../../../../services/auth.service';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/pending-button.directive';
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import { ProjectLookupService } from '../../../../services/project-lookup.service';
-import { magazineHref } from '../../../studio-shell/services/studio-route';
+import { magazineHref } from '../../../../core/navigation/studio-route';
 import type { MagazineOwnerAttention, OrchestratorLogEntry } from '../../models/orchestrator.model';
 
 /** One width-stable row in the workspace chronological event stream. */

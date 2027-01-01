@@ -12,8 +12,7 @@ public sealed record BackupTargetFile(string Name, long SizeBytes, string Modifi
 
 /// <summary>
 /// The off-host copy of every backup. A target receives the encrypted archive
-/// and its <c>.sha256</c> file; it never needs read, list or delete rights,
-/// and retention at the target is configured there.
+/// and its <c>.sha256</c> file. Read and delete access depend on the target.
 /// </summary>
 public interface IBackupTarget
 {
@@ -25,6 +24,14 @@ public interface IBackupTarget
     /// <summary>Uploads <paramref name="localPath"/> as <paramref name="remoteName"/>; completes only when the copy is whole.</summary>
     Task UploadAsync(string localPath, string remoteName, CancellationToken cancellationToken);
 
+    /// <summary>Copies an archive and its checksum as one target operation.</summary>
+    async Task UploadArchiveAsync(string archivePath, string checksumPath, string remoteName,
+        CancellationToken cancellationToken)
+    {
+        await UploadAsync(archivePath, remoteName, cancellationToken).ConfigureAwait(false);
+        await UploadAsync(checksumPath, remoteName + ".sha256", cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>
     /// The archives at the target (AGT-3734), or null when this host may not
     /// list it: SFTP and S3 targets are write-only for the host by design.
@@ -32,7 +39,7 @@ public interface IBackupTarget
     IReadOnlyList<BackupTargetFile>? ListArchives() => null;
 }
 
-/// <summary>Runs a non-Git helper process (sftp) with a bounded time.</summary>
+/// <summary>Runs a non-Git backup helper process with a bounded time.</summary>
 public interface IBackupProcessRunner
 {
     Task<(int ExitCode, string Output)> RunAsync(ProcessStartInfo start, string? standardInput, TimeSpan timeout,
@@ -50,6 +57,7 @@ public static class BackupTargets
                 ?? throw new BackupException("backup-target-invalid", "Backup:Target:Directory is required for a directory target.")),
             "sftp" => new SftpBackupTarget(options, processes),
             "s3" => new S3BackupTarget(options, http, clock),
+            "rclone" => new RcloneBackupTarget(options, processes, clock),
             _ => throw new BackupException("backup-target-invalid", $"Unknown backup target kind '{options.Kind}'."),
         };
 

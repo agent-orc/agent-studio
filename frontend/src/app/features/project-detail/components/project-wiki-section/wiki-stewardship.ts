@@ -12,7 +12,7 @@ import type {
  * and the folder view share them.
  */
 
-export const WIKI_DOCUMENT_KINDS: readonly WikiDocumentKind[] = ['plan', 'decision', 'research', 'guide', 'story'];
+export const WIKI_DOCUMENT_KINDS: readonly WikiDocumentKind[] = ['plan', 'decision', 'research', 'guide', 'story', 'goal'];
 
 export const WIKI_KIND_LABELS: Readonly<Record<WikiDocumentKind, string>> = {
   plan: 'Plan',
@@ -20,6 +20,7 @@ export const WIKI_KIND_LABELS: Readonly<Record<WikiDocumentKind, string>> = {
   research: 'Research',
   guide: 'Guide',
   story: 'Story',
+  goal: 'Goal',
 };
 
 /** Filter value for pages without a kind or owner. */
@@ -35,7 +36,7 @@ export type WikiProductStateFilter =
 export interface WikiStewardshipFilter {
   /** 'all', a kind, or {@link WIKI_FILTER_UNSET}. */
   kind: string;
-  /** 'all', a persona id, or {@link WIKI_FILTER_UNSET}. */
+  /** 'all', a teamMember id, or {@link WIKI_FILTER_UNSET}. */
   owner: string;
   state: WikiProductStateFilter;
 }
@@ -59,7 +60,7 @@ export function wikiKindLabel(kind: string | null | undefined): string | null {
   return kind && kind in WIKI_KIND_LABELS ? WIKI_KIND_LABELS[kind as WikiDocumentKind] : null;
 }
 
-/** The owner's persona title; a persona the Studio does not know shows its id in words. */
+/** The owner's team member title; a team member the Studio does not know shows its id in words. */
 export function wikiOwnerLabel(stewardship: WikiPageStewardship | null | undefined): string | null {
   const owner = stewardship?.owner;
   if (!owner) return null;

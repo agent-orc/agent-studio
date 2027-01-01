@@ -6,7 +6,7 @@ namespace AgentStudio.Tasks;
 internal sealed record StaleVerdictRecovery(string Delivery, string Verdict, string Phase,
     StaleVerdictRecoveryFacts? DecisionFacts = null, string? Error = null, long LaneEnteredTicks = 0)
 {
-    private static string PathFor(TaskInfo card)
+    internal static string PathFor(TaskInfo card)
         => Path.Combine(TaskPaths.LogsDir(card.FolderPath), "stale-verdict-recovery.json");
 
     public static StaleVerdictRecovery? Read(TaskInfo card)

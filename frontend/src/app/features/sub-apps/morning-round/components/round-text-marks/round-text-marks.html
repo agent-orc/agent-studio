@@ -1,0 +1,11 @@
+@if (shown(); as mark) { <app-status-indicator testId="morning-round-mark" [tone]="mark.tone" [label]="mark.label" /> }
+@if (links().length) {
+  <ul class="sources" aria-label="Sources" data-testid="morning-round-sources">
+    @for (link of links(); track link.id) {
+      <li>
+        @if (link.href) { <a class="link" [href]="link.href">{{ link.label }}</a> } @else { <span>{{ link.label }}</span> }
+        @if (link.lane; as lane) { <span class="lane" data-testid="morning-round-lane" [attr.data-lane-tone]="lane.tone">{{ lane.name }}</span> }
+      </li>
+    }
+  </ul>
+}

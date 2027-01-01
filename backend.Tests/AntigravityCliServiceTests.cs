@@ -147,6 +147,17 @@ public class AntigravityCliServiceTests
         Assert.Equal("Response Text Here", lines[0].Text);
     }
 
+    [Theory]
+    [InlineData("""{"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE","tool_info":{"name":"run_command","parameters":{"CommandLine":"echo hello"}}}}""", "● Run echo hello")]
+    [InlineData("""{"event":"step_update","step_update":{"step_type":"tool","state":"DONE","tool_info":{"error":{"message":"denied"}}}}""", "  tool_result: error denied")]
+    [InlineData("""{"event":"result","result":{"status":"ERROR","error":{"message":"unknown model"}}}""", "● Result error unknown model")]
+    public void Print_mode_events_render_to_activity_lines(string frame, string expected)
+    {
+        var raw = new CliOutputLine { Stream = "stdout", Text = frame, Timestamp = DateTime.UnixEpoch };
+
+        Assert.Equal(raw with { Text = expected }, Assert.Single(NewService().TransformReadLine(raw)));
+    }
+
     [Fact]
     public void TransformReadLine_StderrPassesThroughUntouched()
     {

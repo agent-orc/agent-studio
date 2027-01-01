@@ -9,7 +9,7 @@ using Xunit;
 
 namespace TaskServer.Tests;
 
-public sealed partial class ModelCallEndpointTests
+public sealed partial class ModelCallPricingEndpointTests : ModelCallEndpointTestBase
 {
     [Fact]
     public async Task Catalog_repair_advances_only_price_and_preserves_the_published_call_after_restart()

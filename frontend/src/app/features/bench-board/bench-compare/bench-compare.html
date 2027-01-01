@@ -1,0 +1,46 @@
+<section class="compare" data-testid="bench-compare" [attr.data-phase]="phase()" aria-labelledby="bench-compare-title">
+  <header class="compare__head">
+    <h2 class="compare__title" id="bench-compare-title">Side by side</h2>
+    <app-segmented-control [options]="phaseOptions" [value]="phase()" ariaLabel="Compared phase" (valueChange)="phase.set($event)" />
+    <button type="button" class="compare__close" data-testid="bench-compare-close" (click)="closed.emit()">Clear comparison</button>
+  </header>
+
+  <div class="compare__sides">
+    @for (side of sides(); track side.run.id) {
+      <div class="compare__side" data-testid="bench-compare-side" [attr.data-run]="side.run.id">
+        <h3 class="compare__run"><span>{{ side.run.variant.id }}</span> <span class="compare__id">{{ side.shortId }}</span></h3>
+        @if (side.shot; as shot) {
+          <img class="compare__image" data-testid="bench-compare-shot" [src]="shot.url" [alt]="shot.alt" loading="lazy">
+        } @else {
+          <p class="compare__no-shot" data-testid="bench-compare-no-shot">No {{ phase() }} screenshot in this run.</p>
+        }
+        <app-bench-check-lights [lights]="side.lights" />
+      </div>
+    }
+  </div>
+
+  <div class="compare__table-wrap">
+    <table class="compare__table" data-testid="bench-compare-tokens">
+      <caption class="compare__caption">Tokens per phase and member (input, output and cache); difference is right minus left</caption>
+      <thead>
+        <tr>
+          <th scope="col">Phase and member</th>
+          <th scope="col" class="num">{{ pair()[0].variant.id }}</th>
+          <th scope="col" class="num">{{ pair()[1].variant.id }}</th>
+          <th scope="col" class="num">Difference</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (row of rows(); track row.phase + '/' + (row.member ?? '')) {
+          <tr data-testid="bench-compare-row" [attr.data-phase]="row.phase" [attr.data-member]="row.member ?? 'total'"
+              [class.compare__total]="!row.member">
+            <th scope="row" [class.compare__member]="!!row.member">{{ row.member ?? row.phase + ' all members' }}</th>
+            <td class="num">{{ tokens(row.left) }}</td>
+            <td class="num">{{ tokens(row.right) }}</td>
+            <td class="num" data-testid="bench-compare-difference">{{ signed(row.difference) }}</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+</section>

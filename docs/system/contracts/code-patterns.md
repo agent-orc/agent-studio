@@ -52,20 +52,19 @@ deploy.
 # are slow, unstyled, cannot render structured HTML, and drift from the app's
 # singleton tooltip layer. Component inputs named `title` are allowed when
 # they render visible headings (`<app-dialog title="...">`), so the rule
-# targets native DOM tags plus generated ` title="..."` strings in renderers.
+# checks native elements except iframe (the accessible frame name).
 # ---------------------------------------------------------------------------
 id: tooltip-canonical-directive
 title: Tooltips use [appTooltip], not native title attributes
 description: >
-  Tooltip behaviour in frontend/src/app must go through the canonical
-  standalone [appTooltip] directive under components/tooltip. Native DOM
-  title attributes and generated ` title="..."` strings reintroduce delayed,
-  unstyled browser tooltips; new custom tooltip components drift from the
-  singleton app tooltip layer.
-filePattern: frontend/src/app/.*\.(html|ts)$
-excludeFilePattern: frontend/src/app/components/tooltip/
-candidateMarker: title=|\[title\]|\[attr\.title\]|appTip|titleAttr|selector:\s*['"][^'"]*tooltip|class\s+\w*Tooltip
-badVariant: (?i)<(?!app-|ng-|mat-|cdk-)[a-z][\w-]*(?=[^>]*(?:\s(?:title|\[title\]|\[attr\.title\])\s*=))|` title="|titleAttr\s*=|\[appTip\]|selector:\s*['"][^'"]*tooltip|class\s+\w*Tooltip
+  Studio hints use [appTooltip] or an existing [cacTooltip] binding.
+  Browser title attributes on native elements and generated markup bypass
+  focus handling. Frame titles supply accessible names. Components with
+  title inputs clear the host attribute while preserving their heading.
+filePattern: frontend/(?:src/app|projects)/.*\.(html|ts)$
+excludeFilePattern: frontend/projects/studio-ui/src/components/tooltip/(?:app|legacy)-tooltip\.directive\.ts$|\.(?:spec|stories)\.(?:html|ts)$
+candidateMarker: (?i)title\s*=|\[title\]|\[attr\.title\]|appTip|titleAttr|selector:\s*['"][^'"]*tooltip|class\s+\w*Tooltip
+badVariant: (?i)<(?!iframe\b|app-|sui-|ng-|mat-|cdk-)[a-z][\w-]*(?=[^>]*(?:\s(?:title|\[title\]|\[attr\.title\])\s*=))|<app-[\w-]+(?=[^>]*\s\[attr\.title\]\s*=)|` title="|titleAttr\s*=|\[appTip\]|selector:\s*['"][^'"]*tooltip|class\s+\w*Tooltip
 severityIfBad: Warn
 ```
 

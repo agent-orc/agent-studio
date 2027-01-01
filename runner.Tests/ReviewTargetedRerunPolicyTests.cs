@@ -7,6 +7,11 @@ namespace AgentRunner.Tests;
 public sealed class ReviewTargetedRerunPolicyTests
 {
     [Fact]
+    public void Repeat_observes_a_colored_passing_test_by_its_original_name()
+        => Assert.Equal(["Product.Tests.Adds"], ReviewTargetedRerunPolicy.ObservedPassingFailures(
+            "\u001b[32m  Passed Product.Tests.Adds [1 ms]\u001b[0m", ["Product.Tests.Adds"]));
+
+    [Fact]
     public void Direct_dotnet_test_keeps_original_category_filter_and_selects_failed_classes()
     {
         var command = new ReviewCommandDto("verify-3", "build-tests", "dotnet",
@@ -45,19 +50,26 @@ public sealed class ReviewTargetedRerunPolicyTests
         Assert.Same(command, ReviewTargetedRerunPolicy.Select(command, [failure]));
     }
 
-    [Fact]
-    public void Chained_shell_command_is_not_rewritten()
+    [Theory]
+    [InlineData(" && ")]
+    [InlineData("&&")]
+    [InlineData("; ")]
+    [InlineData("\n")]
+    public void Chained_shell_command_is_not_rewritten(string separator)
     {
         var command = new ReviewCommandDto("verify-3", "build-tests", "sh",
-            ["-lc", "dotnet test backend.Tests && npm test"]);
+            ["-lc", $"dotnet test backend.Tests{separator}npm test"]);
 
         Assert.Same(command, ReviewTargetedRerunPolicy.Select(command, ["AgentStudio.Tests.FooTests.Fails"]));
+        Assert.Same(command, ReviewTargetedRerunPolicy.WithPassedTestNames(command));
     }
 
     [Theory]
     [InlineData("Test Run Aborted.")]
     [InlineData("The active test run was aborted. Reason: Test host crashed")]
     [InlineData("The test host crashed")]
+    [InlineData("Test host process crashed")]
+    [InlineData("The host process exited unexpectedly")]
     public void Aborted_test_run_gets_a_full_repeat(string output)
     {
         var command = new ReviewCommandDto("verify-3", "build-tests", "dotnet", ["test", "backend.Tests"]);
@@ -71,6 +83,19 @@ public sealed class ReviewTargetedRerunPolicyTests
         var command = new ReviewCommandDto("verify-3", "build-tests", "dotnet", ["test", "backend.Tests"]);
         Assert.Same(command, ReviewTargetedRerunPolicy.Select(
             command, ["AgentStudio.Tests.FooTests.Fails"], signal: "timeout"));
+    }
+
+    [Fact]
+    public void Passing_one_theory_row_does_not_confirm_a_missing_failed_row()
+    {
+        const string method = "AgentStudio.Tests.FooTests.Fails";
+        string[] failures = [method + "(input: 1)", method + "(input: 2)"];
+        var first = $"Passed {method}(input: 1) [12 ms]";
+
+        Assert.Empty(ReviewTargetedRerunPolicy.ObservedPassingFailures(first, failures));
+        Assert.Empty(ReviewTargetedRerunPolicy.ObservedPassingFailures(first, [failures[1]]));
+        Assert.Equal([method], ReviewTargetedRerunPolicy.ObservedPassingFailures(
+            first + $"\nPassed {method}(input: 2) [8 ms]", failures));
     }
 
     [Fact]
@@ -132,8 +157,8 @@ public sealed class ReviewTargetedRerunPolicyTests
             ["-lc", "dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build"]);
         var plan = new ReviewPlanDto([build, test], ["build-tests"]);
 
-        Assert.Same(build, ReviewTargetedRerunPolicy.PrecedingBuild(plan, test));
-        Assert.Null(ReviewTargetedRerunPolicy.PrecedingBuild(
+        Assert.Same(build, Assert.Single(ReviewToolStepDependencies.PrerequisiteBuilds(plan, test)));
+        Assert.Empty(ReviewToolStepDependencies.PrerequisiteBuilds(
             new ReviewPlanDto([test], ["build-tests"]), test));
     }
 }

@@ -1,0 +1,12 @@
+[Unit]
+Description=Studio apps loopback proxy
+Requires=agent-run-target.service
+After=agent-run-target.service
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:18080
+DynamicUser=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

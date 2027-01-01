@@ -1,0 +1,37 @@
+receivers:
+  kubeletstats:
+    auth_type: serviceAccount
+    endpoint: "https://${env:K8S_NODE_NAME}:10250"
+    ca_file: "${env:KUBELET_CA_FILE}"
+    collection_interval: 60s
+    metric_groups: [pod, volume]
+    metrics:
+      k8s.pod.volume.usage:
+        enabled: true
+
+processors:
+  filter/operations:
+    error_mode: propagate
+    metrics:
+      metric:
+        - 'not IsMatch(name, "^k8s[.]pod[.](cpu[.]usage|memory[.]usage|network[.]io|volume[.]usage)$")'
+  transform/volume:
+    error_mode: propagate
+    metric_statements:
+      - convert_sum_to_gauge() where metric.name == "k8s.pod.volume.usage"
+  batch:
+    send_batch_size: 1024
+    send_batch_max_size: 1024
+
+exporters:
+  otlphttp/studio:
+    metrics_endpoint: "${env:STUDIO_OTLP_METRICS_ENDPOINT}"
+    headers:
+      Authorization: "Bearer ${env:STUDIO_COLLECTOR_TOKEN}"
+
+service:
+  pipelines:
+    metrics:
+      receivers: [kubeletstats]
+      processors: [filter/operations, transform/volume, batch]
+      exporters: [otlphttp/studio]

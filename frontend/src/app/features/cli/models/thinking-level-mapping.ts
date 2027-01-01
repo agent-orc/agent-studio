@@ -34,6 +34,8 @@ export function mapThinkingLevel(
   if (modelId === 'gpt-6.2-sol' || modelId === 'gpt-6.2-astra') {
     return { level: 'low', mappedFrom: pinned };
   }
+  // gpt-6.3-astra takes the general rule, as in the backend: its ladder is
+  // low to ultra, so Codex's `persistent` level lands on the model default.
 
   const pinnedRank = RUNG_ORDER.indexOf(pinned);
   const lower = pinnedRank <= 0

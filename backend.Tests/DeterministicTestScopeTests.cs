@@ -130,15 +130,94 @@ public sealed class DeterministicTestScopeTests : IDisposable
             },
         ], VerifyPlan.SourceProjectDefinition);
 
-        var declared = DeterministicTestScope.DotNetProjectCommand(verify, "a.Tests/A.Tests.csproj", null)!;
-        var sliced = DeterministicTestScope.DotNetProjectCommand(verify, "a.Tests/A.Tests.csproj", ["FooTests"])!;
-        var other = DeterministicTestScope.DotNetProjectCommand(verify, "b.Tests/B.Tests.csproj", null)!;
+        var declared = DeterministicTestScope.DotNetProjectCommand(verify, DotNetBuiltProjects.Unknown, "a.Tests/A.Tests.csproj", null)!;
+        var sliced = DeterministicTestScope.DotNetProjectCommand(verify, DotNetBuiltProjects.Unknown, "a.Tests/A.Tests.csproj", ["FooTests"])!;
+        var other = DeterministicTestScope.DotNetProjectCommand(verify, DotNetBuiltProjects.Unknown, "b.Tests/B.Tests.csproj", null)!;
 
         Assert.Same(verify.Commands[0], declared);
         Assert.Equal("dotnet test a.Tests/A.Tests.csproj --no-build --filter "
             + "\"(Category!=MachineBound)&(FullyQualifiedName~FooTests)\"", sliced.Command);
         Assert.Equal("dotnet test \"b.Tests/B.Tests.csproj\" --no-build --filter Category!=MachineBound", other.Command);
         Assert.Equal(VerifyCommandShell.Bash, other.Shell);
+    }
+
+    /// <summary>
+    /// AGT-4988: an undeclared test project inside the solution the declared
+    /// build builds keeps the inherited <c>--no-build</c>; one outside it
+    /// (AGT-4860: tools/dependency-map/tests) drops it, so <c>dotnet test</c>
+    /// builds the project instead of running a missing assembly.
+    /// </summary>
+    [Fact]
+    public void SynthesizedCommandBuildsAProjectNoDeclaredBuildBuilds()
+    {
+        Write("app.sln", Solution("a.Tests\\A.Tests.csproj", "b.Tests\\B.Tests.csproj"));
+        Project("a.Tests/A.Tests.csproj");
+        Project("b.Tests/B.Tests.csproj");
+        Project("tools/dependency-map/src/DependencyMap.csproj");
+        Project("tools/dependency-map/tests/DependencyMap.Tests.csproj", "../src/DependencyMap.csproj");
+        Write("src/One/Service.cs");
+        Write("tools/dependency-map/src/Planner.cs");
+        var verify = new VerifyPlan(
+        [
+            new VerifyCommand(VerifyEcosystem.Custom, VerifyCommandKind.Build, "", "dotnet build app.sln --no-restore"),
+            new VerifyCommand(VerifyEcosystem.Custom, VerifyCommandKind.Test, "",
+                "dotnet test a.Tests/A.Tests.csproj --no-build --filter Category!=MachineBound")
+            {
+                Shell = VerifyCommandShell.Bash,
+            },
+        ], VerifyPlan.SourceProjectDefinition);
+        var policy = new TestExecutionPolicy
+        {
+            MappedSourceRoots = ["src", "tools"],
+            FolderToTestProjects =
+            [
+                new TestFolderMapping { Folder = "src/One", TestProjects = ["a.Tests/A.Tests.csproj", "b.Tests/B.Tests.csproj"] },
+                new TestFolderMapping
+                {
+                    Folder = "tools/dependency-map",
+                    TestProjects = ["tools/dependency-map/tests/DependencyMap.Tests.csproj"],
+                },
+            ],
+        };
+
+        var plan = DeterministicTestScope.Plan(_root, verify,
+            ["src/One/Service.cs", "tools/dependency-map/src/Planner.cs"], null, policy, TaskStates.AutoReview, null);
+
+        Assert.False(plan.Audit.FullSuiteRequired);
+        var tests = plan.Commands.Where(command => command.Kind == VerifyCommandKind.Test).ToArray();
+        Assert.Equal(
+        [
+            "dotnet test \"b.Tests/B.Tests.csproj\" --no-build --filter Category!=MachineBound",
+            "dotnet test \"tools/dependency-map/tests/DependencyMap.Tests.csproj\" --filter Category!=MachineBound",
+            "dotnet test a.Tests/A.Tests.csproj --no-build --filter Category!=MachineBound",
+        ], tests.Select(command => command.Command).Order(StringComparer.Ordinal));
+        Assert.All(tests, command => Assert.Equal(VerifyCommandShell.Bash, command.Shell));
+    }
+
+    /// <summary>
+    /// AGT-4988: a solution, a project target and its reference closure count
+    /// as built; a build target that cannot be read keeps every inherited command.
+    /// </summary>
+    [Fact]
+    public void BuiltProjectsFollowTheDeclaredBuildTargets()
+    {
+        Write("app.slnx", "<Solution><Folder Name=\"/tests/\"><Project Path=\"a.Tests/A.Tests.csproj\" /></Folder></Solution>");
+        Project("a.Tests/A.Tests.csproj");
+        Project("lib/Lib.csproj");
+        Project("app/App.csproj", "../lib/Lib.csproj");
+        static VerifyPlan Build(params string[] commands) => new(commands.Select(command =>
+            new VerifyCommand(VerifyEcosystem.Custom, VerifyCommandKind.Build, "", command)).ToArray(),
+            VerifyPlan.SourceProjectDefinition);
+
+        var built = DotNetBuiltProjects.Read(_root,
+            Build("dotnet build app.slnx -c Release", "dotnet build \"app/App.csproj\"", "bash scripts/npm-frontend.sh run build"));
+        var unreadable = DotNetBuiltProjects.Read(_root, Build("dotnet build app.slnf"));
+
+        Assert.Equal(["a.Tests/A.Tests.csproj", "app/App.csproj", "lib/Lib.csproj"],
+            built.Projects!.Order(StringComparer.Ordinal));
+        Assert.False(built.Builds("b.Tests/B.Tests.csproj"));
+        Assert.Null(unreadable.Projects);
+        Assert.True(unreadable.Builds("b.Tests/B.Tests.csproj"));
     }
 
     /// <summary>
@@ -224,6 +303,11 @@ public sealed class DeterministicTestScopeTests : IDisposable
         new VerifyCommand(VerifyEcosystem.DotNet, VerifyCommandKind.Test, "",
             "dotnet test --filter Category!=MachineBound"),
     ], VerifyPlan.SourceBuildProfile);
+
+    private static string Solution(params string[] projects)
+        => string.Concat(projects.Select(project =>
+            $"Project(\"{{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}}\") = \"{Path.GetFileNameWithoutExtension(project)}\", "
+            + $"\"{project}\", \"{{{Guid.NewGuid().ToString().ToUpperInvariant()}}}\"\nEndProject\n"));
 
     private void Write(string relative, string content = "<Project />")
     {

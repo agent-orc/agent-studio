@@ -23,7 +23,7 @@ import { TaskService } from '../../../../services/task.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import { TaskSelectionService } from '../../state/task-selection.service';
-import { StudioTabStateService } from '../../../studio-shell/services/studio-tab-state.service';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { ProjectDocsService } from '../../../../services/project-docs.service';
 import type { WorkbenchListItem } from '../../../../models/project-docs.model';
 import { ReleaseGateSectionComponent } from '../release-gate-section/release-gate-section.component';

@@ -29,7 +29,6 @@ run() {
     return 0
 }
 setup() { run dotnet "$setup_dll" "$@"; }
-free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()'; }
 secret() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$1"; chmod 600 "$1"; }
 api() { # api TOKEN_FILE METHOD URL [BODY]
     curl --silent --show-error -X "$2" -H "Authorization: Bearer $(cat "$1")" \
@@ -37,7 +36,7 @@ api() { # api TOKEN_FILE METHOD URL [BODY]
 }
 start_server() { # start_server NAME -> sets URL_<NAME>
     local name="$1" port dir
-    port="$(free_port)"
+    port="$(node "$repo/scripts/find-free-port.mjs")" || exit 1
     dir="$work/server-$name"
     mkdir -p "$dir/data" "$dir/backups"
     secret "$dir/studio.token"; secret "$dir/engine.token"; secret "$dir/runner.token"; secret "$dir/shared.token"

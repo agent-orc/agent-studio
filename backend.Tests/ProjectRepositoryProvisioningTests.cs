@@ -1,3 +1,4 @@
+using AgentStudio.Projects.HostedGit;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -14,6 +15,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
+using AgentStudio.TestSupport;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -22,17 +24,30 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "studio-provision-test-" + Guid.NewGuid().ToString("N"));
 
-    public void Dispose()
-    {
-        if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
-    }
+    // A stopped host may still write its model selection journal.
+    public void Dispose() => TestTempRoot.TryDelete(_root);
 
     private static readonly string TemplateRoot =
         Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "project-templates");
 
     [Theory]
+    [InlineData("studio", "", "", true)]
+    [InlineData("studio", "", "public", true)]
+    [InlineData("github", "me", "private", true)]
+    [InlineData("github", "", "private", false)]
+    [InlineData("github", "me", "", false)]
+    [InlineData("unknown", "me", "private", false)]
+    public void Repository_request_validates_host_specific_fields(string host, string owner, string visibility, bool valid)
+    {
+        var request = new CreateRepositoryRequest(owner, "new-app", visibility, "static-web", host);
+        Assert.Equal(valid, ProjectRepositoryTemplates.Validate(request) is null);
+    }
+
+    [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("static-web")]
     [InlineData("container-service")]
+    [InlineData("web-app")]
     public async Task Template_builds_and_tests(string template)
     {
         var source = ProjectRepositoryTemplates.ReadFiles(template, TemplateRoot);
@@ -50,9 +65,13 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
             var definition = ProjectDefinitionReader.ReadWorkspace(path);
             Assert.True(definition.IsValid,
                 string.Join(Environment.NewLine, definition.Issues.Select(issue => issue.Message)));
-            await RunNpm(path, "ci");
-            await RunNpm(path, "test");
-            await RunNpm(path, "run", "build");
+            // npm ci is the templates' prepare step. Allow the same budget as
+            // a coding checkout, including registry downloads on a cold cache.
+            await RunNpm(path, ProjectPreparationTimeout.For(definition.Definition), "ci");
+            // The web app starts a real disposable database and runs pg_dump/pg_restore.
+            var testBudget = TimeSpan.FromMinutes(template == "web-app" ? 5 : 1);
+            await RunNpm(path, testBudget, "test");
+            await RunNpm(path, TimeSpan.FromMinutes(1), "run", "build");
         }
         finally
         {
@@ -61,6 +80,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Container_template_declares_schema_two_telemetry_environments_runbooks_and_the_otel_sdk()
     {
         var source = ProjectRepositoryTemplates.ReadFiles("container-service", TemplateRoot);
@@ -83,6 +103,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("me", "main", false)]
     [InlineData("sandbox-org", "trunk", true)]
     [InlineData("sandbox-org", "develop", true)]
@@ -111,6 +132,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Disallowed_owner_cannot_trigger_a_credential_read_or_a_GitHub_request()
     {
         var handler = new FakeGitHubHandler();
@@ -126,6 +148,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData(HttpStatusCode.UnprocessableEntity, "name-taken")]
     [InlineData(HttpStatusCode.Forbidden, "missing-rights")]
     public async Task Creation_failure_has_actionable_code_without_checkout(HttpStatusCode status, string code)
@@ -142,6 +165,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("me", true)]
     [InlineData("me", false)]
     [InlineData("sandbox-org", true)]
@@ -165,6 +189,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Retry_after_lost_create_response_recovers_only_the_matching_attempt()
     {
         var handler = new FakeGitHubHandler { LoseCreateResponse = true, FailDelete = true };
@@ -197,6 +222,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
@@ -217,6 +243,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Rollback_preserves_a_replacement_created_between_lookup_and_delete()
     {
         var handler = new FakeGitHubHandler { FailTree = true, ReplaceBeforeDelete = true };
@@ -240,6 +267,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Refuses_enrolment_without_verified_App_coverage(bool adopted)
@@ -258,6 +286,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Checkout_collision_during_clone_preserves_existing_local_directory()
     {
         var root = Path.Combine(Path.GetTempPath(), "studio-provision-test-" + Guid.NewGuid().ToString("N"));
@@ -280,6 +309,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Failed_handoff_or_template_validation_rolls_back_project_storage_and_repository(bool appAdopted)
@@ -318,7 +348,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
             {
                 displayName = "Rollback Project",
                 workspaceId = DefaultWorkspace.Id,
-                createRepository = Request(),
+                createRepository = new { owner = "me", name = "new-app", visibility = "private", template = "static-web" },
             });
 
             if (appAdopted)
@@ -334,6 +364,8 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
             }
             Assert.Equal(1, handler.Deletes);
             Assert.Empty(await client.GetFromJsonAsync<List<ProjectSummary>>("/api/projects") ?? []);
+            Assert.Equal("off", factory.Services.GetRequiredService<AgentStudio.Deploy.DeployStore>()
+                .ReadSettings("Rollback Project").QuickChanges);
             Assert.False(Directory.Exists(Path.Combine(repositoryRoot, "me", "new-app")));
             var projectsRoot = Path.Combine(root, "projects");
             if (Directory.Exists(projectsRoot))
@@ -345,7 +377,78 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Category", "MachineBound")]
+    public async Task Studio_repository_creation_refuses_missing_configuration_or_rolls_back_and_retries(bool configured)
+    {
+        Directory.CreateDirectory(_root);
+        var runner = new FailingBuildRunner();
+        var handler = new FakeGitHubHandler();
+        await using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskRepository"] = _root,
+                ["Logging:BackendFile:LogDirectory"] = Path.Combine(_root, "logs"),
+                ["HostedGit:BaseUrl"] = configured ? "https://studio.test" : null,
+                ["HostedGit:KeyFile"] = configured ? Path.Combine(_root, ".security", "hosted-git.key") : null,
+                ["ProjectOnboarding:TemplateRoot"] = TemplateRoot,
+            }));
+            builder.ConfigureTestServices(services =>
+            {
+                TestHostFactory.RemoveBackgroundHostedServices(services);
+                services.RemoveAll<IBuildCommandRunner>();
+                services.AddSingleton<IBuildCommandRunner>(runner);
+                services.AddHttpClient("github-project-provisioning").ConfigurePrimaryHttpMessageHandler(() => handler);
+            });
+        });
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var request = new
+        {
+            displayName = "Hosted rollback", workspaceId = DefaultWorkspace.Id,
+            createRepository = new { host = "studio", name = "new-app", template = "static-web" },
+        };
+        using var refused = await client.PostAsJsonAsync("/api/projects", request);
+        Assert.Equal(configured ? HttpStatusCode.InternalServerError : HttpStatusCode.ServiceUnavailable, refused.StatusCode);
+        if (configured) Assert.Contains("bash -- '.agent-studio/prepare'", runner.Commands);
+        else
+        {
+            Assert.Empty(runner.Commands);
+            Assert.Contains("HostedGit:BaseUrl", await refused.Content.ReadAsStringAsync());
+        }
+        var registry = factory.Services.GetRequiredService<ProjectRegistry>();
+        Assert.Empty(registry.List());
+        var reloaded = new ProjectRegistry(factory.Services.GetRequiredService<IConfiguration>(), NullLogger<ProjectRegistry>.Instance);
+        Assert.Empty(reloaded.List());
+        var repositories = factory.Services.GetRequiredService<HostedGitRepository>();
+        var checkoutRoot = Path.Combine(_root, "repository-checkouts");
+        Assert.False(Directory.Exists(repositories.RootPath) && Directory.EnumerateDirectories(repositories.RootPath, "*.git", SearchOption.AllDirectories).Any());
+        Assert.False(Directory.Exists(checkoutRoot) && Directory.EnumerateFileSystemEntries(checkoutRoot).Any());
+        var storageRoot = Path.Combine(_root, "projects");
+        Assert.False(Directory.Exists(storageRoot) && Directory.EnumerateFileSystemEntries(storageRoot).Any());
+        Assert.Empty(handler.Routes);
+        if (!configured) return;
+
+        var rolledBack = factory.Services.GetRequiredService<ProjectSettingsService>().Get(request.displayName);
+        Assert.Empty(rolledBack.IntegrationBranch);
+        Assert.Null(rolledBack.RepositoryVisibility);
+
+        runner.Fail = false;
+        using var created = await client.PostAsJsonAsync("/api/projects", request);
+        Assert.True(created.StatusCode == HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
+        var project = Assert.Single(registry.List());
+        Assert.True(repositories.Exists(project));
+        Assert.True(File.Exists(Path.Combine(project.RepositoryPath!, "index.html")));
+        Assert.Equal("develop", factory.Services.GetRequiredService<ProjectSettingsService>().Get(project.DisplayName).IntegrationBranch);
+        Assert.Empty(handler.Routes);
+    }
+
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Cancellation_rolls_back_onboarding_and_partially_created_repository()
     {
         var root = Path.Combine(Path.GetTempPath(), "studio-onboard-cancel-" + Guid.NewGuid().ToString("N"));
@@ -436,7 +539,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
             NullLogger<GitHubProjectRepositoryProvisioner>.Instance);
     }
 
-    private static async Task RunNpm(string path, params string[] args)
+    private static async Task RunNpm(string path, TimeSpan budget, params string[] args)
     {
         var start = new System.Diagnostics.ProcessStartInfo("npm")
         {
@@ -448,11 +551,24 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
         };
         foreach (var arg in args) start.ArgumentList.Add(arg);
         using var process = System.Diagnostics.Process.Start(start)!;
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        await process.WaitForExitAsync(timeout.Token);
-        Assert.True(process.ExitCode == 0, (await stdout) + (await stderr));
+        using var timeout = new CancellationTokenSource(budget);
+        var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
+        var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
+        var command = $"npm {string.Join(' ', args)}";
+        try
+        {
+            await Task.WhenAll(stdout, stderr, process.WaitForExitAsync(timeout.Token));
+        }
+        catch (OperationCanceledException ex) when (timeout.IsCancellationRequested)
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync();
+            }
+            throw new TimeoutException($"{command} exceeded its {budget} budget.", ex);
+        }
+        Assert.True(process.ExitCode == 0, $"{command} exited with code {process.ExitCode}.\n{await stdout}\n{await stderr}");
     }
 
     private sealed class FakeCredential(string token) : IProvisioningCredentialSource
@@ -497,10 +613,11 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     private sealed class FailingBuildRunner : IBuildCommandRunner
     {
         public List<string> Commands { get; } = [];
+        public bool Fail { get; set; } = true;
         public Task<BuildCommandResult> RunAsync(string workingDir, string command, CancellationToken ct)
         {
             Commands.Add(command);
-            return Task.FromResult(new BuildCommandResult(1, "deliberate validation failure"));
+            return Task.FromResult(new BuildCommandResult(Fail ? 1 : 0, "deliberate validation failure"));
         }
     }
 

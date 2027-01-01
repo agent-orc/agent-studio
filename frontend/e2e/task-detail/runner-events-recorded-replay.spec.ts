@@ -1,6 +1,7 @@
 import { expect, Page, test } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
+import { openPane } from '../helpers/task-panes';
 
 interface RecordedReplay {
   target: { id: string; watchPath: string };
@@ -172,7 +173,7 @@ test('recorded run renders typed replay metadata, trace diagnostics, and a stabl
 
   const { id, watchPath } = RECORDED.target;
   await page.goto(`/?job=${encodeURIComponent(id)}&watchPath=${encodeURIComponent(watchPath)}`);
-  await page.getByTestId('inspector-tab-activity').click();
+  await openPane(page, 'runs');
 
   const activity = page.getByTestId('activity-panel');
   const conversation = activity.getByTestId('conversation-view');

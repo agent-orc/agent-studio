@@ -67,6 +67,8 @@ public sealed record TaskCycleTime(
     IReadOnlyList<TaskLaneTransition>? Transitions)
 {
     public string? CompletionKind { get; init; }
+    /// <summary>The card's model (<c>TaskInfo.Model</c>), so journeys can be filtered by model; null when the card names none.</summary>
+    public string? Model { get; init; }
     public int ReAcceptanceArtefacts { get; init; }
     public IReadOnlyList<DateTime> ReAcceptanceArtefactTimes { get; init; } = [];
     public FlowEpisode? Flow { get; init; }
@@ -179,7 +181,8 @@ public static class TaskCycleTimeAnalyzer
         CycleTimeBackfillEntry? backfill = null,
         IReadOnlyList<FlowSegment>? gateEvidence = null,
         IReadOnlyList<ReviewAttemptDto>? reviewAuthority = null,
-        IReadOnlyList<ReviewGateTime>? reviewGates = null)
+        IReadOnlyList<ReviewGateTime>? reviewGates = null,
+        IReadOnlyList<LaneFlowSpan>? laneEvidence = null)
     {
         if (RetiredContainerTask.IsRetired(task))
             return new TaskCycleAnalysis(null, TaskCycleAnalysis.ExcludedRetiredContainer);
@@ -266,7 +269,7 @@ public static class TaskCycleTimeAnalyzer
                 Stages: null, 0, Round(leadTime), null, 0, 0, 0, 0, null, null,
                 gaps.Distinct(StringComparer.Ordinal).ToList(),
                 backfillTransitions.Count(t => t.Direction == TransitionDirections.Backward),
-                backfillTransitions), null);
+                backfillTransitions) { Model = task.Model }, null);
         }
 
         if (ledger.Count == 0)
@@ -276,7 +279,7 @@ public static class TaskCycleTimeAnalyzer
                 task.Id, taskKey, task.Title, task.State, task.WatchPath ?? string.Empty,
                 createdAt.Value, null, completedAt.Value, completionSource,
                 new CycleTimeStageSeconds { Unattributed = leadTime },
-                0, leadTime, null, 0, 0, 0, 0, null, null, gaps, 0, []), null);
+                0, leadTime, null, 0, 0, 0, 0, null, null, gaps, 0, []) { Model = task.Model }, null);
         }
 
         // ---- lane transitions (complete history, including moves after completion) ----
@@ -420,7 +423,7 @@ public static class TaskCycleTimeAnalyzer
             ? null
             : Math.Max(0, (completedAt.Value - firstClaimedAt.Value).TotalSeconds);
         var flow = FlowEpisodeClassifier.Build(task, ledger, pipeline, createdAt.Value,
-            completedAt.Value, gateEvidence, reviewAuthority);
+            completedAt.Value, gateEvidence, reviewAuthority, laneEvidence);
         if (flow is not null) gaps.AddRange(flow.DataGaps);
 
         return new TaskCycleAnalysis(new TaskCycleTime(
@@ -448,6 +451,7 @@ public static class TaskCycleTimeAnalyzer
             transitions)
         {
             CompletionKind = anchors.LastReal?.Kind,
+            Model = task.Model,
             ReAcceptanceArtefacts = anchors.Artefacts.Count,
             ReAcceptanceArtefactTimes = anchors.Artefacts,
             Flow = flow,

@@ -9,7 +9,8 @@ public static class AssignmentCardPolicy
     public const string SourcePrefix = "installation-persona:assignment/";
 
     public static bool IsAssignment(string creationSource) =>
-        creationSource.StartsWith(SourcePrefix, StringComparison.OrdinalIgnoreCase);
+        creationSource.StartsWith(SourcePrefix, StringComparison.OrdinalIgnoreCase)
+        || creationSource.StartsWith("installation-team-member:assignment/", StringComparison.OrdinalIgnoreCase);
 
     public static int OutputLimit(long remainingTokens, decimal remainingUsd, long inputTokens,
         decimal inputUsd, decimal outputUsdPerMillion, int maximumOutput)

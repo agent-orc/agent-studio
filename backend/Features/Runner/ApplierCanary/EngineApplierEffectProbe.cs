@@ -356,7 +356,7 @@ public sealed class EngineApplierEffectProbe(
         if (EngineDecisionWaitMarker.Read(task.FolderPath) is { } waiting && waiting != occurrence.Run.RunId
             && occurrences.Get(waiting)?.CurrentStage == OrchestrationStage.ReviewInputDecision)
             return waiting;
-        return occurrences.List(occurrence.Run.ProjectId, null).FirstOrDefault(run =>
+        return occurrences.ListRunMetadata(occurrence.Run.ProjectId, null).FirstOrDefault(run =>
             run.TaskId == occurrence.Run.TaskId && run.CurrentStage == OrchestrationStage.ReviewInputDecision
             && run.CreatedAt >= occurrence.Run.CreatedAt && run.CreatedAt <= occurrence.Run.CompletedAt)?.RunId;
     }

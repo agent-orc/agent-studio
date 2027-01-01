@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "people-partner",
+  "revision": "2026.12.1",
+  "places": ["installation"],
+  "title": "People partner",
+  "aspect": "operations",
+  "kind": "team-member",
+  "charter": "Find unowned goals, unstaffed departments and reporting gaps. Interview the Owner and preselect candidates for an open place.",
+  "scope": { "projects": ["*"], "areas": ["team.coverage"] },
+  "attributes": { "autonomy": "A0", "riskAppetite": "low", "thoroughness": 3, "signalThreshold": 40 },
+  "operations": ["observe", "team-member.report.publish"],
+  "model": { "thinking": "low" },
+  "cadence": { "report": "P7D", "window": "P7D" },
+  "triggers": [],
+  "budget": { "tokensPerWeek": 0, "sessionsPerWeek": 0, "proposalsPerWeek": 0, "draftCardsPerWeek": 0, "minutesPerSession": 1 },
+  "report": { "template": "people-v1", "maxItems": 6 },
+  "floors": []
+}

@@ -1,0 +1,189 @@
+{
+  "schemaVersion": 1,
+  "id": "shipped-software-product",
+  "version": 3,
+  "name": "Software product team",
+  "saveId": "00000000-0000-0000-0000-000000000000",
+  "purpose": "Build and maintain a software product from roadmap through release. One Developer implements cards across Angular and .NET, with Design, Review and Quality covering the user experience and delivery evidence. The Release manager deploys, Deployment and hosting operates the environments, and the Card steward checks that work is ready to start.",
+  "shape": {
+    "members": [
+      {
+        "id": "product-manager",
+        "roleId": "product-manager",
+        "role": "Product manager",
+        "settings": {
+          "attributes": null,
+          "allowance": null,
+          "scope": null
+        },
+        "ownerPreferences": []
+      },
+      {
+        "id": "developer",
+        "roleId": "developer",
+        "role": "Developer",
+        "settings": {
+          "attributes": null,
+          "allowance": null,
+          "scope": null
+        },
+        "ownerPreferences": []
+      },
+      {
+        "id": "design-lead",
+        "roleId": "design-lead",
+        "role": "Design lead",
+        "settings": {
+          "attributes": null,
+          "allowance": null,
+          "scope": null
+        },
+        "ownerPreferences": []
+      },
+      {
+        "id": "review-lead",
+        "roleId": "review-lead",
+        "role": "Review",
+        "settings": {
+          "attributes": null,
+          "allowance": null,
+          "scope": null
+        },
+        "ownerPreferences": []
+      },
+      {
+        "id": "quality-lead",
+        "roleId": "quality-lead",
+        "role": "Quality lead",
+        "settings": {
+          "attributes": null,
+          "allowance": null,
+          "scope": null
+        },
+        "ownerPreferences": []
+      },
+      {
+        "id": "release-manager",
+        "roleId": "release-manager",
+        "role": "Release manager",
+        "settings": {
+          "attributes": null,
+          "allowance": null,
+          "scope": null
+        },
+        "ownerPreferences": []
+      },
+      {
+        "id": "deployment-hosting",
+        "roleId": "deployment-hosting",
+        "role": "Deployment and hosting",
+        "settings": {
+          "attributes": null,
+          "allowance": null,
+          "scope": null
+        },
+        "ownerPreferences": []
+      },
+      {
+        "id": "card-steward",
+        "roleId": "card-steward",
+        "role": "Card steward",
+        "settings": {
+          "attributes": null,
+          "allowance": null,
+          "scope": null
+        },
+        "ownerPreferences": []
+      }
+    ],
+    "relations": [
+      {
+        "kind": "reports-to",
+        "from": "developer",
+        "to": "product-manager"
+      },
+      {
+        "kind": "reports-to",
+        "from": "design-lead",
+        "to": "product-manager"
+      },
+      {
+        "kind": "reports-to",
+        "from": "review-lead",
+        "to": "product-manager"
+      },
+      {
+        "kind": "reports-to",
+        "from": "quality-lead",
+        "to": "product-manager"
+      },
+      {
+        "kind": "reports-to",
+        "from": "release-manager",
+        "to": "product-manager"
+      },
+      {
+        "kind": "reports-to",
+        "from": "deployment-hosting",
+        "to": "product-manager"
+      },
+      {
+        "kind": "reports-to",
+        "from": "card-steward",
+        "to": "product-manager"
+      }
+    ],
+    "rights": [
+      {
+        "holder": "product-manager",
+        "decisionKind": "card.plan",
+        "right": "alone"
+      },
+      {
+        "holder": "product-manager",
+        "decisionKind": "team-member.proposal.draft",
+        "right": "alone"
+      },
+      {
+        "holder": "developer",
+        "decisionKind": "observe",
+        "right": "alone"
+      },
+      {
+        "holder": "design-lead",
+        "decisionKind": "team-member.report.publish",
+        "right": "alone"
+      },
+      {
+        "holder": "review-lead",
+        "decisionKind": "team-member.report.publish",
+        "right": "alone"
+      },
+      {
+        "holder": "quality-lead",
+        "decisionKind": "team-member.report.publish",
+        "right": "alone"
+      },
+      {
+        "holder": "release-manager",
+        "decisionKind": "team-member.decision.request",
+        "right": "alone"
+      },
+      {
+        "holder": "deployment-hosting",
+        "decisionKind": "team-member.decision.request",
+        "right": "alone"
+      },
+      {
+        "holder": "card-steward",
+        "decisionKind": "card.object",
+        "right": "alone"
+      },
+      {
+        "holder": "owner",
+        "decisionKind": "deploy.blocker-override",
+        "right": "owner-only"
+      }
+    ]
+  }
+}

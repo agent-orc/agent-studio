@@ -28,13 +28,13 @@
     "owner": {
       "type": "string",
       "minLength": 1,
-      "description": "Owner persona id (a persona of backend/Policies/personas). Overrides the folder owner of docs/app/wiki-page-rules.json. Not the same as classification.owner, which names the docs area."
+      "description": "Owner team member id (a team member of backend/Policies/team-members). Overrides the folder owner of docs/app/wiki-page-rules.json. Not the same as classification.owner, which names the docs area."
     },
     "contributors": {
       "type": "array",
       "items": { "type": "string", "minLength": 1 },
       "uniqueItems": true,
-      "description": "Persona ids that contribute to the page besides its owner."
+      "description": "Team member ids that contribute to the page besides its owner."
     },
     "source": {
       "type": "object",

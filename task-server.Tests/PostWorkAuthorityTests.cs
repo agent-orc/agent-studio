@@ -92,7 +92,7 @@ public sealed class PostWorkAuthorityTests
     [Fact]
     public async Task Materialization_is_idempotent_per_lane_entry_and_keeps_the_first_recorded_inputs()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var (store, _, project) = await CanaryAsync(temp.Path);
         var first = await store.MaterializePostWorkSubjectAsync(Request(project, "AGT-1"), "backend", default);
         var replay = await store.MaterializePostWorkSubjectAsync(Request(project, "AGT-1"), "backend", default);
@@ -119,7 +119,7 @@ public sealed class PostWorkAuthorityTests
     [Fact]
     public async Task Shadow_mode_records_eligibility_and_backend_outcomes_without_host_claims()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var (store, clock, project) = await SetupAsync(temp.Path, "shadow");
         var subject = await store.MaterializePostWorkSubjectAsync(Request(project, "AGT-1"), "backend", default);
         Assert.Equal("eligible", subject.ShadowStatus);
@@ -150,7 +150,7 @@ public sealed class PostWorkAuthorityTests
     [Fact]
     public async Task Draining_cohort_waits_for_the_backend_pass_and_then_admits_exactly_one_holder()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var (store, _, project) = await CanaryAsync(temp.Path);
         var subject = await store.MaterializePostWorkSubjectAsync(Request(project, "AGT-1"), "backend", default);
         var pass = await store.BeginBackendPassAsync(Begin(subject), "backend", default);
@@ -194,7 +194,7 @@ public sealed class PostWorkAuthorityTests
     [Fact]
     public async Task Hundred_simultaneous_claims_and_backend_passes_leave_one_holder_per_subject()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var (store, _, project) = await CanaryAsync(temp.Path, maxParallelism: 8);
         var subjects = new List<PostWorkSubject>();
         foreach (var task in new[] { "AGT-1", "AGT-2", "AGT-3" })
@@ -229,7 +229,7 @@ public sealed class PostWorkAuthorityTests
     [Fact]
     public async Task Lease_loss_makes_a_late_report_inert_and_the_subject_reclaimable()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var (store, clock, project) = await CanaryAsync(temp.Path);
         var subject = await HostOwnedAsync(store, project, "AGT-1");
         var first = await store.ClaimPostWorkAsync(HostClaim(ttl: 30), "post-runner", default);
@@ -261,7 +261,7 @@ public sealed class PostWorkAuthorityTests
     [Fact]
     public async Task Host_deferral_keeps_reason_and_retry_time_and_holds_the_claim_until_then()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var (store, clock, project) = await CanaryAsync(temp.Path);
         var subject = await HostOwnedAsync(store, project, "AGT-1");
         var claim = await store.ClaimPostWorkAsync(HostClaim(), "post-runner", default);
@@ -287,7 +287,7 @@ public sealed class PostWorkAuthorityTests
     [Fact]
     public async Task Server_applies_a_host_report_once_and_a_recovered_decision_is_not_rerun()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var (store, _, project) = await CanaryAsync(temp.Path);
         var subject = await HostOwnedAsync(store, project, "AGT-1");
         var claim = await store.ClaimPostWorkAsync(HostClaim(), "post-runner", default);
@@ -315,7 +315,7 @@ public sealed class PostWorkAuthorityTests
     [Fact]
     public async Task Restart_reconciles_lost_backend_passes_against_lane_state_before_requeue()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var (store, _, project) = await CanaryAsync(temp.Path);
         var unfinished = await store.MaterializePostWorkSubjectAsync(Request(project, "AGT-1"), "backend", default);
         var decided = await store.MaterializePostWorkSubjectAsync(Request(project, "AGT-2"), "backend", default);
@@ -343,7 +343,7 @@ public sealed class PostWorkAuthorityTests
     [Fact]
     public async Task Rollback_revokes_the_host_lease_and_returns_unfinished_cards_to_the_backend_once()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var (store, _, project) = await CanaryAsync(temp.Path);
         var running = await HostOwnedAsync(store, project, "AGT-1");
         var claim = await store.ClaimPostWorkAsync(HostClaim(), "post-runner", default);
@@ -375,7 +375,7 @@ public sealed class PostWorkAuthorityTests
     [Fact]
     public async Task Host_grant_is_shared_and_requires_the_current_allocation_version()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var (store, _, project) = await CanaryAsync(temp.Path, maxParallelism: 1);
         await HostOwnedAsync(store, project, "AGT-1");
         await HostOwnedAsync(store, project, "AGT-2");
@@ -393,7 +393,7 @@ public sealed class PostWorkAuthorityTests
     [Fact]
     public async Task Physical_post_work_charges_the_bridge_budget_and_releases_on_report()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var (store, _, project) = await CanaryAsync(temp.Path, maxParallelism: 4);
         var first = await HostOwnedAsync(store, project, "AGT-1");
         await HostOwnedAsync(store, project, "AGT-2");
@@ -421,7 +421,7 @@ public sealed class PostWorkAuthorityTests
     [Fact]
     public async Task Cohort_canary_and_rollback_drill_leaves_no_missed_card_or_duplicate_decision()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var (shadow, _, project) = await SetupAsync(temp.Path, "shadow");
         var cards = new[] { "AGT-1", "AGT-2", "AGT-3", "AGT-4" };
         var subjects = new Dictionary<string, PostWorkSubject>();

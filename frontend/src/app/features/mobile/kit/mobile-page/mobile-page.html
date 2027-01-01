@@ -1,0 +1,22 @@
+<div class="m-page">
+  @if (back()) {
+    <div class="m-top">
+      <button type="button" class="m-icon-button" aria-label="Back" data-testid="mobile-page-back" (click)="backRequest.emit()">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
+      </button>
+      <span>{{ context() }}</span>
+      <app-mobile-header-actions />
+    </div>
+  }
+  <header class="m-head">
+    <div>
+      <ng-content select="[mobileTop]" />
+      <h1 class="m-title" data-testid="mobile-page-title">{{ title() }}</h1>
+      @if (lead(); as lead) { <p class="m-lead">{{ lead }}</p> }
+      <ng-content select="[mobileLead]" />
+    </div>
+    @if (!back()) { <app-mobile-header-actions [usage]="true" /> }
+  </header>
+  <ng-content />
+</div>
+<div class="m-actions"><ng-content select="[mobileActions]" /></div>

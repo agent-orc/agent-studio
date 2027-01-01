@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -91,7 +92,7 @@ public class ProjectDocsService
         new(StringComparer.OrdinalIgnoreCase);
 
     private readonly IAtomicJsonFileWriter _fileWriter;
-    private readonly AgentStudio.Personas.PersonaCatalogue? _personas;
+    private readonly AgentStudio.TeamMembers.TeamMemberCatalogue? _teamMembers;
 
     public ProjectDocsService(
         TaskScannerService scanner,
@@ -102,9 +103,9 @@ public class ProjectDocsService
         WikiAgentReadStore? agentReads = null,
         WikiPublicationService? publication = null,
         IAtomicJsonFileWriter? fileWriter = null,
-        AgentStudio.Personas.PersonaCatalogue? personas = null)
+        AgentStudio.TeamMembers.TeamMemberCatalogue? teamMembers = null)
     {
-        _personas = personas;
+        _teamMembers = teamMembers;
         _fileWriter = fileWriter ?? new AtomicJsonFileWriter();
         _scanner = scanner;
         _registry = registry;
@@ -213,7 +214,18 @@ public class ProjectDocsService
         if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
             || !IsLinkFreePath(baseDir, full)
             || !FilesystemPathBoundary.IsRegularFileUnder(baseDir, full)) return null;
-        return File.ReadAllText(full);
+        try
+        {
+            return File.ReadAllText(full);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The file passed the existence/boundary check above but became
+            // unreadable (deleted, permission change) before this read, same
+            // race ReadWikiFileResult already guards against below.
+            _logger.LogWarning(ex, "Security file {Path} could not be read", full);
+            return null;
+        }
     }
 
     public bool WriteSecurityFile(string projectName, string relPath, string content)
@@ -320,7 +332,20 @@ public class ProjectDocsService
     public WikiFileContent? ReadWikiFile(string projectName, string relPath) =>
         ReadWikiFileResult(projectName, relPath).File;
 
-    public WikiFileReadResult ReadWikiFileResult(string projectName, string relPath)
+    public WikiFileReadResult ReadWikiFileResult(string projectName, string relPath) =>
+        ReadWikiFileResult(projectName, relPath, _wikiContentCache.GetSnapshot);
+
+    internal static string? WikiTaggingPath(WikiContentSnapshot snapshot, string relPath) =>
+        relPath.Contains("..", StringComparison.Ordinal) ? null : ResolveWikiPathUnderRoot(snapshot.WikiDir, relPath);
+
+    internal WikiContentSnapshot? GetWikiTaggingSnapshot(string projectName) =>
+        _wikiContentCache.GetSnapshot(projectName);
+
+    internal WikiFileContent? ReadWikiTaggingFile(WikiContentSnapshot snapshot, string relPath) =>
+        ReadWikiFileResult(snapshot.ProjectName, relPath, _ => snapshot).File;
+
+    private WikiFileReadResult ReadWikiFileResult(string projectName, string relPath,
+        Func<string, WikiContentSnapshot?> getSnapshot)
     {
         var normalized = relPath?.Replace('\\', '/').Trim().TrimStart('/');
         if (string.IsNullOrWhiteSpace(normalized)
@@ -329,7 +354,7 @@ public class ProjectDocsService
             || !WikiDocExtensions.Contains(Path.GetExtension(normalized)))
             return WikiFileReadResult.Fail("Wiki page path is invalid or rejected.");
 
-        var snapshot = _wikiContentCache.GetSnapshot(projectName);
+        var snapshot = getSnapshot(projectName);
         if (snapshot == null)
             return WikiFileReadResult.Fail($"Unknown project '{projectName}'.");
         if (snapshot.Source.Info.Error is { } sourceError)
@@ -584,10 +609,13 @@ public class ProjectDocsService
             FormatETag("wiki-tree-" + sourceKey + "-" + signature));
 
         var files = ListWikiDocs(wikiDir);
-        var filesByRelPath = files.ToDictionary(
-            file => file.RelPath,
-            file => file,
-            StringComparer.OrdinalIgnoreCase);
+        // A case-sensitive filesystem (Linux) can hold two real files whose
+        // docs-relative paths differ only by case (e.g. "Guide.md" and
+        // "guide.md"); ToDictionary would throw on the duplicate
+        // case-insensitive key and crash the whole project's wiki projection.
+        // Indexing by assignment keeps the last-enumerated file instead.
+        var filesByRelPath = new Dictionary<string, WikiFileEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in files) filesByRelPath[file.RelPath] = file;
 
         var folders = new Dictionary<string, WikiFolderView>(StringComparer.OrdinalIgnoreCase);
         var folderPaths = new List<string> { string.Empty };
@@ -616,12 +644,15 @@ public class ProjectDocsService
         }
 
         var taskKeys = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var articleTags = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in files)
         {
             try
             {
                 var full = Path.Combine(wikiDir, file.RelPath.Replace('/', Path.DirectorySeparatorChar));
-                taskKeys[file.RelPath] = ParseWikiMetadata(File.ReadAllText(full)).TaskKey;
+                var content = File.ReadAllText(full);
+                taskKeys[file.RelPath] = ParseWikiMetadata(content).TaskKey;
+                articleTags[file.RelPath] = FrontmatterTags(content);
             }
             catch (Exception ex)
             {
@@ -648,7 +679,10 @@ public class ProjectDocsService
             BuildPulseInbox(files),
             BuildPulseCritical(files, metadata),
             BuildPulseWarnings(wikiDir, files),
-            _workbenches?.ListFromSource(projectName, source, includeHistory: true));
+            _workbenches?.ListFromSource(projectName, source, includeHistory: true))
+        {
+            ArticleTags = articleTags,
+        };
     }
 
     /// <summary>
@@ -677,6 +711,26 @@ public class ProjectDocsService
     internal WikiSourceContext? GetWikiSource(string projectName) =>
         _wikiContentCache.GetSnapshot(projectName)?.Source;
 
+    /// <summary>The same source without a fill; null until the warmup has filled the project (AGT-5397).</summary>
+    internal WikiSourceContext? GetPublishedWikiSource(string projectName) =>
+        _wikiContentCache.TryGetPublished(projectName)?.Source;
+
+    internal (string Root, IReadOnlyList<WorkbenchListItem> Documents)? ReadGraphDocuments(string projectName)
+    {
+        if (_wikiContentCache.TryGetPublished(projectName) is { } snapshot)
+            return (snapshot.Source.BaseDir, snapshot.Workbenches?.Items ?? []);
+
+        var project = FindProject(projectName);
+        var root = ResolveBaseDir(projectName);
+        if (project?.WikiSourceBranch is { Length: > 0 } sourceRef)
+        {
+            // The publication worker owns materialising the configured ref.
+            var published = _publication?.GetPublished(project);
+            root = published?.SourceRef == sourceRef ? published.SnapshotRoot : null;
+        }
+        return root == null ? null : (root, _workbenches?.ReadDescriptorCatalogue(root) ?? []);
+    }
+
     public WorkbenchOverview GetWikiWorkbenchOverview(
         IEnumerable<string> projectNames,
         string? projectName = null)
@@ -691,6 +745,29 @@ public class ProjectDocsService
         return WorkbenchCatalogueService.BuildOverview(items, projectName);
     }
 
+    // A published snapshot never changes, so its brief rows are read from the pages once.
+    private readonly ConditionalWeakTable<WikiContentSnapshot, IReadOnlyList<WorkbenchBriefDocument>> _briefs = new();
+
+    /// <summary>
+    /// AGT-5396: the small document list of the phone view. Every given project
+    /// is named, also without documents, so the phone can ask for its releases.
+    /// Unlike the full overview it derives no card membership.
+    /// </summary>
+    public WorkbenchBriefResponse GetWikiWorkbenchBrief(IEnumerable<string> projectNames) =>
+        WorkbenchBriefPolicy.Overview(projectNames.Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(name => new WorkbenchBriefProject(FindProject(name)?.Id ?? name, name,
+                _wikiContentCache.GetSnapshot(name) is { } snapshot ? _briefs.GetValue(snapshot, BriefDocuments) : []))
+            .ToArray());
+
+    private static IReadOnlyList<WorkbenchBriefDocument> BriefDocuments(WikiContentSnapshot snapshot) =>
+        (snapshot.Workbenches?.Items ?? [])
+            .Where(item => item.Valid)
+            .OrderByDescending(item => item.UpdatedAtUtc)
+            .ThenBy(item => item.Id, StringComparer.Ordinal)
+            .Select(item => WorkbenchBriefPolicy.Document(item,
+                WorkbenchCatalogueService.ReadEntryHtml(snapshot.Source, item) ?? ""))
+            .ToArray();
+
     public WorkbenchDocument? ReadWikiWorkbench(string projectName, string id)
     {
         var snapshot = _wikiContentCache.GetSnapshot(projectName);
@@ -701,6 +778,35 @@ public class ProjectDocsService
                 id,
                 snapshot.Source,
                 snapshot.Workbenches);
+    }
+
+    /// <summary>
+    /// AGT-5027: the HTML files below one Dossier folder of the published Wiki
+    /// snapshot, the preview list of the Concept tab. Null for an unknown Dossier.
+    /// </summary>
+    public WorkbenchPreviewList? ListWikiWorkbenchPreviews(string projectName, string id)
+    {
+        var (snapshot, item) = WikiWorkbenchItem(projectName, id);
+        return snapshot == null || item == null ? null : WorkbenchPreviewFiles.List(snapshot.Source.BaseDir, item);
+    }
+
+    /// <summary>
+    /// AGT-5027: the absolute path of one file below a Dossier folder, after the
+    /// path check of <see cref="WorkbenchPreviewFiles.Resolve"/>; null outside it.
+    /// </summary>
+    public string? ResolveWikiWorkbenchPreview(string projectName, string id, string relPath)
+    {
+        var (snapshot, item) = WikiWorkbenchItem(projectName, id);
+        if (snapshot == null || item == null) return null;
+        var folder = WorkbenchPreviewFiles.FolderOf(snapshot.Source.BaseDir, item);
+        return folder == null ? null : WorkbenchPreviewFiles.Resolve(folder, relPath);
+    }
+
+    private (WikiContentSnapshot? Snapshot, WorkbenchListItem? Item) WikiWorkbenchItem(string projectName, string id)
+    {
+        var snapshot = _wikiContentCache.GetSnapshot(projectName);
+        var item = snapshot?.Workbenches?.Items.FirstOrDefault(candidate => candidate.Id == id && candidate.Valid);
+        return (snapshot, item);
     }
 
     /// <summary>The entry HTML of one Dossier from the published Wiki snapshot, without Git.</summary>
@@ -725,6 +831,15 @@ public class ProjectDocsService
 
     internal WorkbenchDocument? ReadDecisionWorkbench(ProjectRecord project, string id)
         => _workbenches?.ReadForDecisionDesk(project, id, _wikiContentCache.TryGetPublished(project.Id));
+
+    /// <summary>
+    /// AGT-5395: the Dossiers of the published Wiki snapshot and a reader for their documents. It starts
+    /// no Git and fills no cache, so a GET can use it. Null while the project has no published snapshot.
+    /// </summary>
+    internal (WorkbenchCatalogue Catalogue, Func<string, WorkbenchDocument?> Read)? PublishedDecisionWorkbenches(ProjectRecord project)
+        => _workbenches is { } workbenches && _wikiContentCache.TryGetPublished(project.Id) is { Workbenches: { } catalogue } snapshot
+            ? (catalogue, id => workbenches.ReadFromSource(project.DisplayName, id, snapshot.Source, catalogue, readWorkingTreeStatus: false))
+            : null;
 
     /// <summary>Formats a cache token as a quoted strong HTTP entity tag.</summary>
     // The token can carry arbitrary bytes (the tree source key joins its parts
@@ -1079,7 +1194,11 @@ public class ProjectDocsService
         string full;
         try { full = Path.GetFullPath(Path.Combine(sourceDir, clean)); }
         catch { return false; }
-        if (!full.StartsWith(Path.GetFullPath(wikiDir), StringComparison.OrdinalIgnoreCase)) return false;
+        // A bare StartsWith(wikiDir) without a trailing separator would let a
+        // link into a sibling folder whose name happens to be prefixed by the
+        // wiki folder's name (e.g. "docs-internal") pass as "inside docs/";
+        // the shared boundary check compares whole path segments instead.
+        if (!FilesystemPathBoundary.IsPathUnderWithoutLinks(wikiDir, full)) return false;
         return File.Exists(full) || Directory.Exists(full)
             || File.Exists(full + ".md") || File.Exists(Path.Combine(full, "README.md")) || File.Exists(Path.Combine(full, "index.html"));
     }
@@ -1901,7 +2020,7 @@ public class ProjectDocsService
                     Kind: JsonString(root, "kind"),
                     Owner: JsonString(root, "owner"),
                     Contributors: root.TryGetProperty("contributors", out var contributors)
-                        ? WikiPageStewardshipResolver.PersonaIds(contributors)
+                        ? WikiPageStewardshipResolver.TeamMemberIds(contributors)
                         : null);
                 index[sourceRel] = metadata;
             }
@@ -1938,7 +2057,7 @@ public class ProjectDocsService
     {
         var resolver = new WikiPageStewardshipResolver(
             WikiPageRules.Load(wikiDir),
-            id => _personas?.Find(id)?.Descriptor.Title);
+            id => _teamMembers?.Find(id)?.Descriptor.Title);
         var resolved = new Dictionary<string, WikiPageStewardship>(StringComparer.OrdinalIgnoreCase);
         return relPath =>
         {

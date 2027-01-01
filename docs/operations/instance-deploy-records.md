@@ -60,6 +60,20 @@ The record API accepts only a **deploy reporter token** (scope
 `401`. The token can record deploys and nothing else: it reads no data and has
 no workspace write.
 
+As the Owner, open **Settings > Access** (labelled **Users** under **Administration**).
+In **Deploy reporter tokens**, choose **New deploy reporter token**. Under **Use**, keep **Report deploys** for
+`deploy.report` or select **Put quick changes live** for `quick`
+([install studio-quick](setup/studio-deploy.md#install-the-program-for-quick-changes)).
+Enter a name and choose **Issue token**. Copy the secret before choosing **Done**.
+The **Use** column shows each token's scope. To change it, revoke the token and issue another.
+
+A token has one scope. The body of the create call may name it in `scopes`:
+`["deploy.report"]`, which is also the value without the field and of every token
+from before AGT-5570, or `["quick"]` for the program `studio-quick`. A `quick` token
+works only on the [routes of that program](quick-changes.md#the-routes-of-the-program)
+and cannot report a deploy, and a `deploy.report` token does not work there. Another
+value, or both in one token, is `400 invalid-scope`.
+
 Create one once with an Owner session (any Owner credential the operator
 already uses with `studio-op` works) and store it in a file only the deploy
 user can read. The secret is returned once; `jq` writes it straight to the
@@ -106,7 +120,7 @@ step build:server running;   step build:server succeeded
 step server_switch running;  step server_switch succeeded   # the release is live from here
 step coding_install:host-a running; step coding_install:host-a failed "install exited 1"
 
-# End: succeeded or failed.
+# End: succeeded, failed or rolled-back.
 studio_report POST "/$RUN_ID/finish" '{"outcome":"succeeded"}'
 ```
 
@@ -121,8 +135,17 @@ can be sent unchanged:
 | `host`, `coding_install`, `coding_health`, `model_probe`, `host_drain`, `host_resume` | coding host |
 | `review-host`, `review_copy`, `review_build`, `review_idle`, `review_recreate`, `review_verify` | review host |
 
+A successful finish records the attempt in deploy history, using the run ID.
+Failed and rolled-back finishes also produce records. Pending history writes
+are retried by the instance worker.
+
 A body may also name `kind`, `startedAtUtc`, `finishedAtUtc` and a `message` of
 at most 512 characters.
+
+The `kind` of a step is one of the kinds above. In the start body, `kind` can
+only be `server-only`: the run switched only the API, and `components` holds the
+new server and the versions that the other parts keep. Another value is `400`.
+The run view and the deploy history show the kind. A full deploy sends none.
 
 ## Repeating a call
 
@@ -138,3 +161,40 @@ The server restarts during its own switch. Report `server_switch succeeded`
 after the new server answers its health check; the call then reaches the new
 server, which keeps the records under the task repository
 (`deployments/instance/state.json`).
+
+## PROD promotion decisions (AGT-5036)
+
+On installations with the dedicated `ProdPromotion:ReporterTokenId`
+configured, the source project instance view includes optional `promotion`
+with `holdDecisionId`, `held`, `decisionId`, `releaseId`, `choice`,
+`mode`, `reason`, `expired`, `rolloutOutcome` and `canManageHold`. Existing instance
+views without promotion remain valid.
+
+The trusted PROD controller calls `POST /api/instance/deploy/promotions/propose`
+and `/check` with the exact qualified plan summary documented in the
+[playbook](agt-prod/promotion-and-rollback.md). The request fields are
+`project` (the configured source project), `deployment` (DEV environment
+commit), `releaseId`, `commit`, `digests`, `qualificationSha256`,
+`planSha256`, `readinessSha256`, `soakStartedAt`, `soakFinishedAt`,
+`planExpiresAt`, `schemaCompatible` and `rollbackApproved`. Times use
+UTC ISO-8601. Both routes require the configured dedicated reporter bearer
+token (401 otherwise) and the configured source project (404 otherwise). They return `decisionId`, `planSha256`,
+`approved`, and `reason`. A held or stale plan returns `approved: false`;
+`check` never creates a candidate decision. The controller rejects an
+unavailable response and requires a matching approval before effects.
+`POST /api/instance/deploy/promotions/record/{decisionId}` accepts a
+promotion's existing deploy-record report shape for the same source commit
+and instance scope, with `rollout.promotionDecisionId` on start and terminal reports.
+It rejects changes to a recorded identity, a terminal report without a
+recorded start (except stopped-before-switch), or reopening a completed
+deploy with 409. A concurrent promotion or a second start of a successfully
+completed plan is refused. A partial rollout can record its confirmed
+rollback. The policy's eligibility is checked again when the controller
+checks its approval, so an intervening rollback revokes automatic approval.
+
+The Owner can initialize the hold control with
+`POST /api/projects/{projectName}/deploy/prod-hold` (empty JSON body), which
+returns the existing or new hold decision record. The ordinary decision
+override route records the actual hold or lift. The instance approval path
+no longer treats an ordinary project maintainer account grant as PROD
+promotion authority for this Studio source project.

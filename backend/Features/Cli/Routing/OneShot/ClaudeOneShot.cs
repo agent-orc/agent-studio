@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using AgentStudio.TaskServer.Contracts;
 using System.Diagnostics;
 using System.Text;
@@ -123,6 +124,11 @@ public sealed class ClaudeOneShot : ICliOneShot
         psi.Environment["LANG"] = "C.UTF-8";
         HostOneShotIsolation.AddClaudeArguments(psi.ArgumentList, request.Model, request.ExtraArgs,
             networked: isolated);
+        // AGT-5165: an artifact chat turn may edit files only below its scratch folder. An isolated
+        // call has no tools at all, so it keeps that posture and writes nothing.
+        if (request.ArtifactScratch is { } scratch && !isolated)
+            AgentStudio.TaskServer.Contracts.ChatArtifactSandbox.Narrow(CliTypes.Claude, psi.ArgumentList, scratch, psi.WorkingDirectory);
+        if (!isolated) request.Lookup?.NarrowClaude(psi.ArgumentList);
         AddThinkingArguments(psi.ArgumentList, request.Model, request.ThinkingLevel);
         ClaudeOneShotLimits.Apply(psi.Environment, psi.ArgumentList, request.ClaudeMaxOutputTokens);
         var multimodal = request.InlineImages is { Count: > 0 };
@@ -139,14 +145,18 @@ public sealed class ClaudeOneShot : ICliOneShot
 
         var requestedAt = DateTime.UtcNow;
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(timeout);
+
         var effectiveCt = timeoutCts.Token;
 
         var renderedPrompt = HostOneShotIsolation.PreparePrompt(request.Prompt, isolated);
         using var capture = _modelCalls?.Start(request, renderedPrompt, CliTypes.Claude);
         Process? p = null;
+        ProviderProcessLease? admission = null;
         try
         {
+            admission = await ProviderProcessAdmission.ForHost().AcquireAsync(CliTypes.Claude,
+                request.RequiresHeavyProcess, reason => _logger.LogInformation("Claude capacity wait: {Reason}", reason), ct);
+            timeoutCts.CancelAfter(timeout);
             p = HostCliSpawnGuard.Start(psi, networked, CliTypes.Claude);
             if (p == null)
             {
@@ -206,14 +216,16 @@ public sealed class ClaudeOneShot : ICliOneShot
         {
             capture?.Finish(ct.IsCancellationRequested ? "cancelled" : "failed");
             var completedAt = DateTime.UtcNow;
-            var reason = !ct.IsCancellationRequested && timeoutCts.IsCancellationRequested
+            var timedOut = !ct.IsCancellationRequested && timeoutCts.IsCancellationRequested;
+            var reason = timedOut
                 ? $"timeout after {timeout.TotalSeconds:F0}s"
                 : "cancelled";
             _logger.LogWarning("Claude one-shot {Reason} (source={Source}, job={Job})",
                 reason, request.Source ?? "(none)", request.JobId ?? "(none)");
             AgentStudio.Diagnostics.CliKillAudit.Trace(p, "ClaudeOneShot:201 timeout/cancel (entireProcessTree)");
             try { p?.Kill(entireProcessTree: true); } catch (Exception __ex) { SilentCatch.Note(__ex, "ClaudeOneShot: best-effort"); /* best-effort */ }
-            var fail = CliOneShotResult.SpawnFailure(reason, requestedAt, completedAt);
+            var fail = CliOneShotResult.SpawnFailure(reason, requestedAt, completedAt) with
+                { Cause = timedOut ? ProviderCallCauses.TimedOut : ProviderCallCauses.Stopped };
             RecordIfRequested(request, fail);
             return fail;
         }
@@ -236,7 +248,9 @@ public sealed class ClaudeOneShot : ICliOneShot
         }
         finally
         {
+            if (p is not null) await p.WaitForExitAsync(CancellationToken.None);
             p?.Dispose();
+            admission?.Dispose();
         }
     }
 

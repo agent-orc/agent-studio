@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using AgentStudio.Clients;
 using AgentStudio.Shared;
 using AgentStudio.Host;
 using AgentStudio.Projects;
@@ -33,6 +34,23 @@ internal static class PostMergeWindowClaims
             && host.LastSeenAt > now.AddMinutes(-3) && (Instance(context) is not { } instance || host.InstanceId == instance));
     }
 
+    /// <summary>
+    /// AGT-5701: whether a drain of the calling runner was requested in Studio. The same identities
+    /// decide as for a coding claim. An unsecured runner can be registered under a separate client ID.
+    /// </summary>
+    public static bool IsDrained(HttpContext context)
+    {
+        var services = context.RequestServices;
+        var clientId = context.Items["ClientId"] as string ?? context.Request.Headers["X-Client-Id"].FirstOrDefault();
+        return RunnerProjectBinding.Runner(context) is { } secured
+                && !services.GetRequiredService<AccessSecurityStore>().RunnerAcceptsClaims(secured.RunnerId)
+            || IsDrained(services, RunnerId(context)) || IsDrained(services, clientId);
+    }
+
+    private static bool IsDrained(IServiceProvider services, string? id)
+        => !string.IsNullOrWhiteSpace(id) && services.GetRequiredService<ClientIdentityStore>().Find(id)
+            is { DrainRequestedAt: not null } or { Kind: ClientIdentityKind.Retired };
+
     public static bool Enabled(RunnerCapabilitySnapshotDto host)
         => host.Capabilities.Any(capability => capability.Key == CapabilityProtocol.CodingExecutor && capability.Identity == "coding")
            && host.Capabilities.Any(capability => capability.Key == CapabilityProtocol.CodingPostMerge
@@ -62,7 +80,9 @@ internal static class PostMergeWindowClaims
 
     public static IResult Refuse(HttpContext context, string reason, int status = StatusCodes.Status409Conflict)
     {
-        context.Response.Headers[PostMergeClaimProtocol.RefusalHeader] = reason;
+        // Response headers carry ASCII only, and a reason can name a host.
+        context.Response.Headers[PostMergeClaimProtocol.RefusalHeader]
+            = string.Concat(reason.Select(character => character is >= ' ' and <= '~' ? character : '?'));
         return Results.StatusCode(status);
     }
 
@@ -138,7 +158,10 @@ internal static class PostMergeWindowClaims
         var grant = store.ReadGrant(project.Id);
         if (Owns(context, grant, now))
         {
-            if (requiresExecution && grant!.Lease.PlacementOnly) return Refuse(context, "Window grant permits placement only.");
+            if (requiresExecution && grant!.Lease.PlacementOnly
+                && !SettlesActiveRun(context, store, project.Id, grant,
+                    invocation.Arguments.OfType<PostMergeRunRecord>().FirstOrDefault()))
+                return Refuse(context, "Window grant permits placement only.");
             context.Items[typeof(PostMergeWindowGrant)] = grant;
             return await next(invocation);
         }
@@ -159,34 +182,76 @@ internal static class PostMergeWindowClaims
         return Results.Conflict();
     }
 
+    /// <summary>AGT-5652: delivering the stored result of an interrupted run needs no execution capacity.</summary>
+    private static bool SettlesActiveRun(HttpContext context, PostMergeRunStore store, string projectId,
+        PostMergeWindowGrant grant, PostMergeRunRecord? receipt)
+    {
+        if (receipt is null || !long.TryParse(context.Request.Headers["X-Post-Merge-Fence"].FirstOrDefault(), out var fence))
+            return false;
+        var custody = store.ReadCustody(projectId);
+        return MonolithTransitionAdapter.PostMergeCustodyMaySettleWithoutExecution(receipt, store.Read(projectId).ActiveRun,
+            grant.HostId, context.Request.Headers["X-Post-Merge-Owner"].FirstOrDefault(), fence,
+            custody?.RunId, custody?.Owner, custody?.Fence ?? 0);
+    }
+
     public static async Task<IResult> ClaimAsync(ProjectRecord project, PostMergeProjectTarget target,
         PostMergeClaimRequest request, RunnerCapabilitySnapshotDto host, PostMergeRunStore store, TimeProvider clock,
         IBatchGateSubjectAuthority gates, HttpContext context, CancellationToken ct)
     {
+        if (request.OccupiedSlots < 0 || request.RepositoryUrl != target.RepositoryUrl || request.Branch != target.Branch
+            || request.ReadTip is not { Length: 40 } || !request.ReadTip.All(Uri.IsHexDigit)
+            || request.LoadPerCore is { } load && (!double.IsFinite(load) || load < 0)
+            || request.MaxLoadPerCore is { } limit && !PostMergeClaimProtocol.IsValidLoadLimit(limit))
+            return RefuseClaim(context, "Claim does not match the discovered target or probe requirements.");
+
+        var state = store.Read(project.Id);
+        var now = clock.GetUtcNow();
+        var active = state.ActiveRun;
+        var custody = active is null ? null : store.ReadCustody(project.Id);
+        var runsCheck = active?.ExecutionHost == host.HostId;
+        var recovering = custody is not null && custody.Owner == request.RecoveryOwner && runsCheck;
+        var previous = store.ReadGrant(project.Id);
+        var live = previous is not null && previous.Lease.ExpiresAtUtc > now;
+        var sameInstance = live && previous!.RunnerId == host.RunnerId && previous.InstanceId == host.InstanceId;
+        // AGT-5701: before the host admission checks, so a drained runner always gives its dedicated request free.
+        var drained = IsDrained(context);
+        if (MonolithTransitionAdapter.PostMergeDrainRefusesWindow(drained, runsCheck, sameInstance, recovering))
+        {
+            store.LeaveWindow(project.Id, host.RunnerId, host.HostId);
+            return RefuseClaim(context, PostMergeClaimProtocol.RunnerDrained);
+        }
+
         var occupied = Math.Max(request.OccupiedSlots, host.Telemetry?.ActiveSlots ?? 0);
         var slots = host.EffectiveMaxParallelism ?? host.RoleMaxParallelism ?? 1;
         if (EnvelopeUnavailable(host)) return RefuseClaim(context, PostMergeClaimProtocol.EnvelopeUnavailable);
         if (!Enabled(host) || host.HostAdmission.AdmissionState != "open")
             return RefuseClaim(context, "The coding instance is not open for post-merge work.");
-        if (request.OccupiedSlots < 0 || request.RepositoryUrl != target.RepositoryUrl || request.Branch != target.Branch
-            || request.ReadTip is not { Length: 40 } || !request.ReadTip.All(Uri.IsHexDigit)
-            || request.LoadPerCore is { } load && (!double.IsFinite(load) || load < 0))
-            return RefuseClaim(context, "Claim does not match the discovered target or probe requirements.");
 
-        var state = store.Read(project.Id);
-        var codingHasCapacity = !request.PlacementOnly && host.Telemetry?.ClaimLoadGate?.State != "closed"
-            && MayExecute(host, state)
-            && MonolithTransitionAdapter.PostMergeHostHasCapacity(occupied, slots, request.LoadPerCore, PostMergeClaimProtocol.MaxLoadPerCore);
+        var mayExecute = MayExecute(host, state);
+        // AGT-5583: a dedicated host that cannot execute must not keep the window from the others.
+        var dedicated = request.Dedicated && mayExecute && !drained;
+        var asked = store.ReadDedicatedRequest(project.Id);
+        if (asked is not null && asked.RunnerId != host.RunnerId && IsDrained(context.RequestServices, asked.RunnerId))
+        {
+            store.LeaveWindow(project.Id, asked.RunnerId, asked.HostId);
+            asked = null;
+        }
+        if (dedicated || asked?.RunnerId == host.RunnerId)
+            store.WriteDedicatedRequest(project.Id, asked = dedicated ? new(host.RunnerId, host.HostId, now) : null);
+        if (!dedicated && !recovering && asked is not null
+            && MonolithTransitionAdapter.PostMergeLeftToDedicatedHost(asked.AskedAtUtc, now))
+        {
+            store.ObserveDedicatedWait(project.Id, asked.HostId);
+            return RefuseClaim(context, PostMergeClaimProtocol.DedicatedHostWait(asked.HostId));
+        }
+
+        var maxLoad = request.MaxLoadPerCore ?? PostMergeClaimProtocol.MaxLoadPerCore;
+        var codingHasCapacity = !request.PlacementOnly && mayExecute
+            && !MonolithTransitionAdapter.PostMergeClaimGateHoldsWindow(host.Telemetry?.ClaimLoadGate, maxLoad)
+            && MonolithTransitionAdapter.PostMergeHostHasCapacity(occupied, slots, request.LoadPerCore, maxLoad);
         var canObserveAndPlace = !codingHasCapacity
-            && (request.PlacementOnly || (await gates.PostMergeHostsAsync(ct)).Gate);
-        var now = clock.GetUtcNow();
-        var active = state.ActiveRun;
-        var custody = active is null ? null : store.ReadCustody(project.Id);
-        var previous = store.ReadGrant(project.Id);
-        var live = previous is not null && previous.Lease.ExpiresAtUtc > now;
-        var sameInstance = live && previous!.RunnerId == host.RunnerId && previous.InstanceId == host.InstanceId;
+            && (request.PlacementOnly || recovering || (await gates.PostMergeHostsAsync(ct)).Gate);
         var mayObserveAndPlace = canObserveAndPlace && (!sameInstance || previous!.Lease.PlacementOnly);
-        var recovering = custody is not null && custody.Owner == request.RecoveryOwner && active?.ExecutionHost == host.HostId;
         var replaceable = active is null || MonolithTransitionAdapter.PostMergeCustodyMayReplace(
             active.StartedAtUtc, active.Kind, custody?.ExpiresAtUtc, now);
         if (!MonolithTransitionAdapter.PostMergeMayClaimWindow(live, sameInstance, recovering, replaceable,

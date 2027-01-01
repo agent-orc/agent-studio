@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { installTagUiFixture, TAG_PROJECT, TAG_DOSSIER_ID } from './tag-ui.fixture';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { dismissDevErrorDialog } from '../helpers/theme';
 
 const resultsDir = path.resolve(process.env['JOB_RESULTS_DIR'] ?? 'test-results');
 const slug = (value: string) => value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -16,7 +17,11 @@ test('workspace filters expose and clear a saved project-only tag at desktop and
     status: 200, contentType: 'application/json', body: JSON.stringify({ pending: [] }),
   }));
   await page.goto('/#/board&filters=tags%3Aproject-only', { waitUntil: 'domcontentloaded', timeout: 45_000 });
-  const filters = page.getByTestId('shared-tag-filters').first();
+  const toggle = page.getByTestId('studio-board-filters-toggle');
+  await expect(toggle).toBeVisible();
+  await dismissDevErrorDialog(page);
+  await toggle.click();
+  const filters = page.getByTestId('studio-board-filters').getByTestId('shared-tag-filters');
   await expect(filters).toBeVisible({ timeout: 30_000 });
   await expect(filters.getByTestId('shared-facet-filter')).toHaveValue('');
   const selected = filters.getByRole('button', { name: 'Remove tag filter project-only' });
@@ -52,7 +57,7 @@ test('a failed project registry preserves saved tags until a successful reload',
   });
   const failed = page.waitForResponse(response => response.url().includes('/tags') && response.status() === 503,
     { timeout: 60_000 });
-  await page.goto(`/#/projects/${slug(project)}/workbenches`,
+  await page.goto(`/#/projects/${slug(project)}/workbenches?view=list`,
     { waitUntil: 'domcontentloaded', timeout: 45_000 });
   await failed;
   const filters = page.getByTestId('workbench-overview').getByTestId('shared-tag-filters');
@@ -60,7 +65,7 @@ test('a failed project registry preserves saved tags until a successful reload',
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('sharedTagFilters') ?? '[]'))).toEqual(['project-only']);
   unavailable = false;
   await page.reload();
-  await expect(filters.getByTestId('shared-facet-filter')).toHaveValue('project-only');
+  await expect(filters.getByTestId('shared-facet-filter')).toHaveValue('Project only');
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('sharedTagFilters') ?? '[]'))).toEqual(['project-only']);
 });
 
@@ -91,7 +96,10 @@ test('area and facet selection follows board, Dossier list and wiki at desktop a
   await page.addStyleTag({ content: 'app-offline-banner { display: none !important; }' });
   const closeOverlay = page.locator('app-orchestrator-side-sheet [data-testid="sidesheet-close"]');
   if (await closeOverlay.isVisible()) await closeOverlay.click({ force: true });
-  const boardFilters = page.getByTestId('shared-tag-filters').first();
+  await expect(page.getByTestId('studio-board-filters-toggle')).toBeVisible();
+  await dismissDevErrorDialog(page);
+  await page.getByTestId('studio-board-filters-toggle').click();
+  const boardFilters = page.getByTestId('studio-board-filters').getByTestId('shared-tag-filters');
   await expect(boardFilters).toBeVisible({ timeout: 30_000 });
   const areaSelect = boardFilters.getByTestId('shared-area-filter');
   await expect.poll(() => areaSelect.locator('option').count()).toBeGreaterThan(1);
@@ -99,7 +107,7 @@ test('area and facet selection follows board, Dossier list and wiki at desktop a
   await expect(areaSelect).toHaveValue('execution-and-runner');
   await page.screenshot({ timeout: 30_000, path: path.join(resultsDir, 'tag-ui-board-desktop--mocked.png') });
 
-  await page.evaluate(projectSlug => { window.location.hash = `#/projects/${projectSlug}/workbenches`; }, slug(project));
+  await page.evaluate(projectSlug => { window.location.hash = `#/projects/${projectSlug}/workbenches?view=list`; }, slug(project));
   const dossier = page.getByTestId('workbench-overview');
   await expect(dossier).toBeVisible({ timeout: 30_000 });
   await expect(dossier.getByTestId('shared-area-filter')).toHaveValue('execution-and-runner');
@@ -129,14 +137,17 @@ test('area and facet selection follows board, Dossier list and wiki at desktop a
   await page.evaluate(() => document.documentElement.setAttribute('data-studio-theme', 'dark'));
   await page.screenshot({ timeout: 30_000, path: path.join(resultsDir, 'tag-ui-wiki-phone-dark--mocked.png') });
   await page.evaluate(() => document.documentElement.setAttribute('data-studio-theme', 'light'));
-  await page.evaluate(projectSlug => { window.location.hash = `#/projects/${projectSlug}/workbenches`; }, slug(project));
+  await page.evaluate(projectSlug => { window.location.hash = `#/projects/${projectSlug}/workbenches?view=list`; }, slug(project));
   await expect(dossier).toBeVisible({ timeout: 30_000 });
   await page.screenshot({ timeout: 30_000, path: path.join(resultsDir, 'tag-ui-dossiers-phone--mocked.png') });
   await page.evaluate(() => document.documentElement.setAttribute('data-studio-theme', 'dark'));
   await page.screenshot({ timeout: 30_000, path: path.join(resultsDir, 'tag-ui-dossiers-phone-dark--mocked.png') });
   await page.evaluate(() => document.documentElement.setAttribute('data-studio-theme', 'light'));
   await page.evaluate(() => { window.location.hash = '#/board'; });
-  await expect(page.getByTestId('shared-area-filter').first()).toBeVisible({ timeout: 30_000 });
+  const filterToggle = page.getByTestId('studio-board-filters-toggle');
+  await expect(filterToggle).toBeVisible();
+  if (await filterToggle.getAttribute('aria-pressed') === 'false') await filterToggle.click();
+  await expect(boardFilters.getByTestId('shared-area-filter')).toBeVisible({ timeout: 30_000 });
   await page.screenshot({ timeout: 30_000, path: path.join(resultsDir, 'tag-ui-board-phone--mocked.png') });
   await page.evaluate(() => {
     localStorage.setItem('atp.studio.theme', 'dark');

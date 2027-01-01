@@ -23,7 +23,7 @@ public static class DeviceLoginEndpoints
                 return Results.BadRequest(new ApiError("invalid-login",
                     "The selected runner is not an active runner of this host."));
             try { return Results.Ok(sessions.Start(request.HostId, request.Provider,
-                TaskServerEndpoints.Actor(context), request.TargetRunnerId)); }
+                TaskServerEndpoints.Actor(context), request.TargetRunnerId, request.CodexEntryId)); }
             catch (ArgumentException ex) { return Results.BadRequest(new ApiError("invalid-login", ex.Message)); }
             catch (InvalidOperationException ex) { return Results.Conflict(new ApiError("login-active", ex.Message)); }
         }).RequireStudioRole(StudioUserRoles.Owner);

@@ -4,6 +4,8 @@ import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
 import { serverDocumentState } from '../../src/app/models/testing/document-lifecycle.fixtures';
 import type { WorkbenchStatus } from '../../src/app/models/project-docs.model';
+import { openDocumentsList, openProjectsPage } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT = 'Dossier Demo';
 const PROJECT_ID = 'project-dossier-demo';
@@ -121,6 +123,7 @@ async function applyPreDeliveryCardLayout(page: Page): Promise<void> {
 async function installMocks(page: Page): Promise<void> {
   await page.route('**/healthz', route => route.fulfill({ status: 200, body: 'Healthy' }));
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', route => json(route, {
     profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   }));
@@ -172,6 +175,12 @@ async function installMocks(page: Page): Promise<void> {
     models: [], source: 'dossier-overview-evidence',
   }));
   await page.route('**/api/crash-recovery/pending**', route => json(route, { pending: [] }));
+  await page.route('**/api/projects/*/milestones**', route => json(route, {
+    milestones: [], days: [], summary: {
+      unreadCount: 0, openCourseCorrections: [], autonomyShare: null,
+      teamMemberDecisions: 0, ownerDecisions: 0, codeChangeByArea: [],
+    },
+  }));
   await page.route('**/api/tasks/archive**', route => json(route, {
     items: [], total: 0, offset: 0, limit: 50,
   }));
@@ -211,7 +220,7 @@ test('Dossier sort and live filter share URL and session state across both overv
   await installMocks(page);
   await page.goto('/');
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
-  await page.getByTestId('studio-ab-workbenches').click();
+  await openDocumentsList(page);
   await expect(page.getByTestId('workbench-overview')).toBeVisible();
   await expect(page.getByTestId('workbench-overview-sort-select')).toBeVisible();
 
@@ -289,10 +298,11 @@ test('Dossier sort and live filter share URL and session state across both overv
   await expect(page.getByTestId('workbench-overview-filter')).toHaveValue('Proposed');
   await expect(decisionSort).toHaveValue('openDecisions');
 
-  const projectRoute = `/#/projects/${PROJECT_ID}/workbenches`;
-  const projectRow = page.getByTestId(`studio-explorer-project-${PROJECT}`);
-  if (await projectRow.getAttribute('aria-expanded') === 'false') await projectRow.click();
-  await page.getByTestId(`studio-explorer-project-workbenches-${PROJECT}`).click();
+  // The project's Documents list has its own route; the sidebar Documents item opens the workspace board.
+  // Leaving the central overview first gives the project list a fresh mount, as a person coming from Projects.
+  const projectRoute = `/#/projects/${PROJECT_ID}/workbenches?view=list`;
+  await openProjectsPage(page);
+  await page.goto(projectRoute);
   await expect(page.getByTestId('workbench-overview-scope')).toHaveText(PROJECT);
   const orchestratorClose = page.locator(
     'app-orchestrator-side-sheet.is-open [data-testid="sidesheet-close"]',
@@ -353,7 +363,7 @@ test('Dossier sort and live filter share URL and session state across both overv
 
   await page.getByTestId('workbench-overview-reset').click();
   await expect(page.getByTestId('workbench-overview-filter')).toHaveValue('');
-  await expect(page).toHaveURL(new RegExp(`${PROJECT_ID}/workbenches$`));
+  await expect(page).toHaveURL(new RegExp(`${PROJECT_ID}/workbenches[?]view=list$`, 'i'));
   await expect(pending.nth(0)).toHaveAttribute('data-testid', `workbench-overview-item-${PROJECT}-decision-four`);
 });
 
@@ -382,10 +392,8 @@ test('collapsing pending decisions brings the active Dossiers into the first vie
   await page.evaluate(key => localStorage.removeItem(key),
     `dossier-overview:${PROJECT_ID}:needs-decision`);
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
-  const projectRow = page.getByTestId(`studio-explorer-project-${PROJECT}`);
-  await expect(projectRow).toBeVisible();
-  if (await projectRow.getAttribute('aria-expanded') === 'false') await projectRow.click();
-  await page.getByTestId(`studio-explorer-project-workbenches-${PROJECT}`).click();
+  // The project's Documents list has its own route; the sidebar Documents item opens the workspace board.
+  await page.evaluate(route => { location.hash = route; }, `#/projects/${PROJECT_ID}/workbenches?view=list`);
   await expect(page.getByTestId('workbench-overview-scope')).toHaveText(PROJECT);
 
   const decisionHeader = page.getByTestId('workbench-overview-decision-toggle');
@@ -489,7 +497,7 @@ test('Dossier cards keep long and short summaries readable across widths and the
     await page.setViewportSize({ width, height: 1100 });
     await page.goto('/');
     await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
-    await page.getByTestId('studio-ab-workbenches').click();
+    await openDocumentsList(page);
     const longCard = page.getByTestId(`workbench-overview-item-${PROJECT}-isolated-execution`);
     await expect(longCard).toBeVisible();
     if (phase === 'before') {
@@ -548,7 +556,8 @@ test('Dossier cards keep long and short summaries readable across widths and the
       await reviewButton.click();
       await expect(page.getByTestId('workbench-viewer')).toBeVisible();
       await expect(page.getByTestId('workbench-inline-decision-action')).toBeVisible();
-      await page.getByTestId('studio-ab-workbenches').click();
+      // Back returns to the workspace-wide Dossier overview.
+      await page.goBack();
     }
 
     for (const theme of ['light', 'dark'] as const) {
@@ -568,7 +577,7 @@ test('Dossier cards keep long and short summaries readable across widths and the
   await page.setViewportSize({ width: 720, height: 900 });
   await page.goto('/');
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
-  await page.getByTestId('studio-ab-workbenches').click();
+  await openDocumentsList(page);
   const narrowActions = page.getByTestId(
     `workbench-overview-actions-${PROJECT}-isolated-execution`,
   );

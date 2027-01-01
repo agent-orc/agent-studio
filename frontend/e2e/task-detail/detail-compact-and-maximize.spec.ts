@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { api } from '../helpers/api';
 import { createJob } from '../helpers/jobs';
+import { openPane } from '../helpers/task-panes';
 
 interface WatchPath { path: string; name?: string }
 
@@ -10,8 +11,8 @@ async function pickWatchPath(): Promise<string> {
   return paths[0].path;
 }
 
-test.describe('Detail view — compact command bar, pane maximize, collapsible task list', () => {
-  test('command bar fits one row, panes maximize, task list collapses', async ({ page }) => {
+test.describe('Detail view — compact command bar and pane maximize', () => {
+  test('command bar fits one row and panes maximize', async ({ page }) => {
     const watchPath = await pickWatchPath();
     const job = await createJob({
       title: `compact-${Date.now()}`,
@@ -51,7 +52,7 @@ test.describe('Detail view — compact command bar, pane maximize, collapsible t
       await expect(page.getByTestId('pane-prompt')).toBeVisible();
 
       // Show & maximize Git.
-      await page.getByTestId('pane-toggle-git').click();
+      await openPane(page, 'changes');
       await page.getByTestId('pane-maximize-git').click();
       await expect(page.getByTestId('pane-git')).toBeVisible();
       await expect(page.getByTestId('pane-prompt')).toHaveCount(0);
@@ -59,16 +60,9 @@ test.describe('Detail view — compact command bar, pane maximize, collapsible t
       await page.screenshot({ path: 'test-results/git-maximized.png', fullPage: false });
       await page.getByTestId('pane-maximize-git').click();
 
-      // Task list collapse.
-      await page.getByTestId('task-nav-collapse').click();
-      await expect(page.getByTestId('task-nav-collapsed')).toBeVisible();
-      await page.screenshot({ path: 'test-results/task-nav-collapsed.png', fullPage: false });
-      await page.getByTestId('task-nav-expand').click();
-      await expect(page.getByTestId('task-nav-collapsed')).toHaveCount(0);
     } finally {
       // Reset persisted layout state so other specs aren't surprised.
       await page.evaluate(() => {
-        localStorage.removeItem('taskNavCollapsed');
         localStorage.removeItem('taskboard.panesVisible');
       });
     }

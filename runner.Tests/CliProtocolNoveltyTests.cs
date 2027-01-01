@@ -63,6 +63,14 @@ public sealed class CliProtocolNoveltyTests
     }
 
     [Fact]
+    public void Claude_2_1_333_keep_alive_line_is_known()
+    {
+        var tracker = new CliProtocolNoveltyTracker("claude");
+
+        Assert.False(tracker.TryObserveFrame("{\"type\":\"keep_alive\"}", out _));
+    }
+
+    [Fact]
     public void CodexTodoListLifecycleIsPartOfTheKnownVersionedVocabulary()
     {
         var tracker = new CliProtocolNoveltyTracker("codex");
@@ -72,6 +80,22 @@ public sealed class CliProtocolNoveltyTests
                 + "\",\"item\":{\"type\":\"todo_list\",\"items\":[{\"text\":\"Verify\",\"completed\":false}]}}";
             Assert.False(tracker.TryObserveFrame(raw, out _));
         }
+    }
+
+    [Fact]
+    public void Codex_0176_subagent_spawn_and_message_phase_frames_are_known()
+    {
+        // `codex exec --json` shapes added in codex-cli 0.176 (#66223, #65606).
+        var tracker = new CliProtocolNoveltyTracker("codex");
+        foreach (var frameType in new[] { "item.started", "item.completed" })
+        {
+            var raw = "{\"type\":\"" + frameType + "\",\"item\":{\"id\":\"item_3\",\"type\":\"collab_tool_call\","
+                + "\"tool\":\"spawn_agent\",\"sender_thread_id\":\"t-1\",\"receiver_thread_ids\":[\"t-2\"]}}";
+            Assert.False(tracker.TryObserveFrame(raw, out _));
+        }
+        Assert.False(tracker.TryObserveFrame(
+            "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_4\",\"type\":\"agent_message\","
+            + "\"text\":\"done\",\"phase\":\"final_answer\"}}", out _));
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 import { expect, Page, test } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { openPane } from '../helpers/task-panes';
 
 const WATCH_PATH = 'C:/Projects/agent-taskboard-workspace/projects/agent-taskboard';
 const SHOTS_DIR = process.env['JOB_RESULTS_DIR']
@@ -268,6 +269,7 @@ test.describe('Result scaffold presentation', () => {
         },
       } }));
       await page.goto(`/?job=${id}&watchPath=${encodeURIComponent(WATCH_PATH)}`, { waitUntil: 'domcontentloaded' });
+      await openPane(page, 'result');
       const tab = page.getByTestId('inspector-tab-protocol');
       if (await tab.getAttribute('aria-selected') !== 'true') await tab.click();
       const reviews = page.getByTestId('result-aspect-verdicts');
@@ -315,6 +317,7 @@ test.describe('Result scaffold presentation', () => {
       for (const width of theme === 'light' ? [1280, 390] : [1280, 390]) {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`/?job=${id}&watchPath=${encodeURIComponent(WATCH_PATH)}`, { waitUntil: 'domcontentloaded' });
+        await openPane(page, 'result');
         const tab = page.getByTestId('inspector-tab-protocol');
         if (await tab.getAttribute('aria-selected') !== 'true') await tab.click();
         const result = page.getByTestId('protocol-beautiful-results');
@@ -351,6 +354,7 @@ test.describe('Result scaffold presentation', () => {
           `/?job=${encodeURIComponent(fixture.id)}&watchPath=${encodeURIComponent(WATCH_PATH)}`,
           { waitUntil: 'domcontentloaded' },
         );
+        await openPane(page, 'result');
         const resultTab = page.getByTestId('inspector-tab-protocol');
         if (await resultTab.getAttribute('aria-selected') !== 'true') await resultTab.click();
 

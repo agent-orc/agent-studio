@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 
 namespace AgentStudio.Magazine;
 
@@ -10,7 +10,7 @@ public sealed record DeckSlide(string Id, string Layout, string Title, IReadOnly
     string? SpeakerNotes = null);
 public sealed record PresenterDeck(string Id, string WorkspaceId, string Kind, string Audience,
     IReadOnlyList<string> IssueIds, DateTime CreatedAtUtc, IReadOnlyList<DeckSlide> Slides,
-    bool NotesSkipped = true, string? PresenterPersonaId = null, string PresenterRoleId = "presenter")
+    bool NotesSkipped = true, string? PresenterTeamMemberId = null, string PresenterRoleId = "presenter")
 {
     public long EditorTokens { get; init; }
 }

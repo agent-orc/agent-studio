@@ -1,4 +1,4 @@
-import { studioProjectSlug } from '../../../../services/studio-project-slug.util';
+import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, computed, inject, input, output, signal } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { catchError, map, of, switchMap } from 'rxjs';

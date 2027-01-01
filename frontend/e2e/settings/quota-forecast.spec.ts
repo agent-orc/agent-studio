@@ -108,7 +108,7 @@ const modelRoutes = {
 /** Open CLI Management the way an operator does: Settings, then the rail entry. */
 async function openCliManagement(page: Page): Promise<void> {
   await page.goto('/');
-  for (const testId of ['studio-titlebar-settings', 'workspace-settings-rail-caps']) {
+  for (const testId of ['studio-nav-settings', 'workspace-settings-rail-caps']) {
     const target = page.getByTestId(testId);
     await expect(target).toBeVisible({ timeout: 20_000 });
     for (let attempt = 0; attempt < 3; attempt++) {

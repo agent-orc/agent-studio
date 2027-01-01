@@ -4,7 +4,7 @@ import {
   ALL_LANE_NAMES,
   LANE_PRESENTATIONS,
   laneDocTopic,
-  laneGlyph,
+  laneIcon,
   laneName,
   lanePresentation,
   laneSentence,
@@ -24,13 +24,30 @@ describe('lane presentation', () => {
     expect(new Set(catalogued).size).toBe(catalogued.length);
   });
 
-  it('gives every lane a name, a sentence, a tone and a glyph', () => {
+  it('gives every lane a name, a sentence, a tone and an icon', () => {
     for (const lane of LANE_PRESENTATIONS) {
       expect(lane.name, lane.state).toBeTruthy();
       expect(lane.sentence, lane.state).toMatch(/\.$/);
       expect(lane.tone, lane.state).toBeTruthy();
-      expect(lane.glyph, lane.state).toBeTruthy();
+      expect(lane.icon, lane.state).toBeTruthy();
     }
+  });
+
+  it('draws each lane with its own icon', () => {
+    expect(Object.fromEntries(LANE_PRESENTATIONS.map((lane) => [lane.state, lane.icon]))).toEqual({
+      [TaskState.Backlog]: 'inbox',
+      [TaskState.Preparation]: 'clipboard-list',
+      [TaskState.OrchestratorPrep]: 'clipboard-check',
+      [TaskState.Ready]: 'box',
+      [TaskState.Progress]: 'play-circle',
+      [TaskState.FailedPickup]: 'alert-circle',
+      [TaskState.CodeNotComplete]: 'circle-dashed',
+      [TaskState.AutoReview]: 'scan-check',
+      [TaskState.Escalated]: 'alert-triangle',
+      [TaskState.HumanReview]: 'eye',
+      [TaskState.Completed]: 'check-circle',
+      [TaskState.Archive]: 'archive',
+    });
   });
 
   it('gives distinct lanes distinct names, so no two lanes read alike', () => {
@@ -69,12 +86,22 @@ describe('lane presentation', () => {
   });
 
   describe('aliases', () => {
+    it.each([
+      ['2-ready-intake', 'clipboard-check'],
+      ['4-review', 'scan-check'],
+      ['1b-needs-human-review', 'eye'],
+    ])('draws %s with the icon of the lane whose tone it uses', (alias, icon) => {
+      expect(laneIcon(alias)).toBe(icon);
+      const parent = LANE_PRESENTATIONS.find((lane) => lane.tone === laneTone(alias));
+      expect(parent?.icon).toBe(icon);
+    });
+
     it('gives the virtual Ready sub-lane the Preparation wording', () => {
       expect(laneName('2-ready-intake')).toBe('Preparation');
       expect(laneDocTopic('2-ready-intake')).toBe('lane-2-ready');
     });
 
-    it('folds the legacy 4-review key onto Post Processing', () => {
+    it('folds the legacy 4-review key onto Auto review', () => {
       expect(laneName('4-review')).toBe(laneName(TaskState.AutoReview));
       expect(laneTone('4-review')).toBe(laneTone(TaskState.AutoReview));
     });
@@ -101,7 +128,7 @@ describe('lane presentation', () => {
         expect(() => lanePresentation(input)).not.toThrow();
         expect(laneTone(input)).toBe('unknown');
         expect(laneDocTopic(input)).toBeNull();
-        expect(laneGlyph(input)).toBeTruthy();
+        expect(laneIcon(input)).toBe('circle');
       }
     });
   });

@@ -1,0 +1,47 @@
+@if (snapshot(); as data) {
+  @if ((data.quickChanges !== 'off' && data.targets.length) || changes().length || (phone() && projects().length > 1)) {
+    <section class="wish" aria-label="Quick change" data-testid="quick-wish">
+      <div class="heading">
+        <h2>Quick change</h2>
+        @if (target() && !composing() && changes().length) {
+          <button type="button" class="studio-button btn" (click)="composing.set(true)">Another wish</button>
+        }
+        @if (phone() && projects().length > 1) {
+          <select aria-label="Project" [value]="name()" (change)="picked.set($any($event.target).value)" [disabled]="busy()">
+            @for (name of projects(); track name) { <option [value]="name">{{ name }}</option> }
+          </select>
+        } @else if (phone()) { <span>{{ name() }}</span> }
+      </div>
+      @if (target(); as selectedTarget) {
+        @if (composing() || !changes().length) {
+          <form (submit)="$event.preventDefault(); send()">
+            <textarea #wish rows="2" aria-label="Your wish" maxlength="10000" placeholder="What should change?"
+              [disabled]="busy()" [value]="text()" (input)="text.set(wish.value)"></textarea>
+            <div class="actions">
+              @if (options().length > 1) {
+                <select #destination aria-label="Target" [disabled]="busy()" [value]="selectedTarget.value"
+                  (change)="choice.set($any(destination.value))">
+                  @for (option of options(); track option.value) {
+                    <option [value]="option.value">{{ option.label }}</option>
+                  }
+                </select>
+              } @else { <span>{{ selectedTarget.label }}</span> }
+              <button type="submit" class="studio-button studio-button--primary btn btn--primary" [disabled]="busy() || !text().trim()">
+                {{ busy() ? 'Creating card…' : 'Right now' }}
+              </button>
+            </div>
+          </form>
+        }
+      } @else if (data.quickChanges !== 'off' && data.targets.length) {
+        <p>{{ data.quickChangesNote || data.targets[0].note }}</p>
+      }
+      @if (error()) { <p role="alert">{{ error() }}</p> }
+      @if (stale()) { <p role="status">Could not refresh the changes. Retrying…</p> }
+      @for (item of changes(); track item.card?.key ?? item.record?.cardKey) {
+        <app-running-change [project]="data.project" [item]="item" [phone]="phone()" (refresh)="refresh.next()" />
+      }
+    </section>
+  }
+} @else if (stale()) {
+  <p role="status">Quick changes could not load. Retrying…</p>
+}

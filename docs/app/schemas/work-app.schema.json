@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-studio.local/schemas/work-app.schema.json",
+  "title": "Work app data block",
+  "description": "The JSON data block of a work app or report: <script type=\"application/json\" id=\"app-state\"> inside one self-contained HTML file (Owner decision E6, AGT-5177). Field names are English; the validator maps the German field names of older apps first (docs/guides/work-apps.md#german-field-names). Optional fields may be omitted; the validator also reads a null optional field as omitted. Unknown fields are reported as warnings and kept.",
+  "type": "object",
+  "required": ["id", "title", "question", "status", "updatedAt"],
+  "properties": {
+    "id": {
+      "description": "Stable id of the work app. Never changes once written.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+    },
+    "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "question": {
+      "description": "The one question this work app or report answers.",
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "description": "draft: being written; running: work in progress; waiting: waits for the owner; done: answered.",
+      "type": "string",
+      "enum": ["draft", "running", "waiting", "done"]
+    },
+    "updatedAt": {
+      "description": "When the content last changed, ISO 8601 (2026-12-19 or 2026-12-19T14:30:00Z).",
+      "type": "string",
+      "minLength": 1
+    },
+    "nextStep": { "type": "string" },
+    "studioUrl": {
+      "description": "Optional link to the Studio installation the work app belongs to.",
+      "type": "string",
+      "pattern": "^https?://"
+    },
+    "metrics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["label", "value"],
+        "properties": {
+          "label": { "type": "string", "minLength": 1 },
+          "value": { "description": "Display value with its unit, for example \"42 %\" or \"3.1 s\".", "type": "string" },
+          "hint": { "type": "string" },
+          "tone": { "type": "string", "enum": ["neutral", "good", "warn", "bad"] }
+        }
+      }
+    },
+    "cards": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key", "title"],
+        "properties": {
+          "key": { "$ref": "#/$defs/referenceId" },
+          "title": { "type": "string", "minLength": 1 },
+          "lane": { "type": "string" },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "note": { "type": "string" }
+        }
+      }
+    },
+    "checklist": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "what"],
+        "properties": {
+          "id": { "$ref": "#/$defs/referenceId" },
+          "what": { "type": "string", "minLength": 1 },
+          "status": { "type": "string", "enum": ["open", "done", "blocked"] },
+          "note": { "type": "string" }
+        }
+      }
+    },
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "question"],
+        "properties": {
+          "id": { "$ref": "#/$defs/referenceId" },
+          "question": { "type": "string", "minLength": 1 },
+          "options": {
+            "description": "The choices the engine renders as option buttons (data-choice).",
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "choice": { "description": "The owner's choice; omitted while open.", "type": "string" }
+        }
+      }
+    },
+    "checks": { "type": "array", "items": { "type": "string" } },
+    "prompts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["title", "text"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1 },
+          "text": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "log": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["at", "what"],
+        "properties": {
+          "at": { "type": "string", "minLength": 1 },
+          "what": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "referenceId": {
+      "description": "Stable reference id, unique across cards, checklist and decisions of one work app.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    }
+  }
+}

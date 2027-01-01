@@ -12,6 +12,7 @@ internal sealed class OrchestratorDecisionJobAdmission
     private readonly Func<CancellationToken, Task<OrchestratorDecisionJobClaimResponse>> _claim;
     private readonly Func<OrchestratorDecisionJobWork, CancellationToken, Task<int>> _execute;
     private readonly Action<string> _log;
+    private readonly PostMergeContainer? _container;
 
     public OrchestratorDecisionJobAdmission(RunnerOptions options, TaskServerClient client, Action<string> log)
         : this(
@@ -30,7 +31,7 @@ internal sealed class OrchestratorDecisionJobAdmission
                 return response;
             },
             (work, ct) => new OrchestratorDecisionJobRunner(options, client, log).RunAsync(work, ct),
-            log) { }
+            log) => _container = options.CheckContainer;
 
     internal OrchestratorDecisionJobAdmission(
         Func<CancellationToken, Task<OrchestratorDecisionJobClaimResponse>> claim,
@@ -64,6 +65,8 @@ internal sealed class OrchestratorDecisionJobAdmission
     /// <summary>True when a job was claimed and executed.</summary>
     internal async Task<bool> PollOnceAsync(CancellationToken shutdown)
     {
+        using var admission = _container?.TryClaimCoding();
+        if (_container is not null && admission is null) return false;
         var claim = await _claim(shutdown);
         if (claim.Status != DecisionJobClaimStatuses.Claimed || claim.Work is null) return false;
         _log($"claimed orchestrator decision job {claim.Work.JobId} cli={claim.Work.Cli} model={claim.Work.Model}");
@@ -108,8 +111,12 @@ internal sealed class OrchestratorDecisionJobRunner(RunnerOptions options, TaskS
                 work.MaxInputTokens > 0 ? work.MaxInputTokens : null, capture: capture);
             var parsed = cli == "claude"
                 ? RemoteProjectChatRunner.ParseClaude(process, work.Model)
-                : RemoteProjectChatRunner.ParseCodex(process, work.Model);
-            completion = Completion(work, options.RunnerId, cli, parsed, startedAt, DateTime.UtcNow);
+                : RemoteProjectChatRunner.ParseCodex(process, work.Model, lastMessageOnly: true);
+            completion = Completion(work, options.RunnerId, cli, parsed, startedAt, DateTime.UtcNow) with
+            {
+                Cause = ProviderOutagePolicy.ForCall(parsed.Success, parsed.ReplyText, cli, process.ExitCode,
+                    process.StdOut, process.StdErr),
+            };
         }
         catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
         {
@@ -119,12 +126,15 @@ internal sealed class OrchestratorDecisionJobRunner(RunnerOptions options, TaskS
         catch (OperationCanceledException)
         {
             completion = Failure(work, options.RunnerId, startedAt,
-                $"decision call exceeded {work.TimeoutSeconds} s", transport: false);
+                $"decision call exceeded {work.TimeoutSeconds} s", transport: false) with
+                { Cause = ProviderCallCauses.TimedOut };
         }
         catch (Exception ex)
         {
             log($"orchestrator-decision-failed job={work.JobId} error={ex.GetType().Name}: {ex.Message}");
-            completion = Failure(work, options.RunnerId, startedAt, ex.Message, transport: true);
+            completion = Failure(work, options.RunnerId, startedAt, ex.Message, transport: true) with
+                // Thrown by this host. The provider's own errors are in the process output.
+                { Cause = ProviderCallCauses.Unknown };
         }
         finally
         {

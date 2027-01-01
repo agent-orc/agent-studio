@@ -22,6 +22,8 @@
     }
     # Issuer metadata and the hosted app bearer routes have their own access rules.
     @studio_session {
+        # Git uses Studio's repository credentials at the smart HTTP endpoint.
+        not path /git/*
         not {
             method GET HEAD
             path {$STUDIO_WORKLOAD_ISSUER_PATH:}/.well-known/openid-configuration {$STUDIO_WORKLOAD_ISSUER_PATH:}/jwks.json
@@ -45,7 +47,7 @@
             -X-Agent-Studio-Tag
             -X-Agent-Studio-Commit
         }
-        @api path /healthz /api /api/* /hubs /hubs/* /.well-known/agent-studio/* {$STUDIO_WORKLOAD_ISSUER_PATH:}/.well-known/openid-configuration {$STUDIO_WORKLOAD_ISSUER_PATH:}/jwks.json
+        @api path /healthz /api /api/* /git/* /hubs /hubs/* /.well-known/agent-studio/* {$STUDIO_WORKLOAD_ISSUER_PATH:}/.well-known/openid-configuration {$STUDIO_WORKLOAD_ISSUER_PATH:}/jwks.json
         handle @api {
             reverse_proxy api:5031 {
                 # Retry a failed dial within the public origin deadline.

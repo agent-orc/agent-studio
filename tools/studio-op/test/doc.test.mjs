@@ -191,6 +191,24 @@ test('doc move and doc set use the current revision and report the new state', a
   assert.deepEqual([missing.code, missing.data.error], [EXIT.NOT_FOUND, 'not-found']);
 });
 
+test('doc delete removes a Draft at its current revision; a published Dossier exits with the conflict code 6', async t => {
+  const { run, routes, studio } = await fixture(t);
+  const created = await run(['doc', 'new', '--project', 'Demo', '--title', 'Chat draft']);
+  assert.equal(created.code, EXIT.OK, created.stderr);
+
+  const deleted = await run(['doc', 'delete', 'chat-draft', '--project', 'Demo'], { json: false });
+  assert.equal(deleted.code, EXIT.OK, deleted.stderr);
+  assert.match(deleted.stdout, /^Deleted draft DEMO-W\d+ chat-draft \(docs\/chat-draft\/index\.md\)\n$/);
+  const request = studio.requests.at(-1);
+  assert.deepEqual([request.method, request.path, request.query.expectedRevision],
+    ['DELETE', '/api/projects/Demo/dossiers/chat-draft', created.data.dossier.revision]);
+  assert.equal(routes.dossiers.has('Demo/chat-draft'), false);
+
+  const published = await run(['doc', 'delete', 'token-guide', '--project', 'Demo']);
+  assert.deepEqual([published.code, published.data.error], [EXIT.CONFLICT, 'not-draft']);
+  assert.equal(routes.dossiers.has('Demo/token-guide'), true);
+});
+
 test('doc list filters by project, kind, area, tag and status', async t => {
   const { run } = await fixture(t);
   const keys = async args => (await run(['doc', 'list', ...args])).data.dossiers.map(row => row.key);
@@ -203,9 +221,22 @@ test('doc list filters by project, kind, area, tag and status', async t => {
   assert.deepEqual(await keys(['--status', 'current']), ['DEMO-W5']);
 
   const text = await run(['doc', 'list', '--project', 'Demo', '--kind', 'research'], { json: false });
-  assert.equal(text.stdout, 'DEMO-W3    research/in-progress     Spend audit  [token-economy]\n');
+  assert.equal(text.stdout, 'DEMO-W3    Research/in-progress     Spend audit  [token-economy]\n');
   const none = await run(['doc', 'list', '--kind', 'story'], { json: false });
   assert.equal(none.stdout, 'No Dossiers match.\n');
+});
+
+test('doc list --kind goal shows the goal documents with the label from the server', async t => {
+  const { run, routes } = await fixture(t);
+  assert.equal((await run(['doc', 'list', '--kind', 'goal'], { json: false })).stdout, 'No Dossiers match.\n');
+  routes.dossiers.set('Demo/move-page', { ...routes.dossiers.get('Demo/spend-audit'), id: 'move-page', key: 'DEMO-W6', title: 'The move',
+    kind: 'goal', state: 'active', status: 'decided', tags: [] });
+
+  const listed = await run(['doc', 'list', '--kind', 'goal']);
+  assert.deepEqual(listed.data.dossiers.map(row => [row.key, row.kind, row.kindLabel, row.state, row.column]),
+    [['DEMO-W6', 'goal', 'Goal', 'active', 'in-delivery']]);
+  const text = await run(['doc', 'list', '--kind', 'goal'], { json: false });
+  assert.equal(text.stdout, 'DEMO-W6    Goal/active              The move\n');
 });
 
 test('doc board groups by the map columns with counts, cards done and open decisions', async t => {
@@ -220,7 +251,7 @@ test('doc board groups by the map columns with counts, cards done and open decis
   assert.equal(area.stdout, [
     'Draft (0): cards 0/0 done, 0 open decisions', '  -',
     'Proposed (0): cards 0/0 done, 0 open decisions', '  -',
-    'In delivery (1): cards 3/4 done, 0 open decisions', '  DEMO-W3    research  Spend audit  cards 3/4',
+    'In delivery (1): cards 3/4 done, 0 open decisions', '  DEMO-W3    Research  Spend audit  cards 3/4',
     'Current (1): cards 2/2 done, 0 open decisions', '  DEMO-W5    -         Token guide  cards 2/2',
     'Archived (0): cards 0/0 done, 0 open decisions', '  -', ''].join('\n'));
 });

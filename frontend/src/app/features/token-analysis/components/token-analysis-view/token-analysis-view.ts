@@ -2,7 +2,7 @@ import {
   ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, signal, untracked,
 } from '@angular/core';
 import type { Subscription } from 'rxjs';
-import { kvValueOf, withKvSegment } from '../../../../services/url-hash.util';
+import { kvValueOf, withKvSegment } from '../../../../core/navigation/url-hash.util';
 import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { formatCompactTokens, formatCompactUsd } from '../../../tokens/token-number-format.util';
 import type { TokenAnalysisCardDetail, TokenAnalysisResponse } from '../../models/token-analysis.model';

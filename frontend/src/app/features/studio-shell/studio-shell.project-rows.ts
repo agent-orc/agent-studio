@@ -1,8 +1,5 @@
 import type { GroupedJobs, TaskInfo } from '../../models/task.model';
 import { projectIdentity } from '../../services/project-identity.util';
-import type { StructuredTooltip } from 'coding-agent-chat/shared';
-import { laneName } from '../../models/lane-presentation';
-import { TaskState } from '../../models/task.model';
 import { isDecisionCard, isDecisionOpen } from '../../models/decision-card-presentation';
 
 export interface ExplorerLaneCounts {
@@ -12,42 +9,11 @@ export interface ExplorerLaneCounts {
   /**
    * AGT-2795: open decision cards waiting for their decider. Not a lane (they
    * sit in Preparation), but active work waiting on a person, so the project
-   * number includes them and the Board row shows them as a fourth counter.
+   * number includes them.
    * Absent on older callers; read as zero.
    */
   decisions?: number;
 }
-
-/**
- * Hover help for the three Explorer board lane counters (grey Ready /
- * amber In Progress / purple Human Review). Each entry feeds the canonical
- * `[cacTooltip]` directive as a {@link StructuredTooltip} so the number says
- * which lane it counts and what that lane means. Prose mirrors the lane
- * concept docs (`docs/app/help/lane-guides/lane-{2-ready,3-progress,5-human-review}.md`).
- */
-export const BOARD_LANE_COUNT_TOOLTIPS: Record<keyof ExplorerLaneCounts, StructuredTooltip> = {
-  ready: {
-    title: laneName(TaskState.Ready),
-    body: 'Refined tasks queued for a coding agent. The orchestrator runs the top card next when a slot frees up.',
-  },
-  progress: {
-    title: laneName(TaskState.Progress),
-    body: 'Tasks the orchestrator is actively running now, or resuming between attempts. One per project at a time.',
-  },
-  humanReview: {
-    title: laneName(TaskState.HumanReview),
-    body: 'Finished runs waiting for your review, including escalations that need a decision. Accept the work or send it back for another pass.',
-  },
-  // AGT-2795: not a lane; decision cards wait in Preparation for their decider.
-  decisions: {
-    title: 'Open decisions',
-    body: 'Decision cards waiting for their named decider. Open one to choose an option; the cards it blocks move again once it is decided.',
-  },
-};
-
-export const BOARD_ACTIVE_WORK_TOOLTIP = `Counts ${[TaskState.Ready, TaskState.Progress, TaskState.HumanReview, TaskState.Escalated]
-  .map(laneName).join(', ')} and open decisions. Excludes ${[TaskState.Backlog, TaskState.Preparation,
-  TaskState.AutoReview, TaskState.Completed, TaskState.Archive].map(laneName).join(', ')}.`;
 
 export interface ProjectSidebarRow {
   name: string;
@@ -66,17 +32,6 @@ const EMPTY_LANE_COUNTS: ExplorerLaneCounts = { ready: 0, progress: 0, humanRevi
 
 function emptyLaneCounts(): ExplorerLaneCounts {
   return { ...EMPTY_LANE_COUNTS };
-}
-
-export function laneCountsFor(project: { laneCounts?: ExplorerLaneCounts }): ExplorerLaneCounts {
-  return project.laneCounts ?? EMPTY_LANE_COUNTS;
-}
-
-export function boardLaneCountsLabel(project: { laneCounts?: ExplorerLaneCounts }): string {
-  const counts = laneCountsFor(project);
-  const lanes = `Active work: ${counts.ready} ready, ${counts.progress} in progress, ${counts.humanReview} human review`;
-  const decisions = counts.decisions ?? 0;
-  return decisions > 0 ? `${lanes}, ${decisions} open decision${decisions === 1 ? '' : 's'}` : lanes;
 }
 
 export function buildProjectSidebarRows(

@@ -94,6 +94,15 @@ before(async () => {
       'DEMO-4': { card: card('DEMO-4', { state: '2-ready' }) },
       'DEMO-5': { card: card('DEMO-5'), projection: reviewProjection(), contentGap: true },
       'DEMO-11': { card: card('DEMO-11'), projection: reviewProjection() },
+      // AGT-5228: a documentation-only concept card whose review plan had no build/test gate.
+      'DEMO-12': { card: card('DEMO-12', { kind: 'concept' }), projection: reviewProjection({
+        attempts: [remoteAttempt({ buildTestsResult: 'not-proven' })],
+        acceptanceEvidence: { evidenceClass: 'docs-only', satisfied: true, reviewId: 'review-1',
+          integrationSha: 'b'.repeat(40), reason: 'Documentation-only delivery.' } }) },
+      // AGT-5490: green for the tool's own computation, but the server's hint refuses it.
+      'DEMO-13': { card: card('DEMO-13'), projection: reviewProjection({ acceptanceHint: { acceptable: false,
+        reasons: [{ code: 'decision-open', detail: 'The agent needs input: Which column?.', facts: [] }],
+        evidence: { attemptId: 'review-1', plane: 'Remote', outcome: 'Pass', buildTests: 'passed' } } }) },
     },
   });
 });
@@ -267,6 +276,26 @@ test('security lists ranked entries and narrows to what needs action soon', asyn
   assert.deepEqual(soonJson.json.findings.map(finding => finding.id), ['second-factor:u1'], '--soon narrows the JSON findings');
   assert.equal(soonJson.json.summary.total, 2, 'the summary keeps the installation-wide counts');
   assert.ok(studio.requests.some(request => request.method === 'GET' && request.path === '/api/security/posture'));
+});
+
+test('accept takes a documentation-only card on docs-only evidence', async () => {
+  const home = makeHome();
+  const accepted = await run(['accept', 'DEMO-12', '--json'], { home });
+  assert.equal(accepted.code, 0, accepted.stdout + accepted.stderr);
+  assert.equal(accepted.json.evidence.evidenceClass, 'docs-only');
+  const move = studio.requests.find(request => request.path === '/api/tasks/DEMO-12/move');
+  assert.equal(move.body.targetState, '6-completed');
+  const logged = studio.requests.find(request => request.method === 'POST' && request.path === '/api/operator/log'
+    && request.body.cardKeys?.includes('DEMO-12'));
+  assert.match(logged.body.text, /evidence class docs-only/);
+});
+
+test('accept follows the hint of the server and keeps its codes and exit code', async () => {
+  const refused = await run(['accept', 'DEMO-13', '--json'], { home: makeHome() });
+  assert.equal(refused.code, 7);
+  assert.equal(refused.json.error, 'accept-refused');
+  assert.deepEqual(refused.json.reasons, [{ code: 'decision-open', detail: 'The agent needs input: Which column?.' }]);
+  assert.ok(!studio.requests.some(request => request.path === '/api/tasks/DEMO-13/move'), 'a refused accept moves nothing');
 });
 
 test('accept refuses red and missing evidence and accepts a green card', async () => {
@@ -499,6 +528,35 @@ test('usage errors and help', async () => {
   assert.match(help.stdout, /studio-op top\s+.*Refuses cards outside Backlog or Ready.*live run lease.*pending completion/);
 });
 
+// A reader that stops early (`studio-op ... | head`) closes stdout; the next write then answers
+// EPIPE. Before this fix an unhandled EPIPE crashed the process with a stack trace (exit 1).
+test('a closed stdout pipe exits cleanly instead of crashing with an EPIPE stack trace',
+  { skip: process.platform === 'win32' && 'POSIX pipe semantics only' }, async () => {
+    const home = makeHome();
+    const child = spawn(process.execPath, [bin, '--version'], { env: environment(home), windowsHide: true });
+    let stderr = '';
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    // Close the read end before studio-op writes anything, so its write answers EPIPE.
+    child.stdout.destroy();
+    const code = await new Promise(resolve => child.on('close', resolve));
+    assert.equal(code, 0, `a closed reader should not fail this process:\n${stderr}`);
+    assert.ok(!/EPIPE|Unhandled 'error' event/.test(stderr), `an EPIPE crashed studio-op instead of exiting cleanly:\n${stderr}`);
+  });
+
+// A closed stderr pipe must not turn a failing command into a false success: the EPIPE from
+// writing the refusal is the reader's failure, not studio-op's answer.
+test('a closed stderr pipe during a failing command keeps the failing exit code',
+  { skip: process.platform === 'win32' && 'POSIX pipe semantics only' }, async () => {
+    const home = makeHome();
+    const child = spawn(process.execPath, [bin, 'frobnicate'], { env: environment(home), windowsHide: true });
+    let stdout = '';
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    // Close the read end before studio-op writes its refusal, so that write answers EPIPE.
+    child.stderr.destroy();
+    const code = await new Promise(resolve => child.on('close', resolve));
+    assert.equal(code, EXIT.USAGE, `a closed stderr pipe must not mask the unknown-command failure:\n${stdout}`);
+  });
+
 test('routing rejects an unknown subcommand before reading Studio', async () => {
   const requestsBefore = studio.requests.length;
   const result = await run(['routing', 'frobnicate', '--json'], { home: makeHome() });
@@ -532,7 +590,7 @@ function articleFile(name, { summary = '29 cards wait for you: 24 can be accepte
 
 test('magazine publish creates an article once, then refreshes it with the revision it read (MAG-1)', async () => {
   const home = makeHome();
-  const file = articleFile('decision-notes.md');
+  const file = articleFile('decision-notes.md', { extra: 'teamMember: Editor' });
   const created = await run(['magazine', 'publish', file, '--json'], { home });
   assert.equal(created.code, 0, created.stdout + created.stderr);
   assert.equal(created.json.created, true);
@@ -542,22 +600,28 @@ test('magazine publish creates an article once, then refreshes it with the revis
   assert.equal(firstPut.ifMatch, null);
   assert.equal(firstPut.body.kind, 'decision-brief');
   assert.equal(firstPut.body.title, 'Decision notes: 10 November');
+  assert.equal(firstPut.body.teamMember, 'Editor');
   assert.deepEqual(firstPut.body.sources, [
     { kind: 'card', ref: 'AGT-3714' }, { kind: 'dossier', ref: 'docs/dossiers/magazine.md' }, { kind: 'batch', ref: 'batch-17' }]);
   assert.equal(firstPut.body.body, '## Waiting\n\n- AGT-1 can be accepted.\n');
 
-  const refreshed = await run(['magazine', 'publish', articleFile('decision-notes.md', { body: '## Waiting\n\nAll accepted.\n' })], { home });
+  const updatedFile = articleFile('decision-notes.md', {
+    body: '## Waiting\n\nAll accepted.\n', extra: 'persona: Reviewing Editor',
+  });
+  const refreshed = await run(['magazine', 'publish', updatedFile], { home });
   assert.equal(refreshed.code, 0, refreshed.stderr);
   assert.match(refreshed.stdout, /Refreshed project:PROJ-002\/decision-notes at revision 2\./);
   const secondPut = studio.requests.filter(request => request.method === 'PUT' && request.path.startsWith('/api/magazine/')).at(-1);
   assert.equal(secondPut.ifMatch, '"1"');
+  assert.equal(secondPut.body.teamMember, 'Reviewing Editor');
   assert.equal(studio.articles.get('project:PROJ-002/decision-notes').length, 2);
 });
 
 test('magazine publish reports a stale revision as a conflict and refuses what Studio would refuse', async () => {
   const home = makeHome();
-  const file = articleFile('race.md', { extra: 'persona: Editor' });
-  assert.equal((await run(['magazine', 'publish', file, '--slug', 'race-notes'], { home })).code, 0);
+  const file = articleFile('race.md', { extra: 'teamMember: Editor' });
+  const created = await run(['magazine', 'publish', file, '--slug', 'race-notes'], { home });
+  assert.equal(created.code, 0, created.stdout + created.stderr);
   // A writer that lands between the read and the write makes Studio answer 409.
   studio.articleRaces.add('project:PROJ-002/race-notes');
   const conflict = await run(['magazine', 'publish', file, '--slug', 'race-notes', '--json'], { home });

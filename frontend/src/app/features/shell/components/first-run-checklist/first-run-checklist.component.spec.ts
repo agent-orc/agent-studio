@@ -8,8 +8,8 @@ import { AuthService } from '../../../../services/auth.service';
 import type { AuthStatus } from '../../../../services/auth.service';
 import { TaskService } from '../../../../services/task.service';
 import type { TaskDetail } from '../../../../models/task.model';
-import { WorkspaceManagerService } from '../../state/workspace-manager.service';
-import { WorkspaceOverlaysService } from '../../state/workspace-overlays.service';
+import { WorkspaceManagerService } from '../../../../core/workspace/workspace-manager.service';
+import { WorkspaceOverlaysService } from '../../../../core/workspace/workspace-overlays.service';
 import { RemoteHostsService } from '../../../remote-hosts/services/remote-hosts.service';
 import { ProviderAuthStatusService } from '../../../remote-hosts/services/provider-auth-status.service';
 import { CodexSignInDialogService } from '../../../remote-hosts/services/codex-sign-in-dialog.service';
@@ -504,6 +504,10 @@ describe('FirstRunChecklistComponent probes', () => {
       method: 'token', state: 'verifying', publicKey: null,
       fetchVerified: false, pushVerified: false,
     });
+    component.verifyGitSetup();
+    http.expectOne('/api/v1/management/runner-git-setups/git-a/verify').flush(
+      { error: "The folder 'apps/web' does not exist in the repository." }, { status: 400, statusText: 'Bad Request' });
+    expect(component.gitSetupError()).toContain("'apps/web' does not exist");
     fixture.destroy();
   });
 

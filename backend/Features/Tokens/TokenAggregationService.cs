@@ -66,8 +66,14 @@ public sealed class TokenAggregationService : ITokenAggregator
     }
 
     public ProjectTokenUsageSummary ProjectSummary(string projectName, string watchPath, DateTime? nowUtc = null)
+        => SummarizeProject(projectName, watchPath, _ledger.LoadSnapshot(projectName, watchPath), nowUtc);
+
+    public ProjectTokenUsageSummary FreshProjectSummary(string projectName, string watchPath, DateTime? nowUtc = null)
+        => SummarizeProject(projectName, watchPath, _ledger.LoadFreshSnapshot(projectName, watchPath), nowUtc);
+
+    private ProjectTokenUsageSummary SummarizeProject(string projectName, string watchPath,
+        ProjectTokenLedgerSnapshot snapshot, DateTime? nowUtc)
     {
-        var snapshot = _ledger.LoadSnapshot(projectName, watchPath);
         var workspaceRows = ReadWorkspaceUsage(DateTime.MinValue);
         var project = _projects?.List().FirstOrDefault(p => string.Equals(p.DisplayName, projectName, StringComparison.OrdinalIgnoreCase));
         var entries = project is null ? snapshot.Entries : workspaceRows?.MergeInto(project.Id, snapshot.Entries) ?? snapshot.Entries;
@@ -186,7 +192,7 @@ public sealed class TokenAggregationService : ITokenAggregator
 
     /// <summary>
     /// Exact UTC calendar interval over the merged project ledger (bus rows, task
-    /// receipts, persona and chat fallback receipts), the same snapshot the
+    /// receipts, team member and chat fallback receipts), the same snapshot the
     /// trailing window and the usage cockpit cost read (AGT-3798).
     /// </summary>
     public TokenTimeline WorkspaceTimelineRange(IEnumerable<(string Name, string WatchPath)> projects, DateTime fromUtc, DateTime toUtc, int bucketMinutes,

@@ -4,15 +4,15 @@
 FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS build
 WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./
-# postinstall runs scripts/patch-coding-agent-chat-model-selector.mjs, so the
-# scripts folder must be present in the restore layer already.
-COPY frontend/scripts/ ./scripts/
 RUN corepack npm ci
 COPY frontend/ ./
 # Angular's application builder emits dist/frontend/browser; older layouts
 # emit dist/frontend directly - normalise both into /studio-dist.
 RUN corepack npm exec -- ng build frontend \
  && (test -d dist/frontend/browser && mv dist/frontend/browser /studio-dist || mv dist/frontend /studio-dist)
+# The Style system sidebar item opens the component catalogue at /catalogue/ (AGT-5022).
+RUN corepack npm exec -- ng build studio-ui-catalogue --base-href /catalogue/ \
+ && mv dist/studio-ui-catalogue/browser /studio-dist/catalogue
 
 FROM caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 ARG VERSION=0.0.0-dev

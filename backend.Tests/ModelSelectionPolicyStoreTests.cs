@@ -11,6 +11,24 @@ namespace AgentStudio.Tests;
 
 public sealed class ModelSelectionPolicyStoreTests
 {
+    [Fact]
+    public void One_shot_dial_is_scoped_to_unpinned_fresh_calls()
+    {
+        var policy = new ModelSelectionPolicy().Consumers["one-shot"];
+        var request = new SelectionRequest { Consumer = SelectionConsumers.OneShot("tags") };
+        Assert.True(OneShotEffortDial.Applies(request, policy, null));
+        Assert.True(OneShotEffortDial.Applies(request with { Consumer = "one-shot" }, policy, null));
+        Assert.False(OneShotEffortDial.Applies(request with { Consumer = SelectionConsumers.Coding }, policy, null));
+        Assert.False(OneShotEffortDial.Applies(request with { Consumer = SelectionConsumers.ReviewGrade }, policy, null));
+        Assert.False(OneShotEffortDial.Applies(request with { IsExplicitPin = true }, policy, null));
+        Assert.False(OneShotEffortDial.Applies(request with { Pins = new(Mode: SelectionPinMode.Hard) }, policy, null));
+        Assert.False(OneShotEffortDial.Applies(request with { Continuation = new("claude") }, policy, null));
+        Assert.False(OneShotEffortDial.Applies(request, policy, new() { PinMode = "hard" }));
+        Assert.False(OneShotEffortDial.Applies(request, policy, new() { Primary = new("codex", "owner-pin", "high") }));
+        Assert.False(OneShotEffortDial.Applies(request, new(new("claude", "owner-pin")), null));
+        Assert.False(OneShotEffortDial.Applies(request, null, null));
+    }
+
     [Theory]
     [InlineData(SelectionConsumers.ReviewAspect)]
     [InlineData(SelectionConsumers.ReviewDeep)]

@@ -29,6 +29,18 @@ export async function setTheme(page: Page, theme: Theme): Promise<void> {
 }
 
 /**
+ * `setTheme` for a screenshot: waits until the colours have stopped changing.
+ * An inherited colour can start a further transition, so this asks until none
+ * runs. Endless animations, such as a spinner, do not count.
+ */
+export async function setSettledTheme(page: Page, theme: Theme): Promise<void> {
+  await setTheme(page, theme);
+  await expect.poll(() => page.evaluate(() => document.getAnimations().filter(animation =>
+    animation.playState === 'running' && Number.isFinite(animation.effect?.getComputedTiming().endTime)).length),
+  { message: `the ${theme} theme settles` }).toBe(0);
+}
+
+/**
  * A dev-only NG0919 global error dialog (a circular-dep artifact that only
  * appears under `ng serve`, never in the stable/prod build) can paint over an
  * overlay and intercept pointer events. Dismiss it if present so it neither
@@ -102,14 +114,21 @@ export async function sampleColours(
   });
 }
 
-/** Switch the real shell theme, including its responsive More-menu destination. */
+/**
+ * Switch the real shell theme through the header: the account menu on the
+ * desktop header (AGT-5402), the theme button of More on phones.
+ */
 export async function setThemeThroughControl(page: Page, theme: Theme): Promise<void> {
   if (await page.locator('html').getAttribute('data-studio-theme') !== theme) {
-    const button = page.getByTestId('studio-titlebar-theme');
-    if (await button.isVisible()) await button.click();
-    else {
-      await page.getByTestId('cockpit-header-more').click();
-      await page.getByRole('menuitem', { name: 'Switch theme', exact: true }).click();
+    const more = page.getByTestId('studio-topbar-more');
+    if (await more.isVisible()) {
+      const openedMore = await more.getAttribute('aria-expanded') === 'false';
+      if (openedMore) await more.click();
+      await page.getByTestId('studio-titlebar-theme').click();
+      if (openedMore) await more.click();
+    } else {
+      await page.getByTestId('studio-titlebar-account').click();
+      await page.getByTestId(`studio-account-menu-item-theme-${theme}`).click();
     }
   }
   await expect(page.locator('html')).toHaveAttribute('data-studio-theme', theme);

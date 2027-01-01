@@ -17,15 +17,14 @@ public sealed class AntigravityQuotaProbe : QuotaProbeBase
 
     public override Task<QuotaSnapshot> ProbeAsync(CancellationToken ct)
     {
-        // Antigravity / agentapi does not expose a local quota command line interface.
+        // Studio has no Antigravity quota probe in this release.
         // Return a snapshot with no windows, and a descriptive error/status message.
         return Task.FromResult(new QuotaSnapshot
         {
             CliType = CliType,
-            Source = "agentapi",
-            Plan = "Antigravity Pro",
+            Source = "agy",
             Windows = new List<QuotaWindow>(),
-            Error = "Antigravity quota information is managed by the IDE session."
+            Error = "Antigravity quota information is unavailable in Studio."
         });
     }
 }

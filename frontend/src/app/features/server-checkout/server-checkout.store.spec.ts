@@ -8,7 +8,7 @@ import { AuthService, type AuthStatus } from '../../services/auth.service';
 import { ProjectLookupService } from '../../services/project-lookup.service';
 import { TaskService } from '../../services/task.service';
 import type { RegistryWorkspaceListItem } from '../../models/task.model';
-import { WorkspaceManagerService } from '../shell/state/workspace-manager.service';
+import { WorkspaceManagerService } from '../../core/workspace/workspace-manager.service';
 import { ServerCheckoutStore } from './server-checkout.store';
 import { urlProject } from './testing/server-checkout.fixtures';
 
@@ -46,10 +46,43 @@ describe('ServerCheckoutStore (AGT-3809)', () => {
     vi.useRealTimers();
   });
 
-  it('lists only the local URL project without a checkout', () => {
+  it('lists URL projects without a checkout for local sessions and networked Owners', () => {
     expect(store.noticeProjects().map(project => project.id)).toEqual(['PROJ-2']);
     auth.set({ authenticated: true, profile: 'networked', bootstrapRequired: false });
     expect(store.noticeProjects()).toEqual([]);
+    auth.set({ authenticated: true, profile: 'networked', bootstrapRequired: false,
+      user: { id: 'owner', username: 'owner', displayName: 'Owner', role: 'owner', projects: [], disabled: false, mustChangePassword: false } });
+    expect(store.noticeProjects().map(project => project.id)).toEqual(['PROJ-2']);
+  });
+
+  it('does not expose monolith checkout routes on a standalone Task Server', () => {
+    auth.set({ authenticated: true, profile: 'networked', bootstrapRequired: false, standaloneTaskServer: true,
+      user: { id: 'owner', username: 'owner', displayName: 'Owner', role: 'owner', projects: [], disabled: false, mustChangePassword: false } });
+    expect(store.noticeProjects()).toEqual([]);
+    store.load('PROJ-2');
+    store.start('PROJ-2');
+    http.expectNone('/api/projects/PROJ-2/server-checkout');
+  });
+
+  it('keeps progress through a pending start and a transient status read failure', () => {
+    store.load('PROJ-2');
+    const beforeStart = http.expectOne('/api/projects/PROJ-2/server-checkout');
+    store.start('PROJ-2');
+    const start = http.expectOne(request => request.method === 'POST' && request.url.endsWith('/server-checkout'));
+    beforeStart.flush({ projectId: 'PROJ-2', state: 'missing', step: null });
+    store.load('PROJ-2');
+    vi.advanceTimersByTime(3_000);
+    http.expectNone('/api/projects/PROJ-2/server-checkout');
+    expect(store.statusFor('PROJ-2')?.state).toBe('running');
+    start.flush({ projectId: 'PROJ-2', state: 'running', step: 'clone' });
+    vi.advanceTimersByTime(1_000);
+    http.expectOne('/api/projects/PROJ-2/server-checkout').flush(null, { status: 503, statusText: 'Unavailable' });
+    expect(store.statusFor('PROJ-2')?.state).toBe('running');
+    vi.advanceTimersByTime(1_000);
+    http.expectOne('/api/projects/PROJ-2/server-checkout').flush({ projectId: 'PROJ-2', state: 'failed', error: 'Clone failed.' });
+    expect(store.viewFor(lookup.allProjects()[0])?.canStart).toBe(true);
+    vi.advanceTimersByTime(5_000);
+    http.expectNone('/api/projects/PROJ-2/server-checkout');
   });
 
   it('starts the clone, polls progress, and refreshes the registry with the new path', () => {
@@ -73,6 +106,39 @@ describe('ServerCheckoutStore (AGT-3809)', () => {
     expect(lookup.allProjects()[0].repositoryPath).toBe('/srv/checkouts/PROJ-2');
     expect(store.viewFor(lookup.allProjects()[0])?.path).toBe('/srv/checkouts/PROJ-2');
     vi.advanceTimersByTime(5_000);
+  });
+
+  it('checks a lost start response without posting twice and follows the accepted job', () => {
+    const url = '/api/projects/PROJ-2/server-checkout';
+    store.start('PROJ-2');
+    store.start('PROJ-2');
+    const start = http.expectOne(url);
+    expect(start.request.method).toBe('POST');
+    start.error(new ProgressEvent('error'));
+    vi.advanceTimersByTime(1_000);
+    const read = http.expectOne(url);
+    expect(read.request.method).toBe('GET');
+    read.flush({ projectId: 'PROJ-2', state: 'running', step: 'checkout' });
+    store.start('PROJ-2');
+    expect(store.statusFor('PROJ-2')?.step).toBe('checkout');
+    tasks.getRegistryWorkspaces.mockReturnValue(of(workspace([urlProject({ repositoryPath: '/srv/library' })])));
+    vi.advanceTimersByTime(1_000);
+    http.expectOne(url).flush({ projectId: 'PROJ-2', state: 'ready', repositoryPath: '/srv/library' });
+    expect(lookup.allProjects()[0].repositoryPath).toBe('/srv/library');
+    vi.advanceTimersByTime(5_000);
+  });
+
+  it('permits a manual retry if the lost start cannot be verified', () => {
+    const url = '/api/projects/PROJ-2/server-checkout';
+    store.start('PROJ-2');
+    http.expectOne(url).error(new ProgressEvent('error'));
+    http.expectOne(url).error(new ProgressEvent('error'));
+    expect(store.viewFor(lookup.allProjects()[0])?.canStart).toBe(true);
+    vi.advanceTimersByTime(5_000);
+    http.expectNone(url);
+    store.start('PROJ-2');
+    http.expectOne(url).flush({ projectId: 'PROJ-2', state: 'running', step: 'clone' });
+    expect(store.statusFor('PROJ-2')?.state).toBe('running');
   });
 
   it('turns a refused start into a retryable failure with the backend reason', () => {

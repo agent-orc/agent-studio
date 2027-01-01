@@ -1,0 +1,20 @@
+:host { display: block; }
+
+table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+th, td {
+  padding: var(--studio-spacing-1) var(--studio-spacing-2) var(--studio-spacing-1) 0;
+  border-block-end: 1px solid var(--studio-border);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+th { font-weight: 400; color: var(--studio-text-muted); }
+th:first-child { width: 26%; }
+.unset { color: var(--studio-text-muted); }

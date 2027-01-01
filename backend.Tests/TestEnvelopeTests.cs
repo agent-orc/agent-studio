@@ -35,6 +35,28 @@ public sealed class TestEnvelopeTests
     }
 
     [Fact]
+    public void Project_declarations_cannot_select_a_shared_compiler_server()
+    {
+        var declared = new Dictionary<string, string>
+        {
+            ["usesharedcompilation"] = "true",
+            ["sharedcompilationid"] = "foreign",
+        };
+        var environment = TestEnvelope.BuildEnvironment(declared, "/owned/home", "/owned/temp", _ => null);
+        Assert.Equal("false", environment["UseSharedCompilation"]);
+        Assert.Contains("UseSharedCompilation", environment.Keys);
+        Assert.DoesNotContain("SharedCompilationId", environment.Keys);
+        using var first = new TestCommandEnvelope(declared);
+        using var second = new TestCommandEnvelope(declared);
+        if (OperatingSystem.IsLinux())
+        {
+            Assert.Equal("true", first.Environment["UseSharedCompilation"]);
+            Assert.True(Guid.TryParseExact(first.Environment["SharedCompilationId"], "N", out _));
+            Assert.NotEqual(first.Environment["SharedCompilationId"], second.Environment["SharedCompilationId"]);
+        }
+    }
+
+    [Fact]
     public void Declared_daemon_configuration_fails_the_canary_without_exposing_values()
     {
         var environment = TestEnvelope.BuildEnvironment(new Dictionary<string, string>
@@ -48,6 +70,31 @@ public sealed class TestEnvelopeTests
         var process = new BuildTestGateProcessEvidence { ExitCode = 1, FailedTestsObserved = true,
             StandardOutput = "  Failed AgentStudio.Tests.TestEnvelopeCanaryTests.Test_process_has_the_declared_envelope [1 ms]" };
         Assert.Equal(BuildTestGateFailureKind.Environment, BuildTestGateRunner.ClassifyFailure(process));
+    }
+
+    [Fact]
+    public void Memory_evidence_uses_command_deltas_and_tolerates_missing_or_invalid_files()
+    {
+        var leaf = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(leaf, "cpu.max"), "300000 100000");
+            File.WriteAllText(Path.Combine(leaf, "memory.events"), "high 20\noom_kill 1\n");
+            File.WriteAllText(Path.Combine(leaf, "memory.pressure"), "full avg10=0.00 total=5000000\n");
+            using var envelope = new TestCommandEnvelope(TestEnvelope.EmptyEnvironment, reservedCgroup: leaf);
+            File.WriteAllText(Path.Combine(leaf, "memory.max"), "1000");
+            File.WriteAllText(Path.Combine(leaf, "memory.high"), "900");
+            File.WriteAllText(Path.Combine(leaf, "memory.peak"), "932");
+            File.WriteAllText(Path.Combine(leaf, "memory.events"), "high 29\n");
+            File.WriteAllText(Path.Combine(leaf, "memory.pressure"), "some total=50000000\nfull avg10=0.15 total=15000000\n");
+            var fingerprint = envelope.Fingerprint(TestEnvelope.EmptyEnvironment, "suite=1");
+            Assert.Equal(new TestMemoryEvidence(1000, 900, 932, 9, 10_000_000), fingerprint.Memory);
+            File.Delete(Path.Combine(leaf, "memory.events"));
+            File.Delete(Path.Combine(leaf, "memory.peak"));
+            File.WriteAllText(Path.Combine(leaf, "memory.pressure"), "full total=invalid");
+            Assert.Equal(new TestMemoryEvidence(1000, 900, null, null, null), envelope.MeasureMemory());
+        }
+        finally { Directory.Delete(leaf, recursive: true); }
     }
 
     [Fact]
@@ -93,6 +140,21 @@ public sealed class TestEnvelopeTests
         Assert.Contains("The process is outside its worker cgroup.", TestEnvelope.Violations(environment, "0::/unit/daemon\n"));
         Assert.Empty(TestEnvelope.Violations(environment, "0::/unit/worker-test-123\n"));
     }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(-1, false)]
+    [InlineData(0, false)]
+    [InlineData(8192, true)]
+    public void Container_canary_requires_a_finite_limit(int? inheritedLimit, bool accepted)
+    {
+        var environment = TestEnvelope.BuildEnvironment(TestEnvelope.EmptyEnvironment, "/owned/home", "/owned/temp", _ => null);
+        environment["TEST_ENVELOPE_CGROUP"] = "container";
+        var errors = TestEnvelope.Violations(environment, "0::/role", inheritedLimit);
+        if (accepted) Assert.Empty(errors);
+        else Assert.Equal("The process has no finite container memory limit.", Assert.Single(errors));
+    }
+
     private static TestCommandEnvelope FakeEnvelope(TestEnvelopeDefinition? definition = null)
         => new(TestEnvelope.EmptyEnvironment, null, null, null, definition,
             Path.Combine(Path.GetTempPath(), "fake-cgroup-" + Guid.NewGuid().ToString("N")), "/session.scope/daemon");

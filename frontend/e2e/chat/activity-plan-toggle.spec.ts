@@ -1,5 +1,6 @@
 import { expect, Page, test } from '@playwright/test';
 import * as path from 'path';
+import { openPane } from '../helpers/task-panes';
 
 /**
  * Task-detail Activity tab: native TODO_LIST snapshots are one living
@@ -188,6 +189,7 @@ async function setFlag(page: Page, on: boolean): Promise<void> {
 async function openActivity(page: Page, job: { id: string; watchPath: string }): Promise<void> {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(job.watchPath)}`);
+  await openPane(page, 'runs');
   const activityTab = page.getByTestId('inspector-tab-activity');
   await expect(activityTab).toBeVisible({ timeout: 20_000 });
   await activityTab.click();

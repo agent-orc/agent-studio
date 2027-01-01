@@ -28,8 +28,10 @@ public sealed class RemoteCliOneShot(string cliType, IHttpClientFactory clients,
                     result.Ok, request.CliType, request.Project, request.JobId);
             return result;
         }
+        // These failures lie between Studio and its Task Server or runner. A provider that did not
+        // answer in time is reported by the runner before the budget here ends.
         CliOneShotResult Failed(string error) =>
-            Finish(CliOneShotResult.SpawnFailure(error, start, DateTime.UtcNow));
+            Finish(CliOneShotResult.SpawnFailure(error, start, DateTime.UtcNow) with { Cause = ProviderCallCauses.Unknown });
         var standalone = TaskServerPlaneProxy.IsConfigured(configuration);
         if (!standalone && combinedJobs is null)
             return Failed("Combined one-shot job authority is unavailable.");
@@ -42,15 +44,17 @@ public sealed class RemoteCliOneShot(string cliType, IHttpClientFactory clients,
             context = new("local-one-shot", request.WorkspaceId, request.Project, request.JobId,
                 Guid.NewGuid().ToString("N"), Actor: request.ActorId ?? initiator?.User.Id, ManifestId: request.TemplateRef);
         var invocation = context is null ? null : modelCalls?.Canonicalize(context);
+        var consumer = CliOneShotRegistry.SelectionCallFor(request, step).Request.Consumer;
         var ledger = standalone || invocation is not null ? new OneShotLedgerContext(step,
             invocation?.Project ?? request.Project, invocation?.Task ?? request.JobId,
             request.CreationCorrelationId, request.TemplateRef,
-            CliOneShotRegistry.SelectionCallFor(request, step).Request.Consumer, invocation?.Workspace ?? request.WorkspaceId,
+            consumer, invocation?.Workspace ?? request.WorkspaceId,
             invocation?.Actor ?? request.ActorId ?? initiator?.User.Id, request.CardClass, request.CardMode, invocation) : null;
+        var heavy = request.RequiresHeavyProcess || SelectionConsumers.IsReview(consumer);
         var jobRequest = new OneShotJobRequest(request.CliType, request.Model, request.Prompt,
             request.ThinkingLevel, timeout, 65_536,
             request.InlineImages?.Select(image => new OneShotJobImage(image.Base64, image.MediaType)).ToArray(),
-            request.CliType == "claude" ? request.ClaudeMaxOutputTokens : null, ledger);
+            request.CliType == "claude" ? request.ClaudeMaxOutputTokens : null, ledger, heavy);
         try
         {
             var client = standalone ? clients.CreateClient(TaskServerPlaneProxy.ClientName) : null;
@@ -85,7 +89,12 @@ public sealed class RemoteCliOneShot(string cliType, IHttpClientFactory clients,
                 }
                 else current = await combinedJobs!.GetAsync(job.JobId, deadline.Token);
                 if (current is null) return Failed("Task Server lost the one-shot job.");
-                if (current.Status == "claimed" && !running)
+                if (current.Status == "claimed" && current.Error is not null)
+                {
+                    runBudget.CancelAfter(Timeout.InfiniteTimeSpan);
+                    running = false;
+                }
+                else if (current.Status == "claimed" && !running)
                 {
                     // Queue time belongs to admission. The provider gets its full
                     // requested run budget after the host claims the job.
@@ -112,7 +121,10 @@ public sealed class RemoteCliOneShot(string cliType, IHttpClientFactory clients,
                     }, null,
                     new AgentMessageLatency(RequestedAt: start, CompletedAt: end,
                         TotalMs: (long)(end - start).TotalMilliseconds),
-                    ok ? null : current.Error ?? "Remote one-shot job failed."));
+                    ok ? null : current.Error ?? "Remote one-shot job failed.")
+                {
+                    Cause = current.Cause is { } cause ? ProviderCallCauses.Normalize(cause) : null,
+                });
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }

@@ -78,6 +78,23 @@ public sealed class RunTargetDatabaseBackupTests : IDisposable
     private RunTargetDatabaseState Stored(string key = "") => _store.Load().Databases[key.Length == 0 ? OrdersKey : key];
 
     [Fact]
+    public async Task BenchmarkSeed_UsesOneTransactionalReceiptAndReplaysHostResult()
+    {
+        var spec = Spec(Orders());
+        await Cycle(spec);
+        var id = Guid.NewGuid().ToString("N");
+        var seed = Operation(id, "benchmark-seed") with { BenchmarkSql = "INSERT INTO progress VALUES (1);" };
+        var first = await Cycle(spec, seed);
+        var again = await Cycle(spec, seed);
+        Assert.Equal("succeeded", Assert.Single(first.Operations!).State);
+        Assert.Equal(Assert.Single(first.Operations!), Assert.Single(again.Operations!));
+        var command = Assert.Single(_docker.Execs.Where(line => line.Contains("studio_bench_seed", StringComparison.Ordinal)));
+        Assert.Contains("ON_ERROR_STOP=1", command);
+        Assert.Contains("INSERT INTO progress VALUES (1)", command);
+        Assert.Contains(id, command);
+    }
+
+    [Fact]
     public async Task ANewDatabase_IsDumpedRightAway_IntoTheBackupDirectoryOutsideItsVolume()
     {
         var result = await Cycle(Spec(Orders()));

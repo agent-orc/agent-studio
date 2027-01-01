@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Check page - playful direction</title>
+<style>
+  /* Check page for the design-playful skill. One quiz question with
+     progress and the character "Toki". A real product self-hosts its two
+     woff2 families; this page uses system stacks so it opens offline. */
+  :root {
+    color-scheme: light dark;
+    /* Palette roles. Contrast pairs noted where text sits on a fill. */
+    --ground: #f3f0ff;
+    --surface: #ffffff;
+    --ink: #1b1340;            /* 17.3:1 on surface */
+    --ink-soft: #4b4470;       /* 8.9:1 on surface */
+    --primary: #6236ff;        /* action; white text 6.0:1 */
+    --on-primary: #ffffff;
+    --progress: #ffc83d;       /* progress fill; ink text 11.2:1 */
+    --on-progress: #1b1340;
+    --hint: #00b8a9;           /* hint chip; ink text 6.9:1 */
+    --on-hint: #1b1340;
+    --character: #ff5d8f;      /* Toki */
+    --track: #ded7ff;
+    --edge: #1b1340;           /* borders and offset shadows */
+    --focus: #1b1340;
+
+    --font-display: "Baloo 2", "Nunito", "Trebuchet MS", "Segoe UI", sans-serif;
+    --font-text: "Nunito", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+
+    --radius: 20px;
+    --radius-pill: 999px;
+    --shadow: 4px 4px 0 var(--edge);
+    --space: 8px;
+    --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --quick: 320ms;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ground: #140e33;
+      --surface: #221a4f;
+      --ink: #f6f3ff;          /* 14.4:1 on surface */
+      --ink-soft: #c9c1f2;     /* 9.3:1 on surface */
+      --primary: #9d85ff;      /* dark text 6.3:1 */
+      --on-primary: #140e33;
+      --track: #3a2f78;
+      --edge: #a996ff;         /* 6.4:1 on surface, 7.5:1 on ground */
+      --focus: #ffc83d;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--ground);
+    color: var(--ink);
+    font: 1.125rem/1.55 var(--font-text);
+  }
+  :focus-visible { outline: 4px solid var(--focus); outline-offset: 3px; }
+
+  .bar {
+    max-width: 1160px;
+    margin: 0 auto;
+    padding: calc(var(--space) * 3);
+    display: flex;
+    align-items: center;
+    gap: calc(var(--space) * 3);
+  }
+  .brand { font: 800 1.375rem/1 var(--font-display); white-space: nowrap; }
+  .brand span { color: var(--primary); }
+  .progress { flex: 1; display: flex; align-items: center; gap: calc(var(--space) * 1.5); }
+  .track {
+    flex: 1;
+    height: 20px;
+    background: var(--track);
+    border: 3px solid var(--edge);
+    border-radius: var(--radius-pill);
+    overflow: hidden;
+  }
+  .fill {
+    height: 100%;
+    width: 37.5%;
+    background: var(--progress);
+    border-radius: var(--radius-pill);
+    animation: grow var(--quick) var(--spring) both;
+    transform-origin: left center;
+  }
+  .count {
+    font: 800 1rem/1 var(--font-display);
+    padding: 8px 14px;
+    background: var(--progress);
+    color: var(--on-progress);
+    border: 3px solid var(--edge);
+    border-radius: var(--radius-pill);
+    white-space: nowrap;
+  }
+  .streak { font-weight: 800; white-space: nowrap; }
+
+  .stage {
+    max-width: 1160px;
+    margin: 0 auto;
+    padding: calc(var(--space) * 2) calc(var(--space) * 3) calc(var(--space) * 8);
+    display: grid;
+    grid-template-columns: 240px minmax(0, 760px);
+    gap: calc(var(--space) * 5);
+    justify-content: center;
+    align-items: start;
+  }
+  .toki { position: sticky; top: 24px; text-align: center; }
+  .toki svg { width: 100%; max-width: 220px; height: auto; animation: hop 400ms var(--spring) both; }
+  .bubble {
+    position: relative;
+    margin-top: var(--space);
+    padding: 12px 16px;
+    background: var(--surface);
+    border: 3px solid var(--edge);
+    border-radius: var(--radius);
+    font-weight: 700;
+    font-size: 1rem;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 3px solid var(--edge);
+    border-radius: calc(var(--radius) + 8px);
+    box-shadow: 8px 8px 0 var(--edge);
+    padding: calc(var(--space) * 5);
+    animation: pop var(--quick) var(--spring) both;
+  }
+  .chip {
+    display: inline-block;
+    padding: 6px 14px;
+    background: var(--hint);
+    color: var(--on-hint);
+    border: 3px solid var(--edge);
+    border-radius: var(--radius-pill);
+    font: 800 0.9375rem/1.2 var(--font-display);
+  }
+  h1 { font: 800 2.5rem/1.12 var(--font-display); margin: calc(var(--space) * 2) 0 calc(var(--space) * 2); }
+  .card p { margin: 0 0 calc(var(--space) * 2); max-width: 64ch; color: var(--ink-soft); }
+  .card p.ask { color: var(--ink); font-weight: 700; }
+
+  label { display: block; font: 800 1rem/1.3 var(--font-display); margin: calc(var(--space) * 3) 0 var(--space); }
+  textarea {
+    width: 100%;
+    min-height: 150px;
+    padding: calc(var(--space) * 2);
+    font: 1.125rem/1.55 var(--font-text);
+    color: var(--ink);
+    background: var(--surface);
+    border: 3px solid var(--edge);
+    border-radius: var(--radius);
+    resize: vertical;
+  }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--space) * 2); margin-top: calc(var(--space) * 3); }
+  button {
+    min-height: 52px;
+    padding: 0 calc(var(--space) * 4);
+    font: 800 1.125rem/1 var(--font-display);
+    border: 3px solid var(--edge);
+    border-radius: var(--radius-pill);
+    box-shadow: var(--shadow);
+    cursor: pointer;
+    transition: transform 120ms var(--spring), box-shadow 120ms var(--spring);
+  }
+  button:hover { transform: translate(-2px, -2px); box-shadow: 6px 6px 0 var(--edge); }
+  button:active { transform: translate(3px, 3px); box-shadow: 1px 1px 0 var(--edge); }
+  .primary { background: var(--primary); color: var(--on-primary); }
+  .secondary { background: var(--surface); color: var(--ink); }
+  .card p.note { font-size: 1rem; margin: calc(var(--space) * 2.5) 0 0; }
+
+  @keyframes grow { from { transform: scaleX(0.6); } to { transform: scaleX(1); } }
+  @keyframes pop { from { transform: scale(0.96); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  @keyframes hop { from { transform: translateY(12px); } to { transform: translateY(0); } }
+
+  @media (max-width: 820px) {
+    .bar { flex-wrap: wrap; gap: calc(var(--space) * 2); padding: calc(var(--space) * 2); }
+    .progress { order: 3; flex-basis: 100%; }
+    .streak { margin-left: auto; }
+    .stage { grid-template-columns: minmax(0, 1fr); gap: calc(var(--space) * 2); padding: var(--space) calc(var(--space) * 2) calc(var(--space) * 6); }
+    .toki { position: static; display: flex; align-items: center; gap: calc(var(--space) * 2); text-align: left; }
+    .toki svg { width: 84px; flex: none; }
+    .bubble { margin: 0; flex: 1; }
+    .card { padding: calc(var(--space) * 3); box-shadow: 6px 6px 0 var(--edge); }
+    h1 { font-size: 1.875rem; }
+    .row button { flex: 1 1 auto; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+  <header class="bar">
+    <span class="brand">Token<span>&times;</span>Token</span>
+    <div class="progress">
+      <div class="track" role="progressbar" aria-valuemin="0" aria-valuemax="8" aria-valuenow="3" aria-label="3 of 8 questions answered">
+        <div class="fill"></div>
+      </div>
+      <span class="count">3 / 8</span>
+    </div>
+    <span class="streak" aria-label="Streak: 2 correct answers in a row">&#9733; 2 in a row</span>
+  </header>
+
+  <main class="stage">
+    <div class="toki">
+      <svg viewBox="0 0 200 200" role="img" aria-label="Toki, the token character, looking curious">
+        <rect x="30" y="40" width="140" height="130" rx="36" fill="var(--character)" stroke="var(--edge)" stroke-width="6"/>
+        <rect x="88" y="14" width="24" height="34" rx="10" fill="var(--progress)" stroke="var(--edge)" stroke-width="6"/>
+        <circle cx="76" cy="98" r="18" fill="#fff" stroke="var(--edge)" stroke-width="5"/>
+        <circle cx="124" cy="98" r="18" fill="#fff" stroke="var(--edge)" stroke-width="5"/>
+        <circle cx="80" cy="94" r="8" fill="#1b1340"/>
+        <circle cx="128" cy="94" r="8" fill="#1b1340"/>
+        <path d="M80 138 q20 14 40 0" fill="none" stroke="var(--edge)" stroke-width="6" stroke-linecap="round"/>
+        <circle cx="54" cy="126" r="8" fill="#ffffff" opacity=".45"/>
+        <circle cx="146" cy="126" r="8" fill="#ffffff" opacity=".45"/>
+      </svg>
+      <p class="bubble">I only ever see one token at a time. Help me explain why!</p>
+    </div>
+
+    <section class="card" aria-labelledby="q-title">
+      <span class="chip">Hard question &middot; free text</span>
+      <h1 id="q-title">Why does a model write one token at a time?</h1>
+      <p>A language model reads everything written so far, scores every token it knows, and picks one. That token is added to the input, and the whole step starts again.</p>
+      <p class="ask">Explain why a long answer costs more time and money than a short one.</p>
+
+      <form onsubmit="event.preventDefault()">
+        <label for="answer">Your answer</label>
+        <textarea id="answer" aria-describedby="answer-note">Every new token needs another full pass through the model, because it depends on all tokens before it.</textarea>
+        <div class="row">
+          <button class="primary" type="submit">Check my answer</button>
+          <button class="secondary" type="button">Give me a hint</button>
+        </div>
+        <p class="note" id="answer-note">Two to four sentences. Your notes stay in the notepad.</p>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

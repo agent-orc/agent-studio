@@ -23,12 +23,38 @@ public static class LocalStateRoot
             Environment.SpecialFolder.LocalApplicationData,
             Environment.SpecialFolderOption.DoNotVerify)));
 
-    /// <summary>The absolute, existing local data directory of this process.</summary>
+    // In-process test hosts share the process default and the environment.
+    // Their startup and request execution contexts can select a narrower root.
+    private static readonly AsyncLocal<string?> TestHostRoot = new();
+
+    internal static IDisposable UseTestHostRoot(string root)
+    {
+        var previous = TestHostRoot.Value;
+        TestHostRoot.Value = root;
+        return new RestoreRoot(previous);
+    }
+
+    private sealed class RestoreRoot(string? previous) : IDisposable
+    {
+        public void Dispose() => TestHostRoot.Value = previous;
+    }
+
+    // A service may calculate its path long after activation, including calls
+    // made directly by a test. Keep the process default lazy for explicit paths.
+    internal static Location Current => new(TestHostRoot.Value);
+
+    internal readonly struct Location(string? root)
+    {
+        public string Resolve() => root ?? Default.Value;
+        public string Combine(params string[] segments) => Path.Combine([Resolve(), .. segments]);
+    }
+
+    /// <summary>The absolute, existing local data directory of this host.</summary>
     /// <exception cref="LocalStateRootUnavailableException">The directory cannot be resolved or created.</exception>
-    public static string Resolve() => Default.Value;
+    public static string Resolve() => Current.Resolve();
 
     /// <summary>A path below <see cref="Resolve"/>.</summary>
-    public static string Combine(params string[] segments) => Path.Combine([Resolve(), .. segments]);
+    public static string Combine(params string[] segments) => Current.Combine(segments);
 
     /// <summary>
     /// Validates <paramref name="candidate"/> as the local data directory and

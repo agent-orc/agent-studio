@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-2818 - a card that cannot be picked says so where it claims to be queued.
@@ -244,6 +245,7 @@ function detail(card: Record<string, unknown>): Record<string, unknown> {
 
 async function installRoutes(page: Page, cards: readonly Record<string, unknown>[] = CARDS): Promise<void> {
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route(/\/api\/cli\/quota(\?|$)/, route => json(route, { clis: [] }));
   await page.route('**/api/v1/projects', route => json(route, [{
     id: 'PROJ-001', displayName: PROJECT, shortCode: 'PH', workspaceId: 'ws-default', archived: false,
@@ -334,7 +336,6 @@ async function openBoard(page: Page, cards: readonly Record<string, unknown>[] =
   await page.setViewportSize({ width: 1600, height: 960 });
   await page.clock.setFixedTime(new Date(NOW));
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '1');
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
       v: 1,
       tabs: [{ kind: 'board', projectName: '__all__' }],
@@ -399,6 +400,58 @@ test.describe('pickup holds are visible where the card claims to be queued', () 
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       await card.screenshot({ path: join(RESULTS, `pickup-hold-dispatch-rejection--${theme}--mocked.png`) });
+    }
+  });
+
+  test('a card behind the Claude limit shows a capacity wait, not a refusal (AGT-5225)', async ({ page }) => {
+    mkdirSync(RESULTS, { recursive: true });
+    const reason = 'claude-parallel-cap: 6 heavy Claude attempts already hold a lease for this Claude sign-in '
+      + 'across all hosts; the card waits until one of them ends.';
+    const waitingReason = `Waiting for a free Claude slot: this card keeps its queue position (${reason})`;
+    await openBoard(page, [{
+      ...REFUSED_DISPATCH_CARD,
+      cliType: 'claude', agent: 'claude', title: 'A card behind six Claude attempts', waitingReason,
+      executionLocation: {
+        ...REFUSED_DISPATCH_CARD.executionLocation,
+        lastRejection: { ...REFUSED_DISPATCH_CARD.executionLocation.lastRejection, code: 'claude-parallel-cap', reason },
+      },
+      pickupHold: {
+        ...REFUSED_DISPATCH_CARD.pickupHold,
+        mechanism: 'claude-parallel-cap',
+        reason: waitingReason,
+        resolutions: [REFUSED_DISPATCH_CARD.pickupHold.resolutions[1]],
+      },
+    }]);
+
+    const card = page.getByTestId('task-card').filter({ hasText: 'A card behind six Claude attempts' });
+    await expect(card.getByTestId('task-card-compact-reason')).toContainText('Waiting for a free Claude slot');
+    await expect(page.getByTestId('studio-board')).toContainText('claude slots');
+
+    for (const width of [1600, 390]) {
+      await page.setViewportSize({ width, height: 960 });
+      await expect(card).toBeVisible();
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await card.screenshot({ path: join(RESULTS, `pickup-hold-claude-cap--${width}--${theme}--mocked.png`) });
+      }
+    }
+
+    await page.setViewportSize({ width: 1600, height: 960 });
+    await card.click();
+    const hold = page.getByTestId('pickup-hold').first();
+    await expect(hold).toHaveAttribute('data-mechanism', 'claude-parallel-cap', { timeout: 15_000 });
+    await expect(hold.getByTestId('pickup-hold-headline')).toContainText('Waiting for a free Claude slot');
+    await expect(hold.getByTestId('pickup-hold-mechanism')).toContainText('Claude slots');
+    await expect(hold.getByRole('button', { name: 'Re-offer the card' })).toBeVisible();
+    await expect(page.getByText('the runner refused it')).toHaveCount(0);
+    for (const width of [1600, 390]) {
+      await page.setViewportSize({ width, height: 960 });
+      await expect(hold).toBeVisible();
+      expect(await hold.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await hold.screenshot({ path: join(RESULTS, `pickup-hold-claude-cap-detail--${width}--${theme}--mocked.png`) });
+      }
     }
   });
 

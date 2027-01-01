@@ -1,0 +1,386 @@
+# The DEV runner roles on KORI (AGT-5033): one coding and one review slot, each
+# a Deployment of the agent-host release image, enrolled against the DEV
+# control plane with DEV identities only (docs/operations/agt-dev/install.md).
+#
+# Worker rollout (AGT-4893 S4 on k3s): a new image digest starts the new pod
+# beside the old one (maxSurge 1, maxUnavailable 0). The new pod enrolls as the
+# slot identity the old pod does not hold and keeps claim admission closed until
+# it acknowledges the exact release; `agent-host pod-ready` then reports it
+# ready. Only then does the Deployment stop the old pod: its preStop hook
+# `agent-host pod-drain` stops its claims and waits until its attempts settle
+# under the leases they hold, and the pod stops.
+#
+# The annotation agent-studio/runner-image is rewritten with the container
+# image by the image transformer (runner-image.yaml), so a release digest from
+# Flux reaches both. The runners reach the DEV control plane through the
+# ingress, like any enrolled host.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: runner-state
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 100Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runner-coding
+  labels:
+    app.kubernetes.io/name: runner-coding
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  # A pod that cannot acknowledge its release stays unready: the Deployment
+  # reports ProgressDeadlineExceeded, Flux reports the failed deploy, and the
+  # old pod keeps serving.
+  progressDeadlineSeconds: 1800
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: runner-coding
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: runner-coding
+        agent-studio/runner-role: coding
+        agent-studio/data-volume: runner-state
+      annotations:
+        agent-studio/runner-image: ghcr.io/agent-orc/agent-host@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    spec:
+      serviceAccountName: agent-studio
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # Runners start agent CLIs and builds: VM isolation, like the API.
+      runtimeClassName: kata
+      # Covers the drain bound (RUNNER_DRAIN_TIMEOUT_SECONDS) plus the stop.
+      terminationGracePeriodSeconds: 3900
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  agent-studio/data-volume: runner-state
+      initContainers:
+        # Lays out the role folder and the trust bundle. The slot folders
+        # receive installation.env and runner.token from the operator's
+        # enrollment; a pod waits with admission closed until one is enrolled.
+        - name: prepare-role
+          image: ghcr.io/agent-orc/agent-host@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              role="/volume/$RUNNER_ROLE"
+              mkdir -p "$role/slots/a" "$role/slots/b" "$role/home" "$role/tmp"
+              # The DEV hostname may carry a certificate of a private CA (Secret studio-dev-ca).
+              if [ -s /run/studio-ca/ca.crt ]; then
+                cat /etc/ssl/certs/ca-certificates.crt /run/studio-ca/ca.crt > "$role/ca-bundle.crt.tmp"
+              else
+                cp /etc/ssl/certs/ca-certificates.crt "$role/ca-bundle.crt.tmp"
+              fi
+              mv "$role/ca-bundle.crt.tmp" "$role/ca-bundle.crt"
+          env:
+            - name: RUNNER_ROLE
+              value: coding
+          securityContext: &hardened
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          volumeMounts:
+            - name: runner-state
+              mountPath: /volume
+            - name: studio-ca
+              mountPath: /run/studio-ca
+              readOnly: true
+      containers:
+        - name: runner
+          image: ghcr.io/agent-orc/agent-host@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          env:
+            - name: RUNNER_ROLE
+              value: coding
+            - name: RUNNER_SERVER_URL
+              value: https://studio-dev.kori.internal
+            - name: RUNNER_HOSTNAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: RUNNER_MAX_PARALLELISM
+              valueFrom:
+                configMapKeyRef:
+                  name: studio-execution-slots
+                  key: coding
+            - name: RUNNER_HOST_CODING_SLOTS
+              valueFrom:
+                configMapKeyRef:
+                  name: studio-execution-slots
+                  key: coding
+            # The review slot runs in its own pod, outside this pod's envelope.
+            - name: RUNNER_HOST_REVIEW_SLOTS
+              value: "0"
+            - name: RUNNER_PREPARATION_COPIES_MAX_GB
+              value: "10"
+            - name: RUNNER_DRAIN_TIMEOUT_SECONDS
+              value: "3600"
+            - name: RUNNER_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: RUNNER_POD_RELEASE_IMAGE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.annotations['agent-studio/runner-image']
+            - name: RUNNER_REVIEW_IMAGE_REF
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.annotations['agent-studio/runner-image']
+            - name: RUNNER_POD_SLOTS_DIR
+              value: /var/lib/agent-host/coding/slots
+            - name: RUNNER_POD_SLOTS
+              value: a,b
+            # Provider logins of the DEV accounts live with the role and
+            # survive a rollout (AGT-5031, DEV provider accounts).
+            - name: HOME
+              value: /var/lib/agent-host/coding/home
+            - name: CLAUDE_CONFIG_DIR
+              value: /var/lib/agent-host/coding/home/.claude
+            - name: CODEX_HOME
+              value: /var/lib/agent-host/coding/home/.codex
+            - name: DISABLE_AUTOUPDATER
+              value: "1"
+            - name: SSL_CERT_FILE
+              value: /var/lib/agent-host/coding/ca-bundle.crt
+          securityContext: *hardened
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+          readinessProbe:
+            exec:
+              command: [dotnet, /opt/agent-host/agent-host.dll, pod-ready]
+            periodSeconds: 10
+            timeoutSeconds: 8
+            failureThreshold: 1
+          lifecycle:
+            preStop:
+              exec:
+                command: [dotnet, /opt/agent-host/agent-host.dll, pod-drain]
+          volumeMounts:
+            - name: runner-state
+              subPath: coding
+              mountPath: /var/lib/agent-host/coding
+            - name: runner-state
+              subPath: coding/tmp
+              mountPath: /tmp
+      volumes:
+        - name: runner-state
+          persistentVolumeClaim:
+            claimName: runner-state
+        - name: studio-ca
+          secret:
+            secretName: studio-dev-ca
+            optional: true
+            defaultMode: 0444
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runner-review
+  labels:
+    app.kubernetes.io/name: runner-review
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  progressDeadlineSeconds: 1800
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: runner-review
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: runner-review
+        agent-studio/runner-role: review
+        agent-studio/data-volume: runner-state
+      annotations:
+        agent-studio/runner-image: ghcr.io/agent-orc/agent-host@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    spec:
+      serviceAccountName: agent-studio
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      runtimeClassName: kata
+      # A review with its gate can run longer than a coding round.
+      terminationGracePeriodSeconds: 7500
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  agent-studio/data-volume: runner-state
+      initContainers:
+        - name: prepare-role
+          image: ghcr.io/agent-orc/agent-host@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              role="/volume/$RUNNER_ROLE"
+              mkdir -p "$role/slots/a" "$role/slots/b" "$role/home" "$role/tmp"
+              # The DEV hostname may carry a certificate of a private CA (Secret studio-dev-ca).
+              if [ -s /run/studio-ca/ca.crt ]; then
+                cat /etc/ssl/certs/ca-certificates.crt /run/studio-ca/ca.crt > "$role/ca-bundle.crt.tmp"
+              else
+                cp /etc/ssl/certs/ca-certificates.crt "$role/ca-bundle.crt.tmp"
+              fi
+              mv "$role/ca-bundle.crt.tmp" "$role/ca-bundle.crt"
+          env:
+            - name: RUNNER_ROLE
+              value: review
+          securityContext: &hardened
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          volumeMounts:
+            - name: runner-state
+              mountPath: /volume
+            - name: studio-ca
+              mountPath: /run/studio-ca
+              readOnly: true
+      containers:
+        - name: runner
+          image: ghcr.io/agent-orc/agent-host@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          env:
+            - name: RUNNER_ROLE
+              value: review
+            - name: RUNNER_SERVER_URL
+              value: https://studio-dev.kori.internal
+            - name: RUNNER_HOSTNAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: RUNNER_MAX_PARALLELISM
+              valueFrom:
+                configMapKeyRef:
+                  name: studio-execution-slots
+                  key: review
+            - name: RUNNER_HOST_REVIEW_SLOTS
+              valueFrom:
+                configMapKeyRef:
+                  name: studio-execution-slots
+                  key: review
+            - name: RUNNER_HOST_CODING_SLOTS
+              value: "0"
+            - name: RUNNER_REVIEW_RETENTION_GIB
+              value: "10"
+            - name: RUNNER_DRAIN_TIMEOUT_SECONDS
+              value: "7200"
+            - name: RUNNER_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: RUNNER_POD_RELEASE_IMAGE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.annotations['agent-studio/runner-image']
+            - name: RUNNER_REVIEW_IMAGE_REF
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.annotations['agent-studio/runner-image']
+            - name: RUNNER_POD_SLOTS_DIR
+              value: /var/lib/agent-host/review/slots
+            - name: RUNNER_POD_SLOTS
+              value: a,b
+            - name: HOME
+              value: /var/lib/agent-host/review/home
+            - name: CLAUDE_CONFIG_DIR
+              value: /var/lib/agent-host/review/home/.claude
+            - name: CODEX_HOME
+              value: /var/lib/agent-host/review/home/.codex
+            - name: DISABLE_AUTOUPDATER
+              value: "1"
+            - name: SSL_CERT_FILE
+              value: /var/lib/agent-host/review/ca-bundle.crt
+          securityContext: *hardened
+          # A review worker needs two cores (ReviewPlaneCapacity); the role
+          # reads its quota from cpu.max.
+          resources:
+            requests:
+              cpu: "1"
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 2560Mi
+          readinessProbe:
+            exec:
+              command: [dotnet, /opt/agent-host/agent-host.dll, pod-ready]
+            periodSeconds: 10
+            timeoutSeconds: 8
+            failureThreshold: 1
+          lifecycle:
+            preStop:
+              exec:
+                command: [dotnet, /opt/agent-host/agent-host.dll, pod-drain]
+          volumeMounts:
+            - name: runner-state
+              subPath: review
+              mountPath: /var/lib/agent-host/review
+            - name: runner-state
+              subPath: review/tmp
+              mountPath: /tmp
+      volumes:
+        - name: runner-state
+          persistentVolumeClaim:
+            claimName: runner-state
+        - name: studio-ca
+          secret:
+            secretName: studio-dev-ca
+            optional: true
+            defaultMode: 0444

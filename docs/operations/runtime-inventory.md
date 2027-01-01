@@ -34,7 +34,7 @@ Test projects execute on verification hosts or developer machines.
 | `testsupport/AgentStudio.TestSupport.csproj` | Verification and development | Shared test fixtures and built-process launch helpers. |
 | `tools/SilentCatchAnalyzer/SilentCatchAnalyzer.csproj` | Build hosts and development | Roslyn analyzer loaded during the API build. |
 | `backend.Tests/OrchestratorApi.Tests.csproj` | Routine gate and development | Monolith tests and cross-project tests, including Update Service coverage. |
-| `backend.Isolated.Tests/OrchestratorApi.Isolated.Tests.csproj` | Routine gate and development | Backend tests that may terminate their test host. |
+| `backend.Isolated.Tests/OrchestratorApi.Isolated.Tests.csproj` | Routine gate and development | Backend tests that may terminate their test host or that force garbage collections. |
 | `orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj` | Routine gate and development | Engine behavior and boundary tests. |
 | `runner.Tests/AgentRunner.Tests.csproj` | Routine gate and development | Runner behavior and boundary tests. |
 | `task-server.Tests/TaskServer.Tests.csproj` | Routine gate and development | Task Server behavior and contracts. Machine-bound topology tests also launch the BFF in dedicated runs. |

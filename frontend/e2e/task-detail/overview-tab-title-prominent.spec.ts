@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { api, BACKEND } from '../helpers/api';
 import { createJob, waitForJob } from '../helpers/jobs';
+import { openPaneTab } from '../helpers/task-panes';
 
 interface WatchPath { name: string; path: string; rootPath: string; }
 
@@ -23,19 +24,18 @@ function uid(suffix: string) {
 async function openTaskDirectly(page: Page, jobId: string, watchPath: string): Promise<void> {
   await page.goto(`/?job=${encodeURIComponent(jobId)}&watchPath=${encodeURIComponent(watchPath)}`);
   await expect(page.getByTestId('detail-panes')).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId('prompt-tab-overview')).toBeVisible({ timeout: 10_000 });
+  await openPaneTab(page, 'overview', 10_000);
 }
 
 /**
- * Operator expectation (polish-overview-tab-prominent-task-title-at-top):
- * the Overview tab carries a Hero-typography task title as its first
- * element, with a sub-line of key + lane + project, plus inline-edit
- * (click affordance → input → Enter persists via PUT, Esc cancels).
- * The title must stay legible across themes and not regress the
- * existing Status / Agent column blocks.
+ * Operator expectation (polish-overview-tab-prominent-task-title-at-top),
+ * moved by AGT-5021: the Increment 3 task header carries the prominent task
+ * title with its key and project, plus inline-edit (click the title → input →
+ * Enter persists via PUT, Esc cancels). The Overview keeps its lane sub-line
+ * above the Status block, and the agent choice sits in the deck.
  */
-test.describe('Overview tab — prominent task title at top', () => {
-  test('title is the first visible element on Overview with a sub-line and lane pill', async ({ page }) => {
+test.describe('Task header: prominent task title at top', () => {
+  test('the header names key, title and project; the Overview keeps its lane sub-line', async ({ page }) => {
     const wp = await pickWatchPath();
     const id = uid('first-element');
     const title = `Prominent title test ${id}`;
@@ -48,8 +48,9 @@ test.describe('Overview tab — prominent task title at top', () => {
       const titleBlock = page.getByTestId('overview-title-block');
       await expect(titleBlock).toBeVisible({ timeout: 10_000 });
 
-      const titleEl = page.getByTestId('overview-title');
+      const titleEl = page.getByTestId('task-header-title');
       await expect(titleEl).toHaveText(new RegExp(title));
+      await expect(page.getByTestId('task-header-project')).toContainText(wp.name);
 
       const overviewTab = page.getByTestId('overview-tab');
       const blockBox = await titleBlock.boundingBox();
@@ -63,11 +64,11 @@ test.describe('Overview tab — prominent task title at top', () => {
 
       await expect(page.getByTestId('overview-title-subline')).toBeVisible();
       await expect(page.getByTestId('overview-title-lane')).toBeVisible();
-      await expect(page.getByTestId('overview-title-project')).toContainText(wp.name);
 
-      // The Status and Agent column blocks are still rendered below.
+      // The Status block is still rendered below; the agent choice sits in the deck.
       await expect(overviewTab.getByTestId('overview-status')).toBeVisible();
-      await expect(overviewTab.getByTestId('overview-agent')).toBeVisible();
+      await page.getByTestId('deck-toggle').click();
+      await expect(page.getByTestId('deck-body').getByTestId('overview-agent')).toBeVisible();
     } finally {
       await deleteJob(id, wp.path);
     }
@@ -84,14 +85,12 @@ test.describe('Overview tab — prominent task title at top', () => {
       await waitForJob(id, wp.path, () => true, { timeoutMs: 15_000 });
       await openTaskDirectly(page, id, wp.path);
 
-      // Hover the title so the edit affordance becomes pointer-reachable,
-      // then click the affordance to enter edit mode.
-      const titleEl = page.getByTestId('overview-title');
+      // Click the header title to enter edit mode.
+      const titleEl = page.getByTestId('task-header-title');
       await expect(titleEl).toBeVisible();
-      await titleEl.hover();
-      await page.getByTestId('overview-title-edit-affordance').click();
+      await titleEl.click();
 
-      const input = page.getByTestId('overview-title-input');
+      const input = page.getByTestId('task-header-title-input');
       await expect(input).toBeVisible();
       await expect(input).toBeFocused();
 
@@ -113,7 +112,7 @@ test.describe('Overview tab — prominent task title at top', () => {
 
       // Optimistic display: the new title shows up immediately and the
       // editor goes away.
-      await expect(titleEl).toHaveText(new RegExp(renamed));
+      await expect(page.getByTestId('task-header-title')).toHaveText(new RegExp(renamed));
       await expect(input).not.toBeVisible();
 
       // Verify the change was actually persisted on the backend. The job
@@ -144,11 +143,10 @@ test.describe('Overview tab — prominent task title at top', () => {
       await waitForJob(id, wp.path, () => true, { timeoutMs: 15_000 });
       await openTaskDirectly(page, id, wp.path);
 
-      const titleEl = page.getByTestId('overview-title');
-      await titleEl.hover();
-      await page.getByTestId('overview-title-edit-affordance').click();
+      const titleEl = page.getByTestId('task-header-title');
+      await titleEl.click();
 
-      const input = page.getByTestId('overview-title-input');
+      const input = page.getByTestId('task-header-title-input');
       await expect(input).toBeVisible();
 
       // Track that no PUT against /title is fired during this flow.
@@ -165,7 +163,7 @@ test.describe('Overview tab — prominent task title at top', () => {
 
       // Editor closes and the original title is preserved.
       await expect(input).not.toBeVisible();
-      await expect(titleEl).toHaveText(new RegExp(title));
+      await expect(page.getByTestId('task-header-title')).toHaveText(new RegExp(title));
 
       // The detail panel must stay open — Escape must not bubble past
       // the local edit cancel.

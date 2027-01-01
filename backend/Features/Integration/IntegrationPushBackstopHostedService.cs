@@ -21,6 +21,7 @@ public sealed class IntegrationPushBackstopHostedService : BackgroundService
     private readonly BatchIntegrationReservationService? _reservations;
     private readonly RemoteDeliveryIntegrationCoordinator? _delivery;
     private readonly InterruptedIntegrationGateRecoveryService? _recovery;
+    private readonly TimeProvider _time;
 
     /// <param name="git">
     /// Proves a superseded push (see <see cref="RecordSupersededPush"/>). Legacy
@@ -36,7 +37,8 @@ public sealed class IntegrationPushBackstopHostedService : BackgroundService
         GitService? git = null,
         BatchIntegrationReservationService? reservations = null,
         RemoteDeliveryIntegrationCoordinator? delivery = null,
-        InterruptedIntegrationGateRecoveryService? recovery = null)
+        InterruptedIntegrationGateRecoveryService? recovery = null,
+        TimeProvider? timeProvider = null)
     {
         _scanner = scanner;
         _settings = settings;
@@ -48,15 +50,19 @@ public sealed class IntegrationPushBackstopHostedService : BackgroundService
         _reservations = reservations;
         _delivery = delivery;
         _recovery = recovery;
+        _time = timeProvider ?? TimeProvider.System;
     }
 
-    public async Task<int> RunOnceAsync(CancellationToken ct = default)
+    public Task<int> RunOnceAsync(CancellationToken ct = default)
+        => RecoverPushesAsync(catalogHoldsOnly: false, ct);
+
+    private async Task<int> RecoverPushesAsync(bool catalogHoldsOnly, CancellationToken ct)
     {
         var pushed = 0;
         // The persisted reservation is the push job for per-task integrations.
         // It can belong to a card still in Auto Review, so the completed-card
         // scan below cannot recover it after a process restart.
-        if (_reservations is not null)
+        if (!catalogHoldsOnly && _reservations is not null)
         {
             _reservations.LoadPersistedProjects(_settings.GetAll().Keys);
             foreach (var project in _reservations.ProjectsWithPending())
@@ -98,8 +104,12 @@ public sealed class IntegrationPushBackstopHostedService : BackgroundService
                 }
             }
         }
-        var accepted = _scanner.ScanAllAutomationJobsWithArchive()
-            .Where(job => job.State is TaskStates.Completed or TaskStates.Archive)
+        var candidates = catalogHoldsOnly
+            ? _scanner.ScanAllAutomationJobs().Where(job => job.State == TaskStates.Completed
+                && job.ParkedBlocker is { BlockerType: MergeIntoDevelopRunner.RuntimeCompatibilityBlockerType,
+                    CauseDetail: RuntimeAssetPublicationPolicy.EvidenceUnavailable })
+            : _scanner.ScanAllAutomationJobsWithArchive().Where(job => job.State is TaskStates.Completed or TaskStates.Archive);
+        var accepted = candidates
             .Where(job => File.Exists(Path.Combine(job.FolderPath, PipelineExecutionLog.FileName)))
             .OrderBy(job => job.EnteredLaneAt)
             .ThenBy(job => job.Id, StringComparer.OrdinalIgnoreCase);
@@ -114,7 +124,14 @@ public sealed class IntegrationPushBackstopHostedService : BackgroundService
 
             var previousPush = record?.Steps.LastOrDefault(
                 step => step.StepId == PipelineCatalogue.MergeIntoDevelopPushStepId);
-            if (previousPush?.Status is PipelineStepStatus.Passed or PipelineStepStatus.Skipped) continue;
+            // A repeated merge replaces its step but retains the previous push row.
+            // Keep legacy terminal rows unless the timestamps prove they predate this merge.
+            var olderPush = previousPush?.StartedAt < merge.StartedAt;
+            if (!olderPush && previousPush?.Status is PipelineStepStatus.Passed or PipelineStepStatus.Skipped)
+                continue;
+            if (catalogHoldsOnly && previousPush is not { Verdict: RuntimeAssetPublicationPolicy.EvidenceUnavailable,
+                    MissingRuntimeCatalogAttempts: not null }) continue;
+            if (_runner.ShouldDeferMissingCatalogPush(previousPush, merge, _time.GetUtcNow().UtcDateTime)) continue;
 
             // A passed merge step authorizes only its recorded commit. A gate
             // may begin after this scan, or an interrupted gate may outlive the
@@ -142,7 +159,7 @@ public sealed class IntegrationPushBackstopHostedService : BackgroundService
                 merge.ApprovedIntegrationSha);
             if (result.Success) pushed++;
             else if (result.Status == "sha-not-on-branch")
-                RecordSupersededPush(job, settings.IntegrationBranch, merge.ApprovedIntegrationSha!);
+                RecordSupersededPush(job, settings.IntegrationBranch, merge.ApprovedIntegrationSha!, ct);
         }
 
         if (pushed > 0)
@@ -180,7 +197,7 @@ public sealed class IntegrationPushBackstopHostedService : BackgroundService
     /// nothing is left to publish: the push step becomes a terminal Skipped.
     /// Without that proof the step stays failed and the next sweep retries it.
     /// </summary>
-    private void RecordSupersededPush(TaskInfo job, string integrationBranch, string approvedSha)
+    private void RecordSupersededPush(TaskInfo job, string integrationBranch, string approvedSha, CancellationToken ct)
     {
         if (_git is null || job.State is not (TaskStates.Completed or TaskStates.Archive)) return;
         var repoRoot = _git.ResolveRepoRootForWatchPath(job.WatchPath)
@@ -188,9 +205,9 @@ public sealed class IntegrationPushBackstopHostedService : BackgroundService
         if (string.IsNullOrWhiteSpace(repoRoot)) return;
         var branch = _git.ResolveIntegrationBranch(repoRoot, integrationBranch);
         var delivery = TaskIntegrationStatusService.AttributedCommits(job);
-        if (delivery.Count == 0
-            || !delivery.All(sha => _git.IsAncestor(repoRoot, sha, "origin/" + branch)))
-            return;
+        if (delivery.Count == 0) return;
+        var published = _git.FetchPublishedIntegrationTip(repoRoot, branch, ct);
+        if (published is null || !delivery.All(sha => _git.IsAncestor(repoRoot, sha, published))) return;
         if (_pipeline.Read(job.FolderPath) is not { } record) return;
         using var attempt = _pipeline.EnterAttempt(job.FolderPath, record.Attempt);
         var at = DateTime.UtcNow;
@@ -266,12 +283,18 @@ public sealed class IntegrationPushBackstopHostedService : BackgroundService
             _configuration.GetValue<int?>("Integration:PushBackstopIntervalMinutes") ?? 15,
             1,
             24 * 60));
-        using var timer = new PeriodicTimer(interval);
+        // A catalog can appear between general sweeps. Check live held cards
+        // on the shorter interval so the durable retry delay can take effect.
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
+        var nextFullSweep = DateTimeOffset.MinValue;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                await RunOnceAsync(stoppingToken);
+                var now = _time.GetUtcNow();
+                var catalogHoldsOnly = now < nextFullSweep;
+                if (!catalogHoldsOnly) nextFullSweep = now + interval;
+                await RecoverPushesAsync(catalogHoldsOnly, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

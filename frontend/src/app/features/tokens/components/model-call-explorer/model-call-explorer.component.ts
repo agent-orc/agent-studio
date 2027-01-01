@@ -4,7 +4,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signa
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { firstValueFrom, fromEvent } from 'rxjs';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
-import { routeSegmentOf } from '../../../../services/url-hash.util';
+import { routeSegmentOf } from '../../../../core/navigation/url-hash.util';
 import { ModelCallSavedScopes } from './model-call-saved-scopes';
 import { modelCallScopeFromHash, modelCallScopeHash } from '../../model-call-navigation';
 import { ModelCallOverviewComponent } from './model-call-overview/model-call-overview.component';

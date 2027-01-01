@@ -1,0 +1,41 @@
+@if (app(); as app) {
+  <div class="sub-app" data-testid="sub-app-root" [attr.data-sub-app]="app.id" [class.sub-app--subject]="bar.subject()">
+    <header class="sub-app__bar">
+      <svg class="sub-app__icon" viewBox="0 0 24 24" aria-hidden="true">
+        @for (d of app.icon; track $index) { <path [attr.d]="d" /> }
+      </svg>
+      <div class="sub-app__title">
+        <div class="sub-app__heading">
+          <h1 class="sub-app__name" data-testid="sub-app-name">{{ app.name }}</h1>
+          <ng-container [ngTemplateOutlet]="bar.subject()" />
+        </div>
+        @if (trial(); as detail) {
+          <app-status-indicator tone="info" label="Experiment" testId="sub-app-state" [detail]="detail" [compact]="true" />
+        }
+      </div>
+      <ng-container [ngTemplateOutlet]="bar.navigation()" />
+      <div #control class="sub-app__studio" role="group" aria-label="Back to Studio">
+        <button type="button" class="btn sub-app__back" data-testid="sub-app-studio" (click)="leave()">Studio</button>
+        <button type="button" class="btn sub-app__options" data-testid="sub-app-studio-options"
+                aria-label="Start options" aria-haspopup="menu" [attr.aria-expanded]="menuOpen()"
+                (click)="menuOpen.update(open => !open)">
+          <app-studio-icon name="chevronDown" [size]="14" />
+        </button>
+        <app-menu [items]="menuItems()" [open]="menuOpen()" [anchorEl]="control" placement="below"
+                  testIdPrefix="sub-app-studio-menu" ariaLabel="Start options" [minWidth]="240"
+                  (itemClick)="toggleOpenAtStart()" (closeRequest)="menuOpen.set(false)" />
+      </div>
+    </header>
+    <main #page class="sub-app__page" data-testid="sub-app-page" tabindex="-1">
+      @if (component(); as page) {
+        <ng-container *ngComponentOutlet="page" />
+      } @else if (loadFailed()) {
+        <app-empty-state title="This page could not be loaded" testid="sub-app-error" role="alert">
+          <button type="button" class="btn" data-testid="sub-app-retry" (click)="retry()">Try again</button>
+        </app-empty-state>
+      } @else {
+        <app-loading-surface kind="list" [label]="'Loading ' + app.name" />
+      }
+    </main>
+  </div>
+}

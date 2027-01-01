@@ -103,6 +103,20 @@ public sealed class CycleTimePerformanceTests
                         new BatchGateExecutionFact("Synthetic", batchId, "run", new string('b', 40), "Ok", "host",
                             done.AddSeconds(10), done.AddSeconds(50), 10000, 0, "gate.log"));
                 }
+                // AGT-5393: every card also carries its integration lane events with a stored wait reason.
+                var lane = created.AddHours(1).AddMinutes(20);
+                File.WriteAllLines(Path.Combine(folder, IntegrationLaneEvents.FileName), new[]
+                {
+                    new IntegrationLaneEvent("Synthetic", key, 1, lane, "enqueued"),
+                    new IntegrationLaneEvent("Synthetic", key, 1, lane, IntegrationLaneWaitReasons.EventKind,
+                        WaitReason: IntegrationLaneWaitReasons.OtherDelivery, BlockingJobId: "PERF-0000"),
+                    new IntegrationLaneEvent("Synthetic", key, 1, lane.AddSeconds(20), "dequeued"),
+                    new IntegrationLaneEvent("Synthetic", key, 1, lane.AddSeconds(22), "merge-lock-acquired"),
+                    new IntegrationLaneEvent("Synthetic", key, 1, lane.AddSeconds(25), "gate-requested"),
+                    new IntegrationLaneEvent("Synthetic", key, 1, lane.AddSeconds(45), "gate-finished"),
+                    new IntegrationLaneEvent("Synthetic", key, 1, lane.AddSeconds(50), "ready-to-publish"),
+                    new IntegrationLaneEvent("Synthetic", key, 1, lane.AddSeconds(55), "published"),
+                }.Select(e => JsonSerializer.Serialize(e)));
                 for (var extra = 0; extra < 33; extra++)
                     events.Add(new TimelineEvent { Ts = created.AddMinutes(extra + 1), Kind = TimelineEventKinds.AgentRunStarted });
                 File.WriteAllLines(Path.Combine(folder, "logs", "timeline.jsonl"),
@@ -148,7 +162,9 @@ public sealed class CycleTimePerformanceTests
             Assert.Equal(250, cold.Coverage.TasksInWindow);
             Assert.Equal(cold.Coverage.TasksInWindow, indexWarmCold.Coverage.TasksInWindow);
             Assert.Equal(cold.Coverage.TasksInWindow, warm.Coverage.TasksInWindow);
-            var line = $"Synthetic store: 2,100 tasks, 250 completed in 7d, 40 ledger rows/task; 4,200 token calls from the cached token snapshot; 2,100 live review projections; 2,100 gate logs; 64 batch-store files. "
+            // The 16 batch members spend their lane minute in the batch gate, which outranks the lane wait.
+            Assert.Equal(234, cold.IntegrationLane!.Wait.Count);
+            var line = $"Synthetic store: 2,100 tasks, 250 completed in 7d, 40 ledger rows/task, 8 lane events/task; 4,200 token calls from the cached token snapshot; 2,100 live review projections; 2,100 gate logs; 64 batch-store files. "
                 + $"Cold including index {coldMs:F1} ms; cold with warm index {indexWarmColdMs:F1} ms; warm {warmMs:F1} ms; uncached project build with warm task/evidence memos {memoWarmMs:F1} ms.";
             _output.WriteLine(line);
             var results = Environment.GetEnvironmentVariable("JOB_RESULTS_DIR");

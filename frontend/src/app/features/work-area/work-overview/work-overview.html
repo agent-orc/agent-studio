@@ -1,0 +1,218 @@
+<section class="work-overview" data-testid="work-overview" [attr.aria-label]="'Overview of ' + scopeName()">
+  <header class="work-overview__head">
+    <p class="work-overview__meta" data-testid="work-overview-meta">
+      <span data-testid="work-overview-scope">{{ scopeName() }}</span> ·
+      <app-first-load [read]="projectBoard" kind="line" label="card counts">{{ projectsWithCards() }} projects with cards · {{ summary().total }} open cards</app-first-load>
+    </p>
+    <div class="work-overview__actions">
+      <button type="button" class="work-btn" data-testid="work-overview-open-board" (click)="openBoard.emit()">Open taskboard</button>
+      @if (operator()) {
+        <a class="work-btn work-btn--primary" href="#/decisions" data-testid="work-overview-decide">Decide {{ boardKnown() ? escalated().length : '' }} escalations</a>
+      }
+    </div>
+  </header>
+
+  <div class="work-needs" data-testid="work-overview-needs">
+    <div class="work-need">
+      <a class="work-tile" [class.work-tile--acute]="escalated().length > 0" [attr.href]="linkUnlessFailed(board, decideHref())" data-testid="work-tile-escalated">
+        <span class="work-tile__top">
+          <span class="work-tile__label">{{ laneName('5e-escalated') }}</span>
+          @if (escalated().length > 0) { <app-status-indicator tone="danger" label="Needs you" [compact]="true" /> }
+        </span>
+        <app-first-load [read]="board" [label]="laneName('5e-escalated')">
+          <span class="work-tile__value" data-testid="work-tile-escalated-value">{{ escalated().length }}</span>
+          <span class="work-tile__sub">
+            @if (oldestEscalated(); as task) { Oldest {{ reference(task) }} · {{ age(task, now()) }} } @else { Nothing escalated }
+          </span>
+          @if (escalatedReason(); as reason) { <span class="work-tile__reason">{{ reason.text }}</span> }
+        </app-first-load>
+      </a>
+      @if (escalatedReason(); as reason) {
+        <app-technical-details [stored]="reason.stored" [shown]="reason.text" [card]="reason.card" />
+      }
+    </div>
+    <div class="work-need">
+      <a class="work-tile" [class.work-tile--attention]="humanReview().length > 0" [attr.href]="linkUnlessFailed(board, decideHref())" data-testid="work-tile-human-review">
+        <span class="work-tile__top">
+          <span class="work-tile__label">{{ laneName('5-human-review') }}</span>
+          @if (humanReview().length > 0) { <app-status-indicator tone="warning" label="Accept" [compact]="true" /> }
+        </span>
+        <app-first-load [read]="board" [label]="laneName('5-human-review')">
+          <span class="work-tile__value" data-testid="work-tile-human-review-value">{{ humanReview().length }}</span>
+          <span class="work-tile__sub">
+            @if (oldestHumanReview(); as task) { Oldest {{ reference(task) }} · waiting {{ age(task, now()) }} } @else { Nothing waiting }
+          </span>
+          @if (reviewReason(); as reason) { <span class="work-tile__reason">{{ reason.text }}</span> }
+        </app-first-load>
+      </a>
+      @if (reviewReason(); as reason) {
+        <app-technical-details [stored]="reason.stored" [shown]="reason.text" [card]="reason.card" />
+      }
+    </div>
+    @if (operator()) {
+      @let inWindow = changesInWindow();
+      <a class="work-tile" [attr.href]="linkUnlessFailed(changes, '#/decisions/changes')" data-testid="work-tile-changes">
+        <span class="work-tile__top">
+          <span class="work-tile__label">Changes in their window</span>
+          @if (inWindow > 0) {
+            <app-status-indicator tone="info" label="Watch" [compact]="true" />
+          }
+        </span>
+        <app-first-load [read]="changes" label="changes in their window">
+          <span class="work-tile__value">{{ inWindow }}</span>
+          <span class="work-tile__sub">{{ changeReadCapped() ? 'In the latest 500 records' : 'Open measurement windows' }}</span>
+        </app-first-load>
+      </a>
+      @let tally = departments();
+      @if (tally || departmentsRead().loadedAt() === null) {
+        <a class="work-tile" [attr.href]="linkUnlessFailed(departmentsRead(), '#/workspace/team/departments')" data-testid="work-tile-departments">
+          <span class="work-tile__top">
+            <span class="work-tile__label">Departments</span>
+            @if (tally?.total) {
+              <app-status-indicator [tone]="departmentStatus[tally!.worst].tone"
+                [label]="departmentStatus[tally!.worst].label" [compact]="true" />
+            }
+          </span>
+          <app-first-load [read]="departmentsRead()" label="departments">
+            <span class="work-tile__value">{{ tally?.good }}<span class="work-tile__of"> / {{ tally?.total }} good</span></span>
+            <span class="work-tile__sub">Watch {{ tally?.watch }} · Bad {{ tally?.bad }} · No report {{ tally?.pending }}</span>
+          </app-first-load>
+        </a>
+      }
+    }
+  </div>
+
+  <section class="work-panel" data-testid="work-overview-open">
+    <header class="work-panel__head work-panel__head--open">
+      <div>
+        <h2 class="work-panel__title">{{ boardKnown() ? summary().total + ' open cards' : 'Open cards' }}</h2>
+        <p class="work-panel__sub" data-testid="work-overview-open-sum">
+          <app-first-load [read]="projectBoard" kind="line" label="open cards by lane">{{ groupSum() }} · completed in {{ recentDays }} days {{ table().totals.completedRecent }}</app-first-load>
+        </p>
+      </div>
+      @if (liveRelease(); as release) {
+        @if (release.version || release.commit) {
+          <div class="work-live" data-testid="work-overview-deploy">
+            <app-status-indicator tone="success" label="Live" [compact]="true" />
+            <span>Deploy @if (release.version) { {{ release.version }}@if (release.commit) { · } }@if (release.commit) {
+              <span class="work-live__sha" tabindex="0" [appTooltip]="release.commit">{{ release.commit.slice(0, 9) }}</span>
+            }</span>
+            @if (release.sinceUtc && release.timeBasis !== 'build-baseline') {
+              <span>{{ release.timeBasis === 'deploy' ? 'Since' : 'First observed' }}
+                <time [attr.datetime]="release.sinceUtc">{{ release.sinceUtc | date:'MMM d, HH:mm':'UTC' }} UTC</time>
+              </span>
+            }
+          </div>
+        }
+      }
+    </header>
+    <app-first-load [read]="board" label="open cards"><app-work-sum-bar [summary]="summary()" /></app-first-load>
+  </section>
+
+  <div class="work-grid" [class.work-grid--reports]="operator()">
+    @if (operator()) {
+      <app-work-department-reports [reports]="departmentReports()" [scope]="scopeName()" [read]="departmentsRead()" />
+    }
+    <div class="work-overview__aside" [class.work-overview__aside--inline]="!operator()">
+      <section class="work-panel" data-testid="work-overview-running">
+        <header class="work-panel__head">
+          <div>
+            <h2 class="work-panel__title">Running now</h2>
+            <p class="work-panel__sub" data-testid="work-overview-running-sum">
+              <app-first-load [read]="board" kind="line" label="running cards">{{ runningSum() }}</app-first-load>
+            </p>
+          </div>
+        </header>
+        <app-first-load [read]="board" kind="list" label="running cards">
+          @if (running().length) {
+            <ul class="work-rows">
+              @for (task of running(); track trackTask(task)) {
+                <li class="work-row" data-testid="work-overview-running-row">
+                  <a class="work-row__key" [href]="'#/tasks/' + reference(task)">{{ reference(task) }}</a>
+                  <span class="work-row__main">
+                    <span class="work-row__title">{{ task.title || task.id }}</span>
+                    <span class="work-row__meta">
+                      <span class="work-lane-dot" [attr.data-lane-tone]="laneTone(task.state)" aria-hidden="true"></span>
+                      {{ laneName(task.state) }} · {{ task.projectName }}
+                      <app-model-level-indicator [model]="task.model" [cliType]="task.cliType" [thinkingLevel]="task.thinkingLevel ?? null" />
+                    </span>
+                  </span>
+                  <span class="work-row__age">{{ age(task, now()) }}</span>
+                </li>
+              }
+            </ul>
+          } @else {
+            <p class="work-panel__empty">Nothing runs right now.</p>
+          }
+        </app-first-load>
+      </section>
+
+      <section class="work-panel" data-testid="work-overview-completed">
+        <header class="work-panel__head">
+          <div>
+            <h2 class="work-panel__title">Completed per day</h2>
+            <p class="work-panel__sub" data-testid="work-overview-completed-sum">
+              Cards now in {{ laneName('6-completed') }} by day@if (boardKnown()) {; sum {{ daysTotal() }}}. Archived cards are not counted.
+            </p>
+          </div>
+        </header>
+        <app-first-load [read]="board" kind="list" label="completed cards per day">
+          <div class="work-days" role="img" [attr.aria-label]="'Completed per day, sum ' + daysTotal()">
+            @for (day of days(); track day.date) {
+              <div class="work-day" data-testid="work-overview-day">
+                <span class="work-day__count" data-testid="work-overview-day-count">{{ day.count }}</span>
+                <span class="work-day__track"><span class="work-day__bar" [style.height.%]="barHeight(day.count)"></span></span>
+                <span class="work-day__date">{{ dayLabel(day.date) }}</span>
+              </div>
+            }
+          </div>
+        </app-first-load>
+      </section>
+    </div>
+  </div>
+
+  <div class="work-grid work-grid--even">
+    <section class="work-panel" data-testid="work-overview-changes">
+      <header class="work-panel__head">
+        <div>
+          <h2 class="work-panel__title">Recent changes</h2>
+          <p class="work-panel__sub">Change records of the last {{ recentChangeDays }} days, newest first</p>
+        </div>
+        @if (operator()) { <a class="work-link" href="#/decisions/changes">All changes →</a> }
+      </header>
+      <app-first-load [read]="changes" kind="list" label="recent changes">
+        <ul class="work-rows">
+          @for (entry of recentChanges(); track entry.decisionId) {
+            <li class="work-change" data-testid="work-overview-change">
+              <span class="work-change__top">
+                <span class="work-change__id">{{ entry.decisionId }}</span>
+                <app-status-indicator [tone]="entry.kind === 'team-change' ? 'neutral' : 'info'" [compact]="true"
+                  [label]="kindLabel(entry)" />
+              </span>
+              <a class="work-change__title" [href]="'#/decisions/' + entry.decisionId">{{ entry.question }}</a>
+              <span class="work-row__meta">{{ actor(entry) }} · {{ changeDate(entry) }}</span>
+            </li>
+          } @empty {
+            <li class="work-panel__empty">No change recorded in the last 30 days.</li>
+          }
+        </ul>
+      </app-first-load>
+    </section>
+    @if (operator()) {
+      <app-work-capacity class="work-panel" />
+    }
+  </div>
+
+  <section class="work-panel" data-testid="work-overview-projects">
+    <header class="work-panel__head">
+      <div>
+        <h2 class="work-panel__title">Projects</h2>
+        <p class="work-panel__sub">Open cards per project@if (projectBoard.loadedAt() !== null) {; the sum of the Open column is {{ table().totals.open }}}</p>
+      </div>
+      <a class="work-link" href="#/projects">Projects →</a>
+    </header>
+    <app-first-load [read]="projectBoard" kind="list" label="projects">
+      <app-work-project-table [table]="table()" (openProject)="openProject.emit($event)" />
+    </app-first-load>
+  </section>
+</section>

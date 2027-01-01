@@ -34,7 +34,7 @@ public sealed class CliQuotaFallbackServiceTests : IDisposable
 
         Assert.True(result.IsFallback);
         Assert.Equal(CliTypes.Codex, result.CliType);
-        Assert.Equal(ModelIds.Gpt6Sol, result.Model);
+        Assert.Equal(ModelIds.Gpt62Sol, result.Model);
         Assert.Equal("medium", result.ThinkingLevel);
     }
 
@@ -196,7 +196,7 @@ public sealed class CliQuotaFallbackServiceTests : IDisposable
 
         Assert.True(decision.IsFallback);
         Assert.Equal(CliTypes.Codex, decision.CliType);
-        Assert.Equal(ModelIds.Gpt6Sol, decision.Model);
+        Assert.Equal(ModelIds.Gpt62Sol, decision.Model);
         Assert.Equal("medium", decision.ThinkingLevel);
         Assert.Equal("catalogue", decision.FallbackSource);
         Assert.Equal(new ModelEquivalenceCatalog(TokenTestServices.Pricing()).Version, decision.CatalogueVersion);

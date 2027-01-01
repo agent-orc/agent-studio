@@ -13,9 +13,12 @@ public sealed record OperatorHostAcceptance(string Cli, string Model, string Sta
 /// is null when the role does not report one (an older runner).
 /// <see cref="Reason"/> (AGT-4234) names what closed a closed gate, one of
 /// <see cref="ClaimGateReasons"/>; null while open or from an older runner.
+/// An open gate reads <c>worker-throttled</c> while <see cref="ThrottledWorker"/>
+/// (AGT-5623) alone explains the host's memory pressure.
 /// </summary>
 public sealed record OperatorHostLoadGate(string? State, double? LoadPerCore, double? Threshold,
-    string? ThresholdSource, DateTime? Since, long? SustainedSeconds, DateTime? ObservedAt, string? Reason = null);
+    string? ThresholdSource, DateTime? Since, long? SustainedSeconds, DateTime? ObservedAt, string? Reason = null,
+    string? ThrottledWorker = null);
 
 /// <summary>
 /// AGT-4781: the facts of one runner role that <c>/api/clients</c> and the
@@ -25,7 +28,8 @@ public sealed record OperatorHostLoadGate(string? State, double? LoadPerCore, do
 public sealed record OperatorHostRunner(string RunnerId, string Name, string HostId, string Kind,
     string InstanceId, string RunnerVersion, DateTime RegisteredAt, DateTime LastSeenAt, int? ActiveSlots,
     int? RoleMaxParallelism, double? CentralClaimMaxLoadPerCore, OperatorHostLoadGate LoadGate,
-    IReadOnlyList<OperatorHostAcceptance> Acceptance, RunnerClaimHoldDto? ClaimHold = null);
+    IReadOnlyList<OperatorHostAcceptance> Acceptance, RunnerClaimHoldDto? ClaimHold = null,
+    HostCodingPause? CodingPause = null);
 
 public static class OperatorHostsEndpoints
 {
@@ -34,19 +38,19 @@ public static class OperatorHostsEndpoints
     public static void MapOperatorHostsEndpoints(this WebApplication app)
     {
         app.MapGet("/api/operator/hosts", (V1ReviewExecutorRegistry registry, ClientIdentityStore clients,
-            TimeProvider clock) =>
+            HostPreparationPauses pauses, TimeProvider clock) =>
         {
             var now = clock.GetUtcNow().UtcDateTime;
             return Results.Ok(new
             {
                 observedAtUtc = now,
-                runners = Project(registry.ListCapabilitySnapshots(), id => clients.Find(id)?.RunnerClaimMaxLoadPerCore, now),
+                runners = Project(registry.ListCapabilitySnapshots(), id => clients.Find(id)?.RunnerClaimMaxLoadPerCore, now, pauses.Of),
             });
         });
     }
 
     internal static IReadOnlyList<OperatorHostRunner> Project(IEnumerable<RunnerCapabilitySnapshotDto> snapshots,
-        Func<string, double?> centralThreshold, DateTime now)
+        Func<string, double?> centralThreshold, DateTime now, Func<string, HostCodingPause?>? codingPause = null)
         => snapshots.Select(snapshot =>
         {
             var gate = snapshot.Telemetry?.ClaimLoadGate;
@@ -57,12 +61,13 @@ public static class OperatorHostsEndpoints
                 new OperatorHostLoadGate(gate?.State,
                     gate?.LoadPerCore ?? (telemetry is { Load1: { } load, CpuCores: > 0 } ? Math.Round(load / telemetry.CpuCores, 2) : null),
                     gate?.Threshold, gate?.ThresholdSource, gate?.Since, gate?.SustainedSeconds, telemetry?.ObservedAt,
-                    gate?.Reason),
+                    gate?.Reason, gate?.ThrottledWorker),
                 snapshot.Capabilities.Where(capability => capability.Key.StartsWith(AcceptancePrefix, StringComparison.Ordinal))
                     .Select(capability => Acceptance(capability, now)).OfType<OperatorHostAcceptance>()
                     .OrderBy(item => item.Cli, StringComparer.Ordinal).ThenBy(item => item.Model, StringComparer.Ordinal)
                     .ToArray(),
-                telemetry?.ClaimHold is { } hold && hold.IsFresh(now) ? hold : null);
+                telemetry?.ClaimHold is { } hold && hold.IsFresh(now) ? hold : null,
+                codingPause?.Invoke(snapshot.RunnerId));
         }).ToArray();
 
     private static OperatorHostAcceptance? Acceptance(CapabilityHealthDto capability, DateTime now)

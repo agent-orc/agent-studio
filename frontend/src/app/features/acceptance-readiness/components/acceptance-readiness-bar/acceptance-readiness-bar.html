@@ -1,7 +1,7 @@
-<section class="readiness-bar" data-testid="acceptance-readiness-bar" aria-label="Acceptance readiness">
+<section class="readiness-bar" [class.readiness-bar--error]="store.error()" data-testid="acceptance-readiness-bar" aria-label="Acceptance readiness">
   <div class="readiness-bar__summary">
     @if (store.error(); as error) {
-      <app-status-indicator tone="danger" label="Readiness check failed" [detail]="error" [wrap]="true"
+      <app-status-indicator tone="danger" label="Readiness check failed" [detail]="error" [compact]="true" [wrap]="true"
                             testId="acceptance-readiness-error" />
     } @else if (store.checked()) {
       <span class="readiness-bar__count" data-testid="acceptance-readiness-summary">

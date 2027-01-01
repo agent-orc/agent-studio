@@ -71,6 +71,7 @@ public sealed class GitStateIndexService : BackgroundService
     private readonly ILogger _logger;
     private readonly GitStateIndexOptions _options;
     private readonly TimeProvider _timeProvider;
+    private readonly TimeProvider _timerProvider;
     private readonly Func<string, string> _settingsVersion;
     private readonly Func<TaskInfo, bool>? _hasCurrentPassedReview;
     private readonly SemaphoreSlim _repoSlots;
@@ -83,6 +84,8 @@ public sealed class GitStateIndexService : BackgroundService
     private readonly TaskCompletionSource _restoration = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private const string SweepConfigUnavailable = "unavailable";
     private const string SweepConfigSourcesChanged = "sources-changed";
+    private static readonly TimeSpan RefreshDebounceLimit = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan NoRunWarningDelay = TimeSpan.FromMinutes(5);
 
     /// <summary>
     /// AGT-3753: consecutive superseded runs after which a run publishes what
@@ -213,7 +216,8 @@ public sealed class GitStateIndexService : BackgroundService
         Func<string, IReadOnlyList<string>>? fingerprintBranches = null,
         string? producerId = null,
         GitCardFactProducer? cardFacts = null,
-        Func<TaskInfo, bool>? hasCurrentPassedReview = null)
+        Func<TaskInfo, bool>? hasCurrentPassedReview = null,
+        TimeProvider? timerProvider = null)
     {
         _scanner = scanner;
         _watcher = watcher;
@@ -223,6 +227,7 @@ public sealed class GitStateIndexService : BackgroundService
         _logger = logger;
         _options = options;
         _timeProvider = timeProvider;
+        _timerProvider = timerProvider ?? TimeProvider.System;
         _settingsVersion = settingsVersion ?? (_ => "");
         _hasCurrentPassedReview = hasCurrentPassedReview;
         _originStore = originStore;
@@ -247,8 +252,9 @@ public sealed class GitStateIndexService : BackgroundService
 
     /// <summary>
     /// Per-repository status for the Admin git-telemetry surface: the last
-    /// successful index timestamp (null before the first run completes) and
-    /// whether a run is currently in flight for it.
+    /// successful index timestamp (which can come from the fact store),
+    /// whether a run is in flight, and when its first run acquired a slot
+    /// in this process.
     /// </summary>
     public IReadOnlyList<GitStateRepositoryStatus> GetRepositoryStatuses(TimeProvider? timeProvider = null)
     {
@@ -274,7 +280,8 @@ public sealed class GitStateIndexService : BackgroundService
                         state.StoreGeneration,
                         state.ConfigGeneration,
                         state.ProducerEpoch,
-                        SpawnsPerMinute(state, now));
+                        SpawnsPerMinute(state, now),
+                        state.FirstRunStartedAt);
                 }
             })
             .OrderBy(status => status.ProjectName, StringComparer.OrdinalIgnoreCase)
@@ -283,22 +290,22 @@ public sealed class GitStateIndexService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var startedAt = _timerProvider.GetTimestamp();
         try
         {
-            OpenFactStore();
-            DiscoverRepositories();
-        }
-        finally { _restoration.TrySetResult(); }
-        _watcher.OnJobChanged += OnTaskChanged;
-        _watcher.OnPathChanged += OnTaskSidecarChanged;
-        try
-        {
-            foreach (var state in _repos.Values) RequestRefreshCore(state, "startup");
+            try
+            {
+                OpenFactStore();
+                DiscoverRepositories(startedAt);
+            }
+            finally { _restoration.TrySetResult(); }
+            _watcher.OnJobChanged += OnTaskChanged;
+            _watcher.OnPathChanged += OnTaskSidecarChanged;
 
             using var timer = new PeriodicTimer(_options.SweepInterval);
             while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
             {
-                await SweepAsync(stoppingToken).ConfigureAwait(false);
+                await SweepAsync(startedAt, stoppingToken).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -336,7 +343,7 @@ public sealed class GitStateIndexService : BackgroundService
             outcome, _factStore.DatabasePath ?? "none");
     }
 
-    private void DiscoverRepositories()
+    private void DiscoverRepositories(long startedAt)
     {
         var configured = _scanner.GetWatchPaths();
         foreach (var existing in _repos.Values)
@@ -370,6 +377,14 @@ public sealed class GitStateIndexService : BackgroundService
                 _cardFacts?.Register(entry.Name, entry.Path, repositoryPath, () => RequestRefreshCore(state, "facts"));
                 Restore(state);
                 SetupWatcher(state);
+                lock (state.Gate)
+                {
+                    var warningIn = NoRunWarningDelay - _timerProvider.GetElapsedTime(startedAt);
+                    state.NoRunWarningTimer = _timerProvider.CreateTimer(_ => WarnIfNoRun(state), null,
+                        warningIn > TimeSpan.Zero ? warningIn : TimeSpan.Zero, Timeout.InfiniteTimeSpan);
+                    state.ReadyToSchedule = true;
+                    RequestRefreshCore(state, "startup");
+                }
             }
         }
     }
@@ -650,9 +665,9 @@ public sealed class GitStateIndexService : BackgroundService
         }
     }
 
-    private async Task SweepAsync(CancellationToken stoppingToken)
+    private async Task SweepAsync(long startedAt, CancellationToken stoppingToken)
     {
-        DiscoverRepositories();
+        DiscoverRepositories(startedAt);
         SidecarFileGeneration.Repair(256);
         // Task facts come from the published folder index. The Git sweep must
         // never force a workspace-wide raw scan on its 45-second cadence.
@@ -760,7 +775,8 @@ public sealed class GitStateIndexService : BackgroundService
 
     /// <summary>
     /// Debounces a trigger for one repository (a burst of ref-file writes or
-    /// task-folder events collapses to one run after a quiet window), and
+    /// task-folder events collapses to one run after a quiet window), caps
+    /// each pending refresh's debounce so continuous events cannot defer it, and
     /// single-flights it against a run already executing: a trigger that
     /// arrives mid-run does not start a second one, it marks a rerun that
     /// fires immediately once the in-flight run finishes.
@@ -769,7 +785,7 @@ public sealed class GitStateIndexService : BackgroundService
     {
         lock (state.Gate)
         {
-            if (state.Disposed) return;
+            if (state.Disposed || !state.ReadyToSchedule) return;
             if (state.NextTimeoutAttemptAt is { } retryAt && _timeProvider.GetUtcNow() < retryAt)
                 return;
             // A task event or queued fact work does not supersede a run in flight.
@@ -781,8 +797,16 @@ public sealed class GitStateIndexService : BackgroundService
                 return;
             }
             state.PendingTrigger = trigger;
-            state.DebounceTimer ??= new Timer(_ => Dispatch(state), null, Timeout.Infinite, Timeout.Infinite);
-            state.DebounceTimer.Change(_options.Debounce, Timeout.InfiniteTimeSpan);
+            var delay = _options.Debounce;
+            var now = _timerProvider.GetTimestamp();
+            state.FirstRefreshRequestedAt ??= now;
+            var remaining = RefreshDebounceLimit - _timerProvider.GetElapsedTime(state.FirstRefreshRequestedAt.Value, now);
+            // Once the deadline is due, leave the already armed callback alone.
+            if (remaining <= TimeSpan.Zero) return;
+            if (delay > remaining) delay = remaining;
+            state.DebounceTimer ??= _timerProvider.CreateTimer(_ => Dispatch(state), null,
+                Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            state.DebounceTimer.Change(delay, Timeout.InfiniteTimeSpan);
         }
     }
 
@@ -791,9 +815,11 @@ public sealed class GitStateIndexService : BackgroundService
         string trigger;
         lock (state.Gate)
         {
-            trigger = state.PendingTrigger ?? "unknown";
+            if (state.Disposed || state.PendingTrigger is not { } pending) return;
+            trigger = pending;
             state.PendingTrigger = null;
-            if (state.Disposed) return;
+            state.FirstRefreshRequestedAt = null;
+            state.DebounceTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             if (Interlocked.CompareExchange(ref state.Running, 1, 0) != 0)
             {
                 state.RerunRequested = true;
@@ -819,6 +845,15 @@ public sealed class GitStateIndexService : BackgroundService
         var run = new RunContext();
         try
         {
+            lock (state.Gate)
+            {
+                if (!state.Disposed && state.FirstRunStartedAt is null)
+                {
+                    state.FirstRunStartedAt = _timeProvider.GetUtcNow();
+                    state.NoRunWarningTimer?.Dispose();
+                    state.NoRunWarningTimer = null;
+                }
+            }
             using (GitProcessTelemetry.BeginRequest("git-index-run", _logger, includeNested: true, _timeProvider))
             {
                 try
@@ -849,16 +884,27 @@ public sealed class GitStateIndexService : BackgroundService
             _repoSlots.Release();
             var elapsedMs = stopwatch.ElapsedMilliseconds;
             var report = new GitIndexRunReport(state.ProjectName, trigger, run.Outcome, spawns,
-                elapsedMs, run.ConfigCaptured, run.Attempted?.Version, commands, processFailure, run.Error);
+                elapsedMs, run.ConfigCaptured, run.Attempted?.Version, commands, processFailure, run.Error,
+                run.Timer.ToSteps(), run.CardRowsWritten, run.CardRowsDeleted);
             _logger.LogInformation(
-                "git-index-run repository={Repository} spawns={Spawns} ms={ElapsedMs} trigger={Trigger} outcome={Outcome} inputVersion={InputVersion} commands=[{Commands}] processFailure={ProcessFailure} error={Error}",
+                "git-index-run repository={Repository} spawns={Spawns} ms={ElapsedMs} trigger={Trigger} outcome={Outcome} inputVersion={InputVersion} readTasksMs={ReadTasksMs} captureInputMs={CaptureInputMs} projectionMs={ProjectionMs} cardFactPassMs={CardFactPassMs} storePublishMs={StorePublishMs} cardRowsWritten={CardRowsWritten} cardRowsDeleted={CardRowsDeleted} commands=[{Commands}] processFailure={ProcessFailure} error={Error}",
                 report.ProjectName, report.Spawns, report.ElapsedMs, report.Trigger, report.Outcome,
-                report.InputVersion, report.Commands, report.ProcessFailure, report.Error);
-            if (elapsedMs >= _options.SlowRunWarnMs.TotalMilliseconds)
+                report.InputVersion, report.Steps.ReadTasksMs, report.Steps.CaptureInputMs,
+                report.Steps.ProjectionMs, report.Steps.CardFactPassMs, report.Steps.StorePublishMs,
+                report.CardRowsWritten, report.CardRowsDeleted,
+                report.Commands, report.ProcessFailure, report.Error);
+            if (elapsedMs >= _options.SlowRunWarnMs.TotalMilliseconds && slowest is null)
+            {
+                var slowestStep = report.Steps.Slowest();
+                _logger.LogWarning(
+                    "git-index-run-slow repository={Repository} ms={ElapsedMs} slowestStep={Step} slowestMs={SlowMs}",
+                    state.ProjectName, elapsedMs, slowestStep?.Step ?? "n/a", slowestStep?.Ms ?? 0);
+            }
+            else if (elapsedMs >= _options.SlowRunWarnMs.TotalMilliseconds)
             {
                 _logger.LogWarning(
                     "git-index-run-slow repository={Repository} ms={ElapsedMs} slowestCommand={Command} slowestCount={Count} slowestMs={SlowMs}",
-                    state.ProjectName, elapsedMs, slowest?.Command ?? "n/a", slowest?.Count ?? 0, slowest?.Ms ?? 0);
+                    state.ProjectName, elapsedMs, slowest!.Value.Command, slowest.Value.Count, slowest.Value.Ms);
             }
             RecordRunHealth(state, run.Outcome, spawns, slowest);
             try
@@ -889,6 +935,15 @@ public sealed class GitStateIndexService : BackgroundService
         }
     }
 
+    private void WarnIfNoRun(RepoState state)
+    {
+        lock (state.Gate)
+        {
+            if (state.Disposed || state.FirstRunStartedAt is not null) return;
+        }
+        _logger.LogWarning("git-index-no-run-since-start repository={Repository}", state.ProjectName);
+    }
+
     /// <summary>
     /// One index run: observe the inputs from files, confirm a restored
     /// generation or skip an unchanged one, else compute, publish to the store
@@ -909,12 +964,16 @@ public sealed class GitStateIndexService : BackgroundService
         // Await it without occupying a worker or recording a blocking refresh
         // wait while the host is starting other services.
         await _scanner.WaitForFirstPublicationAsync(deadline.Token).ConfigureAwait(false);
-        var tasksForRepo = TaskProjectionCards.Select(ReadTasks(state), _logger);
+        TaskInfo[] tasksForRepo;
+        using (run.Timer.Measure(GitIndexRunStep.ReadTasks))
+            tasksForRepo = TaskProjectionCards.Select(ReadTasks(state), _logger);
         SidecarFileGeneration.Repair();
         var effectiveConfig = ResolveConfig(state, run);
         PublishOrigin(state, effectiveConfig);
         using var configScope = GitConfigScope.Begin(state.RepositoryPath, effectiveConfig.OriginUrl);
-        var input = CaptureInput(state, tasksForRepo, effectiveConfig.Signature);
+        RepoInput input;
+        using (run.Timer.Measure(GitIndexRunStep.CaptureInput))
+            input = CaptureInput(state, tasksForRepo, effectiveConfig.Signature);
         run.Attempted = input;
         var restoreChecked = TryConfirmRestored(state, input, out var confirmed);
         if (confirmed) return "confirmed";
@@ -922,17 +981,24 @@ public sealed class GitStateIndexService : BackgroundService
         if (changeDriven && !restoreChecked
             && (Volatile.Read(ref state.LastErrorReason) is null && input == state.LastPublishedInput
                 || trigger == "task-event" && input == state.LastFailedInput))
-            return PassWithoutGeneration(state, tasksForRepo, deadline.Token);
+            return PassWithoutGeneration(state, tasksForRepo, run, deadline.Token);
         if (changeDriven || restoreChecked)
             _projectionCache.MarkRefreshing(state.WatchPath);
         long invalidation;
         lock (state.Gate) invalidation = state.InvalidationVersion;
-        var projection = await _buildProjection(tasksForRepo)
-            .WaitAsync(deadline.Token).ConfigureAwait(false);
+        TaskListGitProjection projection;
+        using (run.Timer.Measure(GitIndexRunStep.Projection))
+            projection = await _buildProjection(tasksForRepo)
+                .WaitAsync(deadline.Token).ConfigureAwait(false);
         // Compare like with like: the input was captured from the
         // de-duplicated cards, so a raw re-read would differ whenever a
         // duplicate id exists and mark every run superseded forever.
-        var after = CaptureInput(state, TaskProjectionCards.Select(ReadTasks(state)), effectiveConfig.Signature);
+        TaskInfo[] tasksAfter;
+        using (run.Timer.Measure(GitIndexRunStep.ReadTasks))
+            tasksAfter = TaskProjectionCards.Select(ReadTasks(state));
+        RepoInput after;
+        using (run.Timer.Measure(GitIndexRunStep.CaptureInput))
+            after = CaptureInput(state, tasksAfter, effectiveConfig.Signature);
         lock (state.Gate)
         {
             var superseded = state.Disposed || after != input
@@ -969,15 +1035,20 @@ public sealed class GitStateIndexService : BackgroundService
 
         // S3: the card facts of this generation, computed before the publish
         // so they commit and swap with it.
-        var pass = _cardFacts?.Prepare(state.ProjectName, tasksForRepo, projection, deadline.Token);
+        GitCardFactPass? pass;
+        using (run.Timer.Measure(GitIndexRunStep.CardFactPass))
+            pass = _cardFacts?.Prepare(state.ProjectName, tasksForRepo, projection, deadline.Token);
         var gitStateAt = _timeProvider.GetUtcNow();
-        var stored = PublishToStore(state, input, effectiveConfig, projection, tasksForRepo, gitStateAt, pass?.Write);
+        bool stored;
+        using (run.Timer.Measure(GitIndexRunStep.StorePublish))
+            stored = PublishToStore(state, input, effectiveConfig, projection, tasksForRepo, gitStateAt,
+                pass?.Write, run);
         lock (state.Gate)
         {
             if (state.Disposed) return "disposed";
             state.FactsGeneration = stored ? state.StoreGeneration : state.FactsGeneration + 1;
             _projectionCache.SetSnapshot(state.WatchPath, projection, gitStateAt, input.Version);
-            if (pass is not null) _cardFacts!.Publish(pass, state.FactsGeneration, gitStateAt);
+            if (pass is not null) _cardFacts!.Publish(pass, state.FactsGeneration, gitStateAt, stored);
             state.LastIndexedAt = gitStateAt;
             state.LastPublishedInput = input;
             state.LastSweepSignature = input.Refs;
@@ -1004,11 +1075,14 @@ public sealed class GitStateIndexService : BackgroundService
     /// its facts under the current generation. Returns <c>unchanged</c> when it
     /// started no Git process, else <c>facts</c>.
     /// </summary>
-    private string PassWithoutGeneration(RepoState state, TaskInfo[] tasks, CancellationToken cancellationToken)
+    private string PassWithoutGeneration(RepoState state, TaskInfo[] tasks, RunContext run,
+        CancellationToken cancellationToken)
     {
         if (_cardFacts is null) return "unchanged";
         var projection = _projectionCache.ReadCacheOnly(tasks);
-        var pass = _cardFacts.Prepare(state.ProjectName, tasks, projection, cancellationToken);
+        GitCardFactPass? pass;
+        using (run.Timer.Measure(GitIndexRunStep.CardFactPass))
+            pass = _cardFacts.Prepare(state.ProjectName, tasks, projection, cancellationToken);
         if (pass is null) return "unchanged";
         _cardFacts.WriteWithoutGeneration(pass);
         long generation;
@@ -1120,7 +1194,8 @@ public sealed class GitStateIndexService : BackgroundService
     /// it costs restart persistence only and is logged and recorded.
     /// </summary>
     private bool PublishToStore(RepoState state, RepoInput input, GitEffectiveConfig config,
-        TaskListGitProjection projection, TaskInfo[] tasks, DateTimeOffset publishedAt, GitCardFactsWrite? cardFacts)
+        TaskListGitProjection projection, TaskInfo[] tasks, DateTimeOffset publishedAt, GitCardFactsWrite? cardFacts,
+        RunContext run)
     {
         if (_factStore is not { IsAvailable: true }) return false;
         long epoch;
@@ -1148,6 +1223,8 @@ public sealed class GitStateIndexService : BackgroundService
             if (result.Outcome == GitFactPublishOutcome.Published)
             {
                 lock (state.Gate) state.StoreGeneration = result.Generation;
+                run.CardRowsWritten = result.CardRowsWritten;
+                run.CardRowsDeleted = result.CardRowsDeleted;
                 return true;
             }
             else if (result.Outcome == GitFactPublishOutcome.RejectedStaleEpoch)
@@ -1324,6 +1401,7 @@ public sealed class GitStateIndexService : BackgroundService
         {
             state.Disposed = true;
             state.DebounceTimer?.Dispose();
+            state.NoRunWarningTimer?.Dispose();
             try { state.ActiveDeadline?.Cancel(); }
             catch (ObjectDisposedException ex)
             {
@@ -1347,12 +1425,16 @@ public sealed class GitStateIndexService : BackgroundService
         public string? LastSweepConfig;
         public string? LastSettingsVersion;
         public DateTimeOffset? LastIndexedAt;
+        public DateTimeOffset? FirstRunStartedAt;
         public readonly object Gate = new();
+        public bool ReadyToSchedule;
         public int Running;
         public bool RerunRequested;
         public string? RerunTrigger;
         public string? PendingTrigger;
-        public Timer? DebounceTimer;
+        public long? FirstRefreshRequestedAt;
+        public ITimer? DebounceTimer;
+        public ITimer? NoRunWarningTimer;
         public bool Disposed;
         public RepoInput? LastPublishedInput;
         public long InvalidationVersion;
@@ -1388,6 +1470,9 @@ public sealed class GitStateIndexService : BackgroundService
         public bool ConfigCaptured;
         public string Outcome = "failed";
         public string? Error;
+        public readonly GitIndexRunStepTimer Timer = new();
+        public int CardRowsWritten;
+        public int CardRowsDeleted;
     }
 
     private sealed record RepoInput(string RepositoryPath, GitRefSignature Refs, string RefFingerprint,
@@ -1412,11 +1497,13 @@ public sealed record GitStateRepositoryStatus(
     long FactGeneration = 0,
     long ConfigGeneration = 0,
     long ProducerEpoch = 0,
-    double SpawnsPerMinute = 0);
+    double SpawnsPerMinute = 0,
+    DateTimeOffset? FirstRunStartedAt = null);
 
 /// <summary>One finished index run, for tests and diagnostics.</summary>
 internal sealed record GitIndexRunReport(string ProjectName, string Trigger, string Outcome, int Spawns,
-    long ElapsedMs, bool ConfigCaptured, string? InputVersion, string Commands, string? ProcessFailure, string? Error);
+    long ElapsedMs, bool ConfigCaptured, string? InputVersion, string Commands, string? ProcessFailure, string? Error,
+    GitIndexRunSteps Steps, int CardRowsWritten, int CardRowsDeleted);
 
 /// <summary>Tunable knobs for <see cref="GitStateIndexService"/>, all with safe defaults.</summary>
 public sealed record GitStateIndexOptions(

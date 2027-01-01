@@ -56,6 +56,9 @@ public static class DeployRefusalReasons
 
     /// <summary>The configured release card attribution source (the Task Server, AGT-3320) could not answer.</summary>
     public const string AttributionUnavailable = "attribution-unavailable";
+
+    /// <summary>The commit lacks a quick change that is live at the target (AGT-5568).</summary>
+    public const string QuickChangesMissing = "quick-changes-missing";
 }
 
 public static class EnvironmentHealth
@@ -93,6 +96,12 @@ public sealed record Release(
 {
     public ReleaseSuiteVerdict? PreDeliveryVerdict { get; init; }
     public ReleaseQuality? Quality { get; init; }
+
+    /// <summary><c>quick</c> for the release of a quick change (AGT-5567); null for a normal release.</summary>
+    public string? Kind => Quick is null ? null : QuickReleasePolicy.Kind;
+
+    /// <summary>The base commit and the card of a quick release; null for a normal release.</summary>
+    public QuickReleaseDetails? Quick { get; init; }
 }
 
 public sealed record DeploymentStep(string Name, string State, DateTime? StartedAtUtc,
@@ -114,6 +123,16 @@ public sealed record Deployment(
     string? InterventionDecision = null)
 {
     public string? Tenant { get; init; }
+    /// <summary>Instance id of the team member responsible for the run (AGT-5140); null for runs without one.</summary>
+    public string? ResponsibleMemberId { get; init; }
+    /// <summary>Display name of the responsible team member when the run was created.</summary>
+    public string? ResponsibleMemberName { get; init; }
+    public string? DeployClass { get; init; }
+    public IReadOnlyList<string> DeployedHostnames { get; init; } = [];
+    public IReadOnlyList<ReleaseCheckResult> ReleaseChecks { get; init; } = [];
+    public bool AutomaticApproval { get; init; }
+    public DateTime? ApprovedAtUtc { get; init; }
+    public DeployApprovalDetails? ApprovalRequest { get; init; }
 }
 
 public sealed record EnvironmentStatus(
@@ -173,7 +192,7 @@ public static class DeployActionKinds
 /// <summary>
 /// A deploy or redeploy a person may start in one environment, as the
 /// lifecycle decides it for the asking actor. <c>NeedsApproval</c> means the
-/// request waits for an Owner or Maintainer; otherwise it queues at once.
+/// request waits for the required approval role; otherwise it queues at once.
 /// A refused action carries the lifecycle's reason.
 /// </summary>
 public sealed record DeployActionOption(string EnvironmentId, string Action, string ReleaseId, string ReleaseVersion,
@@ -221,6 +240,8 @@ public sealed record DeployMatrixResponse(IReadOnlyList<string> EnvironmentKinds
 
 public sealed record DeploymentRequest(string EnvironmentId, bool Approve = false, bool? GuidedFailure = null)
 {
+    public string? TriggeredBy { get; init; }
+
     public string? Tenant { get; init; }
 
     /// <summary>F14: the approver saw the missing secret bindings and approves anyway.</summary>
@@ -231,6 +252,7 @@ public sealed record DeploymentRequest(string EnvironmentId, bool Approve = fals
 public sealed record EnvironmentActionRequest(bool Approve = false, bool? GuidedFailure = null,
     bool AcceptIncidentTarget = false)
 {
+    public string? TriggeredBy { get; init; }
     public string? Tenant { get; init; }
 
     /// <summary>F14: the approver saw the missing secret bindings and approves anyway.</summary>
@@ -263,4 +285,10 @@ public sealed record SecretReadinessResponse(string Project, string? ReleaseId,
     IReadOnlyList<EnvironmentSecretReadiness> Environments);
 
 /// <summary>Who asks, and whether they hold the Owner or Maintainer approval for the project.</summary>
-public sealed record DeployActor(string Id, bool IsApprover, string? ApprovalRole = null);
+public sealed record DeployActor(string Id, bool IsApprover, string? ApprovalRole = null)
+{
+    /// <summary>Workspace of the team member principal acting, when a team member started the action.</summary>
+    public string? TeamMemberWorkspaceId { get; init; }
+    /// <summary>Instance or record id of the team member principal acting.</summary>
+    public string? TeamMemberId { get; init; }
+}

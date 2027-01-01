@@ -1,0 +1,23 @@
+@if (rows().length > 0) {
+  <div class="m-list">
+    @for (row of rows(); track row.result.member + row.result.at + $index) {
+      <div class="m-row" [class.m-open]="row.path" data-testid="team-result">
+        @if (row.member; as member) { <app-mobile-face size="chat" [role]="member.face" [name]="member.name" /> }
+        <div>
+          <h3>{{ row.result.text }}</h3>
+          <p>{{ row.member ? row.member.name + ' · ' : '' }}{{ row.when }}</p>
+          @if (row.result.target; as target) {
+            <p>
+              @if (row.path; as path) {
+                <a [appMobileLink]="path.page" [subPath]="path.subPath">{{ target.title }}</a>
+              } @else { {{ target.title }} }
+            </p>
+          }
+        </div>
+        @if (row.path) { <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg> }
+      </div>
+    }
+  </div>
+} @else {
+  <app-mobile-state kind="empty" message="There is no result yet." />
+}

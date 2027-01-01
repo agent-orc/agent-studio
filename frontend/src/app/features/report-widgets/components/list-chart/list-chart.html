@@ -1,0 +1,8 @@
+<div class="rows" [class.rows--small]="!large()" [appChartPoints]="chart().rows.length">
+  @for (row of chart().rows; track $index) {
+    <div class="row" [appChartPoint]="tips()[$index]" [appChartPointIndex]="$index" [appTooltipDelay]="0">
+      <app-status-indicator class="row__name" [tone]="tones[row.tone]" [label]="row.label" [compact]="true" [wrap]="true" />
+      @if (large()) { <b class="row__words">{{ row.words }}</b> }
+    </div>
+  }
+</div>

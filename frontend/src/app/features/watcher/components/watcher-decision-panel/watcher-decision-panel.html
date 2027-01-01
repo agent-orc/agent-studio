@@ -39,7 +39,7 @@
                   (click)="decide('approved')">Approve</button>
           <button type="button" class="watcher-decision__edit" data-testid="watcher-edit"
                   [disabled]="decidingProposalId() === p.id"
-                  title="Records that you changed the draft before accepting it (feeds the auto-approval promotion rule)."
+                  appTooltip="Records that you changed the draft before accepting it (feeds the auto-approval promotion rule)."
                   (click)="decide('edited')">Edited, accept</button>
           <button type="button" class="watcher-decision__merge" data-testid="watcher-merge-start"
                   [disabled]="decidingProposalId() === p.id"

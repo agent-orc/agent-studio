@@ -4,7 +4,7 @@ using Xunit;
 
 namespace AgentRunner.Tests;
 
-public sealed partial class RemoteReviewWorkspaceTests
+public sealed partial class RemoteReviewWorkspaceExecutionTests : RemoteReviewWorkspaceTests
 {
     [Theory]
     [InlineData("requirement-fit", "pass; summary=Checked.", "pass", "Checked.")]
@@ -27,13 +27,12 @@ public sealed partial class RemoteReviewWorkspaceTests
             type = "item.completed",
             item = new { type = "agent_message", text = $"[[ASPECT_VERDICT: status={fields}]]" },
         });
-        await File.WriteAllTextAsync(fakeCodex, $$"""
+        ExecutableScript.Write(fakeCodex, $$"""
             #!/bin/sh
             cat <<'REPLY'
             {{reply}}
             REPLY
             """);
-        File.SetUnixFileMode(fakeCodex, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var command = new ReviewCommandDto($"aspect-{aspect}", aspect, "codex", [],
             ExecutionKind: ReviewCommandKinds.AgentAspect, Prompt: "Review the delivery.",
             CliType: CliSelection.CodexCli, Model: "gpt-5.4-mini");
@@ -65,14 +64,11 @@ public sealed partial class RemoteReviewWorkspaceTests
         if (OperatingSystem.IsWindows()) return;
         var sha = await SeedOriginAsync();
         var fakeCodex = Path.Combine(_root, "fake-codex-malformed.sh");
-        await File.WriteAllTextAsync(fakeCodex, """
+        ExecutableScript.Write(fakeCodex, """
             #!/bin/sh
             printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"[[ASPECT_VERDICT: status=concerns; summary=needs work; summary=again; evidence_checked=README.md; missing=none]]"}}'
             printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":21,"output_tokens":8,"cached_input_tokens":5}}'
             """);
-        File.SetUnixFileMode(
-            fakeCodex,
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var command = new ReviewCommandDto(
             "aspect-code-quality",
             "code-quality",

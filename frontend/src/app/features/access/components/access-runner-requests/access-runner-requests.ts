@@ -4,7 +4,8 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { firstValueFrom, timer } from 'rxjs';
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { PageSectionComponent } from '../../../../components/page-section/page-section.component';
-import { routeSegmentOf } from '../../../../services/url-hash.util';
+import { STEP_UP_ACTIONS, sendConfirmed, type StepUpRequestContent, type StepUpTarget } from '../../../../models/step-up.model';
+import { routeSegmentOf } from '../../../../core/navigation/url-hash.util';
 import { formatAccessTime } from '../../models/access.model';
 import { enrollmentMemory, HOST_PURPOSE_LABELS, type RunnerEnrollmentRequest } from '../../models/runner-enrollment-request.model';
 import { AccessService } from '../../services/access.service';
@@ -41,6 +42,16 @@ export class AccessRunnerRequestsComponent {
   readonly memory = enrollmentMemory;
   readonly time = formatAccessTime;
   readonly projectNames = computed(() => new Map(this.access.projects().map(project => [project.id.toLowerCase(), project.displayName])));
+
+  readonly approval = computed<StepUpTarget | null>(() => {
+    const request = this.requests().find(entry => entry.id === this.approving());
+    if (!request) return null;
+    const names = this.includedProjects(request).map(project => this.projectNames().get(project.toLowerCase()) ?? project);
+    return {
+      ...this.decisionRequest(request, true), action: STEP_UP_ACTIONS.hostEnrollmentApprove,
+      sentence: `You confirm: enroll ${request.name} as a ${HOST_PURPOSE_LABELS[request.purpose].toLowerCase()} host for ${names.join(', ') || 'no project'}.`,
+    };
+  });
 
   constructor() {
     this.followLink();
@@ -98,17 +109,27 @@ export class AccessRunnerRequestsComponent {
     });
   }
 
+  private includedProjects(request: RunnerEnrollmentRequest): string[] {
+    return request.projects.filter(project => this.projectNames().has(project.toLowerCase())
+      && !this.omitted().get(request.id)?.has(project));
+  }
+
+  private decisionRequest(request: RunnerEnrollmentRequest, approve: boolean): StepUpRequestContent {
+    return {
+      method: 'POST', url: `${REQUESTS}/${encodeURIComponent(request.id)}/${approve ? 'approve' : 'reject'}`,
+      body: approve ? { projects: this.includedProjects(request) } : {},
+    };
+  }
+
   async decide(request: RunnerEnrollmentRequest, approve: boolean): Promise<void> {
     if (this.pending()) return;
     this.pending.set(true);
     this.decisionVersion++;
     this.decisions.set(null);
     this.result.set('');
-    const projects = request.projects.filter(project => this.projectNames().has(project.toLowerCase())
-      && !this.omitted().get(request.id)?.has(project));
     try {
-      await firstValueFrom(this.http.post(`${REQUESTS}/${encodeURIComponent(request.id)}/${approve ? 'approve' : 'reject'}`,
-        approve ? { projects } : {}).pipe(takeUntilDestroyed(this.destroyRef)));
+      await firstValueFrom(sendConfirmed(this.http, this.decisionRequest(request, approve))
+        .pipe(takeUntilDestroyed(this.destroyRef)));
       this.requests.update(requests => requests.filter(current => current.id !== request.id));
       this.approving.set(null);
       this.result.set(approve ? `Approved ${request.name}. The host can now finish enrollment.` : `Rejected ${request.name}.`);

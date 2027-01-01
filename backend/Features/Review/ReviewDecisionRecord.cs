@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
@@ -49,6 +50,9 @@ public sealed record ReviewDecisionRecord(
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? AttemptEpoch { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; init; }
 }
 
 /// <summary>
@@ -85,16 +89,36 @@ public static class ReviewDecisionLog
         return Path.Combine(DecisionsDir(workspaceRoot), $"{project}.jsonl");
     }
 
-    public static void Append(string workspaceRoot, ReviewDecisionRecord record)
+    public static void Append(string workspaceRoot, ReviewDecisionRecord record, StudioDecisionStore? decisions = null)
     {
         if (record.Kind == ReviewDecisionKind.Escalate)
+            record = record with { Reason = HumanReviewEscalation.EnsureFormattedReason(record.Reason) };
+        if (decisions is null || record.DecisionId is not null)
         {
-            record = record with
-            {
-                Reason = HumanReviewEscalation.EnsureFormattedReason(record.Reason),
-            };
+            AppendEntry(workspaceRoot, record);
+            return;
         }
+        var choice = record.Kind.ToString();
+        var source = StudioDecisionWriter.Source("review", decisions.ProjectKey(record.Project), record.JobId,
+            record.AttemptChainId, record.GateId, record.CreatedAt.ToString("O"), choice);
+        var step = StudioDecisionWriter.Step("review", record.CreatedAt, choice, record.Reason, "Review orchestrator", "engine");
+        if (AgentStudio.Pipeline.DecisionModelContext.Current is { } usage)
+            step = step with { Deciders = [step.Deciders[0].WithRun(usage.VersionRun)] };
+        if (!string.IsNullOrWhiteSpace(record.Prompt))
+        {
+            var prompt = StudioDecisionSource.Capture("prompt", "review-prompt", record.Prompt);
+            step = step with { Deciders = [step.Deciders[0].WithSources([prompt])] };
+        }
+        decisions.WriteChoice(source, record.Project, $"Review decision for {record.JobId}", record.JobId,
+            step, id =>
+            {
+                AppendEntry(workspaceRoot, record with { DecisionId = id });
+                return true;
+            });
+    }
 
+    private static void AppendEntry(string workspaceRoot, ReviewDecisionRecord record)
+    {
         var dir = DecisionsDir(workspaceRoot);
         Directory.CreateDirectory(dir);
         var path = DecisionsFile(workspaceRoot, record.Project);
@@ -119,14 +143,22 @@ public static class ReviewDecisionLog
                 cachedBefore = !File.Exists(path);
             }
 
+            var separatorBytes = 0;
             using (var stream = new FileStream(
                        path,
-                       FileMode.Append,
-                       FileAccess.Write,
+                       FileMode.OpenOrCreate,
+                       FileAccess.ReadWrite,
                        FileShare.Read,
                        bufferSize: 4096,
                        FileOptions.SequentialScan))
             {
+                // A crash can leave a complete or partial row without its terminator.
+                // Preserve its bytes and keep the next decision on its own line.
+                if (!EndsAtLineBoundary(stream, stream.Length))
+                {
+                    stream.WriteByte((byte)'\n');
+                    separatorBytes = 1;
+                }
                 stream.Write(payload);
             }
 
@@ -139,7 +171,7 @@ public static class ReviewDecisionLog
                 using (afterStream)
                 {
                     var after = CaptureSnapshot(afterStream!, path, afterStream!.Length);
-                    var expectedLength = before.Length + payload.Length;
+                    var expectedLength = before.Length + separatorBytes + payload.Length;
                     var previousContentMatches = !entry.Exists
                         || string.Equals(
                             ComputeFingerprint(afterStream!, before.Length),
@@ -151,7 +183,8 @@ public static class ReviewDecisionLog
                     // length is the stable identity check we need here.
                     if (previousContentMatches && after.Length == expectedLength)
                     {
-                        if (!string.IsNullOrEmpty(record.JobId))
+                        if (!string.IsNullOrEmpty(record.JobId)
+                            && IsLatest(record, entry.Latest.GetValueOrDefault(record.JobId)))
                             entry.Latest = entry.Latest.SetItem(record.JobId, record);
                         entry.Snapshot = after;
                         entry.Exists = true;
@@ -293,12 +326,20 @@ public static class ReviewDecisionLog
         }
     }
 
+    private static bool EndsAtLineBoundary(FileStream stream, long length)
+    {
+        if (length == 0) return true;
+        stream.Position = length - 1;
+        return stream.ReadByte() == '\n';
+    }
+
     private static bool CanApplyAsAppend(
         JournalSnapshot cached,
         JournalSnapshot current,
         FileStream stream)
     {
-        if (current.Length <= cached.Length) return false;
+        // An external writer may have completed a row we only saw in part.
+        if (current.Length <= cached.Length || !EndsAtLineBoundary(stream, cached.Length)) return false;
 
         // LastWriteTime necessarily changes for an append. Validate the bytes
         // that formed the previous snapshot instead. A rotation, truncation,
@@ -309,6 +350,14 @@ public static class ReviewDecisionLog
             previousContentFingerprint,
             cached.Fingerprint,
             StringComparison.Ordinal);
+    }
+
+    // Delivery order can differ from verdict order. Keep append order for exact ties.
+    private static bool IsLatest(ReviewDecisionRecord candidate, ReviewDecisionRecord? current)
+    {
+        if (current is null) return true;
+        var epochOrder = (candidate.AttemptEpoch ?? 0).CompareTo(current.AttemptEpoch ?? 0);
+        return epochOrder > 0 || (epochOrder == 0 && candidate.CreatedAt >= current.CreatedAt);
     }
 
     private static ImmutableDictionary<string, ReviewDecisionRecord> ParseRange(
@@ -330,7 +379,8 @@ public static class ReviewDecisionLog
             try
             {
                 var record = JsonSerializer.Deserialize<ReviewDecisionRecord>(line, Json);
-                if (record != null && !string.IsNullOrEmpty(record.JobId))
+                if (record != null && !string.IsNullOrEmpty(record.JobId)
+                    && IsLatest(record, latest.GetValueOrDefault(record.JobId)))
                     latest[record.JobId] = record;
             }
             catch (JsonException __ex)

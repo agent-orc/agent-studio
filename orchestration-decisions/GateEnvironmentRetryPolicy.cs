@@ -27,6 +27,20 @@ public static class GateEnvironmentRetryReasons
     public const string GateEvidenceReplaySpent = "gate-evidence-replay-spent";
     public const string ReplayChanged = "gate-environment-replay-changed";
     public const string ReplayReceiptUnavailable = "gate-environment-replay-receipt-unavailable";
+    public const string ReviewAdmissionPending = "review-admission-pending";
+
+    /// <summary>
+    /// AGT-5316: the gate used up its gate-run budget without a red test. The
+    /// same tree with the same limit cannot end differently, so the timed
+    /// ladder does not replay it.
+    /// </summary>
+    public const string RunBudgetUnchanged = "gate-run-budget-unchanged-subject";
+
+    /// <summary>
+    /// AGT-5316: after a run-budget stop the integration branch tip or the
+    /// configured gate budget changed, which earns exactly one new attempt.
+    /// </summary>
+    public const string RunBudgetSubjectChanged = "gate-run-budget-subject-changed";
 
     /// <summary>
     /// AGT-3792: a transport failure is replayable, but not by the timed
@@ -62,6 +76,16 @@ public static class GateEnvironmentRetryReasons
         ReplayReceiptUnavailable => "The retry receipt could not be recorded before replay.",
         _ => "This task is not in a gate-environment retry state.",
     };
+}
+
+/// <summary>Whether a refused replay of the same delivery can still be admitted later.</summary>
+public enum GateReplayRefusalKind
+{
+    /// <summary>The blocking state settles on its own, so a waiting card keeps its wait.</summary>
+    CanChange,
+
+    /// <summary>Waiting cannot admit the replay; a waiting card leaves the wait.</summary>
+    Final,
 }
 
 public enum GateEnvironmentRetryAction
@@ -118,6 +142,14 @@ public sealed record GateEnvironmentRetryDecision(
 /// did not answer). An operator or recovery replay may repeat it; the timed
 /// ladder leaves it to the outage probe.
 /// </param>
+/// <param name="RunBudgetStop">
+/// AGT-5316: the gate-environment failure is the gate-run budget, used up
+/// without a red test.
+/// </param>
+/// <param name="RunBudgetSubjectChanged">
+/// AGT-5316: since the run-budget stop was routed, the integration branch tip
+/// or the configured gate budget changed, so a new attempt tests another subject.
+/// </param>
 public sealed record GateEnvironmentRetryFacts(
     bool Enabled,
     bool InRetryLane,
@@ -146,7 +178,9 @@ public sealed record GateEnvironmentRetryFacts(
     bool GateEvidenceFailure = false,
     bool EvidenceReplaySpent = false,
     bool GateEvidenceParked = false,
-    bool OomKilled = false);
+    bool OomKilled = false,
+    bool RunBudgetStop = false,
+    bool RunBudgetSubjectChanged = false);
 
 /// <summary>The AI Operator facts: the ladder plus the one continuation after parking.</summary>
 public sealed record GateEnvironmentRetryOperatorFacts(
@@ -193,6 +227,15 @@ public static class GateEnvironmentRetryPolicy
         if (facts.TransportFailure)
             return Ignore(GateEnvironmentRetryReasons.TransportAwaitsGateHost, spent, maximum);
 
+        // AGT-5316: the same subject would use up the same budget again. One
+        // attempt is allowed once the subject changed, and only on a fresh
+        // ladder; an operator retry restarts the ladder for its own attempt.
+        if (facts.RunBudgetStop)
+            return facts.RunBudgetSubjectChanged && spent == 0
+                ? new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.RunBudgetSubjectChanged,
+                    0, 1, TimeSpan.Zero, facts.Now)
+                : Ignore(GateEnvironmentRetryReasons.RunBudgetUnchanged, Math.Min(spent, 1), 1);
+
         // The remote gate runner already replayed the exact candidate once.
         if (facts.OomKilled)
             return new(GateEnvironmentRetryAction.Park, OomKilled, 1, 1, TimeSpan.Zero, DueAt: null);
@@ -201,9 +244,14 @@ public static class GateEnvironmentRetryPolicy
             return new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.HostReplayReserved,
                 spent, maximum, TimeSpan.Zero, facts.Now);
 
-        if (facts.HostRepairSucceeded && !facts.HostRecoverySpent)
-            return new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.HostRecovered,
-                spent, maximum, TimeSpan.Zero, facts.Now);
+        if (facts.HostRepairSucceeded)
+        {
+            if (!facts.HostRecoverySpent)
+                return new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.HostRecovered,
+                    spent, maximum, TimeSpan.Zero, facts.Now);
+            if (!facts.HostQuarantined)
+                return Ignore(GateEnvironmentRetryReasons.AlreadyParked, spent, maximum);
+        }
 
         if (facts.HostQuarantined)
             return facts.HostRelocationAvailable && !facts.HostRelocationSpent
@@ -259,6 +307,19 @@ public static class GateEnvironmentRetryPolicy
             return facts.ReviewAdmissionRefusal ?? GateEnvironmentRetryReasons.NoPassedReview;
         return null;
     }
+
+    /// <summary>
+    /// Splits the codes of <see cref="OperatorReplayRefusal"/> for a card that
+    /// waits for the gate host (AGT-5438). An unknown code is final, so a new
+    /// refusal cannot hold a card without an end.
+    /// </summary>
+    public static GateReplayRefusalKind RefusalKind(string code) => code switch
+    {
+        GateEnvironmentRetryReasons.AcceptanceIntegrationInFlight
+            or GateEnvironmentRetryReasons.HostQuarantined
+            or GateEnvironmentRetryReasons.ReviewAdmissionPending => GateReplayRefusalKind.CanChange,
+        _ => GateReplayRefusalKind.Final,
+    };
 
     /// <summary>
     /// Operator-facing parked reason. Named after the environment failure it

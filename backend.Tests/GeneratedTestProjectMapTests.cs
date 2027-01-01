@@ -9,6 +9,7 @@ namespace AgentStudio.Tests;
 /// generated from the real <c>.csproj</c> graph and the real
 /// <c>.agent-studio/project.yml</c>, then the per-card plan selects from it.
 /// </summary>
+[Trait("Category", "Guard")]
 public sealed class GeneratedTestProjectMapTests
 {
     // One backend test project, or one per area once backend.Tests is split (AGT-4750).
@@ -32,6 +33,22 @@ public sealed class GeneratedTestProjectMapTests
             $"dotnet test \"{SetupTests}\" --no-build --filter Category!=MachineBound", test.Command);
         Assert.DoesNotContain(plan.Commands, command => command.Command.Contains(BackendTests));
         Assert.Contains(plan.Audit.OmittedTestCommands, command => command.Contains(BackendTests));
+    }
+
+    /// <summary>
+    /// AGT-4988 (AGT-4860): the dependency-map tests sit outside the solution the
+    /// declared build builds, so their command builds the project itself.
+    /// </summary>
+    [Fact]
+    public void ProjectOutsideTheBuiltSolutionRunsWithoutNoBuild()
+    {
+        var plan = Plan("tools/dependency-map/src/Planner.cs");
+
+        Assert.False(plan.Audit.FullSuiteRequired);
+        var test = Assert.Single(Tests(plan));
+        Assert.Equal(
+            "dotnet test \"tools/dependency-map/tests/DependencyMap.Tests.csproj\" --filter Category!=MachineBound",
+            test.Command);
     }
 
     [Fact]

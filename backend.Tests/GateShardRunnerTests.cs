@@ -119,6 +119,29 @@ public sealed class GateShardRunnerTests : IDisposable
             shard => Assert.Equal(GateShardOutcomes.NotRun, shard.Outcome));
         Assert.Contains($"#   failed tests: {FlakyTest}", result.Output);
         Assert.Contains("the shard's original red is the verdict", result.Output);
+        IntegrationGateReceipts.Record(_root, "gate", result);
+        var log = File.ReadAllText(Assert.Single(Directory.GetFiles(Path.Combine(_root, "post-steps"), "gate-*.log")));
+        Assert.Contains("expected value from TRX", log);
+        Assert.Contains("at Product.Tests.FlakyTests.Sometimes", log);
+        Assert.DoesNotContain("sixth stack line", log);
+    }
+
+    [SkippableFact]
+    public async Task A_console_failure_with_no_trx_report_is_infrastructure_not_a_confirmed_code_failure()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "The fake dotnet is a POSIX shell script.");
+        File.WriteAllText(Mode, "crash-no-report");
+
+        var result = await RunGateAsync(shardLanes: 1);
+
+        Assert.Equal(BuildTestGateVerdict.Fail, result.Verdict);
+        Assert.Equal(BuildTestGateFailureKind.Environment, result.FailureKind);
+        Assert.False(result.RetryPerformed);
+        Assert.Empty(result.FlakyQuarantinedFailures);
+        var crashed = Assert.Single(Assert.Single(result.TestShards).Shards,
+            shard => shard.Outcome == GateShardOutcomes.Infrastructure);
+        Assert.Equal(GateShardDetails.NoTestReport, crashed.Detail);
+        Assert.Null(crashed.Rerun);
     }
 
     [SkippableFact]
@@ -377,7 +400,9 @@ public sealed class GateShardRunnerTests : IDisposable
     /// <c>abort</c> prints FlakyTests' failure and then a test host crash,
     /// <c>abort0</c> prints the crash and still exits 0, <c>nomatch</c> fails
     /// FlakyTests and its re-run selects no test, <c>leak</c> ignores the shard
-    /// filter, and <c>mismatch</c> prints a failure the TRX report records as passed.
+    /// filter, <c>mismatch</c> prints a failure the TRX report records as passed,
+    /// and <c>crash-no-report</c> prints FlakyTests' console failure, exits 1, and
+    /// writes no TRX at all (the host died before flushing its report).
     /// </summary>
     private void WriteFakeDotNet()
     {
@@ -430,7 +455,7 @@ public sealed class GateShardRunnerTests : IDisposable
               if [ "$c" = FlakyTests ]; then
                 name=Sometimes
                 case "$mode" in
-                  broken) outcome=Failed; failed=1;;
+                  broken|crash-no-report) outcome=Failed; failed=1;;
                   flaky|nomatch|abort) if [ -n "$settings" ]; then outcome=Failed; failed=1; fi;;
                   mismatch) if [ -n "$settings" ]; then failed=1; fi;;
                   abort0) aborted=1;;
@@ -443,11 +468,17 @@ public sealed class GateShardRunnerTests : IDisposable
               else
                 echo "  Passed Product.Tests.$c.$name [5 ms]"
               fi
-              results="$results<UnitTestResult testId=\"id-$c\" testName=\"Product.Tests.$c.$name\" duration=\"00:00:00.0500000\" outcome=\"$outcome\" />"
+              error=""
+              if [ "$outcome" = Failed ]; then
+                error="<Output><ErrorInfo><Message>expected value from TRX</Message><StackTrace>at Product.Tests.FlakyTests.Sometimes&#10;second&#10;third&#10;fourth&#10;fifth&#10;sixth stack line</StackTrace></ErrorInfo></Output>"
+              fi
+              results="$results<UnitTestResult testId=\"id-$c\" testName=\"Product.Tests.$c.$name\" duration=\"00:00:00.0500000\" outcome=\"$outcome\">$error</UnitTestResult>"
               definitions="$definitions<UnitTest id=\"id-$c\" name=\"$name\"><TestMethod className=\"Product.Tests.$c\" name=\"$name\" /></UnitTest>"
             done
             if [ -n "$aborted" ]; then echo "The active test run was aborted. Reason: Test host process crashed"; echo "Test Run Aborted."; fi
-            if [ -n "$prefix" ] && [ -n "$dir" ]; then
+            skip_trx=""
+            if [ "$mode" = crash-no-report ]; then case "$run" in *FlakyTests*) skip_trx=1;; esac; fi
+            if [ -n "$prefix" ] && [ -n "$dir" ] && [ -z "$skip_trx" ]; then
               echo "<?xml version=\"1.0\" encoding=\"utf-8\"?><TestRun><Results>$results</Results><TestDefinitions>$definitions</TestDefinitions><ResultSummary outcome=\"$summary\" /></TestRun>" > "$dir/${prefix}_1.trx"
             fi
             if [ "$mode" = hang-after-result ] && [ -n "$settings" ]; then

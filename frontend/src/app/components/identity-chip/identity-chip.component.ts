@@ -1,9 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import { identityDisplay } from './identity-display';
+import { IconComponent } from '../icon/icon.component';
 
 /**
- * Shared identity chip for people, service accounts and personas (AGT-4034).
+ * Shared identity chip for people, service accounts and team members (AGT-4034).
  * Shows the name and a kind icon; the full id is only in the tooltip. The chip
  * has a maximum width, shrinks before anything else in its row, and ends in an
  * ellipsis.
@@ -11,7 +12,7 @@ import { identityDisplay } from './identity-display';
 @Component({
   selector: 'app-identity-chip',
   standalone: true,
-  imports: [TooltipDirective],
+  imports: [IconComponent, TooltipDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './identity-chip.component.html',
   styleUrl: './identity-chip.component.scss',

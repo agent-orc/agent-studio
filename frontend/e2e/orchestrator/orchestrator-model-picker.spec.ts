@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { installStreamedTurnBridge } from '../helpers/streamed-chat-turns';
 
 const PROJECT = 'model-picker-project';
 const TASK_KEY = 'AGT-2163';
@@ -36,6 +37,12 @@ const CLAUDE_MODELS = [
     availabilityNote: 'Known in registry but not reported by the installed Claude CLI.',
     thinkingLevels: ['low', 'medium', 'high'], defaultThinkingLevel: 'high' },
 ];
+
+/** A configured GPT-only chat model allow-list (option A of CH-D4). */
+const GPT_ONLY_ALLOW_LIST = {
+  entries: [{ cliType: 'codex', models: ['gpt-*'], thinkingLevels: ['minimal', 'low', 'medium', 'high', 'xhigh', 'ultra'] }],
+  default: { cliType: 'codex', model: 'gpt-5.6-sol', thinkingLevel: 'ultra' },
+};
 
 async function stubWorkspace(
   page: Page,
@@ -132,6 +139,10 @@ async function stubWorkspace(
     }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ project: PROJECT, turns: [] }) });
   });
+  await page.route(/\/api\/runner\/orchestrator-chat\/model-allow-list$/, route => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify(GPT_ONLY_ALLOW_LIST),
+  }));
+  await installStreamedTurnBridge(page);
 }
 
 async function choose(page: Page, model: string, reasoning: string) {
@@ -144,7 +155,7 @@ async function choose(page: Page, model: string, reasoning: string) {
   await expect(trigger).toContainText(reasoning);
 }
 
-test('full live GPT picker persists across Board and Task contexts', async ({ page }, testInfo) => {
+test('a configured GPT-only allow-list picker keeps a switch within its conversation only', async ({ page }, testInfo) => {
   await stubWorkspace(page);
   await page.addInitScript(({ project }) => localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
     v: 1,
@@ -173,7 +184,7 @@ test('full live GPT picker persists across Board and Task contexts', async ({ pa
   const automaticChip = page.getByTestId('chat-context-attachment-context:automatic');
   await expect(automaticChip).toContainText('Board');
   // The "GPT-only · Inherited Codex default" chip is gone with the toolbar
-  // row; the GPT-only policy now reads off the disabled CLI options below.
+  // row; the allow-list now reads off the disabled CLI options below (CH-10).
   await expect(page.getByTestId('chat-toolbar-routing')).toHaveCount(0);
   await expect(page.getByTestId('orch-side-sheet-draft-actions')).toHaveCount(0);
   await expect(page.getByTestId('orch-side-sheet-make-task')).toHaveCount(0);
@@ -185,11 +196,11 @@ test('full live GPT picker persists across Board and Task contexts', async ({ pa
   await page.getByTestId('cac-model-selector-trigger').click();
   await expect(page.getByTestId('cac-model-selector-picker-cli-claude')).toBeDisabled();
   await expect(page.getByTestId('cac-model-selector-picker-cli-claude'))
-    .toContainText('Unavailable in this GPT-only chat');
+    .toContainText('Not on the chat model allow-list');
   await expect(page.getByTestId('cac-model-selector-picker-cli-codex')).toBeEnabled();
   await expect(page.getByTestId('cac-model-selector-picker-cli-gemini')).toBeDisabled();
   await expect(page.getByTestId('cac-model-selector-picker-cli-gemini'))
-    .toContainText('Unavailable in this GPT-only chat');
+    .toContainText('Not on the chat model allow-list');
   for (const model of MODELS) {
     await expect(page.getByTestId(`cac-model-selector-picker-model-${model.id}`)).toHaveCount(1);
   }
@@ -215,19 +226,21 @@ test('full live GPT picker persists across Board and Task contexts', async ({ pa
   await input.fill('');
 
   await choose(page, 'gpt-5.6-sol', 'xhigh');
-  await page.getByTestId(`studio-tab-hub:${PROJECT}`).click();
-  await expect(automaticChip).toContainText('Deck');
+  // AGT-5019: views switch through the sidebar; the scoped project is the board's.
+  await page.getByTestId('studio-nav-overview').click();
+  await expect(automaticChip).toContainText('Overview');
   await expect(page.getByTestId('cac-model-selector-trigger')).toContainText('gpt-5.6-sol');
-  await page.getByTestId(`studio-tab-url-preview:${PROJECT}:preview`).click();
-  await expect(automaticChip).toContainText('preview');
-  await expect(page.getByTestId('cac-model-selector-trigger')).toContainText('gpt-5.6-sol');
-  await page.getByTestId(`studio-tab-task:${PROJECT}::task-1`).click();
-  await expect(automaticChip).toContainText(`${PROJECT}::task-1`);
+  await page.getByTestId('studio-nav-development').click();
+  await page.getByTestId('studio-view-tab-urls').click();
+  await expect(automaticChip).toContainText('Project URLs');
   await expect(page.getByTestId('cac-model-selector-trigger'))
     .toHaveAttribute('aria-label', /gpt-5\.6-sol.*xhigh/);
   await page.getByTestId('orch-open-chats-panel').click();
   await page.getByTestId(`chat-session-row-task:${PROJECT}/${TASK_KEY}`)
     .getByTestId('chat-session-open').click();
+  // AGT-5166: the switch belongs to the project conversation; the card's conversation starts on the default.
+  await expect(page.getByTestId('cac-model-selector-trigger'))
+    .toHaveAttribute('aria-label', /gpt-5\.6-sol.*ultra/);
 
   await choose(page, 'gpt-5.4-mini', 'low');
   await choose(page, 'gpt-5.3-codex-spark', 'high');

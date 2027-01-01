@@ -1,0 +1,231 @@
+{
+  "schemaVersion": 1,
+  "id": "demo-hosting",
+  "title": "Preview links and saved demos",
+  "summary": "A green delivery gives the Owner and team a temporary preview. The Owner can keep a checked version, choose who can open its link and block access immediately. This Dossier models sharing, weekly maintenance, single pages and removal using invented content.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "kind": "plan",
+  "phase": "decision-ready",
+  "pattern": "concept",
+  "updatedAt": "2026-12-31T18:00:00Z",
+  "sourceTaskKeys": [
+    "AGT-5778",
+    "AGT-5048"
+  ],
+  "relatedTaskKeys": [
+    "AGT-5172",
+    "AGT-5601",
+    "AGT-5047",
+    "AGT-5596",
+    "AGT-3229",
+    "AGT-4962",
+    "AGT-4964",
+    "AGT-4965",
+    "AGT-5015",
+    "AGT-5030",
+    "AGT-5031",
+    "AGT-5033",
+    "AGT-5034"
+  ],
+  "openDecisions": [
+    {
+      "id": "O1",
+      "decisionId": "output",
+      "title": "Public output",
+      "question": "Which preview outputs can the Owner keep?",
+      "options": {
+        "A": "Static snapshots first",
+        "B": "Allow isolated synthetic containers too"
+      },
+      "recommended": "A",
+      "recommendation": "A. Static snapshots first",
+      "rationale": "A bounded snapshot makes the exact bytes available to the secret check and keeps runtime state out of the public path.",
+      "status": "open"
+    },
+    {
+      "id": "O2",
+      "decisionId": "mailbox",
+      "title": "Mailbox proof",
+      "question": "How should a named visitor receive the code?",
+      "options": {
+        "A": "Email code",
+        "B": "Code through the host"
+      },
+      "recommended": "A",
+      "recommendation": "A. Email code",
+      "rationale": "Email proves control of a listed mailbox without a Studio account and avoids handing the code to a second person.",
+      "status": "open"
+    },
+    {
+      "id": "O3",
+      "decisionId": "health",
+      "title": "Health threshold",
+      "question": "When should an unanswered page appear in the round?",
+      "options": {
+        "A": "Two misses",
+        "B": "One miss"
+      },
+      "recommended": "A",
+      "recommendation": "A. Two misses",
+      "rationale": "Two misses filter isolated timeouts while still raising persistent failures the same day.",
+      "status": "open"
+    }
+  ],
+  "implementationTasks": [
+    {
+      "id": "keep",
+      "title": "Keep a demo, share its link and block it",
+      "summary": "The Owner can keep one ready static delivery and send a link to a visitor without a Studio account. The link pins the checked copy while the preview changes or retires. This first slice covers open links for 30 days and immediate blocking. Other terms and recovery follow in a separate card.",
+      "promptMarkdown": "## Goal\n\nLet the project Owner save a checked static snapshot, copy an independent visitor address and stop every read through it.\n\n## Why\n\nOn 31 December 2026 the Owner confirmed the two stages in AGT-5778, revising AGT-5048. AGT-5172 already builds previews in RunTargetPreviewZone. Integration can remove the source. AGT-5601 supplies a hosting entrance. The Owner still needs a revocable guest link.\n\n## Do\n1. Apply the working recommendations below unless the recorded Owner decision selects another option. Record the implemented option in delivery evidence.\n2. Use the existing ready preview contract in backend/Features/Deploy/Previews and runner/RunTargets. Add Keep as demo on the project card with name, audience note and invented-data confirmation. Default to fixed version, anyone with link and 30 days. Use installation service storage outside project data. Use O1 static snapshots first. Require a static export for a container preview and explain when the export is missing. Document the required synthetic fixture and the public content boundary.\n3. Implement Owner-only POST /api/projects/{project}/demos and POST /{id}/link and /block under that collection. Validate project, exact SHA, lease and ready output. Privately stage a read-only static copy up to 10 MiB without secret references or escaping paths. Scan all final bytes for secrets and require invented fixtures before publishing. Reject missing or failed checks. Leave previews independent.\n4. Use a configured isolated test entrance, a random host with at least 128 bits of entropy on a separate site from Studio, TLS and a limited unprivileged static origin. Serve GET and HEAD only after checking host, generation, block and UTC expiry on every file. Sandbox sibling scripts, deny network and Studio access, strip cookies and credentials, redact URLs, deny indexing and caching and enforce byte and request budgets. Fail closed without isolation. Apply a sandboxed opaque-origin frame, deny top navigation and service workers, require a separate registrable domain, rate-limit reads and send no-referrer, private no-store and noindex headers.\n5. Return the copyable URL only to the Owner. Audit creation, denied publication, copy and block by opaque ID. Serialize retry and revocation. Show 410 with “This demo is no longer available” at expiry or block. Hold expired bytes privately for 30 days then purge with a restart-safe timer. Provide focused service, edge and Playwright fixtures using invented data.\n6. Add the Owner controls under frontend/src/app/features/task-detail and the demo handlers next to backend/Features/Deploy/Previews. Keep a distinct service-owned record with project, source SHA, manifest digest, audience note, mode, Owner, sealed URL, generation, expiry, blocked time and purge deadline. Reject stale generations and caller-supplied project overrides.\n7. Keep Block available during recovery, restore and update. On confirmation revoke access immediately, cancel pending restores and updates and reject late results by generation. Keep the saved version and deadline.\n\n## Not in this card\n\nNamed recipients belong to the card to be created “Restrict a demo to named mailboxes”. Other terms and restore belong to the card to be created “Extend, restore and retire demos”. Use isolated fixtures for hosting.\n\n## Acceptance\n\n- The Owner keeps a known static SHA, copies the link and a clean visitor opens that exact output after preview cleanup. A second project and team reader cannot share or reveal it.\n- Failed scan, synthetic secret marker, oversized bundle and missing attestation leave zero public routes. Sibling, cookie, search, guessing and load checks cover HTML and assets.\n- After block, fresh and previously opened clients get 410 on the next request, including direct files. At day 30 an unblocked link expires. At day 60 the sweep removes its stored bytes even after restart. Audit entries contain no address or secret.",
+      "dependsOn": [],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Demo keep · Keep a demo, share its link and block it",
+        "criteria": [
+          "The Owner keeps a known static SHA, copies the link and a clean visitor opens that exact output after preview cleanup. A second project and team reader cannot share or reveal it.",
+          "Failed scan, synthetic secret marker, oversized bundle and missing attestation leave zero public routes. Sibling, cookie, search, guessing and load checks cover HTML and assets.",
+          "After block, fresh and previously opened clients get 410 on the next request, including direct files. At day 30 an unblocked link expires. At day 60 the sweep removes its stored bytes even after restart. Audit entries contain no address or secret."
+        ]
+      }
+    },
+    {
+      "id": "terms",
+      "title": "Extend, restore and retire demos",
+      "summary": "The Owner can choose how long a link works and recover an expired demo in one click. The link closes at the deadline even if a cleanup job runs late. This slice adds the controls and clocks to saved demos. Hosting will surface due reviews in the weekly round.",
+      "promptMarkdown": "## Goal\n\nProvide all four terms, quarterly confirmation and one-click recovery through the existing demo service.\n\n## Why\n\nOn 31 December 2026 the Owner confirmed the two stages in AGT-5778, revising AGT-5048. The Owner needs a bounded recovery period and an explicit review of indefinite grants. AGT-5172 governs temporary previews separately.\n\n## Do\n1. Apply the working recommendations below unless the recorded Owner decision selects another option. Record the implemented option in delivery evidence.\n2. Extend the keep form and demo details with 7, 30 (default), 90 days or no expiry. Add Owner POST /{id}/extend, /restore, /review and confirmed DELETE /{id} under /api/projects/{project}/demos. Persist UTC deadlines, next review, block flag and revision. Treat existing fixed 30-day records as such.\n3. At expiry enforce a neutral 410 page and quarantine for exactly 30 days. Restore in one click before deletion for 30 days from now with unchanged audience and link after checks. Explicit blocks survive. Serialize restore against the deletion sweep, make deadline equality terminal, retry failed removals and erase pictures, cached content, backup keys and sessions.\n4. Schedule an Owner review every three calendar months without expiry, record answers and report missed checks. Log deadline, review, restore and deletion events with opaque IDs.\n5. Keep Block available during recovery, restore and update. On confirmation revoke access immediately, cancel pending restores and updates and reject late results by generation. Keep the saved version and deadline.\n\n## Not in this card\n\nThe card to be created “Run the weekly demo round” owns the member proposal list. Keep the timer independent of that list.\n\n## Acceptance\n\n- A controlled clock covers every term, extension, month-end review and a missed reminder. Default creation yields 30 days.\n- One click restores at deadline plus 29 days. At plus 30 days content is gone. A concurrent delete, duplicate retry and explicit block cannot revive an unauthorized address.\n- Playwright covers the Owner controls and exact visitor message at 390 and 1440 in both themes.\n- Block before and during restore. The visitor gets 410 immediately and a late completion leaves the original recovery deadline intact.",
+      "dependsOn": [
+        "keep"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Demo terms · Extend, restore and retire demos",
+        "criteria": [
+          "A controlled clock covers every term, extension, month-end review and a missed reminder. Default creation yields 30 days.",
+          "One click restores at deadline plus 29 days. At plus 30 days content is gone. A concurrent delete, duplicate retry and explicit block cannot revive an unauthorized address.",
+          "Playwright covers the Owner controls and exact visitor message at 390 and 1440 in both themes.",
+          "Block before and during restore. The visitor gets 410 immediately and a late completion leaves the original recovery deadline intact."
+        ]
+      }
+    },
+    {
+      "id": "audience",
+      "title": "Restrict a demo to named mailboxes",
+      "summary": "The Owner can limit a saved link to named recipients. Guests prove they control a listed mailbox without Studio credentials. This slice also replaces leaked links. The Demos list will show the resulting policy.",
+      "promptMarkdown": "## Goal\n\nAdd named guest admission and immediate link replacement to the demo gateway.\n\n## Why\n\nOn 31 December 2026 the Owner confirmed the two stages in AGT-5778, revising AGT-5048. AGT-5601 provides routing but a forwarded open link can reach the wrong person. The named mode requires a one-time code.\n\n## Do\n1. Apply the working recommendations below unless the recorded Owner decision selects another option. Record the implemented option in delivery evidence.\n2. Implement Owner PUT /{id}/access and POST /{id}/rotate under /api/projects/{project}/demos. Store encrypted normalized recipients, policy revision and generation. Confirm changes of audience. Recheck content before widening.\n3. At the demo host reserve POST /_access/code and /_access/verify. Use O2 email proof with uniform responses, five attempts, ten minutes, single consumption and one-hour host-only Secure HttpOnly SameSite Strict sessions. Limit sends per address and host. Bind grants to demo and generation.\n4. Revoke removed addresses and all superseded sessions across routes and assets. Redact codes, addresses and links from events. Audit changes and denials. Use an isolated mail sink for tests.\n5. Require fresh Owner approval to unblock through /rotate. Issue a new address, keep the old one closed and require a separate restore if expired. Keep Block available during recovery, restore and update. On confirmation revoke access immediately, cancel pending restores and updates and reject late results by generation. Keep the saved version and deadline.\n\n## Not in this card\n\nAutomatic version changes belong to the card to be created “Update demo versions and manage their assets”.\n\n## Acceptance\n\n- A listed mailbox opens a page once verified. An unlisted mailbox receives no code and sees the same acknowledgement. Expired and replayed codes fail.\n- Rotation denies the old URL. Removal, block and expiry revoke active sessions. A sibling site cannot use the cookie. A smoke test exercises the access editor on phone and desktop.\n- After Owner approval only the new address can admit visitors. An expired demo still needs Restore.",
+      "dependsOn": [
+        "terms"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Demo audience · Restrict a demo to named mailboxes",
+        "criteria": [
+          "A listed mailbox opens a page once verified. An unlisted mailbox receives no code and sees the same acknowledgement. Expired and replayed codes fail.",
+          "Rotation denies the old URL. Removal, block and expiry revoke active sessions. A sibling site cannot use the cookie. A smoke test exercises the access editor on phone and desktop.",
+          "After Owner approval only the new address can admit visitors. An expired demo still needs Restore."
+        ]
+      }
+    },
+    {
+      "id": "versions",
+      "title": "Update demo versions and manage their assets",
+      "summary": "The Owner can pin one revision or follow the latest accepted delivery. A failed replacement leaves a working example online. The assets view tracks each checked bundle and picture. The list card will surface the current choice.",
+      "promptMarkdown": "## Goal\n\nSwitch a saved demo safely between verified revisions while preserving the link, rights and clock.\n\n## Why\n\nOn 31 December 2026 the Owner confirmed the two stages in AGT-5778, revising AGT-5048. AGT-5172 can replace previews on green deliveries. The Owner needs fixed examples and an explicit way to follow acceptance.\n\n## Do\n1. Apply the working recommendations below unless the recorded Owner decision selects another option. Record the implemented option in delivery evidence.\n2. Extend the demo version store with immutable digest, manifest, checked thumbnail and source sequence. Show files, sizes and checks. Add Owner POST /{id}/versions and /update and PATCH /{id} for policy under /api/projects/{project}/demos.\n3. For latest accepted, observe the existing acceptance result on the same lineage. Keep fixed copies until confirmation. Apply O1 static snapshots, invented fixtures, sandbox bounds, expanded file validation and scans before every switch.\n4. Probe and capture a staged revision. Compare generation and accepted sequence under lock. Promote atomically, roll back on failure, release unused assets and audit results. Preserve permissions, audience, term and block.\n5. Keep Block available during recovery, restore and update. On confirmation revoke access immediately, cancel pending restores and updates and reject late results by generation. Keep the saved version and deadline.\n\n## Not in this card\n\nSingle uploads belong to the card to be created “Share a single HTML page as a demo”. Detailed visitor counting belongs to AGT-5596.\n\n## Acceptance\n\n- Two out-of-order acceptances converge to the latest safe revision on a following demo. A fixed copy stays pinned until confirmed. A green unaccepted build never advances a track.\n- A failed scan or probe retains the previous healthy version. An overlapping block wins. The assets view and audit identify the active digest and obsolete files disappear.\n- Block during update. Visitors get 410 immediately and a late promotion leaves the previous version in place.",
+      "dependsOn": [
+        "terms"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Demo versions · Update demo versions and manage their assets",
+        "criteria": [
+          "Two out-of-order acceptances converge to the latest safe revision on a following demo. A fixed copy stays pinned until confirmed. A green unaccepted build never advances a track.",
+          "A failed scan or probe retains the previous healthy version. An overlapping block wins. The assets view and audit identify the active digest and obsolete files disappear.",
+          "Block during update. Visitors get 410 immediately and a late promotion leaves the previous version in place."
+        ]
+      }
+    },
+    {
+      "id": "list",
+      "title": "Show Demos on the project, card and goal",
+      "summary": "The Owner can see which demos need a decision and act from the list. Card and goal show the same status and proposal. This slice uses only visit count and last visit. The weekly round will reuse the same findings.",
+      "promptMarkdown": "## Goal\n\nDeliver the Demos page, card and goal links and one shared freshness rule.\n\n## Why\n\nOn 31 December 2026 the Owner confirmed the two stages in AGT-5778, revising AGT-5048. AGT-5596 covers visit accounting. The Owner needs a proposed action even when the only evidence is a missing response.\n\n## Do\n1. Apply the working recommendations below unless the recorded Owner decision selects another option. Record the implemented option in delivery evidence.\n2. Add project GET /api/projects/{project}/demos with goal and card filters, plus a shared state projection. Use only count and last successful visit from AGT-5596. Exclude probes. Expose picture, name, track, version, audience mode, expiry, visits and Owner note without leaking links.\n3. Check explicit block first, then expiry (Restore), archived or discarded card or goal (Block), two consecutive hourly five-second probe failures under O3 (Check), newer accepted source (Update) and no opens for 30 days since last visit or creation (Block). Keep all reasons but return one word and one proposal. Use a scoped health service and hide diagnostic content from guests.\n4. Bind Demos and card and goal summaries to that projection. Add copy link, update, extend, restore and immediate block with confirmation, pending feedback and safe retry. Disable sharing while closed. Use Studio tokens and the UI verification rule. Use frontend/src/app/features/project-detail, task-detail and goals for the three entry points. Add a five-row weekly fixture and the Current baseline.\n5. Keep Block available during recovery, restore and update. On confirmation revoke access immediately, cancel pending restores and updates and reject late results by generation. Keep the saved version and deadline. Show which action stopped. Offer Unblock with Owner confirmation and a new address. Keep expired copies closed until a separate restore.\n\n## Not in this card\n\nDetailed visitor reporting belongs to AGT-5596. The card to be created “Run the weekly demo round” owns weekly execution.\n\n## Acceptance\n\n- Clock and probe fixtures exercise all five signals separately, simultaneous reasons, 29 and 30 idle days, recovery and an old active page with no signal.\n- Playwright verifies the same status on Demos, card and goal after update and block, each control and both access modes at 1440 and 390 in both themes. A project reader cannot mutate or reveal the link.\n- At 1440 and 390 px in light and dark, block during restore and update, wait for late results and unblock. Verify cancellation, denied reads, fresh addresses and separate restoration after expiry.",
+      "dependsOn": [
+        "audience",
+        "versions"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Demo list · Show Demos on the project, card and goal",
+        "criteria": [
+          "Clock and probe fixtures exercise all five signals separately, simultaneous reasons, 29 and 30 idle days, recovery and an old active page with no signal.",
+          "Playwright verifies the same status on Demos, card and goal after update and block, each control and both access modes at 1440 and 390 in both themes. A project reader cannot mutate or reveal the link.",
+          "At 1440 and 390 px in light and dark, block during restore and update, wait for late results and unblock. Verify cancellation, denied reads, fresh addresses and separate restoration after expiry."
+        ]
+      }
+    },
+    {
+      "id": "page",
+      "title": "Share a single HTML page as a demo",
+      "summary": "The Owner can send an explanation without opening a coding card. A single HTML file uses the same controls and list as a saved build. This slice supports self-contained pages and private staging. The weekly round will include them automatically.",
+      "promptMarkdown": "## Goal\n\nPublish one invented HTML explanation using the saved demo record and gateway.\n\n## Why\n\nOn 31 December 2026 the Owner confirmed the two stages in AGT-5778, revising AGT-5048. The Owner wants short explanations with the same expiry and access protection as a card delivery.\n\n## Do\n1. Apply the working recommendations below unless the recorded Owner decision selects another option. Record the implemented option in delivery evidence.\n2. Add an Owner upload to the project Demos entry and POST /api/projects/{project}/demos/pages. Validate a single self-contained HTML file, optional card or goal binding and private project ownership. Reject archives, network dependencies, active embeds, unsafe paths and more than 10 MiB expanded.\n3. Stage inline assets and HTML through the static asset inventory, invented-data check, secret check and probe. On confirmation call the same keep path with a page ID. Reuse link, named access, fixed or latest Owner-approved revision, visits, audit and recovery.\n4. Offer a checked replacement and remove abandoned staging files. Show a page picture and source label in the list.\n5. Keep Block available during recovery, restore and update. On confirmation revoke access immediately, cancel pending restores and updates and reject late results by generation. Keep the saved version and deadline.\n\n## Not in this card\n\nServer code and external storage connections fall outside the static output decision O1.\n\n## Acceptance\n\n- One invented explanation opens with the selected access, appears once and can be extended, blocked and restored. A second accepted upload follows only the latest policy.\n- A hidden synthetic secret, malformed input, external call and oversized inline file fail before publication. A denied reader cannot obtain an asset.",
+      "dependsOn": [
+        "versions",
+        "audience",
+        "list"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Demo page · Share a single HTML page as a demo",
+        "criteria": [
+          "One invented explanation opens with the selected access, appears once and can be extended, blocked and restored. A second accepted upload follows only the latest policy.",
+          "A hidden synthetic secret, malformed input, external call and oversized inline file fail before publication. A denied reader cannot obtain an asset."
+        ]
+      }
+    },
+    {
+      "id": "round",
+      "title": "Run the weekly demo round",
+      "summary": "Deployment and hosting gives the Owner a weekly list of demos worth checking. Only items beyond recovery qualify for automatic deletion. Every other change stays with the Owner. The round includes standalone pages and three-month reviews.",
+      "promptMarkdown": "## Goal\n\nRun an auditable weekly review over all project demos with narrowly scoped cleanup and proposals.\n\n## Why\n\nOn 31 December 2026 the Owner confirmed the two stages in AGT-5778, revising AGT-5048. AGT-5047 supplies the Deployment and hosting member. Its current grants cover observation and reporting. The Owner assigned it weekly cleanup and proposals.\n\n## Do\n1. Apply the working recommendations below unless the recorded Owner decision selects another option. Record the implemented option in delivery evidence.\n2. Extend backend/Policies/team-members/deployment-hosting.team-member.json and its versioned grants with project demo inventory, proposal and due-only cleanup through a scoped service. Keep infrastructure and deploy rights separate.\n3. Once per UTC week reconcile demos and pages with the list projection and independent expiry worker. Use POST /api/projects/{project}/demos/proposals/{id}/reply for Owner decisions. Group by demo, week and revision. Recheck every condition before applying. Retry missed rounds idempotently and log minimal deletion receipts.\n4. Show the weekly queue, proposed action, deletion results, quarterly confirmations and overdue responses. Require Owner authority for every operation except due deletion. Return deferred findings next week. Surface failed sweeps to the Owner.\n5. Keep Block available during recovery, restore and update. On confirmation revoke access immediately, cancel pending restores and updates and reject late results by generation. Keep the saved version and deadline.\n\n## Not in this card\n\nAGT-5596 supplies aggregate usage. Team performance comparisons remain in the AGT-5048 rehearsal record.\n\n## Acceptance\n\n- A seeded week includes the five signals, a due indefinite page, a deferred proposal, one recoverable demo and one past recovery. Only the last qualifies for deletion.\n- Duplicate jobs and a concurrent restore produce one result. Expiry still denies access during a missed run. A member cannot block a live demo, issue a grant or start a deployment.\n- Desktop and phone checks cover both themes, Owner response and a second round. The log shows deletion evidence without private data.",
+      "dependsOn": [
+        "list",
+        "page"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Demo round · Run the weekly demo round",
+        "criteria": [
+          "A seeded week includes the five signals, a due indefinite page, a deferred proposal, one recoverable demo and one past recovery. Only the last qualifies for deletion.",
+          "Duplicate jobs and a concurrent restore produce one result. Expiry still denies access during a missed run. A member cannot block a live demo, issue a grant or start a deployment.",
+          "Desktop and phone checks cover both themes, Owner response and a second round. The log shows deletion evidence without private data."
+        ]
+      }
+    },
+    {
+      "id": "preview",
+      "title": "Preserve seven days of team access after integration",
+      "summary": "The Owner and team can open a ready revision through integration for its full preview window. A later delivery receives its own temporary address. This change concerns private previews only. Saved demos keep their independent rights and clocks.",
+      "promptMarkdown": "## Goal\n\nMake a passing delivery with valid preview inputs available automatically to the authorized project team for seven days from queue time.\n\n## Why\n\nOn 31 December 2026 the Owner confirmed the two stages in AGT-5778, revising AGT-5048. AGT-5172 supplies the run target. CardPreviewPolicy currently removes integrated deliveries and can skip the first sweep. A shared card address can also displace a prior revision.\n\n## Do\n1. Apply the working recommendations below unless the recorded Owner decision selects another option. Record the implemented option in delivery evidence.\n2. In backend/Features/Deploy/Previews, extend CardPreviewStore and CardPreviewPolicy to track immutable revision identity and window. Read old single records safely, support a ready delivery integrated before or after the first sweep and retain rejection, archive, capacity and safety cleanup.\n3. Use a revision host under Preview:BaseDomain and bind the runner/RunTargets lease, build, probe, screenshot and removal key to project, card and revision. Enforce Owner or project team admission at the private gateway for pages and assets. Keep the latest pointer and support earlier live revisions.\n4. Respect build and test policy and project configuration. Explain unsupported builds, queue pressure and rejected candidates. Preserve saved snapshot leases. Keep integration and acceptance authority in existing services.\n\n## Not in this card\n\nThe card to be created “Keep a demo, share its link and block it” owns the visitor gateway. This slice covers private preview admission and lifetime only.\n\n## Acceptance\n\n- Controlled fixtures cover integration before and after the sweep, two ready revisions, cancellation, retry, archive, capacity and seven-day expiry with distinct routes. A stale cleanup cannot remove a newer revision or demo.\n- Team devices can read the ready preview. A link visitor and unrelated project cannot. Failed gates never publish and unsupported builds report the reason.",
+      "dependsOn": [
+        "keep"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Demo preview · Preserve seven days of team access after integration",
+        "criteria": [
+          "Controlled fixtures cover integration before and after the sweep, two ready revisions, cancellation, retry, archive, capacity and seven-day expiry with distinct routes. A stale cleanup cannot remove a newer revision or demo.",
+          "Team devices can read the ready preview. A link visitor and unrelated project cannot. Failed gates never publish and unsupported builds report the reason."
+        ]
+      }
+    }
+  ],
+  "key": "AGT-W3501",
+  "tags": [
+    "decision",
+    "operations",
+    "websites",
+    "architecture",
+    "evidence"
+  ],
+  "taggingStatus": "tagged"
+}

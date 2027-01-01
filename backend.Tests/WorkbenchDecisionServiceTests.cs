@@ -1,3 +1,6 @@
+using AgentStudio.DecisionRecords;
+using AgentStudio.Operator;
+using AgentStudio.TestSupport;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Diagnostics;
@@ -10,6 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -23,6 +27,7 @@ public sealed class WorkbenchDecisionServiceTests : IDisposable
 {
     private readonly string _root =
         Path.Combine(Path.GetTempPath(), "workbench-decision-" + Guid.NewGuid().ToString("N"));
+    private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 11, 2, 9, 0, 0, TimeSpan.Zero));
 
     public WorkbenchDecisionServiceTests() => Directory.CreateDirectory(_root);
     public void Dispose() { try { Directory.Delete(_root, true); } catch { } }
@@ -170,6 +175,52 @@ public sealed class WorkbenchDecisionServiceTests : IDisposable
     }
 
     [Fact]
+    public void SaveAnswers_KeepsAnOwnAnswer_AlsoWhenAnOlderClientSendsItBack()
+    {
+        WriteSchemaTwo("routing-policy");
+        var (catalogue, decisions) = Services();
+        WorkbenchDecisionResult Save(string operation, params WorkbenchDecisionResponse[] responses) =>
+            decisions.Confirm("Project", "routing-policy", new ConfirmWorkbenchDecisionRequest
+            {
+                OperationId = operation, Outcome = "record-only", Actor = "Robert", Confirmed = true,
+                ExpectedFingerprint = catalogue.Read("Project", "routing-policy")!.Fingerprint, Responses = [.. responses],
+            });
+        List<WorkbenchDecisionResponse> Saved() => catalogue.Read("Project", "routing-policy")!.Workbench.RecordedResponses;
+        var own = new WorkbenchDecisionResponse { DecisionId = "route", Kind = "single", Comment = "Ask the vendor first.", OwnAnswer = true };
+
+        var saved = Save("save-own-answer", own);
+
+        Assert.True(saved.Success, saved.Error);
+        Assert.Equal((true, "Ask the vendor first."), (Saved()[0].OwnAnswer, Saved()[0].Comment));
+        Assert.Empty(Saved()[0].SelectedOptionIds);
+        Assert.Equal(["route"], saved.Recorded!.Changed);
+
+        // An older client sends every saved answer again and does not know the mark.
+        var proof = new WorkbenchDecisionResponse { DecisionId = "proof", Kind = "single", SelectedOptionIds = ["receipt"] };
+        var older = Save("save-other-answer", own with { OwnAnswer = false }, proof);
+        Assert.True(older.Success, older.Error);
+        Assert.Equal(["proof"], older.Recorded!.Changed);
+        Assert.True(Saved()[0].OwnAnswer);
+
+        // Another text is a plain note again.
+        Assert.True(Save("save-note", own with { OwnAnswer = false, Comment = "Not sure." }, proof).Success);
+        Assert.False(Saved()[0].OwnAnswer);
+    }
+
+    [Theory]
+    [InlineData("confirm", null, "Not like this.", "takes no own answer")]
+    [InlineData("single", "direct", "Not like this.", "not both")]
+    [InlineData("single", null, " ", "needs the text")]
+    public void AnOwnAnswer_IsRefused_WhereTheDecisionTakesNone(string kind, string? option, string text, string error)
+    {
+        var refused = WorkbenchDecisionContracts.ValidateResponses(
+            [new() { DecisionId = "route", Kind = kind, SelectedOptionIds = option is null ? [] : [option], Comment = text, OwnAnswer = true }],
+            allowPartial: true);
+
+        Assert.Contains(error, refused);
+    }
+
+    [Fact]
     public void SaveAnswers_RefusesAnEmptyAnswerSet()
     {
         WriteSchemaTwo("routing-policy");
@@ -188,13 +239,204 @@ public sealed class WorkbenchDecisionServiceTests : IDisposable
     }
 
     [Fact]
+    public void Comment_AddedParagraphIsStoredWithNameAndTimeBelowTheEarlierText()
+    {
+        WriteSchemaTwo("routing-policy");
+        var (catalogue, decisions) = Services();
+        Assert.True(Record(catalogue, decisions, "first-save", "Robert", Answer("route", "direct", "It is the shortest way.")).Success);
+
+        _clock.Advance(TimeSpan.FromHours(3));
+        var added = Record(catalogue, decisions, "second-save", "Ada", Answer("route", "direct",
+            "It is the shortest way.\n\nThe price changed, still direct.") with
+            { CommentEntries = [new("Invented by the caller", "Mallory", "2020-01-01T00:00:00Z")] });
+
+        Assert.True(added.Success, added.Error);
+        var stored = Assert.Single(catalogue.Read("Project", "routing-policy")!.Workbench.RecordedResponses);
+        Assert.Equal("It is the shortest way.\n\nThe price changed, still direct.", stored.Comment);
+        Assert.Equal<WorkbenchDecisionComment>(
+            [new("It is the shortest way.", "Robert", "2026-11-02T09:00:00Z"), new("The price changed, still direct.", "Ada", "2026-11-02T12:00:00Z")],
+            stored.CommentEntries!);
+    }
+
+    [Theory]
+    [InlineData("It is the longest way.")]
+    [InlineData("It is the shortest")]
+    [InlineData("It is the shortest way.No.")]
+    public void Comment_RequestThatChangesTheEarlierTextIsRefused(string changed)
+    {
+        WriteSchemaTwo("routing-policy");
+        var (catalogue, decisions) = Services();
+        Assert.True(Record(catalogue, decisions, "first-save", "Robert", Answer("route", "direct", "It is the shortest way.")).Success);
+
+        var refused = Record(catalogue, decisions, "second-save", "Robert", Answer("route", "queue", changed));
+
+        Assert.False(refused.Success);
+        Assert.Equal("validation", refused.ErrorCode);
+        Assert.Contains("cannot be changed", refused.Error);
+        var stored = Assert.Single(catalogue.Read("Project", "routing-policy")!.Workbench.RecordedResponses);
+        Assert.Equal(["direct"], stored.SelectedOptionIds);
+        Assert.Equal("It is the shortest way.", stored.Comment);
+    }
+
+    [Fact]
+    public void Comment_StaysWhenALaterRequestLeavesItOutOrDoesNotNameTheQuestion()
+    {
+        WriteSchemaTwo("routing-policy");
+        var (catalogue, decisions) = Services();
+        Assert.True(Record(catalogue, decisions, "first-save", "Robert", Answer("route", "direct", "It is the shortest way.")).Success);
+
+        Assert.True(Record(catalogue, decisions, "second-save", "Ada", Answer("route", "queue", null)).Success);
+        Assert.True(Record(catalogue, decisions, "third-save", "Ada", Answer("proof", "receipt", null)).Success);
+
+        var stored = catalogue.Read("Project", "routing-policy")!.Workbench.RecordedResponses;
+        var route = Assert.Single(stored, response => response.DecisionId == "route");
+        Assert.Equal(["queue"], route.SelectedOptionIds);
+        Assert.Equal("Robert", Assert.Single(route.CommentEntries!).By);
+        Assert.Contains(stored, response => response.DecisionId == "proof");
+    }
+
+    [Fact]
+    public void Comment_OfAnOlderReceiptIsReadWithThePersonAndTimeOfThatReceipt()
+    {
+        WriteSchemaTwo("routing-policy");
+        var (catalogue, decisions) = Services();
+        Assert.True(Record(catalogue, decisions, "first-save", "Robert", Answer("route", "direct", "It is the shortest way.")).Success);
+        var path = Path.Combine(_root, "docs", "workbenches", "routing-policy", "workbench.json");
+        var descriptor = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+        foreach (var response in descriptor["decision"]!["responses"]!.AsArray())
+            Assert.True(response!.AsObject().Remove("commentEntries"));
+        File.WriteAllText(path, descriptor.ToJsonString());
+
+        var stored = Assert.Single(catalogue.Read("Project", "routing-policy")!.Workbench.RecordedResponses);
+
+        var entry = Assert.Single(stored.CommentEntries!);
+        Assert.Equal(("It is the shortest way.", "Robert"), (entry.Text, entry.By));
+        Assert.Equal((string?)descriptor["decision"]!["confirmedAt"], entry.At);
+    }
+
+    [Theory]
+    [InlineData("\n\n")]
+    [InlineData("\n")]
+    public void Comment_RetryOfAnAddedParagraphDoesNotStoreItTwice(string separator)
+    {
+        WriteSchemaTwo("routing-policy");
+        var (catalogue, decisions) = Services();
+        Assert.True(Record(catalogue, decisions, "first-save", "Robert", Answer("route", "direct", "It is the shortest way.")).Success);
+        var request = new ConfirmWorkbenchDecisionRequest
+        {
+            OperationId = "second-save", Outcome = "record-only", Actor = "Ada", Confirmed = true,
+            Responses = [Answer("route", "direct", $"It is the shortest way.{separator}Still direct.")],
+            ExpectedFingerprint = catalogue.Read("Project", "routing-policy")!.Fingerprint,
+        };
+        Assert.True(decisions.Confirm("Project", "routing-policy", request).Success);
+
+        // The answer to the first request was lost; the client starts again after a restart of the server.
+        var (restarted, retrying) = Services();
+        var retry = retrying.Confirm("Project", "routing-policy", request);
+
+        Assert.True(retry.Success, retry.Error);
+        Assert.True(retry.Idempotent);
+        var stored = Assert.Single(restarted.Read("Project", "routing-policy")!.Workbench.RecordedResponses);
+        Assert.Equal(["Robert", "Ada"], stored.CommentEntries!.Select(entry => entry.By));
+    }
+
+    [Fact]
+    public void Comment_LeftOutOfASaveChangesNoAnswerAndTheRepeatIsTheSameSave()
+    {
+        WriteSchemaTwo("routing-policy");
+        var (catalogue, decisions) = Services();
+        Assert.True(Record(catalogue, decisions, "first-save", "Robert", Answer("route", "direct", "It is the shortest way.")).Success);
+        var request = new ConfirmWorkbenchDecisionRequest
+        {
+            OperationId = "second-save", Outcome = "record-only", Actor = "Ada", Confirmed = true,
+            Responses = [Answer("route", "direct", null), Answer("proof", "receipt", null)],
+            ExpectedFingerprint = catalogue.Read("Project", "routing-policy")!.Fingerprint,
+        };
+
+        var saved = decisions.Confirm("Project", "routing-policy", request);
+        var repeat = decisions.Confirm("Project", "routing-policy", request);
+
+        Assert.True(saved.Success, saved.Error);
+        Assert.Equal(["proof"], saved.Recorded!.Changed);
+        Assert.Contains(saved.Recorded.Responses, response => response.Comment == "It is the shortest way.");
+        Assert.True(repeat.Success, repeat.Error);
+        Assert.True(repeat.Idempotent);
+    }
+
+    [Fact]
+    public void Comment_ThatIsTooLongTogetherWithTheEarlierTextIsRefusedBeforeTheWrite()
+    {
+        WriteSchemaTwo("routing-policy");
+        var (catalogue, decisions) = Services();
+        var earlier = new string('a', 19_990);
+        Assert.True(Record(catalogue, decisions, "first-save", "Robert", Answer("route", "direct", earlier)).Success);
+        var before = File.ReadAllText(Descriptor("routing-policy"));
+
+        // One line break is within the limit; the stored empty line between the paragraphs is not.
+        var refused = Record(catalogue, decisions, "second-save", "Ada", Answer("route", "direct", $"{earlier}\n123456789"));
+
+        Assert.Equal("validation", refused.ErrorCode);
+        Assert.Contains("too long", refused.Error);
+        Assert.Equal(before, File.ReadAllText(Descriptor("routing-policy")));
+    }
+
+    [Fact]
+    public async Task Comment_RouteReturnsTheEntriesAndAnswersAChangeWithBadRequest()
+    {
+        WriteSchemaTwo("routing-policy");
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskRepository"] = Path.Combine(_root, ".orchestrator"),
+                ["WatchPaths:0:Name"] = "Project",
+                ["WatchPaths:0:RootPath"] = _root,
+                ["WatchPaths:0:Path"] = Path.Combine(_root, ".orchestrator", "jobs"),
+            }));
+            builder.ConfigureTestServices(services => services.RemoveAll<IHostedService>());
+        });
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
+        Task<HttpResponseMessage> Send(string operation, string comment) => http.PostAsJsonAsync(
+            "/api/projects/Project/workbenches/routing-policy/decisions/confirm", new ConfirmWorkbenchDecisionRequest
+            {
+                OperationId = operation, Outcome = "record-only", Actor = "Robert", Confirmed = true,
+                Responses = [Answer("route", "direct", comment)],
+                ExpectedFingerprint = factory.Services.GetRequiredService<WorkbenchCatalogueService>()
+                    .Read("Project", "routing-policy")!.Fingerprint,
+            });
+
+        using var saved = await Send("first-save", "It is the shortest way.");
+        using var refused = await Send("second-save", "It is the longest way.");
+
+        saved.EnsureSuccessStatusCode();
+        var entry = JsonNode.Parse(await saved.Content.ReadAsStringAsync())!["responses"]![0]!["commentEntries"]![0]!;
+        Assert.Equal(("It is the shortest way.", "Robert"), ((string?)entry["text"], (string?)entry["by"]));
+        Assert.EndsWith("Z", (string?)entry["at"]);
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal("validation", (string?)JsonNode.Parse(await refused.Content.ReadAsStringAsync())!["errorCode"]);
+    }
+
+    private static WorkbenchDecisionResponse Answer(string question, string option, string? comment) =>
+        new() { DecisionId = question, Kind = "single", SelectedOptionIds = [option], Comment = comment };
+
+    private static WorkbenchDecisionResult Record(WorkbenchCatalogueService catalogue, WorkbenchDecisionService decisions,
+        string operation, string actor, params WorkbenchDecisionResponse[] responses) =>
+        decisions.Confirm("Project", "routing-policy", new ConfirmWorkbenchDecisionRequest
+        {
+            OperationId = operation, Outcome = "record-only", Actor = actor, Confirmed = true, Responses = [.. responses],
+            ExpectedFingerprint = catalogue.Read("Project", "routing-policy")!.Fingerprint,
+        });
+
+    [Fact]
     public void Confirm_WritesTheDecisionIntoWorkbenchJsonWithLifecycleHistory()
     {
         WriteSchemaTwo("routing-policy");
         var notifier = new WorkbenchChangeNotifier(NullLogger<WorkbenchChangeNotifier>.Instance);
         WorkbenchDecisionRecordedEvent? recorded = null;
         notifier.DecisionRecorded += evt => recorded = evt;
-        var (catalogue, decisions) = Services(notifier);
+        var (catalogue, decisions) = Services(notifier, out var records);
         var fingerprint = catalogue.Read("Project", "routing-policy")!.Fingerprint;
 
         var result = decisions.Confirm("Project", "routing-policy", new ConfirmWorkbenchDecisionRequest
@@ -248,9 +490,184 @@ public sealed class WorkbenchDecisionServiceTests : IDisposable
         Assert.Equal("direct", Assert.Single(item.Decision!.Responses).SelectedOptionIds.Single());
         Assert.Contains("AGT-2527", item.SourceTaskKeys);
         Assert.False(File.Exists(Descriptor("routing-policy") + ".meta.json"));
+        var gate = Assert.Single(records.List("dossier", item.EntryPath, item.Decision.OperationId));
+        Assert.Equal("feature-spawn", gate.Choice);
+        Assert.Equal("gate", Assert.Single(gate.Places.DossierEntries).Kind);
+        Assert.False(descriptor.GetProperty("decision").TryGetProperty("decisionId", out _));
         Assert.True(recorded.HasValue);
         Assert.Equal(new WorkbenchDecisionRecordedEvent(
             "Project", "routing-policy", "active", "decided"), recorded.Value);
+    }
+
+    [Theory, Trait("Category", "MachineBound")]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task SavedDecisionUsesTheIntegrationLaneAndTheCheckoutFollowsDevelop(bool refuseFirstPush, bool localOnlyParent)
+    {
+        using var remote = new TempWorkspace("dossier-develop");
+        SeedPublicationRepository(remote.Path);
+        var (config, git, settings, log, follower, scanner, registry, leases) = PublicationServices(remote.Path);
+        settings.SetAutoPushStrategy("Project", AutoPushStrategies.Never);
+        var remoteBefore = Git("rev-parse", "HEAD").Trim();
+        if (localOnlyParent)
+        {
+            File.WriteAllText(Path.Combine(_root, "local.txt"), "keep this in the checkout");
+            Git("add", "local.txt");
+            Git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Unpublished edit");
+        }
+        var queue = new WorkspaceArtifactPushQueue(config);
+        var catalogue = new WorkbenchCatalogueService(scanner, registry, git);
+        var decisions = new WorkbenchDecisionService(catalogue, git,
+            repositoryMutations: new ManagedRepositoryMutationService(git, settings, queue, refLeases: leases,
+                configuration: config));
+        var before = Git("rev-parse", "HEAD").Trim();
+        var result = decisions.Confirm("Project", "routing-policy",
+            FeatureConfirm(catalogue.Read("Project", "routing-policy")!.Fingerprint, "AGT-42", null));
+        Assert.True(result.Success, result.Error);
+        var saved = Git("rev-parse", "HEAD").Trim();
+        Assert.NotEqual(before, saved);
+        Assert.Equal(remoteBefore, Git("--git-dir", remote.Path, "rev-parse", "develop").Trim());
+        Assert.Equal(saved, Assert.Single(queue.PendingRequests()).Sha);
+
+        // A restart uses the receipt, even when the channel notification is gone.
+        var restarted = new WorkspaceArtifactPushQueue(config);
+        var runner = new MergeIntoDevelopRunner(git, log, NullLogger<MergeIntoDevelopRunner>.Instance,
+            projectSettings: settings, refMutationLeases: leases);
+        string? publishedDelivery = null;
+        runner.Published += _ => publishedDelivery = Git("--git-dir", remote.Path, "rev-parse",
+            $"refs/heads/{GitService.DossierDeliveryBranch(saved)}").Trim();
+        using var worker = new WorkspaceArtifactPushWorker(restarted, NullLogger<WorkspaceArtifactPushWorker>.Instance,
+            config, git: git, refLeases: leases, integration: runner, settings: settings, checkoutFollower: follower);
+        var recovered = Assert.Single(restarted.PendingRequests());
+        if (refuseFirstPush)
+        {
+            var lockFile = Path.Combine(remote.Path, "refs", "heads", "develop.lock");
+            File.WriteAllText(lockFile, "");
+            try
+            {
+                Assert.False(await worker.ProcessAsync(recovered, CancellationToken.None));
+                Assert.Equal(recovered, Assert.Single(restarted.PendingRequests()));
+                Assert.Equal(remoteBefore, Git("--git-dir", remote.Path, "rev-parse", "develop").Trim());
+                Assert.Equal(saved, Git("rev-parse", "HEAD").Trim());
+                Assert.Equal(saved, Git("--git-dir", remote.Path, "rev-parse",
+                    $"refs/heads/{GitService.DossierDeliveryBranch(saved)}").Trim());
+            }
+            finally { File.Delete(lockFile); }
+            // AGT-5338: a failed publication waits for origin to advance.
+            Assert.False(await worker.ProcessAsync(recovered, CancellationToken.None));
+            Assert.Equal(recovered, Assert.Single(restarted.PendingRequests()));
+            var advanced = Git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "commit-tree", remoteBefore + "^{tree}", "-p", remoteBefore, "-m", "Advance origin").Trim();
+            Git("push", "origin", $"{advanced}:develop");
+        }
+        var pushed = await worker.ProcessAsync(recovered, CancellationToken.None);
+        Assert.True(pushed, log.Read(restarted.IntegrationFolder(recovered))?.Steps
+            .FirstOrDefault(step => step.StepId == PipelineCatalogue.MergeIntoDevelopStepId)?.Reason);
+        Assert.Empty(restarted.PendingRequests());
+        var published = Git("--git-dir", remote.Path, "rev-parse", "develop").Trim();
+        Assert.NotEqual(remoteBefore, published);
+        Assert.NotNull(publishedDelivery);
+        if (localOnlyParent)
+        {
+            Assert.NotEqual(saved, publishedDelivery);
+            Assert.Equal(saved, Git("rev-parse", "HEAD").Trim());
+            Assert.Equal("", Git("--git-dir", remote.Path, "ls-tree", "develop", "--", "local.txt").Trim());
+        }
+        else
+        {
+            Assert.Equal(saved, publishedDelivery);
+            Assert.Equal(published, Git("rev-parse", "HEAD").Trim());
+        }
+        Assert.Equal(published, Git("rev-parse", GitService.IntegrationLaneRef("develop")).Trim());
+        var remoteContent = Git("--git-dir", remote.Path, "show", "develop:docs/workbenches/routing-policy/workbench.json");
+        using var publishedDecision = JsonDocument.Parse(remoteContent);
+        Assert.Equal("workbench-ui-confirm-card",
+            publishedDecision.RootElement.GetProperty("decision").GetProperty("operationId").GetString());
+    }
+
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task CheckoutSweepReportsDivergenceAndMovesOnceTheLocalPatchIsPublished()
+    {
+        using var remote = new TempWorkspace("dossier-checkout");
+        SeedPublicationRepository(remote.Path);
+        var (_, git, _, _, follower, _, _, _) = PublicationServices(remote.Path);
+        var baseline = Git("rev-parse", "HEAD").Trim();
+        File.WriteAllText(Path.Combine(_root, "local.txt"), "local-only");
+        Git("add", "local.txt");
+        Git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Local edit");
+        var local = Git("rev-parse", "HEAD").Trim();
+        var committedAt = new DateTimeOffset(git.GetTipCommitDateUtc(_root, local)!.Value);
+        Assert.Null(git.FollowObservedServerCheckout("Project", _root, "develop", null, true, committedAt.AddHours(1)));
+        Assert.Equal(1, git.FollowObservedServerCheckout("Project", _root, "develop", null, true,
+            committedAt.AddHours(1).AddSeconds(1))?.LocalCommits);
+        Git("switch", "-qc", "publisher", baseline);
+        File.WriteAllText(Path.Combine(_root, "remote.txt"), "published");
+        Git("add", "remote.txt");
+        Git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Remote edit");
+        Git("push", "origin", "publisher:develop");
+        Git("switch", "-q", "develop");
+
+        var ct = CancellationToken.None;
+        await follower.SweepAsync(ct);
+
+        var warning = Assert.Single(follower.Warnings());
+        Assert.Equal(_root, warning.Repository);
+        Assert.Equal(1, warning.LocalCommits);
+        Assert.NotNull(warning.OldestLocalCommit);
+        var fact = Assert.Single(new OperatorServerCheckoutFactSource(follower).Collect(warning.ObservedAt.UtcDateTime));
+        Assert.Equal(OperatorDecisionTypes.ServerCheckoutBehind, fact.Type);
+        Assert.False(Assert.Single(OperatorAttention.Project([fact], OperatorDecisionReader.Everything).Items).IsDecision);
+        Assert.Contains("Local commits: 1.", fact.Reason);
+        Assert.Contains("minutes", fact.Reason);
+        Assert.Equal(local, Git("rev-parse", "HEAD").Trim());
+
+        // Another publisher applies the same patch under a different SHA.
+        Git("switch", "-q", "publisher");
+        Git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "cherry-pick", local);
+        Git("push", "origin", "publisher:develop");
+        Git("switch", "-q", "develop");
+        await follower.SweepAsync(ct);
+
+        Assert.Empty(follower.Warnings());
+        Assert.Equal(Git("--git-dir", remote.Path, "rev-parse", "develop").Trim(), Git("rev-parse", "HEAD").Trim());
+        Assert.Equal("local-only", File.ReadAllText(Path.Combine(_root, "local.txt")));
+        Assert.Equal("published", File.ReadAllText(Path.Combine(_root, "remote.txt")));
+    }
+
+    private void SeedPublicationRepository(string remote)
+    {
+        WriteSchemaTwo("routing-policy");
+        InitRepositoryWithoutIdentity();
+        Git("branch", "-M", "develop");
+        Git("init", "--bare", "--initial-branch=develop", remote);
+        Git("remote", "add", "origin", remote);
+        Git("push", "-u", "origin", "develop");
+    }
+
+    private (IConfiguration Config, GitService Git, ProjectSettingsService Settings, PipelineExecutionLog Log,
+        ServerCheckoutFollower Follower, TaskScannerService Scanner, ProjectRegistry Registry, RefMutationLeaseService Leases)
+        PublicationServices(string stateDirectory)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Security:Profile"] = "networked",
+            ["TaskRepository"] = Path.Combine(stateDirectory, "workspace"),
+            ["WatchPaths:0:Name"] = "Project",
+            ["WatchPaths:0:RepositoryPath"] = _root,
+            ["WatchPaths:0:Path"] = Path.Combine(stateDirectory, "tasks"),
+            ["WorkspaceArtifacts:PushOutboxPath"] = Path.Combine(stateDirectory, "outbox"),
+        }).Build();
+        var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
+        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
+        var registry = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
+        var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
+        var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
+        var log = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
+        var leases = new RefMutationLeaseService(Path.Combine(stateDirectory, "leases"));
+        var follower = new ServerCheckoutFollower(git, scanner, settings, leases, config,
+            NullLogger<ServerCheckoutFollower>.Instance);
+        return (config, git, settings, log, follower, scanner, registry, leases);
     }
 
     [Fact]
@@ -930,10 +1347,14 @@ public sealed class WorkbenchDecisionServiceTests : IDisposable
     }
 
     private (WorkbenchCatalogueService Catalogue, WorkbenchDecisionService Decisions) Services(
-        WorkbenchChangeNotifier? notifier = null)
+        WorkbenchChangeNotifier? notifier = null) => Services(notifier, out _);
+
+    private (WorkbenchCatalogueService Catalogue, WorkbenchDecisionService Decisions) Services(
+        WorkbenchChangeNotifier? notifier, out StudioDecisionStore records)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
+            ["TaskRepository"] = Path.Combine(_root, ".orchestrator"),
             ["WatchPaths:0:Name"] = "Project",
             ["WatchPaths:0:RootPath"] = _root,
             ["WatchPaths:0:Path"] = Path.Combine(_root, ".orchestrator", "jobs"),
@@ -943,6 +1364,8 @@ public sealed class WorkbenchDecisionServiceTests : IDisposable
         var registry = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
         var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
         var catalogue = new WorkbenchCatalogueService(scanner, registry, git);
-        return (catalogue, new WorkbenchDecisionService(catalogue, git, notifier: notifier));
+        records = new StudioDecisionStore(config, registry);
+        return (catalogue, new WorkbenchDecisionService(catalogue, git, notifier: notifier,
+            decisions: notifier is null ? null : records, time: _clock));
     }
 }

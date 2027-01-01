@@ -1,0 +1,45 @@
+@if (record(); as current) {
+  <section class="run-panel" data-testid="run-deploy-flow">
+    <header class="run-panel__head">
+      <div>
+        <h3 class="run-panel__title">{{ current.version || sha(current.toCommit) }}, step by step</h3>
+        <p class="run-panel__sub">
+          {{ utc(current.startedAtUtc) }} · {{ current.outcome || 'running' }}
+          @if (total(); as length) { · {{ length }} in total }
+          @if (current.outageSeconds !== null) { · API outage {{ duration(current.outageSeconds) }} }
+        </p>
+      </div>
+      @if (records().length > 1) {
+        <label class="flow-pick">
+          <span class="run-dim">Deploy</span>
+          <select class="flow-pick__select" data-testid="run-deploy-flow-pick" [value]="current.id"
+                  (change)="choose($any($event.target).value)">
+            @for (entry of records(); track entry.id) {
+              <option [value]="entry.id">{{ recordLabel(entry) }}</option>
+            }
+          </select>
+        </label>
+      }
+    </header>
+    @if (steps().length) {
+      <ol class="flow">
+        @for (step of steps(); track $index) {
+          <li class="flow__step" data-testid="run-deploy-step">
+            <span class="flow__head">
+              <span class="flow__name">{{ $index + 1 }} · {{ step.name }}</span>
+              <app-status-indicator [tone]="stepTone(step.outcome)" [label]="stepLabel(step.outcome)" [compact]="true" />
+            </span>
+            <span class="flow__value" data-testid="run-deploy-step-duration">{{ duration(step.seconds) }}</span>
+            <span class="flow__track" aria-hidden="true"><span class="flow__bar" [style.width.%]="step.share"></span></span>
+            <span class="flow__time">
+              @if (step.startedAtUtc) { {{ utc(step.startedAtUtc) }} } @else { No start time reported }
+            </span>
+          </li>
+        }
+      </ol>
+    } @else {
+      <p class="run-empty">This deploy record reports no steps.</p>
+    }
+    @if (current.note) { <p class="run-panel__sub">{{ current.note }}</p> }
+  </section>
+}

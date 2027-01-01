@@ -28,9 +28,9 @@ export class ProductApi {
   signIn(credentials) { return this.session.signIn(credentials); }
 
   // People: invitations, users, bindings (Owner)
-  invite(body) { return this.session.post('/api/auth/invitations', body); }
+  invite(body) { return this.session.confirmed('user.invite', 'POST', '/api/auth/invitations', body); }
   users() { return this.session.get('/api/auth/users'); }
-  updateUser(id, body) { return this.session.put(`/api/auth/users/${enc(id)}`, body); }
+  updateUser(id, body) { return this.session.confirmed('user.access.widen', 'PUT', `/api/auth/users/${enc(id)}`, body); }
   iam() { return this.session.get('/api/auth/iam'); }
   deleteBinding(id) { return this.session.delete(`/api/auth/iam/bindings/${enc(id)}`); }
 

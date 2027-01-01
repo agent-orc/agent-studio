@@ -8,6 +8,8 @@ public static class CapabilityProtocol
     public const int LegacySchemaVersion = 1;
 
     public const string CodingExecutor = "executor:coding";
+    public const string CodexRunsPerSignIn = "codex-runs-per-sign-in";
+    public const string CodexResultsWrite = "coding:codex-results-write";
     public const string CodingPostMerge = "coding:post-merge";
     public const string ReviewExecutor = "executor:review";
     public const string GitFetch = "git:fetch";
@@ -58,11 +60,21 @@ public static class CapabilityProtocol
     public static string CliExecution(string cliType)
         => $"cli-execution:{cliType.Trim().ToLowerInvariant()}";
 
+    // Native host inventory and update support. Gemini execution has its own capability.
+    public const string HostAgyInstallation = "toolchain:agy";
+
     public static string ProviderAuthentication(string provider)
         => $"provider-auth:{provider.Trim().ToLowerInvariant()}";
 
     public static string ModelAcceptance(string provider, string model)
         => $"model-acceptance:{provider.Trim().ToLowerInvariant()}:{model.Trim().ToLowerInvariant()}";
+
+    /// <summary>
+    /// The capability a refused launch route is missing: acceptance of its
+    /// model, or the CLI itself when the route names no model (AGT-5503).
+    /// </summary>
+    public static string RouteCapability(string cliType, string? model)
+        => string.IsNullOrWhiteSpace(model) ? CliExecution(cliType) : ModelAcceptance(cliType, model);
 }
 
 public static class CapabilityHealthStates
@@ -108,8 +120,24 @@ public sealed record AdvertisedCapabilityDto(
     // AGT-3948: provider-auth only. True while the CLI's own status command
     // confirms an active session; Since then names when the outcome became
     // indeterminate behind that session.
-    bool? StatusSessionActive = null)
+    bool? StatusSessionActive = null,
+    int? PlacesInUse = null,
+    int? PlaceLimit = null)
 {
+    public void ValidateSignInPlaces()
+    {
+        if (PlacesInUse is null && PlaceLimit is null) return;
+        if (Key?.Trim().StartsWith("codex-sign-in:", StringComparison.OrdinalIgnoreCase) != true
+            || !string.Equals(Category?.Trim(), "codex-sign-in", StringComparison.OrdinalIgnoreCase)
+            || PlaceLimit is not (>= 1 and <= 6) || PlacesInUse is null or < 0
+            // AGT-5789: a limit lowered on the host can leave more places in use than
+            // the new limit allows for a while. Such a report is full, not invalid.
+            || (Signal == "busy") != (PlacesInUse >= PlaceLimit))
+            throw new ArgumentException(
+                "Codex sign-ins require a placeLimit from 1 to 6 and placesInUse of zero or more. " +
+                "Report busy exactly when at least as many places are in use as the limit allows.");
+    }
+
     // Keep the previous in-process constructor available during rolling
     // upgrades. Rich fields are negotiated on the HTTP wire separately.
     [JsonConstructor]
@@ -147,6 +175,25 @@ public sealed record CapabilityAdvertisementRequest(
 }
 
 public sealed record ProviderCanaryPermitDto(bool Allowed, DateTime? NextRetryAt, string Reason);
+
+/// <summary>
+/// AGT-5031 (AGT-4893 D7): the Task Server's answer before one real provider
+/// request of a runner's live probe. A DEV installation admits it under its
+/// spend and concurrency cap; a PROD installation admits every request.
+/// </summary>
+public sealed record LiveProbeAdmissionDto(bool Allowed, DateTime? NextRetryAt, string Reason, string? MeterLabel = null);
+
+public static class LiveProbeAdmissionProtocol
+{
+    /// <summary>Server capability that announces <c>POST /api/v1/runners/{runnerId}/live-probe/{provider}</c>.</summary>
+    public const string Capability = "live-probe-admission-v1";
+    public const string Uncapped = "uncapped";
+    public const string Admitted = "dev-cap-admitted";
+    public const string SpendCap = "dev-spend-cap";
+    public const string ConcurrencyCap = "dev-concurrency-cap";
+    /// <summary>The runner's answer when its server does not announce <see cref="Capability"/>.</summary>
+    public const string ServerWithoutAdmission = "server-without-live-probe-admission";
+}
 public sealed record ProviderHealthItemDto(string CohortKey, string CredentialGeneration,
     string Kind, string? RunbookId, DateTime OpenedAt, DateTime? ClosedAt);
 
@@ -226,6 +273,10 @@ public sealed record OneShotClaimRouteConditionDto(
 /// fields carry the facts and named thresholds of a memory closure, and
 /// <c>MemoryFactsMissing</c> lists memory facts the host could not read, which
 /// never close claims on their own.</para>
+/// <para>AGT-5623: <c>ThrottledWorker</c> names the one worker,
+/// <c>&lt;unit&gt;/&lt;cgroup&gt;</c>, whose own memory limit explains a host
+/// pressure above the limit. The gate then stays open for memory, and an open
+/// gate carries the reason <see cref="ClaimGateReasons.WorkerThrottled"/>.</para>
 /// </summary>
 public sealed record ClaimLoadGateDto(
     string State,
@@ -240,14 +291,16 @@ public sealed record ClaimLoadGateDto(
     long? MinimumMemoryAvailableBytes = null,
     double? MemoryPressureAvg10 = null,
     double? MaximumMemoryPressureAvg10 = null,
-    IReadOnlyList<string>? MemoryFactsMissing = null);
+    IReadOnlyList<string>? MemoryFactsMissing = null,
+    string? ThrottledWorker = null);
 
-/// <summary>Typed reasons of a closed <see cref="ClaimLoadGateDto"/> (AGT-4234).</summary>
+/// <summary>Typed reasons of a <see cref="ClaimLoadGateDto"/> (AGT-4234); all but the last close it.</summary>
 public static class ClaimGateReasons
 {
     public const string Load = "load";
     public const string MemoryAvailable = "memory-available";
     public const string MemoryPressure = "memory-pressure";
+    public const string WorkerThrottled = "worker-throttled";
 }
 
 /// <summary>
@@ -417,7 +470,9 @@ public sealed record CapabilityHealthDto(
     DateTime? Since = null,
     int? HttpStatus = null,
     string? Request = null,
-    bool? StatusSessionActive = null)
+    bool? StatusSessionActive = null,
+    int? PlacesInUse = null,
+    int? PlaceLimit = null)
 {
     [JsonConstructor]
     public CapabilityHealthDto(
@@ -466,7 +521,8 @@ public sealed record HostCliUpdateDto(
     int ActiveSlots,
     bool CanCancel,
     string? Detail = null,
-    DateTime? CompletedAt = null);
+    DateTime? CompletedAt = null,
+    string? AgyTargetVersion = null);
 
 public sealed record HostCliUpdateResultRequest(
     string State,
@@ -511,7 +567,15 @@ public sealed record RunnerCapabilitySnapshotDto(
     IReadOnlyList<HeldCapabilityDto>? HeldCapabilities = null,
     IReadOnlyList<string>? ProviderAuthorizationVetoes = null,
     IReadOnlyList<PinnedCodingProviderReadinessDto>? PinnedCodingProviders = null,
-    CentralClaimLoadThresholdDto? ClaimLoadThreshold = null);
+    CentralClaimLoadThresholdDto? ClaimLoadThreshold = null,
+    // AGT-5789: how many heavy Codex runs may share one sign-in, echoed here too (not only on the
+    // coding claim planes) so a review- or gate-only host - which never sends a coding claim -
+    // still adopts a changed value from its regular capability advertisement. Null means "no
+    // choice". An older runner ignores it.
+    int? CodexRunsPerSignIn = null,
+    // Until the first policy sync, preserve the runner's last adopted value.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    bool CodexRunsPerSignInPending = false);
 
 /// <summary>Admission evidence for an explicitly pinned CLI using its default model.</summary>
 public sealed record PinnedCodingProviderReadinessDto(string Provider, DateTime? ReadyUntil, string? Refusal);
@@ -627,19 +691,18 @@ public static class InstalledCliProjection
     public static IReadOnlyList<InstalledCliDto> FromCapabilities(
         IEnumerable<CapabilityHealthDto> capabilities,
         string? codexTargetVersion = null,
-        string? claudeTargetVersion = null)
+        string? claudeTargetVersion = null,
+        string? agyTargetVersion = null)
         => capabilities
-            .Where(item => item.Key.StartsWith("cli-execution:", StringComparison.Ordinal)
+            .Where(item => (item.Key.StartsWith("cli-execution:", StringComparison.Ordinal)
+                            || item.Key == CapabilityProtocol.HostAgyInstallation)
                            && !string.IsNullOrWhiteSpace(item.Version)
                            && !string.IsNullOrWhiteSpace(item.Identity))
             .Select(item =>
             {
-                var name = item.Key["cli-execution:".Length..];
-                var target = string.Equals(name, "codex", StringComparison.OrdinalIgnoreCase)
-                    ? codexTargetVersion
-                    : string.Equals(name, "claude", StringComparison.OrdinalIgnoreCase)
-                        ? claudeTargetVersion
-                        : null;
+                var name = item.Key == CapabilityProtocol.HostAgyInstallation
+                    ? "agy" : item.Key["cli-execution:".Length..];
+                var target = TargetVersion(name, codexTargetVersion, claudeTargetVersion, agyTargetVersion);
                 return new InstalledCliDto(
                     name,
                     item.Version!,
@@ -651,6 +714,14 @@ public static class InstalledCliProjection
             .OrderBy(item => item.Name, StringComparer.Ordinal)
             .ToArray();
 
+    public static string? TargetVersion(string name, string? codex, string? claude, string? agy)
+        => name.ToLowerInvariant() switch
+        {
+            "codex" => codex,
+            "claude" => claude,
+            "agy" => agy,
+            _ => null,
+        };
 }
 
 /// <summary>SemVer comparison shared by snapshot drift and host policy.</summary>

@@ -8,14 +8,39 @@ using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 using RunnerClient = RunnerAssembly::AgentRunner.TaskServerClient;
 
 namespace TaskServer.Tests;
 
-public sealed class ProtocolTests
+public sealed class ProtocolTests(StudioClassFixture fixture) : IClassFixture<StudioClassFixture>
 {
+    [Fact]
+    public async Task Delayed_policy_pushes_cannot_replace_the_latest_limits_even_after_restart()
+    {
+        using var temp = new TempDirectory();
+        await using var factory = new TaskServerFactory(temp.Path);
+        using var client = StudioTestClient.Create(factory);
+        var cache = factory.Services.GetRequiredService<CodexRunsPerSignInCache>();
+        const string route = "/api/v1/codex-runs-per-sign-in-cache";
+        var latest = new { global = 3, hostOverrides = new { forge = 2 }, version = 8 };
+        var stale = new { global = 6, hostOverrides = new { forge = 5 }, version = 7 };
+
+        (await client.PutAsJsonAsync(route, latest)).EnsureSuccessStatusCode();
+        (await client.PutAsJsonAsync(route, stale)).EnsureSuccessStatusCode();
+        Assert.Equal(2, cache.ResolveForHost("forge").Limit);
+        Assert.Equal(3, cache.ResolveForHost("other").Limit);
+
+        var options = factory.Services.GetRequiredService<IOptions<TaskServerOptions>>();
+        var restarted = new CodexRunsPerSignInCache(options);
+        restarted.Update(new(6, new Dictionary<string, int>(), 7));
+        Assert.Equal(2, restarted.ResolveForHost("forge").Limit);
+        Assert.Equal(3, new CodexRunsPerSignInCache(options).ResolveForHost("other").Limit);
+    }
+
     [Fact]
     public void Default_artifact_file_limit_is_eight_mebibytes()
         => Assert.Equal(8L * 1024 * 1024, new TaskServerOptions().ResultArtifactMaxFileBytes);
@@ -99,8 +124,7 @@ public sealed class ProtocolTests
     [Fact]
     public async Task Oversized_review_report_returns_typed_413_from_shared_limit()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new TaskServerFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add(
             TaskServerProtocol.HeaderName,
@@ -146,8 +170,7 @@ public sealed class ProtocolTests
     [Fact]
     public async Task Unsupported_runner_is_rejected_before_registration_or_claim()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new TaskServerFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, "0");
 
@@ -169,8 +192,7 @@ public sealed class ProtocolTests
     [Fact]
     public async Task Versioned_resource_request_without_protocol_header_is_honestly_rejected()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new TaskServerFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = factory.CreateClient();
 
         var response = await client.GetAsync("/api/v1/workspaces");
@@ -218,8 +240,7 @@ public sealed class ProtocolTests
     [Fact]
     public async Task Supported_mixed_product_versions_negotiate_protocol_v1()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new TaskServerFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = factory.CreateClient();
 
         var studio = await client.PostAsJsonAsync(
@@ -237,8 +258,7 @@ public sealed class ProtocolTests
     [Fact]
     public async Task Orchestrator_engine_negotiates_before_claiming_work()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new TaskServerFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = factory.CreateClient();
 
         var response = await client.PostAsJsonAsync(
@@ -326,8 +346,7 @@ public sealed class ProtocolTests
     [Fact]
     public async Task Runtime_capacity_endpoint_reads_and_versions_the_host_policy()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new TaskServerFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add(
             TaskServerProtocol.HeaderName,
@@ -377,8 +396,7 @@ public sealed class ProtocolTests
     [Fact]
     public async Task Runtime_capacity_endpoint_can_provision_a_host_before_registration()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new TaskServerFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add(
             TaskServerProtocol.HeaderName,
@@ -411,8 +429,7 @@ public sealed class ProtocolTests
     [Fact]
     public async Task Project_policy_endpoint_versions_a_preprovisioned_host_allowlist()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new TaskServerFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add(
             TaskServerProtocol.HeaderName,
@@ -430,23 +447,24 @@ public sealed class ProtocolTests
         var project = await projectResponse.Content.ReadFromJsonAsync<ProjectDto>();
 
         var create = await client.PutAsJsonAsync(
-            "/api/v1/hosts/fresh-host/project-policy",
+            "/api/v1/hosts/fresh-policy-host/project-policy",
             new UpdateHostProjectPolicyRequest(false, [project!.ProjectId], 0));
         create.EnsureSuccessStatusCode();
         var created = await create.Content.ReadFromJsonAsync<HostProjectPolicyDto>();
         var read = await client.GetFromJsonAsync<HostProjectPolicyDto>(
-            "/api/v1/hosts/fresh-host/project-policy");
+            "/api/v1/hosts/fresh-policy-host/project-policy");
 
         Assert.Equal(1, created!.Version);
         Assert.False(read!.AllowAllProjects);
         Assert.Equal([project.ProjectId], read.AllowedProjectIds);
         var stale = await client.PutAsJsonAsync(
-            "/api/v1/hosts/fresh-host/project-policy",
+            "/api/v1/hosts/fresh-policy-host/project-policy",
             new UpdateHostProjectPolicyRequest(true, [], 0));
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Published_contract_fixtures_pin_supported_and_unsupported_mixed_versions()
     {
         var root = RepositoryRoot();
@@ -581,7 +599,7 @@ public sealed class ProtocolTests
     private sealed class TaskServerFactory(
         string dataDirectory,
         IReadOnlyDictionary<string, string?>? overrides = null)
-        : WebApplicationFactory<Program>
+        : InitializedTaskServerFactory(dataDirectory)
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -590,7 +608,7 @@ public sealed class ProtocolTests
             {
                 var values = new Dictionary<string, string?>
                 {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
+                    ["TaskServer:DataDirectory"] = DataDirectory,
                     ["TaskServer:ListenUrl"] = string.Empty,
                 };
                 if (overrides is not null)

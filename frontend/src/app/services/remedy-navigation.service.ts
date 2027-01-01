@@ -1,15 +1,15 @@
 import { Injectable, inject } from '@angular/core';
-import { REMEDY_ROUTES, executionHostRoute, type RemedyAction } from '../models/remedy-action.model';
-import { withRouteSegment } from './url-hash.util';
-import { FeatureFlagsService } from './feature-flags.service';
+import { REMEDY_ROUTES, executionHostRoute, runnerAccessRoute, type RemedyAction } from '../models/remedy-action.model';
+import { projectSettingTopic } from '../models/project-settings-topic.model';
+import { withRouteSegment } from '../core/navigation/url-hash.util';
 import { TaskReferenceNavigationService } from './task-reference-navigation.service';
 // Concrete module paths, not the feature barrels: a barrel would pull the
 // shell host components into a root service they render (see
 // DossierReferenceNavigationService for the same seam).
 // eslint-disable-next-line no-restricted-imports
-import { StudioTabStateService } from '../features/studio-shell/services/studio-tab-state.service';
+import { StudioTabStateService } from '../core/navigation/studio-tab-state.service';
 // eslint-disable-next-line no-restricted-imports
-import { WorkspaceOverlaysService } from '../features/shell/state/workspace-overlays.service';
+import { WorkspaceOverlaysService } from '../core/workspace/workspace-overlays.service';
 
 /**
  * AGT-3580 - where a remedy link goes. A readiness remedy or a pickup-hold way
@@ -20,7 +20,6 @@ import { WorkspaceOverlaysService } from '../features/shell/state/workspace-over
 export class RemedyNavigationService {
   private readonly tabs = inject(StudioTabStateService);
   private readonly overlays = inject(WorkspaceOverlaysService);
-  private readonly flags = inject(FeatureFlagsService);
   private readonly references = inject(TaskReferenceNavigationService);
 
   /** True when `open` can navigate for this action; API actions are buttons, not links. */
@@ -29,6 +28,7 @@ export class RemedyNavigationService {
     if (action.kind === 'setting') return Boolean(action.project && action.target);
     if (action.kind !== 'route') return false;
     if (action.target === REMEDY_ROUTES.task) return Boolean(action.taskKey);
+    if (action.target === REMEDY_ROUTES.runnerAccess) return Boolean(action.hostId);
     return action.target === REMEDY_ROUTES.executionHosts || action.target === REMEDY_ROUTES.gitHubSettings;
   }
 
@@ -52,6 +52,9 @@ export class RemedyNavigationService {
         }
         this.openWorkspaceSection('remote-hosts');
         return true;
+      case REMEDY_ROUTES.runnerAccess:
+        window.location.hash = withRouteSegment(window.location.hash, runnerAccessRoute(action.hostId!));
+        return true;
       case REMEDY_ROUTES.gitHubSettings:
         this.openWorkspaceSection('github');
         return true;
@@ -60,14 +63,14 @@ export class RemedyNavigationService {
     }
   }
 
-  /** Open the project's Settings rail focused on the field marked `data-setting-key`. */
+  /** Open the settings topic that holds the field, focused on the field marked `data-setting-key`. */
   openProjectSetting(projectName: string, settingKey: string): void {
     this.overlays.close();
-    this.tabs.open({ kind: 'hub', projectName, section: 'settings', settingKey });
+    this.tabs.open({ kind: 'hub', projectName, section: projectSettingTopic(settingKey), settingKey });
   }
 
   private openWorkspaceSection(section: 'remote-hosts' | 'github'): void {
     this.overlays.open(section);
-    if (this.flags.vsCodeLayout()) this.tabs.open({ kind: 'workspace-settings' });
+    this.tabs.open({ kind: 'workspace-settings' });
   }
 }

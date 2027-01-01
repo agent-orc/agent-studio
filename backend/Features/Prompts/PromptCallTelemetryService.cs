@@ -14,6 +14,7 @@ namespace AgentStudio.Prompts;
 /// </summary>
 public sealed class PromptCallTelemetryService
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     private readonly ITokenPricing _pricing;
     public const string LogFileName = "prompt-calls.jsonl";
     public const int DeadPromptDays = 30;
@@ -52,7 +53,7 @@ public sealed class PromptCallTelemetryService
             if (!string.IsNullOrWhiteSpace(taskRepository))
                 return Path.Combine(taskRepository, "logs", LogFileName);
 
-            return LocalStateRoot.Combine("agent-taskboard", "logs", LogFileName);
+            return _localState.Combine("agent-taskboard", "logs", LogFileName);
         }
     }
 

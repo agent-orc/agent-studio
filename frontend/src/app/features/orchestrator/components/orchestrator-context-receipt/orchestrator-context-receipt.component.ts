@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import type { OrchestratorContextReceipt, OrchestratorContextSourceReceipt } from '../../models/orchestrator.model';
@@ -21,7 +22,7 @@ export function contextSourceStatusTone(status: string): StatusTone {
   selector: 'app-orchestrator-context-receipt',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [StatusIndicatorComponent],
+  imports: [AppTooltipDirective, StatusIndicatorComponent],
   templateUrl: './orchestrator-context-receipt.component.html',
   styleUrl: './orchestrator-context-receipt.component.scss',
 })

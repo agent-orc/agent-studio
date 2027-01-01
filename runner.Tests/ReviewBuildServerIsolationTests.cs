@@ -1,4 +1,5 @@
 using AgentRunner;
+using AgentStudio.TaskServer.Contracts;
 using Xunit;
 
 namespace AgentRunner.Tests;
@@ -67,6 +68,20 @@ public sealed class ReviewBuildServerIsolationTests
         };
 
         Assert.False(ReviewBuildServerIsolation.IsIsolated(environment));
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("foreign", false)]
+    [InlineData("1d797639f4144b1d90ebcfba7030bf16", true)]
+    public void Shared_compilation_requires_a_command_id(string? id, bool expected)
+    {
+        var environment = new Dictionary<string, string?>(ReviewBuildServerIsolation.Variables("/attempt/tmp"))
+        {
+            [TestEnvelope.SharedCompilation] = "true",
+            [TestEnvelope.CompilationId] = id,
+        };
+        Assert.Equal(expected, ReviewBuildServerIsolation.IsIsolated(environment));
     }
 
     [Fact]

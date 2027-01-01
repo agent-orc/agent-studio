@@ -124,6 +124,9 @@ public sealed class AiOperatorDecisionGateway
         return new(run, null);
     }
 
+    // A non-superseding cancellation can reopen the same subject on Submit.
+    internal bool KeepsSubmission(string runId) => _store()?.Get(runId) is { Status: not "cancelled" };
+
     /// <summary>
     /// Evaluates the shared decision library in process without recording an
     /// occurrence (AGT-3207). A periodic decider submits only the decisions
@@ -147,6 +150,12 @@ public sealed class AiOperatorDecisionGateway
     // every application, including an Engine-authorized background decision.
     internal FailureRecoveryAction DecideFailureRecovery(FailureRecoveryFacts facts)
         => MonolithTransitionAdapter.FailureRecovery(facts);
+
+    internal static string? AdmitSkillContext(RunSkillSelection selection, IEnumerable<RunSkillCandidate> candidates)
+        => AdmitSkills(selection, candidates)?.Code;
+
+    internal static RunSkillAdmissionFailure? AdmitSkills(RunSkillSelection selection, IEnumerable<RunSkillCandidate> candidates)
+        => MonolithTransitionAdapter.SkillContextAdmission(selection, candidates);
 
     internal OperatorAdmissionDecision AdmitOperatorRequest(OperatorAdmissionFacts facts)
         => MonolithTransitionAdapter.OperatorAdmission(facts);

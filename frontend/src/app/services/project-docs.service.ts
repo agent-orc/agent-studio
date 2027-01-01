@@ -6,6 +6,7 @@ import {
   HttpParams,
 } from '@angular/common/http';
 import { catchError, map, of, throwError } from 'rxjs';
+import { DossierCatalogueService } from './dossier-catalogue.service';
 import {
   ArchitectureOverview,
   CardWritingGuide,
@@ -31,9 +32,11 @@ import {
   WikiTree,
   WorkbenchCatalogue,
   WorkbenchDocument,
+  WorkbenchPreviewList,
   DossierCardList,
   WorkbenchTaskReferences,
   WorkbenchOverview,
+  WorkbenchBriefOverview,
   RecordWorkbenchReviewRequest,
   WorkbenchReviewResult,
   MoveDocumentStateRequest,
@@ -68,6 +71,7 @@ export function sanitizeWikiSearchSnippet(snippet: string): string {
 @Injectable({ providedIn: 'root' })
 export class ProjectDocsService {
   private readonly http = inject(HttpClient);
+  private readonly dossierCatalogue = inject(DossierCatalogueService);
   private readonly baseUrl = '/api';
 
   getSecurityOverview(projectName: string) {
@@ -217,16 +221,43 @@ export class ProjectDocsService {
     );
   }
 
-  getWorkbenchOverview(projectName: string | null = null) {
+  getWorkbenchOverview(projectName: string | null = null, options?: { refresh?: boolean }) {
+    if (!projectName) {
+      if (options?.refresh) this.dossierCatalogue.invalidate();
+      return this.dossierCatalogue.getOverview();
+    }
     return this.http.get<WorkbenchOverview>(`${this.baseUrl}/workbenches`, {
-      params: projectName ? { project: projectName } : {},
+      params: { project: projectName },
     });
+  }
+
+  /** The small list of every Dossier: names, columns and open decision counts (AGT-5641). */
+  getDossierList(options?: { refresh?: boolean }) {
+    if (options?.refresh) this.dossierCatalogue.invalidate();
+    return this.dossierCatalogue.getList();
+  }
+
+  /** The small document list of the phone view (AGT-5396). */
+  getWorkbenchBrief() {
+    return this.http.get<WorkbenchBriefOverview>(`${this.baseUrl}/workbenches`, { params: { view: 'brief' } });
   }
 
   getWorkbench(projectName: string, id: string) {
     return this.http.get<WorkbenchDocument>(
       `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/workbenches/${encodeURIComponent(id)}`,
     );
+  }
+
+  /** The HTML files below the Dossier folder, for the Concept tab previews (AGT-5027). */
+  getWorkbenchPreviews(projectName: string, id: string) {
+    return this.http.get<WorkbenchPreviewList>(
+      `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/workbenches/${encodeURIComponent(id)}/previews`,
+    );
+  }
+
+  /** The source of one file served by the sandboxed preview route, as text. */
+  getWorkbenchPreviewSource(url: string) {
+    return this.http.get(url, { responseType: 'text' });
   }
 
   recordWorkbenchReview(projectName: string, id: string, review: RecordWorkbenchReviewRequest) {

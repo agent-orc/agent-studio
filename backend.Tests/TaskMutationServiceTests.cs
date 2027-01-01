@@ -288,6 +288,147 @@ public sealed class TaskMutationServiceTests(TaskMutationServiceTests.Host host)
         Assert.Null(host.Services.GetRequiredService<TaskScannerService>().FindJob(title, host.WatchPath));
     }
 
+    [Fact]
+    public async Task Short_version_is_independent_of_the_brief_and_survives_generation()
+    {
+        using var client = host.CreateClient();
+        var scanner = host.Services.GetRequiredService<TaskScannerService>();
+        var request = new CreateTaskRequest
+        {
+            Title = "Reader text", WatchPath = host.WatchPath, Summary = "First. Second.",
+            PromptMarkdown = "Original brief.", ShortVersion = new string('s', 280),
+        };
+        using var invalid = await client.PostAsJsonAsync("/api/tasks", request with { ShortVersion = new string('s', 281) });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        using var response = await client.PostAsJsonAsync("/api/tasks", request);
+        response.EnsureSuccessStatusCode();
+        using var body = await ReadResponse(response);
+        var id = body.RootElement.GetProperty("id").GetString()!;
+        TaskInfo Read() => scanner.FindJob(id, host.WatchPath)!;
+        Assert.Equal(request.ShortVersion, Read().ShortVersion);
+        using var batch = await client.PostAsJsonAsync("/api/tasks/batch", new
+        {
+            cards = new[] { request with { Title = "Batch reader text", ShortVersion = "Make receipts easy to find." } },
+        });
+        batch.EnsureSuccessStatusCode();
+        using var batchBody = await ReadResponse(batch);
+        var bulkId = batchBody.RootElement.GetProperty("created")[0].GetProperty("card").GetProperty("id").GetString()!;
+        Assert.Equal("Make receipts easy to find.", scanner.FindJob(bulkId, host.WatchPath)!.ShortVersion);
+        using var core = await client.GetFromJsonAsync<JsonDocument>($"/api/tasks/{id}/core?project=mutations");
+        Assert.Equal(request.ShortVersion, core!.RootElement.GetProperty("shortVersion").GetString());
+        var url = host.Route(Read(), "short-version");
+        using var missing = await client.PutAsJsonAsync(url, new { summary = "A different field." });
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+        Assert.Equal(request.ShortVersion, Read().ShortVersion);
+        using var refused = await client.PutAsJsonAsync(url, new { shortVersion = "One. Two. Three. Four." });
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        using var edited = await client.PutAsJsonAsync(url, new { shortVersion = "A person wrote this." });
+        edited.EnsureSuccessStatusCode();
+        Assert.Equal("A person wrote this.", Read().ShortVersion);
+        var calls = 0;
+        Task<ShortVersionAnswer> Model(TaskInfo card, string prompt, CancellationToken ct)
+        {
+            calls++;
+            Assert.Contains("French", prompt);
+            return Task.FromResult(new ShortVersionAnswer(ShortVersionOutcome.Generated, "Le texte est plus facile à lire."));
+        }
+        Task Refresh(TaskInfo card) => CardShortVersionWorker.RefreshAsync(card, "French", Model,
+            host.Mutations.PublishShortVersion, CancellationToken.None);
+        await Refresh(Read());
+        Assert.Equal(0, calls);
+        using var clear = await client.PutAsJsonAsync(url, new { shortVersion = "" });
+        clear.EnsureSuccessStatusCode();
+        var empty = Read();
+        await CardShortVersionWorker.RefreshAsync(empty, "French", (_, _, _) => Task.FromResult(new ShortVersionAnswer(ShortVersionOutcome.Failed)),
+            host.Mutations.PublishShortVersion, CancellationToken.None);
+        Assert.Null(Read().ShortVersion);
+        await Refresh(Read());
+        Assert.True(Read().ShortVersionGenerated);
+        await Refresh(Read());
+        Assert.Equal(1, calls);
+        File.WriteAllText(Path.Combine(empty.FolderPath, "prompt.md"), "Updated brief.");
+        await Refresh(Read());
+        Assert.Equal(2, calls);
+        var resultPath = Path.Combine(empty.FolderPath, "status.md");
+        File.WriteAllText(resultPath, "Build receipts are easy to find.");
+        await CardShortVersionWorker.RefreshAsync(Read(), "French", (_, _, _) => Task.FromResult(new ShortVersionAnswer(ShortVersionOutcome.Failed)),
+            host.Mutations.PublishShortVersion, CancellationToken.None);
+        Assert.Null(Read().ShortVersion);
+        Assert.Equal("First. Second.", Read().Summary);
+        await Refresh(Read());
+        await Refresh(Read());
+        Assert.Equal(3, calls);
+        var waiting = Read() with { WaitingReason = "Choose a receipt to review." };
+        Assert.NotEqual(CardShortVersion.Digest(CardShortVersion.Input(waiting, "French")), Read().ShortVersionHash);
+        Assert.NotEqual(CardShortVersion.Digest(CardShortVersion.Input(Read(), "German")), Read().ShortVersionHash);
+        var generated = Read();
+        using var replace = await client.PutAsJsonAsync(url, new { shortVersion = "My own words." });
+        replace.EnsureSuccessStatusCode();
+        host.Mutations.PublishShortVersion(generated, "French",
+            CardShortVersion.Digest(CardShortVersion.Input(generated, "French")), "Overwritten.");
+        Assert.Equal("My own words.", Read().ShortVersion);
+        Assert.False(Read().ShortVersionGenerated);
+        Assert.Equal(request.Summary, Read().Summary);
+    }
+
+    [Theory]
+    [InlineData("One. Two. Three. Four.")]
+    [InlineData("   ")]
+    public async Task Rejected_short_version_waits_for_changed_input_before_calling_again(string answer)
+    {
+        using var client = host.CreateClient();
+        using var response = await client.PostAsJsonAsync("/api/tasks", new CreateTaskRequest
+        {
+            Title = "Rejected answer", WatchPath = host.WatchPath, Summary = "First. Second.",
+            PromptMarkdown = "Original brief.",
+        });
+        response.EnsureSuccessStatusCode();
+        using var body = await ReadResponse(response);
+        var id = body.RootElement.GetProperty("id").GetString()!;
+        var scanner = host.Services.GetRequiredService<TaskScannerService>();
+        TaskInfo Read() => scanner.FindJob(id, host.WatchPath)!;
+        var calls = 0;
+        Task Refresh(string result) => CardShortVersionWorker.RefreshAsync(Read(), "English", (_, _, _) =>
+        {
+            calls++;
+            return Task.FromResult(new ShortVersionAnswer(ShortVersionOutcome.Generated, result));
+        }, host.Mutations.PublishShortVersion, CancellationToken.None);
+
+        await Refresh(answer);
+        await Refresh(answer);
+        Assert.Equal(1, calls);
+        Assert.Null(Read().ShortVersion);
+        Assert.False(Read().ShortVersionGenerated);
+        Assert.Equal("First. Second.", Read().Summary);
+
+        File.WriteAllText(Path.Combine(Read().FolderPath, "prompt.md"), "Updated brief.");
+        await Refresh("People can now see the receipt.");
+        await Refresh(answer);
+        Assert.Equal(2, calls);
+        Assert.True(Read().ShortVersionGenerated);
+
+        File.WriteAllText(Path.Combine(Read().FolderPath, "status.md"), "Updated result.");
+        await Refresh(answer);
+        await Refresh(answer);
+        Assert.Equal(3, calls);
+        Assert.Null(Read().ShortVersion);
+        Assert.False(Read().ShortVersionGenerated);
+    }
+
+    [Fact]
+    public void Short_version_uses_installation_language_and_skips_terminal_cards()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        Assert.True(CardShortVersion.Valid("One. Two. Three."));
+        Assert.False(CardShortVersion.Valid("Read the report.md file."));
+        Assert.False(CardShortVersion.Valid("See ABC-100 for the next step."));
+        Assert.Equal("English", CardShortVersion.Language(config));
+        config["Cards:ReaderLanguage"] = "Spanish";
+        Assert.Equal("Spanish", CardShortVersion.Language(config));
+        Assert.False(CardShortVersion.Eligible(new TaskInfo { State = TaskStates.Completed }));
+        Assert.False(CardShortVersion.Eligible(new TaskInfo { State = TaskStates.Archive }));
+    }
+
     private static string? ReadField(string path, string field)
     {
         using var document = JsonDocument.Parse(File.ReadAllText(path));

@@ -1,7 +1,9 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { liveSourcesFixture, liveStructureFixture, multiHostBackupFixture, projectedCapacityFixture, sharedRunnerSourcesFixture, sharedRunnerStructureFixture } from '../../src/app/features/structure/live/live-structure.fixtures';
+import { liveSourcesFixture, liveStructureFixture, multiHostBackupFixture, projectedCapacityFixture, sharedRunnerSourcesFixture, sharedRunnerStructureFixture, virtualRunnerFixture } from '../../src/app/features/structure/live/live-structure.fixtures';
+import { mockConnectedHub } from '../helpers/mocked-shell';
+import { chooseFullStudio } from '../helpers/mobile-phone';
 
 // AGT-4024: the live structure view in Operations, Structure. Mocked; role-named fixtures only.
 const results = process.env['JOB_RESULTS_DIR'] ?? path.join(process.cwd(), 'test-results');
@@ -562,6 +564,7 @@ test('live structure: reads that fail show as not observed, and the classic draw
 
 test.describe('phone', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test.beforeEach(({ page }) => chooseFullStudio(page));
 
   test('live structure at phone width: layers, tap to select, details as a sheet, no sideways scroll', async ({ page }) => {
     test.setTimeout(120_000);
@@ -650,7 +653,7 @@ test('live structure: unique capacity agrees across layers, installation details
   test.setTimeout(120_000);
   fs.mkdirSync(results, { recursive: true });
   const errors = watchErrors(page);
-  await mockApi(page, {}, { structure: projectedCapacityFixture, sharedRunnerSourcesFixture, sharedRunnerStructureFixture });
+  await mockApi(page, {}, { structure: projectedCapacityFixture, sharedRunnerSourcesFixture, sharedRunnerStructureFixture, virtualRunnerFixture });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/#/workspace/operations/structure');
   const view = page.getByTestId('live-structure');
@@ -778,3 +781,55 @@ test('recorded two-machine installation, capacity and layer views', async ({ pag
     await shot(page, 'recorded-phone-' + theme);
   }
 });
+
+for (const width of [1440, 390]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`virtual runner storage at ${width}px in ${theme}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      if (width === 390) {
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await chooseFullStudio(page);
+      }
+      const errors = watchErrors(page);
+      const structure = virtualRunnerFixture();
+      const services = structure.nodes.filter(node => node.kind === 'host-service');
+      const storage = structure.nodes.find(node => node.kind === 'disk')!;
+      await mockConnectedHub(page);
+      await mockApi(page, {}, { structure, runners: [] });
+      const view = await open(page, '?focus=' + STUDIO);
+      const capture = (state: string) => page.screenshot({
+        path: path.join(results, 'virtual-runner', `${state}-${width}-${theme}.png`),
+      });
+      await setTheme(page, theme);
+      const work = await box(view, storage.id);
+      for (const service of services) {
+        const runner = await box(view, service.id);
+        expect(runner.y + runner.h).toBeLessThan(work.y);
+      }
+      await page.mouse.move(1, 1);
+      await capture('after');
+      await clickNode(page, view, services[0].id);
+      const title = view.getByTestId('live-details-name');
+      await expect(title).toHaveText(services[0].label);
+      await expect(title).toBeInViewport({ ratio: 1 });
+      const peer = await box(view, services[1].id);
+      const canvas = (await view.getByTestId('live-canvas').boundingBox())!;
+      const zoom = (await view.getByRole('group', { name: 'Zoom', exact: true }).boundingBox())!;
+      expect(canvas.y + peer.y + Math.min(peer.h, 40)).toBeLessThan(zoom.y);
+      if (width === 390) expect(zoom.y).toBeGreaterThanOrEqual(canvas.y + canvas.height);
+      const disk = await box(view, storage.id);
+      const crumbs = (await view.getByTestId('live-crumbs').boundingBox())!;
+      await capture('details');
+      expect(disk.facts).toBeGreaterThan(0);
+      expect(disk.x).toBeGreaterThanOrEqual(0);
+      expect(disk.x + disk.w).toBeLessThanOrEqual(canvas.width);
+      expect(canvas.y + disk.y).toBeGreaterThanOrEqual(crumbs.y + crumbs.height);
+      expect(disk.y + disk.h).toBeLessThanOrEqual(canvas.height);
+      const panel = view.getByTestId('live-panel');
+      expect(await panel.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+      expect(await title.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      expect(errors).toEqual([]);
+    });
+  }
+}

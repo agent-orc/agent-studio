@@ -44,6 +44,21 @@ public sealed class GateEconomicsAccessTests : IDisposable
     }
 
     [Fact]
+    public void A_delivery_whose_last_row_is_a_stored_wait_reason_counts_as_queued()
+    {
+        var job = Path.Combine(_root, "waiting-job");
+        Directory.CreateDirectory(job);
+        IntegrationLaneEvents.Append(job, "Alpha", "A-2", "enqueued", sequence: 2,
+            deliveredAtUtc: Now.AddMinutes(-10), atUtc: Now.AddMinutes(-9));
+        IntegrationLaneEvents.Append(job, "Alpha", "A-2", IntegrationLaneWaitReasons.EventKind, sequence: 2,
+            atUtc: Now.AddMinutes(-9), wait: new IntegrationLaneWait(IntegrationLaneWaitReasons.OtherDelivery, "A-1"));
+
+        var row = GateEconomicsEndpoints.ProjectRow("Alpha", [job], since: Now.AddDays(-7), now: Now, retest: null);
+
+        Assert.Equal(1, row.Queued);
+    }
+
+    [Fact]
     public void Cached_holder_is_redacted_for_each_callers_actual_grants()
     {
         var row = GateEconomicsEndpoints.ProjectRow("Alpha", [],

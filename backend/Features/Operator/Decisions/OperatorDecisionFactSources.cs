@@ -366,8 +366,8 @@ public sealed class OperatorProviderLimitFactSource(ProviderLimitRegistry limits
 /// <summary>
 /// AGT-3965: one fact per fast or balanced project whose develop moved
 /// without a post-merge run reported within six hours. The occurrence is the
-/// last reported tip, so a new report that leaves develop uncovered again is
-/// a new occurrence, and a report that covers develop clears it.
+/// last measured time, so further unmeasured tips share one occurrence until
+/// a new measurement. A report that covers develop clears it.
 /// </summary>
 public sealed class OperatorPostMergeCoverageFactSource(Func<IReadOnlyList<PostMergeCoverage>> missing)
     : IOperatorDecisionFactSource
@@ -377,7 +377,7 @@ public sealed class OperatorPostMergeCoverageFactSource(Func<IReadOnlyList<PostM
     public IReadOnlyList<OperatorDecisionFact> Collect(DateTime nowUtc)
         => missing().Select(coverage => new OperatorDecisionFact(
             OperatorDecisionTypes.PostMergeRunsMissing,
-            $"{OperatorDecisionTypes.PostMergeRunsMissing}|{coverage.Project}|{coverage.PendingWindow?.OpenedAtUtc?.ToString("O") ?? coverage.LastMeasuredTipSha ?? "never"}|{coverage.DevelopTipSha}",
+            $"{OperatorDecisionTypes.PostMergeRunsMissing}|{coverage.Project}|{coverage.LastMeasuredAtUtc?.ToString("O") ?? "never"}",
             coverage.Project, null, coverage.Message,
             coverage.PendingWindow?.OpenedAtUtc is { } opened
                 ? opened.AddMinutes(Math.Max(1, coverage.PendingWindow.WindowMinutes) * 3).UtcDateTime
@@ -393,13 +393,17 @@ public sealed class OperatorPostMergeCoverageFactSource(Func<IReadOnlyList<PostM
 public sealed class OperatorPostMergeRedIncidentFactSource(
     Func<IEnumerable<(string Project, AgentStudio.TaskServer.Contracts.PostMergeProjectState State)>> states,
     Func<string, string, string?>? cardKey = null,
-    Func<IEnumerable<(string Project, AgentStudio.Personas.GuardianProjectState State)>>? guardianStates = null,
-    Func<string, string, string?>? cardState = null) : IOperatorDecisionFactSource
+    Func<IEnumerable<(string Project, AgentStudio.TeamMembers.GuardianProjectState State)>>? guardianStates = null,
+    Func<string, string, string?>? cardState = null,
+    Func<bool>? boardReady = null) : IOperatorDecisionFactSource
 {
     public IReadOnlyList<string> Types { get; } = [OperatorDecisionTypes.PostMergeRedIncident];
 
-    public IReadOnlyList<OperatorDecisionFact> Collect(DateTime nowUtc)
+    public IReadOnlyList<OperatorDecisionFact>? Collect(DateTime nowUtc)
     {
+        // Before the board is read after a restart every repair card looks
+        // missing; report nothing yet and keep the published facts.
+        if (boardReady is not null && !boardReady()) return null;
         var facts = new List<OperatorDecisionFact>();
         var pickupCards = new HashSet<string>(StringComparer.Ordinal);
         var branches = states().ToArray();

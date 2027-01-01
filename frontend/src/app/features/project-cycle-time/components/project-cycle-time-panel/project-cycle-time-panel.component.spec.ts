@@ -28,6 +28,7 @@ describe('ProjectCycleTimePanelComponent', () => {
     const http = TestBed.inject(HttpTestingController);
     fixture.detectChanges();
     await fixture.whenStable();
+    http.expectOne('/api/diagnostics/page-speed').flush({ setUp: true, deploy: null, measuredAtUtc: null, notice: null, pages: [] });
     return { fixture, http };
   }
 
@@ -35,6 +36,7 @@ describe('ProjectCycleTimePanelComponent', () => {
     const { fixture, http } = await mount();
     const request = http.expectOne(r => r.url === '/api/projects/Demo/cycle-time');
     expect(request.request.params.get('window')).toBe('7d');
+    expect(request.request.params.get('detail')).toBe('transitions');
     request.flush(response());
     fixture.detectChanges();
     await fixture.whenStable();
@@ -47,11 +49,13 @@ describe('ProjectCycleTimePanelComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     expect(fixture.componentInstance.laneStages()).toBe(true);
-    expect(root.querySelector('[data-testid="cycle-time-bar"]')).not.toBeNull();
+    expect(root.querySelector('[data-testid="journey-distribution"]')).not.toBeNull();
 
-    const segments = Array.from(root.querySelectorAll('[data-testid="cycle-time-bar"] .cyc__segment'))
+    const segments = Array.from(root.querySelectorAll('[data-testid="journey-ribbon"] [data-stage]'))
       .map(el => el.getAttribute('data-stage'));
     expect(segments).toEqual(['queueWait', 'coding', 'testGate', 'integration', 'humanReview']);
+    // The ribbon is hidden from assistive technology, so it must not hold a tab stop.
+    expect(root.querySelector('[data-testid="journey-ribbon"] [tabindex]')).toBeNull();
 
     const stageRows = Array.from(root.querySelectorAll('[data-testid="cycle-time-stages"] tbody:not(.cyc__rollups) tr'))
       .map(el => el.getAttribute('data-stage'));

@@ -1,3 +1,8 @@
+---
+tags: [dossiers-and-documentation, docs, guideline]
+taggingStatus: tagged
+---
+
 # Area guides
 
 Feature documentation is one Guide per product area (Owner decision E18 of
@@ -25,11 +30,14 @@ The product area `security` has no Guide yet.
 
 ## How a Guide is kept
 
-- **Kind and owner.** The folder rule `areas` in
-  [`docs/app/wiki-page-rules.json`](../app/wiki-page-rules.json) gives every page
-  here the kind `guide`; the rule `areas/<area-id>` names the area persona as
-  owner. Each `guide.md.meta.json` sidecar repeats kind and owner and lists
-  contributors. The Wiki's kind filter lists the Guides under Guide.
+- **Kind and owner.** The page rule `areas/*/guide.md` in
+  [`docs/app/wiki-page-rules.json`](../app/wiki-page-rules.json) gives each
+  area's `guide.md` the kind `guide`; other pages of an area, such as
+  [execution contract](execution-and-runner/execution-contract.md) or a
+  glossary, are not Guides. The rule `areas/<area-id>` names the area team
+  member as owner of every page of the area. Each `guide.md.meta.json` sidecar
+  repeats kind and owner and lists contributors. The Wiki's kind filter lists
+  the Guides under Guide. Editing a Guide does not require updating its sidecar.
 - **Product state.** The Wiki shows the product state of each Guide with the
   shared badge. A Guide carries no hand-written version numbers.
 - **Truth.** A Guide describes only what exists on the integration branch. A

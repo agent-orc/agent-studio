@@ -8,6 +8,14 @@
     <AssemblyName>AgentStudio.CliHosting</AssemblyName>
   </PropertyGroup>
 
+  <!-- ChatSessions/ is the chat session runtime shared by the backend and the
+       Runner, the two hosts that reference CodingAgentRunner. Both compile it as
+       linked source. This assembly stays free of CodingAgentRunner because the
+       Task Server and the Orchestrator Engine reference it too. -->
+  <ItemGroup>
+    <Compile Remove="ChatSessions/**" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="../contracts/TaskServer.Contracts/TaskServer.Contracts.csproj" />
     <ProjectReference Include="../orchestration-decisions/Orchestration.Decisions.csproj" />

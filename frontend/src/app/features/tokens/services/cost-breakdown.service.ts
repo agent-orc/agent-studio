@@ -1,5 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
+import type { TokenPriceBasis } from '../../../domain/tokens/token-price-basis';
 
 export interface CostBreakdownRequestItem {
   model: string;
@@ -11,18 +12,6 @@ export interface CostBreakdownRequestItem {
   label?: string | null;
   recordedCostUsd?: number | null;
   recordedModelPriced?: boolean | null;
-}
-
-export interface TokenPriceBasis {
-  inputPerMillion: number;
-  outputPerMillion: number;
-  cacheReadPerMillion: number;
-  cacheWritePerMillion: number;
-  currency: string;
-  validFrom: string;
-  source: string | null;
-  note: string | null;
-  unconfirmed: boolean;
 }
 
 export interface CostBreakdownResultItem extends CostBreakdownRequestItem {

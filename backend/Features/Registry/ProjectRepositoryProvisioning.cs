@@ -10,7 +10,7 @@ using AgentStudio.TaskServer.Contracts.GitHubApp;
 
 namespace AgentStudio.Registry;
 
-public sealed record CreateRepositoryRequest(string Owner, string Name, string Visibility, string Template);
+public sealed record CreateRepositoryRequest(string Owner, string Name, string Visibility, string Template, string Host = "github");
 public sealed record ProvisionedRepository(string Url, string CheckoutPath)
 {
     internal RepositoryCreationAttempt Attempt { get; init; } = null!;
@@ -42,7 +42,7 @@ public interface IProjectRepositoryCheckout
 
 public static partial class ProjectRepositoryTemplates
 {
-    public static readonly string[] Ids = ["static-web", "container-service"];
+    public static readonly string[] Ids = ["static-web", "container-service", "web-app"];
 
     [GeneratedRegex("^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")]
     private static partial Regex OwnerPattern();
@@ -52,12 +52,13 @@ public static partial class ProjectRepositoryTemplates
 
     public static string? Validate(CreateRepositoryRequest request)
     {
-        if (string.IsNullOrWhiteSpace(request.Owner) || !OwnerPattern().IsMatch(request.Owner))
+        if (request.Host is not ("github" or "studio")) return "Choose github or studio as the repository host.";
+        if (request.Host == "github" && (string.IsNullOrWhiteSpace(request.Owner) || !OwnerPattern().IsMatch(request.Owner)))
             return "Choose a valid GitHub user or organisation.";
         if (string.IsNullOrWhiteSpace(request.Name) || !RepositoryPattern().IsMatch(request.Name)
             || request.Name is "." or "..")
             return "Use a repository name with letters, numbers, dots, underscores or hyphens.";
-        if (request.Visibility is not ("public" or "private")) return "Choose public or private visibility.";
+        if (request.Host == "github" && request.Visibility is not ("public" or "private")) return "Choose public or private visibility.";
         if (!Ids.Contains(request.Template, StringComparer.Ordinal)) return "Choose an available project template.";
         return null;
     }
@@ -83,6 +84,7 @@ public sealed class GitHubProjectRepositoryProvisioner(
     IAtomicJsonFileWriter filesWriter, ILogger<GitHubProjectRepositoryProvisioner> logger)
     : IProjectRepositoryProvisioner
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     private const string ClientName = "github-project-provisioning";
     private const string AttemptMarker = "agent-studio-provisioning-attempt";
     private static readonly Uri Api = new("https://api.github.com/");
@@ -93,6 +95,7 @@ public sealed class GitHubProjectRepositoryProvisioner(
     {
         var validation = ProjectRepositoryTemplates.Validate(request);
         if (validation is not null) throw new RepositoryProvisioningException("invalid-request", validation);
+        if (request.Host != "github") throw new RepositoryProvisioningException("invalid-request", "Choose github for GitHub provisioning.");
         RequireAllowedOwner(request.Owner);
 
         try { return await CreateCoreAsync(request, ct); }
@@ -340,7 +343,7 @@ public sealed class GitHubProjectRepositoryProvisioner(
     }
 
     private string RepositoryRoot() => configuration["ProjectOnboarding:RepositoryRoot"] is { } root
-        && !string.IsNullOrWhiteSpace(root) ? root : LocalStateRoot.Combine("AgentStudio", "repositories");
+        && !string.IsNullOrWhiteSpace(root) ? root : _localState.Combine("AgentStudio", "repositories");
 
     private string CheckoutPath(CreateRepositoryRequest request) => Path.Combine(RepositoryRoot(), request.Owner, request.Name);
 

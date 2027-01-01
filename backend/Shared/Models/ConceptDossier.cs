@@ -28,3 +28,12 @@ public sealed record SetConceptDossierRequest
     public bool NoDossierNeeded { get; init; }
     public string? Reason { get; init; }
 }
+
+/// <summary>
+/// The marker of a delivered concept card that waits in Human review for its
+/// concept review (AGT-5018, owner decision E3). Open decisions, a NeedsInput
+/// report and a concept review with gaps all end here, never in Escalated.
+/// <see cref="Question"/> is the sight-review question; a review with gaps names
+/// its findings there. <see cref="Since"/> is when the wait started, when known.
+/// </summary>
+public sealed record ConceptReviewMarker(string? Question, DateTime? Since);

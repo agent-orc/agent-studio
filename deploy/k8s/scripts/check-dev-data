@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Check the live DEV project/card registry against retained rehearsal journals."""
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import dev_observations as observations
+import rehearsal_receipts as proof
+import deploy_tools as tools
+from cutover_inventory import card_keys
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--token-file", required=True)
+    parser.add_argument("--qualification", type=Path, action="append", required=True)
+    args = parser.parse_args()
+    projects = {}
+    cards = {}
+    for path in args.qualification:
+        journal = proof.read(path)
+        proof.require(journal["candidate"]["environment"] == "dev", "non-DEV rehearsal journal")
+        for row in journal["projects"]:
+            project_id = row["projectId"]
+            proof.require(row["environment"] == "dev" and row["belongsToProd"] is False,
+                          "non-DEV rehearsal project")
+            identity = (row["shortCode"], row["repositoryRemote"])
+            proof.require(projects.setdefault(project_id, identity) == identity, "conflicting rehearsal project")
+            cards.setdefault(project_id, set()).update(task["taskKey"] for task in row["tasks"])
+    api = observations.DevApi(args.token_file)
+    current = api.get("/api/projects?includeArchived=true")
+    proof.require(bool(current) and set(projects) == {row["id"] for row in current},
+                  "project registry differs from retained rehearsal inventory")
+    for row in current:
+        project_id = row["id"]
+        proof.require(projects[project_id] == (row["shortCode"], row["repositoryUrl"]),
+                      "project identity mismatch")
+        proof.require(card_keys(api.get, project_id) <= cards[project_id],
+                      "unexpected DEV card")
+    print(json.dumps({"environment": "dev", "projects": sorted(projects), "result": "pass"}))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(tools.main(main))
+    except (OSError, ValueError, KeyError, TypeError) as failure:
+        print(f"{Path(sys.argv[0]).name}: {failure}", file=sys.stderr)
+        sys.exit(1)

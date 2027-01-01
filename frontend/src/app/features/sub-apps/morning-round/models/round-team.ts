@@ -1,0 +1,82 @@
+import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { seatHolder } from '../../../../domain/morning-round/round-roles';
+import type { RoundProject } from './round-project';
+import type { RoundRole } from './round-role';
+import { DAY_MS, counted, momentText } from './round-text';
+
+/** The fields read from `GET /api/workspaces/{id}/team-members/instances`. */
+export interface RoundInstance {
+  readonly teamMemberId: string;
+  readonly instanceId?: string | null;
+  readonly roleId?: string | null;
+  readonly name?: string | null;
+  readonly displayName?: string | null;
+  readonly handle?: string | null;
+  readonly previousHandles?: readonly string[];
+  readonly place?: { readonly kind: string; readonly id: string } | null;
+  readonly state: string;
+  /** Line and picture from the team file; absent without values. */
+  readonly presentation?: { readonly line?: string | null; readonly portraitUrl?: string | null } | null;
+}
+
+/** The fields read from `GET /api/workspaces/{id}/team-members/reports`. */
+export interface RoundReportRecord {
+  readonly id: string;
+  readonly teamMemberId: string;
+  readonly instanceId?: string | null;
+  readonly state: string;
+  readonly publishedAtUtc: string;
+  readonly status?: string | null;
+  readonly statusReason?: string | null;
+  readonly openItems?: readonly { readonly title: string }[];
+}
+
+/** The sentence of a member's newest completed report, with its date. */
+export interface RoundReport {
+  readonly id: string;
+  readonly sentence: string;
+  readonly date: string;
+  readonly publishedAtUtc: string;
+  /** Set when the report is older than one day, for example "5 days old". */
+  readonly age: string | null;
+  readonly status: { readonly label: string; readonly tone: StatusTone } | null;
+}
+
+/** A stub stands for a session that did not run. */
+const COMPLETED = new Set(['published', 'shadow']);
+const REPORT_STATUS: Readonly<Record<string, { label: string; tone: StatusTone }>> = {
+  good: { label: 'Good', tone: 'success' }, watch: { label: 'Watch', tone: 'warning' }, bad: { label: 'Bad', tone: 'danger' },
+};
+
+/** The working instance of a role that is placed in the project, else the one placed in the workspace. */
+export function memberOf(role: RoundRole, project: RoundProject, instances: readonly RoundInstance[]): RoundInstance | null {
+  return seatHolder(role.id, project.id, instances);
+}
+
+/** Stable identity of a member; an older record has only its member id. */
+export function idOf(instance: RoundInstance): string {
+  return instance.instanceId ?? instance.teamMemberId;
+}
+
+/** The name Studio has for a member. */
+export function nameOf(instance: RoundInstance, role: RoundRole): string {
+  return instance.name?.trim() || instance.displayName?.trim() || role.title;
+}
+
+/** The newest completed report of a member, or null without one. */
+export function latestReport(instance: RoundInstance, reports: readonly RoundReportRecord[], nowMs: number): RoundReport | null {
+  const [report] = reports
+    .filter(row => COMPLETED.has(row.state) && Number.isFinite(Date.parse(row.publishedAtUtc))
+      && (row.instanceId && instance.instanceId ? row.instanceId === instance.instanceId : row.teamMemberId === instance.teamMemberId))
+    .sort((a, b) => Date.parse(b.publishedAtUtc) - Date.parse(a.publishedAtUtc));
+  if (!report) return null;
+  const at = Date.parse(report.publishedAtUtc);
+  return {
+    id: report.id,
+    sentence: report.statusReason?.trim() || report.openItems?.[0]?.title?.trim() || 'The report has no open item.',
+    date: momentText(new Date(at), new Date(nowMs)),
+    publishedAtUtc: report.publishedAtUtc,
+    age: nowMs - at > DAY_MS ? `${counted(Math.floor((nowMs - at) / DAY_MS), 'day', 'days')} old` : null,
+    status: REPORT_STATUS[report.status ?? ''] ?? null,
+  };
+}

@@ -98,6 +98,22 @@ public sealed class RunTargetDesiredStateTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
+    public void Report_OnlyAcceptsHostnamesOfferedToTheCurrentLease()
+    {
+        var service = Build(stageOverride: ("domains", "[\"run-v1.omgai.dev\"]"));
+        _settings!.SetRunTargetDomainSuffixes("demo", ["omgai.dev"]);
+        Queue(service, "stage", _first);
+        var spec = Assert.Single(service.DesiredState("run-host").Environments);
+        Assert.Equal(["run-v1.omgai.dev"], spec.Domains);
+        Assert.False(service.Report("demo", spec.JobId!, new(spec.LeaseToken!, true, "health-ok",
+            DeployedHostnames: ["foreign.omgai.dev"])));
+        Assert.True(service.Report("demo", spec.JobId!, new(spec.LeaseToken!, true, "health-ok",
+            DeployedHostnames: spec.Domains)));
+        Assert.Equal(spec.Domains, service.Read("demo")!.Jobs.Single(job => job.Id == spec.JobId).DeployedHostnames);
+    }
+
+    [Fact]
     public void DesiredState_AfterFailedHealth_PointsAtTheRollbackJob_ThenThePreviousArtifact()
     {
         var service = Build();

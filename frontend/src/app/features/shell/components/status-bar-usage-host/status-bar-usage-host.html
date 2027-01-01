@@ -1,5 +1,0 @@
-<app-status-bar [projectNames]="projectNames()" (openUsageDetail)="open($event)" />
-@defer (when focus() !== null) {
-  <app-usage-detail-surface surfaceId="legacy-usage-detail" [snapshot]="usage.snapshot()"
-                            [focus]="focus()" [now]="now()" (closed)="focus.set(null)" />
-}

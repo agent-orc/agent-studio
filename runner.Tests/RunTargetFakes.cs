@@ -11,7 +11,9 @@ internal sealed class FakeRunTargetDocker : IRunTargetDocker
     public List<ComposeUp> Ups { get; } = [];
     public Dictionary<string, RunTargetContainerStatus> Containers { get; } = new(StringComparer.Ordinal);
     public HashSet<string> UnhealthyProjects { get; } = new(StringComparer.Ordinal);
+    public Func<string, bool>? ProbeOverride { get; set; }
     public bool EdgeFails { get; set; }
+    public bool ReloadFails { get; set; }
     public bool DownFails { get; set; }
     public bool NetworkRemoveFails { get; set; }
     public string CrashLog { get; set; } = "";
@@ -25,6 +27,12 @@ internal sealed class FakeRunTargetDocker : IRunTargetDocker
     public Task<RunTargetDockerResult> PullAsync(string image, CancellationToken ct)
     {
         Calls.Add("pull " + image);
+        return Task.FromResult(RunTargetDockerResult.Success);
+    }
+
+    public Task<RunTargetDockerResult> RemoveImageAsync(string image, CancellationToken ct)
+    {
+        Calls.Add("image-rm " + image);
         return Task.FromResult(RunTargetDockerResult.Success);
     }
 
@@ -90,6 +98,7 @@ internal sealed class FakeRunTargetDocker : IRunTargetDocker
     public Task<bool> ProbeAsync(string url, CancellationToken ct)
     {
         Calls.Add("probe " + url);
+        if (ProbeOverride is not null) return Task.FromResult(ProbeOverride(url));
         var host = new Uri(url).Host;
         return Task.FromResult(Containers.TryGetValue(host, out var status)
             && status.State == RunTargetContainerState.Running && !UnhealthyProjects.Contains(host));
@@ -99,7 +108,9 @@ internal sealed class FakeRunTargetDocker : IRunTargetDocker
     {
         Calls.Add("reload");
         Reloads++;
-        return Task.FromResult(RunTargetDockerResult.Success);
+        return Task.FromResult(ReloadFails
+            ? new RunTargetDockerResult(false, "reload failed")
+            : RunTargetDockerResult.Success);
     }
 
     /// <summary>Named volumes that exist; a deleted volume takes its data with it.</summary>

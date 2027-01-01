@@ -16,6 +16,14 @@ function item(type: string, overrides: Partial<OperatorAttentionItem> = {}): Ope
 }
 
 describe('operator attention model', () => {
+  it('lists a concept waiting for its concept review in its own Concept review group (AGT-5018)', () => {
+    const concept = item('human-review.ready', { id: 'concept', cardKey: 'AGT-2', cards: ['AGT-2'], conceptReview: true });
+    const groups = groupAttention([item('human-review.ready'), concept]);
+    expect(groups.map(group => [group.spec.key, group.items.length])).toEqual([['concept-review', 1], ['human-review', 1]]);
+    expect(groups[0].spec.label).toBe('Concept review');
+    expect(attentionActionLabel(concept, groups[0].spec)).toBe('Review concept');
+    expect(attentionTarget(concept, groups[0].spec)).toBe('card');
+  });
   it('puts an open environment incident first and opens its card', () => {
     const incident = item('environment.incident-open', { title: 'alpha · Production incident' });
     const groups = groupAttention([item('decision-card.opened'), incident]);
@@ -33,12 +41,18 @@ describe('operator attention model', () => {
     expect(attentionClassOf('batch-gate.stuck')).toBe('batch');
     expect(attentionClassOf('push.pending-overdue')).toBe('push');
     expect(attentionClassOf('push.blocked')).toBe('push-blocked');
+    expect(attentionClassOf('chain-head.holding-ready')).toBe('chain-head');
+    expect(attentionClassOf('release.pending')).toBe('release');
+    expect(attentionClassOf('team-standstill')).toBe('team-standstill');
+    expect(attentionClassOf('team-rights.ending')).toBe('team-rights');
     expect(attentionClassOf('capacity.underused')).toBe('capacity');
     expect(attentionClassOf('quota.exhausted')).toBe('quota');
     expect(attentionClassOf('quota.fallback-active')).toBe('quota');
     expect(attentionClassOf('host.disk-pressure')).toBe('disk');
     expect(attentionClassOf('backend.stalled')).toBe('host');
     expect(attentionClassOf('progress.idle-with-ready')).toBe('host');
+    expect(attentionClassOf('provider.sign-in-required')).toBe('sign-in');
+    expect(attentionClassOf('page-speed.over-limit')).toBe('page-speed');
     expect(attentionClassOf('something.new')).toBe('other');
   });
 
@@ -50,6 +64,14 @@ describe('operator attention model', () => {
     const quota = item('capacity.underused', { cardKey: null, cards: [] });
     expect(attentionTarget(quota, group.spec)).toBe('cli-usage');
     expect(attentionActionLabel(quota, group.spec)).toBe('Open CLI usage');
+  });
+
+  it('opens the blocking card of a chain head that holds Ready cards (AGT-5229)', () => {
+    const head = item('chain-head.holding-ready', { cardKey: 'AGT-3383', cards: ['AGT-3384', 'AGT-3390'] });
+    const [group] = groupAttention([head]);
+    expect(group.spec.key).toBe('chain-head');
+    expect(attentionTarget(head, group.spec)).toBe('card');
+    expect(attentionActionLabel(head, group.spec)).toBe('Open blocking card');
   });
 
   it('groups in class order and the group sizes add up to the rows (R3)', () => {

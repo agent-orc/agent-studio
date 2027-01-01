@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { api } from '../helpers/api';
 import { createJob, getJob } from '../helpers/jobs';
+import { openPane } from '../helpers/task-panes';
 
 /** Mirrors the backend/FE `TaskReferences` shape: four relation kinds, each a
  *  list of F33 stable keys. Replace-all write target for PUT /references. */
@@ -12,12 +13,13 @@ interface TaskReferences {
 }
 
 /**
- * F34 cross-references live INSIDE the Overview tab (compact chip section),
- * not in a standalone full-width bar above the prompt-pane tabs.
+ * F34 cross-references live INSIDE a pane (compact chip section), not in a
+ * standalone full-width bar above the pane tabs. AGT-5021 moved them from the
+ * Overview tab to the Relations pane of the Increment 3 task detail.
  *
  * Acceptance (POLISH "References kompakt in Overview integrieren"):
- *  - the References section renders inside the Overview pane, never as its own
- *    full-width strip outside the panes;
+ *  - the References section renders inside the Relations pane, never as its
+ *    own full-width strip outside the panes;
  *  - all four relation kinds (dependsOn / relatedTo / blockedBy / supersedes)
  *    stay visible and navigable;
  *  - the section is a quiet chip list by default, with edit (add/remove) behind
@@ -60,15 +62,12 @@ async function setReferences(id: string, watchPath: string, refs: TaskReferences
   });
 }
 
-async function openOverview(page: Page, id: string, watchPath: string): Promise<void> {
+async function openRelations(page: Page, id: string, watchPath: string): Promise<void> {
   await page.goto(`/?job=${encodeURIComponent(id)}&watchPath=${encodeURIComponent(watchPath)}`);
-  // The Overview tab is the default tab on a freshly opened task detail.
-  await expect(page.getByTestId('prompt-tab-overview')).toHaveAttribute('aria-selected', 'true', {
-    timeout: 15_000,
-  });
+  await openPane(page, 'relations');
 }
 
-test.describe('Cross-references - compact inside Overview', () => {
+test.describe('Cross-references - compact inside the Relations pane', () => {
   let watchPath: string;
   let subjectId: string;
   const targetIds: string[] = [];
@@ -121,36 +120,35 @@ test.describe('Cross-references - compact inside Overview', () => {
     }
   });
 
-  test('references render inside the Overview pane, not as a full-width bar', async ({ page }) => {
-    await openOverview(page, subjectId, watchPath);
+  test('references render inside the Relations pane, not as a full-width bar', async ({ page }) => {
+    await openRelations(page, subjectId, watchPath);
 
-    const overview = page.locator('app-overview-pane');
-    await expect(overview).toBeVisible({ timeout: 15_000 });
+    const relations = page.getByTestId('relations-pane');
+    await expect(relations).toBeVisible({ timeout: 15_000 });
 
-    // The section exists and is a DESCENDANT of the Overview pane.
-    const sectionInOverview = overview.getByTestId('references-section');
-    await expect(sectionInOverview).toBeVisible({ timeout: 10_000 });
+    // The section exists and is a DESCENDANT of the Relations pane.
+    const sectionInRelations = relations.getByTestId('references-section');
+    await expect(sectionInRelations).toBeVisible({ timeout: 10_000 });
 
     // There is exactly one References section in the whole document, and it is
-    // the one inside Overview (no stray full-width bar elsewhere).
+    // the one inside Relations (no stray full-width bar elsewhere).
     await expect(page.getByTestId('references-section')).toHaveCount(1);
 
-    // It must NOT be a sibling above the prompt-pane tabs: assert it is not a
-    // descendant of the detail header / tablist region.
-    const sectionAboveTabs = page.locator('[data-testid="pane-prompt-header"] [data-testid="references-section"]');
+    // It must NOT sit in the header or the pane tab row.
+    const sectionAboveTabs = page.locator('[data-testid="task-header"] [data-testid="references-section"], app-pane-tabs [data-testid="references-section"]');
     await expect(sectionAboveTabs).toHaveCount(0);
   });
 
   test('all four relation kinds are visible with navigable chips', async ({ page }) => {
-    await openOverview(page, subjectId, watchPath);
-    const overview = page.locator('app-overview-pane');
+    await openRelations(page, subjectId, watchPath);
+    const relations = page.getByTestId('relations-pane');
 
-    await expect(overview.getByTestId('references-count')).toHaveText('4');
+    await expect(relations.getByTestId('references-count')).toHaveText('4');
 
     const kinds: (keyof TaskReferences)[] = ['dependsOn', 'relatedTo', 'blockedBy', 'supersedes'];
     for (const kind of kinds) {
-      await expect(overview.getByTestId(`references-row-${kind}`)).toBeVisible();
-      const chip = overview.getByTestId(`reference-chip-${targetKeyByKind[kind]}`);
+      await expect(relations.getByTestId(`references-row-${kind}`)).toBeVisible();
+      const chip = relations.getByTestId(`reference-chip-${targetKeyByKind[kind]}`);
       await expect(chip).toBeVisible();
       // Chip carries a clickable link (navigation target).
       await expect(chip.locator('.refs__chip-link')).toBeEnabled();
@@ -158,19 +156,19 @@ test.describe('Cross-references - compact inside Overview', () => {
   });
 
   test('edit mode reveals add inputs for every relation kind', async ({ page }, testInfo) => {
-    await openOverview(page, subjectId, watchPath);
-    const overview = page.locator('app-overview-pane');
+    await openRelations(page, subjectId, watchPath);
+    const relations = page.getByTestId('relations-pane');
 
     // Capture the calm default (read-only chips) before entering edit mode.
-    const shot = testInfo.outputPath('references-overview.png');
-    await overview.screenshot({ path: shot });
-    await testInfo.attach('references-overview.png', { path: shot, contentType: 'image/png' });
+    const shot = testInfo.outputPath('references-relations.png');
+    await relations.screenshot({ path: shot });
+    await testInfo.attach('references-relations.png', { path: shot, contentType: 'image/png' });
 
-    await overview.getByTestId('references-add-toggle').click();
+    await relations.getByTestId('references-add-toggle').click();
 
     const kinds: (keyof TaskReferences)[] = ['dependsOn', 'relatedTo', 'blockedBy', 'supersedes'];
     for (const kind of kinds) {
-      await expect(overview.getByTestId(`reference-add-${kind}`)).toBeVisible();
+      await expect(relations.getByTestId(`reference-add-${kind}`)).toBeVisible();
     }
   });
 });

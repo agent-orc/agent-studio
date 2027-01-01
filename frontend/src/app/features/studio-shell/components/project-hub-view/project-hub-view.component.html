@@ -33,6 +33,41 @@
       <app-project-product-runtime-panel [projectName]="projectName()" />
     }
   </div>
+} @else if (activeRail() === 'wiki') {
+  <!-- AGT-5022: the Wiki is a page of its own (Increment 3), reached from the
+       sidebar; the header project picker chooses the project. The test id and
+       rail key keep the former Wiki panel hooks. -->
+  <div class="project-area project-area--wiki" data-testid="project-shell-panel-wiki" data-rail-key="wiki">
+    @defer (on immediate) {
+      <app-project-wiki-section
+        [projectName]="projectName()"
+        [projectId]="projectId()"
+        [studioTabTarget]="wikiTarget() ?? { kind: 'overview' }"
+        [openInternalTargetsInTabs]="true"
+        (openWikiTarget)="openWikiTarget($event)"
+        (openWorkbench)="openWorkbench($event)" />
+    }
+  </div>
+} @else if (activeRail() === 'cycle-time') {
+  <div class="project-area" data-testid="project-shell-panel-cycle-time" data-rail-key="cycle-time">
+    @defer (on immediate) {
+      <app-project-cycle-time-panel
+        [projectName]="projectName()"
+        (openTask)="openTask.emit($event)" />
+    }
+  </div>
+} @else if (activeRail() === 'code-quality') {
+  <div class="project-area" data-testid="project-shell-panel-code-quality">
+    @defer (on immediate) {
+      <app-code-quality (followUp)="qualityFollowUp.emit($event)" [projectName]="projectName()" />
+    }
+  </div>
+} @else if (activeRail() === 'improvements') {
+  <div class="project-area" data-testid="project-shell-panel-improvements" data-rail-key="improvements">
+    @defer (on immediate) {
+      <app-improvements-page [projectName]="projectName()" />
+    }
+  </div>
 } @else {
 <app-project-shell class="hub-shell"
   [projectName]="projectName()"
@@ -124,10 +159,9 @@
         (actionQueuedEvent)="onUxuiActionQueued($event)" />
     }
   }
-  @defer (when activeRail() === 'test-quality') {
-    @if (activeRail() === 'test-quality') {
+  @defer (when activeRail() === 'builds-tests') {
+    @if (activeRail() === 'builds-tests') {
       <app-project-test-runs-panel [projectName]="projectName()" />
-      <app-regression-radar scope="project" [projectName]="projectName()" />
     }
   }
   @if (activeRail() === 'quality-studio') {
@@ -137,13 +171,6 @@
     @if (activeRail() === 'token-usage') {
       <app-project-token-usage-panel [projectName]="projectName()" />
       <app-token-analysis-view [fixedProject]="projectName()" />
-    }
-  }
-  @defer (when activeRail() === 'cycle-time') {
-    @if (activeRail() === 'cycle-time') {
-      <app-project-cycle-time-panel
-        [projectName]="projectName()"
-        (openTask)="openTask.emit($event)" />
     }
   }
   @defer (when activeRail() === 'agent-activity') {
@@ -158,17 +185,6 @@
   @defer (when activeRail() === 'steering') {
     @if (activeRail() === 'steering') {
       <app-project-steering-docs-section [projectName]="projectName()" />
-    }
-  }
-  @defer (when activeRail() === 'wiki') {
-    @if (activeRail() === 'wiki') {
-      <app-project-wiki-section
-        [projectName]="projectName()"
-        [projectId]="projectId()"
-        [studioTabTarget]="wikiTarget() ?? { kind: 'overview' }"
-        [openInternalTargetsInTabs]="true"
-        (openWikiTarget)="openWikiTarget($event)"
-        (openWorkbench)="openWorkbench($event)" />
     }
   }
   @defer (when activeRail() === 'workflow') {
@@ -187,7 +203,7 @@
   }
   @defer (when isSettingsRail(activeRail())) {
     @if (isSettingsRail(activeRail())) {
-      <app-project-settings-panel [projectName]="projectName()" appSettingFocus [focusSettingKey]="settingKey()" />
+      <app-project-settings-panel [projectName]="projectName()" [section]="activeRail()" appSettingFocus [focusSettingKey]="settingKey()" />
     }
   }
   @defer (when activeRail() === 'orchestrator') {

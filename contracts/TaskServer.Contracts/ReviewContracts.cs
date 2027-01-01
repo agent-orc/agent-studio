@@ -146,9 +146,59 @@ public sealed record ReviewCommandDto(
     IReadOnlyList<string>? DependsOn = null)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? VerifyKind { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReviewCommandDto? NonBlockingReviewer { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? SkillOmission { get; init; }
+    /// <summary>Length of the complete skill block at the end of Prompt, reserved by the executor.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int ImplementationSkillBlockLength { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReviewFindingVerifierRoute? FindingVerifier { get; init; }
+
+    /// <summary>
+    /// AGT-4990: the memory the command's execution stage declares in
+    /// <c>.agent-studio/project.yml</c>. The review executor admits the command
+    /// with it; null keeps the executor's host envelope. Omitted from JSON when
+    /// null, so a plan written before this field reads and digests unchanged.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReviewStageMemoryDto? StageMemory { get; init; }
+
+    /// <summary>
+    /// AGT-4990: the environment the command's execution stage declares. The
+    /// review executor layers it over the tree-level <c>environment</c> of the
+    /// project definition, as the Integration check does
+    /// (<see cref="ProjectExecutionStagePolicy"/>).
+    /// Null or empty keeps the tree-level environment alone. Omitted from JSON
+    /// when null.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? StageEnvironment { get; init; }
+}
+
+/// <summary>
+/// AGT-4990: the memory values of one execution stage declaration
+/// (<see cref="ProjectStageResources"/>) carried into a review command.
+/// <paramref name="MemoryBytes"/> is the startup reservation; the measurement
+/// fields describe how the Integration check refines it from recorded peaks.
+/// </summary>
+public sealed record ReviewStageMemoryDto(
+    long MemoryBytes,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    long? MeasuredFloorBytes = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    int? PeakMarginPercent = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? MeasurementGroup = null)
+{
+    /// <summary>The stage's declared memory, or null when the stage declares none.</summary>
+    public static ReviewStageMemoryDto? From(ProjectStageResources? resources)
+        => resources is { MemoryBytes: > 0 }
+            ? new(resources.MemoryBytes, resources.MeasuredFloorBytes, resources.PeakMarginPercent, resources.MeasurementGroup)
+            : null;
 }
 
 public sealed record ReviewPlanDto(
@@ -193,6 +243,9 @@ public sealed record ReviewPlanDto(
     string? PlanCommitSha = null,
     ReviewSuiteSelectionDto? SuiteSelection = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CardDesignReference? DesignReference { get; init; }
+
     public IReadOnlyList<ProjectTestQuarantine> Quarantines { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? PublishedPlanWaitReason { get; init; }
@@ -204,7 +257,26 @@ public sealed record ReviewSuiteSelectionDto(IReadOnlyList<string> SelectedSuite
     public IReadOnlyDictionary<string, string> SuiteCommands { get; init; } = new Dictionary<string, string>();
     public IReadOnlyList<string> AttemptedSuites { get; init; } = [];
     public IReadOnlyDictionary<string, string> SuiteSteps { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>Declared build commands this review leaves out. Null when it keeps them all.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ReviewOmittedBuildDto>? OmittedBuilds { get; init; }
+
+    /// <summary>
+    /// AGT-5785: the closest-first .NET file selection behind this review's
+    /// "fast .NET review" reasons, as typed rows for the Impacted tests tab.
+    /// Null for a review predating this field, a non-.NET change, or one with
+    /// no matching .NET test file.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ImpactedTestSelectionAudit? ImpactedTests { get; init; }
 }
+
+/// <summary>
+/// A build command left out of a review plan. <paramref name="RunsAtIntegration"/>
+/// marks a check the delivery still owes: the integration step has to run it.
+/// </summary>
+public sealed record ReviewOmittedBuildDto(string Command, string Reason, bool RunsAtIntegration = false);
 
 /// <summary>Frozen engine decision visible with the review subject before any review command runs.</summary>
 public sealed record DeepReviewDecisionDto(string ReceiptId, string Mode, bool Selected,
@@ -295,7 +367,9 @@ public sealed record ReviewAttemptDto(
     DateTime? ReportedAt,
     DateTime? CleanedAt,
     string? Outcome,
-    string? FailureClassification);
+    string? FailureClassification,
+    // AGT-5038: executor and capability choice recorded before launch; absent on older attempts.
+    AttemptExecutionRecord? Execution = null);
 
 public sealed record ReviewLeaseDto(
     string LeaseId,
@@ -380,6 +454,8 @@ public static class ReviewClaimEmptyReasons
     public const string NoAvailableSlot = "no-available-slot";
     public const string ExecutorPaused = "executor-paused";
     public const string QuotaDeferred = "quota-deferred";
+    /// <summary>AGT-5225: the Claude sign-in already carries its limit of heavy attempts across all hosts.</summary>
+    public const string ClaudeParallelCap = "claude-parallel-cap";
     public const string HostCapabilityMissing = "host-capability-missing";
     public const string HostModelUnavailable = "host-model-unavailable";
     public const string CapabilityAdmission = "capability-admission";
@@ -393,6 +469,8 @@ public static class ReviewClaimEmptyReasons
     public const string CodingPrincipalExcluded = "coding-principal-excluded";
     /// <summary>AGT-3647: the executor is drained for a deploy and admits no new review.</summary>
     public const string ExecutorDraining = "executor-draining";
+    /// <summary>AGT-5431: runs the machine just received reserve the memory the next review needs.</summary>
+    public const string HostStartMemory = "host-start-memory";
 }
 
 public enum ReviewHostPlacementDecision
@@ -506,7 +584,15 @@ public sealed record ReviewLeaseRenewRequest(
     long Fence,
     string IdempotencyKey,
     int RequestedTtlSeconds = 120,
-    long AuthorityEpoch = 0);
+    long AuthorityEpoch = 0,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    int? CodexSteps = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    int? CodexWaitingSteps = null)
+{
+    public bool HasValidCodexCounts() => CodexSteps is not < 0
+        && (CodexWaitingSteps is null || CodexWaitingSteps >= 0 && CodexWaitingSteps <= CodexSteps);
+}
 
 /// <summary>
 /// Takeover of one specific ReviewAttempt by the executor that still owns its
@@ -618,6 +704,12 @@ public sealed record ReviewCommandEvidenceDto(
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ObservedCliType { get; init; }
+    /// <summary>
+    /// How the provider call of an agent command ended, one of <see cref="ProviderCallCauses"/>.
+    /// Null for tool commands and for runners that do not send it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProviderCause { get; init; }
     public string? PinnedModel { get; init; }
     public bool ModelMismatch { get; init; }
     public string? ModelSource { get; init; }
@@ -789,8 +881,26 @@ public sealed record ReviewWorkspaceProofDto(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? DeliveryChangedPaths { get; init; }
 
+    // Settlement journal compaction metadata. Defaults preserve older report hashes.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ChangedPathsSameAsDelivery { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? OriginalChangedPathCount { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? OriginalDeliveryChangedPathCount { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool PathsShortened => OriginalChangedPathCount.HasValue || OriginalDeliveryChangedPathCount.HasValue;
+
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<string>? ReviewedPaths => DeliveryChangedPaths ?? ChangedPaths;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int? ReviewedPathCount => DeliveryChangedPaths is not null
+        ? OriginalDeliveryChangedPathCount ?? DeliveryChangedPaths.Count
+        : OriginalChangedPathCount ?? ChangedPaths?.Count;
 }
 
 public sealed record ReviewEnvironmentDto(
@@ -879,6 +989,14 @@ public sealed record ReviewVerdictDto(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ReviewFindingRecheck>? FindingRechecks { get; init; }
 
+    /// <summary>Derived from the authoritative earlier round at report admission, never from wire data.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal ReviewFindingClaim? CitedPriorFinding { get; init; }
+
+    /// <summary>AGT-5267: findings that name a delivered skill, for its owner role. Not part of grading.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ReviewFindingClaim>? SkillFindings { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReviewFindingVerification? FindingVerification { get; init; }
 
@@ -891,6 +1009,17 @@ public sealed record ReviewVerdictDto(
 
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? PreviousRecheck { get; init; }
+
+    /// <summary>
+    /// Exact texts of the brief that a content block claims are missing from <see cref="ExpectedIn"/>.
+    /// Null from an executor that does not know the field; see <see cref="ReviewContentClaimPolicy"/>.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Expected { get; init; }
+
+    /// <summary>Repository path of the delivered file that should contain <see cref="Expected"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExpectedIn { get; init; }
 }
 
 public sealed record NonBlockingReviewResult(
@@ -911,25 +1040,38 @@ public static class ReviewVerdictCitationPolicy
     public static ReviewReportRequest NormalizeReport(
         ReviewReportRequest request,
         IEnumerable<string> semanticAspects,
-        ReviewPlanDto? plan = null)
+        ReviewPlanDto? plan = null,
+        IReadOnlyList<ReviewFindingClaim>? previous = null)
     {
         var aspects = semanticAspects.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var qualityCommand = plan?.Commands.FirstOrDefault(command =>
             ReviewCommandKinds.IsAgent(command.ExecutionKind)
             && CodeQualityReviewPolicy.IsCodeQuality(command.Aspect));
-        var verdicts = request.Verdicts
-            .Select(verdict => aspects.Contains(verdict.Aspect)
-                ? Normalize(qualityCommand?.FindingVerifier is not null && CodeQualityReviewPolicy.IsCodeQuality(verdict.Aspect)
-                    ? ReviewFindingVerificationPolicy.Settle(verdict, request.Workspace.ReviewedPaths ?? [], qualityCommand.FindingVerifier.Enabled)
-                    : CodeQualityReviewPolicy.Normalize(verdict, qualityCommand?.Prompt), semanticAspect: true)
-                : verdict)
-            .ToArray();
+        var verdicts = request.Verdicts.Select(verdict =>
+        {
+            if (!aspects.Contains(verdict.Aspect)) return verdict;
+            var checkedVerdict = qualityCommand?.FindingVerifier is not null && CodeQualityReviewPolicy.IsCodeQuality(verdict.Aspect)
+                ? ReviewFindingVerificationPolicy.Settle(verdict, request.Workspace.ReviewedPaths ?? [],
+                    qualityCommand.FindingVerifier.Enabled, previous)
+                : CodeQualityReviewPolicy.Normalize(verdict, qualityCommand?.Prompt);
+            return Normalize(ReviewFindingIdentity.BindPriorCitation(checkedVerdict, previous), semanticAspect: true);
+        }).ToArray();
         var downgrade = verdicts.FirstOrDefault(verdict => verdict.Classification == BlockWithoutCitation)
             ?? verdicts.Where((verdict, index) =>
                 CodeQualityReviewPolicy.IsCodeQuality(verdict.Aspect)
                 && CodeQualityReviewPolicy.IsHumanFeedback(verdict.Classification)
                 && ReviewGradingPolicy.IsBlockingToken(request.Verdicts[index].Status)
                 && ReviewGradingPolicy.IsConcernToken(verdict.Status)).FirstOrDefault();
+        return SettleDowngrade(request, verdicts, downgrade);
+    }
+
+    /// <summary>
+    /// Stores checked verdicts. When a block was downgraded and no other verdict
+    /// blocks, the refusal it caused no longer stands and the report passes.
+    /// </summary>
+    internal static ReviewReportRequest SettleDowngrade(
+        ReviewReportRequest request, IReadOnlyList<ReviewVerdictDto> verdicts, ReviewVerdictDto? downgrade)
+    {
         var downgraded = downgrade is not null;
         var stillBlocked = verdicts.Any(verdict => ReviewGradingPolicy.IsBlockingToken(verdict.Status));
         return request with
@@ -979,6 +1121,12 @@ public sealed record ReviewArtifactEvidenceDto(
     long SizeBytes,
     string? ContentBase64 = null);
 
+public static class ReviewArtifactNames
+{
+    /// <summary>AGT-5623: one line per raise of the review worker's memory limit and per command stopped at it.</summary>
+    public const string WorkerMemory = "worker-memory.log";
+}
+
 public static class ReviewToolchainFailurePolicy
 {
     public static bool IsUnavailable(
@@ -1013,6 +1161,8 @@ public static class ReviewToolchainFailurePolicy
         });
 }
 
+public sealed record WorkerResourceMeasurement(double? CpuSeconds, long? MemoryPeakBytes, string Method);
+
 public sealed record ReviewReportRequest(
     string ExecutorId,
     string InstanceId,
@@ -1044,6 +1194,8 @@ public sealed record ReviewReportRequest(
     /// <summary>AGT-4753: commands taken from verification receipts, minutes saved, and receipt conflicts.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReviewVerifyReuseSummaryDto? VerifyReuse { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public WorkerResourceMeasurement? WorkerResources { get; init; }
 }
 
 public sealed record ReviewTargetMergeConflictDto(string IntegrationTipSha, IReadOnlyList<string> Files)

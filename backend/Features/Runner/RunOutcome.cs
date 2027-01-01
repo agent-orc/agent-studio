@@ -27,7 +27,10 @@ public enum RunRejectReason
     /// human-review iteration cap had already been reached.</summary>
     UiIterationCapReached,
     /// <summary>The orchestrator cannot run coding work locally.</summary>
-    RemoteExecutionRequired
+    RemoteExecutionRequired,
+    /// <summary>The Developer skill selection failed admission: overflow, a
+    /// missing pinned or required skill or a conflict. <see cref="RunRejection.Code"/> names which.</summary>
+    SkillContextOverflow
 }
 
 /// <summary>
@@ -40,7 +43,8 @@ public sealed record RunRejection(
     RunRejectReason Reason,
     string? Message,
     string? BusyJobId = null,
-    string? BusyJobTitle = null);
+    string? BusyJobTitle = null,
+    string? Code = null);
 
 /// <summary>
 /// Thrown by <c>AgentStudio.Runner.TaskRunnerService</c> when a

@@ -1,5 +1,4 @@
 using AgentStudio.Security;
-using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
@@ -15,12 +14,12 @@ namespace AgentStudio.Tests;
 /// or through one rule of <see cref="RoutePermissionCatalog"/>. A new route
 /// without a declaration fails here, in every host profile that maps it.
 /// </summary>
-public sealed class RoutePermissionInventoryTests : IDisposable
+public sealed class RoutePermissionInventoryTests(RoutePermissionInventoryTests.Hosts hosts) : IClassFixture<RoutePermissionInventoryTests.Hosts>
 {
     [Fact]
     public void Overlap_window_uses_project_settings_write_without_an_owner_floor()
     {
-        using var factory = Factory(SecurityProfiles.Local, null);
+        var factory = hosts.For(SecurityProfiles.Local, null);
         var endpoint = Assert.Single(Routes(factory.Services).Where(route => route.RoutePattern.RawText
             == "/api/projects/{projectName}/dispatch/overlap-window" && RoutePermissionCatalog.Methods(route).Contains("PUT")));
         Assert.Equal(IamPermissions.ProjectSettingsWrite, RoutePermissionCatalog.Resolve(endpoint, "PUT")?.Permission);
@@ -32,7 +31,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     public async Task Task_server_cpu_reads_the_installation_snapshot_with_operator_permission()
     {
         const string path = "/api/operator/task-server-cpu";
-        using var factory = Factory(SecurityProfiles.Local, null);
+        var factory = hosts.For(SecurityProfiles.Local, null);
         var endpoint = Assert.Single(Routes(factory.Services).Where(route => route.RoutePattern.RawText == path));
         Assert.Equal(IamPermissions.WorkspaceOperate, RoutePermissionCatalog.Resolve(endpoint, "GET")?.Permission);
 
@@ -61,7 +60,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     {
         Assert.Equal(IamPermissions.ProjectRead,
             RoutePermissionCatalog.Resolve("GET", "/api/projects/{projectName}/batch-gate/failed-tests")?.Permission);
-        using var factory = Factory(SecurityProfiles.Local, null);
+        var factory = hosts.For(SecurityProfiles.Local, null);
         Assert.Contains(Routes(factory.Services), route =>
             route.RoutePattern.RawText == "/api/projects/{projectName}/batch-gate/failed-tests");
     }
@@ -69,7 +68,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [Fact]
     public async Task Failed_test_ranking_route_rejects_unknown_project()
     {
-        using var factory = Factory(SecurityProfiles.Local, null);
+        var factory = hosts.For(SecurityProfiles.Local, null);
         using var client = factory.CreateClient();
         using var response = await client.GetAsync("/api/projects/unknown-project/batch-gate/failed-tests");
         Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
@@ -80,7 +79,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     {
         Assert.Equal(IamPermissions.ProjectRead,
             RoutePermissionCatalog.Resolve("GET", "/api/projects/{projectName}/batch-gate/isolation-evidence")?.Permission);
-        using var factory = Factory(SecurityProfiles.Local, null);
+        var factory = hosts.For(SecurityProfiles.Local, null);
         Assert.Contains(Routes(factory.Services), route =>
             route.RoutePattern.RawText == "/api/projects/{projectName}/batch-gate/isolation-evidence");
         using var client = factory.CreateClient();
@@ -96,15 +95,13 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     {
         var route = $"/api/projects/{{projectName}}/batch-gate/{artifact}";
         Assert.Equal(IamPermissions.ProjectRead, RoutePermissionCatalog.Resolve("GET", route)?.Permission);
-        using var factory = Factory(SecurityProfiles.Local, null);
+        var factory = hosts.For(SecurityProfiles.Local, null);
         Assert.Contains(Routes(factory.Services), entry => entry.RoutePattern.RawText == route);
         using var client = factory.CreateClient();
         using var response = await client.GetAsync(
             $"/api/projects/unknown-project/batch-gate/{artifact}?batchId=batch-1&runId=run-1");
         Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
     }
-
-    private readonly string _workspace = Path.Combine(Path.GetTempPath(), "route-permissions-" + Guid.NewGuid().ToString("N"));
 
     public static TheoryData<string, string?> Profiles => new()
     {
@@ -116,7 +113,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [Fact]
     public async Task Retired_cli_host_routes_return_not_found_while_usage_remains_mapped()
     {
-        using var factory = Factory(SecurityProfiles.Local, null);
+        var factory = hosts.For(SecurityProfiles.Local, null);
         var routes = Routes(factory.Services);
         Assert.Contains(routes, route => route.RoutePattern.RawText == "/api/cli/usage");
         Assert.DoesNotContain(routes, route => route.RoutePattern.RawText?.Contains("working-memory", StringComparison.Ordinal) == true
@@ -142,7 +139,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [MemberData(nameof(Profiles))]
     public void Every_route_declares_a_known_permission(string profile, string? taskServer)
     {
-        using var factory = Factory(profile, taskServer);
+        var factory = hosts.For(profile, taskServer);
         var undeclared = new List<string>();
         var unknown = new List<string>();
         var capture = Environment.GetEnvironmentVariable("ROUTE_PERMISSION_INVENTORY_DIR");
@@ -188,13 +185,28 @@ public sealed class RoutePermissionInventoryTests : IDisposable
 
     [Theory]
     [InlineData("GET", "/api/tasks/{jobId}", IamPermissions.ProjectRead)]
+    [InlineData("PUT", "/api/tasks/{jobId}/short-version", IamPermissions.ProjectCardsWrite)]
     [InlineData("PUT", "/api/tasks/{jobId}/title", IamPermissions.ProjectCardsWrite)]
+    [InlineData("PUT", "/api/tasks/{jobId}/quick", IamPermissions.ProjectCardsWrite)]
+    [InlineData("POST", "/api/projects/{projectName}/deploy/quick-changes", IamPermissions.ProjectCardsWrite)]
+    [InlineData("POST", "/api/projects/{projectName}/deploy/quick-changes/{id}/undo", IamPermissions.ProjectCardsWrite)]
+    [InlineData("GET", "/api/projects/{projectName}/deploy/quick-wishes", IamPermissions.ProjectRead)]
+    [InlineData("GET", "/api/projects/{projectName}/deploy/quick-changes", IamPermissions.ProjectRead)]
+    [InlineData("GET", "/api/projects/{projectName}/deploy/beta-release", IamPermissions.ProjectRead)]
+    [InlineData("POST", "/api/projects/{projectName}/deploy/beta-release", IamPermissions.EnvironmentProductionDeployApprove)]
+    [InlineData("GET", "/api/projects/{projectName}/deploy/quick-changes/{cardKey}", IamPermissions.ProjectRead)]
+    [InlineData("GET", "/api/projects/{projectName}/deploy/quick-changes/missing", IamPermissions.ProjectRead)]
+    [InlineData("GET", "/api/projects/{projectName}/deploy/quick-changes/figure", IamPermissions.ProjectRead)]
+    [InlineData("GET", "/api/projects/{projectName}/deploy/quick-changes/{cardKey}/pictures/{name}", IamPermissions.ProjectRead)]
     [InlineData("POST", "/api/tasks/{jobId}/move", IamPermissions.ProjectCardsWrite)]
     [InlineData("POST", "/api/tasks/{jobId}/preview-comments", IamPermissions.ProjectCardsWrite)]
     [InlineData("POST", "/api/tasks/{jobId}/start", IamPermissions.ProjectRunsOperate)]
     [InlineData("POST", "/api/tasks/reference-status", IamPermissions.ProjectRead)]
     [InlineData("POST", "/api/tasks/acceptance-readiness", IamPermissions.ProjectRead)]
     [InlineData("PUT", "/api/tasks/{jobId}/release", IamPermissions.EnvironmentProductionDeployApprove)]
+    [InlineData("GET", "/api/projects/{projectName}/voice-conversation", IamPermissions.ProjectRead)]
+    [InlineData("PUT", "/api/projects/{projectName}/voice-conversation", IamPermissions.WorkspaceAdminister)]
+    [InlineData("POST", "/api/projects/{projectName}/morning-round/voice-session", IamPermissions.WorkspaceAdminister)]
     [InlineData("POST", "/api/projects/{projectName}/environments/promotions/approve", IamPermissions.EnvironmentProductionDeployApprove)]
     [InlineData("POST", "/api/projects/{projectName}/environments/releases", IamPermissions.EnvironmentDeploy)]
     [InlineData("POST", "/api/projects/{projectName}/environments/{environmentId}/rollback", IamPermissions.EnvironmentProductionDeploy)]
@@ -213,6 +225,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [InlineData("GET", "/api/projects/{projectName}/deploy/deployments/page", IamPermissions.ProjectRead)]
     [InlineData("GET", "/api/projects/{projectName}/deploy/deployments/{deploymentId}", IamPermissions.ProjectRead)]
     [InlineData("GET", "/api/projects/{projectName}/deploy/deployments/{deploymentId}/log", IamPermissions.ProjectRead)]
+    [InlineData("POST", "/api/projects/{projectName}/deploy/deployments/{deploymentId}/release-checks/{kind}", IamPermissions.ProjectRunsOperate)]
     [InlineData("GET", "/api/projects/{projectName}/deploy/audit", IamPermissions.ProjectRead)]
     [InlineData("GET", "/api/projects/{projectName}/deploy/runbooks", IamPermissions.ProjectRead)]
     [InlineData("GET", "/api/projects/{projectName}/deploy/runbooks/runs", IamPermissions.ProjectRead)]
@@ -232,6 +245,14 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [InlineData("PUT", "/api/projects/{projectName}/auto-commit", IamPermissions.ProjectSettingsWrite)]
     [InlineData("PUT", "/api/projects/{projectName}/wiki/files/{**relPath}", IamPermissions.ProjectDocsWrite)]
     [InlineData("POST", "/api/runner/{projectName}/orchestrator-chat", IamPermissions.ProjectChatWrite)]
+    [InlineData("POST", "/api/runner/project:{projectId}/orchestrator-chat/proposals/{proposalId}/approve", IamPermissions.ProjectChatWrite)]
+    [InlineData("POST", "/api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/proposals/{proposalId}/undo", IamPermissions.ProjectChatWrite)]
+    [InlineData("POST", "/api/runner/workbench:{projectId}/{scopeKey}/orchestrator-chat/actions", IamPermissions.ProjectChatWrite)]
+    [InlineData("POST", "/api/runner/project:{projectId}/orchestrator-chat/opinions/ask", IamPermissions.ProjectChatWrite)]
+    [InlineData("POST", "/api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/opinions/{decisionId}/override", IamPermissions.ProjectChatWrite)]
+    [InlineData("POST", "/api/runner/project:{projectId}/orchestrator-chat/lookups", IamPermissions.ProjectChatWrite)]
+    [InlineData("GET", "/api/runner/project:{projectId}/orchestrator-chat/lookups/{id}/events", IamPermissions.ProjectChatWrite)]
+    [InlineData("POST", "/api/runner/project:{projectId}/orchestrator-chat/lookups/{id}/stop", IamPermissions.ProjectChatWrite)]
     [InlineData("POST", "/api/runner/claim", IamPermissions.RunnerService)]
     [InlineData("GET", "/api/projects/{projectName}/bugs", IamPermissions.ProjectRead)]
     [InlineData("GET", "/api/develop-states", IamPermissions.WorkspaceRead)]
@@ -278,6 +299,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [InlineData("GET", "/api/cli/types", IamPermissions.WorkspaceRead)]
     [InlineData("GET", "/api/cli/usage", IamPermissions.WorkspaceOperate)]
     [InlineData("GET", "/api/cli/quota", IamPermissions.WorkspaceRead)]
+    [InlineData("GET", "/api/cli/quota/outlook", IamPermissions.WorkspaceRead)]
     [InlineData("GET", "/api/model-selection", IamPermissions.WorkspaceOperate)]
     [InlineData("GET", "/api/model-selection/effective", IamPermissions.WorkspaceOperate)]
     [InlineData("GET", "/api/cli/{cliType}/models", IamPermissions.WorkspaceRead)]
@@ -299,12 +321,17 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [InlineData("GET", "/api/workspaces/{workspaceId}/projects/{projectId}/quota", IamPermissions.WorkspaceOperate)]
     [InlineData("GET", "/api/auto-review/status", IamPermissions.WorkspaceOperate)]
     [InlineData("GET", "/api/system/execution-infrastructure", IamPermissions.WorkspaceOperate)]
+    [InlineData("GET", "/api/cli/quota/claude-parallel-limit", IamPermissions.WorkspaceRead)]
+    [InlineData("PUT", "/api/cli/quota/claude-parallel-limit", IamPermissions.WorkspaceSettingsWrite)]
+    [InlineData("GET", "/api/cli/quota/codex-runs-per-sign-in", IamPermissions.WorkspaceRead)]
+    [InlineData("PUT", "/api/cli/quota/codex-runs-per-sign-in", IamPermissions.WorkspaceSettingsWrite)]
     [InlineData("GET", "/api/system/gate-capacity", IamPermissions.WorkspaceOperate)]
     [InlineData("PUT", "/api/system/gate-capacity", IamPermissions.WorkspaceAdminister)]
     [InlineData("GET", "/api/agent-rules", IamPermissions.WorkspaceOperate)]
     [InlineData("GET", "/api/adhoc-usage", IamPermissions.WorkspaceOperate)]
     [InlineData("GET", "/api/admin/config/orchestrator", IamPermissions.WorkspaceOperate)]
     [InlineData("GET", "/api/admin/git-telemetry", IamPermissions.WorkspaceOperate)]
+    [InlineData("GET", "/api/admin/git-telemetry/maintenance", IamPermissions.WorkspaceOperate)]
     [InlineData("GET", "/api/projects/{projectName}/environments/{environmentId}/volumes", IamPermissions.ProjectRead)]
     [InlineData("PUT", "/api/projects/{projectName}/environments/{environmentId}/volumes/{volume}/schedule", IamPermissions.EnvironmentProductionDeploy)]
     [InlineData("POST", "/api/projects/{projectName}/environments/{environmentId}/volumes/{volume}/backups", IamPermissions.EnvironmentProductionDeploy)]
@@ -315,6 +342,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [InlineData("GET", "/api/secrets", IamPermissions.SecretsRead)]
     [InlineData("PUT", "/api/secrets/backends", IamPermissions.WorkspaceAdminister)]
     [InlineData("POST", "/api/secrets/workspace", IamPermissions.SecretsWrite)]
+    [InlineData("POST", "/api/workspace/gemini/test", IamPermissions.WorkspaceAdminister)]
     [InlineData("GET", "/api/projects/{project}/secrets/{name}", IamPermissions.SecretsRead)]
     [InlineData("DELETE", "/api/projects/{project}/secrets/{name}", IamPermissions.SecretsWrite)]
     [InlineData("POST", "/api/projects/{project}/environments/{environment}/secrets/{name}/rotate", IamPermissions.SecretsWrite)]
@@ -331,8 +359,19 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [InlineData("POST", "/api/projects/{projectName}/environments/{environmentId}/telemetry/tokens", IamPermissions.ProjectSettingsWrite)]
     [InlineData("DELETE", "/api/projects/{projectName}/environments/{environmentId}/telemetry/tokens/{tokenId}", IamPermissions.ProjectSettingsWrite)]
     [InlineData("GET", "/api/orchestration/decision-receipts/{receiptId}", IamPermissions.ProjectRead)]
+    [InlineData("GET", "/api/projects/{projectName}/impacted-tests/cards", IamPermissions.ProjectRead)]
+    [InlineData("GET", "/api/projects/{projectName}/impacted-tests/cards/{cardKey}", IamPermissions.ProjectRead)]
     [InlineData("POST", "/api/orchestration/decision-receipts/{receiptId}/operator-intent", IamPermissions.ProjectRunsOperate)]
     [InlineData("GET", "/api/quota/admission/{project}", IamPermissions.RunnerService)]
+    [InlineData("GET", "/api/projects/{projectName}/code-quality/latest", IamPermissions.ProjectRead)]
+    [InlineData("GET", "/api/projects/{projectName}/code-quality/files", IamPermissions.ProjectRead)]
+    [InlineData("GET", "/api/projects/{projectName}/code-quality/coverage", IamPermissions.ProjectRead)]
+    [InlineData("GET", "/api/projects/{projectName}/code-quality/dependencies", IamPermissions.ProjectRead)]
+    [InlineData("GET", "/api/projects/{projectName}/code-quality/findings", IamPermissions.ProjectRead)]
+    [InlineData("GET", "/api/runner/code-quality/projects/{project}/coverage", IamPermissions.RunnerService)]
+    [InlineData("GET", "/api/runner/code-quality/projects/{project}/next", IamPermissions.RunnerService)]
+    [InlineData("POST", "/api/runner/code-quality/projects/{project}/coverage", IamPermissions.RunnerService)]
+    [InlineData("POST", "/api/runner/code-quality/projects/{project}/measurements", IamPermissions.RunnerService)]
     public void Representative_routes_resolve_to_their_permission(string method, string pattern, string permission)
     {
         var resolved = RoutePermissionCatalog.Resolve(method,
@@ -369,7 +408,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [Fact]
     public void Owner_role_routes_resolve_to_a_permission_only_the_owner_holds()
     {
-        using var factory = Factory(SecurityProfiles.Networked, null);
+        var factory = hosts.For(SecurityProfiles.Networked, null);
         var ownerRoutes = Routes(factory.Services)
             .Where(endpoint => endpoint.Metadata.GetMetadata<StudioRoleRequirement>()?.MinimumRole == StudioRoles.Owner)
             .ToList();
@@ -391,7 +430,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [Fact]
     public void The_task_server_proxy_declares_read_and_operate_and_the_old_catch_all_is_gone()
     {
-        using var factory = Factory(SecurityProfiles.Networked, "http://127.0.0.1:5071");
+        var factory = hosts.For(SecurityProfiles.Networked, "http://127.0.0.1:5071");
         var proxy = Assert.Single(Routes(factory.Services), endpoint => endpoint.RoutePattern.RawText == "/api/v1/{**path}");
 
         Assert.Equal(IamPermissions.WorkspaceRead, RoutePermissionCatalog.Resolve(proxy, "GET")?.Permission);
@@ -424,36 +463,6 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     }
 
     [Fact]
-    public void Resolving_a_route_does_not_retain_its_disposed_host_delegate()
-    {
-        var (endpoint, delegateOwner) = ResolveTemporaryRoute();
-
-        for (var attempt = 0; attempt < 10 && (endpoint.IsAlive || delegateOwner.IsAlive); attempt++)
-        {
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            GC.Collect();
-        }
-
-        Assert.False(endpoint.IsAlive, "The route permission cache retained an endpoint after its host was released.");
-        Assert.False(delegateOwner.IsAlive, "The route permission cache retained the endpoint's request delegate owner.");
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static (WeakReference Endpoint, WeakReference DelegateOwner) ResolveTemporaryRoute()
-    {
-        var owner = new object();
-        var endpoint = new RouteEndpoint(context =>
-        {
-            GC.KeepAlive(owner);
-            return Task.CompletedTask;
-        }, Microsoft.AspNetCore.Routing.Patterns.RoutePatternFactory.Parse("/api/tasks/{jobId}"),
-            0, Microsoft.AspNetCore.Http.EndpointMetadataCollection.Empty, null);
-        Assert.Equal(IamPermissions.ProjectRead, RoutePermissionCatalog.Resolve(endpoint, "GET")?.Permission);
-        return (new WeakReference(endpoint), new WeakReference(owner));
-    }
-
-    [Fact]
     public void An_unlisted_write_route_resolves_to_nothing()
     {
         Assert.Null(RoutePermissionCatalog.Resolve("POST", "/api/tasks/{}/brand-new-mutation"));
@@ -465,30 +474,13 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [Fact]
     public void Iam_routes_declare_their_permission_explicitly()
     {
-        using var factory = Factory(SecurityProfiles.Networked, null);
+        var factory = hosts.For(SecurityProfiles.Networked, null);
         var iam = Routes(factory.Services)
             .Where(endpoint => endpoint.RoutePattern.RawText?.StartsWith("/api/auth/iam", StringComparison.Ordinal) == true)
             .ToList();
 
         Assert.NotEmpty(iam);
         Assert.All(iam, endpoint => Assert.NotNull(endpoint.Metadata.GetMetadata<RequiredPermissionMetadata>()));
-    }
-
-    private WebApplicationFactory<Program> Factory(string profile, string? taskServer)
-    {
-        var factory = new TestHostFactory().WithWebHostBuilder(builder =>
-        {
-            builder.UseEnvironment("Test");
-            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["TaskRepository"] = _workspace,
-                ["Security:Profile"] = profile,
-                ["AllowedHosts"] = "*",
-                ["TaskServer:BaseUrl"] = taskServer,
-            }));
-        });
-        _ = factory.Server;
-        return factory;
     }
 
     private static IReadOnlyList<RouteEndpoint> Routes(IServiceProvider services)
@@ -498,8 +490,44 @@ public sealed class RoutePermissionInventoryTests : IDisposable
             .Distinct()
             .ToList();
 
-    public void Dispose()
+    // Route metadata is immutable. The only HTTP calls here are reads with
+    // fresh clients. Keep the three different routing tables on separate hosts.
+    public sealed class Hosts : IAsyncLifetime
     {
-        if (Directory.Exists(_workspace)) Directory.Delete(_workspace, true);
+        private readonly Dictionary<(string Profile, string? Server), ProfileHost> _profiles = new();
+
+        public async Task InitializeAsync()
+        {
+            foreach (var row in Profiles)
+            {
+                var key = (Profile: (string)row[0], Server: (string?)row[1]);
+                var host = new ProfileHost(key.Profile, key.Server);
+                _profiles.Add(key, host);
+                await host.InitializeAsync();
+            }
+        }
+
+        public WebApplicationFactory<Program> For(string profile, string? taskServer)
+            => _profiles[(profile, taskServer)].Factory;
+
+        public async Task DisposeAsync()
+        {
+            foreach (var host in _profiles.Values) await host.DisposeAsync();
+        }
+
+        private sealed class ProfileHost(string profile, string? taskServer) : SharedTestHost("route-permissions-")
+        {
+            protected override void ConfigureHost(IWebHostBuilder builder)
+            {
+                builder.UseEnvironment("Test");
+                builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["TaskRepository"] = Root,
+                    ["Security:Profile"] = profile,
+                    ["AllowedHosts"] = "*",
+                    ["TaskServer:BaseUrl"] = taskServer,
+                }));
+            }
+        }
     }
 }

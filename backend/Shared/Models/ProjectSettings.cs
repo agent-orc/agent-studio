@@ -14,8 +14,44 @@ public sealed record StackedIntegrationQueueSettings(bool Enabled = true, int Wi
     internal bool AllowsLookAhead => Enabled && Width >= 2;
 }
 
+/// <summary>AGT-5589: the number of the project brief that measures success, and its target in the unit of that number.</summary>
+public sealed record SuccessMeasure(string NumberId, double Target);
+
 public record ProjectSettings
 {
+    public bool AcceptanceRailMayAccept { get; init; }
+
+    /// <summary>
+    /// AGT-5469: a finished card that open cards wait for is released once its
+    /// current delivery runs in production with a green full check. Off by
+    /// default; only the Owner changes it, with a verified second factor.
+    /// </summary>
+    public bool ReleaseAfterGreenDeploy { get; init; }
+
+    /// <summary>
+    /// AGT-5520: the Owner may talk to a member of the morning round, which sends speech and the
+    /// text of the page to Google. Off by default, also when the value is missing; only the Owner changes it.
+    /// </summary>
+    public bool VoiceConversation { get; init; }
+
+    /// <summary>
+    /// AGT-5606: the texts of the morning round are sent to Google and stored as sound.
+    /// Off by default; only the Owner changes it. Only the Studio server reads it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ReadMorningRoundAloud { get; init; }
+
+    /// <summary>
+    /// AGT-5594: this project belongs to the spoken daily update, whose script is sent to Google and stored as sound.
+    /// Off by default, also when the value is missing; only the Owner changes it. Only the Studio server reads it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DailyUpdateAloud { get; init; }
+
+    /// <summary>AGT-5589: null means that nobody chose what success means for this project. Only the Studio server reads it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SuccessMeasure? SuccessMeasure { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, ReviewRouteCanary>? ReviewRouteCanaries { get; init; }
 
@@ -1507,9 +1543,12 @@ public sealed record BranchSweepSettings
     /// <summary>Window for <c>agent-studio/quarantine/*</c> refs.</summary>
     public int? QuarantineRetentionDays { get; init; }
 
+    /// <summary>Window for unintegrated result refs of completed or archived cards.</summary>
+    public int? ResultDays { get; init; }
+
     /// <summary>
     /// Window after which an unmerged task, runner, or delivery ref whose card
-    /// is archived or gone may be reclaimed.
+    /// is archived or gone may be reclaimed. Also applies to orphan result refs.
     /// </summary>
     public int? AbandonedRetentionDays { get; init; }
 }

@@ -1,5 +1,12 @@
 # Networked installation deploy
 
+After the first green promotion, the normal procedure for AGT-PROD is the
+[DEV-to-PROD promotion path](../agt-prod/cutover.md). Promote the exact
+qualified release through the Release manager gate. A direct develop deploy
+is the exception path, requiring an explicit Owner recovery or maintenance
+decision and the applicable target, evidence and serving-authority checks.
+The cutover runbook records the first staffed window and its readiness.
+
 `deploy/networked/deploy.sh` drives one server-first release window. It uses
 the approved API and web image digests and builds engine, agent-host, and gate-worker
 artifacts from the same full Git commit in parallel. It prepares the image digests
@@ -42,6 +49,18 @@ custody. A stopped or partitioned owner that still holds the lock blocks the
 transfer. The per-attempt and repository fences remain in place. New owners
 replay pending work from the existing attempt journal, integration phase and
 push markers.
+
+## Outgoing connections for push messages
+
+The API container needs outgoing HTTPS (port 443) to the push services only when
+a person has registered a phone for
+[push messages](../security/overview.md#push-messages-to-registered-phones-agt-5446):
+`fcm.googleapis.com`, `updates.push.services.mozilla.com`, `web.push.apple.com`
+and the subdomains of `push.apple.com` and `notify.windows.com`. Without a
+registered phone the server opens none of these connections. If a firewall
+blocks them, the phone shows `timeout` or `unreachable` as its last error and
+everything else works. `Push__Enabled=false` in the API environment switches the
+messages off.
 
 ## Traffic switch behind the stable edge
 
@@ -244,11 +263,15 @@ value, matching the previous effective configuration. The automated switch
 requires a gate SSH host and absolute worker path. The engine Compose file reads the digest
 pinned `ORCHESTRATOR_ENGINE_IMAGE_REF`. The review Compose file must read
 `REVIEW_IMAGE_REF` for every service named in `reviewServices`. Its pinned
-`reviewBaseImage` must contain the runner runtime, Node/npm, the review tools,
-and an `agent` runtime user. The repository-owned `review_dockerfile()` in
-`deploy/networked/remote_host.py` installs Codex 0.172.0 and Claude 2.1.332 as
-root, verifies the versions, then returns to `agent`. These pins participate in
-the build-plan digest; an old base cannot silently retain old CLIs. The adapter
+`reviewBaseImage` must be Linux x64 and contain the runner runtime, Node/npm,
+curl with CA certificates, tar, core utilities including `sha512sum`, the
+review tools, and an `agent` runtime user. The repository-owned
+`review_dockerfile()` in `deploy/networked/remote_host.py` installs Codex
+0.177.4, Claude 2.1.354 and the [pinned agy release](../../../deploy/agy/agy-release.json)
+as root, verifies their versions, then returns to `agent`. The adapter reads
+the agy pin and installer from the candidate commit. The generated recipe
+includes both in the build-plan digest. The installer verifies the archive's
+SHA-512 before extraction, and the image disables agy self-updates. The adapter
 extracts the checked agent-host archive on the controller, sends the review
 build context to central BuildKit, records a
 plan digest from the base image, release SHA, commit, and release identity, and
@@ -284,16 +307,19 @@ Install `preflight-start.sh` and `studio-copy.py` from the release's
 `deploy/compose/monolith-networked/` directory. The tool starts the pinned API on
 a copy-on-write view of the production workspace, projects and home data, with
 disposable writes and no network beyond loopback. It prints the image reference,
-then the final health result and elapsed seconds after cleanup. Keep the exit
+then the final health result and elapsed seconds after cleanup. The line before
+it, `reverse-start`, says whether the live version can read the data the
+candidate wrote to the copy. Do not prepare the plan without the Owner if it is
+not `healthy`. Keep the exit
 status and digest of the private tool log. See the [preflight configuration and
 exit statuses](../studio-host-tools.md#release-preflight).
 
 ## Prepare and approve one plan
 
-The operator persona can prepare the request and observe the outcome. The
+The operator team member can prepare the request and observe the outcome. The
 installation operator supplies the human confirmation from the private account
 that holds the deployment SSH access. Keep the manifest, plan, approval, and
-journal outside the persona's write scope.
+journal outside the team member's write scope.
 
 Capture the exact live release identities with the read-only snapshot command.
 
@@ -423,7 +449,6 @@ this record.
 bash deploy/networked/deploy.sh observe "$commit" --manifest "$manifest" --journal "$journal"
 ```
 
-
 ### Rolling worker generations
 
 AGT-4549 implements the AGT-4527 D5 recommendation. Enable it for a known
@@ -544,7 +569,6 @@ bash deploy/networked/deploy.sh resume-workers "$commit" --manifest "$manifest" 
   --journal "$journal" --plan-file "$plan" --approval "$approval"
 ```
 
-
 ## Runtime compatibility catalog
 
 Deliveries that change runtime assets publish only with a receipt from the
@@ -561,8 +585,10 @@ provisions and fills that catalog (AGT-4758).
   `RuntimeCompatibility__ArtifactRoot` to that path. The API user, its agents
   and every runner host have no write access.
 - **Contents.** `catalog.json`, one `<sha256>.zip` archive per reader release,
-  and `deploy-generations.json`, which lists the records each deploy wrote.
-  Only deploy tooling or the operator writes them.
+  and `deploy-generations.json`, which lists the records each deploy wrote
+  together with its `installation` (the manifest `targetEnvironment`), `commit`
+  and API image digest (`apiDigest`). Only deploy tooling or the operator writes
+  them, under the lock file `.catalog.lock`.
 - **Compose files.** Install the current `compose.yaml` together with
   `runtime-compatibility.yaml` from
   [`deploy/compose/monolith-networked/`](../../../deploy/compose/monolith-networked/).
@@ -572,11 +598,15 @@ provisions and fills that catalog (AGT-4758).
   [`manifest.example.json`](../../../deploy/networked/manifest.example.json) to
   the private manifest. Validation refuses a manifest without it. Take a new
   snapshot and plan after you install this release: the server snapshot now
-  also records `gateRelease` and `gateRevision`.
+  also records `gateRelease` and `gateRevision`. The optional `runtime_readers`
+  command reads Studio's reader cohort; without it the deploy runs
+  `studio-op get /api/operator/runtime-compatibility/readers --json` with the
+  operator's `studio-op` configuration for this installation (AGT-5032).
 
 After the review hosts and before admission resumes, the `runtime_catalog`
-step writes one record and archive for each reader release the deploy
-installed:
+step reads the [reader cohort](../../system/contracts/runtime-assets.md#operator-catalog-diagnostics)
+Studio observes, then writes one record and archive for each reader release the
+deploy installed:
 
 | Role | Release | Revision | Integrity | Archive and entry point |
 | --- | --- | --- | --- | --- |
@@ -598,26 +628,67 @@ server environment together with `STUDIO_GATE_WORKER_PATH`, and
 `STUDIO_GATE_SSH_HOST`. A rollback restores the recorded values of the captured
 release.
 
-Each deploy replaces its own generation in `deploy-generations.json`, so a
-retry adds nothing. The catalog keeps the records of the current deploy and of
-the previous one. Readers of the previous release are drained before the
-switch, but they can still hold unresolved work. Records of older generations
-are pruned, together with archives that no remaining record names. Records
-that no generation lists, such as records added by hand, stay until the
-operator removes them.
+Each deploy adds its records to its own generation in
+`deploy-generations.json`, so a retry adds nothing twice. Retention follows live
+readers and rollback evidence, not a fixed number of generations (AGT-5032; on
+7 December Deploy 77 evicted a generation that older review workers still read).
+A generation stays while it is:
+
+- the candidate, the generation of this deploy;
+- the intended rollback, the generation whose `commit` and `apiDigest` equal
+  the server snapshot of this deploy (for generations written before AGT-5032,
+  which carry no identity, the newest earlier generation);
+- live, because a reader in the cohort resolves to one of its records. The
+  cohort covers the running API, registered runners, unresolved review leases
+  on older releases, pull-gate workers, the SSH gate release and, when one is
+  configured, the Task Server and its unresolved workers.
+
+Every other generation is retired, and only after a checked retirement are its
+records pruned and archives no remaining record names removed. Retention holds,
+pruning nothing, when a reader reports no release identity, a reader resolves
+to no record or to several, the rollback release has no generation, or a needed
+archive is missing or has other bytes. The journal names the reasons under
+`runtimeCatalog.retention.held`; publication holds for the same readers until
+their records exist. Records that no generation lists, such as records added by
+hand, stay until the operator removes them. A catalog that belongs to another
+installation, by the generations' `installation`, refuses the write.
 
 The step fails and names the role when it cannot write a record, for example
 when an install returned no release identity or an archive lacks its entry
 point. It also fails when the existing `catalog.json` is unreadable. It
-writes archives first, then the catalog, then the retention list, so the
-catalog never names a missing archive. A failure leaves admission drained, like
+writes archives first, then the catalog, then the retention list, and removes
+archives last, so the catalog never names a missing archive and a retry finds
+every referenced archive. The step also fails, after adding the candidate
+records and pruning nothing, when the cohort stays unavailable after three
+reads, when the cohort's Studio is not the candidate, or when a candidate
+reader (the running Studio, or a runner or gate of the deployed commit) does
+not resolve, before or after the write. A failure leaves admission drained, like
 any other failure after a confirmed switch. Fix the cause, add the records by
 hand if needed, then reopen admission through the installation controls.
 
-A deploy with `workerRollout` does not learn the runner release identities of
-site-defined worker slots. It skips this step and records
-`runtimeCatalog.status: "manual"` in the journal. Add the new reader records by
-hand.
+A deploy with `workerRollout` has no server drain, so the
+`runtime_catalog_stage` step writes the candidate Studio and gate records before
+the server switch. Worker slots start site-defined runner releases. When a
+slot receipt reports a started candidate (`staging`, `draining` or `completed`),
+the deploy reads the cohort and records each unresolved runner or gate reader
+of the candidate commit with the pinned agent-host or gate-worker archive the
+slot installed. It lists them under `runtimeCatalogReconciled` and never retires
+anything there. After every host completes, the `runtime_catalog` step applies
+retention as above; `resume-workers` repeats it. A slot that registers after a
+reconcile can claim before its record exists; publication holds for that reader
+until the next reconcile or the final step records it.
+
+### Check retention in the journal
+
+`runtimeCatalog` in the deploy journal records `observedReaders` (the cohort
+Studio resolved after the write), `unresolvedReaders`, and `retention` with
+`status` (`applied` or `held`), `held` reasons, the `rollback` generation and
+its `artifacts`, the `retained` generations with their reason and the `retired`
+ones. `pruned` and `removedArchives` list what the step removed.
+
+```sh
+python3 -c 'import json,sys; c=json.load(open(sys.argv[1]))["runtimeCatalog"]; print(json.dumps({k: c.get(k) for k in ("status","unresolvedReaders","pruned","removedArchives")}, indent=2)); print(json.dumps(c["retention"], indent=2))' "$journal"
+```
 
 At startup the API logs one warning and raises one `runtime_compatibility_unavailable`
 advisory in the operator feed when `RuntimeCompatibility:ArtifactRoot` is
@@ -664,14 +735,17 @@ print(json.dumps({"action": "runtime_catalog", "host": {"envFile": env},
 PY
 ```
 
-Add one `readers` entry per runner release. A record for a reader outside the
-manifest, such as a Task Server, can also be added directly. Zip the release
+Add one `readers` entry per runner release. The hand writer only adds records
+and retires nothing; the next deploy applies retention. A record for a reader
+outside the manifest, such as a Task Server, can also be added directly. Zip the release
 directory with its dependency files at the archive root, place it as
 `<sha256>.zip`, and append a `catalog.json` row with `role`, `release`, the full
 40-character `revision`, `integrity` (or `null`), `archive`, `sha256` and the
 managed `entryPoint`. Keep files mode 0644 and replace `catalog.json`
 atomically, for example by writing a temporary file in the same directory and
-renaming it.
+renaming it. Hold the writer's lock while you copy the archive and edit the
+catalog, for example `flock <STUDIO_DATA_DIR>/runtime-compatibility/.catalog.lock sh`,
+so a concurrent deploy neither overwrites the edit nor removes the new archive.
 
 If the gate record is missing from the API, set `STUDIO_GATE_RELEASE` to the
 gate release directory name and `STUDIO_GATE_REVISION` to its full commit in
@@ -688,7 +762,7 @@ external build inputs such as package-source and builder configuration files).
 Use the repository-owned build commands and a dedicated mode-0700 directory on
 a local Linux filesystem. Point the backend's `OperatorArtifactRetry:Directory`
 at the same directory under the same trusted account. Keep this directory out of
-persona write access. Name the journal using the lowercase SHA-256 of the UTF-8
+team member write access. Name the journal using the lowercase SHA-256 of the UTF-8
 request ID, followed by `.json`.
 
 The journal offers a retry only after exactly one build returns affirmative
@@ -759,6 +833,59 @@ trust domain stable when bringing up a replacement backend.
 
 See the [workload identity HTTP contract](../security/overview.md#workload-identity-issuer-wi-2)
 for the request fields, refusal codes and audit behavior.
+
+## Enable card previews on a run-target host
+
+Set `Preview:BaseDomain` on Studio to the configured hosting domain (`omgai.dev`
+for the benchmark installation) and `Preview:HostId` to the enrolled run-target host's
+`RUNNER_ID`. The .NET environment variable names are `Preview__BaseDomain` and
+`Preview__HostId`. Set the same `Preview__BaseDomain` in the run-target service
+with `RUNNER_ROLE=run-target`. The preview claim loop is enabled only on this
+role when the base domain is explicitly configured. Upgrade Studio and the
+run-target binary together before enabling it. The host must have deploy
+scope and project access. Studio refuses previews on a Production host.
+
+New card preview addresses have one DNS label per project/card pair. Benchmark
+deployments use `<run>-v<n>` as their hostname label and `<run>` for the stage
+hostname. These names are covered by `*.omgai.dev` in the benchmark installation.
+Arrange DNS and edge forwarding for
+that wildcard to the run-target Caddy listener. For a host shared with Studio,
+follow the [co-located run-target setup](run-target-host.md) instead of installing
+the wildcard certificate in the run-target edge. Set `RUN_TARGET_PREVIEW_EDGE`
+to `cloudflare` (the default) for Cloudflare-proxied names, or `acme` for
+public DNS with Caddy-managed certificates. In Cloudflare Full (strict) mode,
+set `RUN_TARGET_CLOUDFLARE_CERT_DIR` to the absolute directory holding
+`origin.pem` and `origin.key` with certificate coverage for the wildcard.
+Caddy mounts these files read-only. Without this directory the Cloudflare
+edge uses its internal CA, suitable for Cloudflare Full mode. The preview
+hostname must resolve and be reachable from the host and `rt-edge` container.
+See [the run-target host contract](../../system/domains/runner.md#run-target-host-app-hosting-ip-1)
+for the edge listener and state directory settings.
+
+Benchmark apps and Studio share the same site when both use `omgai.dev`.
+Keep Studio's `__Host-agentstudio-session` and `__Host-agentstudio-csrf` cookies
+host-only and Secure, and require the double-submit CSRF token and origin
+validation for browser mutations. Never configure a cookie with
+`Domain=omgai.dev` or allow `*.omgai.dev` in Studio's CORS or CSP origins.
+
+Install Git and Docker with Compose on the run-target host. Provision read
+access to the source repository and its immutable delivery refs for the host
+service account. Build commands run in a disposable, bounded container with
+only the checked-out source mounted. The default pinned toolchain is Node 22.
+Set `RUN_TARGET_PREVIEW_BUILD_IMAGE` to a digest-pinned image with the project's
+required SDKs and `sh` if it needs another toolchain. Static artifacts are
+served by a Caddy image, and container previews build the declared Dockerfile.
+Each preview has an internal app network, one CPU, 512 MiB of memory and a
+256-process limit. Preview jobs containing secret references are refused.
+
+For screenshots, install the host's `playwright` CLI and its Chromium browser
+under the service account. After the HTTPS address passes the edge health
+check, the CLI captures a 1400 by 1000 PNG. If capture is unavailable, the job
+reports `screenshot-unavailable` and the healthy preview remains accessible.
+Studio's existing integration, rejection and seven-day expiry sweep queues
+cleanup. The host removes the route, Compose project, network, image tag and
+preview files before it confirms removal. Keep the preview service settings
+in place until its pending removals have completed.
 
 ## Enable runtime identity for an edge app
 
@@ -1018,3 +1145,17 @@ To revoke a deploy or host certificate, use the target ID and the
 `POST /api/hosts/<host-id>/certificates/<certificate-id>/revoke`. Confirm the
 Operations Agent has installed the new KRL. Revocation blocks new
 authentication. Connections already authenticated keep their existing lifetime.
+
+## AGT-PROD exact DEV promotion
+
+For `targetEnvironment: "agt-prod"`, follow the
+[PROD promotion and rollback playbook](../agt-prod/promotion-and-rollback.md).
+The private manifest binds the target-specific promotion authority and
+readiness receipt. The `propose` operation validates the fresh exact
+DEV qualification and PROD plan and requests the decision, without deploying.
+A gated deploy reuses retained artifacts, checks the decision before the
+switch and subsequent mutations, verifies edge and fleet evidence, and
+records the outcome. A failed gated rollout can recover the captured
+compatible server release even if API readiness had already passed, subject
+to the original fenced recovery authority. Keep admission drained while
+reconciling partial worker recovery.

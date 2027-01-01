@@ -24,9 +24,13 @@ public static class BatchMemberTimelineProjection
     public static IReadOnlyList<GateRunLedgerRow> Rows(GateRunLedger? ledger, string project,
         IEnumerable<DateOnly>? days = null)
         => ledger is null ? [] : days is null ? ledger.ReadAll(project)
-            : days.Distinct().SelectMany(day => ledger.ReadAll(project, day)).ToArray();
+            : Rows(day => ledger.ReadAll(project, day), days);
 
-    public static BatchMemberTimeline Build(BatchGateStore store, BatchGateSubject subject,
+    internal static IReadOnlyList<GateRunLedgerRow> Rows(Func<DateOnly, IReadOnlyList<GateRunLedgerRow>> readDay,
+        IEnumerable<DateOnly> days)
+        => days.Distinct().SelectMany(readDay).ToArray();
+
+    public static BatchMemberTimeline Build(IBatchGateStateRecords store, BatchGateSubject subject,
         BatchGateManifest? manifest, IReadOnlyList<GateRunLedgerRow> rows,
         IReadOnlyList<BatchGatePreCheckVerdict> checks,
         IReadOnlyList<BatchGateFallbackCause> causes,

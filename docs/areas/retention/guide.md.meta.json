@@ -12,10 +12,10 @@
     "type": "markdown",
     "fingerprint": {
       "algorithm": "sha256",
-      "hash": "0d6c4b441fa3f0526bab096f02d7b0ae947cb8a841990693f3dca7903cf99e2f",
-      "sizeBytes": 11258,
+      "hash": "ee1c78d170ba296502db29d3d90846abdc0f31a4690d76edf853465e60c37e5c",
+      "sizeBytes": 11328,
       "lineCount": 141,
-      "capturedAt": "2026-12-08T18:05:54.0000000Z"
+      "capturedAt": "2026-12-14T00:00:00.0000000Z"
     }
   }
 }

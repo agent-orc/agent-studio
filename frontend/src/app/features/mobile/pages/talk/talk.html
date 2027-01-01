@@ -1,0 +1,80 @@
+<app-mobile-page [title]="topic()?.person?.name ?? 'Conversation'" [lead]="topic()?.title ?? null" context="Conversation" [back]="true"
+                 (backRequest)="back()" data-testid="mobile-page-talk">
+  @if (topic(); as topic) {
+    <app-mobile-face mobileTop class="m-above-title" size="big" [role]="topic.person.role" [name]="topic.person.name" />
+  }
+  @if (topic(); as topic) {
+    <p class="m-meta talk-state" role="status">
+      <app-status-indicator [tone]="state().tone" [label]="state().label" testId="talk-state" />
+      @if (voice.phase() === 'live') { <span class="talk-time" aria-hidden="true" data-testid="talk-time">{{ elapsed() }}</span> }
+    </p>
+    @if (voice.paused()) {
+      <p class="m-card m-card--warning" role="status" data-testid="talk-paused">You left the page for a moment. Your microphone is off. Tap “Continue” to go on.</p>
+    }
+    @if (voice.screenMayTurnOff()) {
+      <p class="m-card m-card--warning" role="status" data-testid="talk-screen">Your screen may turn off. Touch it now and then.</p>
+    }
+    @if (voice.denied()) {
+      <section class="m-card m-card--warning" role="alert" data-testid="talk-denied">
+        <h2>The microphone is not allowed</h2>
+        <p>Allow it, then tap “Try again”. You can also write.</p>
+        <ul class="talk-steps">
+          <li>In the browser: tap the sign beside the address, open the settings of this website, and allow the microphone.</li>
+          <li>On the home screen: open the settings of your phone, find this app, and allow the microphone.</li>
+        </ul>
+      </section>
+    } @else if (service.problem(); as problem) {
+      <section class="m-card m-card--warning" role="alert" data-testid="talk-problem"><h2>The conversation stopped</h2><p>{{ problem }}</p></section>
+    }
+    @if (service.ending(); as ending) { <p class="m-card" role="status" data-testid="talk-ending">{{ ending }}</p> }
+
+    @for (proposal of voice.proposals(); track proposal.key) {
+      <section class="m-card m-card--accent" data-testid="talk-proposal">
+        <p class="m-meta">{{ topic.person.name }} proposes an answer</p>
+        <h2>“{{ proposal.answer }}”</h2>
+        @if (proposal.question.title !== topic.title) { <p>{{ proposal.question.title }}</p> }
+        <p>Nothing is decided yet. You answer with a tap on the question.</p>
+        <a class="btn talk-open" appMobileLink="decide" [subPath]="[proposal.question.id]" data-testid="talk-proposal-open">Open the question</a>
+      </section>
+    }
+    @if (voice.lines().length > 0) {
+      <div #transcript class="talk-lines" role="log" tabindex="0" aria-label="What was said" data-testid="talk-lines">
+        @for (line of voice.lines(); track line.key) {
+          <p class="talk-line" [class.talk-line--own]="line.who === 'owner'"><b>{{ line.who === 'owner' ? 'You' : topic.person.name }}</b> {{ line.text }}</p>
+        }
+      </div>
+    }
+    @for (lookup of lookups(); track lookup.key) {
+      <section class="m-card" data-testid="talk-lookup">
+        <p class="m-meta"><app-status-indicator [compact]="true" [tone]="lookup.state.tone" [label]="lookup.state.label" /></p>
+        <h2>{{ lookup.question }}</h2>
+        @if (lookup.text) { <p>{{ lookup.text }}</p> }
+      </section>
+    }
+    @if (voice.notes().length > 0) {
+      <section class="m-card" data-testid="talk-notes">
+        <h2>Notes</h2>
+        <ul class="talk-steps">@for (note of voice.notes(); track note.key) { <li>{{ note.text }}</li> }</ul>
+        <p class="m-meta">Studio does not keep them.</p>
+        <button type="button" class="btn" (click)="copyNotes()">{{ copyText() }}</button>
+      </section>
+    }
+    @if (voice.phase() !== 'idle') { <p class="m-note" data-testid="talk-google">Your speech and the text of the page go to Google. Leaving this page ends the conversation.</p> }
+  } @else {
+    <app-mobile-state kind="empty" message="No conversation is open. Start one on Today, on a question or on Team." />
+  }
+  @if (topic(); as topic) {
+    <div mobileActions class="talk-actions">
+      @if (voice.phase() === 'idle') {
+        <button type="button" class="btn btn--primary" data-testid="talk-again" (click)="service.talk()">{{ voice.denied() ? 'Try again' : 'Talk again' }}</button>
+        <button type="button" class="btn" data-testid="talk-write" (click)="service.write(topic.person)">Write to {{ topic.person.name }}</button>
+      } @else if (voice.paused()) {
+        <button type="button" class="btn btn--primary" data-testid="talk-continue" (click)="voice.resume()">Continue</button>
+        <button type="button" class="btn" data-testid="talk-end" (click)="voice.end()">End</button>
+      } @else {
+        <button type="button" class="btn" data-testid="talk-mute" [disabled]="voice.phase() !== 'live'" (click)="voice.toggleMute()">{{ voice.muted() ? 'Unmute' : 'Mute' }}</button>
+        <button type="button" class="btn btn--primary" data-testid="talk-end" (click)="voice.end()">End</button>
+      }
+    </div>
+  }
+</app-mobile-page>

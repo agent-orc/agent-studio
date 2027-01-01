@@ -1,5 +1,6 @@
+import { CodeQualityComponent } from '../../../project-detail/lazy';
 import { StudioReleasesComponent } from '../../../studio-releases/lazy';
-import { studioProjectSlug } from '../../../../services/studio-project-slug.util';
+import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
 import { MagazineViewComponent } from '../../../magazine/magazine-view/magazine-view';
 import { TASK_REFERENCE_CHAT_PROVIDER } from '../../../../services/task-reference-chat.provider';
 import { StructureViewComponent } from '../../../structure/structure-view/structure-view.component';
@@ -30,9 +31,9 @@ import { ProjectDetailComponent } from '../../../project-detail/lazy';
 import { ProjectTokenUsagePanelComponent } from '../../../project-token-usage';
 import { TokenAnalysisViewComponent } from '../../../token-analysis';
 import { ProjectCycleTimePanelComponent } from '../../../project-cycle-time';
+import { ImprovementsPageComponent } from '../../../improvements';
 import { PromptAdminPanelComponent } from '../../../orchestrator/lazy';
 import { WorkspaceScreenshotsComponent } from '../../../screenshots';
-import { RegressionRadarComponent } from '../../../regression-radar';
 import { ReleasePagesComponent } from '../../../release-pages';
 import {
   DEFAULT_PROJECT_RAIL_KEY,
@@ -42,8 +43,8 @@ import {
 // Imported directly, not through the barrel, so the @defer block keeps the Deploy area out of the initial bundle.
 import { ProjectDeployAreaComponent, type DeployView } from '../../../project-detail/components/project-deploy-area/project-deploy-area';
 import { ProjectOverlaysService } from '../../../project-detail/state/project-overlays.service';
-import { StudioTabStateService } from '../../services/studio-tab-state.service';
-import type { WikiTabNavigationRequest, WikiTabTarget } from '../../studio-shell.types';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
+import type { WikiTabNavigationRequest, WikiTabTarget } from '../../../../core/navigation/studio-tab';
 import type { WorkbenchListItem } from '../../../../models/project-docs.model';
 
 /** Rails whose content panel is real (not the project-shell placeholder). */
@@ -60,10 +61,9 @@ const RAILS_WITH_CUSTOM_PANEL: ReadonlySet<ProjectRailKey> = new Set<ProjectRail
   'project-graph',
   'drift',
   'uxui',
-  'test-quality',
+  'builds-tests',
   'quality-studio',
   'token-usage',
-  'cycle-time',
   'agent-activity',
   'steering',
   'wiki',
@@ -73,9 +73,6 @@ const RAILS_WITH_CUSTOM_PANEL: ReadonlySet<ProjectRailKey> = new Set<ProjectRail
   'workflow',
   'prompts',
   'settings',
-  // Settings tree sub-pages render the same real settings panel.
-  'settings-defaults',
-  'settings-overrides',
   'orchestrator',
   'ownership-routing',
 ]);
@@ -95,6 +92,7 @@ const RAILS_WITH_CUSTOM_PANEL: ReadonlySet<ProjectRailKey> = new Set<ProjectRail
   selector: 'app-project-hub-view',
   standalone: true,
   imports: [
+    CodeQualityComponent,
     StudioReleasesComponent,
     MagazineViewComponent,
     StructureViewComponent,
@@ -110,6 +108,7 @@ const RAILS_WITH_CUSTOM_PANEL: ReadonlySet<ProjectRailKey> = new Set<ProjectRail
     ProjectTokenUsagePanelComponent,
     TokenAnalysisViewComponent,
     ProjectCycleTimePanelComponent,
+    ImprovementsPageComponent,
     ProjectObservabilityPanelComponent,
     ProjectProductRuntimePanelComponent,
     ApiStallPanelComponent,
@@ -125,7 +124,6 @@ const RAILS_WITH_CUSTOM_PANEL: ReadonlySet<ProjectRailKey> = new Set<ProjectRail
     OwnershipMappingPanelComponent,
     PromptAdminPanelComponent,
     WorkspaceScreenshotsComponent,
-    RegressionRadarComponent,
     ReleasePagesComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -151,6 +149,7 @@ export class ProjectHubViewComponent {
   readonly settingKey = input<string | undefined>();
 
   /** Bubbles to the parent so it can navigate when a row link is clicked. */
+  readonly qualityFollowUp = output<{ title: string; prefill: string }>();
   readonly openTask = output<{ jobId: string; watchPath: string }>();
 
   readonly activeRail = signal<ProjectRailKey>(DEFAULT_PROJECT_RAIL_KEY);
@@ -175,13 +174,14 @@ export class ProjectHubViewComponent {
   }
 
   hasCustomPanel(rail: ProjectRailKey): boolean {
+    if (this.isSettingsRail(rail)) return true;
     if (rail === 'project-graph') return true;
     return RAILS_WITH_CUSTOM_PANEL.has(rail);
   }
 
   /** Settings and its tree sub-pages all render the one real settings panel. */
   isSettingsRail(rail: ProjectRailKey): boolean {
-    return rail === 'settings' || rail === 'settings-defaults' || rail === 'settings-overrides';
+    return rail === 'settings' || rail.startsWith('settings/');
   }
 
   setRail(requested: ProjectRailKey): void {

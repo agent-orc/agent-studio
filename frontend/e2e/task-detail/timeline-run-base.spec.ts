@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { api } from '../helpers/api';
 import { createJob } from '../helpers/jobs';
 import { dismissDevErrorDialog, setTheme, type Theme } from '../helpers/theme';
+import { openPaneTab } from '../helpers/task-panes';
 
 /**
  * AGT-3483 (operator-agent-level Dossier, OP-3): an operator continue round
@@ -76,7 +77,7 @@ for (const theme of ['light', 'dark'] as Theme[]) {
       await page.goto(`/?job=${encodeURIComponent(id)}&watchPath=${encodeURIComponent(watchPath)}`);
       await setTheme(page, theme);
       await dismissDevErrorDialog(page);
-      await page.getByTestId('prompt-tab-timeline').click();
+      await openPaneTab(page, 'timeline');
 
       const row = page.locator('[data-testid="timeline-event"][data-kind="continuation_base_recorded"]');
       await expect(row).toHaveCount(1);

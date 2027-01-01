@@ -30,6 +30,7 @@ namespace AgentStudio.Tests;
 /// (AGT-3140).
 /// </remarks>
 [Collection(RealTaskServerSerialCollection.Name)]
+[Trait("Category", "Guard")]
 public sealed class ConnectorNegativeMatrixTests
 {
     private const string Origin = ConnectorOptions.DefaultStudioOrigin;

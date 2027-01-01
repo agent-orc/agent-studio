@@ -1,6 +1,6 @@
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
-import { routeSegmentOf, withRouteSegment } from '../../../../services/url-hash.util';
+import { routeSegmentOf, withRouteSegment } from '../../../../core/navigation/url-hash.util';
 import { formatAccessTime } from '../../models/access.model';
 import { instructionSourceLabel, isUntrustedSource } from '../../models/operator-approval.model';
 import { DialogComponent } from '@studio/ui/components/dialog/dialog.component';
@@ -36,6 +36,7 @@ export class OperatorBatchSheetComponent {
   };
   readonly close = () => {
     this.focused.set(null);
+    this.service.stepUp.set(null);
     this.single.set(false);
     this.selected.set(new Set());
     const route = routeSegmentOf(window.location.hash);
@@ -63,16 +64,22 @@ export class OperatorBatchSheetComponent {
   }
 
   open(batch: OperatorBatch): void {
+    this.service.stepUp.set(null);
     this.focused.set(batch.id);
     this.selected.set(new Set(batch.items.filter(item => !item.refusal).map(item => item.index)));
   }
   toggleAll(checked: boolean): void {
-    this.selected.set(new Set(checked ? this.selectable() : []));
+    this.select(new Set(checked ? this.selectable() : []));
   }
   toggle(index: number, checked: boolean): void {
     const next = new Set(this.selected());
     if (checked) next.add(index); else next.delete(index);
-    this.selected.set(next);
+    this.select(next);
+  }
+  /** Another selection is another decision, so a waiting confirmation is dropped. */
+  private select(items: ReadonlySet<number>): void {
+    this.service.stepUp.set(null);
+    this.selected.set(items);
   }
   link(item: OperatorBatchItem): string {
     return window.location.pathname + withRouteSegment('', `/tasks/${encodeURIComponent(item.request.card)}`);
@@ -80,6 +87,12 @@ export class OperatorBatchSheetComponent {
   async decide(approve: boolean): Promise<void> {
     const batch = this.batch();
     if (!batch || this.service.busy()) return;
-    await this.service.decide(batch.id, [...this.selected()], approve);
+    const agent = batch.principalName ?? batch.actor;
+    const count = this.selected().size;
+    const decision = this.service.target(batch.id, [...this.selected()], approve, approve
+      ? `You confirm: run ${count} ${count === 1 ? 'item' : 'items'} of this batch by ${agent}.` : `You confirm: reject this batch by ${agent}.`);
+    // A batch at a lower level can still be refused when the level was raised since; the service then asks too.
+    if (batch.level === 'second-factor') this.service.stepUp.set(decision);
+    else await this.service.decide(decision);
   }
 }

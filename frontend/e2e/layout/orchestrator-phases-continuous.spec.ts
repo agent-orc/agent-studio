@@ -22,7 +22,7 @@ test('orchestrator chat renders no inline phase/super-phase dividers', async ({ 
   await page.goto('/');
   await expect(page.locator('[data-studio="root"]')).toBeVisible({ timeout: 15_000 });
 
-  await page.getByTestId('studio-titlebar-chat').click();
+  await page.getByTestId('orch-side-sheet-toggle').click();
   const rail = page.locator('app-orchestrator-side-sheet');
   await expect(rail).toHaveClass(/is-open/, { timeout: 5_000 });
   await page.waitForTimeout(500);
@@ -60,7 +60,7 @@ test('verbose debug overlay has Phases tab populated from chat events', async ({
   await page.goto('/');
   await expect(page.locator('[data-studio="root"]')).toBeVisible({ timeout: 15_000 });
 
-  await page.getByTestId('studio-titlebar-chat').click();
+  await page.getByTestId('orch-side-sheet-toggle').click();
   const rail = page.locator('app-orchestrator-side-sheet');
   await expect(rail).toHaveClass(/is-open/, { timeout: 5_000 });
   await page.waitForTimeout(500);

@@ -74,7 +74,8 @@ async function openOperations(page: Page, mode: 'entries' | 'empty' | 'error' | 
 }
 
 const entries = [
-  { id: 'held', test: 'FixtureTests.ConcurrentWrites', card: 'AGT-3980', kind: 'held',
+  { id: 'held', test: 'FixtureTests.ConcurrentWrites', card: 'AGT-3980', kind: 'held', repairCard: { key: 'AGT-3980', lane: '6-completed' },
+    waitingCards: ['AGT-5661', 'AGT-5694', 'AGT-5700', 'AGT-5701', 'AGT-5703', 'AGT-5705'].map(key => ({ key, lane: '4-auto-review' })),
     coveringFolders: ['backend/Features/Pipeline', 'backend/Features/Runner'], expiresAtUtc: '2026-11-23T04:00:00Z' },
   { id: 'report', test: 'EngineReportReviewTests.MixedResults', card: 'AGT-3981', kind: 'report-only',
     coveringFolders: ['runner'], expiresAtUtc: '2026-11-28T04:00:00Z' },
@@ -93,9 +94,12 @@ test('isolated tests show held areas, report-only entries and card links in both
   await expect(panel).toContainText('Report-only');
   await expect(panel).toContainText('None');
   await expect(panel).toContainText('1 d');
+  await panel.getByText('1 d').hover();
+  await expect(page.getByRole('tooltip')).toHaveText('Nov 23, 2026, 4:00:00 AM UTC');
+  await page.mouse.move(0, 0);
   await expect(panel.getByRole('link', { name: 'AGT-3980' })).toHaveAttribute('href', '#/tasks/AGT-3980');
   fs.mkdirSync(results, { recursive: true });
-  for (const width of [1280, 390]) {
+  for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 });
     for (const theme of ['light', 'dark'] as const) {
       await setThemeThroughControl(page, theme);
@@ -105,6 +109,52 @@ test('isolated tests show held areas, report-only entries and card links in both
     }
   }
   expect(errors).toEqual([]);
+});
+
+test('an Owner sees the waiting cards, reads a refusal and ends the hold', async ({ page }) => {
+  await openOperations(page);
+  const panel = page.getByTestId('isolated-tests');
+  await expect(panel.getByTestId('end-hold')).toHaveCount(1);
+  await panel.getByTestId('end-hold').click();
+  const form = panel.getByTestId('end-hold-form');
+  await expect(form.getByTestId('end-hold-reason')).toBeFocused();
+  await expect(form.getByTestId('end-hold-repair-lane')).toHaveText('Accepted');
+  await expect(form.getByTestId('end-hold-waiting')).toContainText(/6\s*AGT-5661.*AGT-5705/s);
+  await expect(form.getByTestId('end-hold-confirm')).toBeDisabled();
+  await form.getByTestId('end-hold-reason').fill('The repair AGT-3980 is integrated; the nightly suite does not run again today.');
+  fs.mkdirSync(results, { recursive: true });
+  const shoot = async (name: string) => {
+    for (const width of [1440, 390]) {
+      // Tall enough for the open form, so the panel picture is not cut off.
+      await page.setViewportSize({ width, height: 1200 });
+      for (const theme of ['light', 'dark'] as const) {
+        await setThemeThroughControl(page, theme);
+        await panel.scrollIntoViewIfNeeded();
+        expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+        await page.mouse.move(0, 0);
+        await expect(page.getByRole('tooltip')).toHaveCount(0);
+        await panel.screenshot({ path: path.join(results, `${name}-${width}-${theme}.png`) });
+      }
+    }
+  };
+  await shoot('end-hold-form');
+
+  let lifted = false;
+  const bodies: unknown[] = [];
+  await page.route('**/api/projects/*/test-quarantines/held/lift', route => {
+    bodies.push(route.request().postDataJSON());
+    lifted = bodies.length > 1;
+    return route.fulfill(lifted ? json({}) : json({ error: 'Evidence must name the last two covering receipts.' }, 409));
+  });
+  await page.route('**/api/projects/*/test-quarantines', route => route.fulfill(json(lifted
+    ? entries.map(entry => entry.id === 'held' ? { ...entry, liftedAtUtc: '2026-11-22T04:00:00Z' } : entry) : entries)));
+  await form.getByTestId('end-hold-confirm').click();
+  await expect(form.getByTestId('end-hold-error')).toHaveText('Evidence must name the last two covering receipts.');
+  await shoot('end-hold-refused');
+  await form.getByTestId('end-hold-confirm').click();
+  await expect(panel.getByTestId('hold-ended')).toContainText('FixtureTests.ConcurrentWrites');
+  await expect(panel.getByTestId('isolated-test-row')).toHaveCount(1);
+  expect(bodies).toEqual(Array(2).fill({ reason: 'The repair AGT-3980 is integrated; the nightly suite does not run again today.' }));
 });
 
 for (const mode of ['empty', 'error', 'loading'] as const) {

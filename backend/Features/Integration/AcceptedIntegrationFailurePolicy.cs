@@ -16,6 +16,13 @@ public static class AcceptedIntegrationFailureCodes
     public const string BuildGateFailed = "build-gate-failed";
     public const string ProjectDefinitionIncompatible = ProjectDefinitionIssueText.Incompatibility;
     public const string GateEvidenceUndecidable = "gate-evidence-undecidable";
+
+    /// <summary>
+    /// AGT-5045: the files the deployed readers read by content exceed the runtime asset
+    /// fixture limits. The same commit can never pass, so publication is refused at once
+    /// instead of waiting for the runtime catalog.
+    /// </summary>
+    public const string RuntimeAssetFixtureLimit = RuntimeAssetPublicationPolicy.FixtureLimitExceeded;
     public const string SourceNeedsRebase = "source-needs-rebase";
     public const string ReviewedAttributionPending = "reviewed-attribution-pending";
     public const string DeliveryAttributionAmbiguous = "delivery-attribution-ambiguous";
@@ -60,6 +67,14 @@ public static class AcceptedIntegrationFailureCodes
     /// <summary>The reviewed delivery is no longer the task's current settled run attempt.</summary>
     public const string StaleAttempt = "stale-attempt";
 
+    /// <summary>
+    /// The card left the lane its delivery is owed in before the publication
+    /// (AGT-5487). Never a failure of the delivery: no step, no intervention and
+    /// no retry is recorded for it, and the same delivery integrates again when
+    /// the card returns.
+    /// </summary>
+    public const string CardLeftLane = "card-left-lane";
+
     /// <summary>The Studio-owned integration worktree could not be prepared (AGT-2832).</summary>
     public const string WorktreeUnavailable = "worktree-unavailable";
 
@@ -70,6 +85,8 @@ public static class AcceptedIntegrationFailureCodes
     public const string ServerCheckoutMissing = "server-checkout-missing";
 
     /// <summary>The integration branch could not be synchronized with origin before the merge.</summary>
+    public const string ServerCheckoutDamaged = "server-checkout-damaged";
+
     public const string BranchSyncFailed = "branch-sync-failed";
 
     /// <summary>
@@ -85,7 +102,8 @@ public static class AcceptedIntegrationFailureCodes
 
     /// <summary>The typed code of a failed integration-branch sync.</summary>
     public static string ForBranchSync(IntegrationBranchSyncResult sync)
-        => sync.GitTimedOut ? GitCommandTimeout
+        => GitService.IsCheckoutDamage(sync.Error) ? ServerCheckoutDamaged
+            : sync.GitTimedOut ? GitCommandTimeout
             : RunFailureClassifier.IsGitCredentialRefusal(sync.Error) ? GitCredentialUnavailable : BranchSyncFailed;
 
     /// <summary>
@@ -256,6 +274,10 @@ public static class AcceptedIntegrationFailurePolicy
                 code, "Project definition incompatible",
                 FirstNonBlank(reason, verdictSummary, ProjectDefinitionIssueText.CompatibilityRecovery),
                 RebaseRecoveryAvailable: false, FailureClass: RunFailureClass.Product, FailureSignature: code),
+            AcceptedIntegrationFailureCodes.RuntimeAssetFixtureLimit => new(
+                code, "Runtime asset fixture too large",
+                FirstNonBlank(reason, verdictSummary, "The runtime asset fixture exceeds its input limits."),
+                RebaseRecoveryAvailable: false, FailureSignature: code),
             AcceptedIntegrationFailureCodes.GateEvidenceUndecidable => new AcceptedIntegrationFailure(
                 code,
                 "Merge gate evidence inconclusive",
@@ -364,6 +386,10 @@ public static class AcceptedIntegrationFailurePolicy
                 "Server checkout needed",
                 FirstNonBlank(reason, verdictSummary, "This project needs a server checkout before delivery can integrate."),
                 RebaseRecoveryAvailable: false),
+            AcceptedIntegrationFailureCodes.ServerCheckoutDamaged => new(
+                code, "Server checkout damaged",
+                FirstNonBlank(reason, verdictSummary, "The server checkout needs object recovery."),
+                RebaseRecoveryAvailable: false, FailureClass: RunFailureClass.Infrastructure, FailureSignature: code),
             AcceptedIntegrationFailureCodes.BranchSyncFailed => new(
                 code,
                 "Branch sync failed",
@@ -482,8 +508,10 @@ public static class AcceptedIntegrationFailurePolicy
                 RunFailureSignatures.GatePreparationCacheTorn,
                 "The gate's private NuGet preparation cache was torn before verification completed.");
         }
-        return code is AcceptedIntegrationFailureCodes.GitCommandTimeout
+        return code is AcceptedIntegrationFailureCodes.ServerCheckoutDamaged
+            or AcceptedIntegrationFailureCodes.GitCommandTimeout
             or AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible
+            or AcceptedIntegrationFailureCodes.RuntimeAssetFixtureLimit
             or AcceptedIntegrationFailureCodes.RebaseAttributionFailed ? failure : failure with
         {
             FailureClass = classified.Class,
@@ -495,6 +523,8 @@ public static class AcceptedIntegrationFailurePolicy
     {
         if (string.Equals(verdict, AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible, StringComparison.OrdinalIgnoreCase))
             return AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible;
+        if (string.Equals(verdict, AcceptedIntegrationFailureCodes.RuntimeAssetFixtureLimit, StringComparison.OrdinalIgnoreCase))
+            return AcceptedIntegrationFailureCodes.RuntimeAssetFixtureLimit;
         if (string.Equals(verdict, "conflict", StringComparison.OrdinalIgnoreCase))
             return AcceptedIntegrationFailureCodes.MergeConflict;
         if (string.Equals(verdict, "gate-failed", StringComparison.OrdinalIgnoreCase))
@@ -526,6 +556,7 @@ public static class AcceptedIntegrationFailurePolicy
     public static string InferErrorCode(string? reason)
     {
         var detail = reason ?? string.Empty;
+        if (GitService.IsCheckoutDamage(detail)) return AcceptedIntegrationFailureCodes.ServerCheckoutDamaged;
         if (detail.Contains(
                 "no stable key for review-subject validation",
                 StringComparison.OrdinalIgnoreCase))
@@ -557,6 +588,7 @@ public static class AcceptedIntegrationFailurePolicy
             AcceptedIntegrationFailureCodes.BuildGateFailed => AcceptedIntegrationFailureCodes.BuildGateFailed,
             AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible => AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible,
             AcceptedIntegrationFailureCodes.GateEvidenceUndecidable => AcceptedIntegrationFailureCodes.GateEvidenceUndecidable,
+            AcceptedIntegrationFailureCodes.RuntimeAssetFixtureLimit => AcceptedIntegrationFailureCodes.RuntimeAssetFixtureLimit,
             AcceptedIntegrationFailureCodes.SourceNeedsRebase => AcceptedIntegrationFailureCodes.SourceNeedsRebase,
             AcceptedIntegrationFailureCodes.ReviewedAttributionPending => AcceptedIntegrationFailureCodes.ReviewedAttributionPending,
             AcceptedIntegrationFailureCodes.DeliveryAttributionAmbiguous => AcceptedIntegrationFailureCodes.DeliveryAttributionAmbiguous,
@@ -572,6 +604,7 @@ public static class AcceptedIntegrationFailurePolicy
             AcceptedIntegrationFailureCodes.StaleAttempt => AcceptedIntegrationFailureCodes.StaleAttempt,
             AcceptedIntegrationFailureCodes.WorktreeUnavailable => AcceptedIntegrationFailureCodes.WorktreeUnavailable,
             AcceptedIntegrationFailureCodes.ServerCheckoutMissing => AcceptedIntegrationFailureCodes.ServerCheckoutMissing,
+            AcceptedIntegrationFailureCodes.ServerCheckoutDamaged => AcceptedIntegrationFailureCodes.ServerCheckoutDamaged,
             AcceptedIntegrationFailureCodes.BranchSyncFailed => AcceptedIntegrationFailureCodes.BranchSyncFailed,
             AcceptedIntegrationFailureCodes.GitCredentialUnavailable => AcceptedIntegrationFailureCodes.GitCredentialUnavailable,
             AcceptedIntegrationFailureCodes.GitCommandTimeout => AcceptedIntegrationFailureCodes.GitCommandTimeout,

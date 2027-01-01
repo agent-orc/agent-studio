@@ -1,5 +1,5 @@
 import { toProjectSlug } from '../project-shell/project-shell.config';
-import { routeSegmentOf } from '../../../../services/url-hash.util';
+import { routeSegmentOf } from '../../../../core/navigation/url-hash.util';
 
 /**
  * Shareable-URL contract for the project wiki rail.

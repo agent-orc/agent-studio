@@ -26,6 +26,14 @@ public static class TaskServerEndpoints
             return await InvokeAsync(() => store.ListProjectResultPushEventsAsync(project, after ?? 0, ct));
         });
         api.MapGet("/protocol", (TaskServerStore store) => Results.Ok(store.Status().Protocol));
+        // AGT-5789: backend-only sync of Studio's codex-runs-per-sign-in policy into this process's
+        // claim plane. Not reachable by runners; it carries no operator-facing validation of its own
+        // because backend (the store of record) already validated and versioned the values it sends.
+        api.MapPut("/codex-runs-per-sign-in-cache", (CodexRunsPerSignInCacheUpdateRequest request, CodexRunsPerSignInCache cache) =>
+        {
+            cache.Update(request);
+            return Results.Ok();
+        }).RequireTaskServerScope(TaskServerScopes.TasksWrite);
         api.MapPost("/one-shot-jobs", async (HttpContext context, OneShotJobRequest request, TaskServerStore store,
             CancellationToken ct) => await InvokeAsync(() => store.CreateOneShotJobAsync(request, ct,
                 context.Items["StudioActorId"] as string ?? context.TaskServerPrincipal()?.PrincipalId ?? "local")))
@@ -42,6 +50,13 @@ public static class TaskServerEndpoints
                 context.TaskServerPrincipal()?.PrincipalId ?? "local"));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim)
             .RequireAnyTaskServerScope(TaskServerScopes.RunsClaim, TaskServerScopes.ReviewsClaim);
+        api.MapPost("/one-shot-jobs/capacity", async (HttpContext context, OneShotJobCapacityUpdate request,
+            TaskServerStore store, CancellationToken ct) =>
+        {
+            if (RunnerIdentityMismatch(context, request.RunnerId) is { } mismatch) return mismatch;
+            return await InvokeAsync(() => store.UpdateOneShotJobCapacityAsync(request, ct));
+        }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue)
+            .RequireAnyTaskServerScope(TaskServerScopes.RunsWrite, TaskServerScopes.ReviewsWrite);
         api.MapPost("/one-shot-jobs/complete", async (HttpContext context, OneShotJobCompletion request,
             TaskServerStore store, CancellationToken ct) =>
         {
@@ -141,7 +156,8 @@ public static class TaskServerEndpoints
                 maxTotalBytes,
                 requestBytes >= ArtifactChunkProtocol.MaxChunkBytes * 2L
                     ? configuredFileBytes
-                    : null));
+                    : null,
+                ArtifactPackageProtocol.MaxFiles));
         });
 
         api.MapGet("/runner/tasks/{taskKey}/attachments/{fileName}", async (
@@ -505,6 +521,16 @@ public static class TaskServerEndpoints
                 return Results.Forbid();
             return await InvokeAsync(() => store.ReserveProviderCanaryAsync(runnerId, instanceId, provider, ct));
         });
+        runners.MapPost("/{runnerId}/live-probe/{provider}", async (
+            HttpContext context, string runnerId, string provider, string instanceId,
+            TaskServerStore store, CancellationToken ct) =>
+        {
+            var principal = context.TaskServerPrincipal();
+            if (principal is not { Kind: TaskServerPrincipalKinds.Runner, RunnerId: { } boundRunner }
+                || !string.Equals(boundRunner, runnerId, StringComparison.Ordinal))
+                return Results.Forbid();
+            return await InvokeAsync(() => store.AdmitLiveProbeAsync(runnerId, instanceId, provider, ct));
+        });
         runners.MapGet("/{runnerId}/provider-comparison", async (
             HttpContext context, string runnerId, string provider, string? generation,
             string requestShape, string effectiveSource, string failureSignature,
@@ -681,6 +707,12 @@ public static class TaskServerEndpoints
                 return new { recorded = true };
             });
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
+        // AGT-5038: executor and capability choice, recorded before launch.
+        runs.MapPost("/{runId}/execution-choice", async (
+            HttpContext context, string runId, AttemptExecutionChoiceRequest request,
+            TaskServerStore store, CancellationToken ct)
+            => await RecordExecutionChoiceAsync(context, AttemptExecutionRoles.Coding, runId, request, store, ct))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start);
         runs.MapPost("/{runId}/reconcile", async (
             HttpContext context,
             string runId,
@@ -795,20 +827,18 @@ public static class TaskServerEndpoints
             HttpContext context, string runId, ArtifactIngestRequest request, TaskServerStore store,
             IOptions<TaskServerOptions> configured, CancellationToken ct) =>
         {
-            var options = configured.Value;
-            var limit = Math.Min(
-                Math.Min(Math.Max(1, options.ResultArtifactMaxFileBytes),
-                    RequestSafeArtifactBytes(options.MaxRequestBodyBytes)),
-                Math.Max(1, options.ResultArtifactMaxTotalBytes));
-            var encoded = request.ContentBase64 ?? string.Empty;
-            var padding = encoded.EndsWith("==", StringComparison.Ordinal) ? 2
-                : encoded.EndsWith('=') ? 1 : 0;
-            var received = Math.Max(0, encoded.Length / 4L * 3 - padding);
+            var limit = RequestArtifactFileLimit(configured.Value);
+            var received = DecodedArtifactBytes(request.ContentBase64);
             if (received > limit)
                 return ArtifactRequestLimitMiddleware.Problem(limit, received);
             return await InvokeAsync(() => store.IngestArtifactAsync(runId, request, Actor(context), ct),
                 StatusCodes.Status201Created);
         });
+        runs.MapPost("/{runId}/artifacts/package", async (
+            HttpContext context, string runId, ArtifactPackageRequest request, TaskServerStore store,
+            IOptions<TaskServerOptions> configured, CancellationToken ct)
+            => await InvokeAsync(() => store.IngestArtifactPackageAsync(
+                runId, request, RequestArtifactFileLimit(configured.Value), Actor(context), ct)));
         runs.MapGet("/{runId}/artifact-chunks/{sha256}", (
             string runId, string sha256, int count, long sizeBytes, ArtifactChunkStore chunks) =>
         {
@@ -922,6 +952,12 @@ public static class TaskServerEndpoints
                 ? await InvokeAsync(() => store.RenewGateAsync(attemptId, request, ct))
                 : GateRunnerPrincipalPolicy.Denied())
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue)
+            .RequireTaskServerScope(TaskServerScopes.ReviewsWrite);
+        gates.MapPost("/attempts/{attemptId}/execution-choice", async (
+            HttpContext context, string attemptId, AttemptExecutionChoiceRequest request,
+            TaskServerStore store, CancellationToken ct)
+            => await RecordExecutionChoiceAsync(context, AttemptExecutionRoles.Verification, attemptId, request, store, ct))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start)
             .RequireTaskServerScope(TaskServerScopes.ReviewsWrite);
         gates.MapPost("/attempts/{attemptId}/phase", async (
             HttpContext context, string attemptId, GatePhaseRequest request, TaskServerStore store, CancellationToken ct)
@@ -1058,6 +1094,11 @@ public static class TaskServerEndpoints
             HttpContext context, string attemptId, ReviewLeaseRenewRequest request, TaskServerStore store, CancellationToken ct)
             => await InvokeAsync(() => store.RenewReviewLeaseAsync(attemptId, request, Actor(context), ct)))
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
+        reviews.MapPost("/attempts/{attemptId}/execution-choice", async (
+            HttpContext context, string attemptId, AttemptExecutionChoiceRequest request,
+            TaskServerStore store, CancellationToken ct)
+            => await RecordExecutionChoiceAsync(context, AttemptExecutionRoles.Review, attemptId, request, store, ct))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start);
         reviews.MapPost("/attempts/{attemptId}/reclaim", async (
             HttpContext context,
             string attemptId,
@@ -1640,6 +1681,19 @@ public static class TaskServerEndpoints
            ?? context.Request.Headers["X-Client-Id"].FirstOrDefault()
            ?? "local-compatibility";
 
+    private static long RequestArtifactFileLimit(TaskServerOptions options)
+        => Math.Min(
+            Math.Min(Math.Max(1, options.ResultArtifactMaxFileBytes),
+                RequestSafeArtifactBytes(options.MaxRequestBodyBytes)),
+            Math.Max(1, options.ResultArtifactMaxTotalBytes));
+
+    internal static long DecodedArtifactBytes(string? contentBase64)
+    {
+        var encoded = contentBase64 ?? string.Empty;
+        var padding = encoded.EndsWith("==", StringComparison.Ordinal) ? 2 : encoded.EndsWith('=') ? 1 : 0;
+        return Math.Max(0, encoded.Length / 4L * 3 - padding);
+    }
+
     internal static long RequestSafeArtifactBytes(long requestBytes)
     {
         var budget = Math.Max(1, requestBytes);
@@ -1661,6 +1715,14 @@ public static class TaskServerEndpoints
             out var version)
             ? version
             : 0;
+
+    /// <summary>A Runner principal records the executor choice only for its own lease.</summary>
+    private static async Task<IResult> RecordExecutionChoiceAsync(HttpContext context, string role, string attemptId,
+        AttemptExecutionChoiceRequest request, TaskServerStore store, CancellationToken ct)
+        => GateRunnerPrincipalPolicy.Matches(context.TaskServerPrincipal(), request.ExecutorId)
+            ? await InvokeAsync(() => store.RecordAttemptExecutionChoiceAsync(role, attemptId, request, ct))
+            : Results.Json(new ApiError("runner-identity-mismatch",
+                "Executor choice identity differs from its principal."), statusCode: StatusCodes.Status403Forbidden);
 
     internal static async Task<IResult> InvokeAsync<T>(Func<Task<T>> action, int successStatus = StatusCodes.Status200OK)
     {
@@ -1737,7 +1799,7 @@ public static class TaskServerEndpoints
             statusCode: StatusCodes.Status426UpgradeRequired),
         TaskServerProtocolException protocol => Results.Json(
             new ApiError("protocol-unsupported", protocol.Message), statusCode: StatusCodes.Status426UpgradeRequired),
-        TaskServerConflictException conflict => Results.Conflict(new ApiError(conflict.Code, conflict.Message)),
+        TaskServerConflictException conflict => Results.Conflict(new ApiError(conflict.Code, conflict.Message, conflict.Detail)),
         ReviewPackageConflictException conflict => Results.Conflict(new ApiError(conflict.Code, conflict.Message)),
         KeyNotFoundException => Results.NotFound(new ApiError("not-found", exception.Message)),
         TaskSummaryValidationException => Results.BadRequest(new ApiError(TaskSummaryText.TooLongCode,

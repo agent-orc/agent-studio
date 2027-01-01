@@ -29,19 +29,22 @@ public sealed class CodingDaemonRestartTests : IDisposable
         var origin = Path.Combine(_root, "origin.git");
         await CreateOriginAsync(origin, Path.Combine(_root, "seed"));
         var continueFile = Path.Combine(_root, "continue");
+        Skip.IfNot(File.Exists("/usr/bin/python3"), "The detached process fixture needs Python 3.");
         var options = Options(origin, continueFile);
         var lease = Lease(options);
+        WorkerResourceUsage beforeRestart;
         var server = new CodingRestartServer(lease, options.HandoffLeaseTtlSeconds);
         var logs = new ConcurrentQueue<string>();
 
         using (var firstClient = Client(server, options))
         using (var stopFirst = new CancellationTokenSource(TimeSpan.FromSeconds(45)))
         {
-            var firstDaemon = new RemoteRunnerDaemon(options, firstClient, logs.Enqueue);
+            var firstDaemon = new RemoteRunnerDaemon(options, firstClient, logs.Enqueue, IdleHost.Sample);
             var firstRun = firstDaemon.RunAsync(stopFirst.Token);
-            var slot = await WaitForWorkerAsync(options.StateDir, stopFirst.Token);
+            var slot = await WaitForWorkerAsync(options.StateDir, logs, stopFirst.Token);
             _worker = Process.GetProcessById(slot.ProcessId!.Value);
             await WaitForOutputAsync(slot, "before-restart", stopFirst.Token);
+            beforeRestart = await WaitForAccountingAsync(slot, stopFirst.Token);
 
             await stopFirst.CancelAsync();
             await firstRun.WaitAsync(TimeSpan.FromSeconds(15));
@@ -58,7 +61,7 @@ public sealed class CodingDaemonRestartTests : IDisposable
 
         using var replacementClient = Client(server, options);
         using var stopReplacement = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-        var replacement = new RemoteRunnerDaemon(options, replacementClient, logs.Enqueue);
+        var replacement = new RemoteRunnerDaemon(options, replacementClient, logs.Enqueue, IdleHost.Sample);
         var replacementRun = replacement.RunAsync(stopReplacement.Token);
 
         await WaitForLogAsync(
@@ -75,6 +78,9 @@ public sealed class CodingDaemonRestartTests : IDisposable
             logs,
             line => line.Contains("recovered 1 persisted slot(s)", StringComparison.Ordinal),
             stopReplacement.Token);
+        var afterRestart = WorkerCgroup.ObserveWorker(reattachedSlot.WorkerDirectory, _worker.Id);
+        Assert.True(afterRestart.Usage!.CpuSeconds >= beforeRestart.CpuSeconds);
+        Assert.True(afterRestart.Usage.MemoryPeakBytes >= beforeRestart.MemoryPeakBytes);
         await File.WriteAllTextAsync(continueFile, "continue", stopReplacement.Token);
         await server.Completion.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
@@ -82,7 +88,56 @@ public sealed class CodingDaemonRestartTests : IDisposable
         await replacementRun.WaitAsync(TimeSpan.FromSeconds(15));
 
         Assert.Contains("after-restart", server.LogBodies.ToString());
+        var envelope = Assert.Single(logs, line => line.Contains("worker-envelope attempt=", StringComparison.Ordinal));
+        Assert.Contains("method=process-tree", envelope);
+        Assert.Contains("memoryPeakBytes=", envelope);
+        Assert.Contains("applied=no memoryLimit=not-enforced", envelope);
+        var cpu = envelope.Split("cpuSeconds=")[1].Split(' ')[0];
+        var peak = envelope.Split("memoryPeakBytes=")[1].Split(' ')[0];
+        Assert.True(double.Parse(cpu, System.Globalization.CultureInfo.InvariantCulture) >= 0.4);
+        Assert.True(long.Parse(peak, System.Globalization.CultureInfo.InvariantCulture) >= beforeRestart.MemoryPeakBytes);
+        Assert.Contains("method=process-tree", server.LogBodies.ToString());
         Assert.Empty(new RunnerStateStore(options.StateDir).LoadAll());
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Output_written_while_an_earlier_log_request_is_open_reaches_the_server_before_completion()
+    {
+        PlatformGate.LinuxOnly("the detached worker is verified through /proc");
+
+        var origin = Path.Combine(_root, "origin.git");
+        await CreateOriginAsync(origin, Path.Combine(_root, "seed"));
+        var continueFile = Path.Combine(_root, "continue");
+        Skip.IfNot(File.Exists("/usr/bin/python3"), "The detached process fixture needs Python 3.");
+        var options = Options(origin, continueFile);
+        var lease = Lease(options);
+        var logs = new ConcurrentQueue<string>();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var server = new CodingRestartServer(lease, options.HandoffLeaseTtlSeconds, onLogs: async body =>
+        {
+            if (!body.Contains("before-restart", StringComparison.Ordinal)) return;
+            // The worker writes its last lines and its result while this
+            // request is still open.
+            var slot = Assert.Single(new RunnerStateStore(options.StateDir).LoadAll());
+            var worker = DurableAgentProcess.Attach(slot);
+            await File.WriteAllTextAsync(continueFile, "continue", stop.Token);
+            while (worker.ReadResult() is null) await Task.Delay(50, stop.Token);
+        });
+        using var client = Client(server, options);
+        var run = new RemoteRunnerDaemon(options, client, logs.Enqueue, IdleHost.Sample).RunAsync(stop.Token);
+
+        await server.Completion.Task.WaitAsync(stop.Token);
+        Assert.Contains("after-restart", server.LogBodies.ToString());
+        await WaitForLogAsync(
+            logs,
+            line => line.Contains(
+                "remote-runner-completion recorded: outcome Done, state 4-auto-review",
+                StringComparison.Ordinal),
+            stop.Token);
+
+        await stop.CancelAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(15));
     }
 
     [Fact]
@@ -110,7 +165,7 @@ public sealed class CodingDaemonRestartTests : IDisposable
         var logs = new ConcurrentQueue<string>();
         using var client = Client(server, options);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var daemon = new RemoteRunnerDaemon(options, client, logs.Enqueue);
+        var daemon = new RemoteRunnerDaemon(options, client, logs.Enqueue, IdleHost.Sample);
         var run = daemon.RunAsync(stop.Token);
 
         await WaitForLogAsync(
@@ -134,6 +189,7 @@ public sealed class CodingDaemonRestartTests : IDisposable
         RunnerName = "Coding restart runner",
         Hostname = "fixture-host",
         BackendName = "fake-task-server",
+        WorkerEnvelopeEnabled = false,
         GitRemote = origin,
         GitPushRemote = origin,
         WorkDir = Path.Combine(_root, "work"),
@@ -141,11 +197,21 @@ public sealed class CodingDaemonRestartTests : IDisposable
         BaseBranch = "main",
         ClaudeCliBin = CarStubCli.Write(
             Path.Combine(_root, "stubs"),
-            $"printf 'before-restart\\n'; while [ ! -f '{continueFile}' ]; do sleep 0.05; done; "
+            $"""
+            /usr/bin/python3 -c '
+            import os, sys, time
+            data = bytearray(48 * 1024**2)
+            end = time.process_time() + 0.4
+            while time.process_time() < end: pass
+            print("before-restart", flush=True)
+            while not os.path.exists(sys.argv[1]): time.sleep(0.05)
+            ' '{continueFile}'
+            """
+            + "\n"
             + "printf 'after-restart\\n[[TASK_DONE]]\\n'"),
-        // The ordinary lease is deliberately inside the startup safety margin.
-        // Only a shutdown handoff renewal gives the replacement time to adopt.
-        TtlSeconds = 4,
+        // Longer than one heartbeat plus its safety margin; a shorter lease ends
+        // the first run at its first renewal.
+        TtlSeconds = 15,
         HeartbeatSeconds = 5,
         HandoffLeaseTtlSeconds = 300,
         RunTimeoutSeconds = 60,
@@ -181,6 +247,7 @@ public sealed class CodingDaemonRestartTests : IDisposable
 
     private static async Task<PersistedRunnerSlot> WaitForWorkerAsync(
         string stateDirectory,
+        ConcurrentQueue<string> logs,
         CancellationToken cancellationToken)
     {
         while (!cancellationToken.IsCancellationRequested)
@@ -189,9 +256,20 @@ public sealed class CodingDaemonRestartTests : IDisposable
             if (slot?.ProcessId is > 0
                 && DurableAgentProcess.VerifyLive(slot, out _))
                 return slot;
-            await Task.Delay(50, cancellationToken);
+            await Task.Delay(50, CancellationToken.None);
         }
-        throw new OperationCanceledException(cancellationToken);
+        throw new TimeoutException("The detached worker did not start.\n" + string.Join('\n', logs));
+    }
+
+    private static async Task<WorkerResourceUsage> WaitForAccountingAsync(
+        PersistedRunnerSlot slot, CancellationToken stop)
+    {
+        while (true)
+        {
+            var usage = WorkerProcessAccounting.Read(slot.WorkerDirectory, slot.ProcessId)?.Usage;
+            if (usage is { CpuSeconds: >= 0.4, MemoryPeakBytes: >= 48 * 1024 * 1024 }) return usage;
+            await Task.Delay(100, stop);
+        }
     }
 
     private static async Task WaitForOutputAsync(
@@ -263,7 +341,8 @@ public sealed class CodingDaemonRestartTests : IDisposable
     private sealed class CodingRestartServer(
         RunLeaseInfoDto initialLease,
         int handoffTtl,
-        bool offerClaim = true) : HttpMessageHandler
+        bool offerClaim = true,
+        Func<string, Task>? onLogs = null) : HttpMessageHandler
     {
         private readonly object _gate = new();
         private int _claimCount;
@@ -292,7 +371,7 @@ public sealed class CodingDaemonRestartTests : IDisposable
                     RemoteChatWorkClaimStatuses.Empty),
                 "/api/runner/claim" => Claim(),
                 "/api/runner/lease/renew" => Renew(body),
-                "/api/runner/logs" => AcceptLogs(body),
+                "/api/runner/logs" => await AcceptLogsAsync(body),
                 "/api/runner/artifacts/limits" => new ArtifactTransferLimitsResponse(
                     25L * 1024 * 1024,
                     18L * 1024 * 1024,
@@ -337,7 +416,7 @@ public sealed class CodingDaemonRestartTests : IDisposable
                     initialLease.TaskKey,
                     initialLease.TaskKey,
                     "Fixture project",
-                    initialLease)
+                    LeaseUntil(initialLease.ExpiresAt - initialLease.AcquiredAt))
                 : new RunnerClaimResponse(RunnerClaimStatus.Empty);
 
         private RunLeaseResponse Renew(string body)
@@ -346,16 +425,18 @@ public sealed class CodingDaemonRestartTests : IDisposable
                           ?? throw new InvalidDataException("Missing lease renewal body.");
             var ttl = request.RequestedTtlSeconds ?? 120;
             if (ttl == handoffTtl) LastHandoffTtl = ttl;
-            var renewed = initialLease with
-            {
-                ExpiresAt = DateTime.UtcNow.AddSeconds(ttl),
-                LastHeartbeatAt = DateTime.UtcNow,
-            };
-            return new RunLeaseResponse("Renewed", true, renewed);
+            return new RunLeaseResponse("Renewed", true, LeaseUntil(TimeSpan.FromSeconds(ttl)));
         }
 
-        private LogIngestResponse AcceptLogs(string body)
+        private RunLeaseInfoDto LeaseUntil(TimeSpan duration)
         {
+            var now = DateTime.UtcNow;
+            return initialLease with { ExpiresAt = now + duration, LastHeartbeatAt = now };
+        }
+
+        private async Task<LogIngestResponse> AcceptLogsAsync(string body)
+        {
+            if (onLogs is not null) await onLogs(body);
             lock (_gate) LogBodies.Append(body);
             return new LogIngestResponse(initialLease.TaskKey, 2);
         }

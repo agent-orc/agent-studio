@@ -38,8 +38,9 @@ def require(result, key, expected):
         raise DeployError(f"expected {key}={expected!r}")
 
 
-def load_plan(args, manifest, state, check_plan, parse_utc, now, plan, plan_digest):
-    approval, _ = private_json(args.approval)
+def load_plan(args, manifest, state, check_plan, parse_utc, now, plan, plan_digest, approval=None):
+    if approval is None:
+        approval, _ = private_json(args.approval)
     require(approval, "planSha256", plan_digest)
     require(approval, "switch", True)
     if approval["switch"] is not True or type(approval.get("rollback")) is not bool:

@@ -1,10 +1,16 @@
 ---
-{"schemaVersion":1,"id":"card-writing-guide","version":"1.0.0","heading":"Writing a card","projectAddition":true,"appliesTo":{"cli":["*"],"mode":["planning","concept"],"role":["card-author"]}}
+{"schemaVersion":1,"id":"card-writing-guide","version":"1.2.0","heading":"Writing a card","projectAddition":true,"appliesTo":{"cli":["*"],"mode":["planning","concept"],"role":["card-author"]}}
 ---
-Use this guide for every card text you write or propose: a card proposal, a Dossier slice, a follow-up card, or a proposed task prompt. The person who reads the board sees the summary. The agent that runs the card sees only the brief and the standard rules the platform adds to it.
+Use this guide for every card text you write or propose: a card proposal, a Dossier slice, a follow-up card, or a proposed task prompt. The board shows the short version first. The agent that runs the card sees only the brief and the standard rules the platform adds to it.
 
 #### Format
 
+- **Short version** (`shortVersion`, optional, for readers only). Use up to
+  three short sentences and 280 characters of plain text in the installation's
+  reader language. Say what will change for people and why. After delivery say
+  what changed. When someone must act, end with what they need to do. Use
+  everyday words. Leave out card keys, file names, class names and unfamiliar
+  abbreviations. Keep this text out of the brief and its checks.
 - **Summary** for people: three to five sentences on what is delivered, why, which boundary applies and what follows. Put it in the card's `summary` field, or in a `## Summary` section when the format has no separate field.
 - **Agent brief** with these sections, in this order:
   - `## Goal`: the result in one or two sentences.
@@ -14,6 +20,11 @@ Use this guide for every card text you write or propose: a card proposal, a Doss
   - `## Acceptance`: items the agent or the reviewer can check.
 
 #### Rules
+
+- For an approved design, include a fenced `design-reference` JSON block with
+  `source` and an `images` array of `view`, `width`, `theme` and `image`
+  (a picture under this card's `attachments/`). Request one delivered after
+  screenshot named `<view>-after-<width>-<theme>.png` for each picture.
 
 - Put every text the agent must act on into the brief. A card key or a document name alone is not enough: links such as `relatedTo` and `dependsOn` do not reach the agent.
 - Name each follow-up card by its key, or as "card to be created" with its title.

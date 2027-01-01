@@ -28,7 +28,7 @@ decision D11 option A; see the
 | Operator session | One `oas.*` bearer in the agent user's protected file, bound to its resident key | Chosen at confirmation, limited by role, agent and binding; hourly key renewal by the device. Unbound Settings sessions remain 1 to 8 hours |
 | Known device | The key thumbprint of a terminal whose sign-in you confirmed | Until you forget the device |
 | Confirmation level | For each catalogued operation: `free`, `click`, or `second-factor`; the same for tokens and sessions | Until you change it with a second factor |
-| Standing grant | Kept until removed; no longer needed for an operation at `free` (persona principals still use them) | 7 days by default, at most 30, renewed only by you |
+| Standing grant | Kept until removed; no longer needed for an operation at `free` (team member principals still use them) | 7 days by default, at most 30, renewed only by you |
 | Approval | One exact request at `click` (approved with a click) or `second-factor` (approved after a second factor) | Used once, within 15 minutes of your decision |
 | You, the Owner | Creating the agent, confirming terminal sign-ins with your second factor, starting and ending sessions, managing grants and session limits; the kill switch | |
 
@@ -245,7 +245,7 @@ The session row explicitly says **Unbound**. Treat these files as bearer secrets
 
 > Since 06.12.2026 (AGT-4747) an operation at level `free` needs no standing
 > grant, for a session or a token. Grants keep working until they are removed
-> and still serve persona principals; the steps below stay for them. To make a
+> and still serve team member principals; the steps below stay for them. To make a
 > routine operation wait for you, raise its confirmation level instead in
 > **Settings > Access > Confirmation levels** (one second factor per save).
 
@@ -292,12 +292,21 @@ once and, with `--wait`, waits for your decision and repeats the request.
    or `log`; anything else is shown to you as not stated. Percent-encode a
    reason that is not plain ASCII.
 2. Open **Settings > Access > Approval requests** (the operator feed notice
-   and the optional push notification link there). Each request shows the
-   operation, the request line, the parameters with secret-like values
-   masked, the parameter digest, the target, the session, the instruction
-   source, and the agent's reason. A source other than your own chat is
-   marked as untrusted content: it can propose, never authorize.
-3. For a `click` request choose **Approve** or **Reject**; no second factor
+   and the optional push notification link there), the Decision Desk, or
+   **Decide** on the phone. You can decide in each of these places. Each
+   request starts with one sentence about what it does, for example
+   "Delete card AGT-12", then the effect and whether it can be undone. When
+   Studio cannot read the value that decides what the request does, for
+   example in a cut request, the sentence is "The server cannot read from this
+   request what it will do."; read the full request at the agent first. The
+   agent's reason follows, marked as its own words. A source other than your
+   own chat is marked as untrusted content: it can propose, never authorize.
+   **Show the request** opens the request line, the parameters with
+   secret-like values masked, the parameter digest, the target, and the
+   session. When content is cut or hidden, a note next to the approve button
+   says so.
+3. For a `click` request choose **Approve** or **Reject** (**Confirm** or
+   **Deny** in Settings); no second factor
    is needed. For a `second-factor` request first enter an authenticator or
    recovery code, or leave the field empty to use a passkey. A request whose
    operation you raised to `second-factor` after it was opened needs the

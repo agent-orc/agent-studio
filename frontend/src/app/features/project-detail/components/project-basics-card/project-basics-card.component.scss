@@ -1,159 +1,62 @@
-@use '../../../../../styles/mixins' as m;
+:host { display: block; }
 
-:host {
-  display: block;
-}
-
-.pbc__repository {
-  margin-top: var(--studio-spacing-3);
-}
-
-.pbc {
-  display: grid;
-  gap: var(--studio-spacing-4);
-}
-
-// No notice renders only Angular's comment anchors; keep the grid gap honest.
-.pbc__server-checkout:empty {
-  display: none;
-}
-
-.pbc__head {
+.pbc__path {
   display: flex;
-  align-items: flex-start;
-  gap: var(--studio-spacing-3);
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  max-width: 420px;
+
+  code { min-width: 0; overflow-wrap: anywhere; }
+  .studio-button { flex: none; }
 }
 
-.pbc__head > div {
-  flex: 1 1 auto;
-  min-width: 0;
+.pbc__outside {
+  margin: var(--studio-spacing-3) 0 0;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  overflow-wrap: anywhere;
 }
 
-.pbc__eyebrow,
-.pbc__title,
-.pbc__desc,
 .pbc__state {
   margin: 0;
-}
-
-.pbc__eyebrow {
   color: var(--studio-fg-muted);
-  font-size: var(--studio-compat-type-18);
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: var(--studio-font-size-sm);
 }
 
-.pbc__title {
-  color: var(--studio-fg-strong);
-  font-size: var(--studio-compat-type-23);
-  font-weight: 650;
-}
-
-.pbc__desc {
-  margin-top: var(--studio-spacing-1);
-  color: var(--studio-fg-dim);
-  font-size: var(--studio-compat-type-12);
-}
-
-.pbc__id {
-  padding: var(--studio-spacing-1) var(--studio-spacing-2);
-  border: 1px solid var(--studio-border-strong);
-  border-radius: var(--studio-compat-radius-2);
-  background: var(--studio-bg-elevated);
-  color: var(--studio-fg-muted);
-  font: var(--studio-compat-type-18) var(--studio-font-mono, var(--font-mono));
-}
-
-.pbc__state {
-  @include m.deck-panel;
-  @include m.deck-panel-muted;
-
-  color: var(--studio-fg-dim);
-}
-
-.pbc__state--error,
-.pbc__error {
+.pbc__state.pbc__state--error,
+.pbc__actions .pbc__error {
   color: var(--studio-error);
 }
 
-.pbc__state--error {
-  @include m.deck-panel-attention;
-}
-
-.pbc__remote-warning {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--studio-spacing-2);
-  padding: var(--studio-spacing-3);
-  border: 1px solid color-mix(in srgb, var(--studio-warn) 45%, var(--studio-border));
-  border-radius: var(--studio-compat-radius-5);
-  background: color-mix(in srgb, var(--studio-warn) 12%, var(--studio-bg-elevated));
-  color: var(--studio-fg);
-  font-size: var(--studio-compat-type-12);
-  line-height: 1.45;
-}
-
-.pbc__remote-warning-dot {
-  width: 8px;
-  height: 8px;
-  margin-top: var(--studio-spacing-1);
-  border-radius: var(--studio-compat-radius-4);
-  background: var(--studio-warn);
-  flex: 0 0 auto;
-}
-
-.pbc__actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--studio-spacing-3);
-}
-
 .pbc__checkout {
-  display: flex;
-  align-items: center;
-  gap: var(--studio-spacing-3);
-  padding: var(--studio-spacing-3);
-  border: 1px solid var(--studio-border);
-  border-radius: var(--studio-compat-radius-5);
-  background: var(--studio-bg-elevated);
-  color: var(--studio-fg);
-  font-size: var(--studio-compat-type-12);
   font-variant-numeric: tabular-nums;
 }
 
-.pbc__checkout-action {
-  padding: var(--studio-spacing-2);
-  border: 1px solid var(--studio-border-strong);
-  border-radius: var(--studio-compat-radius-7);
-  background: var(--studio-bg-surface);
-  color: var(--studio-fg);
-  cursor: pointer;
+.pbc__actions.pbc__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-3);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+
+  .studio-button { margin: 0; }
 }
 
 .pbc__feedback {
   flex: 1 1 auto;
-  color: var(--studio-fg-muted);
-  font-size: var(--studio-compat-type-11);
 }
 
-.pbc__saved {
+.pbc__actions .pbc__saved {
   color: var(--studio-success);
 }
 
-.pbc__save {
-  flex: 0 0 auto;
-  padding: var(--studio-spacing-2) var(--studio-spacing-3);
-  border: 1px solid var(--studio-accent);
-  border-radius: var(--studio-compat-radius-7);
-  background: var(--studio-accent);
-  color: var(--studio-on-accent);
-  font: inherit;
-  cursor: pointer;
-}
-
-.pbc__save:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
+.pbc__actions--dirty {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding: var(--studio-spacing-2) 0;
+  border-top: 1px solid var(--studio-border);
+  background: var(--studio-bg-editor);
 }

@@ -1,0 +1,27 @@
+name: Skill sync
+
+on:
+  pull_request:
+    paths:
+      - '.agents/skills/**'
+      - '.claude/skills/**'
+      - 'scripts/sync-skills.sh'
+      - '.github/workflows/skill-sync.yml'
+  push:
+    branches: [develop, main]
+    paths:
+      - '.agents/skills/**'
+      - '.claude/skills/**'
+      - 'scripts/sync-skills.sh'
+      - '.github/workflows/skill-sync.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/sync-skills.sh --check

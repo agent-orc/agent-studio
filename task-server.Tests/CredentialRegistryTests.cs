@@ -12,7 +12,7 @@ public sealed class CredentialRegistryTests
     [Fact]
     public async Task Deploy_key_registration_metadata_round_trips_without_secret_material()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var now = new DateTimeOffset(2026, 10, 3, 12, 0, 0, TimeSpan.Zero);
         var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }),
             new ManualTimeProvider(now));
@@ -35,7 +35,7 @@ public sealed class CredentialRegistryTests
     [Fact]
     public async Task GitHub_relationship_cannot_be_attached_to_an_unrelated_credential_kind()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var now = new DateTimeOffset(2026, 10, 3, 12, 0, 0, TimeSpan.Zero);
         var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }),
             new ManualTimeProvider(now));
@@ -50,7 +50,7 @@ public sealed class CredentialRegistryTests
     [Fact]
     public async Task Every_catalogued_kind_round_trips_unknown_dates_and_bindings_without_values()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var now = new DateTimeOffset(2026, 9, 26, 12, 0, 0, TimeSpan.Zero);
         var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }),
             new ManualTimeProvider(now));
@@ -75,7 +75,7 @@ public sealed class CredentialRegistryTests
     [Fact]
     public async Task Old_generation_and_old_instance_cannot_replace_new_observation()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var now = new DateTimeOffset(2026, 9, 26, 12, 0, 0, TimeSpan.Zero);
         var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }),
             new ManualTimeProvider(now));
@@ -111,7 +111,7 @@ public sealed class CredentialRegistryTests
     [Fact]
     public async Task New_generation_with_older_observation_cannot_replace_current_metadata()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var now = new DateTimeOffset(2026, 9, 26, 12, 0, 0, TimeSpan.Zero);
         var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }),
             new ManualTimeProvider(now));
@@ -128,7 +128,7 @@ public sealed class CredentialRegistryTests
     [Fact]
     public async Task Restarted_instance_refreshes_an_unchanged_generation_after_handoff()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var now = new DateTimeOffset(2026, 9, 26, 12, 0, 0, TimeSpan.Zero);
         var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }),
             new ManualTimeProvider(now));
@@ -153,7 +153,7 @@ public sealed class CredentialRegistryTests
     [Fact]
     public async Task Unregistered_instance_cannot_take_over_a_credential_generation()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var now = new DateTimeOffset(2026, 9, 26, 12, 0, 0, TimeSpan.Zero);
         var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }),
             new ManualTimeProvider(now));
@@ -170,7 +170,7 @@ public sealed class CredentialRegistryTests
     [Fact]
     public async Task Credential_bearing_locator_is_rejected_before_storage()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var now = new DateTimeOffset(2026, 9, 26, 12, 0, 0, TimeSpan.Zero);
         var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }),
             new ManualTimeProvider(now));
@@ -195,7 +195,7 @@ public sealed class CredentialRegistryTests
     [Fact]
     public async Task Account_binding_uses_only_role_local_registry_evidence_for_the_same_generation()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var now = new DateTimeOffset(2026, 11, 28, 12, 0, 0, TimeSpan.Zero);
         var options = Options.Create(new TaskServerOptions { DataDirectory = temp.Path });
         var clock = new ManualTimeProvider(now);
@@ -237,7 +237,7 @@ public sealed class CredentialRegistryTests
     public async Task Contradictory_registry_evidence_revokes_a_confirmed_alias_before_the_next_quota_claim(
         bool refreshed, bool afterMatchingRefresh, bool guidedRenewal)
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 28, 12, 0, 0, TimeSpan.Zero));
         var options = Options.Create(new TaskServerOptions { DataDirectory = temp.Path });
         var store = new TaskServerStore(options, clock);
@@ -346,7 +346,7 @@ public sealed class CredentialRegistryTests
     public async Task Replacement_instance_needs_account_evidence_to_reuse_confirmed_quota_key(
         bool confirmedAlias, bool registryIdentifiesAccount)
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 28, 12, 0, 0, TimeSpan.Zero));
         var options = Options.Create(new TaskServerOptions { DataDirectory = temp.Path });
         var store = new TaskServerStore(options, clock);
@@ -401,7 +401,7 @@ public sealed class CredentialRegistryTests
     [Fact]
     public async Task Generationless_claim_at_handoff_cannot_let_an_older_claim_bypass_the_current_registry()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 28, 12, 0, 0, TimeSpan.Zero));
         var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }), clock);
         await store.InitializeAsync();
@@ -453,7 +453,7 @@ public sealed class CredentialRegistryTests
     public async Task First_registry_record_reconciles_a_registry_less_confirmed_login_in_generation_order(
         string registryGeneration, bool newer)
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 28, 12, 0, 0, TimeSpan.Zero));
         var options = Options.Create(new TaskServerOptions { DataDirectory = temp.Path });
         var store = new TaskServerStore(options, clock);
@@ -493,7 +493,7 @@ public sealed class CredentialRegistryTests
     [Fact]
     public async Task Delayed_quota_claim_cannot_rewind_registry_generation_pending_confirmation()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 28, 12, 0, 0, TimeSpan.Zero));
         var options = Options.Create(new TaskServerOptions { DataDirectory = temp.Path });
         var store = new TaskServerStore(options, clock);
@@ -550,7 +550,7 @@ public sealed class CredentialRegistryTests
     [InlineData(true)]
     public async Task First_confirmation_must_agree_with_registry_without_consuming_step_up_on_conflict(bool refreshed)
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 28, 12, 0, 0, TimeSpan.Zero));
         var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }), clock);
         await store.InitializeAsync();

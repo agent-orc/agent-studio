@@ -1,6 +1,7 @@
 // AGT-4782: single-card operations that needed raw API calls or the Studio UI on 6 December 2026:
 // run and review attempts, an operator park that holds a card out of dispatch in its lane,
 // reading and replacing the brief, deleting an unstarted draft, and the short summary.
+// AGT-5029: the operator mark that lets a card run alone in its project.
 import fs from 'node:fs';
 import { usage } from './args.mjs';
 import { isTokenShaped } from './credential.mjs';
@@ -12,6 +13,7 @@ const enc = encodeURIComponent;
 const MAX_BRIEF_BYTES = 256 * 1024;
 const SUMMARY_MAX = 1000;
 const PARK_REASON = { min: 8, max: 500 };
+const EXCLUSIVE_REASON = { min: 8, max: 500 };
 const STOP_WAIT = { attempts: 30, delayMs: 2000 };
 const DIFF_LINES = 40;
 
@@ -55,6 +57,13 @@ export function checkedSummary(value) {
   if (!text) throw usage('summary-empty', 'Give the summary text.');
   if (text.length > SUMMARY_MAX) throw usage('summary-too-long', `The summary is at most ${SUMMARY_MAX} characters; this one has ${text.length}.`);
   return text;
+}
+
+export function checkedShortVersion(value) {
+  if (typeof value !== 'string' || value.length > 280 || !value.trim()
+      || value.trim().split(/(?<=[.!?。！？])\s+|(?<=[。！？])(?=\S)/u).length > 3)
+    throw usage('invalid-short-version', 'Give up to three sentences in 280 characters.');
+  return noToken(value.trim(), 'The short version');
 }
 
 // --- attempts -------------------------------------------------------------
@@ -256,6 +265,58 @@ export const cardCommands = {
     },
   },
 
+  // AGT-5029: the operator mark "run alone in this project".
+  exclusive: {
+    summary: 'exclusive KEY on --reason "..." | off: let the card run alone in its project, or allow parallel runs again.',
+    spec: { project: 'string', reason: 'string' },
+    async run(ctx, positionals, options) {
+      const usageLine = 'exclusive KEY on --reason "why" | exclusive KEY off [--project NAME]';
+      const [key, state, ...rest] = positionals;
+      if (!key || !['on', 'off'].includes(state) || rest.length) throw usage('missing-argument', usageLine);
+      if (state === 'off') {
+        if (options.reason !== undefined) throw usage('unexpected-option', 'exclusive KEY off takes no --reason.');
+        const answer = await cardWrite(ctx, key, options.project, 'PUT', '/exclusive', { exclusive: false });
+        return { data: { key, exclusive: null, changed: answer?.changed ?? null, answer },
+          text: answer?.changed === false ? `${key} was not marked to run alone.`
+            : `${key} no longer runs alone; other cards of its project may run beside it.` };
+      }
+      if (options.reason === undefined)
+        throw usage('exclusive-reason-required', 'exclusive KEY on needs --reason; Studio records it on the card and in its timeline.');
+      const reason = oneLine(options.reason, 'reason', EXCLUSIVE_REASON);
+      const answer = await cardWrite(ctx, key, options.project, 'PUT', '/exclusive', { exclusive: true, reason });
+      const mark = answer?.exclusive ?? { reason };
+      return { data: { key, exclusive: mark, changed: answer?.changed ?? null, answer },
+        text: `${key} runs alone in its project: ${mark.reason}. It starts only when no other card of the project runs, `
+          + `and nothing else starts while it runs. Clear it with studio-op exclusive ${key} off.` };
+    },
+  },
+
+  // AGT-5422: the loss of "where the time goes" a card should reduce, and its target.
+  improvement: {
+    summary: 'improvement KEY --loss LOSS --target MINUTES | --clear: name the loss a card should reduce, or remove it.',
+    spec: { project: 'string', loss: 'string', target: 'string', clear: 'boolean' },
+    async run(ctx, positionals, options) {
+      const usageLine = 'improvement KEY --loss LOSS --target MINUTES | improvement KEY --clear [--project NAME]';
+      const key = key1(positionals, usageLine);
+      if (options.clear) {
+        if (options.loss !== undefined || options.target !== undefined) throw usage('unexpected-option', '--clear takes no --loss or --target.');
+        const answer = await cardWrite(ctx, key, options.project, 'DELETE', '/improvement');
+        return { data: { key, improvement: null, answer }, text: `${key} no longer names a loss.` };
+      }
+      const lossKey = options.loss?.trim();
+      if (!lossKey || !options.target?.trim()) throw usage('missing-option', usageLine);
+      const targetMinutesPerCard = Number(options.target);
+      if (!Number.isFinite(targetMinutesPerCard) || targetMinutesPerCard < 0)
+        throw usage('invalid-option', '--target must be a number of minutes per finished card, zero or more.');
+      const answer = await cardWrite(ctx, key, options.project, 'PUT', '/improvement', { lossKey, targetMinutesPerCard });
+      const improvement = answer?.improvement ?? { lossKey, targetMinutesPerCard };
+      const start = improvement.startMinutesPerCard ?? null;
+      return { data: { key, improvement, answer },
+        text: `${key} should reduce ${improvement.lossKey} to ${improvement.targetMinutesPerCard} minutes per card`
+          + (start === null ? '; no measured start value yet.' : `; it was ${start} on ${improvement.startDay}.`) };
+    },
+  },
+
   brief: {
     summary: 'brief KEY: print the brief; --file F replaces it and prints a short diff (refused while a run is live).',
     spec: { project: 'string', file: 'string' },
@@ -296,8 +357,24 @@ export const cardCommands = {
     },
   },
 
+  'short-version': {
+    summary: 'short-version KEY [text]: read or replace the plain-language text shown first on a card.',
+    spec: { project: 'string' },
+    async run(ctx, positionals, options) {
+      const [key, ...words] = positionals;
+      if (!key) throw usage('missing-argument', 'short-version KEY [text] [--project NAME]');
+      const card = words.length
+        ? await cardWrite(ctx, key, options.project, 'PUT', '/short-version', { shortVersion: checkedShortVersion(words.join(' ')) })
+        : await readCard(ctx, key, options.project);
+      const shortVersion = card.shortVersion ?? null;
+      const generated = card.shortVersionGenerated === true;
+      return { data: { key, shortVersion, shortVersionGenerated: generated },
+        text: lines(shortVersion ?? 'No short version yet.', generated ? 'Generated' : null) };
+    },
+  },
+
   summary: {
-    summary: 'summary KEY "text": set the short summary shown on the card (at most 1,000 characters).',
+    summary: 'summary KEY "text": set the planning summary (at most 1,000 characters).',
     spec: { project: 'string' },
     async run(ctx, positionals, options) {
       const [key, ...words] = positionals;

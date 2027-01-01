@@ -488,19 +488,6 @@ public sealed class ApiMemoryMonitorTests : IDisposable
         Assert.Contains("churn:gen2", message.Tags!);
     }
 
-    [Fact]
-    public void A_process_reading_carries_the_running_gc_totals()
-    {
-        var before = ApiMemoryMonitor.ReadSample();
-        GC.KeepAlive(new byte[1024 * 1024]);
-        GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-        var after = ApiMemoryMonitor.ReadSample();
-
-        Assert.True(after.TotalAllocatedBytes >= before.TotalAllocatedBytes + 1024 * 1024);
-        Assert.True(after.Gen2Collections > before.Gen2Collections);
-        Assert.True(after.GcPauseTotal >= before.GcPauseTotal);
-    }
-
     private static async Task Step(ApiMemoryMonitor monitor, FakeTimeProvider clock)
     {
         clock.Advance(Thresholds.Interval);

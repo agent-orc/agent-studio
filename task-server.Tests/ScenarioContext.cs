@@ -273,6 +273,7 @@ public sealed partial class ScenarioContext : IDisposable
                 new Dictionary<string, string?>(RunnerProcessFixture.EnvironmentFor(fixtureDirectory))
                 {
                     ["RUNNER_AUTH_TOKEN"] = _runnerCredential,
+                    ["CLAUDE_CODE_OAUTH_TOKEN"] = $"fixture.{Guid.NewGuid():N}",
                     ["RUNNER_HEARTBEAT_SECONDS"] = "5",
                     ["RUNNER_RUN_TIMEOUT_SECONDS"] = ScenarioExecutionBudgets.CodingRunTimeoutSeconds
                         .ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -349,7 +350,7 @@ public sealed partial class ScenarioContext : IDisposable
             $"/api/v1/projects/{_project.ProjectId}/tasks/{_task.TaskKey}/history");
         Assert.NotNull(history);
         _codingRun = Assert.Single(history.Runs);
-        Assert.False(string.IsNullOrWhiteSpace(_codingRun.ResultSha));
+        Assert.False(string.IsNullOrWhiteSpace(_codingRun.ResultSha), $"The coding attempt recorded no result commit.{Environment.NewLine}{_runner}");
         // Review requires the completed run's bounded result evidence and its
         // generated result document to be available from the same authority.
         await WaitForConditionAsync(
@@ -417,6 +418,7 @@ public sealed partial class ScenarioContext : IDisposable
             "OrchestratorApi.dll",
             null,
             "--urls", backendUrl,
+            "--Quota:Mode", "fixture-empty",
             "--TaskRepository", Path.Combine(legacyRoot, "workspace"),
             "--WatchPaths:0:Name", LegacyProjectName,
             "--WatchPaths:0:Path", watchPath,
@@ -449,6 +451,7 @@ public sealed partial class ScenarioContext : IDisposable
             {
                 ["RUNNER_HEARTBEAT_SECONDS"] = "5",
                 ["RUNNER_RUN_TIMEOUT_SECONDS"] = "45",
+                ["CLAUDE_CODE_OAUTH_TOKEN"] = $"fixture.{Guid.NewGuid():N}",
             },
             "--poll",
             "--server", backendUrl,
@@ -800,15 +803,33 @@ public sealed partial class ScenarioContext : IDisposable
 
     private async Task<string> CreateFakeCodingCliAsync(string directory)
     {
-        var path = Path.Combine(directory, "scenario-coding-agent.sh");
-        await File.WriteAllTextAsync(path, """
+        // The runner takes the provider from the file name. A provider whose
+        // sign-in it cannot check is not offered work over /api/runner/claim.
+        // It has its own directory because the runner environment uses
+        // "<fixture>/claude" as the provider's configuration directory.
+        var path = Path.Combine(directory, "bin", "claude");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, $$$$"""
             #!/bin/sh
             set -eu
             if [ "${1:-}" = "--version" ]; then
-              printf 'scenario-coding-agent 1.0.0\n'
+              printf '{{{{ClaudeCliRelease.Release56MinimumVersion}}}} (Claude Code)\n'
               exit 0
             fi
-            while [ ! -f "$(dirname "$0")/release" ]; do
+            if [ "${1:-}" = "auth" ]; then
+              printf 'Logged in\n'
+              exit 0
+            fi
+            # The daemon also sends short requests to check the sign-in and each configured model.
+            case "${JOB_RESULTS_DIR:-}" in
+              */.model-acceptance-probe/*)
+                # Version-gated Claude routes require observed usage for the requested model.
+                while [ "$#" -gt 0 ] && [ "$1" != "--model" ]; do shift; done
+                printf '{"type":"result","result":"OK","modelUsage":{"%s":{"inputTokens":1,"outputTokens":1}}}\n' "$2"
+                exit 0 ;;
+              ""|*/.provider-real-probe/*) printf 'OK\n'; exit 0 ;;
+            esac
+            while [ ! -f "$(dirname "$0")/../release" ]; do
               sleep 0.05
             done
             passing_status=0

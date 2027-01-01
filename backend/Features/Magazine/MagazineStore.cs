@@ -27,7 +27,10 @@ public sealed class MagazineStore
     public const string HeadFileName = "article.json";
     public const string RevisionFolderName = "revisions";
 
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        TypeInfoResolver = TeamMemberDataNames.StorageResolver,
+        WriteIndented = true };
 
     private readonly string _root;
     private readonly IAtomicJsonFileWriter _writer;
@@ -234,7 +237,7 @@ public sealed class MagazineStore
         }
     }
 
-    internal void PublishInstallationIssue(InstallationIssue issue, string persona, string principal)
+    internal void PublishInstallationIssue(InstallationIssue issue, string teamMember, string principal)
     {
         var scope = MagazineScope.Installation;
         var slug = issue.Edition.Slug;
@@ -246,7 +249,7 @@ public sealed class MagazineStore
                 throw Invalid("magazine-slug-reserved", "A Magazine article already uses the installation issue slug.");
             if (prior is not null && JsonSerializer.Serialize(prior, Json) == JsonSerializer.Serialize(issue, Json))
                 return;
-            var request = issue.Render((head?.Revision ?? 0) + 1, _clock.GetUtcNow().UtcDateTime, persona, prior);
+            var request = issue.Render((head?.Revision ?? 0) + 1, _clock.GetUtcNow().UtcDateTime, teamMember, prior);
             WriteRevision(scope, slug, head, Validate(request), request, principal, head?.Revision,
                 installationIssue: issue);
         }
@@ -357,7 +360,7 @@ public sealed class MagazineStore
                 var source = new MagazineSource("card", delivery.TaskKey);
                 if (manual is null || manual.Title != validated.Title || manual.Summary != validated.Summary
                     || manual.Kind != validated.Kind || manual.Body != validated.Body
-                    || manual.Author.Persona != validated.Persona || manual.Author.PersonaId != request.PersonaId
+                    || manual.Author.TeamMember != validated.TeamMember || manual.Author.TeamMemberId != request.TeamMemberId
                     || manual.Author.RoleId != request.RoleId
                     || !manual.Sources.Where(item => item != source).ToHashSet()
                         .SetEquals(validated.Sources.Where(item => item != source))
@@ -431,8 +434,8 @@ public sealed class MagazineStore
             throw Invalid("magazine-slug-reserved", "Dated workspace daily leads are created by daily composition.");
 
         var now = _clock.GetUtcNow().UtcDateTime;
-        var author = new MagazineAuthor(principal, validated.Persona,
-            request.PersonaId?.Trim(), request.RoleId?.Trim());
+        var author = new MagazineAuthor(principal, validated.TeamMember,
+            request.TeamMemberId?.Trim(), request.RoleId?.Trim());
         var content = new MagazineRevision
         {
             Revision = (head?.Revision ?? 0) + 1,
@@ -511,7 +514,7 @@ public sealed class MagazineStore
     }
 
     private sealed record ValidatedRequest(
-        string Title, string Summary, string Body, int BodyBytes, string Kind, string? Persona,
+        string Title, string Summary, string Body, int BodyBytes, string Kind, string? TeamMember,
         IReadOnlyList<MagazineSource> Sources, IReadOnlyList<MagazineEditorialItem> Items,
         IReadOnlyList<DailyLeadContribution> DailyContributions);
 
@@ -538,9 +541,9 @@ public sealed class MagazineStore
         if (!MagazineLimits.Kinds.Contains(kind))
             throw Invalid("magazine-kind-invalid", $"The kind is one of {string.Join(", ", MagazineLimits.Kinds)}.");
 
-        var persona = string.IsNullOrWhiteSpace(request.Persona) ? null : request.Persona.Trim();
-        if (persona is not null && (persona.Length > MagazineLimits.MaxPersonaLength || persona.Contains('\n')))
-            throw Invalid("magazine-persona-invalid", $"The persona is one line of at most {MagazineLimits.MaxPersonaLength} characters.");
+        var teamMember = string.IsNullOrWhiteSpace(request.TeamMember) ? null : request.TeamMember.Trim();
+        if (teamMember is not null && (teamMember.Length > MagazineLimits.MaxTeamMemberLength || teamMember.Contains('\n')))
+            throw Invalid("magazine-team-member-invalid", $"The team member is one line of at most {MagazineLimits.MaxTeamMemberLength} characters.");
 
         var sources = new List<MagazineSource>();
         foreach (var source in request.Sources ?? [])
@@ -564,7 +567,7 @@ public sealed class MagazineStore
                 throw Invalid("magazine-credential-in-content",
                     "The article contains a credential-shaped value. Remove it; if it is a real credential, revoke it.");
 
-        return new ValidatedRequest(title, summary, body, bodyBytes, kind, persona, sources,
+        return new ValidatedRequest(title, summary, body, bodyBytes, kind, teamMember, sources,
             MagazineEditorialItems.ValidateAndOrder(request.Items),
             DailyLeadContribution.Validate(request.DailyContributions));
     }

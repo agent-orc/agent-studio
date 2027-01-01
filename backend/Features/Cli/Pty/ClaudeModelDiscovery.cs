@@ -11,6 +11,7 @@ namespace AgentStudio.Cli;
 /// </summary>
 public sealed class ClaudeModelDiscovery
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     private static readonly Regex ModelLineRegex = new(
         @"^\s*(?<marker>[\u276F>\?\*\u2713\u2714\u2705])?\s*(?<label>(?:Claude\s+)?(?:Opus|Fable|Sonnet|Haiku)\s+[A-Za-z0-9 .\-_]+?)(?<default>\s+\((?:default|selected)\))?\s*$",
         RegexOptions.Compiled | RegexOptions.Multiline | RegexOptions.IgnoreCase);
@@ -25,10 +26,6 @@ public sealed class ClaudeModelDiscovery
 
     private static readonly Regex EffortSelectorRegex = new(
         @"[\u25CF\u2022]?\s*(?:Low|Medium|High|Xhigh|Max)\s*effort",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
-
-    private static readonly Regex TrustPromptRegex = new(
-        @"\btrust(?:ed)?\b|do you want to proceed",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private readonly ILogger<ClaudeModelDiscovery> _logger;
@@ -61,7 +58,7 @@ public sealed class ClaudeModelDiscovery
     {
         get
         {
-            var dir = LocalStateRoot.Combine("agent-taskboard");
+            var dir = _localState.Combine("agent-taskboard");
             Directory.CreateDirectory(dir);
             return Path.Combine(dir, "claude-model-catalog.json");
         }
@@ -176,7 +173,7 @@ public sealed class ClaudeModelDiscovery
             networked: !SecurityProfiles.IsLocal(_config));
 
         await pty.WaitForIdleAsync(idleMs: 1500, timeoutMs: 8000, ct);
-        await DismissTrustPromptIfPresentAsync(pty, ct);
+        await pty.AcceptClaudeFolderTrustAsync(ct);
         await pty.SendKeysAsync("/model<Enter>", ct);
 
         var appeared = await pty.WaitForPatternAsync(
@@ -356,15 +353,6 @@ public sealed class ClaudeModelDiscovery
         }
         var id = Regex.Replace(normalized.ToLowerInvariant(), @"\s+", "-");
         return Regex.Replace(id, @"(?<=\d)\.(?=\d)", "-");
-    }
-
-    private static async Task DismissTrustPromptIfPresentAsync(PtySession pty, CancellationToken ct)
-    {
-        var snapshot = pty.SnapshotStripped();
-        if (!TrustPromptRegex.IsMatch(snapshot)) return;
-
-        await pty.SendKeysAsync("1<Enter>", ct);
-        await pty.WaitForIdleAsync(idleMs: 1500, timeoutMs: 8000, ct);
     }
 
     private static (string App, string[] Args, bool VerbatimCommandLine) BuildInteractiveCommand(string cliPath)

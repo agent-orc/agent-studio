@@ -10,11 +10,12 @@ Imports via `from './features/screenshots'`. See [`index.ts`](./index.ts).
 
 - `ScreenshotStripComponent` — per-job strip embedded in the protocol pane.
 - `WorkspaceScreenshotsComponent` — the reel, now embedded as the "Visual evidence" section of the Workspace-settings home (status-bar "Settings" entry + `#/workspace/screenshots` deep-link).
+- `PictureComparisonComponent`: before and after of one view: slider, side by side, one after the other, with numbered marks. Input: `pairs` from `GET /api/tasks/{id}/picture-pairs`. The Result of a card uses it.
 
-**Types**: `JobScreenshot`, `JobScreenshotsResponse`, `WorkspaceScreenshotsResponse`.
+**Types**: `PicturePair`, `TaskPicturePairsResponse`, `JobScreenshot`, `JobScreenshotsResponse`, `WorkspaceScreenshotsResponse`.
 
 ## Notable
 
 - All `relativePath` values begin with `results/` (relative to the job folder).
-- Workspace overlay open/close + URL hash sync lives in `features/shell/state/workspace-overlays.service.ts`.
+- Workspace overlay open/close + URL hash sync lives in `core/workspace/workspace-overlays.service.ts`.
 - Polling: `features/polling/services/screenshots-poll.service.ts` (10 s).

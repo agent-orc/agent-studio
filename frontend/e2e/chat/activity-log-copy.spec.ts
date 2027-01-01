@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { listJobs } from '../helpers/jobs';
 import { api } from '../helpers/api';
+import { openPane } from '../helpers/task-panes';
 
 async function findJobWithOutput(): Promise<{ id: string; watchPath: string } | null> {
   const jobs = await listJobs();
@@ -61,7 +62,7 @@ test.describe('Task log — copy buttons', () => {
     }
 
     await page.goto(`/?job=${encodeURIComponent(target.id)}&watchPath=${encodeURIComponent(target.watchPath)}`);
-    await page.getByTestId('inspector-tab-activity').click();
+    await openPane(page, 'runs');
     // Trace mode is the post-revamp equivalent of the old Raw mode: a
     // chronological view of every parsed group with stream tags.
     await page.getByTestId('activity-log-mode-trace').click();
@@ -95,6 +96,7 @@ test.describe('Task log — copy buttons', () => {
       `/?job=${encodeURIComponent(detail.info.id)}&watchPath=${encodeURIComponent(detail.info.watchPath)}`
     );
 
+    await openPane(page, 'result');
     const protocolTab = page.getByTestId('inspector-tab-protocol');
     await expect(protocolTab).toBeVisible({ timeout: 10_000 });
     await protocolTab.click();
@@ -122,7 +124,7 @@ test.describe('Task log — copy buttons', () => {
     }
 
     await page.goto(`/?job=${encodeURIComponent(target.id)}&watchPath=${encodeURIComponent(target.watchPath)}`);
-    await page.getByTestId('inspector-tab-activity').click();
+    await openPane(page, 'runs');
 
     // The "Maximize log" button is only present when there is something to show.
     const maximize = page.getByRole('button', { name: /Maximize log/ });

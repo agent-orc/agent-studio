@@ -1,0 +1,22 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.journeys-status {
+  margin: 0;
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-sm);
+}
+
+.journeys-projects {
+  display: grid;
+  gap: var(--studio-spacing-2);
+}
+
+.journeys-projects__title {
+  margin: 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-md);
+  font-weight: 600;
+}

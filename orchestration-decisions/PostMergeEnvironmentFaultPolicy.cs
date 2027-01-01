@@ -1,3 +1,5 @@
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentStudio.OrchestrationDecisions;
 
 /// <summary>
@@ -18,7 +20,7 @@ public static class PostMergeEnvironmentFaultPolicy
     public const string CapabilityDetailSeparator = "; ";
 
     public const string HostWithoutEnvelopeReason =
-        "This host cannot provide the reference test envelope (no delegated cgroup subtree).";
+        "This host cannot provide the reference test envelope (no delegated worker or eligible dedicated container).";
 
     public static bool ProvidesReferenceEnvelope(string? cgroupKind)
         => !string.Equals(cgroupKind, UnavailableEnvelope, StringComparison.Ordinal);
@@ -30,6 +32,30 @@ public static class PostMergeEnvironmentFaultPolicy
     /// </summary>
     public static bool HostMayExecute(string? advertisedEnvelope, string? lastReceiptEnvelope)
         => ProvidesReferenceEnvelope(advertisedEnvelope ?? lastReceiptEnvelope);
+
+    public static bool Throttled(TestMemoryEvidence? memory)
+        => memory is { HighEvents: > 0, FullStallMicroseconds: >= 10_000_000 };
+
+    public static (TestMemoryEvidence Memory, string Reason)? FirstMemoryFailure(
+        IReadOnlyList<PostMergeCommandMemory>? commands)
+    {
+        foreach (var command in commands ?? [])
+            if (MemoryFailure(command.ExitCode, command.TimedOut, command.Memory) is { } reason)
+                return (command.Memory, reason);
+        return null;
+    }
+
+    public static string? MemoryFailure(int exitCode, bool timedOut, TestMemoryEvidence? memory)
+    {
+        if (memory is null) return null;
+        if (memory.OomKills > 0 || memory.OomGroupKills > 0)
+            return FormattableString.Invariant($"Test memory failure: kernel OOM kill, memory.max={Bytes(memory.MaxBytes)} bytes.");
+        if (exitCode == 0 && !timedOut || !Throttled(memory)) return null;
+        static string Bytes(long? count) => count?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown";
+        return string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"Test memory throttling: memory.high={Bytes(memory.HighBytes)} bytes, memory.max={Bytes(memory.MaxBytes)} bytes, " +
+            $"peak={Bytes(memory.PeakBytes)} bytes, high events={memory.HighEvents}, full stall={memory.FullStallMicroseconds / 1_000_000d:0.000} s.");
+    }
 
     /// <summary>A red measurement without the envelope, or with a failed canary, is inconclusive.</summary>
     public static string TerminalStatus(string status, bool envelopeUnavailable, bool canaryFailed)

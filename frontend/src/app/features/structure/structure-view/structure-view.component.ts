@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { WorkPlacementComponent } from '../work-placement/work-placement.component';
 import { PLACEMENT_COPY, placementLanguage } from '../work-placement/work-placement.copy';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, HostListener, OnDestroy, Type, afterNextRender, computed, effect, inject, input, signal, untracked } from '@angular/core';
@@ -6,8 +7,8 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { AuthSessionState } from '../../../services/auth.service';
 import { JobsHubClient, type StructureSubscription } from '../../../services/jobs-hub-client.service';
-import { studioProjectSlug } from '../../../services/studio-project-slug.util';
-import { replaceStudioRouteQuery } from '../../studio-shell/services/studio-route';
+import { studioProjectSlug } from '../../../core/navigation/studio-project-slug.util';
+import { replaceStudioRouteQuery } from '../../../core/navigation/studio-route';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { LAYOUT, layoutStructure, leafDetail, type LayoutBox, type RoutedLink } from '../structure-layout';
@@ -37,7 +38,7 @@ let instances = 0;
 @Component({
   selector: 'app-structure-view',
   standalone: true,
-  imports: [DatePipe, DisclosureMarkerComponent, NgComponentOutlet, SegmentedControlComponent, StatusIndicatorComponent, WorkPlacementComponent],
+  imports: [AppTooltipDirective, DatePipe, DisclosureMarkerComponent, NgComponentOutlet, SegmentedControlComponent, StatusIndicatorComponent, WorkPlacementComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './structure-view.component.html',
   styleUrl: './structure-view.component.scss',

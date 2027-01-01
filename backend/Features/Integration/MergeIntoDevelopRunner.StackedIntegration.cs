@@ -58,6 +58,16 @@ public sealed partial class MergeIntoDevelopRunner
             if (until > _deploySwitchUntil) _deploySwitchUntil = until;
     }
 
+    internal void OpenSpeculativeAdmission()
+    {
+        lock (_stackedSlotsLock) _deploySwitchUntil = default;
+    }
+
+    internal bool IsSpeculativeAdmissionHeld
+    {
+        get { lock (_stackedSlotsLock) return _deploySwitchUntil > _gateTime.GetUtcNow(); }
+    }
+
     private void StartSpeculativeGate(IntegrationLookAhead? lookAhead, string root, string branch,
         string parent, RemoteDeliveryIntegrationRequest? head)
     {
@@ -150,8 +160,8 @@ public sealed partial class MergeIntoDevelopRunner
             Task<BuildTestGateResult> runningGate;
             lock (_stackedSlotsLock)
             {
-                if (_deploySwitchUntil > _gateTime.GetUtcNow()) return null;
-                runningGate = GateStackedCandidateAsync(root, item, sha, plan, ct);
+                if (IsSpeculativeAdmissionHeld) return null;
+                runningGate = GateStackedCandidateAsync(root, item, parent, sha, plan, ct);
             }
             var gate = await runningGate.ConfigureAwait(false);
             return new(item, parent, merge, gate, plan.PostMergeLevel, plan.TestingStrategy, plan.SettingsVersion);
@@ -186,7 +196,8 @@ public sealed partial class MergeIntoDevelopRunner
         var guard = fast && IntegrationBackendGuardCheck.IsEnabled(_configuration)
             && (changed is null || IntegrationBackendGuardCheck.AppliesTo(worktree, changed))
                 ? _git.GetCommitTree(worktree, sha) ?? string.Empty : null;
-        if (changed is null || guard is null && !PreDevelopBuildGate.AppliesTo(profile, changed, worktree))
+        if (changed is null || guard is null && (!PreDevelopBuildGate.AppliesTo(profile, changed, worktree)
+                || DocumentsOnlySkipReason(request.Project, "develop", worktree, sha, changed) is not null))
             return null;
 
         var reuse = DecideGateReuse(request.Project, worktree, "develop", request.JobFolderPath, sha, parent,
@@ -229,7 +240,7 @@ public sealed partial class MergeIntoDevelopRunner
             : FreeBridgeSlots();
         lock (_stackedSlotsLock)
         {
-            if (_deploySwitchUntil > _gateTime.GetUtcNow() || free <= _stackedSlotsReserved
+            if (IsSpeculativeAdmissionHeld || free <= _stackedSlotsReserved
                 || _stackedPullGates?.HasRestartFence(_configuration?["RemoteGate:Host"] ?? "") == true)
                 return false;
             var dispatch = _stackedGateSlots?.TryBeginDispatch($"speculation-{Guid.NewGuid():N}");
@@ -258,7 +269,7 @@ public sealed partial class MergeIntoDevelopRunner
     }
 
     private async Task<BuildTestGateResult> GateStackedCandidateAsync(string root, StackedIntegrationItem item,
-        string sha, SpeculativeGatePlan plan, CancellationToken ct)
+        string parent, string sha, SpeculativeGatePlan plan, CancellationToken ct)
     {
         var (request, sequence) = item;
         ct.ThrowIfCancellationRequested();
@@ -268,16 +279,11 @@ public sealed partial class MergeIntoDevelopRunner
         var (timeout, source) = ResolveGateTimeout(request.Project, _preDevelopTimeout);
         long acquiredAtTicks = 0;
         var result = await _preDevelopBuildGate!.RunAsync(
-            new BuildTestGateRequest(root, sha, StackedGateId)
+            IntegrationGateRequest(root, sha, StackedGateId, request.Project, request.JobId,
+                null, "develop", source, holdsLane: true) with
             {
-                Project = request.Project,
-                JobId = request.JobId,
-                Lane = TaskStates.Completed,
-                SubjectRef = "develop",
+                DiffBaseSha = parent,
                 TestExecution = TestExecutionFor(request.Project),
-                QueueWaitTimeout = BatchIntegrationReservationService.IntegrationGateQueueCap,
-                InfrastructureTimeout = ResolveGateInfrastructureTimeout(),
-                TimeoutBudgetSource = source,
                 BackendGuardTree = plan.GuardTree,
                 CoveredRequirements = plan.Reuse.Reused ? plan.Reuse.CoveredRequirements : [],
                 UseBackendGuardBuild = plan.Reuse.Reused,
@@ -327,7 +333,8 @@ public sealed partial class MergeIntoDevelopRunner
             return (InvalidateStackedCandidate(), null);
 
         IntegrationGateReceipts.Record(folder, IntegrationGateJournal.PreDevelopBuildGateStep, gate, _timeline,
-            mergeLockWaitMs: _mergeLockWaitMs.Value);
+            mergeLockWaitMs: _mergeLockWaitMs.Value, deliverySha: delivery.ExpectedResultSha,
+            fallbackQuarantineUnproven: _fallbackQuarantineUnproven.Value);
         IntegrationLaneEvents.Append(folder, project, jobId, "gate-finished",
             level: candidate.PostMergeLevel, durationMs: gate.DurationMs, queueWaitMs: gate.GateQueueWaitMs,
             outcome: gate.Verdict.ToString(), reason: gate.Reason, receipt: sha,

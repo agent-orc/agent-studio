@@ -1,8 +1,9 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { api } from '../helpers/api';
 import { createJob, getJob, moveJob } from '../helpers/jobs';
+import { openPane } from '../helpers/task-panes';
 
 interface WatchPath { path: string; name?: string }
 
@@ -13,12 +14,15 @@ async function pickWatchPath(): Promise<string> {
 }
 
 /**
- * When a task is in progress (state "3-progress") the detail view's inspector
- * must default to the Aktivität (activity) tab so the user sees live CLI
- * output rather than a stale protocol from an earlier run.
+ * When a task is in progress (state "3-progress") the task detail opens on its
+ * Runs pane with the Activity transcript, so the user sees live CLI output
+ * rather than a stale result from an earlier run (AGT-5021: the inspector
+ * tabs became the Runs and Result panes).
  */
+const paneTab = (page: Page, pane: string) => page.getByTestId(`task-pane-tab-${pane}`);
+
 test.describe('Detail inspector — default tab', () => {
-  test('in-progress job defaults to the Aktivität tab', async ({ page }) => {
+  test('in-progress job defaults to the Runs pane with Activity', async ({ page }) => {
     const watchPath = await pickWatchPath();
     const job = await createJob({
       title: `default-tab-progress-${Date.now()}`,
@@ -34,12 +38,12 @@ test.describe('Detail inspector — default tab', () => {
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
 
       const activityTab = page.getByTestId('inspector-tab-activity');
-      const protocolTab = page.getByTestId('inspector-tab-protocol');
       await expect(activityTab).toBeVisible({ timeout: 10_000 });
 
-      // Activity tab must be the active one for an in-progress job.
+      // Runs (with Activity) must be the open pane for an in-progress job.
+      await expect(paneTab(page, 'runs')).toHaveAttribute('aria-selected', 'true');
       await expect(activityTab).toHaveClass(/pane-tab--active/);
-      await expect(protocolTab).not.toHaveClass(/pane-tab--active/);
+      await expect(page.getByTestId('inspector-tab-protocol')).toHaveCount(0);
 
       await page.screenshot({
         path: 'test-results/inspector-tab-default-progress.png',
@@ -53,7 +57,7 @@ test.describe('Detail inspector — default tab', () => {
     }
   });
 
-  test('non-progress job without summary still defaults to Aktivität', async ({ page }) => {
+  test('a Ready job without a summary opens on its Brief, with Activity one pane away', async ({ page }) => {
     const watchPath = await pickWatchPath();
     const job = await createJob({
       title: `default-tab-ready-${Date.now()}`,
@@ -67,11 +71,10 @@ test.describe('Detail inspector — default tab', () => {
     try {
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
 
-      const activityTab = page.getByTestId('inspector-tab-activity');
-      await expect(activityTab).toBeVisible({ timeout: 10_000 });
-
-      // No status.md yet → activity is the only meaningful tab to land on.
-      await expect(activityTab).toHaveClass(/pane-tab--active/);
+      // Nothing ran yet: the brief is what there is to read.
+      await expect(paneTab(page, 'brief')).toHaveAttribute('aria-selected', 'true', { timeout: 10_000 });
+      await openPane(page, 'runs');
+      await expect(page.getByTestId('inspector-tab-activity')).toHaveClass(/pane-tab--active/);
     } finally {
       await api(
         `/api/tasks/${encodeURIComponent(job.id)}?watchPath=${encodeURIComponent(watchPath)}`,
@@ -82,12 +85,12 @@ test.describe('Detail inspector — default tab', () => {
 
   /**
    * Regression: a job sitting in 2-ready/4-review with a stale status.md from
-   * a previous run lands on Protokoll. When the runner picks it up (or the
-   * user starts/continues), state flips to 3-progress while the detail view
-   * is already open — the tab must demote to Aktivität so the live CLI log
-   * is visible, instead of leaving the user staring at a stale summary.
+   * a previous run lands on Result. When the runner picks it up (or the user
+   * starts/continues), state flips to 3-progress while the detail view is
+   * already open, the detail must move to Runs so the live CLI log is
+   * visible, instead of leaving the user staring at a stale summary.
    */
-  test('open job demotes Protokoll → Aktivität when state transitions to 3-progress', async ({ page }) => {
+  test('open job moves from Result to Runs when state transitions to 3-progress', async ({ page }) => {
     const watchPath = await pickWatchPath();
     const job = await createJob({
       title: `default-tab-transition-${Date.now()}`,
@@ -112,13 +115,10 @@ test.describe('Detail inspector — default tab', () => {
     try {
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
 
-      const activityTab = page.getByTestId('inspector-tab-activity');
-      const protocolTab = page.getByTestId('inspector-tab-protocol');
-      await expect(protocolTab).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('inspector-tab-protocol')).toBeVisible({ timeout: 10_000 });
 
-      // Initial state: stale summary → Protokoll is active.
-      await expect(protocolTab).toHaveClass(/pane-tab--active/);
-      await expect(activityTab).not.toHaveClass(/pane-tab--active/);
+      // Initial state: stale summary → Result is the open pane.
+      await expect(paneTab(page, 'result')).toHaveAttribute('aria-selected', 'true');
 
       await page.screenshot({
         path: 'test-results/inspector-tab-transition-before.png',
@@ -129,9 +129,9 @@ test.describe('Detail inspector — default tab', () => {
       // while the detail view is already open.
       await moveJob(job.id, watchPath, '3-progress');
 
-      // Tab must auto-demote to Aktivität within the next detail-refresh tick.
-      await expect(activityTab).toHaveClass(/pane-tab--active/, { timeout: 10_000 });
-      await expect(protocolTab).not.toHaveClass(/pane-tab--active/);
+      // The detail must move to Runs within the next detail-refresh tick.
+      await expect(paneTab(page, 'runs')).toHaveAttribute('aria-selected', 'true', { timeout: 10_000 });
+      await expect(page.getByTestId('inspector-tab-activity')).toHaveClass(/pane-tab--active/);
 
       await page.screenshot({
         path: 'test-results/inspector-tab-transition-after.png',
@@ -146,11 +146,10 @@ test.describe('Detail inspector — default tab', () => {
   });
 
   /**
-   * If the user has explicitly picked Protokoll, the auto-demote on state
-   * transition must respect that choice and NOT switch them to Aktivität.
-   * Mirrors the userTouchedInspectorTab guard on the activity → protocol side.
+   * If the user has explicitly picked Result, the move on state transition
+   * must respect that choice and NOT switch them to Runs.
    */
-  test('manual Protokoll choice survives a transition into 3-progress', async ({ page }) => {
+  test('manual Result choice survives a transition into 3-progress', async ({ page }) => {
     const watchPath = await pickWatchPath();
     const job = await createJob({
       title: `default-tab-manual-${Date.now()}`,
@@ -172,24 +171,20 @@ test.describe('Detail inspector — default tab', () => {
     try {
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
 
-      const activityTab = page.getByTestId('inspector-tab-activity');
-      const protocolTab = page.getByTestId('inspector-tab-protocol');
-      await expect(protocolTab).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('inspector-tab-protocol')).toBeVisible({ timeout: 10_000 });
 
-      // User toggles to Aktivität and back to Protokoll — second click marks
+      // User switches to Runs and back to Result, the second click marks
       // the choice as user-driven.
-      await activityTab.click();
-      await expect(activityTab).toHaveClass(/pane-tab--active/);
-      await protocolTab.click();
-      await expect(protocolTab).toHaveClass(/pane-tab--active/);
+      await openPane(page, 'runs');
+      await openPane(page, 'result');
 
       await moveJob(job.id, watchPath, '3-progress');
 
       // Manual choice must be respected — give the detail-effect a couple of
-      // refresh cycles to (not) demote.
+      // refresh cycles to (not) switch.
       await page.waitForTimeout(5_000);
-      await expect(protocolTab).toHaveClass(/pane-tab--active/);
-      await expect(activityTab).not.toHaveClass(/pane-tab--active/);
+      await expect(paneTab(page, 'result')).toHaveAttribute('aria-selected', 'true');
+      await expect(page.getByTestId('inspector-tab-activity')).toHaveCount(0);
     } finally {
       await api(
         `/api/tasks/${encodeURIComponent(job.id)}?watchPath=${encodeURIComponent(watchPath)}`,

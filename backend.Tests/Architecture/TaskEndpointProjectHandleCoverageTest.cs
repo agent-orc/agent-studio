@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 using Xunit;
 using AgentStudio.TestSupport;
 
-namespace AgentStudio.Tests;
+namespace AgentStudio.Tests.Architecture;
 
 /// <summary>
 /// Phase 2b completeness guard (ASS-1760). Every task HTTP endpoint handler that
@@ -21,6 +21,7 @@ namespace AgentStudio.Tests;
 /// fails loudly the moment a new handler is added with a bare <c>watchPath</c>.
 /// </para>
 /// </summary>
+[Trait("Category", "Guard")]
 public class TaskEndpointProjectHandleCoverageTest
 {
     // A minimal-API handler is registered by group.Map{Get,Post,Put,Delete,Patch}(.

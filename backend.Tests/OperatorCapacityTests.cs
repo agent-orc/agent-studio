@@ -115,7 +115,7 @@ public sealed class OperatorCapacityTests
             fallback.Set(new CliModelRouteProfile
             {
                 CliType = CliTypes.Claude, PrimaryModel = "claude-sonnet-5",
-                FallbackCliType = CliTypes.Codex, FallbackModel = "gpt-6-sol", FallbackThinkingLevel = "medium",
+                FallbackCliType = CliTypes.Codex, FallbackModel = "gpt-6.2-sol", FallbackThinkingLevel = "medium",
             });
             var ledger = new CountingLedger();
             var selection = new ModelSelectionService(
@@ -134,7 +134,7 @@ public sealed class OperatorCapacityTests
             var forecast = OperatorCapacityEndpoints.Forecast(selection, null, card, [card], now);
 
             Assert.Equal(QuotaAdmissionOutcome.LaunchFallback, forecast.Plan.Outcome);
-            Assert.Equal((CliTypes.Codex, "gpt-6-sol"), (forecast.Plan.CliType, forecast.Plan.Model));
+            Assert.Equal((CliTypes.Codex, "gpt-6.2-sol"), (forecast.Plan.CliType, forecast.Plan.Model));
             Assert.Equal("claude-sonnet-5", forecast.Configured.Model);
             Assert.Equal(0, ledger.Records);
             // The same question as a real launch writes the switch receipt, so the zero above is the preview.

@@ -1,0 +1,11 @@
+@if (rows().length) {
+  <ul aria-label="Environment repository paths">
+    @for (row of rows(); track row.path) {
+      <li><code>
+        @for (segment of row.segments; track $index) {
+          <ng-container>{{ segment }}<wbr></ng-container>
+        }
+      </code></li>
+    }
+  </ul>
+}

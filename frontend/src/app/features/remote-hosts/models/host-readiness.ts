@@ -7,7 +7,7 @@ export interface HostReadiness {
   action: string;
 }
 
-function ready(capability: RemoteHostCapabilityHealth): boolean {
+export function capabilityReady(capability: RemoteHostCapabilityHealth): boolean {
   return capability.isFresh && capability.advertisedStatus === 'ready'
     && capability.healthState === 'healthy';
 }
@@ -51,7 +51,7 @@ export function hostReadiness(host: RemoteHost, now: number): HostReadiness {
   const needed = role === 'review' ? ['executor:review'] : ['executor:coding', 'git:push'];
   for (const key of needed) {
     const capability = capabilities.find(item => item.key === key);
-    if (!capability || !ready(capability)) return {
+    if (!capability || !capabilityReady(capability)) return {
       state: 'connected',
       reason: capability && !capability.isFresh
         ? `${key} advertisement is stale.`
@@ -62,7 +62,7 @@ export function hostReadiness(host: RemoteHost, now: number): HostReadiness {
     };
   }
   const provider = capabilities.filter(item => item.key.startsWith('provider-auth:'));
-  if (!provider.some(ready)) return {
+  if (!provider.some(capabilityReady)) return {
     state: 'connected', reason: provider[0]?.reason || provider[0]?.detail || 'No fresh provider authentication.',
     action: 'Sign in to a provider as the runner service user, then refresh capabilities.',
   };

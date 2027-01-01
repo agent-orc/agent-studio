@@ -36,12 +36,38 @@ internal static class DocsRegistration
         registrations.AddSingleton<WorkbenchChangeNotifier>();
         registrations.AddSingleton<IWorkbenchSpawnedCardCleanup, WorkbenchSpawnedCardCleanup>();
         registrations.AddSingleton<WorkbenchDecisionService>();
+        registrations.AddSingleton<DecisionCardStartService>();
+        registrations.AddSingleton<DecisionProgressService>();
         registrations.AddSingleton<WorkbenchRevisionRoundService>();
         registrations.AddSingleton<WorkbenchPromotionService>();
         registrations.AddSingleton<WorkbenchReviewService>();
         registrations.AddSingleton<WorkbenchTagService>();
-        // AGT-4768: goal objects in docs/goals/ and the Dossier goals[] link.
-        registrations.AddSingleton<AgentStudio.Goals.GoalService>();
+        // AGT-4768: goal objects and the Dossier goals[] link; AGT-4983: the goal files live
+        // in the installation data repository.
+        AgentStudio.StudioData.StudioProjectDataRegistration.AddStudioProjectData(
+            registrations, publicDemoExecutionProfile, registrationOrder);
+        registrations.AddSingleton(sp => new AgentStudio.Goals.GoalService(sp.GetRequiredService<TaskScannerService>(),
+            sp.GetRequiredService<ProjectRegistry>(), sp.GetRequiredService<ProjectDocsService>(),
+            sp.GetRequiredService<AgentStudio.TeamMembers.TeamMemberCatalogue>(),
+            sp.GetRequiredService<AgentStudio.StudioData.StudioProjectData>(), sp.GetService<TimeProvider>(),
+            sp.GetService<AgentStudio.TeamMembers.TeamMemberReportStore>(), sp.GetService<AgentStudio.TeamMembers.TeamMemberActivationStore>(),
+            sp.GetService<AgentStudio.TeamMembers.TeamMemberGoalDecisionStore>(),
+            sp.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>(),
+            sp.GetService<ILogger<AgentStudio.Goals.GoalService>>(),
+            // AGT-5279: a reached goal milestone proposes its chronicle milestone.
+            sp.GetService<AgentStudio.Goals.IGoalChronicle>(),
+            // AGT-5558: the page of a goal follows it into the archive and back.
+            sp.GetRequiredService<DocumentStateService>()));
+        // AGT-5282: the computed Outcome state (owner decision E3).
+        registrations.AddSingleton(sp => new AgentStudio.Goals.GoalStateService(sp.GetRequiredService<AgentStudio.Goals.GoalService>(),
+            sp.GetRequiredService<TaskScannerService>(), sp.GetRequiredService<ProjectRegistry>(),
+            sp.GetRequiredService<TimelineLog>(), sp.GetRequiredService<AgentStudio.DecisionRecords.StudioDecisionStore>(),
+            sp.GetService<TimeProvider>(), sp.GetService<AgentStudio.Gates.BatchGateStore>(), sp.GetRequiredService<AgentStudio.Goals.GoalJournalStore>()));
+        // AGT-5281: the paused-goal facts of the pickup paths.
+        registrations.AddSingleton<AgentStudio.Goals.GoalPauseReader>();
+        // AGT-5284: the goal journal over derived records and the stored authored entries.
+        registrations.AddSingleton<AgentStudio.Goals.GoalJournalStore>();
+        registrations.AddSingleton<AgentStudio.Goals.GoalJournal>();
         registrations.AddSingleton<WorkbenchGoalService>();
         registrations.AddSingleton<WorkbenchLifecycleService>();
         registrations.AddSingleton<DocumentStateService>();
@@ -49,6 +75,9 @@ internal static class DocsRegistration
         registrations.AddSingleton<DocumentDecisionAcceptance>();
         if (!underTestHost && !publicDemoExecutionProfile)
             registrationOrder.Add(1560, () => registrations.AddHostedService(services => services.GetRequiredService<DocumentDecisionAcceptance>()));
+        // AGT-5558: repeats a page move that failed or was interrupted after its goal commit.
+        if (!underTestHost && !publicDemoExecutionProfile)
+            registrationOrder.Add(1565, () => registrations.AddHostedService<AgentStudio.Goals.GoalPageReconciler>());
 
         // Wiki-grading maintenance run (AGT-2051): the maintenance-model default (its own
         // config class in the CLI-management area), the companion sidecar writer, the

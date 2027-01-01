@@ -4,7 +4,14 @@ namespace AgentRunner;
 
 internal static class CodexReviewCheckoutFailure
 {
-    public static bool HasFailureHint(ProcessResult raw)
+    public static bool HasFailureHint(ProcessResult raw) => NamespaceFailure(raw) is not null;
+
+    // A command can fail inside a successful Codex turn. Some CLI versions
+    // also print the denial directly and then exit zero with a blocked card.
+    public static string? ResultsFailure(ProcessResult raw, bool blocked)
+        => NamespaceFailure(raw) ?? (blocked ? ReadNamespaceError(raw.StdErr) : null);
+
+    private static string? NamespaceFailure(ProcessResult raw)
     {
         foreach (var line in raw.StdOut.Split('\n'))
         {
@@ -21,7 +28,7 @@ internal static class CodexReviewCheckoutFailure
                     || exitCode.ValueKind != JsonValueKind.Number || !exitCode.TryGetInt32(out var code) || code == 0
                     || !item.TryGetProperty("aggregated_output", out var output) || output.ValueKind != JsonValueKind.String)
                     continue;
-                if (ReadNamespaceError(output.GetString()!) is not null) return true;
+                if (ReadNamespaceError(output.GetString()!) is { } error) return error;
             }
             catch (JsonException)
             {
@@ -30,7 +37,7 @@ internal static class CodexReviewCheckoutFailure
             }
         }
 
-        return !raw.Success && ReadNamespaceError(raw.StdErr) is not null;
+        return !raw.Success ? ReadNamespaceError(raw.StdErr) : null;
     }
 
     public static string? ReadNamespaceError(string output)

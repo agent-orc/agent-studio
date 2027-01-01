@@ -15,8 +15,14 @@ export class TerminalSignInRouteService {
       const next = terminalSignInFromHash(window.location.hash);
       if (next) this.request.set(next);
     };
+    // popstate fires before hashchange; reading the hash there as well sees the
+    // link before the shell can replace the route of the view it leaves.
+    window.addEventListener('popstate', follow);
     window.addEventListener('hashchange', follow);
-    inject(DestroyRef).onDestroy(() => window.removeEventListener('hashchange', follow));
+    inject(DestroyRef).onDestroy(() => {
+      window.removeEventListener('popstate', follow);
+      window.removeEventListener('hashchange', follow);
+    });
   }
 
   /** Leaves the page for the board. */

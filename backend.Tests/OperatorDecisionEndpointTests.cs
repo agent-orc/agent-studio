@@ -113,6 +113,37 @@ public sealed class OperatorDecisionEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task A_pending_release_is_offered_to_a_person_with_the_right_and_leaves_the_list_once_released()
+    {
+        // The archived card can still be released, so it counts as well.
+        WriteCard("alpha", "ALPHA-1", TaskStates.Archive);
+        WriteCard("alpha", "ALPHA-2", TaskStates.Ready, waitsForReleaseOf: "ALPHA-1");
+        using var factory = BuildFactory();
+        using var owner = Client(factory, Login(factory));
+        using var viewer = Client(factory, ViewerLogin(factory, "alpha"));
+        using var token = BearerClient(factory, Token(factory, "alpha operator", StudioRoles.Operator, "alpha"));
+        static bool Pending(OperatorAttentionItem item) => item.Type == OperatorDecisionTypes.ReleasePending;
+        await WaitUntilAttention(factory, owner, list => list.Items.Any(Pending));
+
+        var offered = Assert.Single((await Attention(owner)).Items, Pending);
+        Assert.Equal("ALPHA-1", offered.CardKey);
+        Assert.True(offered.PendingRelease!.CanRelease);
+        Assert.Equal("ALPHA-2", Assert.Single(offered.PendingRelease.WaitingCards).Key);
+        var route = $"/api/tasks/{offered.PendingRelease.JobId}/release?watchPath={Uri.EscapeDataString(offered.PendingRelease.WatchPath)}";
+        foreach (var refused in new[] { viewer, token })
+        {
+            Assert.False(Assert.Single((await Attention(refused)).Items, Pending).PendingRelease!.CanRelease);
+            Assert.Equal(HttpStatusCode.Forbidden, (await refused.PutAsJsonAsync(route, new { released = true })).StatusCode);
+        }
+        Assert.Single((await Attention(owner)).Items, Pending);
+
+        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(route, new { released = true })).StatusCode);
+
+        // No sweep in between: the cached facts still hold the item.
+        Assert.DoesNotContain((await Attention(owner)).Items, Pending);
+    }
+
+    [Fact]
     public async Task Dismissal_checks_each_project_and_audits_the_operator_token_and_reason()
     {
         using var factory = BuildFactory();
@@ -383,6 +414,51 @@ public sealed class OperatorDecisionEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task Only_the_Owner_takes_a_held_card_over_and_waits_for_the_claim_gate()
+    {
+        using var factory = BuildFactory();
+        using var holder = BearerClient(factory, Token(factory, "first operator", StudioRoles.Operator, "alpha"));
+        using var other = BearerClient(factory, Token(factory, "second operator", StudioRoles.Operator, "alpha"));
+        using var owner = Client(factory, Login(factory));
+        const string path = "/api/tasks/alpha-backlog/attention?project=alpha";
+        var store = factory.Services.GetRequiredService<AgentStudio.Operator.OperatorCoordinationStore>();
+        var card = factory.Services.GetRequiredService<TaskScannerService>().FindJob("alpha-backlog")!;
+        int Handoffs() => store.Read(null, 0, kind: "handoff").Count(entry => entry.CardKeys.Contains(card.TaskKey));
+        using (var first = await holder.PostAsync(path, null)) Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var held = store.Current(card.TaskKey)!.Holder;
+
+        using (var refused = await other.PostAsync(path, null))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            var body = await Json(refused);
+            Assert.Equal(("attention-held", held),
+                (body.GetProperty("error").GetString(), body.GetProperty("holder").GetString()));
+        }
+
+        Task<HttpResponseMessage> takeover;
+        await AgentStudio.RunnerProtocol.LeaseEndpoints.ClaimGate.WaitAsync();
+        try
+        {
+            takeover = owner.PostAsync(path, null);
+            await Task.WhenAny(takeover, Task.Delay(500));
+            // A write of the holder that passed its lease check ends first.
+            Assert.False(takeover.IsCompleted);
+            Assert.Equal(held, store.Current(card.TaskKey)!.Holder);
+            Assert.Equal(0, Handoffs());
+        }
+        finally { AgentStudio.RunnerProtocol.LeaseEndpoints.ClaimGate.Release(); }
+
+        using (var taken = await takeover) Assert.Equal(HttpStatusCode.OK, taken.StatusCode);
+        Assert.NotEqual(held, store.Current(card.TaskKey)!.Holder);
+        Assert.Equal(1, Handoffs());
+        // The Owner's own lease is renewed without another handoff.
+        using (var renewed = await owner.PostAsync(path, null)) Assert.Equal(HttpStatusCode.OK, renewed.StatusCode);
+        Assert.Equal(1, Handoffs());
+        using var late = await holder.PostAsync(path, null);
+        Assert.Equal(HttpStatusCode.Conflict, late.StatusCode);
+    }
+
+    [Fact]
     public async Task Operator_batch_move_cannot_bypass_card_attention()
     {
         using var factory = BuildFactory();
@@ -555,13 +631,27 @@ public sealed class OperatorDecisionEndpointTests : IDisposable
         return factory;
     }
 
-    private void WriteCard(string project, string id, string state)
+    private static (string Session, string Csrf) ViewerLogin(WebApplicationFactory<Program> factory, string project)
+    {
+        var store = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var ownerId = store.ListUsers().Single(user => user.Username == "first.owner").Id;
+        var invite = store.InviteUser(new InviteUserRequest("alpha.viewer", "alpha.viewer", "", null,
+            [new IamGrantRequest(IamRoles.Viewer, IamScope.ForProject(project))]), ownerId);
+        var accepted = store.AcceptInvitation(new AcceptInvitationRequest(invite.Token, Password));
+        return (accepted.SessionToken, accepted.CsrfToken);
+    }
+
+    private void WriteCard(string project, string id, string state, string? waitsForReleaseOf = null)
     {
         var card = Path.Combine(ProjectPath(project), state, id);
         Directory.CreateDirectory(card);
         File.WriteAllText(Path.Combine(card, "task.json"), JsonSerializer.Serialize(new
         {
             id, key = id, title = id, state, order = 1, agent = "codex", kind = "task",
+            references = new
+            {
+                dependsOn = waitsForReleaseOf is null ? Array.Empty<object>() : [new { key = waitsForReleaseOf, releaseGate = true }],
+            },
         }));
         File.WriteAllText(Path.Combine(card, "prompt.md"), "Fixture card.");
     }

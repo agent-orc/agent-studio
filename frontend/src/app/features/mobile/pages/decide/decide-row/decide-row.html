@@ -1,0 +1,7 @@
+<span class="m-face m-face--chat" aria-hidden="true"><svg viewBox="0 0 24 24"><path [attr.d]="icon()" /></svg></span>
+<div>
+  <h3><a appMobileLink="decide" [subPath]="[item().occurrenceId]" (opening)="list.startWalk(item())">{{ item().title }}</a></h3>
+  <p>{{ text() }}</p>
+</div>
+@if (cardKey(); as key) { <app-mobile-decide-card-link [cardKey]="key" [title]="item().title" /> }
+@else { <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg> }

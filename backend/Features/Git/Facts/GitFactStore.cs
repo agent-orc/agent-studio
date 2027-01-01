@@ -140,11 +140,11 @@ public sealed partial class GitFactStore
 
     /// <summary>
     /// Publishes one repository generation in one transaction: the generation
-    /// row (the pointer: it becomes the only <c>current</c> row), the
-    /// repository mapping and configuration, and every card row. A publish
-    /// whose producer epoch is lower than the stored one is rejected and
-    /// writes nothing. <paramref name="beforeCommit"/> is a test seam that runs
-    /// inside the open transaction.
+    /// row (the pointer: it becomes the only live row), the repository mapping
+    /// and configuration, and the card rows that differ from the stored ones. A
+    /// publish whose producer epoch is lower than the stored one is rejected
+    /// and writes nothing. <paramref name="beforeCommit"/> is a test seam that
+    /// runs inside the open transaction.
     /// </summary>
     internal GitFactPublishResult Publish(GitFactPublication publication, Action? beforeCommit = null)
     {
@@ -153,6 +153,9 @@ public sealed partial class GitFactStore
             if (!EnsureOpen()) return new GitFactPublishResult(GitFactPublishOutcome.StoreUnavailable, 0, 0);
             var repository = publication.Repository;
             var generation = publication.Generation;
+            // Taken out until the commit: after any other exit the next publish
+            // compares with the stored rows again.
+            _storedCardRows.Remove(repository.RepoId, out var known);
             using var connection = Connect(_path!);
             using var transaction = connection.BeginTransaction(deferred: false);
             var storedEpoch = Scalar(connection, transaction, """
@@ -165,19 +168,19 @@ public sealed partial class GitFactStore
                 return new GitFactPublishResult(GitFactPublishOutcome.RejectedStaleEpoch, 0, storedEpoch);
             }
 
-            var next = 1 + Scalar(connection, transaction,
+            var previous = Scalar(connection, transaction,
                 "SELECT COALESCE(MAX(generation), 0) FROM git_ref_generations WHERE repo_id = $repo",
                 ("$repo", repository.RepoId));
+            var next = previous + 1;
             Execute(connection, transaction,
-                "UPDATE git_ref_generations SET state = $superseded WHERE repo_id = $repo AND state = $current",
-                ("$superseded", GitFactStoreSchema.SupersededGeneration),
-                ("$current", GitFactStoreSchema.CurrentGeneration), ("$repo", repository.RepoId));
+                $"UPDATE git_ref_generations SET state = $superseded WHERE repo_id = $repo AND {IsLiveGeneration}",
+                ("$superseded", GitFactStoreSchema.SupersededGeneration), ("$repo", repository.RepoId));
             Execute(connection, transaction, """
                 INSERT INTO git_ref_generations (repo_id, generation, ref_object_ids, ref_fingerprint,
                   config_generation, settings_version, task_input_signature, input_version,
                   producer_id, producer_epoch, published_at, state)
                 VALUES ($repo, $generation, $refs, $fingerprint, $configGeneration, $settings, $tasks,
-                  $input, $producer, $epoch, $published, $current)
+                  $input, $producer, $epoch, $published, $state)
                 """,
                 ("$repo", repository.RepoId), ("$generation", next),
                 ("$refs", JsonSerializer.Serialize(generation.RefObjectIds, Json)),
@@ -185,7 +188,7 @@ public sealed partial class GitFactStore
                 ("$settings", generation.SettingsVersion), ("$tasks", generation.TaskInputSignature),
                 ("$input", generation.InputVersion), ("$producer", generation.ProducerId),
                 ("$epoch", generation.ProducerEpoch), ("$published", generation.PublishedAt.ToUnixTimeMilliseconds()),
-                ("$current", GitFactStoreSchema.CurrentGeneration));
+                ("$state", GitFactStoreSchema.IncrementalGeneration));
             Execute(connection, transaction,
                 "DELETE FROM git_ref_generations WHERE repo_id = $repo AND generation <= $oldest",
                 ("$repo", repository.RepoId), ("$oldest", next - GitFactStoreSchema.RetainedGenerations - 1));
@@ -208,28 +211,16 @@ public sealed partial class GitFactStore
                 ("$sources", repository.Config is null ? null : SerializeSources(repository.Config)),
                 ("$configGeneration", repository.ConfigGeneration), ("$producer", generation.ProducerId),
                 ("$epoch", generation.ProducerEpoch), ("$now", Now()));
-            Execute(connection, transaction, "DELETE FROM card_git_facts WHERE repo_id = $repo",
-                ("$repo", repository.RepoId));
-            using (var insert = Command(connection, transaction, """
-                INSERT INTO card_git_facts (repo_id, task_key, input_signature, generation, facts, error_code)
-                VALUES ($repo, $key, $signature, $generation, $facts, $error)
-                """, ("$repo", repository.RepoId), ("$key", ""), ("$signature", ""),
-                ("$generation", next), ("$facts", null), ("$error", null)))
-            {
-                foreach (var card in publication.Cards)
-                {
-                    insert.Parameters["$key"].Value = card.TaskKey;
-                    insert.Parameters["$signature"].Value = card.InputSignature;
-                    insert.Parameters["$facts"].Value = (object?)card.Facts ?? DBNull.Value;
-                    insert.Parameters["$error"].Value = (object?)card.ErrorCode ?? DBNull.Value;
-                    insert.ExecuteNonQuery();
-                }
-            }
+            var stored = known is not null && GitCardRowPolicy.TrustsKeptHashes(known.Generation, previous)
+                ? known.Hashes : ReadCardRowHashes(connection, transaction, repository.RepoId);
+            var rows = WriteCardRows(connection, transaction, repository.RepoId, next, publication.Cards, stored);
             // S3: the card facts of this run commit with the generation pointer.
             if (publication.CardFacts is { } cardFacts) WriteCardFacts(connection, transaction, cardFacts, next);
             beforeCommit?.Invoke();
             transaction.Commit();
-            return new GitFactPublishResult(GitFactPublishOutcome.Published, next, storedEpoch);
+            _storedCardRows[repository.RepoId] = new StoredCardRows(next, rows.Hashes);
+            return new GitFactPublishResult(GitFactPublishOutcome.Published, next, storedEpoch,
+                rows.Writes.Count, rows.Deletes.Count);
         }
     }
 
@@ -240,13 +231,15 @@ public sealed partial class GitFactStore
         {
             if (!EnsureOpen()) return null;
             using var connection = Connect(_path!);
+            // One read snapshot, so the card rows belong to the generation.
+            using var transaction = connection.BeginTransaction(deferred: true);
             GitRefGeneration? generation = null;
-            using (var command = Command(connection, null, """
+            using (var command = Command(connection, transaction, $"""
                 SELECT generation, ref_object_ids, ref_fingerprint, config_generation, settings_version,
                   task_input_signature, input_version, producer_id, producer_epoch, published_at
-                FROM git_ref_generations WHERE repo_id = $repo AND state = $current
+                FROM git_ref_generations WHERE repo_id = $repo AND {IsLiveGeneration}
                 ORDER BY generation DESC LIMIT 1
-                """, ("$repo", repoId), ("$current", GitFactStoreSchema.CurrentGeneration)))
+                """, ("$repo", repoId)))
             using (var reader = command.ExecuteReader())
             {
                 if (reader.Read())
@@ -262,7 +255,7 @@ public sealed partial class GitFactStore
             if (generation is null) return null;
 
             GitRepositoryFacts? repository = null;
-            using (var command = Command(connection, null, """
+            using (var command = Command(connection, transaction, """
                 SELECT canonical_root, workspace_root, origin_url, config_signature, config_sources,
                   config_generation
                 FROM git_repositories WHERE repo_id = $repo
@@ -282,10 +275,10 @@ public sealed partial class GitFactStore
             if (repository is null) return null;
 
             var cards = new List<CardGitFactRow>();
-            using (var command = Command(connection, null, """
+            using (var command = Command(connection, transaction, """
                 SELECT task_key, input_signature, facts, error_code FROM card_git_facts
-                WHERE repo_id = $repo AND generation = $generation
-                """, ("$repo", repoId), ("$generation", generation.Generation)))
+                WHERE repo_id = $repo
+                """, ("$repo", repoId)))
             using (var reader = command.ExecuteReader())
             {
                 while (reader.Read())
@@ -517,7 +510,8 @@ internal sealed record GitFactSnapshot(GitRepositoryFacts Repository, GitRefGene
 
 internal enum GitFactPublishOutcome { Published, RejectedStaleEpoch, StoreUnavailable }
 
-internal sealed record GitFactPublishResult(GitFactPublishOutcome Outcome, long Generation, long StoredEpoch);
+internal sealed record GitFactPublishResult(GitFactPublishOutcome Outcome, long Generation, long StoredEpoch,
+    int CardRowsWritten = 0, int CardRowsDeleted = 0);
 
 internal sealed record GitProducerHealth(
     string RepoId,

@@ -29,7 +29,9 @@ public sealed partial class RemoteReviewAuthorityTests
         Assert.Equal("empty", empty.Status);
         Assert.Equal(ReviewClaimEmptyReasons.UnclaimablePlanRequirements, empty.Reason);
         Assert.Equal([PrivateReadKey], empty.MissingCapabilities);
-        Assert.Contains("RUNNER_REVIEW_GIT_CREDENTIALS_FILE", empty.Message, StringComparison.Ordinal);
+        Assert.Contains("private repository 'example.invalid/product'", empty.Message, StringComparison.Ordinal);
+        Assert.Contains("Check GitHub App coverage and the enrolled review host's project binding",
+            empty.Message, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -1,0 +1,134 @@
+@use '../../../../styles/mixins' as m;
+
+@include m.action-buttons;
+
+:host {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  color: var(--studio-fg);
+  font-size: var(--studio-mobile-body);
+  line-height: 1.5;
+}
+
+p { margin: 0; }
+
+.btn {
+  min-height: var(--studio-target-coarse-min);
+  font-family: inherit;
+  font-size: var(--studio-font-size-lg);
+  text-decoration: none;
+}
+
+.look {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--studio-spacing-4);
+  padding: var(--studio-spacing-5) var(--studio-spacing-6);
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: minmax(280px, 1fr) minmax(0, 3fr);
+  align-items: start;
+  gap: var(--studio-spacing-4);
+}
+
+.cards__words {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--studio-spacing-4);
+}
+
+// The team in the bar, as high as a touch target without making the bar higher.
+.team {
+  position: relative;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-md);
+}
+
+.team__select {
+  min-width: 0;
+  max-width: 220px;
+  height: var(--studio-target-coarse-min);
+  margin-block: calc(var(--studio-spacing-3) * -1);
+  margin-inline-start: calc(var(--studio-spacing-1) * -1);
+  padding: 0 var(--studio-spacing-5) 0 var(--studio-spacing-1);
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  appearance: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-overflow: ellipsis;
+  cursor: pointer;
+
+  &:hover { color: var(--studio-fg-strong); }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -8px; }
+
+  option {
+    background: var(--studio-bg-surface);
+    color: var(--studio-fg);
+  }
+}
+
+.team__arrow {
+  margin-inline-start: calc(var(--studio-spacing-5) * -1);
+  pointer-events: none;
+}
+
+// Always in view, because the page is longer than a phone.
+.save {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--studio-spacing-2) var(--studio-spacing-4);
+  padding: var(--studio-spacing-3) var(--studio-spacing-6);
+  border-top: 1px solid var(--studio-border);
+  background: var(--studio-bg-surface);
+}
+
+.save__state {
+  min-width: 0;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-lg);
+}
+
+.save__buttons {
+  flex: none;
+  display: flex;
+  gap: var(--studio-spacing-2);
+}
+
+.problem { color: var(--studio-status-danger); }
+
+@media (width < 900px) {
+  .cards { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (width < 768px) {
+  .look { padding: var(--studio-spacing-4); }
+
+  .save {
+    flex-wrap: wrap;
+    padding: var(--studio-spacing-2) var(--studio-spacing-4) calc(var(--studio-spacing-2) + env(safe-area-inset-bottom));
+  }
+
+  .save__state { flex: 1 1 100%; }
+
+  .save__buttons {
+    width: 100%;
+
+    .btn { flex: 1; }
+  }
+}

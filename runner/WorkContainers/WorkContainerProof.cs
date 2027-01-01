@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using AgentRunner.Execution;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner.WorkContainers;
 
@@ -98,15 +100,16 @@ public static class WorkContainerProof
         => RunAsync(options, settings, new CliWorkContainerRuntime(settings.Runtime, settings.Launcher), output, ct);
 
     internal static async Task<int> RunAsync(WorkContainerProofOptions options, WorkContainerSettings settings,
-        IWorkContainerRuntime runtime, TextWriter output, CancellationToken ct, TimeProvider? clock = null)
+        IWorkContainerRuntime runtime, TextWriter output, CancellationToken ct, TimeProvider? clock = null, Func<HostMemory>? readMemory = null)
     {
         Directory.CreateDirectory(options.ReportDirectory);
         var counting = new CountingWorkContainerRuntime(runtime, clock);
-        var executor = new WorkContainerExecutor(counting, settings, clock: clock, log: output.WriteLine);
+        readMemory ??= HostMemory.Read;
+        var executor = new WorkContainerExecutor(counting, settings, readMemory, clock, log: output.WriteLine);
         var isolated = options.WarmRepositoryKey is not null;
         try
         {
-            return await RunProofAsync(options, settings, counting, executor, output, ct);
+            return await RunProofAsync(options, settings, counting, executor, output, readMemory, ct);
         }
         catch (Exception ex) when (isolated && ex is not OutOfMemoryException)
         {
@@ -126,7 +129,7 @@ public static class WorkContainerProof
         "Keep production admission unchanged. Reconcile this pilot with empty authority and retire its disposable runtime. Retain this report.";
 
     private static async Task<int> RunProofAsync(WorkContainerProofOptions options, WorkContainerSettings settings,
-        CountingWorkContainerRuntime counting, WorkContainerExecutor executor, TextWriter output, CancellationToken ct)
+        CountingWorkContainerRuntime counting, WorkContainerExecutor executor, TextWriter output, Func<HostMemory> readMemory, CancellationToken ct)
     {
         var isolated = options.WarmRepositoryKey is not null;
         if (isolated && (options.Parallel != 1 || options.GrantHalfCores != 4 || settings.ProfileMaxHalfCores != 4
@@ -231,7 +234,7 @@ public static class WorkContainerProof
         // 4. Restart reconciliation: build the state a crashed host leaves behind.
         using var restartDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         restartDeadline.CancelAfter(TimeSpan.FromMinutes(5));
-        var resurrections = await ProveReconciliationAsync(counting, executor, settings, options, Attempt, restartDeadline.Token);
+        var resurrections = await ProveReconciliationAsync(counting, executor, settings, options, Attempt, readMemory, restartDeadline.Token);
 
         // 5. N container attempts with verified cleanup.
         var receipts = new ConcurrentBag<(int Index, WorkContainerReceipt Receipt)>();
@@ -410,14 +413,14 @@ public static class WorkContainerProof
     private static async Task<int> ProveReconciliationAsync(
         CountingWorkContainerRuntime runtime, WorkContainerExecutor executor, WorkContainerSettings settings,
         WorkContainerProofOptions options, Func<string, long, string?, IReadOnlyList<string>?, WorkContainerAttempt> attempt,
-        CancellationToken ct)
+        Func<HostMemory> readMemory, CancellationToken ct)
     {
         var drillGrant = new WorkContainerGrant(1, 1, 1);
         async Task<string> Leave(WorkContainerAttempt item, bool waitForExit)
         {
             if (options.WarmRepositoryKey is not null)
                 item = item with { RepositorySource = "", RepositoryKey = options.RepositoryKey };
-            var memory = HostMemory.Read();
+            var memory = readMemory();
             var inventory = await runtime.ListManagedAsync(item.HostId, null, ct);
             var limits = WorkContainerAdmissionPolicy.Decide(drillGrant,
                 new WorkContainerHostBudget(inventory.ReservedHalfCores, memory.AvailableBytes, memory.TotalBytes), settings).Limits
@@ -479,6 +482,31 @@ public static class WorkContainerProof
         return resurrections;
     }
 
+    private static async Task<WorkProcessResult> RunBaselineProcessAsync(
+        ProcessAttemptExecutor executor, int index, ProcessAttemptWork work, CancellationToken ct)
+    {
+        var key = new AttemptExecutionKey($"process-baseline-{index:D3}", "process-baseline", 1);
+        var choice = new AttemptExecutionChoice(AttemptExecutorKinds.Process, CapabilityProtocol.AttemptContainment,
+            ContainmentVerdict.Process.ToString().ToLowerInvariant(), false,
+            "process baseline of the work-container proof.", DateTime.UtcNow);
+        await executor.SubmitAsync(new AttemptExecutionRequest(AttemptExecutionRoles.Verification, key, choice), work, ct);
+        AttemptExecutionStatus status;
+        try { status = await executor.WaitAsync(key, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            await executor.CancelAsync(key, "proof cancelled", CancellationToken.None);
+            throw;
+        }
+        if (status.State != AttemptExecutionState.Exited)
+            throw new InvalidOperationException($"process baseline attempt {index} ended {status.State}: {status.Reason}");
+        var result = await executor.CollectResultAsync(key, ct)
+            ?? throw new InvalidOperationException($"process baseline attempt {index} has no result.");
+        var run = JsonSerializer.Deserialize<WorkProcessResult>(result.Payload, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            ?? throw new InvalidDataException($"process baseline attempt {index} result is empty.");
+        await executor.AcknowledgeAsync(key, result.Digest, ct);
+        return run;
+    }
+
     private static async Task<IReadOnlyList<ProcessAttempt>> RunProcessBaselineAsync(WorkContainerProofOptions options, CancellationToken ct)
     {
         var root = Path.Combine(Path.GetTempPath(), $"work-process-baseline-{Guid.NewGuid():N}");
@@ -488,6 +516,8 @@ public static class WorkContainerProof
         var mirrorGate = new SemaphoreSlim(1, 1);
         var results = new ConcurrentBag<ProcessAttempt>();
         var limits = new WorkContainerLimits(options.GrantHalfCores, 0, WorkerResourceEnvelope.MinimumTasksMax);
+        // AGT-5038: the baseline runs through the process executor's execution contract.
+        await using var executor = new ProcessAttemptExecutor(Path.Combine(root, "execution"));
         try
         {
             await Parallel.ForEachAsync(Enumerable.Range(1, options.Attempts),
@@ -516,13 +546,14 @@ public static class WorkContainerProof
                         cacheState[name] = File.Exists(Path.Combine(cache, name, ".agent-cache")) ? "hit" : "miss";
                     var materialize = granted.Elapsed.TotalMilliseconds;
                     var firstCommand = granted.Elapsed.TotalMilliseconds;
-                    var run = await WorkProcessExecutor.RunAsync(repo, "/bin/sh", ["-c", options.GateScript], limits,
+                    var run = await RunBaselineProcessAsync(executor, index, new ProcessAttemptWork(repo, "/bin/sh",
+                        ["-c", options.GateScript], limits,
                         new Dictionary<string, string?>
                         {
                             ["HOME"] = Path.Combine(attempt, "home"),
                             ["npm_config_cache"] = Path.Combine(cache, "npm"),
                             ["NUGET_PACKAGES"] = Path.Combine(cache, "nuget"),
-                        }, token);
+                        }), token);
                     if (run.ExitCode == 0)
                         foreach (var name in new[] { "npm", "nuget" })
                             if (Directory.EnumerateFileSystemEntries(Path.Combine(cache, name)).Any())

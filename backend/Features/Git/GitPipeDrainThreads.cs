@@ -16,6 +16,10 @@ namespace AgentStudio.Git;
 /// none is idle. The number of threads is therefore never bounded, and a read
 /// that blocks never waits for another one. The most recently idle thread is
 /// reused first; a thread idle for <see cref="IdleLifetime"/> ends.</para>
+///
+/// <para>A thread serves many callers, so it does not run in the execution
+/// context of the caller that started it. That context would keep the caller's
+/// host in memory for as long as the thread lives (AGT-5717).</para>
 /// </summary>
 internal static class GitPipeDrainThreads
 {
@@ -68,7 +72,7 @@ internal static class GitPipeDrainThreads
         internal static void Start(Action first)
         {
             var worker = new Worker { _work = first };
-            new Thread(worker.Loop) { IsBackground = true, Name = "git-pipe-drain" }.Start();
+            new Thread(worker.Loop) { IsBackground = true, Name = "git-pipe-drain" }.UnsafeStart();
         }
 
         /// <summary>False when the worker retired after it was pushed as idle.</summary>

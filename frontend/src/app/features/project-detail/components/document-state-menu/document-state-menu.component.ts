@@ -12,7 +12,7 @@ const RECENT_STATE_CHANGES = 3;
 /**
  * The document facts of the viewer header (AGT-4766): the kind label, the
  * state of record with its menu, the `check` hint where the derived state
- * differs, and the owner persona. Labels, allowed states and the derived
+ * differs, and the owner team member. Labels, allowed states and the derived
  * state come from the backend's document lifecycle map; choosing a state asks
  * for a reason and calls the state route, which appends to lifecycleHistory.
  */

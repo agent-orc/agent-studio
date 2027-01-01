@@ -1,5 +1,6 @@
 import { expect, Page, test } from '@playwright/test';
 import * as path from 'path';
+import { openPane } from '../helpers/task-panes';
 
 // AGT-W34 slice S3. A public-demo instance replays a signed fixed trace through
 // a narrow server scope. Nothing the visitor sees was executed, so every
@@ -186,7 +187,7 @@ test('replayed public-demo runner events are labelled Simulated in both themes',
   await installRoutes(page);
 
   await page.goto(`/?job=${encodeURIComponent(TASK_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
-  await page.getByTestId('inspector-tab-activity').click();
+  await openPane(page, 'runs');
 
   const activity = page.getByTestId('activity-panel');
   const metadata = activity.getByTestId('runner-replay-metadata');

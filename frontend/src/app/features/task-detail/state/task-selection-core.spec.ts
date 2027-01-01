@@ -12,6 +12,8 @@ import { TaskSelectionService } from './task-selection.service';
 import { TaskDetailPrefetchService } from './task-detail-prefetch.service';
 import { CardDeploymentService } from '../../deployments/services/card-deployment.service';
 import type { TaskCore } from '../../../models/task-core.model';
+import { LayoutPanesService } from '../services/layout-panes.service';
+import { TaskResourceStatusComponent } from '../components/task-resource-status/task-resource-status.component';
 
 const projectNames: Record<string, string> = { 'PROJ-A': 'Alpha', 'PROJ-B': 'Beta' };
 
@@ -102,6 +104,7 @@ describe('TaskSelectionService · board record reuse', () => {
         provideRouter([]),
         { provide: JobsHubClient, useClass: JobsHubClientStub },
         { provide: CardDeploymentService, useValue: { observe: () => undefined, badges: () => [] } },
+        LayoutPanesService,
       ],
     }).compileComponents();
     selection = TestBed.inject(TaskSelectionService);
@@ -118,7 +121,7 @@ describe('TaskSelectionService · board record reuse', () => {
     tasks.grouped.set({ humanReview: [...lane, betaTwin] } as unknown as GroupedJobs);
     tasks.jobs.set([...lane, betaTwin]);
     tasks.startLiveUpdates();
-    http.expectOne('/api/projects/settings').flush({});
+    http.expectOne('/api/projects/settings?view=board').flush({});
   });
 
   afterEach(() => {
@@ -147,6 +150,36 @@ describe('TaskSelectionService · board record reuse', () => {
     selection.openDetail(info);
     TestBed.tick();
   }
+
+  it('retries an interrupted design read, updates the choice and stops checking once answered', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    open(lane[0]);
+    http.expectOne(core('PROJ-A', 'a')).flush(makeCore('PROJ-A', 'a'));
+    const decision = { id: 'DEC-AGT-5074', kind: 'design.rule.change', question: 'Accept the rule?',
+      message: 'A decision is required.', choice: null, blocksAcceptance: true };
+    http.expectOne(freshDetail).flush({ info: { ...lane[0], designDecisions: [decision] } });
+    await paintDocuments();
+    vi.advanceTimersByTime(30_000);
+    http.expectOne(freshDetail).flush(null, { status: 503, statusText: 'Unavailable' });
+    expect(selection.selected()?.info.designDecisions?.[0].blocksAcceptance).toBe(true);
+    vi.advanceTimersByTime(30_000);
+    http.expectOne(freshDetail).flush({ info: { ...lane[0],
+      designDecisions: [{ ...decision, choice: 'accept', blocksAcceptance: false }] } });
+    expect(selection.selected()?.info.designDecisions?.[0].choice).toBe('accept');
+    vi.advanceTimersByTime(30_000);
+    http.expectNone(freshDetail);
+    answerLookahead();
+  });
+
+  it('cancels the pending design refresh when the card closes', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    open(lane[0]);
+    http.expectOne(core('PROJ-A', 'a')).flush(makeCore('PROJ-A', 'a'));
+    http.expectOne(freshDetail).flush({ info: { ...lane[0], designDecisions: [{ blocksAcceptance: true }] } });
+    selection.closeDetail();
+    vi.advanceTimersByTime(30_000);
+    http.expectNone(freshDetail);
+  });
 
   it('holds stale board integration until fresh detail arrives and ignores cached Git integration', async () => {
     open({ ...lane[0], integration: { status: 'pending', integrationBranch: 'develop' } } as TaskInfo);
@@ -182,6 +215,17 @@ describe('TaskSelectionService · board record reuse', () => {
         commits: [], provenance: null },
     });
     expect(selection.selected()?.info.integration?.status).toBe('not-applicable');
+  });
+
+  it('AGT-5275: the core read carries the goal link into the painted detail', () => {
+    open(lane[0]);
+    http.expectOne(core('PROJ-A', 'a')).flush(makeCore('PROJ-A', 'a', { goal: { key: 'ALP-G3', milestone: 'M2' } }));
+    expect(selection.detailPreview()?.goal).toEqual({ key: 'ALP-G3', milestone: 'M2' });
+
+    selection.closeDetail();
+    open(lane[1]);
+    http.expectOne(core('PROJ-A', 'b')).flush(makeCore('PROJ-A', 'b'));
+    expect(selection.detailPreview()?.goal ?? null).toBeNull();
   });
 
   const gradedNotice = 'graded by release 20261105T1059Z-review-b9a3a90d6895 (commit b9a3a90), '
@@ -240,6 +284,38 @@ describe('TaskSelectionService · board record reuse', () => {
     (await nextRequest(reviewRead, 4_000)).flush(reviewReply('ready', gradedProjection));
     expect(selection.resourceStates().review.phase).toBe('ready');
     expect(latestNotice()).toBe(gradedNotice);
+    answerLookahead();
+  });
+
+  it('AGT-5127: the review banner stays steady while repeated re-reads answer the same stale state', async () => {
+    TestBed.inject(LayoutPanesService).activePane.set('brief');
+    const banner = TestBed.createComponent(TaskResourceStatusComponent);
+    const shown = () => {
+      banner.detectChanges();
+      return (banner.nativeElement as HTMLElement).querySelector('[data-resource="review"]')?.textContent ?? null;
+    };
+    open(lane[0]);
+    http.expectOne(core('PROJ-A', 'a')).flush(makeCore('PROJ-A', 'a'));
+    http.expectOne(freshDetail).flush({ info: { ...lane[0] } });
+    await paintDocuments();
+    const reviewRead = (r: HttpRequest<unknown>) => r.url.endsWith('/a/details/review');
+    for (let poll = 0; poll < 4; poll++) {
+      const read = await nextRequest(reviewRead, 20_000);
+      // The re-read is in flight: the banner keeps the last answered state.
+      if (poll > 0) {
+        expect(shown()).toContain('Review information unavailable');
+        expect(shown()).toContain('The review projection is still warming.');
+      }
+      read.flush(reviewReply('stale', null));
+      expect(shown()).toContain('Review information unavailable');
+      expect(shown()).toContain('The review projection is still warming.');
+    }
+
+    // In flight once more, then ready: the banner disappears.
+    const last = await nextRequest(reviewRead, 20_000);
+    expect(shown()).toContain('Review information unavailable');
+    last.flush(reviewReply('ready', gradedProjection));
+    expect(shown()).toBeNull();
     answerLookahead();
   });
 
@@ -351,6 +427,7 @@ describe('TaskSelectionService · board record reuse', () => {
   });
 
   it('reconnect revalidates the visible core conditionally without dropping it', () => {
+    hub.handlers?.reconnected?.(); // the first connect
     open(lane[0]);
     http.expectOne(core('PROJ-A', 'a')).flush(makeCore('PROJ-A', 'a', {
       pins: { model: 'sonnet', modelExplicit: true, cliType: 'claude', thinkingLevelExplicit: false,

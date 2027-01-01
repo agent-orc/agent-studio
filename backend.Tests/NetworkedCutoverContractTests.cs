@@ -4,6 +4,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
+[Trait("Category", "Guard")]
 public sealed class NetworkedCutoverContractTests
 {
     [Fact]
@@ -49,7 +50,7 @@ public sealed class NetworkedCutoverContractTests
         foreach (var edge in new[] { "Caddyfile.public", "Caddyfile.private", "Caddyfile.cloudflare" })
         {
             var text = File.ReadAllText(Path.Combine(stack, edge));
-            Assert.Contains("@api path /healthz /api /api/* /hubs /hubs/* /.well-known/agent-studio/*", text);
+            Assert.Contains("@api path /healthz /api /api/* /git/* /hubs /hubs/* /.well-known/agent-studio/*", text);
             Assert.Contains("handle @api {", text);
             Assert.Equal(1, CountOf(text, "reverse_proxy api:5031 {"));
             Assert.Equal(1, CountOf(text, "reverse_proxy frontend:8080 {"));
@@ -141,6 +142,21 @@ public sealed class NetworkedCutoverContractTests
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Security:TrustedProxyAddresses"] = "172.30.83.3,172.30.83.2"
+        }).Build();
+        Assert.Equal(expected, NetworkedLoginAddressHealth.IsInvalid(System.Net.IPAddress.Parse(raw), configuration));
+    }
+
+    [Theory]
+    [InlineData("10.42.3.9", true)]
+    [InlineData("198.51.100.7", true)]
+    [InlineData("203.0.113.15", false)]
+    [InlineData("2001:db8:5::1", true)]
+    [InlineData("2001:db8:6::1", false)]
+    public void Login_address_diagnostic_treats_addresses_in_a_trusted_range_as_proxies(string raw, bool expected)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Security:TrustedProxyAddresses"] = "10.42.0.0/16, 198.51.100.0/24, 2001:db8:5::/48"
         }).Build();
         Assert.Equal(expected, NetworkedLoginAddressHealth.IsInvalid(System.Net.IPAddress.Parse(raw), configuration));
     }

@@ -1,4 +1,9 @@
+using System.Net;
 using System.Net.Http.Json;
+using AgentStudio.DecisionRecords;
+using AgentStudio.Host;
+using AgentStudio.TaskServer.Contracts;
+using CreateTaskRequest = AgentStudio.Shared.CreateTaskRequest;
 using System.Text.Json;
 
 using Microsoft.AspNetCore.Hosting;
@@ -24,10 +29,10 @@ namespace AgentStudio.Tests;
 public class CreateTaskByProjectHandleTests : IDisposable
 {
     [Theory]
-    [InlineData(true, "large", "sol-high", "high")]
-    [InlineData(false, "small", "sol-medium", "medium")]
+    [InlineData(true, "large", "high")]
+    [InlineData(false, "small", "medium")]
     public async Task Creation_and_intake_route_from_the_same_registered_tags(
-        bool registered, string expectedSize, string expectedTier, string expectedThinking)
+        bool registered, string expectedSize, string expectedThinking)
     {
         const string prompt = "Add a daily token rollup card to the project header. Acceptance: chip shows totals.";
         using var host = new TestHostFactory();
@@ -75,11 +80,31 @@ public class CreateTaskByProjectHandleTests : IDisposable
 
         Assert.Equal(registered, created.Tags.Contains("size-large"));
         Assert.Equal(expectedSize, afterIntake.EstimatedSize);
-        Assert.Equal(expectedTier, qualified.PolicyTier);
+        Assert.Equal("feature-logic", qualified.Dial?.WorkClass);
         Assert.Equal(ModelIds.Gpt62Sol, created.Model);
         Assert.Equal(expectedThinking, created.ThinkingLevel);
         Assert.Equal(created.Model, qualified.SelectedModel);
         Assert.Equal(created.ThinkingLevel, qualified.SelectedThinkingLevel);
+
+        var route = $"/api/tasks/{jobId}/route?project=DEMO";
+        using var pin = await client.PutAsJsonAsync(route, new { cliType = "codex", model = ModelIds.Gpt62Astra, thinkingLevel = "high" });
+        pin.EnsureSuccessStatusCode();
+        Assert.True(scanner.FindJob(jobId, _watchPath)!.ModelExplicit);
+        using var invalid = await client.PutAsJsonAsync(route, new { cliType = "codex", pinMode = "auto", model = ModelIds.Gpt62Astra });
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, invalid.StatusCode);
+        using var automatic = await client.PutAsJsonAsync(route, new { cliType = "codex", pinMode = "auto" });
+        automatic.EnsureSuccessStatusCode();
+        var cleared = scanner.FindJob(jobId, _watchPath)!;
+        Assert.False(cleared.ModelExplicit);
+        Assert.False(cleared.ThinkingLevelExplicit);
+        Assert.True(string.IsNullOrEmpty(cleared.Model));
+        Assert.True(string.IsNullOrEmpty(cleared.ThinkingLevel));
+        var call = AgentStudio.Runner.CodingSelectionCalls.For(cleared, Project, 0, DateTime.UnixEpoch,
+            services.GetRequiredService<ModelQualificationService>());
+        Assert.False(call.Request.IsExplicitPin);
+        Assert.Null(call.Request.Continuation);
+        Assert.Equal("feature-logic", call.Qualification?.Dial?.WorkClass);
+        Assert.Equal((created.Model, created.ThinkingLevel), (call.Request.Pins.Model, call.Request.Pins.ThinkingLevel));
     }
 
     [Fact]
@@ -113,7 +138,7 @@ public class CreateTaskByProjectHandleTests : IDisposable
     }
 
     [Fact]
-    public async Task Active_preference_recommends_equivalent_for_new_card_without_rewriting_a_pin()
+    public async Task Preference_keeps_the_dial_route_when_no_equivalent_is_published()
     {
         var config = BuildConfig();
         var clock = new FakeTimeProvider(new DateTimeOffset(2030, 11, 4, 12, 0, 0, TimeSpan.Zero));
@@ -155,7 +180,7 @@ public class CreateTaskByProjectHandleTests : IDisposable
 
         (await client.PutAsJsonAsync("/api/cli/quota/fallback-preference",
             new { cliType = CliTypes.Claude, preferFallback = true })).EnsureSuccessStatusCode();
-        // The published pair maps Sonnet/high to Sol/medium.
+        // Token Economy publishes no cross-provider equivalent for Opus 5.6 high.
         (await client.PostAsJsonAsync("/api/tasks", new
         {
             title = "New while conserving", watchPath = _watchPath,
@@ -164,9 +189,9 @@ public class CreateTaskByProjectHandleTests : IDisposable
 
         var created = scanner.FindJob("new-while-conserving", _watchPath);
         Assert.NotNull(created);
-        Assert.Equal(CliTypes.Codex, created.CliType);
-        Assert.Equal(ModelIds.Gpt6Sol, created.Model);
-        Assert.Equal("medium", created.ThinkingLevel);
+        Assert.Equal(CliTypes.Claude, created.CliType);
+        Assert.Equal(ModelIds.ClaudeOpus56, created.Model);
+        Assert.Equal("high", created.ThinkingLevel);
         Assert.Equal(pinBefore, File.ReadAllText(pinFile));
     }
     private readonly string _workspace;
@@ -369,6 +394,103 @@ public class CreateTaskByProjectHandleTests : IDisposable
             timeline: null,
             laneMutex: laneMutex);
         return (machine, scanner, mutations, registry);
+    }
+
+    [Fact]
+    public async Task Decision_cost_reads_two_card_timelines_and_charges_a_created_consequence()
+    {
+        using var ledger = new DecisionLedger();
+        using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.ConfigureTestServices(services =>
+            {
+                TestHostFactory.RemoveBackgroundHostedServices(services);
+                services.AddHttpClient(TaskServerPlaneProxy.ModelCallLedgerClientName)
+                    .ConfigurePrimaryHttpMessageHandler(() => ledger);
+            });
+            builder.ConfigureAppConfiguration((_, settings) => settings.AddConfiguration(BuildConfig())
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["InstallationTeamMembers:ModelCallLedgerUrl"] = "https://ledger.test/",
+                }));
+        });
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var services = factory.Services;
+        var registry = services.GetRequiredService<ProjectRegistry>();
+        var project = registry.EnsureProjectForStorage(_watchPath, Project, DefaultClientIdentity.Id);
+        registry.SetShortCode(project.Id, "DEMO");
+        services.GetRequiredService<TaskStateMachine>().EnsureStateFoldersAndMigrate();
+        var first = await Create("First held card");
+        var second = await Create("Second held card");
+        var existing = services.GetRequiredService<StudioDecisionStore>();
+        var now = new DateTime(2026, 12, 9, 12, 0, 0, DateTimeKind.Utc);
+        var id = existing.Create("cost-fixture", project.Id, "Release both cards?", [],
+            new StudioDecisionPlaces { CardKeys = [first.Key!, second.Key!] },
+            new("hold", now, StudioDecisionStatuses.Open, null, null, []))!;
+        var consequence = await Create("Triggered card", id.ToLowerInvariant());
+        var timeline = services.GetRequiredService<TimelineLog>();
+        Hold(first, TimeSpan.FromMinutes(3));
+        Hold(second, TimeSpan.FromMinutes(5));
+
+        var result = (await client.GetFromJsonAsync<StudioDecisionCost>($"/api/decision-records/{id}/cost"))!;
+        Assert.True(result.LedgerAvailable);
+        Assert.Equal(2, result.Waiting.AffectedCards);
+        Assert.Equal(480_000, result.Waiting.TotalMilliseconds);
+        Assert.Equal(180_000, result.Waiting.Cards.Single(card => card.Card == first.Key).Milliseconds);
+        Assert.Equal(300_000, result.Waiting.Cards.Single(card => card.Card == second.Key).Milliseconds);
+        Assert.All(result.Waiting.Cards, card => Assert.False(card.Held));
+        var item = Assert.Single(result.Consequences.Items);
+        Assert.Equal(consequence.Key, item.Id);
+        Assert.Equal($"#/tasks/{consequence.Key}", item.Link);
+        Assert.Equal(consequence.Key, Assert.Single(ledger.Request!.Targets).Card);
+        Assert.Equal(250, result.Consequences.Total.Tokens);
+        Assert.Equal(0.01m, item.Usage.ListUsd);
+        using var missing = await client.PostAsJsonAsync("/api/tasks", new
+        {
+            title = "Invalid consequence", project = "DEMO", triggeredBy = "DEC-DEMO-999",
+        });
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+
+        async Task<TaskInfo> Create(string title, string? triggeredBy = null)
+        {
+            using var response = await client.PostAsJsonAsync("/api/tasks", new { title, project = "DEMO", triggeredBy });
+            response.EnsureSuccessStatusCode();
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+            return Assert.IsType<TaskInfo>(services.GetRequiredService<TaskScannerService>()
+                .FindJob(body.GetProperty("id").GetString()!, _watchPath));
+        }
+
+        void Hold(TaskInfo card, TimeSpan duration)
+        {
+            var details = new Dictionary<string, string> { ["decisionId"] = id };
+            timeline.Append(card.FolderPath, new TimelineEvent
+            {
+                Kind = TimelineEventKinds.BriefCheckFindings, Ts = now - duration, Details = details,
+            });
+            timeline.Append(card.FolderPath, new TimelineEvent
+            {
+                Kind = TimelineEventKinds.BriefCheckReleased, Ts = now, Details = details,
+            });
+        }
+    }
+
+    private sealed class DecisionLedger : HttpMessageHandler
+    {
+        internal DecisionCostLedgerRequest? Request { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal("/api/v1/model-calls/decision-cost", request.RequestUri!.AbsolutePath);
+            Request = await request.Content!.ReadFromJsonAsync<DecisionCostLedgerRequest>(ct);
+            var target = Assert.Single(Request!.Targets);
+            var usage = new ModelCallTotals(1, 250, 0, 0, 200, 0, 50, 1, 0, 0, 0.01m);
+            return new(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new DecisionCostLedgerResult([], [new("card:" + target.Id, usage)], usage)),
+            };
+        }
     }
 
     private IConfiguration BuildConfig() =>

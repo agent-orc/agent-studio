@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, input, output, signal } from '@angular/core';
 import { EmptyStateComponent } from '@studio/ui/components/empty-state/empty-state.component';
@@ -29,7 +30,7 @@ const PERIODS: readonly { value: DeployPeriod; label: string }[] = [
 @Component({
   selector: 'app-project-deploy-history',
   standalone: true,
-  imports: [PrincipalNamePipe, DatePipe, EmptyStateComponent, LoadingSurfaceComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, PrincipalNamePipe, DatePipe, EmptyStateComponent, LoadingSurfaceComponent, StatusIndicatorComponent],
   templateUrl: './project-deploy-history.html',
   styleUrl: './project-deploy-history.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

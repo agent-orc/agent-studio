@@ -85,6 +85,87 @@ declaration file was removed, or the project left Studio) gets HTTP 401 within
 is rejected, not revoked: if the declarations cannot be read, the intake answers
 503 with `Retry-After` and the token keeps working once they can be read again.
 
+## Kubernetes cluster collectors (S11)
+
+Use one collector per node and share a collector credential across the nodes
+of the same named cluster. In **Settings → Operations → Cluster telemetry**,
+the Studio owner issues the credential, copies the token and metrics endpoint,
+and maps each Kubernetes namespace to a declared project environment. For
+example, map `hosting / te-prod` to `Token Economy / production`. A namespace
+with the same name in another cluster has its own mapping. Multiple namespaces
+can feed the same environment.
+
+The collector sends `Authorization: Bearer <secret>` on
+`POST /api/telemetry/otlp/v1/metrics`. The credential has metrics intake
+scope only. Rotation replaces the previous secret immediately across all nodes
+using it. Revoking the credential preserves the cluster's mappings and counts.
+Existing per-environment tokens and their routes continue to work.
+
+### Owner API
+
+The following operations are relative to `/api/telemetry/collectors`. A
+networked installation requires an Owner session and applies Studio's
+usual origin and CSRF checks. A local installation uses its local owner
+access. Cluster and namespace names are lowercase DNS labels of 1 to 63
+characters.
+
+| Operation | Contract |
+|---|---|
+| `GET` | Returns `activeClusters` (cluster names), `mappings` (objects with `cluster`, `namespace`, `project`, `environment`), and `unmapped` (objects with `cluster`, `namespace`, `count`). |
+| `POST /{cluster}/credential` | Issues or rotates the credential. Returns `cluster`, the one-time `secret`, and the complete `metricsEndpoint` used by the exporter. |
+| `DELETE /{cluster}/credential` | Revokes the active credential. Returns 204, or 404 if the cluster has no active credential. |
+| `PUT /{cluster}/namespaces/{namespace}` | Sets or replaces the destination, with JSON `{"project":"Token Economy","environment":"production"}`. Returns 204, or 404 if the destination is undeclared. |
+| `DELETE /{cluster}/namespaces/{namespace}` | Removes the mapping. Returns 204, including when the mapping is already absent. |
+
+Invalid names and invalid mapping inputs return 400. Inside a collector upload,
+the resource attribute `k8s.namespace.name` selects the destination. A
+data-point attribute with that name cannot override the resource. Valid
+points without a mapping, including points whose mapped environment was
+removed, are discarded and reported in OTLP partial success. An absent or
+invalid resource namespace is counted under `(missing or invalid)`.
+Configuration changes apply to future uploads, using the existing
+30-second cache for environment declarations. If declarations for an
+affected destination cannot be read, intake returns 503 for retry.
+
+Each accepted upload is staged as one unit. If any destination is over its
+queue or series limits, the whole upload is refused for retry. The writer
+commits each destination separately and uses replay markers to avoid
+double-counting during recovery. The unmapped counts are cumulative
+diagnostics stored outside the project databases in
+`<StoreRoot>/collector-counts.sqlite`. They appear after the writer commits
+the upload, stay visible after a mapping is added, and do not backfill
+discarded points. The existing per-environment retention continues to apply to
+the routed series.
+
+### Collector configuration
+
+[collector.yaml](../../../deploy/k8s/telemetry/collector.yaml) is for
+OpenTelemetry Collector Contrib **0.145.0**. Set these environment variables
+in the collector process:
+
+| Variable | Value |
+|---|---|
+| `K8S_NODE_NAME` | The node name from the Kubernetes Downward API (`spec.nodeName`), resolvable by the collector and present on the kubelet serving certificate. |
+| `KUBELET_CA_FILE` | Mounted CA bundle that signs the kubelet serving certificate. |
+| `STUDIO_OTLP_METRICS_ENDPOINT` | The full HTTPS metrics endpoint returned when issuing the credential. |
+| `STUDIO_COLLECTOR_TOKEN` | The credential secret injected from a Kubernetes Secret. |
+
+The collector service account needs `get` on `nodes/stats` to read
+the authenticated kubelet HTTPS endpoint on port 10250. The configuration
+samples pod CPU, memory, network counters, and reported volume usage every
+minute. It converts the volume usage sum to a gauge because used bytes are a
+level. Validate the configuration from the repository root with the pinned
+`otelcol-contrib` binary in an environment with the collector's service account
+token mounted at `/var/run/secrets/kubernetes.io/serviceaccount/token`:
+
+```sh
+K8S_NODE_NAME=example-node \
+  KUBELET_CA_FILE=/etc/ssl/certs/ca-certificates.crt \
+  STUDIO_OTLP_METRICS_ENDPOINT=https://studio.example/api/telemetry/otlp/v1/metrics \
+  STUDIO_COLLECTOR_TOKEN=validation-placeholder \
+  otelcol-contrib validate --config=deploy/k8s/telemetry/collector.yaml
+```
+
 ## Intake behaviour
 
 | Case | Response |
@@ -172,10 +253,10 @@ files. For each affected environment, stop Studio, remove
 `<StoreRoot>/<project>/<environment>.sqlite` and its `-wal` and `-shm` files,
 then restart Studio. The default `StoreRoot` is
 `<TaskRepository>/telemetry`. This discards that environment's logs, spans, and metric
-history. Before restarting, remove every file from
-`<StoreRoot>/pending/`, including temporary and completed journal files, since
-old journal files may contain unmasked values and their file names do not identify
-the environment. This discards queued batches
+history. Before restarting, empty `<StoreRoot>/pending/`, including temporary
+and completed journal files and collector upload subdirectories. Old journal
+files may contain unmasked values and their file names do not identify the
+environment. This discards queued batches
 for all environments. Purge copies of those files in backups and any exported
 telemetry through the relevant storage retention process. Do not inspect or
 print the old rows to look for a secret.
@@ -277,6 +358,13 @@ series are summed within the latest bucket. `system.network.io`,
 `container.network.io`, or `process.network.io` supplies network bytes when
 present. Unreported reserved capacity, sessions, active users, and restarts
 remain absent.
+
+Collector metrics take precedence when present. CPU
+(`k8s.pod.cpu.usage`) is shown in cores. Memory (`k8s.pod.memory.usage`)
+and disk (`k8s.pod.volume.usage`) show the latest hourly sum across the
+reported pods or volumes. Traffic (`k8s.pod.network.io`) sums the observed
+received and transmitted byte deltas over the displayed window. A figure
+without measurements reads “No data.”
 
 Log search reads the environment's stored, masked records newest first. Time,
 exact severity group, release (`agent_studio.release.id`, which a Studio deploy

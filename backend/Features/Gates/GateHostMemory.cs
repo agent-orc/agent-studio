@@ -119,24 +119,22 @@ internal sealed class GateHostMemory(
     internal long CapacityBytes => Capacity * _unit;
     private long DeclaredCapacityBytes => Math.Min(CapacityBytes, limitBytes - limitBytes / 10);
 
-    private CapacityException? RefusalFor(long estimate)
-        => estimate > DeclaredCapacityBytes ? new(estimate, DeclaredCapacityBytes) : null;
+    private CapacityException? RefusalFor(long declaredBytes)
+        => declaredBytes > DeclaredCapacityBytes ? new(declaredBytes, DeclaredCapacityBytes) : null;
 
+    // A warm sample can change admission, but cannot invalidate a declaration.
     internal CapacityException? CheckDeclaration(string project, string stageId, string? revision, ProjectStageResources resources)
-    {
-        var path = DeclarationPeakPath(project, stageId, revision, resources, invocation: null);
-        return RefusalFor(Estimate(resources, path is null ? null : ReadNumber(path)));
-    }
+        => RefusalFor(resources.MemoryBytes);
 
     // Peak files are host-local. A stage, its shards and the stages of its
     // measurement group share one sample; a narrowed invocation of the stage
     // (a filtered run, a guard step, a targeted re-run) keeps its own sample.
     private string? DeclarationPeakPath(string project, string stageId, string? revision,
-        ProjectStageResources? resources, string? invocation)
+        ProjectStageResources? resources, string? invocation, int? processorCount = null)
     {
         if (resources?.MeasuredFloorBytes is null || revision is null) return null;
         string[] fields = [project, resources.MeasurementGroup ?? stageId, revision,
-            CapacityBytes.ToString(CultureInfo.InvariantCulture), TestEnvelope.ProcessorCount.ToString(CultureInfo.InvariantCulture)];
+            CapacityBytes.ToString(CultureInfo.InvariantCulture), (processorCount ?? TestEnvelope.ProcessorCount).ToString(CultureInfo.InvariantCulture)];
         return lockPrefix + ".peak-" + Digest(invocation is null ? fields : [.. fields, invocation]) + ".json";
     }
 
@@ -148,10 +146,14 @@ internal sealed class GateHostMemory(
 
     internal async Task<Lease> AcquireAsync(string project, string stageId, string? revision,
         ProjectStageResources? resources, CancellationToken ct, bool trackStage = true,
-        bool sharedDefault = false, string? invocation = null)
+        bool sharedDefault = false, string? invocation = null, int? processorCount = null,
+        ILogger? logger = null)
     {
+        if (resources is not null && !sharedDefault && RefusalFor(resources.MemoryBytes) is { } refusal)
+            throw refusal;
+
         var stageSlots = trackStage ? new MachineGateSlots(lockPrefix + ".stage-" + Digest(project, stageId)) : null;
-        var peakPath = DeclarationPeakPath(project, stageId, revision, resources, invocation);
+        var peakPath = DeclarationPeakPath(project, stageId, revision, resources, invocation, processorCount);
         var mutex = lockPrefix + ".admission.lock";
         while (true)
         {
@@ -159,13 +161,15 @@ internal sealed class GateHostMemory(
             {
                 var sampled = peakPath is null ? null : ReadNumber(peakPath);
                 var estimate = Estimate(resources, sampled);
-                // The shared default clamps to the host; a declaration that cannot fit is refused.
-                if (resources is not null && !sharedDefault && RefusalFor(estimate) is { } refusal)
-                    throw refusal;
+                var measuredClamped = sampled is > 0 && estimate > DeclaredCapacityBytes;
+                if (measuredClamped) estimate = DeclaredCapacityBytes;
 
-                var needed = IsReplay || resources is null ? Capacity
-                    : (int)Math.Clamp(1 + (estimate - 1) / _unit, 1, Capacity);
-                if (HasLiveHeadroom(resources is null ? Math.Min(_unit, DeclaredCapacityBytes) : Math.Min(estimate, CapacityBytes)))
+                var exclusive = resources is null || measuredClamped;
+                var needed = IsReplay || exclusive ? Capacity
+                    : UnitsFor(estimate);
+                // Exclusive stages wait for every lease, with the same minimum
+                // live-headroom check as an exclusive legacy stage.
+                if (HasLiveHeadroom(exclusive ? Math.Min(_unit, DeclaredCapacityBytes) : Math.Min(estimate, CapacityBytes)))
                 {
                     MachineGateSlots.Lease? stageLease = null;
                     IReadOnlyList<MachineGateSlots.Lease> memoryLeases = [];
@@ -187,11 +191,19 @@ internal sealed class GateHostMemory(
                         {
                             memoryLeases = await _units.TryAcquireFreeAsync(Capacity, needed, ct).ConfigureAwait(false);
                             ct.ThrowIfCancellationRequested();
-                            acquired = memoryLeases.Count == needed;
-                            if (acquired)
+                            if (memoryLeases.Count == needed)
+                            {
+                                if (measuredClamped)
+                                    logger?.LogWarning(
+                                        "gate_stage_memory_clamped project={Project} stage={StageId} sample_bytes={SampleBytes} capacity_bytes={CapacityBytes}",
+                                        project, stageId, sampled, DeclaredCapacityBytes);
+                                acquired = true;
                                 return new Lease(memoryLeases, stageLease, peakPath, mutex, estimate, needed * _unit,
-                                    sampled is > 0 ? "measured" : sharedDefault ? "central-fallback"
+                                    measuredClamped ? "measured-clamped" : sampled is > 0 ? "measured" : sharedDefault ? "central-fallback"
                                         : resources is null ? "exclusive-legacy" : "declared");
+                            }
+                            // Without the units of the warm copy this stage could start now.
+                            if (memoryLeases.Count + UnitsFor(QuickWarmCopy.ReservedBytes) >= needed) AskWarmCopyToStop();
                         }
                     }
                     finally
@@ -203,9 +215,33 @@ internal sealed class GateHostMemory(
                         }
                     }
                 }
+                else AskWarmCopyToStop();
             }
             await Task.Delay(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false);
         }
+    }
+
+    private int UnitsFor(long bytes) => (int)Math.Clamp(1 + (bytes - 1) / _unit, 1, Capacity);
+
+    // AGT-5573: the warm copy holds its reservation between gate runs, so a waiting
+    // stage says when the copy is in its way. A gate always goes before the copy.
+    private const string WarmCopyRuns = "runs";
+    private const string WarmCopyMustStop = "stop";
+    private string WarmCopyPath => lockPrefix + ".quick-warm";
+
+    internal void AnnounceWarmCopy() => File.WriteAllText(WarmCopyPath, WarmCopyRuns);
+
+    internal void WithdrawWarmCopy() => File.Delete(WarmCopyPath);
+
+    /// <summary>A stage waits for the memory of the warm copy, or the host uses more than admission allows.</summary>
+    internal bool WarmCopyIsInTheWay => ReadLines(WarmCopyPath) is [WarmCopyMustStop] || !HasLiveHeadroom(0);
+
+    private void AskWarmCopyToStop()
+    {
+        if (!File.Exists(WarmCopyPath)) return;
+        try { File.WriteAllText(WarmCopyPath, WarmCopyMustStop); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { SilentCatch.Note(ex, "GateHostMemory: could not ask the warm copy to stop"); }
     }
 
     private static string Digest(params string[] fields)

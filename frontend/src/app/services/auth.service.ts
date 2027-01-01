@@ -1,6 +1,8 @@
 import { computed, inject, Injectable, signal } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-import { Observable, Subject, firstValueFrom, map, tap } from 'rxjs';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { Observable, Subject, catchError, defer, firstValueFrom, map, of, switchMap, tap, timeout } from 'rxjs';
+import { sendConfirmed, stepUpPurpose, type StepUpPurpose, type StepUpRequestContent, type StepUpTarget } from '../models/step-up.model';
+import { PushSubscriptionService } from './push-subscription.service';
 import { getPasskey, PasskeyAssertion, PasskeyOptions, PasskeyRegistration } from './webauthn';
 
 export interface AuthSessionSummary {
@@ -104,12 +106,46 @@ function normalizeSession(response: AuthStatus | StandaloneAuthSession): AuthSta
 /** AGT-3668: the one sentence a Product session sees when it has no project. */
 export const PRODUCT_NO_PROJECT_MESSAGE = 'You have no project yet; ask a workspace owner to add you to one.';
 
+/** What the phone reader remembers per document on this device (AGT-5396). */
+export const MOBILE_READING_STORAGE_KEY = 'atp.studio.mobile.reading.v1';
+/** Answers to Dossier questions that are not sent yet. */
+export const DECISION_DRAFTS_STORAGE_KEY = 'atp.workbench-decision-drafts.v1';
+/** The registration for push messages and its settings (AGT-5447). */
+export const MOBILE_MESSAGES_STORAGE_KEY = 'atp.studio.mobile.messages';
+/** The person the entries above belong to. */
+export const STORAGE_PERSON_KEY = 'atp.studio.person';
+
+/** Deletes what this browser keeps for one person in local storage (AGT-5399). The phone copy deletes itself. */
+export function deletePersonalStorage(): void {
+  for (const key of [MOBILE_READING_STORAGE_KEY, DECISION_DRAFTS_STORAGE_KEY, MOBILE_MESSAGES_STORAGE_KEY, STORAGE_PERSON_KEY]) {
+    try { localStorage.removeItem(key); } catch { /* Storage blocked: nothing was kept. */ }
+  }
+}
+
+/** Ending the push subscription may not hold up a sign-out for longer. */
+const END_PUSH_LIMIT_MS = 3000;
+
+function refused(error: unknown): boolean {
+  return error instanceof HttpErrorResponse && [401, 403, 404].includes(error.status);
+}
+
 /** Credential-free browser auth state shared with the 401 response interceptor. */
 @Injectable({ providedIn: 'root' })
 export class AuthSessionState {
-  readonly stepUpRequired = new Subject<void>();
+  /** The dialog whose confirmation the session holds; Studio keeps one at a time. */
+  readonly stepUpHolder = signal<object | null>(null);
+  readonly waitingForDevice = signal(false);
+  /** The person signed out, or another person signed in; an expired session does not count. */
+  readonly signedOut = new Subject<void>();
+  private signInCount = 0;
+  get signInRevision(): number { return this.signInCount; }
   readonly status = signal<AuthStatus | null>(null);
   readonly loading = signal(true);
+  /** The server answered who is signed in, or refused to; a lost connection is no answer. */
+  readonly answered = signal(false);
+  private readonly restored = signal<AuthStatus | null>(null);
+  /** The status comes from the server, not from the copy on this device. */
+  readonly confirmed = computed(() => this.status() !== null && this.status() !== this.restored());
   /** One-time owner recovery code; memory only until the owner acknowledges custody. */
   readonly ownerRecoveryCode = signal<string | null>(null);
   readonly factorRecommendation = signal(false);
@@ -128,6 +164,11 @@ export class AuthSessionState {
     const status = this.status();
     return status?.profile === 'networked' && status.authenticated === true;
   });
+  /** The person may use pages for the Owner: the local profile has no roles, and the server decides as well. */
+  readonly owner = computed(() => {
+    const status = this.status();
+    return status?.profile === 'local' || (this.networkedAuthenticated() && status?.user?.role === 'owner');
+  });
   /** AGT-3668: the session holds the Product (contributor) role. */
   readonly productSession = computed(() => this.status()?.user?.role === 'contributor');
   /**
@@ -139,6 +180,18 @@ export class AuthSessionState {
     const user = this.status()?.authenticated ? this.status()?.user : null;
     return !!user && user.role !== 'owner' && (user.projects?.length ?? 0) === 0;
   });
+
+  /** AGT-5399: start with the session this device remembers until the server answers. */
+  restore(status: AuthStatus): void {
+    if (this.answered() || this.status() !== null) return;
+    this.restored.set(status);
+    this.status.set(status);
+  }
+
+  startSession(status: AuthStatus): void {
+    this.signInCount++;
+    this.status.set(status);
+  }
 
   expireNetworkedSession(): void {
     const status = this.status();
@@ -157,6 +210,7 @@ export class AuthSessionState {
 export class AuthService {
   private readonly http = inject(HttpClient);
   private readonly session = inject(AuthSessionState);
+  private readonly push = inject(PushSubscriptionService);
   private authRoot = '/api/v1/studio/auth';
   readonly status = this.session.status;
   readonly loading = this.session.loading;
@@ -179,11 +233,10 @@ export class AuthService {
       next: status => {
         if (status.profile === 'networked') {
           this.authRoot = '/api/auth';
-          this.status.set(normalizeStatus(status));
-          this.loading.set(false);
+          this.settle(normalizeStatus(status));
         } else this.loadStandaloneStatus(status);
       },
-      error: () => this.loadStandaloneStatus(null),
+      error: error => this.loadStandaloneStatus(null, refused(error)),
     });
   }
 
@@ -192,20 +245,30 @@ export class AuthService {
     const url = this.status()?.standaloneTaskServer ? '/api/v1/studio/auth/status' : '/api/auth/status';
     return this.http.get<AuthStatus | StandaloneAuthStatus>(url).pipe(
       map(normalizeStatus),
-      tap(status => this.status.set(status)),
+      tap(status => this.settle(status)),
     );
   }
 
-  private loadStandaloneStatus(localStatus: AuthStatus | null): void {
+  private settle(status: AuthStatus | null): void {
+    this.session.answered.set(true);
+    this.status.set(status);
+    this.loading.set(false);
+  }
+
+  private loadStandaloneStatus(localStatus: AuthStatus | null, wasRefused = false): void {
     this.http.get<AuthStatus | StandaloneAuthStatus>('/api/v1/studio/auth/status').subscribe({
-      next: status => { this.status.set(normalizeStatus(status)); this.loading.set(false); },
-      error: () => { this.status.set(localStatus); this.loading.set(false); },
+      next: status => this.settle(normalizeStatus(status)),
+      error: error => {
+        if (localStatus || wasRefused || refused(error)) this.settle(localStatus);
+        // Nobody answered: a session restored from this device stays until somebody does.
+        else this.loading.set(false);
+      },
     });
   }
 
   login(username: string, password: string, secondFactorCode?: string): Observable<AuthStatus> {
     return this.http.post<AuthStatus | StandaloneAuthSession>(`${this.authRoot}/login`, { username, password, secondFactorCode })
-      .pipe(map(normalizeSession), tap((status) => this.status.set(status)));
+      .pipe(map(normalizeSession), tap(status => this.session.startSession(status)));
   }
 
   passkeyLoginOptions(username: string): Observable<PasskeyOptions> {
@@ -214,11 +277,11 @@ export class AuthService {
 
   loginWithPasskey(username: string, password: string, passkey: PasskeyAssertion): Observable<AuthStatus> {
     return this.http.post<AuthStatus | StandaloneAuthSession>(`${this.authRoot}/login`, { username, password, passkey })
-      .pipe(map(normalizeSession), tap(status => this.status.set(status)));
+      .pipe(map(normalizeSession), tap(status => this.session.startSession(status)));
   }
 
   passkeyRegistrationOptions(): Observable<PasskeyOptions> {
-    return this.http.post<PasskeyOptions>(`${this.authRoot}/passkeys/register-options`, {});
+    return sendConfirmed<PasskeyOptions>(this.http, this.enrollmentRequest('passkey'));
   }
 
   registerPasskey(passkey: PasskeyRegistration): Observable<{ recoveryCodes: string[] }> {
@@ -228,25 +291,28 @@ export class AuthService {
     );
   }
 
-  async verifyStepUp(factor: { code: string } | { passkey: true }): Promise<void> {
+  /** Confirms one action with a fresh second factor; the confirmation admits only the request of `target`, once. */
+  async verifyStepUp(factor: { code: string } | { passkey: true }, target: StepUpTarget): Promise<void> {
+    const purpose = stepUpPurpose(target);
     if ('code' in factor) {
       const code = factor.code.trim();
       if (!code) throw new Error('Enter an authenticator or recovery code.');
-      await firstValueFrom(this.stepUp(code));
+      await firstValueFrom(this.stepUp({ code, purpose }));
       return;
     }
     if (!this.status()?.user?.hasPasskey) throw new Error('No passkey is registered. Enter an authenticator or recovery code.');
-    const options = await firstValueFrom(this.passkeyStepUpOptions());
+    const options = await firstValueFrom(this.passkeyStepUpOptions(purpose));
     const proof = await getPasskey(options);
-    await firstValueFrom(this.stepUp(undefined, proof));
+    await firstValueFrom(this.stepUp({ passkey: proof }));
   }
 
-  passkeyStepUpOptions(authRoot = this.authRoot): Observable<PasskeyOptions> {
-    return this.http.post<PasskeyOptions>(`${authRoot}/passkeys/step-up-options`, {});
+  passkeyStepUpOptions(purpose: StepUpPurpose, authRoot = this.authRoot): Observable<PasskeyOptions> {
+    return this.http.post<PasskeyOptions>(`${authRoot}/passkeys/step-up-options`, { purpose });
   }
 
-  stepUp(code?: string, passkey?: PasskeyAssertion, authRoot = this.authRoot): Observable<unknown> {
-    return this.http.post(`${authRoot}/step-up`, passkey ? { passkey } : { code });
+  /** A code names its purpose; a passkey answers a challenge that already carries it. */
+  stepUp(factor: { code: string; purpose: StepUpPurpose } | { passkey: PasskeyAssertion }, authRoot = this.authRoot): Observable<unknown> {
+    return this.http.post(`${authRoot}/step-up`, factor);
   }
 
   finishFactorEnrollment(): void {
@@ -267,17 +333,26 @@ export class AuthService {
   }
 
   revokeSession(id: string, userId?: string | null): Observable<unknown> {
-    const path = userId ? `/users/${encodeURIComponent(userId)}/sessions` : '/sessions';
-    return this.http.delete(`${this.authRoot}${path}/${encodeURIComponent(id)}`);
+    return sendConfirmed(this.http, this.revocationRequest(userId, id));
   }
 
   revokeOtherSessions(userId?: string | null): Observable<unknown> {
-    const path = userId ? `/users/${encodeURIComponent(userId)}/sessions` : '/sessions';
-    return this.http.post(`${this.authRoot}${path}/revoke-others`, {});
+    return sendConfirmed(this.http, this.revocationRequest(userId));
+  }
+
+  /** The request that revokes one session, or every other one when `id` is absent. */
+  revocationRequest(userId?: string | null, id?: string): StepUpRequestContent {
+    const root = this.authRoot + (userId ? `/users/${encodeURIComponent(userId)}/sessions` : '/sessions');
+    return id ? { method: 'DELETE', url: `${root}/${encodeURIComponent(id)}` } : { method: 'POST', url: `${root}/revoke-others`, body: {} };
+  }
+
+  /** The request that starts the setup of a new factor. */
+  enrollmentRequest(kind: 'totp' | 'passkey'): StepUpRequestContent {
+    return { method: 'POST', url: this.authRoot + (kind === 'totp' ? '/totp/start' : '/passkeys/register-options'), body: {} };
   }
 
   beginTotp(): Observable<{ secret: string }> {
-    return this.http.post<{ secret: string }>(`${this.authRoot}/totp/start`, {});
+    return sendConfirmed<{ secret: string }>(this.http, this.enrollmentRequest('totp'));
   }
 
   confirmTotp(code: string): Observable<{ recoveryCodes: string[] }> {
@@ -287,7 +362,7 @@ export class AuthService {
   acceptInvitation(token: string, newPassword: string): Observable<AuthStatus> {
     return this.http.post<AuthStatus | StandaloneAuthSession>('/api/v1/studio/auth/invite/accept', { token, newPassword })
       .pipe(map(normalizeSession), tap(status => {
-        this.status.set(status);
+        this.session.startSession(status);
         if (!status.secondFactorEnrollmentRequired) this.factorRecommendation.set(true);
       }));
   }
@@ -298,7 +373,7 @@ export class AuthService {
       .pipe(tap(response => {
         if ('recoveryCode' in response && response.recoveryCode)
           this.ownerRecoveryCode.set(response.recoveryCode);
-      }), map(normalizeSession), tap((status) => this.status.set(status)));
+      }), map(normalizeSession), tap(status => this.session.startSession(status)));
   }
 
   changePassword(currentPassword: string, newPassword: string): Observable<AuthUser> {
@@ -314,7 +389,16 @@ export class AuthService {
   }
 
   logout(): Observable<void> {
-    return this.http.post<void>(`${this.authRoot}/logout`, {})
-      .pipe(tap(() => this.session.expireNetworkedSession()));
+    const signOut = defer(() => this.http.post<void>(`${this.authRoot}/logout`, {}));
+    // A signed-out browser must not show messages, also when the desktop signs out (AGT-5447).
+    const ended = this.push.supported
+      ? defer(() => this.push.end()).pipe(timeout(END_PUSH_LIMIT_MS), catchError(() => of(undefined))) : of(undefined);
+    return ended.pipe(switchMap(() => signOut),
+      tap(() => {
+        // Here and not in the phone view, so a sign-out on the desktop deletes it too.
+        deletePersonalStorage();
+        this.session.signedOut.next();
+        this.session.expireNetworkedSession();
+      }));
   }
 }

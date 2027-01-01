@@ -101,7 +101,7 @@
                [attr.data-difference]="item.box.observation?.difference ?? 'declared-only'" [attr.data-hatched]="hatched(item.box) || null"
                [attr.data-health]="item.box.observation?.health ?? 'not observed'"
                [style.left.px]="item.x" [style.top.px]="item.y" [style.width.px]="item.w" [style.height.px]="item.h">
-            <button type="button" class="structure-node" [attr.data-node-id]="item.id"
+            <button type="button" class="structure-node" [appTooltip]="undeclared(item.box) ? 'Observed, not declared' : status(item.box)?.word ?? null" [attr.data-node-id]="item.id"
                     [style.height.px]="item.opaque ? item.h : headerHeight"
                     [attr.aria-label]="accessibleLabel(item.box)"
                     [attr.aria-expanded]="item.box.children.length ? !item.box.collapsed : null"
@@ -111,11 +111,11 @@
               <span class="structure-observation-state" [attr.data-state]="stateWord(item.box.observation)">
                 <span aria-hidden="true">{{ stateGlyph(item.box.observation) }}</span> {{ stateWord(item.box.observation) }}
               </span>
-              @if (undeclared(item.box)) { <span class="structure-chip" title="Observed, not declared">not declared</span> }
+              @if (undeclared(item.box)) { <span class="structure-chip">not declared</span> }
               @if (item.box.replicas > 1) { <span class="structure-replicas">×{{ item.box.replicas }}</span> }
               @if (status(item.box); as status) {
                 <svg class="structure-status" [attr.data-status]="status.tone" viewBox="-7 -7 14 14" role="img"
-                     [attr.aria-label]="status.word"><title>{{ status.word }}</title>
+                     [appTooltip]="status.word" [attr.aria-label]="status.word">
                   @switch (status.tone) {
                     @case ('ok') { <circle r="6" /><path d="M-3 0 L-1 2.4 L3.2 -2.4" /> }
                     @case ('warn') { <path d="M0 -6.5 L6.6 5.2 L-6.6 5.2 Z" /><path d="M0 -2.4 L0 1.2 M0 3 L0 3.3" /> }

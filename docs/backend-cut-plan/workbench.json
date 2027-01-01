@@ -83,10 +83,10 @@
       "rationale": "One project per area means about 60 projects and their build overhead for little gain per area."
     },
     {
-      "id": "personas",
-      "decisionId": "personas",
-      "title": "Personas",
-      "question": "How does Personas leave the feature project?",
+      "id": "team-members",
+      "decisionId": "team-members",
+      "title": "TeamMembers",
+      "question": "How does Team members leave the feature project?",
       "options": {
         "A": "Own project, last in the consumer track",
         "B": "Together with Magazine and Dispatch"
@@ -411,7 +411,7 @@
         "host"
       ],
       "section": "recommendation",
-      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060grouping\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = consumer-watcher\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Create \u0060AgentStudio.Watcher\u0060 from \u0060backend/Features/Watcher\u0060 between AgentStudio.Features and the Host. The planner needs 9 moves down, 1 up and 11 interfaces; Watcher uses persona sweep services. Move its Host registrations into an \u0060AddWatcher\u0060 module and its routes into its own mapping method. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060grouping\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = consumer-watcher\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Create \u0060AgentStudio.Watcher\u0060 from \u0060backend/Features/Watcher\u0060 between AgentStudio.Features and the Host. The planner needs 9 moves down, 1 up and 11 interfaces; Watcher uses team member sweep services. Move its Host registrations into an \u0060AddWatcher\u0060 module and its routes into its own mapping method. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
         "slice": "consumer-watcher",
@@ -513,22 +513,22 @@
       "decisionId": "grouping"
     },
     {
-      "id": "consumer-personas",
-      "title": "Personas as its own project above the features",
+      "id": "consumer-team-members",
+      "title": "Team members as its own project above the features",
       "dependsOn": [
         "host"
       ],
       "section": "recommendation",
-      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060personas\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = consumer-personas\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Create \u0060AgentStudio.Personas\u0060 between AgentStudio.Features and the Host. Magazine, Dispatch, Security and Operator use 56 Personas types; the planner moves 55 types down and adds 23 interfaces. \u0060PersonaCatalogue\u0060 and \u0060LineGuardianRole\u0060 read embedded persona JSON from their own assembly; move those resources with the code under the same logical names. Move the 34 Host registrations into an \u0060AddPersonas\u0060 module. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
+      "promptMarkdown": "Read docs/backend-cut-plan/index.html and the active AGENTS.md. Apply the recorded operator decision \u0060teamMembers\u0060 when there is one and the Dossier recommendation otherwise, and record the option implemented. Start from the rows of \u0060docs/backend-cut-plan/data/cut-plan-actions.csv\u0060 with \u0060step = consumer-team-members\u0060: move down, move up or add an interface as listed, or choose another fix per reference that keeps the layer rule. Create \u0060AgentStudio.TeamMembers\u0060 between AgentStudio.Features and the Host. Magazine, Dispatch, Security and Operator use 56 Team members types; the planner moves 55 types down and adds 23 interfaces. \u0060TeamMemberCatalogue\u0060 and \u0060LineGuardianRole\u0060 read embedded team member JSON from their own assembly; move those resources with the code under the same logical names. Move the 34 Host registrations into an \u0060AddTeamMembers\u0060 module. Verify with \u0060scripts/agent-check.sh build\u0060, \u0060scripts/agent-check.sh guards\u0060 and the test classes that mention moved types, and rerun the production measurement of \u0060tools/dependency-map\u0060 that the guard slice adds to show zero upward references for the project. Keep every HTTP route string unchanged.",
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "consumer-personas",
+        "slice": "consumer-team-members",
         "criteria": [
-          "AgentStudio.Personas is referenced only by the Host and builds alone.",
-          "The persona catalogue loads all built-in personas in a published build and the persona tests pass."
+          "AgentStudio.TeamMembers is referenced only by the Host and builds alone.",
+          "The team member catalogue loads all built-in team members in a published build and the team member tests pass."
         ]
       },
-      "decisionId": "personas"
+      "decisionId": "team-members"
     }
   ],
   "key": "AGT-W3489"

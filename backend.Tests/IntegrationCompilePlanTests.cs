@@ -5,8 +5,87 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
+[Trait("Category", "Guard")]
 public sealed class IntegrationCompilePlanTests
 {
+    [Theory]
+    [InlineData("backend/Features/Deploy/Instance/InstanceDeployWorker.cs", true)]
+    [InlineData("backend/Policies/task-policy.json", true)]
+    [InlineData("frontend/src/app/app.ts", false)]
+    public void Studio_integration_compile_selects_host_start_only_for_backend_code(string path, bool expected)
+    {
+        var root = RepositoryRoot.Find();
+        var declared = VerifyCommandPlanner.Plan(root, null);
+        var selected = IntegrationCompilePlan.TryPlan(root, Request(), declared, [path]);
+        Assert.NotNull(selected);
+        AssertHostStart(selected, expected);
+        if (expected)
+            Assert.Contains("--no-build", selected.Commands.Single(command => command.TestScope == HostStartGateCheck.Scope).Command);
+    }
+
+    [Theory]
+    [InlineData(TestExecutionLevels.CompileOnly)]
+    [InlineData(TestExecutionLevels.BuildOnly)]
+    [InlineData(TestExecutionLevels.BatchPreCheck)]
+    [InlineData(TestExecutionLevels.Continuous)]
+    [InlineData(TestExecutionLevels.WorkPackage)]
+    public void Scoped_gate_selects_host_start_for_backend_changes_in_each_mode(string level)
+    {
+        var root = RepositoryRoot.Find();
+        var declared = VerifyCommandPlanner.Plan(root, null);
+        var map = GeneratedTestProjectMap.Generate(root, declared);
+        var path = "backend/Features/Deploy/Instance/InstanceDeployWorker.cs";
+        var selected = DeterministicTestScope.Plan(root, declared, [path], null, null,
+            "integration", level, map, new DotNetReferenceSelection());
+        AssertHostStart(selected, true);
+        AssertHostStart(DeterministicTestScope.Plan(root, declared, ["frontend/src/app/app.ts"], null, null,
+            "integration", level, map), false);
+        AssertHostStart(DeterministicTestScope.Plan(root, declared, ["docs/start/README.md"], null, null,
+            "integration", level, map), false);
+    }
+
+    [Fact]
+    public void Deferred_review_reference_selection_also_keeps_the_host_start_test()
+    {
+        var root = RepositoryRoot.Find();
+        var declared = VerifyCommandPlanner.Plan(root, null);
+        var path = "backend/Features/Deploy/Instance/InstanceDeployWorker.cs";
+        var selected = TestSelectionPlanner.Plan(root, declared, [path], null,
+            "remote-review", TestExecutionLevels.WorkPackage, new DotNetReferenceSelection());
+        AssertHostStart(selected, true);
+    }
+
+    [Fact]
+    public void Full_gate_keeps_the_declared_suite()
+    {
+        var root = RepositoryRoot.Find();
+        var declared = VerifyCommandPlanner.Plan(root, null);
+        var selected = DeterministicTestScope.Plan(root, declared,
+            ["backend/Features/Deploy/Instance/InstanceDeployWorker.cs"], null, null, "integration", TestExecutionLevels.Full);
+        AssertHostStart(selected, false);
+        Assert.Equal(declared.Commands.Where(command => command.Kind == VerifyCommandKind.Test).Select(command => command.Command),
+            selected.Commands.Where(command => command.Kind == VerifyCommandKind.Test).Select(command => command.Command));
+    }
+
+    private static void AssertHostStart(StagedVerifyPlan plan, bool expected)
+    {
+        const string reason = "host start test: backend code changed";
+        var method = typeof(TaskArchiveEndpointTests).FullName + "."
+            + nameof(TaskArchiveEndpointTests.Host_starts_with_instance_deploy_worker_without_task_repository);
+        Assert.Equal(expected, plan.Audit.Reasons.Contains(reason));
+        Assert.Equal(expected, plan.Audit.SelectedCommands.Any(command => command.Contains(method, StringComparison.Ordinal)));
+        var commands = GuardFirstGatePlan.Apply(plan.Commands);
+        var selected = commands.Where(command => command.Command.Contains(method, StringComparison.Ordinal)).ToArray();
+        if (expected)
+        {
+            var command = Assert.Single(selected);
+            Assert.Equal(reason, command.SelectionReason);
+            Assert.True(command.BlocksWorkPackage);
+            Assert.Contains("AgentStudio.Tests.TaskArchiveEndpointTests", plan.Audit.SelectedTestClasses);
+        }
+        else Assert.Empty(selected);
+    }
+
     [Theory]
     [InlineData("frontend/src/app/app.ts", 1, "frontend")]
     [InlineData("backend/Features/Gates/RemoteGateWorker.cs", 2, "backend")]
@@ -35,8 +114,56 @@ public sealed class IntegrationCompilePlanTests
         Assert.Null(IntegrationCompilePlan.TryPlan(root, Request(), VerifyCommandPlanner.Plan(root, null), [path]));
     }
 
+    [Theory]
+    [InlineData("backend/Features/Gates/RemoteGateWorker.cs", "docs/system/domains/pipeline.md", 2, "backend")]
+    [InlineData("frontend/src/app/app.ts", "docs/a.md", 1, "frontend")]
+    public void A_document_beside_code_selects_no_build(string code, string document, int builds, string stack)
+    {
+        using var fixture = new DefinitionFixture();
+        var root = fixture.Root;
+        fixture.Add(code, document);
+
+        var selected = IntegrationCompilePlan.TryPlan(root, Request(), VerifyCommandPlanner.Plan(root, null), [document, code]);
+
+        Assert.NotNull(selected);
+        Assert.Equal(builds, selected.Commands.Count(command => command.Kind == VerifyCommandKind.Build));
+        Assert.EndsWith(stack, Assert.Single(selected.PreparationCommands!));
+    }
+
+    [Theory]
+    [InlineData("backend/a.cs", "docs/missing.md")]
+    [InlineData("docs/a.md", "scripts/check-release-build.sh")]
+    [InlineData("prompts/runtime/a.md", null)]
+    [InlineData("docs/a.md", null)]
+    public void A_deleted_document_a_script_a_prompt_or_documents_alone_keep_the_complete_build(string first, string? second)
+    {
+        using var fixture = new DefinitionFixture();
+        var root = fixture.Root;
+        string[] paths = second is null ? [first] : [first, second];
+        fixture.Add(paths.Where(path => path != "docs/missing.md").ToArray());
+
+        Assert.Null(IntegrationCompilePlan.TryPlan(root, Request(), VerifyCommandPlanner.Plan(root, null), paths));
+    }
+
     [Fact]
-    public void Review_and_release_plans_do_not_use_the_integration_map()
+    public void A_declared_documentation_row_keeps_its_own_build()
+    {
+        using var fixture = new DefinitionFixture();
+        var root = fixture.Root;
+        var definition = Path.Combine(root, ".agent-studio/project.yml");
+        var yaml = File.ReadAllText(definition);
+        var declared = yaml.Replace("frontend/, ", "frontend/, docs/, ", StringComparison.Ordinal);
+        Assert.NotEqual(yaml, declared);
+        File.WriteAllText(definition, declared);
+        fixture.Add("docs/a.md");
+
+        var selected = IntegrationCompilePlan.TryPlan(root, Request(), VerifyCommandPlanner.Plan(root, null), ["docs/a.md"]);
+
+        Assert.EndsWith("frontend", Assert.Single(selected!.PreparationCommands!));
+    }
+
+    [Fact]
+    public void Other_gate_requests_do_not_use_the_integration_plan()
     {
         using var fixture = new DefinitionFixture();
         var root = fixture.Root;
@@ -67,6 +194,37 @@ public sealed class IntegrationCompilePlanTests
         Assert.NotNull(actual);
         Assert.Equal(expected!.Commands, actual.Commands);
         Assert.Equal(expected.PreparationCommands, actual.PreparationCommands);
+    }
+
+    [Fact]
+    public void Absent_map_preserves_selected_build_order_for_either_declaration()
+    {
+        using var fixture = new DefinitionFixture(includeMap: false, knownLayout: true);
+        var root = fixture.Root;
+        var path = Path.Combine(root, ".agent-studio/project.yml");
+        const string solution = "dotnet build agent-taskboard.sln --no-restore";
+        const string release = "bash scripts/check-release-build.sh";
+        const string frontend = "bash scripts/npm-frontend.sh run build";
+        var yaml = File.ReadAllText(path);
+        foreach (var buildOrder in new[] { new[] { solution, release, frontend }, new[] { solution, frontend, release } })
+        {
+            File.WriteAllText(path, yaml.Replace($"    - {release}\n    - {frontend}",
+                $"    - {buildOrder[1]}\n    - {buildOrder[2]}", StringComparison.Ordinal));
+            var plan = VerifyCommandPlanner.Plan(root, null);
+            Assert.Equal(buildOrder, plan.Commands.Select(command => command.Command));
+
+            var backend = IntegrationCompilePlan.TryPlan(root, Request(), plan, ["backend/a.cs"]);
+            Assert.NotNull(backend);
+            Assert.Equal(new[] { solution, release }, backend.Commands.Where(command => command.Kind == VerifyCommandKind.Build)
+                .Select(command => command.Command));
+            var front = IntegrationCompilePlan.TryPlan(root, Request(), plan, ["frontend/a.ts"]);
+            Assert.NotNull(front);
+            Assert.Equal(frontend, Assert.Single(front.Commands).Command);
+            var both = IntegrationCompilePlan.TryPlan(root, Request(), plan, ["frontend/a.ts", "backend/a.cs"]);
+            Assert.NotNull(both);
+            Assert.Equal(buildOrder, both.Commands.Where(command => command.Kind == VerifyCommandKind.Build)
+                .Select(command => command.Command));
+        }
     }
 
     [Fact]
@@ -122,6 +280,16 @@ public sealed class IntegrationCompilePlanTests
                 File.Copy(Path.Combine(RepositoryRoot.Find(), file), Path.Combine(Root, file));
             var read = ProjectDefinitionReader.ReadWorkspace(Root);
             Assert.True(read.IsValid, string.Join("; ", read.Issues.Select(issue => issue.Message)));
+        }
+
+        internal void Add(params string[] files)
+        {
+            foreach (var file in files)
+            {
+                var target = Path.Combine(Root, file);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.WriteAllText(target, "");
+            }
         }
 
         public void Dispose() => Directory.Delete(Root, true);

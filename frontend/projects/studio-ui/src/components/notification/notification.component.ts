@@ -31,6 +31,7 @@ const DEFAULT_ICON: Record<NotificationKind, string> = {
 
 @Component({
   selector: 'sui-notification, app-notification',
+  host: { '[attr.title]': 'null' },
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,

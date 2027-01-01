@@ -1,0 +1,5 @@
+<app-widget-headline [widget]="widget()" />
+@if (chart(); as drawn) {
+  <app-report-chart size="small" [chart]="drawn" [spoken]="spoken()" [asOfUtc]="widget().asOfUtc" />
+}
+@if (caption(); as text) { <p class="caption" data-testid="report-widget-caption">{{ text }}</p> }

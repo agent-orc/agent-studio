@@ -75,12 +75,12 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
     [Fact]
     public async Task Direct_lease_on_a_class_project_requires_a_fresh_class_capability()
     {
-        SeedTask(TaskStates.Ready, "LP-CLASS-1");
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
         await RegisterCodingRunnerAsync(client, http, platformClass: null);
         await AssignAsync(http, "class:linux");
+        SeedStartedTask(factory, "LP-CLASS-1");
 
         var refused = await AcquireAsync(http, client, "LP-CLASS-1");
         Assert.Equal(HttpStatusCode.Forbidden, refused.Status);
@@ -94,10 +94,31 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Direct_lease_records_the_authored_brief_version()
+    {
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http, platformClass: null);
+        await AssignAsync(http, ProjectName);
+        SeedStartedTask(factory, "LP-BRIEF-1");
+
+        var granted = await AcquireAsync(http, client, "LP-BRIEF-1");
+        Assert.True(granted.Body.Granted);
+
+        var card = factory.Services.GetRequiredService<TaskScannerService>().FindJob("LP-BRIEF-1", _watchPath)!;
+        var run = factory.Services.GetRequiredService<AttemptAuthorityService>()
+            .GetTaskProjection(TaskIdentity.AuthorityKey(card)).CurrentRunAttempt!;
+        Assert.Equal(granted.Body.Lease!.AttemptId, run.AttemptId);
+        Assert.Equal(
+            RunDispositionPolicy.BriefVersion(File.ReadAllText(Path.Combine(card.FolderPath, "prompt.md"))),
+            run.BriefVersion);
+    }
+
+    [Fact]
     public async Task Direct_lease_is_refused_when_the_class_project_has_no_free_slot()
     {
         SeedTask(TaskStates.Ready, "LP-BUSY-1", order: 1);
-        SeedTask(TaskStates.Ready, "LP-NEXT-2", order: 2);
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
@@ -106,6 +127,7 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         await AddRepositoryUrlAsync(http, "https://github.com/example/lease-placement.git");
         var busy = await ClaimWithSuccessfulPreflightAsync(client, Claim("busy"));
         Assert.Equal(RClaimStatus.Claimed, busy.Status);
+        SeedStartedTask(factory, "LP-NEXT-2", order: 2);
 
         var full = await AcquireAsync(http, client, "LP-NEXT-2");
         Assert.Equal(HttpStatusCode.Conflict, full.Status);
@@ -122,7 +144,6 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
     public async Task Direct_lease_on_a_pinned_project_keeps_its_host_slot_admission()
     {
         SeedTask(TaskStates.Ready, "LP-PIN-BUSY-1", order: 1);
-        SeedTask(TaskStates.Ready, "LP-PIN-NEXT-2", order: 2);
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
@@ -131,6 +152,7 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         await AddRepositoryUrlAsync(http, "https://github.com/example/lease-placement.git");
         var busy = await ClaimWithSuccessfulPreflightAsync(client, Claim("pin-busy"));
         Assert.Equal(RClaimStatus.Claimed, busy.Status);
+        SeedStartedTask(factory, "LP-PIN-NEXT-2", order: 2);
 
         var next = await AcquireAsync(http, client, "LP-PIN-NEXT-2");
         Assert.Equal(HttpStatusCode.OK, next.Status);
@@ -151,6 +173,9 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         var first = await ClaimWithSuccessfulPreflightAsync(client, Claim("sequential-1"));
         Assert.Equal(RClaimStatus.Claimed, first.Status);
         Assert.True(first.RunSpec?.AllowWebAccess);
+        Assert.Equal(AgentStudio.TaskServer.Contracts.RunWebAccess.MayChangeFiles, first.RunSpec?.WebAccess);
+        // This claim is one of a runner that does not enforce the level, so the record names none.
+        Assert.Null(LatestRun("LP-SEQ-1").WebAccess);
 
         var held = await client.ClaimAsync(Claim("sequential-2"), CancellationToken.None);
         Assert.Equal(RClaimStatus.Empty, held.Status);
@@ -161,6 +186,78 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         await SetMaxParallelismAsync(http, 2);
         var second = await client.ClaimAsync(Claim("sequential-3"), CancellationToken.None);
         Assert.Contains(second.Status, new[] { RClaimStatus.Claimed, RClaimStatus.PreflightRequired });
+    }
+
+    [Theory]
+    [InlineData(TaskModes.Coding, false, "no web")]
+    [InlineData(TaskModes.Research, true, "web, read only")]
+    [InlineData(TaskModes.Coding, true, "web, may change files")]
+    public async Task Claim_writes_the_web_access_level_into_the_run_record(string mode, bool allowWebAccess, string level)
+    {
+        SeedTask(TaskStates.Ready, "LP-WEB-1", allowWebAccess: allowWebAccess, mode: mode);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http, platformClass: null);
+        await AssignAsync(http, ProjectName);
+        await AddRepositoryUrlAsync(http, "https://github.com/example/lease-placement.git");
+
+        var claimed = await ClaimWithSuccessfulPreflightAsync(client, Claim("web-1") with
+        {
+            EnforcesWebAccess = true, CodexResultsWrite = new(false, "Sandbox unavailable."),
+        });
+
+        Assert.Equal(RClaimStatus.Claimed, claimed.Status);
+        Assert.Equal(level, claimed.RunSpec?.WebAccess);
+        Assert.Equal(level, LatestRun("LP-WEB-1").WebAccess);
+    }
+
+    [Fact]
+    public async Task Research_card_with_web_access_waits_in_Ready_for_a_runner_that_enforces_the_level()
+    {
+        SeedTask(TaskStates.Ready, "LP-OLD-1", order: 1, allowWebAccess: true, mode: TaskModes.Research);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http, platformClass: null);
+        await AssignAsync(http, ProjectName);
+        await AddRepositoryUrlAsync(http, "https://github.com/example/lease-placement.git");
+        var ready = Path.Combine(_watchPath, TaskStates.Ready, "LP-OLD-1");
+
+        var refused = await client.ClaimAsync(Claim("old-1"), CancellationToken.None);
+
+        Assert.Equal(RClaimStatus.Empty, refused.Status);
+        Assert.True(Directory.Exists(ready));
+        var rejection = AgentStudio.Runner.RemoteDispatchRejectionStore.Read(ready);
+        Assert.Equal("runner-version-outdated", rejection?.Code);
+        var version = factory.Services.GetRequiredService<AgentStudio.Runner.StableReleaseIdentity>().Version;
+        Assert.Contains($"Update the runner to version {version}", rejection!.Reason, StringComparison.Ordinal);
+        Assert.Equal(rejection.Reason, refused.Message);
+
+        // The held card does not hold the queue: the same runner still gets other cards.
+        SeedTask(TaskStates.Ready, "LP-OLD-2", order: 2, mode: TaskModes.Research);
+        factory.Services.GetRequiredService<TaskScannerService>().InvalidateCache();
+        var other = await ClaimWithSuccessfulPreflightAsync(client, Claim("old-2"));
+        Assert.Equal("LP-OLD-2", other.JobId);
+
+        var updated = Claim("new-1") with { EnforcesWebAccess = true };
+        var claimed = await client.ClaimAsync(updated, CancellationToken.None);
+        Assert.Equal("LP-OLD-1", claimed.JobId);
+        Assert.Null(AgentStudio.Runner.RemoteDispatchRejectionStore.Read(
+            Path.Combine(_watchPath, TaskStates.Progress, "LP-OLD-1")));
+
+        // A run that already started keeps its lease when the claim is replayed without the flag.
+        var replayed = await client.ClaimAsync(updated with { EnforcesWebAccess = false }, CancellationToken.None);
+        Assert.Equal(claimed.Lease!.AttemptId, replayed.Lease?.AttemptId);
+    }
+
+    private AgentStudio.Runner.RunRecord LatestRun(string key)
+    {
+        var log = Path.Combine(_watchPath, TaskStates.Progress, key, "logs", "session-events.jsonl");
+        var events = File.ReadAllLines(log).Where(line => line.Length > 0)
+            .Select(line => System.Text.Json.JsonSerializer.Deserialize<SessionEvent>(line,
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!).ToList();
+        return AgentStudio.Runner.RunTimelineBuilder.Build(events, [], events[^1].Ts).Runs[^1];
     }
 
     [Fact]
@@ -211,7 +308,6 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         const string plain = "lease-placement-runner-plain";
         SeedTask(TaskStates.Ready, "LP-SHARE-1", order: 1);
         SeedTask(TaskStates.Ready, "LP-SHARE-2", order: 2);
-        SeedTask(TaskStates.Ready, "LP-SHARE-3", order: 3);
         using var factory = BuildFactory();
         using var httpA = factory.CreateClient();
         using var httpB = factory.CreateClient();
@@ -239,6 +335,7 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         var held = await clientA.ClaimAsync(Claim("share-a-2"), CancellationToken.None);
         Assert.Equal(RClaimStatus.Empty, held.Status);
 
+        SeedStartedTask(factory, "LP-SHARE-3", order: 3);
         var denied = await AcquireAsync(httpPlain, clientPlain, "LP-SHARE-3", plain);
         Assert.Equal(HttpStatusCode.Forbidden, denied.Status);
         Assert.Equal("ProjectDenied", denied.Body.Outcome);
@@ -344,18 +441,64 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
     }
 
+    /// <summary>
+    /// AGT-5503: a card without a preview gets a concrete automatic route.
+    /// A host with no CLI still names the missing CLI in its refusal.
+    /// </summary>
+    [Fact]
+    public async Task Claim_without_a_saved_model_names_the_missing_cli_before_the_automatic_model()
+    {
+        SeedTask(TaskStates.Ready, "LP-NO-MODEL");
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await client.RegisterAsync(ProjectName, "service", CancellationToken.None);
+        await AssignAsync(http, ProjectName);
+        await AddRepositoryUrlAsync(http, "https://github.com/example/lease-placement.git");
+
+        using var response = await http.PostAsJsonAsync("/api/runner/claim", new
+        {
+            runnerId = RunnerId,
+            runnerName = ProjectName,
+            hostname = "host",
+            pid = 1,
+            backendName = "remote-runner",
+            availableSlots = 1,
+        });
+
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.OK, body);
+        Assert.Equal(nameof(RClaimStatus.Empty), (string?)System.Text.Json.Nodes.JsonNode.Parse(body)!["status"],
+            ignoreCase: true);
+        var card = await TaskAsync(http, "LP-NO-MODEL");
+        Assert.Null(card["model"]);
+        var refusal = card["executionLocation"]!["lastRejection"]!;
+        Assert.Equal("host-model-unavailable", (string?)refusal["code"]);
+        Assert.Equal(Contract.CapabilityProtocol.CliExecution(CliTypes.Claude), (string?)refusal["capability"]);
+    }
+
+    [Theory]
+    [InlineData(null, "cli-execution:claude")]
+    [InlineData(" ", "cli-execution:claude")]
+    [InlineData(ModelIds.ClaudeSonnet5, "model-acceptance:claude:" + ModelIds.ClaudeSonnet5)]
+    public void Refused_route_names_its_model_or_its_cli(string? model, string expected)
+        => Assert.Equal(expected, Contract.CapabilityProtocol.RouteCapability("Claude", model));
+
     private static async Task<AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimResponse> ClaimWithSuccessfulPreflightAsync(
         RClient client, RClaim request)
+        => await client.ClaimAsync(await PrepareClaimAsync(client, request), CancellationToken.None);
+
+    private static async Task<RClaim> PrepareClaimAsync(RClient client, RClaim request)
     {
         var offered = await client.ClaimAsync(request, CancellationToken.None);
         Assert.Equal(RClaimStatus.PreflightRequired, offered.Status);
-        return await client.ClaimAsync(request with
+        return request with
         {
             ProjectPreflight = new AgentStudio.TaskServer.Contracts.RunnerWire.RunnerProjectPreflightReport(
                 offered.ProjectId!, offered.RegistrationFingerprint!, true,
                 "clone/fetch URLs match registration; write probe succeeded",
                 DateTime.UtcNow, offered.RepositoryUrl!, offered.RepositoryUrl!),
-        }, CancellationToken.None);
+        };
     }
 
     private static RClaim Claim(string idempotencyKey, string runnerId = RunnerId) =>
@@ -372,7 +515,8 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
     }
 
     private static async Task RegisterCodingRunnerAsync(
-        RClient client, HttpClient http, string? platformClass, int? hostCeiling = 4, string runnerId = RunnerId)
+        RClient client, HttpClient http, string? platformClass, int? hostCeiling = 4, string runnerId = RunnerId,
+        string hostname = "test-host")
     {
         var clientId = await client.RegisterAsync(ProjectName, "service", CancellationToken.None);
         // The host has room for more runs than one project may use, so only
@@ -386,7 +530,7 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         var registration = await http.PutAsJsonAsync(
             $"/api/v1/runners/{runnerId}",
             new Contract.RegisterRunnerRequest(
-                ProjectName, "test-host", client.RunnerInstanceId, "1.0.0", Contract.TaskServerProtocol.Current,
+                ProjectName, hostname, client.RunnerInstanceId, "1.0.0", Contract.TaskServerProtocol.Current,
                 [Contract.ReviewCapabilities.CodingExecutor]));
         registration.EnsureSuccessStatusCode();
         await AdvertiseAsync(http, client, platformClass, runnerId);
@@ -403,7 +547,9 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
             new(Contract.CapabilityProtocol.RepositoryAccess, "source"),
             new(Contract.CapabilityProtocol.Disk, "foundation"),
             new(Contract.CapabilityProtocol.TaskServerConnectivity, "foundation"),
-            new(Contract.CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", "ready"),
+            new(Contract.CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", "ready",
+                Version: Contract.ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeOpus56)),
+            new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeOpus56), "model-acceptance", "ready"),
             new(Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Claude), "provider-auth", "ready"),
         };
         if (platformClass is not null)
@@ -439,7 +585,8 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
     }
 
     private void SeedTask(
-        string state, string key, int order = 1, string prompt = "Do the placed work.", bool allowWebAccess = false)
+        string state, string key, int order = 1, string prompt = "Do the placed work.", bool allowWebAccess = false,
+        string mode = TaskModes.Coding)
     {
         var dir = Path.Combine(_watchPath, state, key);
         Directory.CreateDirectory(dir);
@@ -453,9 +600,20 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
             kind = TaskKinds.Task,
             cliType = CliTypes.Claude,
             allowWebAccess,
+            mode,
         }));
         File.WriteAllText(Path.Combine(dir, "prompt.md"), prompt);
         File.WriteAllText(Path.Combine(dir, "status.md"), "Result: pending.");
+    }
+
+    /// <summary>
+    /// AGT-5331: a direct lease start needs a card already in Progress. Seed it
+    /// after startup so boot recovery does not requeue a card without a run.
+    /// </summary>
+    private void SeedStartedTask(WebApplicationFactory<Program> factory, string key, int order = 1)
+    {
+        SeedTask(TaskStates.Progress, key, order);
+        factory.Services.GetRequiredService<AgentStudio.Tasks.TaskIndexCache>().ForceRefresh();
     }
 
     private void SeedOrchestratorSessions()
@@ -470,28 +628,29 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
     }
 
     private WebApplicationFactory<Program> BuildFactory() =>
-        new TestHostFactory()
+        new TestHostFactory { SharedStateRoot = Path.Combine(_workspace, "state") }
             .WithWebHostBuilder(b =>
             {
                 b.UseEnvironment("Test");
+                b.WithoutAutomaticCheckout();
                 b.ConfigureTestServices(services =>
                 {
                     // These requests own claim and completion state. Background
                     // reconciliation must not race their assertions or teardown.
                     TestHostFactory.RemoveBackgroundHostedServices(services);
-                    services.AddSingleton(new AgentStudio.Runner.OverlapPredictionLedger(Path.Combine(_workspace, "overlap-predictions")));
                 });
                 b.ConfigureAppConfiguration((_, cfg) =>
                 {
                     cfg.AddInMemoryCollection(new Dictionary<string, string?>
                     {
                         ["TaskRepository"] = _workspace,
+                        [AgentStudio.Cli.DemoQuotaSnapshots.ModeKey] = AgentStudio.Cli.DemoQuotaSnapshots.EmptyFixtureMode,
                         ["WatchPaths:0:Name"] = ProjectName,
                         ["WatchPaths:0:Path"] = _watchPath,
                         ["WatchPaths:0:RootPath"] = _watchPath,
                         ["WatchPaths:0:RepositoryPath"] = _watchPath,
                         ["ReviewDecisionOrchestrator:Enabled"] = "false",
-                        // Requests are sequential; there are no readers to coalesce with.
+                        // Keep index refresh independent of the coalescing timer.
                         ["TaskIndexCache:RefreshCoalesceMilliseconds"] = "0",
                     });
                 });

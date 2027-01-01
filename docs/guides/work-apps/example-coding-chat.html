@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Work app engine. Contract: docs/guides/work-apps.md. Keep this marker; the validator reads it. -->
+<meta name="work-app-engine" content="1">
+<title>Coding chat</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --wa-bg: #f7f7f5; --wa-surface: #ffffff; --wa-text: #1d1f23; --wa-muted: #5d636e;
+  --wa-line: #d9dbe0; --wa-accent: #2f5fd0; --wa-accent-soft: #e6edfb;
+  --wa-good: #1f7a45; --wa-warn: #95650a; --wa-bad: #b3261e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --wa-bg: #16181c; --wa-surface: #1f2228; --wa-text: #e6e8ec; --wa-muted: #a2a8b3;
+    --wa-line: #363a43; --wa-accent: #8fb0ff; --wa-accent-soft: #26324d;
+    --wa-good: #6fcf97; --wa-warn: #e6b450; --wa-bad: #f28b82;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--wa-bg); color: var(--wa-text);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+header, nav, main { max-width: 1100px; margin: 0 auto; padding: 0 20px; }
+header { padding-top: 20px; }
+h1 { font-size: 1.5rem; margin: 0 0 4px; }
+h2 { font-size: 1.1rem; margin: 0 0 12px; }
+.wa-question { color: var(--wa-muted); margin: 0 0 8px; }
+.wa-meta { display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--wa-muted); font-size: .875rem; }
+.wa-status { font-weight: 600; color: var(--wa-text); }
+.wa-status[data-status="waiting"] { color: var(--wa-warn); }
+.wa-status[data-status="done"] { color: var(--wa-good); }
+nav { display: flex; gap: 4px; border-bottom: 1px solid var(--wa-line); margin-top: 16px; overflow-x: auto; }
+nav button {
+  font: inherit; background: none; border: 0; border-bottom: 2px solid transparent;
+  padding: 8px 12px; color: var(--wa-muted); cursor: pointer;
+}
+nav button[aria-selected="true"] { color: var(--wa-text); border-bottom-color: var(--wa-accent); }
+main { padding-top: 16px; padding-bottom: 120px; }
+section.tab[hidden] { display: none; }
+.wa-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.wa-block {
+  background: var(--wa-surface); border: 1px solid var(--wa-line); border-radius: 8px;
+  padding: 12px 14px; margin: 0 0 10px; cursor: pointer;
+}
+.wa-block[aria-pressed="true"] { border-color: var(--wa-accent); box-shadow: 0 0 0 1px var(--wa-accent); }
+.wa-ref { font: 600 .75rem ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--wa-muted); margin-right: 6px; }
+.wa-metric-value { font-size: 1.4rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.wa-metric[data-tone="good"] .wa-metric-value { color: var(--wa-good); }
+.wa-metric[data-tone="warn"] .wa-metric-value { color: var(--wa-warn); }
+.wa-metric[data-tone="bad"] .wa-metric-value { color: var(--wa-bad); }
+.wa-hint, .wa-note { color: var(--wa-muted); font-size: .875rem; }
+.wa-options { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.wa-options button, .wa-bar button {
+  font: inherit; font-size: .875rem; border: 1px solid var(--wa-line); background: var(--wa-surface);
+  color: var(--wa-text); border-radius: 6px; padding: 4px 10px; cursor: pointer;
+}
+.wa-options button[aria-pressed="true"] { background: var(--wa-accent-soft); border-color: var(--wa-accent); }
+.wa-options button[data-recorded] { font-weight: 600; }
+.wa-tags { color: var(--wa-muted); font-size: .8125rem; }
+pre { white-space: pre-wrap; background: var(--wa-bg); border-radius: 6px; padding: 8px; margin: 8px 0 0; }
+ul.wa-plain { list-style: none; margin: 0; padding: 0; }
+.wa-bar {
+  position: fixed; left: 0; right: 0; bottom: 0; background: var(--wa-surface);
+  border-top: 1px solid var(--wa-line); padding: 10px 20px; display: flex; gap: 8px; align-items: center;
+}
+.wa-bar[hidden] { display: none; }
+.wa-bar input { flex: 1; min-width: 0; font: inherit; padding: 4px 8px; border: 1px solid var(--wa-line); border-radius: 6px; background: var(--wa-bg); color: var(--wa-text); }
+.wa-bar .wa-primary { background: var(--wa-accent); border-color: var(--wa-accent); color: var(--wa-surface); }
+.wa-count { font-variant-numeric: tabular-nums; color: var(--wa-muted); font-size: .875rem; }
+:focus-visible { outline: 2px solid var(--wa-accent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<script type="application/json" id="app-state">
+{
+  "id": "coding-chat",
+  "title": "Coding chat",
+  "question": "How does a chat turn with a team member run in Studio, and what may it write?",
+  "status": "waiting",
+  "updatedAt": "2026-12-19T18:40:00Z",
+  "nextStep": "Owner confirms E2 and E7; then cards for X1 and the CLI session turn.",
+  "metrics": [
+    {
+      "label": "Decisions",
+      "value": "9",
+      "hint": "E1 to E9",
+      "tone": "neutral"
+    },
+    {
+      "label": "Open",
+      "value": "2",
+      "hint": "E2, E7",
+      "tone": "warn"
+    },
+    {
+      "label": "Median turn latency",
+      "value": "4.2 s",
+      "hint": "Claude CLI session, laptop",
+      "tone": "good"
+    }
+  ],
+  "cards": [
+    {
+      "key": "AGT-5165",
+      "title": "The chat writes artifacts only into artifacts/<name>/vN",
+      "lane": "ready",
+      "tags": [
+        "chat",
+        "storage"
+      ],
+      "note": "E4, E5"
+    },
+    {
+      "key": "AGT-5177",
+      "title": "Work apps and reports: format, validator, display",
+      "lane": "running",
+      "tags": [
+        "format"
+      ],
+      "note": "E6"
+    }
+  ],
+  "checklist": [
+    {
+      "id": "C1",
+      "what": "Latency measurement per CLI",
+      "status": "done",
+      "note": "Claude, Codex, agy"
+    },
+    {
+      "id": "C2",
+      "what": "Example project X1 prepared",
+      "status": "open"
+    },
+    {
+      "id": "C3",
+      "what": "Stage installation has its own project",
+      "status": "blocked",
+      "note": "Waits for the deploy window"
+    }
+  ],
+  "decisions": [
+    {
+      "id": "E1",
+      "question": "Where does a chat turn run?",
+      "options": [
+        "CLI session per conversation",
+        "One process per turn"
+      ],
+      "choice": "CLI session per conversation"
+    },
+    {
+      "id": "E2",
+      "question": "Which model does the chat use?",
+      "options": [
+        "Fixed per team member",
+        "Chosen per message"
+      ]
+    },
+    {
+      "id": "E6",
+      "question": "Which format do apps and reports use?",
+      "options": [
+        "Work app format",
+        "Block catalogue",
+        "Free HTML"
+      ],
+      "choice": "Work app format"
+    },
+    {
+      "id": "E7",
+      "question": "Which example project runs first in the chat benchmark?",
+      "options": [
+        "X1",
+        "X2",
+        "X3"
+      ]
+    }
+  ],
+  "checks": [
+    "Every reference id is stable",
+    "The file loads nothing from outside"
+  ],
+  "prompts": [
+    {
+      "title": "Continue the coding chat",
+      "text": "Read the work app coding-chat, take the open decisions E2 and E7 and propose cards."
+    }
+  ],
+  "log": [
+    {
+      "at": "2026-12-19T09:10:00Z",
+      "what": "Created with E1 to E5."
+    },
+    {
+      "at": "2026-12-19T18:40:00Z",
+      "what": "E6 to E9 added; E1 and E6 decided."
+    }
+  ]
+}
+</script>
+<header>
+  <h1 id="wa-title"></h1>
+  <p class="wa-question" id="wa-question"></p>
+  <div class="wa-meta" id="wa-meta"></div>
+</header>
+<nav role="tablist" id="wa-tabs" aria-label="Sections"></nav>
+<main id="wa-main">
+  <section class="tab" data-tab="analysis" data-name="Analysis">
+    <article class="wa-block" data-ref="A1" data-title="Turn latency by CLI" tabindex="0" role="button" aria-pressed="false">
+      <div><span class="wa-ref">A1</span><strong>Turn latency by CLI</strong></div>
+      <p class="wa-note">A resident CLI session answers the second turn in a median of 4.2 s; a new process per turn needs 11.8 s.</p>
+    </article>
+  </section>
+  <!-- Authored sections go here: <section class="tab" data-tab="analysis" data-name="Analysis">...</section>.
+       Give every referable block data-ref="<ID>" and data-title="<title>". -->
+</main>
+<div class="wa-bar" id="wa-bar" hidden>
+  <span class="wa-count" id="wa-count"></span>
+  <input id="wa-note" type="text" aria-label="Note" placeholder="Optional note">
+  <button type="button" id="wa-clear">Clear</button>
+  <button type="button" class="wa-primary" id="wa-copy">Copy reference</button>
+</div>
+<script>
+(function () {
+  'use strict';
+  var ENGINE = 1;
+  var REFERENCE_MESSAGE = 'agent-studio:work-app-reference';
+  var state = JSON.parse(document.getElementById('app-state').textContent || '{}');
+  var selection = [];
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+  function list(name) { return Array.isArray(state[name]) ? state[name] : []; }
+  function refBlock(id, title) {
+    var block = el('article', 'wa-block');
+    block.setAttribute('data-ref', id);
+    block.setAttribute('data-title', title);
+    block.setAttribute('tabindex', '0');
+    block.setAttribute('role', 'button');
+    block.setAttribute('aria-pressed', 'false');
+    var heading = el('div');
+    heading.appendChild(el('span', 'wa-ref', id));
+    heading.appendChild(el('strong', null, title));
+    block.appendChild(heading);
+    return block;
+  }
+  function section(tab, name) {
+    if (document.querySelector('section.tab[data-tab="' + tab + '"]')) return null;
+    var node = el('section', 'tab');
+    node.setAttribute('data-tab', tab);
+    node.setAttribute('data-name', name);
+    var main = document.getElementById('wa-main');
+    // The overview leads; the other generated tabs follow the authored ones.
+    if (tab === 'overview') main.insertBefore(node, main.firstChild); else main.appendChild(node);
+    return node;
+  }
+
+  document.title = state.title || 'Work app';
+  document.getElementById('wa-title').textContent = state.title || '';
+  document.getElementById('wa-question').textContent = state.question || '';
+  var meta = document.getElementById('wa-meta');
+  var status = el('span', 'wa-status', state.status || '');
+  status.setAttribute('data-status', state.status || '');
+  meta.appendChild(status);
+  if (state.updatedAt) meta.appendChild(el('span', null, 'Updated ' + state.updatedAt));
+  if (state.nextStep) meta.appendChild(el('span', null, 'Next: ' + state.nextStep));
+  if (state.studioUrl && /^https?:\/\//.test(state.studioUrl)) {
+    var link = el('a', null, 'Open Studio');
+    link.href = state.studioUrl;
+    meta.appendChild(link);
+  }
+
+  var overview = section('overview', 'Overview');
+  if (overview) {
+    var grid = el('div', 'wa-grid');
+    list('metrics').forEach(function (metric) {
+      var box = el('div', 'wa-block wa-metric');
+      box.style.cursor = 'default';
+      box.setAttribute('data-tone', metric.tone || 'neutral');
+      box.appendChild(el('div', 'wa-hint', metric.label));
+      box.appendChild(el('div', 'wa-metric-value', metric.value));
+      if (metric.hint) box.appendChild(el('div', 'wa-hint', metric.hint));
+      grid.appendChild(box);
+    });
+    overview.appendChild(grid);
+    if (list('checks').length) {
+      overview.appendChild(el('h2', null, 'Checks'));
+      var checks = el('ul');
+      list('checks').forEach(function (check) { checks.appendChild(el('li', null, check)); });
+      overview.appendChild(checks);
+    }
+  }
+  if (list('decisions').length) {
+    var decisions = section('decisions', 'Decisions');
+    if (decisions) list('decisions').forEach(function (decision) {
+      var block = refBlock(decision.id, decision.question);
+      var options = el('div', 'wa-options');
+      (Array.isArray(decision.options) ? decision.options : []).forEach(function (option) {
+        var button = el('button', null, option);
+        button.type = 'button';
+        button.setAttribute('data-choice', option);
+        button.setAttribute('aria-pressed', 'false');
+        if (decision.choice === option) button.setAttribute('data-recorded', '');
+        options.appendChild(button);
+      });
+      block.appendChild(options);
+      if (decision.choice) block.appendChild(el('div', 'wa-note', 'Recorded choice: ' + decision.choice));
+      decisions.appendChild(block);
+    });
+  }
+  if (list('checklist').length) {
+    var checklist = section('checklist', 'Checklist');
+    if (checklist) list('checklist').forEach(function (item) {
+      var block = refBlock(item.id, item.what);
+      block.appendChild(el('div', 'wa-note', (item.status || 'open') + (item.note ? ' · ' + item.note : '')));
+      checklist.appendChild(block);
+    });
+  }
+  if (list('cards').length) {
+    var cards = section('cards', 'Cards');
+    if (cards) list('cards').forEach(function (card) {
+      var block = refBlock(card.key, card.title);
+      var tags = [card.lane].concat(Array.isArray(card.tags) ? card.tags : []).filter(Boolean);
+      if (tags.length) block.appendChild(el('div', 'wa-tags', tags.join(' · ')));
+      if (card.note) block.appendChild(el('div', 'wa-note', card.note));
+      cards.appendChild(block);
+    });
+  }
+  if (list('prompts').length) {
+    var prompts = section('prompts', 'Prompts');
+    if (prompts) list('prompts').forEach(function (prompt, index) {
+      var block = refBlock('prompt-' + (index + 1), prompt.title);
+      block.appendChild(el('pre', null, prompt.text));
+      prompts.appendChild(block);
+    });
+  }
+  if (list('log').length) {
+    var log = section('log', 'Log');
+    if (log) {
+      var entries = el('ul', 'wa-plain');
+      list('log').slice().reverse().forEach(function (entry) {
+        var row = el('li');
+        row.appendChild(el('span', 'wa-ref', entry.at));
+        row.appendChild(document.createTextNode(entry.what));
+        entries.appendChild(row);
+      });
+      log.appendChild(entries);
+    }
+  }
+
+  // Tabs: one button per section.tab, in document order.
+  var tablist = document.getElementById('wa-tabs');
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('section.tab[data-tab]'));
+  function showTab(name) {
+    tabs.forEach(function (tab) { tab.hidden = tab.getAttribute('data-tab') !== name; });
+    Array.prototype.forEach.call(tablist.children, function (button) {
+      button.setAttribute('aria-selected', String(button.getAttribute('data-tab') === name));
+    });
+  }
+  tabs.forEach(function (tab) {
+    var button = el('button', null, tab.getAttribute('data-name') || tab.getAttribute('data-tab'));
+    button.type = 'button';
+    button.setAttribute('role', 'tab');
+    button.setAttribute('data-tab', tab.getAttribute('data-tab'));
+    button.addEventListener('click', function () { showTab(tab.getAttribute('data-tab')); });
+    tablist.appendChild(button);
+  });
+  if (tabs.length) showTab(tabs[0].getAttribute('data-tab'));
+
+  // Selection: a block toggles; an option button selects its block with that choice.
+  function find(ref) {
+    for (var i = 0; i < selection.length; i += 1) if (selection[i].id === ref) return i;
+    return -1;
+  }
+  function render() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-ref]'), function (block) {
+      var index = find(block.getAttribute('data-ref'));
+      block.setAttribute('aria-pressed', String(index >= 0));
+      Array.prototype.forEach.call(block.querySelectorAll('[data-choice]'), function (button) {
+        button.setAttribute('aria-pressed',
+          String(index >= 0 && selection[index].choice === button.getAttribute('data-choice')));
+      });
+    });
+    var bar = document.getElementById('wa-bar');
+    bar.hidden = selection.length === 0;
+    document.getElementById('wa-count').textContent = selection.length + ' selected';
+  }
+  function toggle(block, choice) {
+    var ref = block.getAttribute('data-ref');
+    var index = find(ref);
+    if (index >= 0 && (choice === null || selection[index].choice === choice)) selection.splice(index, 1);
+    else if (index >= 0) selection[index].choice = choice;
+    else selection.push({ id: ref, title: block.getAttribute('data-title') || ref, choice: choice });
+    render();
+  }
+  document.addEventListener('click', function (event) {
+    var target = event.target;
+    if (!target || !target.closest || target.closest('.wa-bar') || target.closest('a[href]')) return;
+    var block = target.closest('[data-ref]');
+    if (!block) return;
+    var option = target.closest('[data-choice]');
+    toggle(block, option ? option.getAttribute('data-choice') : null);
+  });
+  document.addEventListener('keydown', function (event) {
+    if ((event.key === 'Enter' || event.key === ' ') && event.target.matches && event.target.matches('[data-ref]')) {
+      event.preventDefault();
+      toggle(event.target, null);
+    }
+  });
+
+  function path() {
+    var marked = document.documentElement.getAttribute('data-work-app-path');
+    if (marked) return marked;
+    try { return decodeURIComponent(location.pathname.split('/').pop() || '') || state.id; }
+    catch (_) { return state.id; }
+  }
+  function referenceText() {
+    var lines = ['Reference to "' + (state.title || state.id) + '" (' + path() + '):'];
+    selection.forEach(function (item) {
+      lines.push('- [' + item.id + '] ' + item.title + (item.choice ? ' -> ' + item.choice : ''));
+    });
+    var note = document.getElementById('wa-note').value.trim();
+    if (note) lines.push('Note: ' + note);
+    return lines.join('\n');
+  }
+  function copyLocally(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText)
+      return navigator.clipboard.writeText(text).catch(function () { fallbackCopy(text); });
+    fallbackCopy(text);
+  }
+  function fallbackCopy(text) {
+    var area = el('textarea');
+    area.value = text;
+    document.body.appendChild(area);
+    area.select();
+    try { document.execCommand('copy'); } catch (_) { /* nothing else to try */ }
+    area.remove();
+  }
+  document.getElementById('wa-copy').addEventListener('click', function () {
+    var text = referenceText();
+    // Inside Studio the frame has an opaque origin, so the host copies the text and
+    // puts it into the chat composer. A file opened directly copies it itself.
+    if (window.parent !== window) window.parent.postMessage({ type: REFERENCE_MESSAGE, engine: ENGINE, text: text }, '*');
+    else copyLocally(text);
+    var button = document.getElementById('wa-copy');
+    button.textContent = 'Copied';
+    setTimeout(function () { button.textContent = 'Copy reference'; }, 1500);
+  });
+  document.getElementById('wa-clear').addEventListener('click', function () {
+    selection = [];
+    document.getElementById('wa-note').value = '';
+    render();
+  });
+  render();
+})();
+</script>
+</body>
+</html>

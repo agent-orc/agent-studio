@@ -6,7 +6,7 @@ import { api } from '../helpers/api';
 interface WatchPath { name: string }
 
 const REL_PATH = 'design/tree-indicator-exploration-2026-07.html';
-const ARTIFACT_PATH = path.resolve(__dirname, '..', '..', '..', 'docs', REL_PATH);
+const ARTIFACT_PATH = path.resolve(__dirname, '..', '..', '..', 'docs', 'quality', REL_PATH);
 function slugFor(name: string): string {
   return name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 }

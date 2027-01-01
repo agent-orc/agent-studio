@@ -26,6 +26,35 @@ namespace AgentStudio.Integration;
 public static class IntegrationGateReceipts
 {
     /// <summary>
+    /// AGT-5603: the test counts of one gate log, summed over its sharded suites. Null when the log is not an
+    /// executed run of the full suite that got through every selected suite, or when it carries no counts.
+    /// </summary>
+    internal static GateTestCountReceipt? ReadFullRunTestCounts(string path)
+    {
+        try
+        {
+            var body = File.ReadAllText(path).Replace("\r\n", "\n", StringComparison.Ordinal);
+            var header = body.Split("\n--- ", 2)[0].Split('\n');
+            string? Value(string key) => header.FirstOrDefault(line => line.StartsWith(key, StringComparison.Ordinal)) is { } line
+                ? HeaderValue(line, key) : null;
+            if (Value("verdictSource=") != nameof(GateVerdictSource.Executed)
+                || !DateTimeOffset.TryParse(Value("recordedAtUtc="), System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AssumeUniversal, out var recordedAt)
+                || ReadBlock<TestSelectionAudit>(body, "test-selection.json") is not { FullSuiteRan: true }
+                || ReadBlock<List<SuiteTestCounts>>(body, "test-shards.json") is not { Count: > 0 } suites)
+                return null;
+            return new(recordedAt.UtcDateTime, suites.Aggregate(GateTestCounts.None, (sum, suite) => sum.Add(suite.Tests)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            SilentCatch.Note(ex, "IntegrationGateReceipts: an unreadable gate log has no test counts");
+            return null;
+        }
+    }
+
+    private sealed record SuiteTestCounts(GateTestCounts Tests);
+
+    /// <summary>
     /// Reads the newest durable gate receipt for one exact subject. A receipt is
     /// applicable only when both the expected and tested SHAs match; malformed
     /// or partial crash debris is ignored and forces a fresh gate.
@@ -147,33 +176,53 @@ public static class IntegrationGateReceipts
     /// host fault. Unreadable receipts prove nothing.
     /// </summary>
     internal static bool PassedSince(string jobFolderPath, string prefix, DateTimeOffset since, string? host = null)
+        => ReadPassedSince(jobFolderPath, prefix, since, host) is not null;
+
+    internal static (DateTimeOffset PassedAt, string TestedSha)? ReadPassedSince(
+        string jobFolderPath, string prefix, DateTimeOffset since, string? host = null)
     {
         var dir = Path.Combine(jobFolderPath, "post-steps");
-        if (!Directory.Exists(dir)) return false;
+        if (!Directory.Exists(dir)) return null;
+        (DateTimeOffset PassedAt, string TestedSha)? latest = null;
         foreach (var path in Directory.GetFiles(dir, $"{prefix}-*.log"))
         {
             try
             {
-                if (File.GetLastWriteTimeUtc(path) <= since.UtcDateTime) continue;
+                var passedAt = new DateTimeOffset(File.GetLastWriteTimeUtc(path));
+                if (passedAt <= since || passedAt <= latest?.PassedAt) continue;
                 using var reader = new StreamReader(path);
                 var verdictLine = reader.ReadLine();
-                _ = reader.ReadLine();
+                var shaLine = reader.ReadLine() ?? string.Empty;
+                var testedSha = HeaderValue(shaLine, "testedSha=");
                 _ = reader.ReadLine();
                 var provenanceLine = reader.ReadLine() ?? string.Empty;
                 if (verdictLine is null
                     || !Enum.TryParse<BuildTestGateVerdict>(HeaderValue(verdictLine, "verdict="), true, out var verdict)
                     || verdict is not (BuildTestGateVerdict.Ok or BuildTestGateVerdict.Warn)
+                    || !ReviewSubjectStore.IsValidResultSha(testedSha)
+                    || !string.Equals(HeaderValue(shaLine, "expectedSha="), testedSha, StringComparison.OrdinalIgnoreCase)
                     || HeaderValue(provenanceLine, "verdictSource=") != nameof(GateVerdictSource.Executed)
                     || host is not null && !ExecutedOnHost(HeaderValue(provenanceLine, "executor="), host))
                     continue;
-                return true;
+                // Evidence may be copied or restored with a newer filesystem timestamp.
+                // The original receipt time fences those historical passes as well.
+                while (reader.ReadLine() is { } line && !line.StartsWith("--- ", StringComparison.Ordinal))
+                {
+                    if (!line.StartsWith("recordedAtUtc=", StringComparison.Ordinal)) continue;
+                    if (DateTimeOffset.TryParse(HeaderValue(line, "recordedAtUtc="), out var recordedAt)
+                        && recordedAt < passedAt)
+                        passedAt = recordedAt;
+                    break;
+                }
+                if (passedAt > since && (latest is null || passedAt > latest.Value.PassedAt))
+                    latest = (passedAt, testedSha!);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 SilentCatch.Note(ex, "IntegrationGateReceipts: an unreadable receipt proves no passed gate");
             }
         }
-        return false;
+        return latest;
     }
 
     private static bool ExecutedOnHost(string? executor, string host)
@@ -218,7 +267,54 @@ public static class IntegrationGateReceipts
         }
     }
 
-    private static T? ReadBlock<T>(string body, string name) where T : class
+    /// <summary>
+    /// The failed declared stage recorded in one gate receipt's resource
+    /// evidence, or null when the receipt is absent, unreadable, or its red
+    /// step ran no declared stage.
+    /// </summary>
+    internal static FailedGateStage? ReadFailedStage(string jobFolderPath, string? evidenceRef)
+    {
+        if (string.IsNullOrWhiteSpace(evidenceRef)) return null;
+        try
+        {
+            var path = Path.GetFullPath(Path.Combine(jobFolderPath, evidenceRef));
+            var root = Path.GetFullPath(jobFolderPath).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (!path.StartsWith(root, StringComparison.Ordinal) || !File.Exists(path)) return null;
+            var body = File.ReadAllText(path).Replace("\r\n", "\n", StringComparison.Ordinal);
+            var entries = ReadBlock<List<ResourceEvidenceEntry>>(body, "resource-evidence.json");
+            return FailedGateStage.From(entries?.Select(entry => new BuildTestGateProcessEvidence
+            {
+                Command = entry.Command ?? "",
+                Phase = entry.Phase ?? "verification",
+                Stage = entry.Stage,
+            }));
+        }
+        catch (Exception ex)
+        {
+            SilentCatch.Note(ex, "IntegrationGateReceipts: unreadable stage evidence keeps the generic follow-up");
+            return null;
+        }
+    }
+
+    internal static bool LastProcessObservedFailedTests(string body)
+    {
+        try
+        {
+            var entries = ReadBlock<List<ResourceEvidenceEntry>>(
+                body.Replace("\r\n", "\n", StringComparison.Ordinal), "resource-evidence.json");
+            return entries?.LastOrDefault()?.FailedTestsObserved == true;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // Legacy or incomplete evidence can still be classified from its output.
+            return false;
+        }
+    }
+
+    private sealed record ResourceEvidenceEntry(
+        string? Command, string? Phase, GateStageEvidence? Stage, bool FailedTestsObserved = false);
+
+    internal static T? ReadBlock<T>(string body, string name) where T : class
     {
         var marker = $"--- {name} ---\n";
         var start = body.IndexOf(marker, StringComparison.Ordinal);
@@ -230,7 +326,7 @@ public static class IntegrationGateReceipts
             end < 0 ? body[start..] : body[start..end]);
     }
 
-    private static int EvidenceIndex(string path)
+    internal static int EvidenceIndex(string path)
     {
         var name = Path.GetFileNameWithoutExtension(path);
         var separator = name.LastIndexOf('-');
@@ -239,7 +335,7 @@ public static class IntegrationGateReceipts
             : 0;
     }
 
-    private static string? HeaderValue(string line, string key)
+    internal static string? HeaderValue(string line, string key)
     {
         var start = line.IndexOf(key, StringComparison.Ordinal);
         if (start < 0) return null;
@@ -332,7 +428,8 @@ public static class IntegrationGateReceipts
         TimelineLog? timeline = null,
         IntegrationGateReuseDecision? reuse = null,
         long? mergeLockWaitMs = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null, string? deliverySha = null,
+        IReadOnlyList<string>? fallbackQuarantineUnproven = null)
     {
         DeliveryFailureEvidence.RecordGate(jobFolderPath, result);
         var dir = Path.Combine(jobFolderPath, "post-steps");
@@ -368,9 +465,10 @@ public static class IntegrationGateReceipts
         var reuseLine = reuse is null
             ? "reviewReuse=not-evaluated"
             : $"reviewReuse={reuse.Token} attempt={reuse.ReviewAttemptId ?? "none"} reason={reuse.Reason}";
+        deliverySha ??= IntegrationGateJournal.Read(jobFolderPath)?.DeliverySha;
         var body =
             $"verdict={result.Verdict} exit={result.ExitCode?.ToString() ?? "n/a"} durationMs={result.DurationMs} failureKind={result.FailureKind}\n" +
-            $"expectedSha={result.ExpectedSha ?? "n/a"} testedSha={result.TestedSha ?? "n/a"}\n" +
+            $"expectedSha={result.ExpectedSha ?? "n/a"} testedSha={result.TestedSha ?? "n/a"} deliverySha={deliverySha ?? "n/a"}\n" +
             $"reason={result.Reason}\n" +
             $"verdictSource={result.VerdictSource} originalRunId={result.GateRunId ?? "n/a"} originalCompletedAtUtc={result.GateCompletedAtUtc?.ToString("O") ?? "n/a"} originalEvidencePathB64={Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(result.OriginEvidencePath ?? ""))} profileDigest={result.GateProfileDigest ?? "n/a"} pipelineDefinitionVersion={result.PipelineDefinitionVersion?.ToString() ?? "n/a"} toolchainIdentity={result.ToolchainIdentity ?? "n/a"}" +
             (result.Executor is { } executor ? $" executor={executor}" : "") +
@@ -390,6 +488,10 @@ public static class IntegrationGateReceipts
                 ? "none"
                 : string.Join(", ", result.QuarantinedFailures.Select(hit => $"{hit.Test}@{hit.Card}<={hit.ExpiresOn:yyyy-MM-dd}"))) +
             "\n" +
+            // AGT-5392: quarantined tests without a clear area hold only their own
+            // folder, so a delivery elsewhere passes without their proof.
+            "fallbackQuarantineUnproven=" + (fallbackQuarantineUnproven is not { Count: > 0 }
+                ? "none" : string.Join(", ", fallbackQuarantineUnproven)) + "\n" +
             $"gateAttempts={result.GateAttempts} stageTimingsIncomplete={result.StageTimingsIncomplete.ToString().ToLowerInvariant()}\n" +
             "gateRetryReasons=" + System.Text.Json.JsonSerializer.Serialize(result.GateRetryReasons) + "\n" +
             "--- stage-durations-ms.json ---\n" +
@@ -411,6 +513,7 @@ public static class IntegrationGateReceipts
             {
                 process.Command, process.Phase, process.Stage, process.Resources, process.OriginalBudgetMs,
                 process.BudgetExtension, process.ViolatedBudget, process.FailedTestsObserved,
+                process.FailureMessages,
             }), new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) + "\n" +
             SlowTestReport(result) +
             TestShardReport(result) +
@@ -464,3 +567,6 @@ public static class IntegrationGateReceipts
         }
     }
 }
+
+/// <summary>The tests of one full gate run and when it was recorded.</summary>
+internal sealed record GateTestCountReceipt(DateTime AtUtc, GateTestCounts Tests);

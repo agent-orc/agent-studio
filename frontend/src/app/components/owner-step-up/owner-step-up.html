@@ -1,15 +1,23 @@
+@if (purpose(); as target) {
+  <p class="factor-action" data-testid="step-up-action">{{ target.sentence }}</p>
+} @else {
+  <p class="factor-action" data-testid="step-up-action">{{ missingText() }}</p>
+}
 <div class="factor-controls">
-  <label>Authenticator or recovery code
-    <input type="password" autocomplete="one-time-code" [attr.data-testid]="inputTestId()"
-      [disabled]="disabled() || !!pending()" [value]="code()" (input)="code.set($any($event.target).value); accepted.set(false)"
-      (keydown.enter)="$event.preventDefault(); verify('code')" />
-  </label>
-  <button type="button" class="btn btn--primary" [disabled]="disabled() || !!pending() || !code().trim()"
-    [appPendingButton]="pending() === 'code'" pendingLabel="Verifying…" (click)="verify('code')">{{ codeLabel() }}</button>
-  @if (hasPasskey()) {
-    <button type="button" class="btn" [disabled]="disabled() || !!pending()"
-      [appPendingButton]="pending() === 'passkey'" pendingLabel="Verifying…" (click)="verify('passkey')">Use passkey</button>
+  @if (!securityKeyOnly()) {
+    <label>Authenticator or recovery code
+      <input type="password" autocomplete="one-time-code" [attr.data-testid]="inputTestId()"
+        [disabled]="blocked()" [value]="code()" (input)="code.set($any($event.target).value); confirmed.set(null)"
+        (keydown.enter)="$event.preventDefault(); verify('code')" />
+    </label>
+    <button type="button" class="btn btn--primary" [disabled]="blocked() || !code().trim()"
+      [appPendingButton]="pending() === 'code'" pendingLabel="Verifying…" (click)="verify('code')">{{ codeLabel() }}</button>
   }
+  @if (hasPasskey()) {
+    <button type="button" class="btn" [class.btn--primary]="securityKeyOnly()" [disabled]="blocked()"
+      [appPendingButton]="pending() === 'passkey'" pendingLabel="Verifying…" (click)="verify('passkey')">{{ securityKeyOnly() ? 'Confirm with security key' : 'Use passkey' }}</button>
+  }
+  <ng-content />
 </div>
 @if (error()) { <p role="alert">{{ error() }}</p> }
 @if (accepted()) { <p role="status">{{ acceptedText() }}</p> }

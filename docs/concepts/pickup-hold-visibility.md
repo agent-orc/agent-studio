@@ -67,14 +67,32 @@ pure decision matrix whose check order mirrors
 |---|---|
 | `pickup-policy` | human agent, fixture, human-decision marker, or intake has not passed the card |
 | `operator-park` | an operator parked the card out of dispatch in its lane (AGT-4782); dated from the park, cleared only by unpark |
+| `goal-paused` | the card's `goal.key` names an Outcome the Owner paused (AGT-5281); decided by `GoalPausePickupPolicy`, dated from the pause or the later lane entry, cleared when the goal is active again |
 | `epic-container` | an epic came to rest in a pickup lane; epics never execute |
 | `crash-backoff` | the last run crashed immediately and the cooldown has not expired |
 | `dependency-gate` | a `dependsOn` edge is open, unknown, cyclic, or unsatisfiable |
+| `runner-project-binding` | the credential of no assigned live runner allows the project (AGT-5675) |
 | `dispatch-rejection` | a runner refused the offered card and recorded why |
 
 The dispatch rejection is checked last: a card the local gate already refuses was
 never offered to a runner, so a leftover refusal must not claim to be what is
 holding it.
+
+**Runner access (AGT-5675).** A claim passes over the cards of a project its
+runner credential does not allow, without a refusal, so such a card used to wait
+without a reason. In the networked profile `RunnerBindingReader` finds the live
+runners assigned to a project with remote execution and automatic pickup, and
+decides with the same `RunnerProjectBinding.Allows` as the claim. When there is
+at least one such runner and none of them allows the project, the Ready card
+carries this hold, for example "hosting-01-coding is not allowed to work in
+Schulatlas. The Owner can add the project on the runner's access page." The
+same sentence is the card's `waitingReason`, the `reason` of its
+`liveStatus.queue` entry (`reasonCode` `runner-project-binding`) and its entry
+in the starvation `causes=`. A runner is live while its daemon runs and it
+contacted the server in the last two minutes; a project placed on a host class
+counts only runners that advertise the class. The facts are read on every board
+read and are part of the board tag, so the hold ends with the next refresh after
+the Owner saved the project.
 
 A `quota-evidence-missing` refusal uses the `dispatch-rejection` mechanism
 and shows the selector's recovery reason. The resolution offers to re-offer
@@ -103,7 +121,10 @@ that calls the existing route (waits-on edit, archive, release with a confirm,
 start, intake, cli-type, escalate, `DELETE /api/tasks/{id}/dispatch-rejection`
 for "Re-offer the card"), a runner picker for `route-to-remote-runner` that calls
 `PUT /api/projects/{name}/execution-runner`, or a link to the owning task,
-Execution Hosts, or project setting. The kind-to-action map is pinned by
+Execution Hosts, the access page of a runner, or project setting. The route
+`runner-access` carries the runner id in `hostId` and opens
+`#/workspace/settings/access?runner=<id>` at the Projects section of that runner.
+Only the Owner is offered it, on the board card and in the detail view. The kind-to-action map is pinned by
 `PickupHoldPolicyTests.EveryResolutionKind_CarriesItsTypedAction_AndNoHttpDetail`.
 The server readiness report uses the same record: each line has a prose
 `remedy`, an optional `action` (repository visibility and integration branch
@@ -116,7 +137,8 @@ never as a command. The field contract is in
 
 ### 4. A one-off sweep for the existing backlog
 
-`PickupHoldSweep.RunOnce()` runs at boot and reports every card currently held in
+`PickupHoldSweep.RunOnce()` runs in the serial startup repair queue after the API starts
+and reports every card currently held in
 a pickup lane across all projects, with mechanism, reason and age, so the backlog
 that accumulated while the state was invisible becomes visible once. The same
 evaluation is served live by `GET /api/pickup-holds`
@@ -184,6 +206,10 @@ reason: a blocked dependency, then any other hold, then the runner reason, else
   about once across three ticks, not per tick, and does not halt the lane.
 - `backend.Tests/PickupHoldPolicyTests.cs` - the mechanism matrix, including the
   precedence between a dependency gate and a stale dispatch rejection.
+- AGT-5675: `backend.Tests/RunnerBindingHoldTests.cs` - the binding matrix, and
+  a networked host with a real claim, the board, its tag and the starvation
+  endpoint; `frontend/e2e/board/runner-binding-hold.spec.ts` - the card for the
+  Owner and for a person without the Owner right, and the opened section.
 - `backend.Tests/PickupHoldSweepTests.cs`,
   `backend.Tests/PickupHoldEndpointsTests.cs` - both reported cards, end to end.
 - `frontend/src/app/components/pickup-hold/pickup-hold.component.spec.ts`,

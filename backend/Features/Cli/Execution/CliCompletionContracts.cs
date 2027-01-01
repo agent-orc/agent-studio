@@ -82,13 +82,13 @@ public static class CliCompletionContracts
         new CliCompletionContract
         {
             CliType = CliTypes.Gemini,
-            Transport = "stream-json NDJSON (gemini -o stream-json)",
-            SessionStartSignal = "init frame",
-            CompletionSignal = "result frame, status=success",
-            FailureSignal = "result frame, status != success",
-            UsageSource = "result.stats (input / output / cached tokens, tool_calls)",
+            Transport = "stream-json NDJSON (agy -p= --input-format stream-json --output-format stream-json)",
+            SessionStartSignal = "conversation_id in an agy event",
+            CompletionSignal = "result frame, status=SUCCESS",
+            FailureSignal = "result frame, status=ERROR or INVALID",
+            UsageSource = "result.usage (input / output / thinking / cache read tokens)",
             Typed = true,
-            Notes = "GeminiEventAdapter maps native frames to typed CliRunEvent.",
+            Notes = "AgyEventAdapter maps print-mode frames to typed CliRunEvent.",
         },
     ];
 }

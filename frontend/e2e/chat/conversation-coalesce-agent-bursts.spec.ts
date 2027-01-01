@@ -1,6 +1,7 @@
 import { expect, Page, test } from '@playwright/test';
 import * as path from 'path';
 import { listJobs, type Job } from '../helpers/jobs';
+import { openPane } from '../helpers/task-panes';
 
 /**
  * Coalescing regression for the next-gen conversation view
@@ -94,6 +95,7 @@ async function openActivityTab(page: Page, job: Job): Promise<void> {
   await page.goto(
     `/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(job.watchPath)}`
   );
+  await openPane(page, 'runs');
   const activityTab = page.getByTestId('inspector-tab-activity');
   await expect(activityTab).toBeVisible({ timeout: 15_000 });
   await activityTab.click();

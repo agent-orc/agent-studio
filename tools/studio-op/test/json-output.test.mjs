@@ -19,6 +19,7 @@ import { routingStudio } from './routing-studio.mjs';
 import { card, fakeToken, reviewProjection, startFakeStudio } from './fake-studio.mjs';
 import { dossierRoutes } from './dossier-fake.mjs';
 import { roleRoutes } from './roles-studio.mjs';
+import { teamMemberStudio } from './team-members-studio.mjs';
 
 const bin = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'studio-op.mjs');
 const RUNNER = 'runner_0123456789abcdef0123456789abcdef';
@@ -185,6 +186,20 @@ function cases({ prompt, file, article: articleFile }) {
       const args = ['cost-controller', ...(command === 'set' ? ['signalThreshold=35'] : [])];
       return [`role ${command}`, { studio: 'fake', success: [...args, '--wait'], failure: args }];
     })),
+    ...Object.fromEntries(Object.entries({
+      list: ['--project', 'Agent Studio'],
+      show: ['@quality-agt'],
+      create: ['--role', 'quality-lead', '--project', 'Website'],
+      rename: ['@quality-agt', '--name', 'Quality lead'],
+      pause: ['@quality-agt'],
+      resume: ['@quality-agt'],
+      retire: ['@quality-agt'],
+      memory: ['@quality-agt'],
+      'memory forget': ['@quality-agt', 'N-1', '--reason', 'Superseded'],
+      'memory promote': ['@quality-agt', 'N-2'],
+      decisions: ['@quality-agt'],
+      log: ['@quality-agt'],
+    }).map(([command, success]) => [`member ${command}`, { studio: 'team-member', success, failure: ['--frobnicate'] }])),
     'post-merge lift-stop': { studio: 'fake', success: ['--project', 'Demo App', '--reason', 'Envelope gone on the host', '--approval', 'approval-1'], failure: ['--project', 'Demo App', '--reason', 'Envelope gone on the host'] },
     'post-merge run-again': { studio: 'fake', success: ['--project', 'Demo App', '--reason', 'Measure again'], failure: ['--project', 'Demo App'] },
     preflight: { studio: 'fake', success: ['restart'], failure: ['reboot'] },
@@ -204,10 +219,22 @@ function cases({ prompt, file, article: articleFile }) {
     'goal show': { studio: 'fake', success: ['DEMO-G1'], failure: ['DEMO-G404'] },
     'goal new': { studio: 'fake', success: ['--project', 'Demo App', '--type', 'outcome', '--title', 'Docs are current', '--owner', 'documentation-editor'],
       failure: ['--project', 'Demo App', '--type', 'outcome', '--title', 'Docs are current', '--owner', 'documentation-editor', '--rank', '3'] },
-    'goal set': { studio: 'fake', success: ['DEMO-G3', '--health', 'at-risk'], failure: ['DEMO-G404', '--title', 'Gone'] },
+    'goal set': { studio: 'fake', success: ['DEMO-G3', '--measure', 'Median start under a minute'], failure: ['DEMO-G404', '--title', 'Gone'] },
     'goal move': { studio: 'fake', success: ['DEMO-G3', '--to', 'achieved', '--reason', 'Target met'], failure: ['DEMO-G3', '--to', 'closed'] },
     'goal continue': { studio: 'fake', success: ['DEMO-G2', '--check', 'restore test age', '--frequency', 'weekly', '--threshold', 'under 30 days',
       '--consequence', 'Plan a restore drill', '--rank', '9', '--reason', 'Keep it held'], failure: ['DEMO-G1', '--rank', '9'] },
+    'goal milestone add': { studio: 'fake', success: ['DEMO-G3', '--title', 'Review', '--due', '2027-01-01', '--criterion', 'Proof'],
+      failure: ['DEMO-G3', '--title', 'Review'] },
+    'goal milestone edit': { studio: 'fake', success: ['DEMO-G3', 'M1', '--criterion', 'C1=Reviewed proof'],
+      failure: ['DEMO-G3', 'M1', '--criterion', 'Missing id'] },
+    'goal milestone check': { studio: 'fake', success: ['DEMO-G3', 'M1', 'C1', '--done', 'true', '--evidence-ref', 'review:1'],
+      failure: ['DEMO-G3', 'M1', 'C1', '--done', 'maybe'] },
+    'goal milestone move': { studio: 'fake', success: ['DEMO-G3', 'M1', '--to-due', '2027-01-02', '--reason', 'Review extended'],
+      failure: ['DEMO-G3', 'M1', '--to-due', '2027-01-02'] },
+    'goal milestone reach': { studio: 'fake', success: ['DEMO-G3', 'M1'], failure: ['DEMO-G404', 'M1'] },
+    'goal milestone miss': { studio: 'fake', success: ['DEMO-G3', 'M2', '--reason', 'Late'], failure: ['DEMO-G3', 'M2'] },
+    'goal journal add': { studio: 'fake', success: ['DEMO-G3', '--text', 'Paused the deploy cards.', '--ref', 'DEMO-12'],
+      failure: ['DEMO-G3'] },
     snap: { studio: 'board', success: [], failure: ['--frobnicate'] },
     card: { studio: 'board', success: ['DEMO-1'], failure: ['DEMO-404'] },
     ready: { studio: 'board', success: [], failure: ['--project'] },
@@ -227,15 +254,20 @@ function cases({ prompt, file, article: articleFile }) {
     put: { studio: 'board', success: ['/api/tasks/DEMO-1/model', '{"model":"one"}'], failure: ['/api/tasks/DEMO-404/model', '{"model":"one"}'] },
     attempts: { studio: 'fake', success: ['DEMO-4'], failure: ['DEMO-404'] },
     brief: { studio: 'fake', success: ['DEMO-4', '--file', prompt], failure: ['DEMO-404'] },
+    'short-version': { studio: 'fake', success: ['DEMO-4', 'Read the receipt.'], failure: [] },
     summary: { studio: 'fake', success: ['DEMO-4', 'Holds the review finding.'], failure: ['DEMO-4'] },
     park: { studio: 'fake', success: ['DEMO-4', '--reason', 'Wait for the release window.'], failure: ['DEMO-4'] },
     unpark: { studio: 'fake', success: ['DEMO-4'], failure: ['DEMO-404'] },
+    improvement: { studio: 'fake', success: ['DEMO-4', '--loss', 'coding.build', '--target', '20'], failure: ['DEMO-4', '--loss', 'coding.unknown', '--target', '20'] },
+    exclusive: { studio: 'fake', success: ['DEMO-4', 'on', '--reason', 'Migration touches every module.'], failure: ['DEMO-4', 'on'] },
     delete: { studio: 'fake', success: ['DEMO-12', '--yes'], failure: ['DEMO-12'] },
     // AGT-4761: the Dossier commands against test/dossier-fake.mjs.
     'doc new': { studio: 'fake', success: [...demo, '--title', 'JSON draft'], failure: [...demo, '--title', 'X', '--area', 'nowhere'] },
     'doc publish': { studio: 'fake', success: [page, ...demo, '--new', '--title', 'JSON page'], failure: [page, ...demo, '--id', 'missing'] },
     'doc set': { studio: 'fake', success: ['seeded', ...demo, '--area', 'token-economy'], failure: ['seeded', ...demo, '--title', 'X', '--revision', 'stale'] },
     'doc move': { studio: 'fake', success: ['seeded', ...demo, '--to', 'decided', '--reason', 'Accepted.'], failure: ['seeded', ...demo, '--to', 'decided'] },
+    // CH-8: deletes the Draft `doc new` created above; the seeded Dossier is no Draft and is refused with not-draft.
+    'doc delete': { studio: 'fake', success: ['json-draft', ...demo], failure: ['seeded', ...demo] },
     'doc decide': { studio: 'fake', success: ['seeded', 'D1', ...demo, '--option', 'A'], failure: ['seeded'] },
     'doc confirm-assumed': { studio: 'fake', success: ['seeded', ...demo, '--all'], failure: ['missing', ...demo] },
     'doc list': { studio: 'fake', success: demo, failure: ['extra'] },
@@ -247,6 +279,7 @@ function cases({ prompt, file, article: articleFile }) {
 test('every command prints exactly one JSON document on its success and failure path', { timeout: 120_000 }, async t => {
   const board = await boardStudio(t);
   const routing = await routingStudio(t);
+  const teamMember = await teamMemberStudio(t);
   const studio = await startFakeStudio({
     cards: {
       'DEMO-1': { card: card('DEMO-1'), projection: reviewProjection() },
@@ -278,6 +311,7 @@ test('every command prints exactly one JSON document on its success and failure 
     if (row.studio === 'board') return board.run(argv);
     if (row.studio === 'routing') return routing.run(argv);
     if (row.studio === 'fake') return inProcess(argv, fake);
+    if (row.studio === 'team-member') return teamMember.run(argv.slice(1));
     if (row.studio === 'drill') {
       const answer = args === row.failure && row.failing ? { ...drill, passed: false } : drill;
       t.mock.method(globalThis, 'fetch', async () => Response.json(answer));

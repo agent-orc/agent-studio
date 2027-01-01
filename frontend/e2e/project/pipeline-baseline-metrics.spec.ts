@@ -2,6 +2,7 @@ import { test, expect } from '../fixtures/dev-backend';
 import * as fs from 'fs';
 import * as path from 'path';
 import { setTheme } from '../helpers/theme';
+import { openProjectDestination } from '../helpers/studio-nav';
 
 /**
  * AGT-3309 evidence: the delivery-target baseline rows of the Ops "Gate
@@ -127,11 +128,7 @@ test('gate economics renders the delivery-target baseline in both themes', async
   });
   await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 });
   await expect(page.getByTestId('studio-sidebar')).toBeVisible({ timeout: 30_000 });
-  const hubRow = page.getByTestId(`studio-explorer-project-deploy-${project}`);
-  if (!(await hubRow.count()) || !(await hubRow.isVisible())) {
-    await page.getByTestId(`studio-explorer-project-${project}`).first().click();
-  }
-  await hubRow.click();
+  await openProjectDestination(page, project, 'deploy');
   await expect(page.getByTestId('project-deploy-area')).toBeVisible({ timeout: 30_000 });
   await page.getByTestId('deploy-tab-steps').click();
   const economics = page.getByTestId('gate-economics');

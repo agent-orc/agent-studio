@@ -1,4 +1,8 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { BreakpointObserver } from '@angular/cdk/layout';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { map } from 'rxjs';
+import { ProjectPhoneNavComponent } from '../project-phone-nav/project-phone-nav.component';
 import { QualityStudioPanelComponent } from '../quality-studio-panel/quality-studio-panel.component';
 import { QualityStudioStatusService } from '../quality-studio-panel/quality-studio-status.service';
 import { AuthSessionState } from '../../../../services/auth.service';
@@ -12,22 +16,11 @@ import {
   PROJECT_RAIL_ITEMS,
   PROJECT_RAIL_PARENT_KEYS,
   ProjectRailGroup,
+  ProjectRailGroupView,
   ProjectRailItem,
   ProjectRailKey,
+  ProjectRailNode,
 } from './project-shell.config';
-
-/** A top-level rail entry plus any tree-expandable children beneath it. */
-export interface ProjectRailNode {
-  item: ProjectRailItem;
-  children: readonly ProjectRailItem[];
-}
-
-/** A collapsible main segment of the rail with its top-level nodes. */
-export interface ProjectRailGroupView {
-  id: ProjectRailGroup;
-  label: string;
-  nodes: readonly ProjectRailNode[];
-}
 
 type ProjectRailCompactItem = ProjectRailItem & { railIcon: NonNullable<ProjectRailItem['railIcon']> };
 
@@ -61,9 +54,8 @@ const PROJECT_SHELL_STATE_STORAGE_PREFIX = 'atp.projectShell.v1.';
  */
 @Component({
   selector: 'app-project-shell',
-  host: { '(window:resize)': 'collapseSetupOnPhone()' },
   standalone: true,
-  imports: [SectionHeaderComponent, StudioSidebarHeaderComponent, StudioIconComponent, TooltipDirective, TreeRowComponent, QualityStudioPanelComponent],
+  imports: [SectionHeaderComponent, StudioSidebarHeaderComponent, StudioIconComponent, TooltipDirective, TreeRowComponent, QualityStudioPanelComponent, ProjectPhoneNavComponent],
   providers: [QualityStudioStatusService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-shell.component.html',
@@ -95,6 +87,12 @@ export class ProjectShellComponent {
   readonly openFeed = output<void>();
   readonly closeShell = output<void>();
 
+  /** Below 768 px one button and a sheet replace the rail and its splitter (AGT-5489). */
+  readonly phone = toSignal(
+    inject(BreakpointObserver).observe('(width < 768px)').pipe(map(state => state.matches)),
+    { requireSync: true },
+  );
+
   readonly railCollapsed = signal(false);
   readonly railWidth = signal(240);
   readonly railWidthStyle = computed(() => `${this.railWidth()}px`);
@@ -121,10 +119,7 @@ export class ProjectShellComponent {
       this.restorePersistedState(this.projectName());
     });
 
-    effect(() => {
-      this.ensureActiveRailVisible(this.activeRail());
-      untracked(() => this.collapseSetupOnPhone());
-    });
+    effect(() => this.ensureActiveRailVisible(this.activeRailItemKey()));
   }
 
   /**
@@ -152,9 +147,11 @@ export class ProjectShellComponent {
     });
   });
 
+  readonly activeRailItemKey = computed(() => this.activeRail().startsWith('settings/') ? 'settings' : this.activeRail());
+
   /** Panel descriptor for the currently selected rail key. */
   readonly activeItem = computed<ProjectRailItem>(() => {
-    const key = this.activeRail();
+    const key = this.activeRailItemKey();
     return PROJECT_RAIL_ITEMS.find(i => i.key === key) ?? PROJECT_RAIL_ITEMS[0];
   });
 
@@ -166,11 +163,6 @@ export class ProjectShellComponent {
     return item.key !== 'quality-studio' || this.qualityStudio.status()?.connected === true
       || this.auth.status()?.user?.role === 'owner'
       || this.quality.status(this.projectName())?.configured === true;
-  }
-
-  /** Give setup the phone viewport while keeping project navigation expandable. */
-  collapseSetupOnPhone(width = window.innerWidth): void {
-    if (this.activeRail() === 'settings' && width <= 720) this.setRailCollapsed(true);
   }
 
   setRailCollapsed(collapsed: boolean): void {

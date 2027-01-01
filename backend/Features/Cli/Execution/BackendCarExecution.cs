@@ -3,6 +3,7 @@ using System.Diagnostics;
 using AgentStudio.TaskServer.Contracts;
 using CodingAgentRunner;
 using CodingAgentRunner.Abstractions;
+using CodingAgentRunner.Adapters;
 using CodingAgentRunner.Delegation;
 using CodingAgentRunner.Execution;
 using CarRunInfo = CodingAgentRunner.Model.CliRunInfo;
@@ -32,15 +33,9 @@ public partial class GenericCliExecutionService
 
     /// <summary>
     /// Maps Studio's persisted CLI type to the CAR descriptor that launches it.
-    /// Studio keeps <c>gemini</c> as the persisted identity of Antigravity
-    /// (<c>agentapi</c>), while CAR 0.7.0 registers <c>agentapi</c> as its
-    /// <c>antigravity</c> descriptor and reserves <c>gemini</c> for the
-    /// deprecated Gemini CLI. Claude and Codex share one name on both sides.
+    /// Studio keeps <c>gemini</c> as Antigravity's persisted identity.
     /// </summary>
-    internal static string CarCliTypeFor(string studioCliType)
-        => string.Equals(studioCliType, CliTypes.Gemini, StringComparison.OrdinalIgnoreCase)
-            ? CliTypes.Antigravity
-            : studioCliType;
+    internal static string CarCliTypeFor(string studioCliType) => CliTypes.CarDescriptor(studioCliType)!;
 
     private async Task<(CliExecution? Execution, string? Error)> StartCarAsync(
         string jobId,
@@ -55,12 +50,27 @@ public partial class GenericCliExecutionService
         string? permissionMode,
         string? contextMode,
         IReadOnlyDictionary<string, string>? environment,
+        string? webAccess,
         CancellationToken ct)
     {
+        // AGT-5655: a research run with web access writes only its results folder.
+        var resultsDirectory = string.IsNullOrWhiteSpace(jobFolderPath) ? null : Path.Combine(jobFolderPath, "results");
+        if (webAccess == RunWebAccess.ReadOnly)
+        {
+            if (resultsDirectory is null)
+                return (null, "A research run with web access needs a job folder for its results.");
+            Directory.CreateDirectory(resultsDirectory);
+            permissionMode = CliPermissionModes.ReadOnly;
+        }
+        var carCliType = CarCliTypeFor(CliType);
+        var agyPath = carCliType == CliTypes.Agy ? GetCliPath() : null;
+        if (agyPath is not null && BuiltInCliBehaviors.IsRetiredGoogleCliPath(agyPath))
+            return (null, BuiltInCliBehaviors.AgyNotFound);
+
         ProcInfo? previousExited = null;
         if (_processes.TryGetValue(jobKey, out var existing))
         {
-            if (!existing.Process.HasExited)
+            if (existing.Execution.Status == RunStatuses.Running && !existing.Process.HasExited)
                 return (null, $"{CliType} CLI process already running for job '{jobId}'");
             // Keep the retained attempt in place until the replacement has
             // been adopted. If startup fails, its identity-guarded retention
@@ -98,8 +108,8 @@ public partial class GenericCliExecutionService
         }
 
         var extraEnvironment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (!string.IsNullOrWhiteSpace(jobFolderPath))
-            extraEnvironment["JOB_RESULTS_DIR"] = Path.Combine(jobFolderPath, "results");
+        if (resultsDirectory is not null)
+            extraEnvironment["JOB_RESULTS_DIR"] = resultsDirectory;
         if (cleanContext != null)
             foreach (var pair in cleanContext.EnvOverrides)
                 extraEnvironment[pair.Key] = pair.Value;
@@ -116,8 +126,10 @@ public partial class GenericCliExecutionService
             ? BuiltInCliBehaviors.BuildSystemPromptPrefix(OperatingSystem.IsWindows()) + prompt
             : prompt;
 
-        var carCliType = CarCliTypeFor(CliType);
-        var carLogPaths = new StudioCarLogPathProvider(this);
+        // A post-run handler can start another turn under the same job key
+        // before this turn has acknowledged delivery.
+        var turnId = Guid.NewGuid().ToString("N");
+        var carLogPaths = new StudioCarLogPathProvider(this, turnId);
         var rulesPath = string.Equals(CliType, CliTypes.Claude, StringComparison.OrdinalIgnoreCase)
             ? BuiltInCliBehaviors.ResolveAgentRulesPath(this)
             : null;
@@ -130,9 +142,7 @@ public partial class GenericCliExecutionService
             CodexPath = string.Equals(CliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase)
                 ? GetCliPath()
                 : null,
-            AntigravityPath = string.Equals(carCliType, CliTypes.Antigravity, StringComparison.OrdinalIgnoreCase)
-                ? GetCliPath()
-                : null,
+            AgyPath = agyPath,
             // CAR-A: keep large prompts out of argv and process listings. CAR
             // writes the complete one-shot prompt, flushes it, and closes stdin
             // before the model turn starts.
@@ -162,7 +172,8 @@ public partial class GenericCliExecutionService
         if (durableEnabled)
         {
             durableSpawner = new DurableLocalCliProcessSpawner(
-                GetDurableWorkerDirectory(jobKey), invocation: workerEvidence);
+                GetDurableWorkerDirectory(jobKey, turnId), invocation: workerEvidence, provider: CliType,
+                taskCodexHome: CliType == CliTypes.Codex ? cleanContext?.TempHome : null);
         }
         var processSpawner = new DecoratingCliProcessSpawner(
             startInfo =>
@@ -170,6 +181,10 @@ public partial class GenericCliExecutionService
                 AddClaudeRulesArgument(startInfo, rulesPath);
                 if (usesStudioThinkingCompatibility)
                     AddClaudeThinkingArgument(startInfo, invocationThinkingLevel);
+                // The task attachments are in the job folder, next to the results.
+                if (webAccess is not null)
+                    RunWebAccess.Narrow(webAccess, CliType, startInfo.ArgumentList, resultsDirectory ?? string.Empty,
+                        startInfo.WorkingDirectory, jobFolderPath is null ? [] : [jobFolderPath]);
                 TaskProcessReaper.WrapStartInfoForProcessGroup(startInfo);
             },
             durableSpawner ?? baseOptions.Spawner,
@@ -190,7 +205,32 @@ public partial class GenericCliExecutionService
                 liveEvidence?.Started();
                 CarAfterSpawnForTest?.Invoke(process);
             },
-            networked: !SecurityProfiles.IsLocal(_configuration));
+            networked: !SecurityProfiles.IsLocal(_configuration),
+            admit: durableSpawner is null && CarOptionsCustomizer is null && CarAfterSpawnForTest is null ? startInfo =>
+            {
+                var admission = ProviderProcessAdmission.ForHost(log: message => _logger.LogInformation("{Message}", message));
+                if (CliType == CliTypes.Codex) admission.MigrateLegacyCodexHome();
+                var lease = admission.AcquireAsync(CliType, heavy: true,
+                    reason => _logger.LogInformation("CLI capacity wait: {Reason}", reason), ct).GetAwaiter().GetResult();
+                try
+                {
+                    if (CliType == CliTypes.Codex && lease.SourceHome is { } sourceHome)
+                    {
+                        if (cleanContext is not null)
+                        {
+                            TaskCleanContextStore.BindCodexCredential(sourceHome, cleanContext.TempHome);
+                            startInfo.Environment["CODEX_HOME"] = cleanContext.TempHome;
+                        }
+                        else startInfo.Environment["CODEX_HOME"] = sourceHome;
+                    }
+                    return lease;
+                }
+                catch
+                {
+                    lease.Dispose();
+                    throw;
+                }
+            } : null);
         var options = baseOptions with { Spawner = processSpawner };
 
         var runner = new CliRunner(options, _logger, carLogPaths);
@@ -202,7 +242,8 @@ public partial class GenericCliExecutionService
         {
             RunId = jobKey,
             Prompt = effectivePrompt,
-            WorkingDirectory = workingDirectory,
+            WorkingDirectory = RunWebAccess.WorkingDirectory(
+                webAccess, CliType, workingDirectory, resultsDirectory ?? string.Empty),
             Model = invocationModel,
             ThinkingLevel = invocationThinkingLevel,
             ResumeSessionId = resumeSession && IsCompatibleSessionName(sessionName)
@@ -232,6 +273,7 @@ public partial class GenericCliExecutionService
                 cleanContext,
                 cleanContextReused,
                 carLogPaths);
+            durableSpawner?.Worker?.Delete();
             _logger.LogError(ex, "CAR failed to start {Cli} for job {JobId}", CliType, jobId);
             return (null, $"Failed to start {CliType} CLI through CAR: {ex.Message}");
         }
@@ -247,6 +289,7 @@ public partial class GenericCliExecutionService
                 cleanContext,
                 cleanContextReused,
                 carLogPaths);
+            durableSpawner?.Worker?.Delete();
             return (null, startError ?? $"CAR failed to start {CliType} CLI");
         }
 
@@ -287,34 +330,27 @@ public partial class GenericCliExecutionService
                 DurableWorker = durableSpawner?.Worker,
             };
             var info = adoptedInfo;
+
+            TrackActiveJob(new ActiveJob
+            {
+                TaskKey = jobKey,
+                JobId = jobId,
+                ProcessId = process.Id,
+                ProcessName = SafeProcessName(process),
+                ProcessStartTimeUtc = SafeProcessStartTime(process),
+                StartedAt = execution.StartedAt,
+                WorkerDirectory = durableSpawner?.Worker?.DirectoryPath,
+                CarLogId = turnId,
+                WorkingDirectory = workingDirectory,
+                JobFolderPath = jobFolderPath,
+                Model = execution.Model,
+                ThinkingLevel = execution.ThinkingLevel,
+                PermissionMode = permissionMode,
+                ContextMode = CliContextModes.Normalize(contextMode),
+                SessionName = sessionName,
+            }, info);
             try { info.OutputLog.Reset(); }
             catch (Exception ex) { _logger.LogWarning(ex, "Failed to reset CLI output log dir {Path}", logDir); }
-            _processes[jobKey] = info;
-
-            try
-            {
-                UpsertActiveJob(new ActiveJob
-                {
-                    TaskKey = jobKey,
-                    JobId = jobId,
-                    ProcessId = process.Id,
-                    ProcessName = SafeProcessName(process),
-                    ProcessStartTimeUtc = SafeProcessStartTime(process),
-                    StartedAt = execution.StartedAt,
-                    WorkerDirectory = durableSpawner?.Worker?.DirectoryPath,
-                    WorkingDirectory = workingDirectory,
-                    JobFolderPath = jobFolderPath,
-                    Model = execution.Model,
-                    ThinkingLevel = execution.ThinkingLevel,
-                    PermissionMode = permissionMode,
-                    ContextMode = CliContextModes.Normalize(contextMode),
-                    SessionName = sessionName,
-                });
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to record active-job entry for {JobId} ({Cli})", jobId, CliType);
-            }
 
             try { OnStarted?.Invoke(jobKey, execution); }
             catch (Exception ex) { _logger.LogWarning(ex, "OnStarted subscriber threw for {JobId}", jobId); }
@@ -357,7 +393,7 @@ public partial class GenericCliExecutionService
                 _processes.TryRemove(new KeyValuePair<string, ProcInfo>(jobKey, adoptedInfo));
             if (previousExited != null)
                 _processes.TryAdd(jobKey, previousExited);
-            try { RemoveActiveJob(jobKey); }
+            try { if (adoptedInfo != null) RemoveActiveJob(jobKey, adoptedInfo.Execution); }
             catch (Exception removeEx) { _logger.LogDebug(removeEx, "CAR cleanup active-job removal failed for {JobId}", jobId); }
             try { adoptedInfo?.OutputLog.Dispose(); }
             catch (Exception disposeEx) { _logger.LogDebug(disposeEx, "CAR cleanup output-log dispose failed for {JobId}", jobId); }
@@ -370,6 +406,7 @@ public partial class GenericCliExecutionService
                 cleanContext,
                 cleanContextReused,
                 carLogPaths);
+            durableSpawner?.Worker?.Delete();
             _logger.LogError(ex, "CAR host failed to adopt {Cli} process for job {JobId}", CliType, jobId);
             return (null, $"CAR started {CliType} but Studio could not adopt the process: {ex.Message}");
         }
@@ -494,7 +531,6 @@ public partial class GenericCliExecutionService
         foreach (var outputLine in transformed)
         {
             info.OutputBuffer.Add(outputLine);
-            while (info.OutputBuffer.Count > 5000) info.OutputBuffer.RemoveAt(0);
             try { OnOutputLine(info, outputLine); }
             catch (Exception ex) { _logger.LogWarning(ex, "OnOutputLine hook threw for CAR job {JobId}", jobKey); }
             try { OnOutput?.Invoke(jobKey, outputLine); }
@@ -507,6 +543,27 @@ public partial class GenericCliExecutionService
         // first line the old backend did not fully publish.
         try { info.DurableWorker?.AcknowledgeLiveLine(rawLine.Stream, rawLine.Text); }
         catch (Exception ex) { _logger.LogDebug(ex, "Durable output cursor write failed for {JobId}", jobKey); }
+    }
+
+    private void CaptureAgySession(ProcInfo info, CliRunEvent evt)
+    {
+        if (info.CapturedSessionId != null
+            || evt is not CliRunEvent.SessionStarted { SessionId: { } sessionId }
+            || !IsCompatibleSessionName(sessionId))
+            return;
+
+        info.CapturedSessionId = sessionId;
+        info.SessionName ??= sessionId;
+        _logger.LogInformation("Captured Antigravity session id {Id}", sessionId);
+    }
+
+    private void RecoverAgySession(string jobKey, ProcInfo info, string stream, string text)
+    {
+        if (CliType != CliTypes.Gemini || info.CapturedSessionId != null || stream != "stdout")
+            return;
+
+        foreach (var evt in AgyEventAdapter.Map(text, jobKey))
+            CaptureAgySession(info, evt);
     }
 
     private CliRunEvent NormalizeCarEvent(CliRunEvent evt, CliOutputLine? sourceLine = null)
@@ -529,7 +586,7 @@ public partial class GenericCliExecutionService
         };
     }
 
-    private void FinishCarRun(
+    private async Task FinishCarRunAsync(
         string jobKey,
         ProcInfo info,
         CarRunInfo carRun,
@@ -537,17 +594,14 @@ public partial class GenericCliExecutionService
         CarCallbackBridge bridge,
         StudioCarLogPathProvider carLogPaths)
     {
+        if (Interlocked.Exchange(ref info.FinalizationStarted, 1) != 0) return;
+
+        var delivered = false;
         try
         {
             try { info.SessionLiveness?.Dispose(); }
             catch (Exception __ex) { SilentCatch.Note(__ex, "BackendCarExecution: liveness dispose"); }
             info.SessionLiveness = null;
-
-            if (info.DurableWorker is null)
-            {
-                try { RemoveActiveJob(jobKey); }
-                catch (Exception ex) { _logger.LogDebug(ex, "Failed to clear active-job entry for {TaskKey}", jobKey); }
-            }
 
             var duration = carRun.DurationSeconds
                            ?? (DateTime.UtcNow - info.Execution.StartedAt).TotalSeconds;
@@ -611,18 +665,6 @@ public partial class GenericCliExecutionService
             try { info.ProcessReaper?.Terminate(); }
             catch (Exception __ex) { SilentCatch.Note(__ex, "BackendCarExecution: process-reaper terminate"); }
 
-            try { OnFinished?.Invoke(jobKey, finalExecution); }
-            catch (Exception ex) { _logger.LogWarning(ex, "OnFinished subscriber threw for CAR job {JobId}", jobKey); }
-
-            if (info.DurableWorker is { } durableWorker)
-            {
-                // Keep the result discoverable until the normal post-run path
-                // returns. Recovery can then redeliver under the current fence
-                // or reject it after task authority has advanced.
-                RemoveActiveJob(jobKey);
-                durableWorker.Delete();
-            }
-
             ReleaseOutputResources(jobKey);
             _logger.LogInformation(
                 "{Cli} CAR run finished for job {JobId}: exit={ExitCode}, duration={Duration:F1}s",
@@ -630,7 +672,12 @@ public partial class GenericCliExecutionService
                 jobKey,
                 exitCode,
                 duration);
-            ScheduleEviction(jobKey, info);
+
+            try { OnFinished?.Invoke(jobKey, finalExecution); }
+            catch (Exception ex) { _logger.LogWarning(ex, "OnFinished subscriber threw for CAR job {JobId}", jobKey); }
+
+            await CompletePostRunAsync(jobKey, finalExecution).ConfigureAwait(false);
+            delivered = true;
         }
         catch (Exception ex)
         {
@@ -641,8 +688,24 @@ public partial class GenericCliExecutionService
             bridge.Detach();
             try { driver.Forget(jobKey); }
             catch (Exception ex) { _logger.LogDebug(ex, "CAR Forget failed for {JobId}", jobKey); }
-            carLogPaths.DeleteRun(jobKey);
+            if (delivered) AcknowledgeCarCompletion(jobKey, info, carLogPaths);
         }
+    }
+
+    private void AcknowledgeCarCompletion(string jobKey, ProcInfo info, StudioCarLogPathProvider carLogPaths)
+    {
+        // Keep the result discoverable until post-run delivery returns. A
+        // replacement backend can redeliver it under the current task fence.
+        try
+        {
+            if (RemoveActiveJob(jobKey, info.Execution))
+            {
+                info.DurableWorker?.Delete();
+                carLogPaths.DeleteRun(jobKey);
+            }
+        }
+        catch (Exception ex) { _logger.LogWarning(ex, "CAR completion cleanup failed for {JobId}", jobKey); }
+        ScheduleEviction(jobKey, info);
     }
 
     private void AdoptDurableWorker(
@@ -676,7 +739,13 @@ public partial class GenericCliExecutionService
             RecoveredTerminalPending = !observation.IsLive,
             RecoveredAfterStartup = true,
         };
-        info.OutputBuffer.AddRange(RunLogStore.ReadMerged(logDirectory));
+        var recoveredOutput = RunLogStore.ReadMerged(logDirectory);
+        info.OutputBuffer.AddRange(recoveredOutput);
+        if (CliType == CliTypes.Gemini)
+        {
+            foreach (var line in recoveredOutput)
+                RecoverAgySession(entry.TaskKey, info, line.Stream, line.Text);
+        }
         _processes[entry.TaskKey] = info;
 
         _logger.LogInformation(
@@ -704,10 +773,9 @@ public partial class GenericCliExecutionService
         if (Volatile.Read(ref info.RecoveryDisposition) != 1)
         {
             worker.Kill();
-            RemoveActiveJob(entry.TaskKey);
             info.RecoveredTerminalPending = false;
             ReleaseOutputResources(entry.TaskKey);
-            info.DurableWorker?.Delete();
+            AcknowledgeCarCompletion(entry.TaskKey, info, new StudioCarLogPathProvider(this, entry.CarLogId));
             return;
         }
 
@@ -718,12 +786,12 @@ public partial class GenericCliExecutionService
             if (observation.Result is not null)
             {
                 DrainRecoveredDurableOutput(entry.TaskKey, info, worker);
-                FinishRecoveredDurableRun(entry.TaskKey, info, observation.Result, lostDetail: null);
+                await FinishRecoveredDurableRunAsync(entry, info, observation.Result, lostDetail: null);
                 return;
             }
             if (!observation.IsLive)
             {
-                FinishRecoveredDurableRun(entry.TaskKey, info, result: null, observation.Detail);
+                await FinishRecoveredDurableRunAsync(entry, info, result: null, observation.Detail);
                 return;
             }
 
@@ -738,6 +806,7 @@ public partial class GenericCliExecutionService
     {
         foreach (var line in worker.ReadUnacknowledged())
         {
+            RecoverAgySession(jobKey, info, line.Stream, line.Text);
             HandleCarOutput(jobKey, info, new CliOutputLine
             {
                 Timestamp = line.Timestamp,
@@ -748,13 +817,14 @@ public partial class GenericCliExecutionService
         }
     }
 
-    private void FinishRecoveredDurableRun(
-        string jobKey,
+    private async Task FinishRecoveredDurableRunAsync(
+        ActiveJob entry,
         ProcInfo info,
         DurableLocalCliResult? result,
         string? lostDetail)
     {
         if (Interlocked.Exchange(ref info.FinalizationStarted, 1) != 0) return;
+        var jobKey = entry.TaskKey;
 
         try
         {
@@ -819,12 +889,12 @@ public partial class GenericCliExecutionService
                 RunId = jobKey,
             });
 
+            ReleaseOutputResources(jobKey);
             try { OnFinished?.Invoke(jobKey, finalExecution); }
             catch (Exception ex) { _logger.LogWarning(ex, "Recovered OnFinished subscriber threw for {JobId}", jobKey); }
-            RemoveActiveJob(jobKey);
-            ReleaseOutputResources(jobKey);
-            info.DurableWorker?.Delete();
-            ScheduleEviction(jobKey, info);
+
+            await CompletePostRunAsync(jobKey, finalExecution).ConfigureAwait(false);
+            AcknowledgeCarCompletion(jobKey, info, new StudioCarLogPathProvider(this, entry.CarLogId));
         }
         catch (Exception ex)
         {
@@ -939,12 +1009,12 @@ public partial class GenericCliExecutionService
                 // EmptyFastExit, or deliberate-stop outcome applied later.
                 else if (evt is not CliRunEvent.RunEnded)
                 {
-                    var rawDetail = RawDetailOf(evt);
-                    if (rawDetail != null && RemoveRecentStdErr(rawDetail))
+                    // CAR can report stderr before its typed diagnostic.
+                    var followsStderr = RawDetailOf(evt) is { } detail && RemoveRecentStdErr(detail);
+                    // A quota probe can finish after the last output line. The
+                    // wait has no matching raw line and may need a Stop to end.
+                    if (followsStderr || evt is CliRunEvent.QuotaWaitStarted or CliRunEvent.QuotaWaitEnded)
                     {
-                        // CAR 0.7.0 reports stderr's raw callback before the
-                        // adapter callback. Emit the correlated typed event as
-                        // the immediately following batch.
                         _ready.Enqueue(new CallbackBatch(null, [evt], Finished: null));
                         shouldDrain = true;
                     }
@@ -1097,13 +1167,18 @@ public partial class GenericCliExecutionService
                         logPaths = _logPaths!;
                     }
 
+                    if (owner.CliType == CliTypes.Gemini)
+                    {
+                        foreach (var evt in batch.Events)
+                            owner.CaptureAgySession(info, evt);
+                    }
                     if (batch.RawLine != null)
                         owner.HandleCarOutput(jobKey, info, batch.RawLine);
                     foreach (var evt in batch.Events)
                         owner.RaiseRunEvent(jobKey, owner.NormalizeCarEvent(evt, batch.RawLine));
                     if (batch.Finished != null)
                     {
-                        owner.FinishCarRun(jobKey, info, batch.Finished, driver, this, logPaths);
+                        _ = owner.FinishCarRunAsync(jobKey, info, batch.Finished, driver, this, logPaths);
                         return;
                     }
                 }
@@ -1132,7 +1207,7 @@ public partial class GenericCliExecutionService
             CarRunInfo? Finished);
     }
 
-    private sealed class StudioCarLogPathProvider(GenericCliExecutionService owner) : IRunLogPathProvider
+    private sealed class StudioCarLogPathProvider(GenericCliExecutionService owner, string? turnId) : IRunLogPathProvider
     {
         private string BaseDirectory
         {
@@ -1148,7 +1223,8 @@ public partial class GenericCliExecutionService
         }
 
         public string GetRunLogDirectory(string runId)
-            => Path.Combine(BaseDirectory, SanitizeForFile($"{owner.CliType}-{runId}"));
+            => Path.Combine(BaseDirectory, SanitizeForFile($"{owner.CliType}-{runId}")
+                + (turnId is null ? "" : $"-{SanitizeForFile(turnId)}"));
 
         public string GetActiveJobsFile()
             => Path.Combine(BaseDirectory, $"active-runs-{SanitizeForFile(owner.CliType)}.json");

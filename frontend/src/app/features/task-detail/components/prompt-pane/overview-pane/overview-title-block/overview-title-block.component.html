@@ -1,27 +1,5 @@
 <section class="ov-section ov-title-block studio-measure studio-measure--prose" data-testid="overview-title-block">
-  @if (editingTitle()) {
-    <input #titleInput class="ov-title-input" data-testid="overview-title-input" type="text"
-           [value]="titleDraft()" maxlength="200" placeholder="Task title"
-           (input)="onTitleDraftInput($any($event.target).value)"
-           (keydown.enter)="saveTitle(); $event.stopPropagation()"
-           (keydown.escape)="cancelTitleEdit(); $event.stopPropagation()"
-           (blur)="saveTitle()" />
-  } @else {
-    <h1 class="ov-title" data-testid="overview-title" tabindex="0"
-        [cacTooltip]="'Click to rename'"
-        (click)="startTitleEdit()" (keydown.enter)="startTitleEdit()">
-      <span class="ov-title__text">{{ displayedTitle() }}</span>
-      <button type="button" class="ov-title__edit-affordance"
-              data-testid="overview-title-edit-affordance"
-              aria-label="Rename task"
-              (click)="$event.stopPropagation(); startTitleEdit()">edit</button>
-    </h1>
-  }
   <div class="ov-subline" data-testid="overview-title-subline">
-    @if (job().key; as taskKey) {
-      <app-copyable-task-key variant="detail" [key]="taskKey" testId="overview-title-key" />
-      <span class="ov-subline__sep" aria-hidden="true">·</span>
-    }
     <span class="ov-lane-pill ov-subline__lane" data-testid="overview-title-lane"
           [attr.data-lane-tone]="laneTone(job().state)" [attr.data-state]="job().state">
       <span class="ov-lane-pill__dot" aria-hidden="true">●</span>
@@ -34,13 +12,6 @@
         [compact]="true"
         testId="overview-title-phase" />
     }
-    <span class="ov-subline__sep" aria-hidden="true">·</span>
-    <span class="ov-subline__project" data-testid="overview-title-project"
-          [style.--project-color]="identity().color"
-          [style.--project-border]="identity().border">
-      <span class="ov-subline__project-disk" aria-hidden="true">{{ identity().initial }}</span>
-      <span class="ov-subline__project-name">{{ job().projectName }}</span>
-    </span>
     @if (job().dossier; as dossier) {
       <span class="ov-subline__sep" aria-hidden="true">·</span>
       <app-dossier-slice-link [dossier]="dossier" [projectName]="job().projectName" testId="overview-title-dossier" />
@@ -49,50 +20,55 @@
       <span class="ov-subline__sep" aria-hidden="true">·</span>
       <span class="ov-phase-chip" data-testid="overview-created-by-orchestrator">Created by Orchestrator</span>
     }
-    @if (!job().summary && promptMarkdown()) {
-      <span class="ov-subline__sep" aria-hidden="true">·</span>
-      <app-task-prompt-popover
-        [markdown]="promptMarkdown()"
-        [jobId]="job().id"
-        [watchPath]="job().watchPath" />
-    }
   </div>
 
-  @if (summaryDraft() !== null) {
-    <form class="ov-summary" (submit)="$event.preventDefault(); saveSummary()">
-      <label for="overview-summary-input">Summary</label>
-      <textarea id="overview-summary-input" data-testid="overview-summary-input" rows="4"
-                [attr.maxlength]="summaryMaxLength" [value]="summaryDraft()"
-                [readOnly]="savingSummary() || isRunning()"
-                (input)="summaryDraft.set($any($event.target).value)"></textarea>
-      <div class="ov-summary__actions">
-        <button type="submit" class="studio-button studio-button--primary"
-                [disabled]="savingSummary() || isRunning()">Save summary</button>
-        <button type="button" class="studio-button studio-button--ghost"
-                [disabled]="savingSummary()" (click)="summaryDraft.set(null)">Cancel</button>
-      </div>
-    </form>
-  } @else {
-    @if (job().summary; as summary) {
-      <p class="ov-summary__text" data-testid="overview-summary"
-         [attr.data-dossier-item-scope]="job().projectName" [textContent]="summary"></p>
-    }
-    @if (!isRunning() && !reviewsOnly()) {
-      <button type="button" class="studio-button studio-button--ghost ov-summary__edit"
-              data-testid="overview-summary-edit"
-              (click)="summaryDraft.set(job().summary ?? '')">
-        {{ job().summary ? 'Edit summary' : 'Add summary' }}
-      </button>
+  <h2 class="ov-brief__heading">
+    <button type="button" class="ov-brief__control" data-testid="overview-summary-toggle"
+            [attr.aria-expanded]="summaryOpen()" (click)="summaryOpen.set(!summaryOpen())">
+      <app-disclosure-marker [open]="summaryOpen()" />
+      Summary
+    </button>
+  </h2>
+  @if (summaryOpen()) {
+    @if (summaryDraft() !== null) {
+      <form class="ov-summary" (submit)="$event.preventDefault(); saveSummary()">
+        <label for="overview-summary-input">Summary</label>
+        <textarea id="overview-summary-input" data-testid="overview-summary-input" rows="4"
+                  [attr.maxlength]="summaryMaxLength" [value]="summaryDraft()"
+                  [readOnly]="savingSummary() || isRunning()"
+                  (input)="summaryDraft.set($any($event.target).value)"></textarea>
+        <div class="ov-summary__actions">
+          <button type="submit" class="studio-button studio-button--primary"
+                  [disabled]="savingSummary() || isRunning()">Save summary</button>
+          <button type="button" class="studio-button studio-button--ghost"
+                  [disabled]="savingSummary()" (click)="summaryDraft.set(null)">Cancel</button>
+        </div>
+      </form>
+    } @else {
+      @if (job().summary; as summary) {
+        <p class="ov-summary__text" data-testid="overview-summary"
+           [attr.data-dossier-item-scope]="job().projectName" [textContent]="summary"></p>
+      }
+      @if (!isRunning() && !reviewsOnly()) {
+        <button type="button" class="studio-button studio-button--ghost ov-summary__edit"
+                data-testid="overview-summary-edit"
+                (click)="summaryDraft.set(job().summary ?? '')">
+          {{ job().summary ? 'Edit summary' : 'Add summary' }}
+        </button>
+      }
     }
   }
+
+  <!-- AGT-5028: decision record keys named in the summary or brief open the decision popover. -->
+  <app-decision-key-chips [text]="decisionText()" label="Decisions named in the brief" />
 
   @if (promptMarkdown()) {
     <section class="ov-brief">
       <h2 class="ov-brief__heading">
         <button type="button" class="ov-brief__control" data-testid="overview-agent-brief"
-                [attr.aria-expanded]="briefOpen()" (click)="toggleBrief()">
+                [attr.aria-expanded]="briefOpen()" (click)="briefOpen.set(!briefOpen())">
           <app-disclosure-marker [open]="briefOpen()" />
-          Agent brief
+          Full brief
         </button>
       </h2>
       @if (briefOpen()) {

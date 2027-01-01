@@ -90,8 +90,9 @@ public sealed partial class AccessSecurityStore
             // AGT-4747: a click request is decided with a click; a second-factor request, or one
             // whose operation the Owner has since raised to second-factor, needs a fresh step-up.
             var level = DecisionLevelLocked(next, approval);
-            if (level == OperatorConfirmationLevels.SecondFactor)
-                ConsumeStepUpLocked(next, owner, "Verify a second factor before deciding an approval request.");
+            var sensitive = approve && ConfirmingDevicePolicy.ProtectsOperation(approval.OperationId) && OwnerProtectionLocked(owner);
+            if (level == OperatorConfirmationLevels.SecondFactor || sensitive)
+                ConsumeStepUpLocked(next, owner, StepUpActions.OperatorApprovalDecide, "Verify a second factor before deciding an approval request.", sensitive, operation: ConfirmationDetails(approval));
             var decided = DecideLocked(next, approval, approve, note, owner, now);
             SaveLocked(next);
             AuditDecision(owner, decided, approve, level, bulkSize: null);
@@ -143,8 +144,11 @@ public sealed partial class AccessSecurityStore
                     decidable.Add((index, approval!, DecisionLevelLocked(next, approval!)));
             }
             if (decidable.Count == 0) return outcomes;
-            if (decidable.Any(item => item.Level == OperatorConfirmationLevels.SecondFactor))
-                ConsumeStepUpLocked(next, owner, "Verify a second factor before deciding these approval requests.");
+            var sensitive = approve && decidable.Any(item => ConfirmingDevicePolicy.ProtectsOperation(item.Approval.OperationId))
+                && OwnerProtectionLocked(owner);
+            if (sensitive || decidable.Any(item => item.Level == OperatorConfirmationLevels.SecondFactor))
+                ConsumeStepUpLocked(next, owner, StepUpActions.OperatorApprovalDecide, "Verify a second factor before deciding these approval requests.",
+                    sensitive, operation: string.Join("\n", decidable.Select(item => ConfirmationDetails(item.Approval))));
             var decided = decidable.Select(item =>
                 (item.Index, Approval: DecideLocked(next, item.Approval, approve, notes[item.Approval.Id], owner, now), item.Level)).ToList();
             SaveLocked(next);
@@ -156,6 +160,9 @@ public sealed partial class AccessSecurityStore
             return outcomes;
         }
     }
+
+    private static string ConfirmationDetails(OperatorApproval approval)
+        => $"{approval.OperationId} · {approval.Method} {approval.Path}{approval.Query} {approval.Parameters} ({approval.ParameterDigest})";
 
     private void RequireActiveOwnerLocked(SecurityState state, HumanPrincipal owner)
     {
@@ -277,7 +284,7 @@ public sealed partial class AccessSecurityStore
             approval.InstructionSource, approval.Reason, approval.RequestedAt, approval.ExpiresAt,
             OperatorApprovalPolicy.State(approval, Now), approval.DecidedBy, approval.DecidedAt, approval.DecisionNote,
             approval.ApprovalExpiresAt, approval.UsedAt, approval.ResultStatus, approval.CancelledAt, approval.CancelReason)
-        { Level = level };
+        { Level = level, Explanation = OperatorApprovalExplainer.Explain(approval) };
     }
 
     internal const string AcceptanceWithdrawalReason = "unsigned acceptance exception withdrawn";
@@ -299,7 +306,7 @@ public sealed partial class AccessSecurityStore
     }
 
     /// <summary>Cancels every open approval <paramref name="match"/> selects; the caller saves and audits.</summary>
-    private static List<OperatorApproval> CancelOpenApprovalsLocked(
+    internal static List<OperatorApproval> CancelOpenApprovalsLocked(
         SecurityState state, Func<OperatorApproval, bool> match, DateTime now, string reason)
     {
         var cancelled = new List<OperatorApproval>();

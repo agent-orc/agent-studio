@@ -15,7 +15,7 @@ public static class SelectionConsumers
     public const string Chat = "chat";
     public const string MergeResolver = "merge-resolver";
     public const string CardCreation = "card-creation";
-    public const string Persona = "persona";
+    public const string TeamMember = "team-member";
     public const string OneShotPrefix = "one-shot:";
 
     public static string OneShot(string kind) => OneShotPrefix + kind;
@@ -185,6 +185,11 @@ public sealed record SelectionFacts
     public required IQuotaCapTable Caps { get; init; }
     public Func<string, string, QuotaPace> PaceFor { get; init; } = (_, _) => QuotaPace.Steady;
     public int ShortStepReservePoints { get; init; }
+    /// <summary>
+    /// True for a window (CLI, label, subscription, reset) whose reset-tail allowance lifts the
+    /// short-step reserve (AGT-5244); null when no allowance is active.
+    /// </summary>
+    public Func<string, string, string?, DateTime?, bool>? ReserveLifted { get; init; }
     public Func<string, string?> ProviderUnavailable { get; init; } = _ => null;
     public Func<string, string?> AccountQuotaUnavailable { get; init; } = _ => null;
     /// <summary>Cached quota snapshot per CLI; null when none was probed.</summary>
@@ -199,10 +204,19 @@ public sealed record SelectionFacts
     public CliFallbackPreference? OperatorSwitch { get; init; }
     /// <summary>False for a provider the operator conserves; such a provider is never a fallback target.</summary>
     public Func<string, bool>? FallbackProviderAllowed { get; init; }
-    /// <summary>Host acceptance of the primary route; null when no host claims (local runs).</summary>
+    /// <summary>Admission evidence for the resolved route on this runner instance.</summary>
+    public Func<string, string?, ModelAcceptanceAdmission>? HostAdmission { get; init; }
+    internal bool HostTimedOut { get; init; }
+    /// <summary>Boolean compatibility check for callers that supply a conclusive answer.</summary>
     public Func<string, string?, bool>? HostAccepts { get; init; }
     /// <summary>Host acceptance of a fallback route; defaults to <see cref="HostAccepts"/>.</summary>
     public Func<string, string?, bool>? HostAcceptsFallback { get; init; }
+    /// <summary>
+    /// The declared same-provider sibling (CLI, model) that an older CLI release
+    /// already offers, or null. A host that does not accept the requested model
+    /// runs a non-hard route on it at the same thinking level.
+    /// </summary>
+    public Func<string, string, string?>? OlderReleaseSibling { get; init; }
     /// <summary>Policy tiers for the correctness-floor rule.</summary>
     public IReadOnlyList<ModelRoutingTier> Tiers { get; init; } = [];
     public Func<string?, string> NormalizeModelId { get; init; } = id => id?.Trim() ?? "";
@@ -231,6 +245,15 @@ public static class SelectionLedgerKinds
     public const string Returned = "returned";
 }
 
+/// <summary>Token Economy evidence for an automatic coding-card route.</summary>
+public sealed record DialSelection(string LibraryVersion, string WorkClass, int Position, string RungId)
+{
+    public string Explain(string cli, string? model, string? thinking)
+        => $"Token Economy {LibraryVersion} used {WorkClass} at position {Position} (rung {RungId}) and Studio selected {cli}/{model} at {thinking ?? "default"} effort.";
+}
+
+public sealed record EffortDialEvidence(string LibraryVersion, string WorkClass, int Position, string Rung);
+
 /// <summary>
 /// One selection-ledger event: every result that is not a plain primary
 /// launch. MS-2 stores these entries; MS-5 writes them through the ledger
@@ -258,7 +281,10 @@ public sealed record SelectionLedgerEntry(
     DateTime? RetryAt,
     DateTime? ReturnToPrimaryAt)
 {
+    public DialSelection? Dial { get; init; }
     public string? ClosesId { get; init; }
+    public EffortDialEvidence? EffortDial { get; init; }
+    public string? DistributionMoveId { get; init; }
     public string? ExecutorId { get; init; }
     public bool NearbyResetWait { get; init; }
     public decimal? FromPricePerMTok { get; init; }

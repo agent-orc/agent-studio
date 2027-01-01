@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { DialogComponent } from '@studio/ui/components/dialog/dialog.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -6,13 +7,13 @@ import { AuthService } from '../../../../services/auth.service';
 import { AccessElevatedSessionsComponent } from '../../../access/components/access-elevated-sessions/access-elevated-sessions.component';
 import { OperatorAgentsService } from '../../../access/services/operator-agents.service';
 import { armingRemaining } from '../../../access/models/operator-agent.model';
-import { WorkspaceOverlaysService } from '../../../shell';
+import { WorkspaceOverlaysService } from '../../../../core/workspace/workspace-overlays.service';
 
 /** One global owner for live class visibility; the dialog reuses Access actions on desktop and phone. */
 @Component({
   selector: 'app-elevation-control',
   standalone: true,
-  imports: [DialogComponent, StatusIndicatorComponent, AccessElevatedSessionsComponent],
+  imports: [AppTooltipDirective, DialogComponent, StatusIndicatorComponent, AccessElevatedSessionsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './elevation-control.html',
   styleUrl: './elevation-control.scss',

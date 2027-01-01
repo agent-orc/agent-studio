@@ -1,4 +1,3 @@
-docs/.drift/system-architecture-bus-agent-message-bus-md.md
 docs/app/help/README.md
 docs/app/help/lane-guides/branch-sweep.md
 docs/app/help/lane-guides/failed-pickup-elimination.md

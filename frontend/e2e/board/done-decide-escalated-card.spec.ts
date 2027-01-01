@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * "Failed-Cards sehen aus wie Done" — Option C.
@@ -88,6 +89,7 @@ async function installRoutes(page: Page) {
   // precedence (Playwright matches most-recently-added first).
   await page.route('**/api/**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined));
+  await stubMockedStudioSession(page);
 
   await page.route('**/api/v1/studio/auth/status', (route) =>
     route.fulfill({
@@ -163,7 +165,7 @@ async function bootBoard(page: Page) {
   await installRoutes(page);
   await page.goto('/?includeFixtures=true');
   await page.waitForLoadState('domcontentloaded');
-  await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+  await expect(page.locator('[data-testid="studio-board"]').first())
     .toBeVisible({ timeout: 15_000 });
   // Attached, not visible: below tablet width only the first container shows (AGT-3590).
   await expect(page.locator('[data-testid="task-card"]').first()).toBeAttached({ timeout: 15_000 });

@@ -25,6 +25,9 @@ import { BoardSourcePanelComponent } from '../board-source-panel/board-source-pa
 import { InstructionCatalogueComponent } from '../instruction-catalogue/instruction-catalogue.component';
 import { InstructionDetailComponent } from '../instruction-detail/instruction-detail.component';
 import { InstructionReleaseHistoryComponent } from '../instruction-release-history/instruction-release-history.component';
+import { VersionHistoryComponent } from '../../../decision-records/version-history/version-history.component';
+import { ChangePreviewComponent } from '../../../change-impact/change-preview/change-preview.component';
+import type { ChangePreviewRequest } from '../../../change-impact/change-impact.model';
 import {
   InstructionCatalogService,
   InstructionDetail,
@@ -37,6 +40,7 @@ import {
   PromptProjectOverride,
   PromptReviewRunResponse,
 } from '../../../../services/prompt-admin.service';
+import { pipelineTypeLabel } from '../prompt-pipeline-type-label';
 
 /**
  * The Instructions view (AGT-4787): the catalogue of everything agents read
@@ -67,6 +71,8 @@ import {
     InstructionCatalogueComponent,
     InstructionDetailComponent,
     InstructionReleaseHistoryComponent,
+    VersionHistoryComponent,
+    ChangePreviewComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './prompt-admin-panel.component.html',
@@ -75,6 +81,7 @@ import {
 export class PromptAdminPanelComponent implements OnInit {
   private readonly api = inject(PromptAdminService);
   private readonly instructions = inject(InstructionCatalogService);
+  readonly workspaceInstructions = input(false);
   /** Project scope for the shared catalogue; null renders every origin. */
   readonly projectName = input<string | null>(null);
   private readonly detailScroll = viewChild<ElementRef<HTMLElement>>('detailScroll');
@@ -242,22 +249,34 @@ export class PromptAdminPanelComponent implements OnInit {
     }
   }
 
-  async save(): Promise<void> {
+  /** AGT-4977: saving or resetting a prompt first shows who read it in the last 30 days. */
+  readonly promptChange = signal<{ action: 'save' | 'reset'; name: string; request: ChangePreviewRequest } | null>(null);
+
+  save(): void {
     const name = this.selectedName();
     if (!name || this.busy() || !this.dirty()) return;
-    await this.run(() => this.api.saveOverride(name, this.draft()));
+    this.promptChange.set({ action: 'save', name, request: { kind: 'prompt', id: name, change: { action: 'edit' } } });
   }
 
-  async resetToDefault(): Promise<void> {
+  resetToDefault(): void {
     const name = this.selectedName();
     if (!name || this.busy()) return;
-    await this.run(() => this.api.resetToDefault(name));
+    this.promptChange.set({ action: 'reset', name, request: { kind: 'prompt', id: name, change: { action: 'edit' } } });
   }
 
-  async takeNewDefault(): Promise<void> {
+  async confirmPromptChange(previewId: string): Promise<void> {
+    const change = this.promptChange();
+    if (!change || change.name !== this.selectedName() || this.busy()) return;
+    await this.run(() => change.action === 'save'
+      ? this.api.saveOverride(change.name, this.draft(), previewId)
+      : this.api.resetToDefault(change.name, previewId));
+    if (!this.actionError()) this.promptChange.set(null);
+  }
+
+  takeNewDefault(): void {
     // "Auf neuen Default": discard the override entirely so the shipped
-    // default wins again.
-    await this.resetToDefault();
+    // default wins again, after its consequences are shown.
+    this.resetToDefault();
   }
 
   async keepMine(): Promise<void> {
@@ -322,10 +341,17 @@ export class PromptAdminPanelComponent implements OnInit {
   detailOverrideLabel(detail: PromptDetail): string {
     const origins: string[] = [];
     if (detail.hasOverride) origins.push('global');
-    for (const project of this.detailProjectOverrides(detail).map(origin => origin.projectName)) {
-      if (!origins.includes(project)) origins.push(project);
+    for (const origin of this.detailProjectOverrides(detail)) {
+      const label = this.projectOriginLabel(origin);
+      if (!origins.includes(label)) origins.push(label);
     }
     return `overridden - ${origins.join(', ')}`;
+  }
+
+  /** Project name plus its pipeline type(s), e.g. "Alpha (Bug)". */
+  projectOriginLabel(origin: PromptProjectOverride): string {
+    const types = pipelineTypeLabel(origin.pipelineTypes);
+    return types ? `${origin.projectName} (${types})` : origin.projectName;
   }
 
   staleProjectOverrides(detail: PromptDetail): PromptProjectOverride[] {

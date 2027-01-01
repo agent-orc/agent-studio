@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 using Xunit;
 
@@ -132,6 +133,124 @@ public sealed class ReviewLibraryStepPolicyTests
         Assert.All(emitted, item => Assert.Contains(
             ReviewLibraryStepPolicy.ToolchainRequirements, requirement => requirement.Key == item));
     }
+
+    [Fact]
+    public void Verify_kind_round_trips_and_a_v1_worker_can_drop_it_without_breaking_the_seal()
+    {
+        var plain = Plan();
+        var marked = plain with { Commands = [plain.Commands[0] with { VerifyKind = "Build" }] };
+        var frozen = ReviewLibraryStepPolicy.Seal(marked, SubjectSha);
+        var json = JsonSerializer.Serialize(frozen, JsonSerializerOptions.Web);
+        var read = JsonSerializer.Deserialize<ReviewPlanDto>(json, JsonSerializerOptions.Web)!;
+        Assert.Equal("Build", read.Commands[0].VerifyKind);
+        var legacy = read with { Commands = [read.Commands[0] with { VerifyKind = null }] };
+        Assert.DoesNotContain("verifyKind", JsonSerializer.Serialize(legacy, JsonSerializerOptions.Web), StringComparison.Ordinal);
+        Assert.True(ReviewLibraryStepPolicy.ValidPlan(legacy, SubjectSha));
+    }
+
+    /// <summary>
+    /// AGT-4990: the stage memory and environment fields are optional on the
+    /// wire. A command without them serializes and digests exactly as before,
+    /// a plan JSON written before them still reads and validates, and a
+    /// command that carries them keeps its sealed digest across a round trip.
+    /// </summary>
+    [Fact]
+    public void Stage_declarations_are_additive_on_the_wire_and_in_the_library_digest()
+    {
+        var plain = Plan();
+        var sealedPlain = ReviewLibraryStepPolicy.Seal(plain, SubjectSha);
+        var oldJson = JsonSerializer.Serialize(sealedPlain, JsonSerializerOptions.Web);
+        Assert.DoesNotContain("stageMemory", oldJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("stageEnvironment", oldJson, StringComparison.Ordinal);
+        var old = JsonSerializer.Deserialize<ReviewPlanDto>(oldJson, JsonSerializerOptions.Web)!;
+        Assert.Null(old.Commands[0].StageMemory);
+        Assert.Null(old.Commands[0].StageEnvironment);
+        Assert.True(ReviewLibraryStepPolicy.ValidPlan(old, SubjectSha));
+
+        var staged = plain with { Commands = [plain.Commands[0] with
+        {
+            StageMemory = new ReviewStageMemoryDto(16L << 30, 4L << 30, 25, "backend-routine"),
+            StageEnvironment = new SortedDictionary<string, string>(StringComparer.Ordinal) { ["GOMEMLIMIT"] = "8GiB" },
+        }] };
+        var sealedStaged = ReviewLibraryStepPolicy.Seal(staged, SubjectSha);
+        Assert.NotEqual(sealedPlain.Commands[0].LibraryStep!.Digest, sealedStaged.Commands[0].LibraryStep!.Digest);
+        var json = JsonSerializer.Serialize(sealedStaged, JsonSerializerOptions.Web);
+        var read = JsonSerializer.Deserialize<ReviewPlanDto>(json, JsonSerializerOptions.Web)!;
+        Assert.True(ReviewLibraryStepPolicy.ValidPlan(read, SubjectSha));
+        Assert.Equal(16L << 30, read.Commands[0].StageMemory!.MemoryBytes);
+        Assert.Equal("backend-routine", read.Commands[0].StageMemory!.MeasurementGroup);
+        Assert.Equal("8GiB", read.Commands[0].StageEnvironment!["GOMEMLIMIT"]);
+
+        // A memory declaration without measurement omits the measurement fields.
+        var memoryOnly = JsonSerializer.Serialize(new ReviewStageMemoryDto(1L << 30), JsonSerializerOptions.Web);
+        Assert.Equal("{\"memoryBytes\":1073741824}", memoryOnly);
+    }
+
+    /// <summary>
+    /// AGT-5474: an executor skips the whole preparation when every tool step is
+    /// reused from a receipt. Only that report may lack preparation evidence.
+    /// </summary>
+    [Fact]
+    public void Pass_may_lack_preparation_evidence_only_when_every_tool_step_was_reused()
+    {
+        var plan = PreparedPlan();
+        var build = Evidence(plan.Commands[0].LibraryStep!);
+        var lint = Evidence(plan.Commands[1].LibraryStep!);
+        var aspect = Evidence(plan.Commands[2].LibraryStep!);
+        ReviewCommandEvidenceDto Reused(ReviewCommandEvidenceDto item) => item with { VerifyReusedFromAttemptId = "attempt-a" };
+        ReviewCommandEvidenceDto Prepared(int index) => Evidence(plan.Preparation![index].LibraryStep!) with { Phase = "preparation" };
+        var missingPreparation = new ReviewStepMismatchDto("prepare-1", Phase: "preparation");
+
+        Assert.True(ReviewLibraryStepPolicy.ValidReport(plan, [Reused(build), Reused(lint), aspect], "Pass"));
+        Assert.True(ReviewLibraryStepPolicy.ValidReport(
+            plan, [build, lint, aspect, Prepared(0), Prepared(1)], "Pass"));
+
+        Assert.Equal(missingPreparation,
+            ReviewLibraryStepPolicy.FirstMismatch(plan, [Reused(build), lint, aspect], "Pass"));
+        Assert.Equal(new ReviewStepMismatchDto("prepare-2", Phase: "preparation"),
+            ReviewLibraryStepPolicy.FirstMismatch(plan, [Reused(build), Reused(lint), aspect, Prepared(0)], "Pass"));
+        Assert.Equal(new ReviewStepMismatchDto("aspect-code-quality", Phase: "verification"),
+            ReviewLibraryStepPolicy.FirstMismatch(plan, [Reused(build), Reused(lint)], "Pass"));
+        Assert.Equal(new ReviewStepMismatchDto("verify-2", Phase: "verification"),
+            ReviewLibraryStepPolicy.FirstMismatch(plan, [Reused(build), aspect], "Pass"));
+
+        // Without any tool step nothing was reused, so the preparation is owed.
+        var aspectOnly = plan with { Commands = [plan.Commands[2]] };
+        Assert.Equal(missingPreparation, ReviewLibraryStepPolicy.FirstMismatch(aspectOnly, [aspect], "Pass"));
+    }
+
+    [Fact]
+    public void A_mismatch_names_the_step_and_the_field_that_differs()
+    {
+        var plan = PreparedPlan();
+        var step = plan.Commands[0].LibraryStep!;
+        ReviewStepMismatchDto? Mismatch(ReviewCommandEvidenceDto item) => ReviewLibraryStepPolicy.FirstMismatch(plan, [item]);
+
+        Assert.Equal(new ReviewStepMismatchDto("verify-1", "libraryStep.digest"),
+            Mismatch(Evidence(step with { Digest = new string('0', 64) })));
+        Assert.Equal(new ReviewStepMismatchDto("verify-1", "libraryStep"), Mismatch(Evidence(step) with { LibraryStep = null }));
+        Assert.Equal(new ReviewStepMismatchDto("verify-1", "headBefore"),
+            Mismatch(Evidence(step) with { HeadBefore = new string('b', 40) }));
+        Assert.Equal(new ReviewStepMismatchDto("unplanned", "stepId"), Mismatch(Evidence(step) with { StepId = "unplanned" }));
+        Assert.Equal("{\"stepId\":\"prepare-1\",\"phase\":\"preparation\"}", JsonSerializer.Serialize(
+            new ReviewStepMismatchDto("prepare-1", Phase: "preparation"), JsonSerializerOptions.Web));
+    }
+
+    private static ReviewPlanDto PreparedPlan()
+        => ReviewLibraryStepPolicy.Seal(new ReviewPlanDto(
+            [
+                new ReviewCommandDto("verify-1", "build-tests", "sh", ["-lc", "dotnet build"]),
+                new ReviewCommandDto("verify-2", "build-tests", "sh", ["-lc", "npm run lint"]),
+                new ReviewCommandDto("aspect-code-quality", "code-quality", "codex", [],
+                    ExecutionKind: ReviewCommandKinds.AgentAspect, CliType: "codex"),
+            ],
+            ["build-tests", "code-quality"],
+            Preparation:
+            [
+                new ReviewPreparationCommandDto("prepare-1", "dotnet", ["restore"]),
+                new ReviewPreparationCommandDto("prepare-2", "npm", ["ci"], "frontend"),
+            ],
+            LibraryVersion: ReviewLibraryStepPolicy.Version), SubjectSha);
 
     private static ReviewPlanDto Plan()
         => new(

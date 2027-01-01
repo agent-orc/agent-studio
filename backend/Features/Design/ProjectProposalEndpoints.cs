@@ -40,13 +40,14 @@ public static class ProjectProposalEndpoints
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Preview);
 
         app.MapPost("/api/projects/{projectName}/proposals/{id}/decision", (string projectName, string id,
-            ProposalDecisionRequest body, ProjectProposalService proposals) =>
+            ProposalDecisionRequest body, ProjectProposalService proposals, HttpContext context) =>
         {
             if (body.Decision is not ("approve" or "reject"))
                 return Results.BadRequest(new { error = "decision must be approve or reject" });
             if (body.Decision == "reject" && string.IsNullOrWhiteSpace(body.RejectionReason))
                 return Results.BadRequest(new { error = "rejectionReason is required when rejecting" });
-            var result = proposals.Decide(projectName, id, body.Decision, body.RejectionReason, body.RejectionReasonRaw);
+            var result = proposals.Decide(projectName, id, body.Decision, body.RejectionReason, body.RejectionReasonRaw,
+                AgentStudio.Tasks.TaskCrudEndpoints.OperatorActor(context));
             return result == null ? Results.NotFound(new { error = "Proposal not found" }) : Results.Ok(result);
         });
 

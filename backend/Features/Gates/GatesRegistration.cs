@@ -76,6 +76,10 @@ internal static class GatesRegistration
         registrationOrder.Add(830, () => registrations.AddHostedService<RemoteGateOrphanSweepService>());
         registrations.AddSingleton<PullGateTransport>();
         registrations.AddSingleton<ConventionalGateTransport>();
+        registrations.AddSingleton(new QuickCheckOutputStore(
+            AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
+                hostEnvironment.ContentRootPath, hostConfiguration["TaskRepository"], "quick-checks")));
+        registrations.AddSingleton<QuickCheckTransport>();
         registrations.AddSingleton<GateShardTimingStore>();
         // AGT-3232: the conventional pull-or-SSH transport stays the primary gate host;
         // a subject that declares a sharded suite also spreads shards across
@@ -98,7 +102,9 @@ internal static class GatesRegistration
             AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
                 hostEnvironment.ContentRootPath, hostConfiguration["TaskRepository"], "gate-run-ledger"),
             logger: sp.GetRequiredService<ILogger<GateRunLedger>>(),
-            structure: sp.GetRequiredService<AgentStudio.Management.StructureHistoryBuffer>()));
+            structure: sp.GetRequiredService<AgentStudio.Management.StructureHistoryBuffer>(),
+            history: sp.GetRequiredService<TestRuns.FullCheckRecorder>(),
+            checks: sp.GetRequiredService<TestRuns.FullCheckStore>()));
         registrations.AddSingleton<RemoteBuildTestGateRunner>();
         // AGT-3856: while a batch gate runs, at most one other full suite starts.
         registrations.AddSingleton<BatchLaneAdmission>(sp =>
@@ -125,9 +131,18 @@ internal static class GatesRegistration
 
         // AGT-3009: a red merge gate is classified (environment, product, integration
         // branch, undecidable) and routed by the delivery-chain reconciler before it may
-        // park. The fingerprint counter is the Task Server store the cause breaker reads.
-        registrations.AddSingleton<IGateFailureFingerprintCounter,
-            TaskServerGateFailureFingerprintCounter>();
+        // park. The fingerprint counter is the Task Server store the cause breaker reads;
+        // without a standalone Task Server it is the local store (AGT-5420).
+        if (TaskServerPlaneProxy.IsConfigured(hostConfiguration))
+            registrations.AddSingleton<IGateFailureFingerprintCounter,
+                TaskServerGateFailureFingerprintCounter>();
+        else
+        {
+            registrations.AddSingleton<FailureFingerprintStore>();
+            registrations.AddSingleton<LocalFailureFingerprints>();
+            registrations.AddSingleton<IGateFailureFingerprintCounter,
+                LocalGateFailureFingerprintCounter>();
+        }
         registrations.AddSingleton<GateFailureRouter>();
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(1140, () => registrations.AddHostedService<GateEnvironmentRetryHostedService>());

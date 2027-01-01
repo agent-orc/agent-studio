@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace AgentStudio.TaskServer.Contracts;
@@ -120,7 +121,13 @@ public sealed record ExecutionRawFacts(
     string? EffectiveModel = null,
     string? EffectiveThinkingLevel = null,
     IReadOnlyList<string>? ObservedModels = null,
-    int ModelCapacityRetryAttempts = 0);
+    int ModelCapacityRetryAttempts = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? SkillDeliveryFailure = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? WorkflowDeliveryFailure = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? CodexSandboxFailure = null);
 
 /// <summary>
 /// Safe provider refusal evidence. The request and raw response are deliberately
@@ -239,6 +246,9 @@ public static class ExecutionOutcomeAdapter
             return Decide(facts, ExecutionOutcomeKind.OperatorCancellation, OutcomeConfidence.High, null, infrastructure: true);
         if (facts.TransportState == ExecutionTransportState.Lost)
             return Decide(facts, ExecutionOutcomeKind.TransportLoss, OutcomeConfidence.High, null, infrastructure: true);
+        if (facts.AttemptKind == ExecutionAttemptKind.Coding && facts.WorkflowDeliveryFailure is { } workflowFailure)
+            return Decide(facts, ExecutionOutcomeKind.ExplicitAgentBlocker, OutcomeConfidence.High,
+                null, infrastructure: false, detail: workflowFailure);
         if (facts.TimedOut)
             return Decide(facts, ExecutionOutcomeKind.Timeout, OutcomeConfidence.High, null, infrastructure: true);
         if (facts.OomKilled || (!honestTerminal && OutOfMemory.IsMatch(diagnostic)))
@@ -294,8 +304,16 @@ public static class ExecutionOutcomeAdapter
             return Decide(facts, ExecutionOutcomeKind.AuthenticationFailure, OutcomeConfidence.High, null, infrastructure: true);
         if (!honestTerminal && InvalidConfiguration.IsMatch(diagnostic))
             return Decide(facts, ExecutionOutcomeKind.InvalidModelOrConfiguration, OutcomeConfidence.High, null, infrastructure: true);
+        if (facts.AttemptKind == ExecutionAttemptKind.Coding && facts.EffectiveCliType == "codex"
+            && facts.CodexSandboxFailure is { } sandboxFailure)
+            return Decide(facts, ExecutionOutcomeKind.LaunchFailure, OutcomeConfidence.High,
+                null, infrastructure: true, detail: sandboxFailure);
         if (facts.LaunchFailed)
             return Decide(facts, ExecutionOutcomeKind.LaunchFailure, OutcomeConfidence.High, null, infrastructure: true);
+
+        if (facts.AttemptKind == ExecutionAttemptKind.Coding && facts.SkillDeliveryFailure is { } skillFailure)
+            return Decide(facts, ExecutionOutcomeKind.ExplicitAgentBlocker, OutcomeConfidence.High,
+                null, infrastructure: false, detail: skillFailure);
 
         if (sentinel?.Keyword is "BLOCKED" or "NEEDS_INPUT")
             return Decide(

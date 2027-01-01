@@ -17,7 +17,7 @@ namespace AgentStudio.Tests;
 /// <summary>
 /// AGT-3310: <c>testing.perCard</c> on the Remote Review plan, derived from
 /// <c>testing.strategy</c> since AGT-3965. Strict (full) and balanced T1 fallback
-/// keep the full plan; fast fallback keeps build and lint; fast and balanced (affected, the default) run
+/// keep the full plan; fast fallback without a fixed inventory keeps routine tests; fast and balanced run
 /// build, lint, the touched-area fast checks and the tests the generated
 /// project map selects.
 /// </summary>
@@ -50,6 +50,78 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         foreach (var file in Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories))
             File.SetAttributes(file, FileAttributes.Normal);
         Directory.Delete(_root, recursive: true);
+    }
+
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, true)]
+    public void Library_review_keeps_declared_or_discovered_tests_when_no_class_matches(
+        bool dotNet, bool node, bool explicitTest)
+    {
+        Git("rm", "-r", ".");
+        const string spec = "projects/library/src/conversation.component.spec.ts";
+        const string source = "src/Library/Feature.cs";
+        if (dotNet)
+        {
+            Write("Library.slnx", """
+                <Solution><Project Path="src/Library/Library.csproj" />
+                <Project Path="tests/Library.Tests/Library.Tests.csproj" /></Solution>
+                """);
+            Write("src/Library/Library.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+            Write(source, "public sealed class Feature { }");
+            Write("tests/Library.Tests/Library.Tests.csproj", """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup>
+                  <ItemGroup><ProjectReference Include="../../src/Library/Library.csproj" /></ItemGroup>
+                </Project>
+                """);
+            Write("tests/Library.Tests/OtherTests.cs", "public sealed class OtherTests { [Fact] public void Runs() { } }");
+        }
+        if (node)
+        {
+            Write("package.json", """{"scripts":{"build":"ng build library","test":"vitest run"}}""");
+            Write(spec, "it('renders conversation', () => expect(true).toBe(true));");
+        }
+        if (explicitTest)
+        {
+            Write(".agent-studio/prepare", "#!/bin/sh\nexit 0\n");
+            Write(".agent-studio/project.yml", """
+                schemaVersion: 1
+                stack: [node]
+                toolVersions:
+                commands:
+                  prepare: .agent-studio/prepare
+                  build: [npm run build]
+                  test: [npx ng test]
+                  lint: []
+                testSuites: []
+                cachePaths: []
+                capabilities: [git]
+                environment: {}
+                """);
+            Assert.True(Contract.ProjectDefinitionReader.ReadWorkspace(_repo).IsValid);
+        }
+        Git("add", ".");
+        Git("commit", "-qm", "library baseline");
+        var changed = node ? spec : source;
+        var plan = Build(Settings(TestingStrategies.Fast), Commit(changed), changed);
+        var shells = plan.Commands.Where(command => command.Aspect == "build-tests")
+            .Select(command => command.Arguments[1]).ToArray();
+        _output.WriteLine("Library review commands: " + string.Join(" | ", shells));
+
+        if (dotNet)
+        {
+            Assert.Contains(shells, command => command.StartsWith("dotnet build", StringComparison.Ordinal));
+            Assert.Contains(shells, command => command.StartsWith("dotnet test", StringComparison.Ordinal));
+        }
+        if (node)
+        {
+            Assert.Contains("npm run build", shells);
+            Assert.Contains(explicitTest ? "npx ng test" : "npm test", shells);
+        }
+        if (explicitTest) Assert.DoesNotContain("npm test", shells);
     }
 
     [Fact]
@@ -98,9 +170,9 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
             foreach (var settings in new[] { Settings(TestingStrategies.Fast), new ProjectSettings() })
             {
                 var plan = Build(settings, resultSha, changed);
-                Assert.Equal(TestExecutionLevels.BuildOnly, plan.TestLevel);
-                Assert.DoesNotContain(plan.Commands, command => command.Arguments.Contains(BackendTest)
-                    || command.Arguments.Contains(FrontendUnit));
+                Assert.Equal(TestExecutionLevels.Full, plan.TestLevel);
+                Assert.Contains(plan.Commands, command => command.Arguments.Contains(BackendTest));
+                Assert.Contains(plan.Commands, command => command.Arguments.Contains(FrontendUnit));
                 Assert.Contains(plan.Commands, command => command.Arguments.Contains("echo build"));
             }
         }
@@ -177,7 +249,7 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Fast_defers_a_mapped_whole_test_project_command_to_after_integration(bool fixedChecks)
+    public void Fast_defers_a_mapped_whole_test_project_command_only_with_fixed_checks(bool fixedChecks)
     {
         if (fixedChecks)
         {
@@ -199,7 +271,7 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
             },
         };
         var plan = Build(settings, resultSha, "backend/FooService.cs");
-        Assert.DoesNotContain(plan.Commands, command => command.Arguments.Contains(BackendTest));
+        Assert.Equal(!fixedChecks, plan.Commands.Any(command => command.Arguments.Contains(BackendTest)));
         Assert.Contains(plan.Commands, command => command.Arguments.Contains("echo build"));
         Assert.Equal(fixedChecks, plan.Commands.Any(command => command.Arguments.Any(argument =>
             argument.Contains("Category=ReviewBase", StringComparison.Ordinal))));
@@ -249,6 +321,55 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
             Assert.DoesNotContain("backend-routine", plan.SuiteSelection.SelectedSuites);
             Assert.Contains("backend-routine", plan.SuiteSelection.OmittedSuites);
         }
+    }
+
+    [Fact]
+    public void Fast_review_of_new_execution_route_requires_route_inventory_tests()
+    {
+        var root = RepositoryRoot.Find();
+        Write(".agent-studio/project.yml", File.ReadAllText(Path.Combine(root,
+            "testdata/project-test-selection.project.yml")));
+        foreach (var path in new[] { ".agent-studio/review-base.json", ".nvmrc", "global.json",
+                     "backend/packages.lock.json", "frontend/package-lock.json" })
+            Write(path, File.ReadAllText(Path.Combine(root, path)));
+        Git("add", ".");
+        Git("commit", "-qm", "production review inventory");
+
+        const string changed = "backend/FreshExecutionEndpoints.cs";
+        Git("switch", "-qc", "agent-studio/results/task");
+        Write(changed, """
+            public static class FreshExecutionEndpoints
+            {
+                public static void Register(WebApplication app)
+                    => app.MapPost("/fresh-execution", () => Results.Ok())
+                        .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start);
+            }
+            """);
+        Git("add", ".");
+        Git("commit", "-qm", "add execution route without changing inventory");
+        var sha = Git("rev-parse", "HEAD").Trim();
+        Git("switch", "-q", "develop");
+
+        var plan = Build(Settings(TestingStrategies.Fast), sha, changed);
+        var inventory = Assert.Single(plan.Commands, command => command.RequiredTests is not null
+            && command.Arguments.Any(argument => argument.Contains(BackendTest.Split(" --filter")[0],
+                StringComparison.Ordinal)));
+        Assert.True(inventory.Required);
+        Assert.True(inventory.CompareToBaseline);
+        foreach (var type in new[]
+        {
+            typeof(PublicDemoExecutionProfileTests),
+            typeof(NamingContractRouteBaselineTests),
+            typeof(V1ReviewPlaneRouteSnapshotTests),
+            typeof(NetworkedCutoverContractTests),
+        })
+        {
+            Assert.Contains(type.FullName!, inventory.RequiredTests!.Classes);
+            Assert.Contains($"FullyQualifiedName~{type.FullName}.", inventory.RequiredTests.Filter);
+        }
+        Assert.Contains(plan.Commands, command => command.Arguments.Any(argument =>
+            argument.Contains("task-server.Tests/TaskServer.Tests.csproj", StringComparison.Ordinal)
+            && argument.Contains("Category=Guard", StringComparison.Ordinal)));
     }
 
     [Fact]
@@ -396,7 +517,7 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
     {
         ReviewBaseInventory(mapped: false);
         var verify = VerifyCommandPlanner.Plan(_repo, null);
-        var classes = DeterministicTestScope.DotNetProjectCommand(verify,
+        var classes = DeterministicTestScope.DotNetProjectCommand(verify, DotNetBuiltProjects.Read(_repo, verify),
             "backend.Tests/OrchestratorApi.Tests.csproj", ["BoardReadMutationTests", "RequestDelegateGeneratorCoverageTests"])!;
         var selected = PerCardVerifyPlanner.WithReviewBase(_repo, verify,
             new StagedVerifyPlan([classes], new TestSelectionAudit()), ["backend/FooService.cs"]);
@@ -414,9 +535,9 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
     {
         ReviewBaseInventory(mapped: false);
         var verify = VerifyCommandPlanner.Plan(_repo, null);
-        var backend = DeterministicTestScope.DotNetProjectCommand(verify,
+        var backend = DeterministicTestScope.DotNetProjectCommand(verify, DotNetBuiltProjects.Read(_repo, verify),
             "backend.Tests/OrchestratorApi.Tests.csproj", ["Example.CutoverTests"])!;
-        var engine = DeterministicTestScope.DotNetProjectCommand(verify,
+        var engine = DeterministicTestScope.DotNetProjectCommand(verify, DotNetBuiltProjects.Read(_repo, verify),
             "engine.Tests/Engine.Tests.csproj", ["Example.CutoverTests"])!;
         var selected = PerCardVerifyPlanner.WithReviewBase(_repo, verify,
             new StagedVerifyPlan([backend, engine], new TestSelectionAudit()), ["contracts/Changed.cs"]);
@@ -443,7 +564,7 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
     {
         ReviewBaseInventory(mapped: false);
         var verify = VerifyCommandPlanner.Plan(_repo, null);
-        var retained = DeterministicTestScope.DotNetProjectCommand(verify,
+        var retained = DeterministicTestScope.DotNetProjectCommand(verify, DotNetBuiltProjects.Read(_repo, verify),
             "backend.Tests/OrchestratorApi.Tests.csproj", ["Example.CutoverTests"])!;
         retained = difference switch
         {
@@ -729,7 +850,19 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         var fast = Build(Settings(TestingStrategies.Fast), resultSha, "backend/FooService.cs");
 
         var balanced = Build(Settings(TestingStrategies.Balanced), resultSha, "backend/FooService.cs");
-        Assert.Equal(Json(fast with { TestSelectionDigest = null }), Json(balanced with { TestSelectionDigest = null }));
+        // The fast plan also records the mandatory companion for the tab, even
+        // when the trial adds no command. Compare every other selection field.
+        var suites = Assert.IsType<Contract.ReviewSuiteSelectionDto>(fast.SuiteSelection);
+        var audit = Assert.IsType<Contract.ImpactedTestSelectionAudit>(suites.ImpactedTests);
+        var companion = Assert.Single(audit.Files);
+        Assert.Equal("backend.Tests/FooServiceTests.cs", companion.Path);
+        Assert.True(companion.Selected);
+        Assert.False(companion.ChangedSource);
+        Assert.Equal(JsonSerializer.Serialize(new Contract.ReviewSuiteSelectionDto([], [], [])),
+            JsonSerializer.Serialize(suites with { ImpactedTests = null }));
+        Assert.Null(balanced.SuiteSelection);
+        Assert.Equal(Json(fast with { TestSelectionDigest = null, SuiteSelection = null }),
+            Json(balanced with { TestSelectionDigest = null }));
         Assert.Equal(Json(fast), Json(Build(new ProjectSettings(), resultSha, "backend/FooService.cs")));
     }
 
@@ -757,19 +890,18 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         var slice = Assert.Single(shells, command => command.Contains("FullyQualifiedName~ProductStartupFixtureTests", StringComparison.Ordinal));
         Assert.Contains("FullyQualifiedName~FooServiceTests", slice);
         Assert.Contains("Category!=MachineBound", slice);
-        Assert.DoesNotContain(shells, command => command.Contains("FullyQualifiedName~Caller0", StringComparison.Ordinal));
+        Assert.Contains(shells, command => command.Contains("FullyQualifiedName~Caller0", StringComparison.Ordinal));
         Assert.DoesNotContain(BackendTest, shells);
-        Assert.Contains(plan.SuiteSelection!.Reasons, reason => reason.Contains("broad-reference omission", StringComparison.Ordinal)
-            && reason.Contains("33 test-source files", StringComparison.Ordinal)
-            && reason.Contains("post-merge routine suite", StringComparison.Ordinal)
-            && reason.Contains("backend.Tests/Caller32.cs", StringComparison.Ordinal));
+        Assert.Contains(plan.SuiteSelection!.Reasons, reason => reason.Contains("33 optional files", StringComparison.Ordinal)
+            && reason.Contains("0 deferred", StringComparison.Ordinal));
     }
 
     [Fact]
     public void Shadow_preserves_a_stronger_prior_class_filter_until_the_pilot_is_enabled()
     {
         for (var index = 0; index < 33; index++)
-            Write($"backend.Tests/Caller{index}.cs", TestSource($"Caller{index}", "FooService"));
+            Write($"backend.Tests/Caller{index}.cs", TestSource($"Caller{index}", "FooService")
+                .Replace("[Fact]", "[Theory]" + string.Concat(Enumerable.Repeat("[InlineData(0)]", 100)), StringComparison.Ordinal));
         for (var index = 0; index < 70; index++)
             Write($"backend.Tests/Other{index}.cs", TestSource($"Other{index}"));
         Git("add", ".");
@@ -777,12 +909,21 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         var sha = Commit("backend/FooService.cs");
 
         var shadow = Build(Settings(TestingStrategies.Fast), sha, "backend/FooService.cs");
-        var pilot = Build(Settings(TestingStrategies.Fast), sha, "backend/FooService.cs", pilot: true);
+        var capture = new PilotLogger();
+        var pilot = Build(Settings(TestingStrategies.Fast), sha, "backend/FooService.cs", pilot: true, measurement: capture);
 
+        using var evidence = JsonDocument.Parse(Assert.Single(capture.Payloads));
+        var matches = evidence.RootElement.GetProperty("Matches").EnumerateArray().ToArray();
+        Assert.Equal(30, matches.Count(match => match.GetProperty("Omission").ValueKind == JsonValueKind.Null));
+        Assert.Equal(3, matches.Count(match => match.GetProperty("Omission").GetString()?.StartsWith("time budget", StringComparison.Ordinal) == true));
         Assert.Contains(shadow.Commands, command => command.Arguments.Any(argument =>
-            argument.Contains("FullyQualifiedName~Caller0", StringComparison.Ordinal)));
+            argument.Contains("FullyQualifiedName~Caller9", StringComparison.Ordinal)));
         Assert.DoesNotContain(pilot.Commands, command => command.Arguments.Any(argument =>
-            argument.Contains("FullyQualifiedName~Caller0", StringComparison.Ordinal)));
+            argument.Contains("FullyQualifiedName~Caller9", StringComparison.Ordinal)));
+        Assert.Contains(shadow.SuiteSelection!.Reasons, reason => reason.Contains("33 optional files (estimated 660.0 s)", StringComparison.Ordinal)
+            && reason.Contains("0 deferred to the post-merge routine suite (estimated 0.0 s)", StringComparison.Ordinal));
+        Assert.Contains(pilot.SuiteSelection!.Reasons, reason => reason.Contains("30 optional files (estimated 600.0 s)", StringComparison.Ordinal)
+            && reason.Contains("3 deferred to the post-merge routine suite (estimated 60.0 s)", StringComparison.Ordinal));
         Assert.All(new[] { shadow, pilot }, plan => Assert.Contains(plan.Commands, command =>
             command.Arguments.Any(argument => argument.Contains("FullyQualifiedName~FooServiceTests", StringComparison.Ordinal))));
     }
@@ -810,13 +951,13 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
     }
 
     [Fact]
-    public void Unavailable_delivery_diff_keeps_the_fast_build_fallback()
+    public void Unavailable_delivery_diff_keeps_routine_tests_without_fixed_checks()
     {
         var plan = Build(Settings(TestingStrategies.Fast), new string('a', 40), null);
 
         Assert.Contains(plan.Commands, command => command.Arguments.Contains("echo build"));
-        Assert.DoesNotContain(plan.Commands, command => command.Arguments.Contains(BackendTest));
-        Assert.Equal(TestExecutionLevels.BuildOnly, plan.TestLevel);
+        Assert.Contains(plan.Commands, command => command.Arguments.Contains(BackendTest));
+        Assert.Equal(TestExecutionLevels.Full, plan.TestLevel);
     }
 
     [Theory]
@@ -876,7 +1017,7 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
             [{ "suite": "backend-routine", "paths": ["*"], "requiredClasses": ["Example.ContractTests"] }]
             """);
         var declared = VerifyCommandPlanner.Plan(_repo, null);
-        var affected = DeterministicTestScope.DotNetProjectCommand(declared,
+        var affected = DeterministicTestScope.DotNetProjectCommand(declared, DotNetBuiltProjects.Read(_repo, declared),
             "backend.Tests/OrchestratorApi.Tests.csproj", ["Example.ContractTests."])!;
 
         var plan = PerCardVerifyPlanner.WithReviewBase(_repo, declared,
@@ -920,7 +1061,7 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
             [{ "suite": "backend-routine", "paths": ["*"], "requiredClasses": ["Example.ContractTests"] }]
             """);
         var declared = VerifyCommandPlanner.Plan(_repo, null);
-        var affected = DeterministicTestScope.DotNetProjectCommand(declared,
+        var affected = DeterministicTestScope.DotNetProjectCommand(declared, DotNetBuiltProjects.Read(_repo, declared),
             "backend.Tests/OrchestratorApi.Tests.csproj", ["Example.ContractTests"])!;
 
         var plan = PerCardVerifyPlanner.WithReviewBase(_repo, declared,
@@ -959,6 +1100,64 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
     private static string TestSource(string name, string? reference = null)
         => $"public sealed class {name}\n{{\n    [Fact]\n    public void Runs() {{ "
             + (reference is null ? "" : $"_ = typeof({reference});") + " }\n}\n";
+
+    /// <summary>
+    /// AGT-4988 (AGT-4860): the remote review receives a synthesized command that
+    /// builds a test project outside the solution the declared build builds, and
+    /// keeps <c>--no-build</c> for an undeclared test project inside it.
+    /// </summary>
+    [Fact]
+    public void Review_plan_builds_a_test_project_outside_the_built_solution()
+    {
+        var definition = Path.Combine(_repo, ".agent-studio", "project.yml");
+        File.WriteAllText(definition, File.ReadAllText(definition)
+            .Replace("    - echo build\n", "    - dotnet build app.sln --no-restore\n", StringComparison.Ordinal));
+        Write("app.sln", string.Concat(new[]
+        {
+            "backend\\OrchestratorApi.csproj", "backend.Tests\\OrchestratorApi.Tests.csproj",
+            "runner\\AgentRunner.csproj", "runner.Tests\\AgentRunner.Tests.csproj",
+        }.Select(project => "Project(\"{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}\") = \"Project\", "
+            + $"\"{project}\", \"{{{Guid.NewGuid().ToString().ToUpperInvariant()}}}\"\nEndProject\n")));
+        Write("runner/RunnerService.cs", "namespace AgentStudio;\npublic sealed class RunnerService { }\n");
+        Write("runner.Tests/AgentRunner.Tests.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\">\n"
+            + "  <ItemGroup><ProjectReference Include=\"..\\runner\\AgentRunner.csproj\" /></ItemGroup>\n</Project>\n");
+        Write("runner.Tests/RunnerServiceTests.cs",
+            "namespace AgentStudio.Tests;\n" + TestSource("RunnerServiceTests", "AgentStudio.RunnerService"));
+        Write("tools/dependency-map/src/DependencyMap.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />\n");
+        Write("tools/dependency-map/src/Planner.cs", "namespace DependencyMap;\npublic sealed class Planner { }\n");
+        Write("tools/dependency-map/tests/DependencyMap.Tests.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\">\n"
+            + "  <ItemGroup><ProjectReference Include=\"..\\src\\DependencyMap.csproj\" /></ItemGroup>\n</Project>\n");
+        Write("tools/dependency-map/tests/PlannerTests.cs",
+            "namespace DependencyMap.Tests;\n" + TestSource("PlannerTests", "DependencyMap.Planner"));
+        Git("add", ".");
+        Git("commit", "-qm", "solution build and a tool outside it");
+        string[] changed = ["runner/RunnerService.cs", "tools/dependency-map/src/Planner.cs"];
+        Git("switch", "-qc", "agent-studio/results/task");
+        foreach (var path in changed) File.AppendAllText(Path.Combine(_repo, path), "// changed\n");
+        Git("add", ".");
+        Git("commit", "-qm", "delivery");
+        var resultSha = Git("rev-parse", "HEAD").Trim();
+        Git("switch", "-q", "develop");
+
+        var plan = Builder().Build(new TaskInfo
+        {
+            Id = "task", TaskKey = "task", ProjectName = "project",
+            WatchPath = _repo, FolderPath = _folder, State = TaskStates.AutoReview, Mode = TaskModes.Coding,
+        }, _repo, Settings(TestingStrategies.Fast), "develop", resultSha, changed, ResultRef);
+
+        var shells = plan.Commands.Where(command => command.Arguments.Count == 2)
+            .Select(command => command.Arguments[1]).ToList();
+        Assert.Contains(shells, shell => shell.StartsWith(
+            "dotnet test \"runner.Tests/AgentRunner.Tests.csproj\" --no-build --filter ", StringComparison.Ordinal));
+        // The class selection and the fast .NET review slice both name the project.
+        var dependencyMap = shells.Where(shell => shell.Contains("DependencyMap.Tests.csproj", StringComparison.Ordinal)).ToList();
+        Assert.NotEmpty(dependencyMap);
+        Assert.All(dependencyMap, shell =>
+        {
+            Assert.StartsWith("dotnet test \"tools/dependency-map/tests/DependencyMap.Tests.csproj\" --filter ", shell);
+            Assert.DoesNotContain("--no-build", shell);
+        });
+    }
 
     [Fact]
     public void AffectedBackendDiffRunsTheReferencingClassesBuildAndLint()
@@ -1311,9 +1510,9 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
     }
 
     [Theory]
-    [InlineData("fast", false)]
-    [InlineData("strict", true)]
-    public void SharedTestHelperDefersFullProjectSuiteOnlyUnderFast(string strategy, bool fullBeforeMerge)
+    [InlineData("fast")]
+    [InlineData("strict")]
+    public void SharedTestHelperRunsFullProjectSuiteWithoutFixedChecks(string strategy)
     {
         Write("backend.Tests/SharedFixtureTests.cs", "namespace AgentStudio.Tests;\npublic sealed class SharedFixtureTests { }\n");
         Git("add", ".");
@@ -1323,14 +1522,14 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         var plan = Build(Settings(strategy), sha,
             "backend.Tests/SharedFixtureTests.cs");
 
-        Assert.Equal(fullBeforeMerge, plan.Commands.Any(command => command.Arguments.Contains(BackendTest)));
+        Assert.Contains(plan.Commands, command => command.Arguments.Contains(BackendTest));
         Assert.Contains(plan.Commands, command => command.Arguments.Contains("echo build"));
     }
 
     [Theory]
     [InlineData("tests/TokenEconomy.Tests/WebsiteCostFrontierDataTests.cs")]
     [InlineData("tests/TokenEconomy.Tests/TokenEconomy.Tests.csproj")]
-    public void TokenEconomyTestDiffDefersFullProjectSuiteAndKeepsBuild(string changed)
+    public void LibraryTestDiffKeepsRoutineProjectSuiteAndBuild(string changed)
     {
         Write("src/TokenEconomy/TokenEconomy.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />\n");
         Write("tests/TokenEconomy.Tests/TokenEconomy.Tests.csproj",
@@ -1349,7 +1548,7 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
 
         var plan = Build(Settings(TestingStrategies.Fast), sha, changed);
 
-        Assert.DoesNotContain(plan.Commands, command => command.Arguments.Contains(
+        Assert.Contains(plan.Commands, command => command.Arguments.Contains(
             "dotnet test tests/TokenEconomy.Tests/TokenEconomy.Tests.csproj --no-build --filter Category!=MachineBound"));
         Assert.Contains(plan.Commands, command => command.Arguments.Any(argument =>
             argument.Contains("dotnet build", StringComparison.Ordinal)));
@@ -1370,7 +1569,7 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
     }
 
     [Fact]
-    public void AffectedFrontendDiffKeepsTypeCheckAndDefersUnnarrowedUnitSuite()
+    public void AffectedFrontendDiffKeepsTypeCheckAndUnnarrowedUnitSuite()
     {
         var resultSha = Commit("frontend/src/app.ts");
 
@@ -1380,7 +1579,7 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
             command.Arguments.Contains("bash scripts/npm-frontend.sh run typecheck"));
         Assert.Equal("lint", typecheck.Aspect);
         Assert.Equal(Contract.ReviewBaselineModes.ExitStatus, typecheck.BaselineMode);
-        Assert.DoesNotContain(plan.Commands, command => command.Arguments.Contains(FrontendUnit));
+        Assert.Contains(plan.Commands, command => command.Arguments.Contains(FrontendUnit));
         Assert.DoesNotContain(plan.Commands, command =>
             command.Arguments.Any(argument => argument.StartsWith("dotnet test", StringComparison.Ordinal)));
     }

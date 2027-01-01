@@ -2,7 +2,7 @@
   <span class="goal-links" role="group" aria-label="Goals" data-testid="dossier-goal-links">
     @for (link of links(); track link.key) {
       <button type="button" class="goal-links__chip" [attr.data-testid]="'dossier-goal-' + link.key"
-              [appTooltip]="link.title ? link.key + ' · ' + link.title + ' · open Goals' : 'Open Goals'" (click)="open()">
+              [appGraphPreview]="{ project: projectName(), focus: 'goal:' + link.key, title: link.title || link.key }" (click)="open()">
         <span class="goal-links__key">{{ link.key }}</span>
         @if (link.title) { <span class="goal-links__title">{{ link.title }}</span> }
       </button>

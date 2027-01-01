@@ -501,7 +501,7 @@ internal static class PostWorkProcess
         if (localGitOnly)
         {
             WorkerEdgeCredentialBoundary.RemoveFrom(start.Environment);
-            WorkerEdgeCredentialBoundary.RemovePersonaDeploymentCredentials(start.Environment);
+            WorkerEdgeCredentialBoundary.RemoveTeamMemberDeploymentCredentials(start.Environment);
             RepositoryCredentialRouting.ApplyScoped(start.Environment, config: null, localOnly: true);
         }
         foreach (var argument in arguments) start.ArgumentList.Add(argument);

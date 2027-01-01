@@ -1,0 +1,112 @@
+@let project = review.project();
+@if (!project) {
+  <section class="settings-card">
+    <header>
+      <h3>Who follows the standards</h3>
+      <p>All {{ projects().length }} projects share the values on this page.</p>
+    </header>
+    <button class="disclosure summary" type="button" [attr.aria-expanded]="expanded() === 'projects'" (click)="toggle('projects')">
+      <app-disclosure-marker [open]="expanded() === 'projects'" />
+      <span>Projects with own values<small>They set at least one value themselves. A change on this page does not reach that value.</small></span>
+      <span>{{ different().length }} projects</span>
+    </button>
+    @if (expanded() === 'projects') {
+      <div class="project-grid">
+        <strong>Project</strong><strong>Workspace</strong><strong>Own values</strong>
+        @for (item of different(); track item.id) {
+          <a [href]="link(item.name)">{{ item.name }}</a><span>{{ item.workspace }}</span>
+          <div>
+            @for (entry of item.values; track entry[0]) {
+              @let id = entry[0];
+              <div>{{ label(id) }} · {{ value(id, entry[1], review.byId().get(id)?.standard) }}</div>
+            }
+          </div>
+        }
+      </div>
+    }
+  </section>
+}
+@for (group of rows(); track group.name) {
+  <section class="settings-card">
+    @if (group.name === more && !project) {
+      <button class="disclosure" type="button" [attr.aria-expanded]="moreOpen()" (click)="moreOpen.set(!moreOpen())">
+        <app-disclosure-marker [open]="moreOpen()" />{{ more }}
+      </button>
+    } @else { <h3>{{ group.name }}</h3> }
+    @if (group.name !== more || moreOpen() || project) {
+      @for (item of group.entries; track item.field.key) {
+        @let field = item.field;
+        @let id = 'standard-' + field.key;
+        @let open = expanded() === field.key;
+        @let disabled = !!item.disabled || review.busy();
+        <div class="rule" [class.open]="open" [id]="'row-' + field.key">
+          <sui-setting-row>
+            @if (project) {
+              <button type="button" settingHint class="disclosure" [attr.aria-expanded]="open" (click)="toggle(field.key)">
+                <app-disclosure-marker [open]="open" />{{ field.label }}
+              </button>
+            } @else {
+              <label settingHint class="rule-name" [attr.for]="id + '-details'">{{ field.label }}</label>
+            }
+            @if (item.changed) { <sui-status-indicator settingHint tone="warning" testId="setting-unsaved" label="Not saved" /> }
+            <div class="controls">
+              <div class="field">
+                @if (item.toggle) {
+                  <label>
+                    <input type="checkbox" [attr.role]="item.mixed ? null : 'switch'" [id]="id" [attr.aria-label]="field.label" [checked]="item.value === true"
+                           [indeterminate]="item.mixed" [disabled]="disabled" (change)="change(field, $any($event.target).checked)" />
+                    {{ item.mixed ? 'Mixed' : item.value ? 'On' : 'Off' }}
+                  </label>
+                } @else if (item.options) {
+                  <select #choice [id]="id" [attr.aria-label]="field.label"
+                          (focus)="field.id === 'executionLocation' && loadLocations.emit()"
+                          [disabled]="disabled" (change)="change(field, choice.value)">
+                    @for (option of item.options; track option[0]) {
+                      <option [value]="option[0]" [selected]="item.value.toString() === option[0]">{{ option[1] }}</option>
+                    }
+                  </select>
+                } @else if (item.row.type === 'integer' || field.unit) {
+                  <input #control type="number" [id]="id" [attr.aria-label]="field.label" [value]="item.value" [disabled]="disabled"
+                         [attr.min]="field.option ? 1 : null" [attr.max]="item.maximum"
+                         [attr.step]="field.id === 'codingEmergencyLimitSeconds' ? 'any' : 1"
+                         (input)="change(field, control.value)" />
+                  <span>{{ field.unit }}</span>
+                } @else {
+                  <input #text type="text" [id]="id" [attr.aria-label]="field.label" [value]="item.value" [disabled]="disabled" (change)="change(field, text.value)" />
+                }
+              </div>
+              @if (project) { <span>Standard · {{ item.standard }}</span> }
+              @else {
+                @let count = item.own.length ? item.own.length + (item.own.length === 1 ? ' own value' : ' own values') : 'All follow';
+                <button class="disclosure count" type="button" [id]="id + '-details'" [attr.data-testid]="'standard-count-' + field.key"
+                        [attr.aria-label]="field.label + ', ' + count" [attr.aria-expanded]="open" (click)="toggle(field.key)">
+                  <app-disclosure-marker [open]="open" />{{ count }}
+                </button>
+              }
+            </div>
+          </sui-setting-row>
+          @if (open) {
+            <div class="details" role="region" [attr.aria-label]="field.label + ' project values'">
+              <p [attr.data-testid]="'hint-' + field.key">{{ field.hint }}</p>
+              @if (item.disabled) { <strong>{{ item.disabled }}</strong> }
+              @if (!project) {
+                @if (item.own.length) {
+                  <h4>Own values</h4>
+                  <div class="own" data-testid="own-values">
+                    @for (entry of item.own; track entry.project) {
+                      <a [href]="link(entry.project)">{{ entry.project }}</a><span>{{ entry.label }}</span>
+                    }
+                  </div>
+                }
+                <h4>{{ item.followers.length }} {{ item.followers.length === 1 ? 'project follows' : 'projects follow' }}</h4>
+                <div class="followers">
+                  @for (entry of item.followers; track entry.id) { <a [href]="link(entry.name)">{{ entry.name }}</a> }
+                </div>
+              }
+            </div>
+          }
+        </div>
+      }
+    }
+  </section>
+}

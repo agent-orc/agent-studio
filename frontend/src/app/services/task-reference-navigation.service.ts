@@ -17,7 +17,7 @@ import { DecisionFocusRequestService, decisionTaskKey } from './decision-focus-r
 // eslint-disable-next-line no-restricted-imports
 import { TaskSelectionService } from '../features/task-detail/state/task-selection.service';
 // eslint-disable-next-line no-restricted-imports
-import { StudioTabStateService } from '../features/studio-shell/services/studio-tab-state.service';
+import { StudioTabStateService } from '../core/navigation/studio-tab-state.service';
 
 export interface TaskOpenOptions {
   /** Put focus on the card's decision area once it renders. */

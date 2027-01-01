@@ -1,7 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { TechnicalDetailsComponent } from '../../../../components/technical-details/technical-details';
 import { TaskState, type TaskInfo } from '../../../../models/task.model';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { withRouteSegment } from '../../../../services/url-hash.util';
+import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
+import { taskPanePath, type TaskDetailPane } from '../../../../core/navigation/task-detail-pane';
 import { AcceptanceReadinessStore } from '../../state/acceptance-readiness.store';
 import { readinessPresentation } from '../../models/acceptance-readiness.model';
 import { acceptancePrimaryReason } from '../../models/acceptance-primary-reason';
@@ -14,7 +16,7 @@ import { acceptancePrimaryReason } from '../../models/acceptance-primary-reason'
 @Component({
   selector: 'app-acceptance-readiness-note',
   standalone: true,
-  imports: [StatusIndicatorComponent],
+  imports: [StatusIndicatorComponent, TechnicalDetailsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './acceptance-readiness-note.html',
   styleUrl: './acceptance-readiness-note.scss',
@@ -30,14 +32,16 @@ export class AcceptanceReadinessNoteComponent {
   /** F12: the same next step the toolbar and the acceptance grounds name. */
   readonly nextStep = computed(() => acceptancePrimaryReason(this.item())?.nextStep ?? null);
 
-  /** The card's review evidence tab, where the review report renders. */
-  readonly reportHref = computed(() => {
+  /** The card's Review pane, where the review report renders (AGT-5021). */
+  readonly reportHref = computed(() => this.taskHref('review'));
+
+  readonly acceptanceHref = computed(() => this.taskHref(null));
+
+  private taskHref(pane: TaskDetailPane | null): string {
     const reference = this.job().displayKey || this.job().key || this.job().id;
     const hash = typeof window === 'undefined' ? '' : window.location.hash;
-    return withRouteSegment(hash, `/tasks/${encodeURIComponent(reference)}?view=evidence:protocol`);
-  });
-
-  readonly acceptanceHref = computed(() => this.reportHref().replace('?view=evidence:protocol', ''));
+    return withRouteSegment(hash, taskPanePath(reference, pane));
+  }
 
   stop(event: Event): void {
     event.stopPropagation();

@@ -1,0 +1,82 @@
+<div class="m-page" data-testid="read-document" [attr.data-segment]="segment()">
+  <div class="m-top">
+    <button type="button" class="m-icon-button" aria-label="Back" data-testid="mobile-page-back" (click)="back()">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
+    </button>
+    <span data-testid="read-minutes">{{ timeLeft() }}</span>
+    @if (content()) {
+      <button type="button" class="m-icon-button" aria-label="Text size" aria-haspopup="dialog" data-testid="read-text-size"
+              (click)="sizeOpen.set(true)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18 8 6l5 12M4.7 14h6.6M14.5 18l3-7 3 7M15.5 15.7h4" /></svg>
+      </button>
+    }
+  </div>
+  @if (content(); as content) {
+    <div class="m-bar read-progress" role="progressbar" aria-label="Read" aria-valuemin="0" aria-valuemax="100"
+         [attr.aria-valuenow]="percent()" data-testid="read-progress"><i [style.width.%]="percent()"></i></div>
+    <div class="m-segments">
+      <app-segmented-control ariaLabel="View" [options]="segments" [value]="segment()" (valueChange)="show($event)" />
+    </div>
+    @if (notice(); as text) { <p class="m-meta" role="status" data-testid="read-notice">{{ text }}</p> }
+    @switch (segment()) {
+      @case ('full') {
+        <app-dossier-report-frame class="read-frame" [projectName]="content.projectName ?? ''" [document]="content.document"
+          [responses]="reportAnswers()" [readonly]="busy() || questions().length === 0" [reading]="reading()"
+          (readingProgress)="remember($event)" (choicesChange)="onReportChange($event)" (pageLink)="openPage($event)" />
+      }
+      @case ('contents') {
+        @if (content.headings.length) {
+          <div class="m-list" data-testid="read-contents">
+            @for (heading of content.headings; track heading.index) {
+              <button type="button" class="m-row read-heading" [attr.data-level]="heading.level" (click)="jump(heading)">{{ heading.text }}</button>
+            }
+          </div>
+        } @else {
+          <app-mobile-state kind="empty" message="This document has no headings." />
+        }
+      }
+      @default {
+        <article class="m-article read-article" [attr.data-size]="textSize()" data-testid="read-short">
+          <h1 data-testid="mobile-page-title">{{ content.title }}</h1>
+          @for (block of content.short; track $index) {
+            @if (block.kind === 'heading') { <h2>{{ block.text }}</h2> } @else { <p>{{ block.text }}</p> }
+          }
+        </article>
+        @if (sent(); as text) { <p #sentMessage class="m-hint" role="status" data-testid="read-sent">{{ text }}</p> }
+        <app-read-questions #questionCards [questions]="questions()" [locked]="busy()" [pages]="questionPages()" (picked)="pick($event)" />
+      }
+    }
+  } @else {
+    @switch (state()) {
+      @case ('loading') { <app-mobile-state kind="loading" /> }
+      @case ('offline') { <app-mobile-state kind="offline" (retry)="load()" /> }
+      @case ('gone') { <app-mobile-state kind="empty" message="This document is not here any more." /> }
+      @case ('denied') { <app-mobile-state kind="empty" message="Your account may not read this document." /> }
+      @default { <app-mobile-state kind="error" message="This document could not be opened." (retry)="load()" /> }
+    }
+  }
+</div>
+@if (content()) {
+  @if (segment() === 'full' && answerable() > 0) {
+    <div class="m-actions">
+      <button type="button" class="btn btn--primary" data-testid="read-answer" (click)="toQuestions()">Answer {{ plural(answerable(), 'question') }}</button>
+    </div>
+  } @else if (segment() === 'short' && toSend().length > 0) {
+    <div class="m-actions">
+      @if (sendError(); as text) {
+        <p class="read-send-error" role="alert" data-testid="read-send-error"><b>Not sent.</b> {{ text }}</p>
+      }
+      <button type="button" class="btn btn--primary" data-testid="read-send" [disabled]="busy() || offline()" [appPendingButton]="busy()"
+              [attr.aria-describedby]="offline() ? 'read-offline' : null"
+              pendingLabel="Sending…" (click)="send()">{{ notSent() ? 'Try again' : 'Send ' + plural(toSend().length, 'answer') }}</button>
+      @if (offline()) { <p class="m-meta" id="read-offline" data-testid="read-offline">{{ offlineReason }}</p> }
+    </div>
+  }
+}
+
+<app-mobile-sheet label="Text size" [(open)]="sizeOpen">
+  <h2 class="read-sheet-title">Text size</h2>
+  <div class="m-segments">
+    <app-segmented-control ariaLabel="Text size" [options]="sizes" [value]="textSize()" (valueChange)="setTextSize($event)" />
+  </div>
+</app-mobile-sheet>

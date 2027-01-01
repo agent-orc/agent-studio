@@ -32,6 +32,7 @@ internal sealed class GateProcessResourcePlatform
     private readonly GateResourceOperatingSystem _operatingSystem;
     private readonly Func<SystemLoadThrottle.CpuTicks?> _readHostCpu;
     private readonly Func<IReadOnlyList<GateWindowsProcessEntry>> _readWindowsProcesses;
+    private readonly string _procRoot = "/proc";
 
     private GateProcessResourcePlatform()
     {
@@ -52,24 +53,26 @@ internal sealed class GateProcessResourcePlatform
         GateResourceOperatingSystem operatingSystem,
         Func<SystemLoadThrottle.CpuTicks?> readHostCpu,
         Func<IReadOnlyList<GateWindowsProcessEntry>> readWindowsProcesses,
-        int processorCount)
+        int processorCount, string procRoot = "/proc")
     {
         _operatingSystem = operatingSystem;
         _readHostCpu = readHostCpu;
         _readWindowsProcesses = readWindowsProcesses;
+        _procRoot = procRoot;
         ProcessorCount = Math.Max(1, processorCount);
     }
 
     internal static GateProcessResourcePlatform Current { get; } = new();
     internal int ProcessorCount { get; }
+    internal bool IsLinux => _operatingSystem == GateResourceOperatingSystem.Linux;
     internal SystemLoadThrottle.CpuTicks? ReadHostCpuTicks() => _readHostCpu();
 
     internal Dictionary<int, int> ReadParents()
     {
         var result = new Dictionary<int, int>();
-        if (_operatingSystem == GateResourceOperatingSystem.Linux)
+        if (IsLinux)
         {
-            foreach (var directory in Directory.EnumerateDirectories("/proc"))
+            foreach (var directory in Directory.EnumerateDirectories(_procRoot))
             {
                 if (!int.TryParse(Path.GetFileName(directory), out var pid)) continue;
                 try
@@ -88,6 +91,19 @@ internal sealed class GateProcessResourcePlatform
                 result[entry.ProcessId] = entry.ParentProcessId;
         }
         return result;
+    }
+
+    internal long? ReadPssBytes(int pid)
+    {
+        try
+        {
+            return AgentStudio.Pipeline.LinuxProcessMemory.ReadPssBytes(_procRoot, pid);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SilentCatch.Note(ex, "GateProcessResources: PSS unavailable, using working set");
+        }
+        return null;
     }
 
     private static SystemLoadThrottle.CpuTicks? ReadHostCpu()
@@ -141,7 +157,8 @@ internal sealed class GateProcessResources : IGateProcessResources
     private double _externalWeighted;
     private int _hostProcessorCount;
     private double _peak;
-    private long _peakRss;
+    private long _peakMemoryBytes;
+    private string? _peakMemoryMeasure;
     private long _measuredMs;
     private long _lastMs;
     private long _externalMs;
@@ -211,7 +228,9 @@ internal sealed class GateProcessResources : IGateProcessResources
             treeAvailable = false;
             SilentCatch.Note(ex, "GateProcessResources: process snapshot unavailable");
         }
-        var rss = 0L;
+        var memoryBytes = 0L;
+        var usedPss = false;
+        var usedRss = false;
         foreach (var (pid, entry) in _tracked.ToArray())
         {
             try
@@ -222,7 +241,19 @@ internal sealed class GateProcessResources : IGateProcessResources
                 _tracked[pid] = (entry.Process, cpu);
                 if (!entry.Process.HasExited)
                 {
-                    if (OperatingSystem.IsLinux()) rss += entry.Process.WorkingSet64;
+                    if (_platform.IsLinux)
+                    {
+                        if (_platform.ReadPssBytes(pid) is { } pss)
+                        {
+                            memoryBytes += pss;
+                            usedPss = true;
+                        }
+                        else
+                        {
+                            memoryBytes += entry.Process.WorkingSet64;
+                            usedRss = true;
+                        }
+                    }
                     continue;
                 }
             }
@@ -235,7 +266,11 @@ internal sealed class GateProcessResources : IGateProcessResources
             _tracked.Remove(pid);
         }
 
-        _peakRss = Math.Max(_peakRss, rss);
+        if (memoryBytes > _peakMemoryBytes)
+        {
+            _peakMemoryBytes = memoryBytes;
+            _peakMemoryMeasure = usedPss ? usedRss ? "pss+rss" : "pss" : "rss";
+        }
         _available = false;
         if (_platform.ReadHostCpuTicks() is { } host)
         {
@@ -274,11 +309,46 @@ internal sealed class GateProcessResources : IGateProcessResources
         return Snapshot(now);
     }
 
+    internal static long? ReadTreeWorkingSet(IReadOnlyCollection<int> roots)
+    {
+        if (roots.Count == 0) return 0;
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows()) return null;
+
+        try
+        {
+            var children = GateProcessResourcePlatform.Current.ReadParents().ToLookup(pair => pair.Value, pair => pair.Key);
+            var pending = new Queue<int>(roots);
+            var visited = new HashSet<int>();
+            long bytes = 0;
+            while (pending.TryDequeue(out var pid))
+            {
+                if (!visited.Add(pid)) continue;
+                try
+                {
+                    using var process = Process.GetProcessById(pid);
+                    bytes += process.WorkingSet64;
+                }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException
+                                           or System.ComponentModel.Win32Exception)
+                {
+                    SilentCatch.Note(ex, "Process exited or its working set was unavailable");
+                }
+                foreach (var child in children[pid]) pending.Enqueue(child);
+            }
+            return bytes;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            SilentCatch.Note(ex, "Process tree working set unavailable");
+            return null;
+        }
+    }
+
     private GateResourceEvidence Snapshot(long now)
         => new(now, _cpu, _measuredMs > 0 ? _hostWeighted / _measuredMs : null,
             _samples > 0 ? _peak : null, _externalMs, _recentExternalMs, _recentCpu, _samples, _available, _hostProcessorCount,
             _measuredMs > 0 ? _externalWeighted / _measuredMs : null)
-        { PeakProcessTreeRssBytes = _peakRss };
+        { PeakProcessTreeRssBytes = _peakMemoryBytes, PeakMemoryMeasure = _peakMemoryMeasure };
 
     public void Dispose()
     {

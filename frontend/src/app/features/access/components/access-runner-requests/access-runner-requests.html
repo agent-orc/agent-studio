@@ -37,9 +37,10 @@
         @if (decisions()?.id === request.id) { <p class="access-error" role="alert">{{ decisions()?.message }}</p> }
         @if (approving() === request.id) {
           <p class="access-hint">Compare the request code with the one shown on the host, then verify to approve the selected projects.</p>
-          <app-owner-step-up codeLabel="Verify and approve" inputTestId="host-enrollment-step-up"
-            [disabled]="pending()" (pendingChange)="verifying.set($event)" (verified)="decide(request, true)" />
-          <button type="button" class="btn" [disabled]="pending() || verifying()" (click)="approving.set(null)">Cancel</button>
+          <app-owner-step-up [purpose]="approval()" codeLabel="Verify and approve" inputTestId="host-enrollment-step-up"
+            [disabled]="pending()" (pendingChange)="verifying.set($event)" (verified)="decide(request, true)">
+            <button type="button" class="btn" [disabled]="pending() || verifying()" (click)="approving.set(null)">Cancel</button>
+          </app-owner-step-up>
         } @else {
           <div class="access-form__actions">
             <button type="button" class="btn btn--primary" [disabled]="pending() || verifying()" (click)="approving.set(request.id)">Approve</button>

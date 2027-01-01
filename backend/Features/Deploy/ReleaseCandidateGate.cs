@@ -22,7 +22,7 @@ namespace AgentStudio.Deploy;
 public sealed class ReleaseCandidateGate(
     GitService git, ProjectRegistry projects, ProjectEnvironmentService environments,
     PostMergeRunStore postMerge, IHttpClientFactory clients, IConfiguration configuration,
-    ReleaseCandidateEvidence evidence)
+    ReleaseCandidateEvidence evidence, TestRuns.FullCheckRecorder? history = null)
 {
     public async Task<ReleaseCandidateGateResult> InspectAsync(string project, string commit, CancellationToken ct)
     {
@@ -91,8 +91,11 @@ public sealed class ReleaseCandidateGate(
             { CandidateEvidence = candidate, NextStep = suite?.NextStep };
     }
 
-    public async Task<ReleaseSuiteVerdict> PublishAsync(ReleaseSuiteVerdict verdict, CancellationToken ct)
+    public async Task<ReleasePublication> PublishAsync(TestRuns.PublishReleaseSuiteRequest request, CancellationToken ct)
     {
+        if (!TestRuns.FullCheckPolicy.ValidPromotion(request.Check, request.FinishedAtUtc))
+            throw new ArgumentException("Invalid promotion check metadata.");
+        var verdict = request.Verdict();
         var plan = await InspectAsync(verdict.Project, verdict.CommitSha, ct);
         if (!plan.CandidateGreen || plan.Mode == "invalid" || plan.CommandDigest != verdict.CommandDigest)
             throw new ArgumentException("The verdict does not match a green release candidate and its command set.");
@@ -101,17 +104,21 @@ public sealed class ReleaseCandidateGate(
         if (!TaskServerPlaneProxy.IsConfigured(configuration))
             throw new InvalidOperationException("Task Server verdict storage is unavailable.");
         var record = projects.FindByIdOrDisplayName(verdict.Project) ?? projects.FindByShortCode(verdict.Project);
-        verdict = verdict with { Project = record!.DisplayName };
+        if (record is null) throw new ArgumentException("Unknown release project.");
+        verdict = verdict with { Project = record.DisplayName };
         using var response = await clients.CreateClient(TaskServerPlaneProxy.ClientName)
             .PutAsJsonAsync("/api/v1/release-suite-verdicts/", verdict, ct);
         response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<ReleaseSuiteVerdict>(cancellationToken: ct)
+        var accepted = await response.Content.ReadFromJsonAsync<ReleaseSuiteVerdict>(cancellationToken: ct)
             ?? throw new IOException("Task Server returned an empty release suite verdict.");
+        return new(accepted, request.Check is null || history?.Promotion(record.Id, verdict, request.Check) == true);
     }
 
     private static string VerdictPath(string project, string sha, string digest)
         => $"/api/v1/release-suite-verdicts/{Uri.EscapeDataString(project)}/{sha}/{digest}";
 }
+
+public sealed record ReleasePublication(ReleaseSuiteVerdict Verdict, bool HistoryStored);
 
 /// <param name="PostMergeGreen">The post-merge store holds a green run on the candidate.</param>
 public sealed record ReleaseCandidateGateResult(string Mode, string CommitSha, string CommandDigest,

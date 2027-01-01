@@ -7,11 +7,9 @@ import { RowComponent } from '@studio/ui/components/row/row.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import {
   ALL_RUNNER_PROJECTS, REPOSITORY_ACCESS_LABELS, formatAccessTime, repositoryAccess, withRepositoryAccess,
-  type IssuedRunnerCredential, type RepositoryAccess,
+  type IssuedRunnerCredential, type RepositoryAccess, projectNames,
 } from '../../models/access.model';
-import {
-  enrollmentIdentity, enrollmentOpen, enrollmentStatus, enrollmentTone, identityLabel, projectNames, runnerCredentialActive, runnerExpiry, runnerIdentity, runnerRepositoryAccess, toggleProject,
-} from '../../models/access-view.model';
+import { enrollmentIdentity, enrollmentOpen, enrollmentStatus, enrollmentTone, identityLabel, runnerCredentialActive, runnerExpiry, runnerIdentity, runnerRepositoryAccess, toggleProject } from '../../models/access-view.model';
 import { ACCESS_CLOCK } from '../../services/access-clock';
 import { AccessSelectionService } from '../../services/access-selection.service';
 import { AccessService } from '../../services/access.service';

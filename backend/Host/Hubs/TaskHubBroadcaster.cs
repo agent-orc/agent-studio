@@ -46,7 +46,8 @@ public sealed class TaskHubBroadcaster
         TaskChangeNotifier notifier,
         ILogger<TaskHubBroadcaster> logger,
         CliRouter? router = null,
-        TaskRunnerService? runners = null)
+        TaskRunnerService? runners = null,
+        AgentStudio.Deploy.DeployStore? deploy = null)
     {
         _pricing = pricing;
         _hub = hub;
@@ -56,6 +57,8 @@ public sealed class TaskHubBroadcaster
         _router = router;
         _runners = runners;
 
+        if (deploy is not null)
+            deploy.QuickChangeSaved += project => SendProject(project, "quickChangeUpdated", project);
         notifier.TaskCreated += OnCreated;
         notifier.TaskUpdated += OnUpdated;
         notifier.TaskDeleted += OnDeleted;

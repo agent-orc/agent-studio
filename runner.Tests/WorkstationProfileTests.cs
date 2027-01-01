@@ -8,6 +8,7 @@ namespace AgentRunner.Tests;
 public sealed class WorkstationProfileTests
 {
     [Fact]
+    [Trait("Category", "Guard")]
     public void Workstation_options_parse_named_roots_and_bounded_preview()
     {
         using var temp = new TempDirectory();
@@ -31,6 +32,7 @@ public sealed class WorkstationProfileTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Local_source_must_be_inside_an_existing_named_root()
     {
         using var temp = new TempDirectory();
@@ -50,6 +52,7 @@ public sealed class WorkstationProfileTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Missing_workstation_tool_is_rejected_before_execution_and_advertised_unavailable()
     {
         var options = Options("absent-workstation-tool-2940");
@@ -63,6 +66,7 @@ public sealed class WorkstationProfileTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Claimed_placement_capabilities_are_checked_again_at_worker_start()
     {
         var options = Options();
@@ -77,6 +81,7 @@ public sealed class WorkstationProfileTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Preview_artifact_requires_declared_origin_reachability_and_bounded_expiry()
     {
         var now = new DateTimeOffset(2026, 9, 27, 8, 0, 0, TimeSpan.Zero);

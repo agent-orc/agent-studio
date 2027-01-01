@@ -33,7 +33,9 @@ public static class HostAdmissionPolicy
             return new(false, "repository-clone-unavailable: RUNNER_GIT_REMOTE is not configured.");
         // V1 permits do not yet carry card selection. Keep it explicit here so
         // a future caller must supply the resolved spec when that contract lands.
-        var selected = CliSelection.Resolve(options, runSpec);
+        CliSelection.Selection selected;
+        try { selected = CliSelection.Resolve(options, runSpec); }
+        catch (CliExecutionUnavailableException ex) { return new(false, ex.Message); }
         if (!ExecutableExists(selected.FileName))
             return new(false, $"toolchain-unavailable: '{selected.FileName}' was not found on this host.");
         if (string.IsNullOrWhiteSpace(permit.Task.Body))
@@ -55,7 +57,8 @@ public static class HostAdmissionPolicy
         HostDiskPressureDecision? diskPressure,
         bool isReview,
         DateTime now,
-        int declaredReviewSlots = 0)
+        int declaredReviewSlots = 0,
+        IReadOnlyList<WorkerMemoryPressure>? workers = null)
     {
         if (sample is null)
             return new(0, "current load telemetry is unavailable (sample age unknown)", null, HoldCode: "load-telemetry-unavailable");
@@ -119,7 +122,7 @@ public static class HostAdmissionPolicy
         var normalized = load / sample.CpuCores;
         // AGT-4234: memory next to load. Missing memory facts never close
         // claims; they are named in the reason instead.
-        var memory = HostMemoryAdmission.Decide(sample);
+        var memory = HostMemoryAdmission.Decide(sample, workers);
         if (memory.Closed)
             return Denied(memory.Detail, memory.Reason, normalized) with { Memory = memory };
         if (normalized >= maxLoadPerCore)
@@ -129,6 +132,26 @@ public static class HostAdmissionPolicy
         return new(effectiveCeiling - occupiedSlots,
             $"load/core {normalized:0.00} is below {maxLoadPerCore:0.00}, {memory.Detail}, {evidence}", normalized, memory);
     }
+
+    /// <summary>AGT-5237: the claim hold while a due post-merge window reserves coding capacity.</summary>
+    internal const string PostMergeReservationHoldCode = "post-merge-reservation";
+
+    /// <summary>
+    /// A coding host that would admit holds its slots for a due post-merge window
+    /// and reports the reservation as a claim hold with its own code. The reason
+    /// names what the window waits for, with value and limit (AGT-5344).
+    /// </summary>
+    /// <param name="reservation">The window's waiting condition, null when nothing is reserved.</param>
+    internal static HostResourceAdmissionDecision ReservePostMergeCapacity(
+        HostResourceAdmissionDecision decision, string? reservation)
+        => reservation is not null && decision.Admitted
+            ? decision with
+            {
+                AvailableSlots = 0,
+                Reason = $"Due post-merge window has reserved coding capacity, waiting for: {reservation}.",
+                HoldCode = PostMergeReservationHoldCode,
+            }
+            : decision;
 
     private static string Percent(double? value) => value is null ? "unknown" : $"{value:0.0}%";
 

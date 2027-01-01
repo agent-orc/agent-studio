@@ -32,6 +32,7 @@ internal static class ReviewRegistration
 
         // AGT-2717: canonical read-time merge of local + remote review attempts.
         registrations.AddSingleton<ReviewProjectionService>();
+        registrations.AddSingleton<AcceptanceHintReader>();
         registrations.AddSingleton<SummaryGenerationService>();
         // AGT-2850: a delivered remote result is acknowledged as soon as its artefacts
         // are durable. The Result summary is a retryable step behind that
@@ -50,9 +51,18 @@ internal static class ReviewRegistration
         // AGT-3109: build the archive index after startup so no card-detail read pays for it.
         registrationOrder.Add(570, () => registrations.AddHostedService<AttemptArchiveIndexWarmupService>());
         registrations.AddSingleton<V1ReviewExecutorRegistry>();
+        registrations.AddV1ReviewPlaneHandlers();
         registrations.AddSingleton<ReviewClaimUnclaimableLog>();
         registrations.AddSingleton<ReviewHostPlacementLog>();
         registrations.AddSingleton<ReviewQueueEvidence>();
+        registrations.AddSingleton<DesignVerdictRunner>();
+        registrations.AddSingleton(sp => new DesignReviewDecisions(
+            sp.GetRequiredService<AgentStudio.DecisionRecords.StudioDecisionStore>(),
+            sp.GetRequiredService<AgentStudio.TeamMembers.TeamDecisionCoordinator>(),
+            sp.GetRequiredService<AgentStudio.Registry.ProjectRegistry>(),
+            sp.GetRequiredService<TimeProvider>(), hostConfiguration, sp.GetRequiredService<DesignVerdictRunner>()));
+        if (!publicDemoExecutionProfile)
+            registrations.AddHostedService(sp => sp.GetRequiredService<DesignReviewDecisions>());
         registrations.AddSingleton<AspectRunnerService>();
         registrations.AddSingleton<RemoteReviewPlanBuilder>();
         registrations.AddSingleton<CodeReviewStepService>();

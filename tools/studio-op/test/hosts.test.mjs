@@ -185,3 +185,22 @@ test('a name two identities share is refused with their ids', async t => {
   assert.equal(result.code, 2);
   assert.match(result.stderr, /runner_1f02\S+, runner_9{32}/);
 });
+
+// AGT-5478: a host on which several cards failed in the environment preparation.
+test('hosts and host status show the pause of a host with its reason, end and failed cards', async t => {
+  const hosts = scenario();
+  hosts.clients.find(item => item.id === KORI).codingPause = { host: 'kori', state: 'paused', durationMinutes: 10,
+    reason: '3 different cards failed in the environment preparation on kori within 30 minutes; last error: disk full.',
+    startedAt: '2026-12-06T23:55:00Z', endsAt: '2026-12-07T00:05:00Z', testCard: null,
+    cards: [{ taskKey: 'DEMO-1', failedAt: '2026-12-06T23:50:00Z', reason: 'disk full' }] };
+  const { run } = await fixture(t, hosts);
+  const data = await run(['hosts']);
+  assert.equal(data.data.runners.find(runner => runner.id === KORI).mode, 'paused');
+  const text = (await run(['hosts'], { json: false })).stdout;
+  assert.match(text, new RegExp(`^kori-coding ${KORI} coding, paused since 2026-12-06T23:55:00Z, heartbeat`, 'm'));
+  const status = (await run(['host', 'status', 'kori-coding'], { json: false })).stdout;
+  for (const output of [text, status]) {
+    assert.match(output, /^ {2}paused {5}no new coding work until 2026-12-07T00:05:00Z: 3 different cards failed/m);
+    assert.match(output, /^ {13}DEMO-1 failed at 2026-12-06T23:50:00Z: disk full$/m);
+  }
+});

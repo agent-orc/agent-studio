@@ -36,14 +36,22 @@
     } @empty {
       <li>{{ delivery().results.state === 'known' ? 'No result files recorded.' : 'Result files unavailable.' }}</li>
     }
+  </ul>
+  <app-decision-list-count [shown]="(value(delivery().results) ?? []).length" [total]="delivery().totals?.results" noun="result files"
+    [loading]="loadingAll()" (allRequested)="allRequested.emit()" />
+  <ul class="evidence-links">
     @for (item of value(delivery().commits) ?? []; track item.commit.sha) {
       <li>
         <span>{{ item.commit.message }}</span>
+        @if (item.author) { <span class="muted">{{ item.author }}</span> }
         <ng-container *ngTemplateOutlet="linkTemplate(); context: { $implicit: item.files,
           label: item.files.label + ' (' + (item.commit.shortSha || item.commit.sha) + ')' }" />
+        <app-decision-commit-files [item]="item" />
       </li>
     }
   </ul>
+  <app-decision-list-count [shown]="(value(delivery().commits) ?? []).length" [total]="delivery().totals?.commits" noun="commits"
+    [loading]="loadingAll()" (allRequested)="allRequested.emit()" />
 </section>
 
 <section class="sheet-section" aria-labelledby="desk-reviews">
@@ -60,13 +68,15 @@
       <ng-container *ngTemplateOutlet="review; context: { $implicit: attempt }" />
     }
   }
+  <app-decision-list-count [shown]="delivery().review.attempts.length" [total]="delivery().totals?.reviewAttempts" noun="review attempts"
+    [loading]="loadingAll()" (allRequested)="allRequested.emit()" />
 </section>
 
 @if (delivery().stop; as stop) {
   <section class="sheet-section" aria-labelledby="desk-stop">
     <h3 id="desk-stop">What stopped this work</h3>
-    <p>{{ stop.reason }}</p>
-    <p><code>{{ stop.code }}</code> @if (stop.aspect) { · {{ stop.aspect }} }</p>
+    <p>{{ stop.plainReason ?? stop.reason }}</p>
+    <app-technical-details [stored]="stop.reason" [shown]="stop.plainReason" [code]="stop.aspect ? stop.code + ' · ' + stop.aspect : stop.code" />
     @if (stop.reviewAttemptId) { <p>Review attempt <code>{{ stop.reviewAttemptId }}</code></p> }
     @if (stop.missingReport) { <p>Missing report <code>{{ stop.missingReport }}</code></p> }
     @if (stop.uncoveredPublication) { <p>Uncovered publication <code>{{ stop.uncoveredPublication }}</code></p> }
@@ -87,6 +97,8 @@
       <li>{{ delivery().followUps.state === 'known' ? 'No linked follow-up recorded.' : 'Follow-up evidence unavailable.' }}</li>
     }
   </ul>
+  <app-decision-list-count [shown]="(value(delivery().followUps) ?? []).length" [total]="delivery().totals?.followUps" noun="follow-ups"
+    [loading]="loadingAll()" (allRequested)="allRequested.emit()" />
 </section>
 <ng-template #brief let-brief>
   <dl class="desk-facts">

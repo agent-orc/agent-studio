@@ -303,10 +303,15 @@ const path = `/api/tasks/${encodeURIComponent(jobId)}/release` +
 Notes:
 
 - `jobId` is the **target** (the task being released), not the dependent.
+- A project can release finished cards by itself after a green deploy; those
+  rows carry the actor `policy:green-deploy-release`. `{"released": false}`
+  takes such a release back, and the server does not set it again for the same
+  delivery.
 - The call is reversible and idempotent in effect; each call appends one
   `task_released` timeline event with the acting `X-Client-Id`, so send a real
   identity rather than a shared one when the audit trail matters.
-- Operators do not need this endpoint: the task detail's References section has
+- Operators do not need this endpoint: Needs you lists every pending release
+  with a **Release** button, the task detail's References section has
   a **Release for dependents** action on the target and an inline **Release**
   on the dependent, and the board filter panel has a **Waiting for release**
   facet. Use the API for scripted release steps and bulk work.

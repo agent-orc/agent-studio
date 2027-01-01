@@ -17,7 +17,7 @@ public sealed class GateAuthorityTests
     [Fact]
     public async Task Immutable_subject_and_queue_survive_restart()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-09-25T12:00:00Z"));
         var first = Store(temp.Path, clock);
         await first.InitializeAsync();
@@ -39,7 +39,7 @@ public sealed class GateAuthorityTests
     [Fact]
     public async Task Batch_subject_uses_combined_candidate_not_member_result_sha()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-09-25T12:00:00Z"));
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -77,7 +77,7 @@ public sealed class GateAuthorityTests
     [Fact]
     public async Task Claim_report_and_retry_are_fenced_across_restart()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-09-25T12:00:00Z"));
         var first = Store(temp.Path, clock);
         await first.InitializeAsync();
@@ -128,7 +128,11 @@ public sealed class GateAuthorityTests
             second.Attempt!.AttemptId,
             new SubmitGateReportRequest(secondAuthority, Report(null) with { TestedSha = new string('d', 40) }),
             "gate-b", default));
-        var acceptedReport = Report(null);
+        var green = Report(null);
+        var acceptedReport = green with
+        {
+            Commands = [green.Commands.Single() with { Report = new FullCheckReport("demo", [1, 2, 3]) }],
+        };
         var passed = await restarted.ReportGateAsync(second.Attempt!.AttemptId,
             new SubmitGateReportRequest(secondAuthority, acceptedReport), "gate-b", default);
         Assert.Equal(GateStates.Passed, passed.Phase);
@@ -137,6 +141,13 @@ public sealed class GateAuthorityTests
         var replay = await restarted.ReportGateAsync(second.Attempt!.AttemptId,
             new SubmitGateReportRequest(secondAuthority, acceptedReport), "gate-b", default);
         Assert.Equal(GateStates.Passed, replay.Phase);
+        Assert.NotNull(Assert.Single(replay.Report!.Commands).Report);
+        clock.Advance(TimeSpan.FromDays(91));
+        await restarted.ExpireGateReportsAsync(default);
+        var retained = await restarted.GetGateStatusAsync(subject.Subject.SubjectId, default);
+        Assert.Null(Assert.Single(retained!.Report!.Commands).Report);
+        Assert.Equal(GateStates.Passed, retained.Phase);
+        Assert.Equal(Sha, retained.TestedSha);
         await Assert.ThrowsAsync<TaskServerConflictException>(() => restarted.ReportGateAsync(
             second.Attempt!.AttemptId,
             new SubmitGateReportRequest(secondAuthority, Report(GateFailureClasses.ProductFailure)), "gate-b", default));
@@ -145,7 +156,7 @@ public sealed class GateAuthorityTests
     [Fact]
     public async Task Queue_timeout_and_lost_lease_have_distinct_durable_classifications()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-09-25T12:00:00Z"));
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -192,7 +203,7 @@ public sealed class GateAuthorityTests
     [Fact]
     public async Task Product_failure_is_terminal_without_host_retry()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-09-25T12:00:00Z"));
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -217,7 +228,7 @@ public sealed class GateAuthorityTests
     [Fact]
     public async Task Materialization_failure_can_report_without_entering_running()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-09-25T12:00:00Z"));
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -244,7 +255,7 @@ public sealed class GateAuthorityTests
     [Fact]
     public async Task Cancelled_gate_is_durable_and_rejects_its_old_fence()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-09-25T12:00:00Z"));
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -268,7 +279,7 @@ public sealed class GateAuthorityTests
     [Fact]
     public async Task Overall_deadline_terminalizes_as_timed_out_even_with_a_live_lease()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-09-25T12:00:00Z"));
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
@@ -299,7 +310,7 @@ public sealed class GateAuthorityTests
     [Fact]
     public async Task Quota_refusal_leaves_gate_queued_without_a_lease()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-09-25T12:00:00Z"));
         var seed = Store(temp.Path, clock);
         await seed.InitializeAsync();
@@ -326,7 +337,7 @@ public sealed class GateAuthorityTests
     [Fact]
     public async Task Unreachable_meter_warns_on_gate_claim_and_keeps_gate_moving()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-09-25T12:00:00Z"));
         var seed = Store(temp.Path, clock);
         await seed.InitializeAsync();
@@ -347,7 +358,7 @@ public sealed class GateAuthorityTests
     [Fact]
     public async Task Unconfigured_meter_claims_gate_without_quota_message()
     {
-        using var temp = new TempDirectory();
+        using var temp = InitializedStoreFixture.CreateInitializedDirectory();
         var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-09-25T12:00:00Z"));
         var seed = Store(temp.Path, clock);
         await seed.InitializeAsync();

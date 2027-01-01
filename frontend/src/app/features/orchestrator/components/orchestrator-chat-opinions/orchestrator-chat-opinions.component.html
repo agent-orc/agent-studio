@@ -1,0 +1,94 @@
+@if (answer() || pending() || error() || shown().length > 0) {
+  <section class="opinions" aria-label="Second opinions" data-testid="orch-chat-opinions">
+    @for (group of shown(); track group.decisionId) {
+      <article class="exchange" [attr.data-state]="group.state" [attr.data-testid]="'orch-chat-opinion-' + group.decisionId">
+        <p class="line" role="status">
+          {{ stateText(group) }} ·
+          <a class="link" [href]="decisionHref(group.decisionId)">decision {{ group.decisionId }}</a>
+        </p>
+        @if (group.notice) { <p class="line line--dim">{{ group.notice }}</p> }
+        @if (group.overridden; as overridden) {
+          <p class="line" data-testid="orch-chat-opinion-overridden">
+            {{ ownerLabel(overridden) }}: {{ choiceLabel(group, overridden.choice) }}
+          </p>
+        } @else if (group.choice) {
+          <p class="line">Outcome: {{ choiceLabel(group, group.choice) }}</p>
+        }
+        @if (group.state === 'interrupted') {
+          <div class="actions">
+            <button type="button" class="btn" [appPendingButton]="action() === 'resume:' + group.decisionId" pendingLabel="Continuing…"
+                    [disabled]="busy()" (click)="resume(group)"
+                    data-testid="orch-chat-opinion-resume">Continue second opinion</button>
+          </div>
+        }
+        @if (overriding() === group.decisionId) {
+          <form class="override" (submit)="$event.preventDefault(); saveOverride(group)">
+            <label class="field">Your choice
+              <select class="control" (change)="choice.set($any($event.target).value)"
+                      data-testid="orch-chat-opinion-choice">
+                @for (option of otherOptions(group); track option.id) {
+                  <option [value]="option.id" [selected]="option.id === choice()">{{ option.label }}</option>
+                }
+              </select>
+            </label>
+            <label class="field">Reason, recorded as a lesson for the members
+              <textarea class="control control--text" rows="3" maxlength="1600" [value]="reason()"
+                        (input)="reason.set($any($event.target).value)" data-testid="orch-chat-opinion-reason"></textarea>
+            </label>
+            <div class="actions">
+              <button type="submit" class="btn btn--primary" [appPendingButton]="action() === 'override'" pendingLabel="Saving…"
+                      [disabled]="busy() || !reason().trim()"
+                      data-testid="orch-chat-opinion-override-save">Save my decision</button>
+              <button type="button" class="btn btn--ghost" [disabled]="busy()" (click)="overriding.set(null)">Cancel</button>
+            </div>
+          </form>
+        } @else if (group.canOverride && otherOptions(group).length > 0) {
+          <div class="actions">
+            <button type="button" class="btn" [disabled]="busy()" (click)="openOverride(group)"
+                    data-testid="orch-chat-opinion-override">{{ group.choice ? 'Choose differently' : 'Decide' }}</button>
+          </div>
+        }
+      </article>
+    }
+
+    @if (pending(); as open) {
+      <div class="confirm" role="group" aria-label="Confirm second opinion" data-testid="orch-chat-opinion-confirm">
+        <p class="line">
+          @if (open.start.kind === 'ask') {
+            <strong>{{ open.preview.member?.name }}</strong> and <strong>{{ open.preview.giver?.name }}</strong>
+            answer at the same time, without seeing each other's answer.
+          } @else {
+            <strong>{{ open.preview.giver?.name }}</strong> answers the same question without seeing the first answer.
+          }
+          @if (open.preview.disputeDecider; as decider) {
+            <strong>{{ decider.name }}</strong> decides once if the verdicts differ.
+          } @else {
+            You decide if the verdicts differ.
+          }
+        </p>
+        <p class="line line--dim" data-testid="orch-chat-opinion-estimate">{{ turnsText(open.preview) }} {{ costText(open.preview) }}</p>
+        <div class="actions">
+          <button type="button" class="btn btn--primary" [disabled]="busy()" (click)="confirm()"
+                  data-testid="orch-chat-opinion-start">{{ open.start.kind === 'ask' ? 'Ask both' : 'Start second opinion' }}</button>
+          <button type="button" class="btn btn--ghost" (click)="cancel()">Cancel</button>
+        </div>
+      </div>
+    } @else if (answer(); as target) {
+      <div class="actions">
+        <button type="button" class="btn" [appPendingButton]="action() === 'opinion'" [disabled]="busy()" (click)="askOnAnswer()"
+                data-testid="orch-chat-second-opinion">Second opinion</button>
+        @if (answers().length > 1) {
+          <select class="control control--answer" aria-label="Answer for the second opinion"
+                  (change)="chooseAnswer($any($event.target).value)" data-testid="orch-chat-opinion-answer">
+            @for (turn of answers(); track turn.id) {
+              <option [value]="turn.id" [selected]="turn.id === target.id">{{ answerLabel(turn) }}</option>
+            }
+          </select>
+        } @else {
+          <span class="line line--dim">on the answer by {{ target.memberHandle }}</span>
+        }
+      </div>
+    }
+    @if (error(); as message) { <p class="line line--error" role="alert">{{ message }}</p> }
+  </section>
+}

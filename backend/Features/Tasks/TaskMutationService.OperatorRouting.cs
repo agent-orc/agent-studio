@@ -1,3 +1,4 @@
+using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Tasks;
@@ -34,22 +35,29 @@ public partial class TaskMutationService
         {
             if (busy) return new CardRouteWrite(CardRouteWriteStatus.Running);
             var cli = CliTypes.Normalize(cliType);
-            var normalizedModel = ModelMetadataRegistry.NormalizeForCli(cli, model);
-            var level = ModelMetadataRegistry.ResolveThinkingLevel(cli, normalizedModel, thinkingLevel);
+            var normalizedModel = pinMode == "auto" ? null : ModelMetadataRegistry.NormalizeForCli(cli, model);
+            var level = pinMode == "auto" ? null : ModelMetadataRegistry.ResolveThinkingLevel(cli, normalizedModel, thinkingLevel);
             var from = new CardRouteValue(current.CliType, current.Model, current.ThinkingLevel, current.PinMode);
             var fields = new Dictionary<string, object>
             {
                 ["cliType"] = cli,
                 ["agent"] = cli,
                 ["model"] = normalizedModel ?? "",
-                ["modelExplicit"] = !string.IsNullOrWhiteSpace(model),
+                ["modelExplicit"] = pinMode != "auto" && !string.IsNullOrWhiteSpace(model),
                 ["thinkingLevel"] = level ?? "",
-                ["thinkingLevelExplicit"] = !string.IsNullOrWhiteSpace(thinkingLevel),
+                ["thinkingLevelExplicit"] = pinMode != "auto" && !string.IsNullOrWhiteSpace(thinkingLevel),
                 ["pinMode"] = pinMode,
+                ["nextRoundRouteSetAt"] = DateTime.UtcNow,
             };
+            if (pinMode == "auto")
+            {
+                fields["preferenceModel"] = "";
+                fields["preferenceThinkingLevel"] = "";
+                fields["preferenceExpiresAt"] = DateTime.UnixEpoch;
+            }
             // A new CLI cannot resume the previous CLI's session.
             if (!string.Equals(cli, current.CliType, StringComparison.OrdinalIgnoreCase)) fields["sessionName"] = "";
-            if (!WriteRoutingFields(current, fields)) return new CardRouteWrite(CardRouteWriteStatus.Refused);
+            if (!WriteRouteWithSessionChoice(current, cli, fields)) return new CardRouteWrite(CardRouteWriteStatus.Refused);
             var to = new CardRouteValue(cli, normalizedModel, level, pinMode);
             AppendModelChangeMarker(current, ModelMetadataRegistry.NormalizeForCli(from.CliType, from.Model), normalizedModel);
             _timeline?.Append(current.FolderPath, TimelineEventKinds.RouteChanged, actor ?? TimelineActors.System,
@@ -75,6 +83,37 @@ public partial class TaskMutationService
     }
 
     /// <summary>
+    /// AGT-5633: writes the route and makes the next run start fresh when the
+    /// route leaves the provider of the card's last session. The reason is saved
+    /// first and withdrawn when the route write fails, so a stored route never
+    /// lacks it. A route back to the session's provider withdraws it as well.
+    /// </summary>
+    private bool WriteRouteWithSessionChoice(TaskInfo card, string cli, Dictionary<string, object> fields)
+    {
+        var pending = SessionContinuationLedgerStore.PeekFreshReason(card.FolderPath);
+        var leavesSession = CodingSelectionCalls.LastSessionRoute(card) is { } session
+            && !string.Equals(CliTypes.Normalize(session.SessionCli), cli, StringComparison.OrdinalIgnoreCase);
+        // Another pending reason already starts the next run fresh and keeps its own meaning.
+        var saved = leavesSession && pending is null;
+        if (saved)
+            SessionContinuationLedgerStore.SaveFreshReason(card.FolderPath,
+                SessionContinuationLedgerStore.RouteProviderChangedReason);
+        var written = false;
+        try
+        {
+            written = WriteRoutingFields(card, fields);
+        }
+        finally
+        {
+            var obsolete = written
+                ? !leavesSession && pending == SessionContinuationLedgerStore.RouteProviderChangedReason
+                : saved;
+            if (obsolete) SessionContinuationLedgerStore.ConsumeFreshReason(card.FolderPath);
+        }
+        return written;
+    }
+
+    /// <summary>
     /// AGT-4746: appends a section to the card's <c>prompt.md</c> unless the
     /// prompt already holds the section's first non-blank line as a line of
     /// its own, so a repeated append changes nothing. The write goes through
@@ -97,6 +136,27 @@ public partial class TaskMutationService
             var updated = string.IsNullOrWhiteSpace(prompt) ? body : prompt.TrimEnd() + "\n\n" + body;
             return UpdateJobFile(jobId, "prompt.md", updated, watchPath, actor)
                 ? new(PromptAppendStatus.Appended, marker) : new(PromptAppendStatus.NotFound);
+        }
+    }
+
+    /// <summary>
+    /// AGT-5556: writes the block between <paramref name="start"/> and
+    /// <paramref name="end"/> into the card's <c>prompt.md</c>. A block with
+    /// the same markers is replaced in place, so the brief holds it once.
+    /// <paramref name="block"/> includes both markers. False when the card is gone.
+    /// </summary>
+    internal bool WritePromptBlock(string jobId, string start, string end, string block, string? watchPath, string? actor)
+    {
+        lock (_promptAppendLock)
+        {
+            if (_scanner.FindJob(jobId, watchPath) is not { } info) return false;
+            var path = Path.Combine(info.FolderPath, "prompt.md");
+            var prompt = File.Exists(path) ? File.ReadAllText(path).Replace("\r\n", "\n") : string.Empty;
+            var from = prompt.IndexOf(start, StringComparison.Ordinal);
+            var to = from < 0 ? -1 : prompt.IndexOf(end, from, StringComparison.Ordinal);
+            var updated = to >= 0 ? prompt[..from] + block + prompt[(to + end.Length)..]
+                : string.IsNullOrWhiteSpace(prompt) ? block + "\n" : prompt.TrimEnd() + "\n\n" + block + "\n";
+            return updated == prompt || UpdateJobFile(jobId, "prompt.md", updated, watchPath, actor);
         }
     }
 

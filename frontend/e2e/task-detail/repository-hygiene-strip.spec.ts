@@ -268,7 +268,7 @@ async function ensureProtocolPaneOpen(page: Page) {
     const toggle = page.getByTestId('pane-toggle-protocol');
     if (await toggle.isVisible()) await toggle.click();
   }
-  await expect(page.getByTestId('pane-protocol')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('task-header')).toBeVisible({ timeout: 10_000 });
 }
 
 async function captureStrip(page: Page, name: string) {
@@ -301,8 +301,8 @@ test.describe('Repository hygiene - review/completed strip', () => {
     // Icon-only strip: state lives on the title attribute (hover tooltip)
     // since the visible glyph is a single character. No information is
     // lost — the tooltip carries the same wording as the old verbose row.
-    await expect(page.getByTestId('hygiene-commit')).toHaveAttribute('title', /Task committed/i);
-    await expect(page.getByTestId('hygiene-tree')).toHaveAttribute('title', /Working tree clean/i);
+    await expect(page.getByTestId('hygiene-commit')).toHaveAccessibleName(/Task committed/i);
+    await expect(page.getByTestId('hygiene-tree')).toHaveAccessibleName(/Working tree clean/i);
     // Push state is repo-level, never per-task: no push icon, no
     // push-pending warning banner here regardless of upstream state.
     await expect(page.getByTestId('hygiene-push')).toHaveCount(0);
@@ -321,8 +321,8 @@ test.describe('Repository hygiene - review/completed strip', () => {
     await page.goto(`/?job=${encodeURIComponent(target.id)}&watchPath=${encodeURIComponent(target.watchPath)}`);
     await ensureProtocolPaneOpen(page);
     await expect(page.getByTestId('hygiene-strip')).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByTestId('hygiene-commit')).toHaveAttribute('title', /No task commit/i);
-    await expect(page.getByTestId('hygiene-tree')).toHaveAttribute('title', /Working tree dirty/i);
+    await expect(page.getByTestId('hygiene-commit')).toHaveAccessibleName(/No task commit/i);
+    await expect(page.getByTestId('hygiene-tree')).toHaveAccessibleName(/Working tree dirty/i);
     await expect(page.getByTestId('hygiene-warning-dirty-after-accept')).toBeVisible();
     await expect(page.getByTestId('hygiene-commit-accepted')).toBeVisible();
     await captureStrip(page, 'dirty-after-accept');
@@ -335,7 +335,7 @@ test.describe('Repository hygiene - review/completed strip', () => {
     await page.goto(`/?job=${encodeURIComponent(target.id)}&watchPath=${encodeURIComponent(target.watchPath)}`);
     await ensureProtocolPaneOpen(page);
     await expect(page.getByTestId('hygiene-strip')).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByTestId('hygiene-commit')).toHaveAttribute('title', /Task committed/i);
+    await expect(page.getByTestId('hygiene-commit')).toHaveAccessibleName(/Task committed/i);
     // No per-task push icon and no push-pending banner: repo-level
     // signal must NOT bleed onto a per-task surface.
     await expect(page.getByTestId('hygiene-push')).toHaveCount(0);

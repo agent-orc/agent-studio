@@ -1,3 +1,4 @@
+using AgentStudio.Deploy;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -78,6 +79,43 @@ public class OrchestratorParallelReviewAndDecisionStepTests : IDisposable
         var pipelineJson = File.ReadAllText(Path.Combine(folder, PipelineExecutionLog.FileName));
         Assert.Contains("\"stepId\": \"" + PipelineCatalogue.OrchestratorDecisionStepId + "\"", pipelineJson);
         Assert.Contains("\"verdict\": \"reissue\"", pipelineJson);
+    }
+
+    [Theory]
+    [InlineData(true, TaskStates.HumanReview, "accept")]
+    [InlineData(false, TaskStates.Ready, "reissue")]
+    public async Task The_review_starts_and_ends_the_same_way_with_a_green_a_red_and_no_short_check(
+        bool passes, string lane, string verdict)
+    {
+        async Task<string[]> ReviewAsync(string slug, string? check)
+        {
+            SeedReviewJobWithDone(slug);
+            if (check is not null)
+            {
+                var path = Path.Combine(_watchPath, TaskStates.AutoReview, slug, "task.json");
+                File.WriteAllText(path, File.ReadAllText(path).Replace("\"order\":1",
+                    "\"order\":1,\"quick\":{\"target\":\"beta\",\"by\":\"owner\",\"at\":\"1970-01-01T00:00:00Z\"}"));
+                new DeployStore(new ConfigurationManager { ["TaskRepository"] = _workspace }).SaveQuickChange(
+                    new(Project, slug, "beta", new('a', 40), new('b', 40), new('c', 40), check, null,
+                        [new(QuickChangeStates.Checking, DateTime.UnixEpoch), new(check, DateTime.UnixEpoch)]));
+            }
+            var aspects = new System.Collections.Concurrent.ConcurrentBag<string>();
+            await BuildOrchestrator((aspect, cli, model, prompt, timeout, ct) =>
+            {
+                aspects.Add(aspect);
+                return (passes ? PassStub : BlockStub)(aspect, cli, model, prompt, timeout, ct);
+            }).TickOnceAsync(_workspace, CancellationToken.None);
+            var pipeline = File.ReadAllText(Path.Combine(_watchPath, lane, slug, PipelineExecutionLog.FileName));
+            Assert.Contains($"\"verdict\": \"{verdict}\"", pipeline);
+            return [.. aspects.Order(), .. System.Text.RegularExpressions.Regex
+                .Matches(pipeline, "\"(?:stepId|verdict|status)\": \"[^\"]+\"").Select(match => match.Value).Order()];
+        }
+
+        var normal = await ReviewAsync("normal-job", null);
+
+        Assert.NotEmpty(normal);
+        Assert.Equal(normal, await ReviewAsync("green-job", QuickChangeStates.CheckGreen));
+        Assert.Equal(normal, await ReviewAsync("red-job", QuickChangeStates.CheckRed));
     }
 
     [Fact]

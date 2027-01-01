@@ -175,6 +175,9 @@ public sealed class InstanceDeployTests : IDisposable
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton(instance);
         builder.Services.AddSingleton(security);
+        var records = new DeployRecordStore(config, new AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter(),
+            new ControlPlaneAuditLog(Path.Combine(_root, "audit"), _clock), instance, _git!, _clock);
+        builder.Services.AddSingleton(records);
         await using var app = builder.Build();
         app.MapInstanceDeployEndpoints();
         await app.StartAsync();
@@ -204,6 +207,42 @@ public sealed class InstanceDeployTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, view.StatusCode);
         using var other = await client.GetAsync("/api/projects/other/deploy/instance");
         Assert.Equal(HttpStatusCode.NotFound, other.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secret);
+        foreach (var outcome in new[] { "succeeded", "failed", "rolled-back" })
+        {
+            _clock.Advance(TimeSpan.FromMinutes(1));
+            var id = "run-" + outcome;
+            using var start = await client.PostAsJsonAsync(InstanceDeployEndpoints.RunsPath, Start(id, Head()));
+            start.EnsureSuccessStatusCode();
+            for (var retry = 0; retry < 2; retry++)
+            {
+                using var finish = await client.PostAsJsonAsync(InstanceDeployEndpoints.RunsPath + "/" + id + "/finish",
+                    new InstanceDeployFinishRequest(outcome));
+                finish.EnsureSuccessStatusCode();
+            }
+        }
+        var history = records.Page(0, 25);
+        Assert.Equal(3, history.Total);
+        Assert.Equal(new[] { "failed", "rolled-back", "succeeded" }, history.Items.Select(row => row.Outcome).Order());
+        Assert.All(history.Items, row => Assert.Equal("deploy-scripts", row.Responsible));
+        Assert.All(history.Items, row => Assert.True(row is { Kind: null, UnchangedVersions: null }));
+
+        // AGT-5575: a server-only run shows its kind and records the parts that kept their versions.
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        var serverOnly = Start("run-server-only", Head()) with { Kind = "engine-only" };
+        using var unknownKind = await client.PostAsJsonAsync(InstanceDeployEndpoints.RunsPath, serverOnly);
+        Assert.Equal(HttpStatusCode.BadRequest, unknownKind.StatusCode);
+        using var started = await client.PostAsJsonAsync(InstanceDeployEndpoints.RunsPath,
+            serverOnly with { Kind = DeployKinds.ServerOnly });
+        started.EnsureSuccessStatusCode();
+        using var finished = await client.PostAsJsonAsync(InstanceDeployEndpoints.RunsPath + "/run-server-only/finish",
+            new InstanceDeployFinishRequest("succeeded"));
+        finished.EnsureSuccessStatusCode();
+        Assert.Equal(DeployKinds.ServerOnly, instance.View("demo")!.LatestRun!.Kind);
+        var recorded = Assert.Single(records.Page(0, 25).Items, row => row.Id == "run-server-only");
+        Assert.Equal(DeployKinds.ServerOnly, recorded.Kind);
+        Assert.Equal(new Dictionary<string, string> { ["engine"] = "0.9.5" }, recorded.UnchangedVersions);
 
         Assert.True(InstanceDeployEndpoints.IsReportRoute("POST", "/api/instance/deploy/runs"));
         Assert.True(InstanceDeployEndpoints.IsReportRoute("PUT", "/api/instance/deploy/runs/r/steps/build:server"));
@@ -282,6 +321,45 @@ public sealed class InstanceDeployTests : IDisposable
     }
 
     [Fact]
+    public void Going_back_to_a_commit_outside_the_previous_releases_line_does_not_borrow_its_card_range()
+    {
+        var (instance, _) = Build();
+        var baseline = Head();
+        instance.Start(Start("run-a", baseline, "0.9.4"), "scripts");
+        instance.ReportStep("run-a", "switch:server", new InstanceDeployStepRequest("succeeded"));
+        instance.Finish("run-a", new InstanceDeployFinishRequest("succeeded"));
+
+        _clock.Advance(TimeSpan.FromMinutes(35));
+        Card("DEMO-2", Commit("c2"));
+        var forward = Commit("c3");
+        Card("DEMO-3", forward);
+        instance.Start(Start("run-b", forward, "0.9.5"), "scripts");
+        instance.ReportStep("run-b", "switch:server", new InstanceDeployStepRequest("succeeded"));
+        instance.Finish("run-b", new InstanceDeployFinishRequest("succeeded"));
+        instance.Refresh();
+        Assert.Equal(["DEMO-2", "DEMO-3"], instance.View("demo")!.Live!.Cards.Select(item => item.Key));
+
+        // A hotfix branched from the first release, never containing c2 or c3:
+        // the operator goes back to it after the second release, so it is not
+        // a descendant of the release that was live right before it.
+        Git("checkout", "-q", baseline);
+        Git("checkout", "-q", "-b", "hotfix");
+        var hotfix = Commit("hotfix");
+        Card("DEMO-H", hotfix);
+        Git("checkout", "-q", "develop");
+
+        _clock.Advance(TimeSpan.FromMinutes(35));
+        instance.Start(Start("run-c", hotfix, "0.9.6"), "scripts");
+        instance.ReportStep("run-c", "switch:server", new InstanceDeployStepRequest("succeeded"));
+        instance.Finish("run-c", new InstanceDeployFinishRequest("succeeded"));
+        instance.Refresh();
+
+        var live = instance.View("demo")!.Live!;
+        Assert.Equal("0.9.6", live.Version);
+        Assert.DoesNotContain(live.Cards, item => item.Key == "DEMO-H");
+    }
+
+    [Fact]
     public void First_start_records_the_running_version_as_live_without_backfilling_cards()
     {
         InitRepository();
@@ -311,6 +389,46 @@ public sealed class InstanceDeployTests : IDisposable
         instance.Start(Start("run-same", head), "scripts");
         instance.Finish("run-same", new InstanceDeployFinishRequest("succeeded"));
         Assert.Single(Deploy(instance).Releases("demo")!);
+    }
+
+    [Fact]
+    public void The_build_of_the_server_counts_when_a_deploy_was_not_reported()
+    {
+        var recorded = new string('a', 39) + "1";
+        string? Server(string commit, bool legacy = false)
+        {
+            var part = new ReleaseArtifactIdentity("part", "0.9.5", "v0.9.5", commit, "unverified");
+            return InstanceDeployService.ServerCommit(new BuildIdentity(1, "Agent Studio", "v0.9.5", "0.9.5", commit, false,
+                _clock.GetUtcNow(), "unverified", part, part, legacy), recorded);
+        }
+
+        Assert.Equal(recorded, Server(recorded));
+        Assert.Equal(recorded, Server(recorded[..9]));
+        Assert.Equal(new string('c', 40), Server(new string('C', 40)));
+        Assert.Null(Server("ccccccccc"));
+        Assert.Equal(recorded, Server(new string('c', 40), legacy: true));
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void A_deploy_runs_from_its_start_to_its_end_and_an_update_of_only_the_hosts_is_none()
+    {
+        var (instance, _) = Build();
+        InstanceDeployOverlay Studio() => instance.Overlay("demo")!;
+        instance.Start(Start("hosts-a", Head()), "scripts");
+        Assert.False(Studio().DeployRunning);
+        instance.Start(Start("run-a", Head()) with { Kind = DeployKinds.ServerOnly }, "scripts");
+        instance.ReportStep("run-a", "server_switch", new InstanceDeployStepRequest("succeeded"));
+        Assert.True(Studio().DeployRunning);
+        // The web container stays at a server-only switch, so a quick change stays too.
+        Assert.Null(Studio().InterfaceSwitchedAtUtc);
+        instance.Finish("run-a", new InstanceDeployFinishRequest("succeeded"));
+        Assert.False(Studio().DeployRunning);
+        instance.Start(Start("run-b", Head()), "scripts");
+        instance.ReportStep("run-b", "server_switch", new InstanceDeployStepRequest("succeeded"));
+        Assert.Equal(_clock.GetUtcNow().UtcDateTime, Studio().InterfaceSwitchedAtUtc);
+        instance.Finish("run-b", new InstanceDeployFinishRequest("rolled-back"));
+        Assert.Null(Studio().InterfaceSwitchedAtUtc);
     }
 
     [Fact]

@@ -54,7 +54,7 @@ public static class IamEndpoints
             AgentStudio.QualityStudio.QualityStudioRevokeOutbox revokes) =>
             AccessSecurityEndpoints.Execute(() =>
             {
-                var result = store.UpdateGroup(id, request, Require(context, store, IamPermissions.AccessManage));
+                var result = store.UpdateGroup(id, request, RequirePerson(context, store, IamPermissions.AccessManage));
                 RevokeUsers(store, revokes);
                 return Results.Ok(result);
             }))
@@ -73,7 +73,7 @@ public static class IamEndpoints
             AgentStudio.QualityStudio.QualityStudioRevokeOutbox revokes) =>
             AccessSecurityEndpoints.Execute(() =>
             {
-                var result = store.AddBinding(request, Require(context, store, IamPermissions.AccessManage));
+                var result = store.AddBinding(request, RequirePerson(context, store, IamPermissions.AccessManage));
                 RevokeUsers(store, revokes);
                 return Results.Ok(result);
             }))
@@ -83,21 +83,22 @@ public static class IamEndpoints
             AgentStudio.QualityStudio.QualityStudioRevokeOutbox revokes) =>
             AccessSecurityEndpoints.Execute(() =>
             {
-                store.RemoveBinding(id, Require(context, store, IamPermissions.AccessManage));
+                var actor = RequirePerson(context, store, IamPermissions.AccessManage);
+                store.RemoveBinding(id, actor.User.Id, actor);
                 RevokeUsers(store, revokes);
                 return Results.NoContent();
             })).RequirePermission(IamPermissions.AccessManage);
 
         iam.MapPost("/service-accounts", (CreateServiceAccountRequest request, HttpContext context, AccessSecurityStore store) =>
             AccessSecurityEndpoints.Execute(() =>
-                Results.Ok(ToResponse(store.CreateServiceAccount(request, Require(context, store, IamPermissions.AccessManage))))))
+                Results.Ok(ToResponse(store.CreateServiceAccount(request, RequirePerson(context, store, IamPermissions.AccessManage))))))
             .RequirePermission(IamPermissions.AccessManage);
 
         iam.MapPost("/service-accounts/{id}/tokens", (string id, CreateServiceAccountTokenRequest request,
             HttpContext context, AccessSecurityStore store) =>
             AccessSecurityEndpoints.Execute(() =>
             {
-                var actor = Require(context, store, IamPermissions.AccessManage);
+                var actor = RequirePerson(context, store, IamPermissions.AccessManage);
                 var created = store.CreateServiceAccountToken(id, request, actor);
                 context.Response.Headers.CacheControl = "no-store";
                 return Results.Ok(new OneTimeServiceAccountTokenResponse(
@@ -135,11 +136,15 @@ public static class IamEndpoints
 
     /// <summary>Returns the acting user's id once the workspace-level permission holds.</summary>
     internal static string Require(HttpContext context, AccessSecurityStore store, string permission)
+        => RequirePerson(context, store, permission).User.Id;
+
+    /// <summary>The acting person with their session, for a store method that spends its second factor.</summary>
+    internal static HumanPrincipal RequirePerson(HttpContext context, AccessSecurityStore store, string permission)
     {
         var human = AccessSecurityEndpoints.RequireHuman(context, store);
         var decision = store.AuthorizeUser(human.User.Id, permission, PermissionTarget.WorkspaceWide);
         if (!decision.Allowed) throw new SecurityOperationException(403, "permission-denied", decision.Reason ?? $"'{permission}' is required.");
-        return human.User.Id;
+        return human;
     }
 
     private static IamOverviewResponse Overview(IamSnapshot snapshot) => new(

@@ -74,7 +74,7 @@ public sealed class ControlPlaneAuditLog
         {
             if (!string.IsNullOrWhiteSpace(actor) && actor != op.Actor
                 && !AgentStudio.Shared.TimelineActors.IsHuman(actor) && !AgentStudio.Shared.TimelineActors.IsOperatorAgent(actor)
-                && !AgentStudio.Shared.TimelineActors.IsPersona(actor))
+                && !AgentStudio.Shared.TimelineActors.IsTeamMember(actor))
                 reported = actor;
             actor = op.Actor;
             session = op.SessionId;
@@ -342,10 +342,9 @@ public sealed class ControlPlaneAuditLog
         lock (_gate)
         {
             EnsureFolder();
-            var temp = ForwardPositionPath + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(position, Json));
-            Restrict(temp);
-            File.Move(temp, ForwardPositionPath, true);
+            // AGT-5348: flushed before the rename, like the access state beside it.
+            AgentStudio.Infrastructure.Persistence.DurableFile.WriteAllText(ForwardPositionPath,
+                JsonSerializer.Serialize(position, Json), UnixFileMode.UserRead | UnixFileMode.UserWrite);
         }
     }
 

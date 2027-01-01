@@ -20,11 +20,11 @@ describe('buildComposerLocationContext', () => {
     )).toEqual({ project: 'Agent Studio', surface: 'Board' });
   });
 
-  it('gives a persona tab the chat context persona:<id> and the Team page none', () => {
-    expect(buildComposerLocationContext({ kind: 'team', personaId: 'warden-1' }, [])).toEqual({
-      project: null, surface: 'Team', detail: 'warden-1', referenceKey: 'persona:warden-1',
+  it('gives a team member tab the chat context team-member:<id> and the Team page none', () => {
+    expect(buildComposerLocationContext({ kind: 'team', teamMemberId: 'warden-1' }, [])).toEqual({
+      project: null, surface: 'Team', detail: 'warden-1', referenceKey: 'team-member:warden-1',
     });
-    expect(buildComposerLocationContext({ kind: 'team', personaId: null }, [])).toEqual({ project: null, surface: 'Team' });
+    expect(buildComposerLocationContext({ kind: 'team', teamMemberId: null }, [])).toEqual({ project: null, surface: 'Team' });
   });
 
   it('maps a task tab with project and task identity', () => {

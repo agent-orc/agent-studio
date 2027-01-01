@@ -20,6 +20,8 @@ public sealed class WatcherProposalStore
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, WatcherProposal>> _byWorkspace = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, object> _idLocks = new(StringComparer.OrdinalIgnoreCase);
 
+    internal SemaphoreSlim DecisionGate { get; } = new(1, 1);
+
     public WatcherProposalStore(ILogger<WatcherProposalStore> logger)
     {
         _logger = logger;
@@ -54,21 +56,31 @@ public sealed class WatcherProposalStore
 
     public WatcherProposal Save(string workspaceRoot, WatcherProposal proposal)
     {
-        var index = Index(workspaceRoot);
-        try
-        {
-            Directory.CreateDirectory(ProposalsDir(workspaceRoot));
-            var path = ProposalPath(workspaceRoot, proposal.Id);
-            var tmp = path + ".tmp-" + Guid.NewGuid().ToString("N");
-            File.WriteAllText(tmp, JsonSerializer.Serialize(proposal, JsonOpts));
-            File.Move(tmp, path, overwrite: true);
-        }
+        try { SaveDurably(workspaceRoot, proposal); }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to persist watcher proposal {Id}", proposal.Id);
+            Index(workspaceRoot)[proposal.Id] = proposal;
+        }
+        return proposal;
+    }
+
+    internal void SaveDurably(string workspaceRoot, WatcherProposal proposal)
+    {
+        var index = Index(workspaceRoot);
+        Directory.CreateDirectory(ProposalsDir(workspaceRoot));
+        var path = ProposalPath(workspaceRoot, proposal.Id);
+        var tmp = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            File.WriteAllText(tmp, JsonSerializer.Serialize(proposal, JsonOpts));
+            File.Move(tmp, path, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
         }
         index[proposal.Id] = proposal;
-        return proposal;
     }
 
     private ConcurrentDictionary<string, WatcherProposal> Index(string workspaceRoot) =>

@@ -26,14 +26,20 @@ public sealed class TransitionDecisionBoundaryTests
         // AGT-3060 (I18): background deciders moved out of the monolith.
         "AiOperatorDecisionPolicy", "OperatorAdmissionPolicy", "RunLivenessPolicy", "SteerTimeoutPolicy", "StaleProgressPolicy",
         "GateEnvironmentRetryPolicy", "GateEnvironmentContinuationPolicy",
-        "DeliveryChainPolicy", "AutoReviewStrandingPolicy", "CauseBreakerClosePolicy", "IntakeRoutingPolicy", "AcceptanceRailDecisionPolicy",
+        "DeliveryChainPolicy", "CheckoutIncidentRecoveryPolicy", "AutoReviewStrandingPolicy", "CauseBreakerClosePolicy", "IntakeRoutingPolicy", "AcceptanceRailDecisionPolicy",
         // AGT-4727: routing of a brief check verdict.
         "BriefCheckRoutingPolicy",
+        // AGT-5469: release of a finished card after a green production deploy.
+        "GreenDeployReleasePolicy",
+        // AGT-5537: start of a prepared version of Studio itself.
+        "StudioVersionStartPolicy",
         // AGT-3207: interventions on operational stall events.
         "StallInterventionPolicy",
+        // AGT-5480: confirmation, grouping and closing of a lost provider sign-in.
+        "ProviderSignInPolicy",
         // AGT-3219: queue overrun, backlog and release rule of the batch gate.
         "GateQueueStallPolicy", "PostMergeSchedulingPolicy", "PostMergeEnvironmentFaultPolicy",
-        "LineGuardianPolicy", "RedDevelopRepairPolicy", "RedTestTriagePolicy", "TestQuarantineLifecyclePolicy", "HoldScopePolicy", "BisectVerdictPolicy",
+        "LineGuardianPolicy", "RedDevelopRepairPolicy", "RedTestTriagePolicy", "TestQuarantineLifecyclePolicy", "TestQuarantineCheckPolicy", "HoldScopePolicy", "BisectVerdictPolicy",
         // AGT-3563: batch phase changes and the batch claim invariants.
         "BatchPhaseTransitionPolicy", "BatchGateInvariantPolicy", "BatchPendingRecoveryPolicy",
         // AGT-3562: batch flight start order and pre-lease deadline.
@@ -42,8 +48,12 @@ public sealed class TransitionDecisionBoundaryTests
         "BatchFlightClaimPolicy",
         // AGT-3568: formation planner (repack, formation intents, intent recovery).
         "BatchFormationPolicy",
-        // AGT-3993 (DS-3): dispatch plan of the dispatcher personas.
-        "DispatchPickupPolicy", "DispatchPlanPolicy", "DispatchConflictPolicy", "DispatchCompetitionPolicy", "DispatchRecutPolicy", "DispatchWavePolicy",
+        // AGT-3993 (DS-3): dispatch plan of the dispatcher team members.
+        "DispatchPickupPolicy", "DispatchPlanPolicy", "ProviderFitPolicy", "ProviderFitOutcomePolicy", "QuotaDistributionPolicy", "QuotaDistributionRoundPolicy", "DispatchConflictPolicy", "DispatchCompetitionPolicy", "DispatchRecutPolicy", "DispatchWavePolicy",
+        // AGT-5281: a paused Outcome holds its Ready cards.
+        "GoalPausePickupPolicy",
+        // AGT-5481: a Codex card needs a free sign-in on the claiming host.
+        "CodexSignInAdmissionPolicy",
         // AGT-4656: red-develop repair priority in the integration lane.
         "IntegrationQueuePriorityPolicy",
         // AGT-4716 (GP-D8 B): Steering case-to-card and authorized-diff rules.

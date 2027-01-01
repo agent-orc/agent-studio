@@ -1,0 +1,141 @@
+<div class="m-page" data-testid="mobile-page-today">
+  <header class="m-hello-line">
+    <app-mobile-face role="chief-of-staff" name="Chief of staff" />
+    <p data-testid="today-greeting">{{ greeting() }}</p>
+    <app-mobile-header-actions [usage]="true" />
+  </header>
+  <div>
+    <h1 class="m-title" data-testid="mobile-page-title">{{ headline() ?? 'Today' }}</h1>
+    @if (lead(); as lead) { <p class="m-lead" data-testid="today-lead">{{ lead }}</p> }
+  </div>
+  <app-mobile-talk-button [topic]="topic()" />
+
+  @for (entry of outbox.unsent(); track entry.question.item.occurrenceId) {
+    <app-mobile-not-sent [message]="entry.message" [repeatable]="entry.repeatable" (retry)="outbox.retry(entry)">
+      <h2 class="m-open"><a appMobileLink="decide" [subPath]="[entry.question.item.occurrenceId]">{{ entry.question.item.title }}</a></h2>
+    </app-mobile-not-sent>
+  }
+  @if (shown().length > 0) {
+    <section class="m-card m-need" aria-label="You are needed" data-testid="today-needs">
+      @for (need of shown(); track need.id) {
+        <div class="m-needrow m-open" data-testid="today-need">
+          <div>
+            <h2><a [href]="href(need)" (click)="openNeed($event, need)">{{ need.title }}</a></h2>
+            <p>{{ need.why }}</p>
+          </div>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+        </div>
+      }
+      <button type="button" class="btn btn--primary" data-testid="today-decide" (click)="openNeed($event, shown()[0])">Decide now</button>
+    </section>
+  }
+  <app-today-block failure="The open decisions could not be loaded." data-testid="today-decisions-state"
+                   [state]="list.state() === 'ready' ? 'ready' : list.state() === 'loading' ? 'loading' : 'failed'"
+                   [oldAge]="oldAge(list.pageState())" (retry)="list.load()" />
+  @if (others(); as others) {
+    <a class="m-link m-link--left" appMobileLink="decide" data-testid="today-others">{{ others }}</a>
+  }
+  @if (list.unread() > 0) {
+    <p class="m-meta" data-testid="today-unread">Some documents could not be read yet, so questions may be missing here.</p>
+  }
+
+  @if (update(); as update) { <app-today-listen [episode]="update" /> }
+
+  <h2 class="m-section">What has changed</h2>
+  @if (visit.before() === null) {
+    <p class="m-card" data-testid="today-first-visit">This is your first visit on this device. Next time you see here what is new.</p>
+  } @else {
+    @if (changes().length > 0) {
+      <div class="m-list">
+        @for (change of changes(); track change.id) {
+          <div class="m-row m-open" data-testid="today-change">
+            @if (change.member; as member) {
+              <app-mobile-face size="chat" [role]="member.role" [name]="member.name" />
+            } @else {
+              <span class="m-face m-face--chat" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path [attr.d]="change.id === 'documents' ? 'M6 3h8l4 4v14H6zM14 3v4h4' : change.id === 'version' ? 'M12 20V5m-6 6 6-6 6 6' : 'm5 12.5 4.5 4.5L19 7.5'" /></svg>
+              </span>
+            }
+            <div><p class="m-plain m-clamp"><a [appMobileLink]="change.link.page" [subPath]="change.link.subPath">{{ change.text }}</a></p></div>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+          </div>
+        }
+      </div>
+    } @else if (changesLoading()) {
+      <p class="m-card m-note" role="status">Loading</p>
+    } @else if (changesFailed().length === 0 && !offline()) {
+      <p class="m-card" data-testid="today-no-change">Nothing has changed since your last visit.</p>
+    }
+    @if (offline()) {
+      <p class="m-meta" data-testid="today-changes-offline">You are offline. What is new shows when the connection is back.</p>
+    } @else {
+      @for (name of changesFailed(); track name) {
+        <p class="m-meta" role="status" data-testid="today-changes-failed">{{ name }} could not be loaded.</p>
+      }
+    }
+  }
+
+  <a class="m-link m-link--left" appMobileLink="journal" data-testid="today-journal">Open the journal</a>
+
+  <h2 class="m-section" data-testid="today-goals-heading">{{ goals()?.heading ?? 'Your goals' }}</h2>
+  @if (goals(); as goals) {
+    @if (goals.rows.length > 0) {
+      <div class="m-list">
+        @for (goal of goals.rows; track goal.id) {
+          <div class="m-row m-open" data-testid="today-goal">
+            <div>
+              <h3><a appMobileLink="team" [subPath]="goal.path">{{ goal.title }}</a></h3>
+              <p class="m-meta"><app-status-indicator [tone]="goal.state.tone" [label]="goal.state.label" [compact]="true" /><span>{{ goal.text }}</span></p>
+            </div>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+          </div>
+        }
+      </div>
+    } @else {
+      <p class="m-card" data-testid="today-no-goal">No goal runs right now.</p>
+    }
+  }
+  <app-today-block failure="The goals could not be loaded." data-testid="today-goals-state"
+                   [state]="goals() ? 'ready' : team.state() === 'loading' ? 'loading' : 'failed'"
+                   [oldAge]="oldAge(team.pageState())" (retry)="team.load()" />
+
+  @if (projects.state() !== 'absent' || serversTile()) {
+    <h2 class="m-section">Your studio in numbers</h2>
+    @if (tiles() || serversTile()) {
+      <div class="m-tiles m-tiles--two">
+        @for (tile of tiles(); track tile.id) {
+          <a class="m-tile" appMobileLink="projects" [subPath]="[tile.id]" [attr.data-testid]="'today-tile-' + tile.id">
+            <span>{{ tile.name }}</span>
+            @if (tile.total.value; as value) { <b>{{ value }}</b> {{ tile.total.long }} } @else { <b class="m-tile__none">Not measured</b> }
+          </a>
+        }
+        @if (serversTile(); as tile) {
+          <a class="m-tile m-tile--wide" [appMobileLink]="serversRoute.page" [subPath]="serversRoute.subPath" data-testid="today-tile-servers">
+            <span>Servers</span>
+            @if (tile.value; as value) { <b>{{ value }}</b> {{ tile.text }} } @else { <b class="m-tile__none">{{ tile.text }}</b> }
+          </a>
+        }
+      </div>
+    }
+    @if (miss(); as project) { <app-project-miss [project]="project" /> }
+    <app-today-block failure="The numbers of the projects could not be loaded." data-testid="today-projects-state"
+                     [state]="tiles() || projects.state() === 'absent' ? 'ready' : projects.state() === 'loading' ? 'loading' : 'failed'"
+                     [oldAge]="oldAge(projects.pageState())" (retry)="projects.load()" />
+  }
+
+  <h2 class="m-section">{{ operations()?.calm ? 'Runs without you' : 'Operations' }}</h2>
+  @if (operations(); as line) {
+    <div class="m-list">
+      <div class="m-row m-open" data-testid="today-operations">
+        <div>
+          <h3><a appMobileLink="now"><app-status-indicator [tone]="line.tone" [label]="line.label" [compact]="true" [wrap]="true" /></a></h3>
+          @if (line.text) { <p>{{ line.text }}</p> }
+        </div>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+      </div>
+    </div>
+  }
+  <app-today-block failure="The state of the Studio could not be loaded." data-testid="today-operations-state"
+                   [state]="operations() ? 'ready' : now.failed() ? 'failed' : 'loading'"
+                   [oldAge]="oldAge(now.pageState())" (retry)="now.refresh()" />
+</div>

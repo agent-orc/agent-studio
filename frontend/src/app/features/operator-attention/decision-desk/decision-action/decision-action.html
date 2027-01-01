@@ -108,6 +108,8 @@
                 }
               </select>
             </label>
+            <app-decision-list-count [shown]="transfer.findings.length" [total]="detail().delivery?.totals?.gapFindings" noun="findings"
+              [loading]="loadingAll()" (allRequested)="allRequested.emit()" />
             @if (gapFinding(); as finding) {
               <p class="gap-finding">{{ finding.finding }}</p>
               @let gap = draft().gap!;
@@ -127,6 +129,8 @@
                     }
                   </select>
                 </label>
+                <app-decision-list-count [shown]="targets().length" [total]="detail().delivery?.totals?.gapTargets" noun="destinations"
+                  [loading]="loadingAll()" (allRequested)="allRequested.emit()" />
                 @if (!gap.targetKey) {
                   <label class="action-field">
                     <span>Follow-up title</span>

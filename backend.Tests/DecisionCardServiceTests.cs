@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Text.Json;
 using AgentStudio.Infrastructure.Persistence;
 using Microsoft.Extensions.Configuration;
@@ -318,22 +319,48 @@ public class DecisionCardServiceTests : IDisposable
         Assert.Equal("alice", info.Decision.DecidedBy);
         Assert.NotNull(info.Decision.DecidedAt);
 
-        // ADR-style record exists and is linkable.
         Assert.Equal($"operations/decisions/{info.Key}.md", info.Decision.RecordPath);
         var recordPath = Path.Combine(_watchPath, "docs", info.Decision.RecordPath!.Replace('/', Path.DirectorySeparatorChar));
-        Assert.True(File.Exists(recordPath));
-        var record = File.ReadAllText(recordPath);
-        Assert.Contains("# Decision", record);
-        Assert.Contains("No lock file", record);
-        Assert.Contains("Chosen option", record);
-        Assert.Contains("Team prefers a simpler tree.", record);
-        Assert.Contains("\"confirmedBy\": \"alice\"", record);
-        Assert.Contains("\"selectedOptionIds\"", record);
+        var pointer = File.ReadAllText(recordPath);
+        var id = Assert.IsType<string>(info.Decision.DecisionId);
+        Assert.Equal(id, Assert.Single(info.Decision.History).DecisionId);
+        var record = Assert.Single(h.Records.List("card", info.Key!));
+        Assert.Equal((id, "b", "Team prefers a simpler tree."), (record.Id, record.Choice, record.Reasons));
+        Assert.Empty(record.Versions);
+        Assert.Contains("No lock file", record.Options.Select(option => option.Label));
+        Assert.Contains($"](/#/decisions/{id})", pointer);
+        Assert.DoesNotContain(record.Reasons!, pointer);
+        Assert.True(File.Exists(Path.Combine(_workspace, ".metadata", "decision-records.sqlite")));
+        Assert.Empty(Directory.GetFiles(_watchPath, "decision-records.sqlite", SearchOption.AllDirectories));
 
         // decision_decided timeline event.
         var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance).ReadAll(info.FolderPath);
         Assert.Contains(timeline, e => e.Kind == TimelineEventKinds.DecisionDecided);
         Assert.Contains(h.ActivityFeed.Read(_watchPath), e => e.Summary.StartsWith("Decision decided:"));
+    }
+
+    [Fact]
+    public async Task Decide_When_card_link_write_fails_can_retry_without_creating_a_second_record()
+    {
+        var writer = new ControllableAtomicJsonFileWriter();
+        var h = Build(writer);
+        var id = h.Mutations.CreateJob(new CreateTaskRequest
+        {
+            Title = "Stable release contract", WatchPath = _watchPath, Kind = TaskKinds.Decision,
+            Decision = SampleContent() with { DecisionId = "DEC-OTHER-1" },
+        })!;
+        var pending = h.Scanner.FindJob(id, _watchPath)!;
+        Assert.Null(pending.Decision!.DecisionId);
+        var request = new DecideCardRequest { OptionId = "a", Rationale = "Use reproducible releases." };
+        writer.ShouldFail = (path, _) => path == Path.Combine(pending.FolderPath, "task.json");
+        var first = await h.Decisions.DecideAsync(id, _watchPath, request, "alice");
+        Assert.Equal(DecisionCardStatus.Conflict, first.Status);
+        Assert.Empty(h.Records.List("card", pending.Key!));
+
+        writer.ShouldFail = null;
+        var retry = await h.Decisions.DecideAsync(id, _watchPath, request, "alice");
+        Assert.Equal(DecisionCardStatus.Success, retry.Status);
+        Assert.Equal(retry.Decision!.DecisionId, Assert.Single(h.Records.List("card", pending.Key!)).Id);
     }
 
     [Fact]
@@ -353,6 +380,59 @@ public class DecisionCardServiceTests : IDisposable
         var info = h.Scanner.FindJob(jobId, _watchPath)!;
         Assert.Equal(DecisionStatuses.Pending, info.Decision!.Status);
         Assert.Equal(TaskStates.Preparation, info.State);
+    }
+
+    [Fact]
+    public async Task Decide_InOwnWords_StoresTheTextAsTheAnswer_AndChoosesNoOption()
+    {
+        var h = Build();
+        var jobId = h.Mutations.CreateJob(new CreateTaskRequest
+        {
+            Id = "own-words", Title = "Stable release contract", WatchPath = _watchPath,
+            Kind = TaskKinds.Decision, Decision = SampleContent(),
+        })!;
+        var request = new DecideCardRequest { OwnAnswer = true, Rationale = " Ask the vendor first. " };
+
+        var outcome = await h.Decisions.DecideAsync(jobId, _watchPath, request, "alice");
+
+        Assert.Equal(DecisionCardStatus.Success, outcome.Status);
+        var info = h.Scanner.FindJob(jobId, _watchPath)!;
+        Assert.Equal(TaskStates.Completed, info.State);
+        Assert.Equal((true, null, "Ask the vendor first."),
+            (info.Decision!.OwnAnswer, info.Decision.ChosenOptionId, info.Decision.Rationale));
+        var entry = Assert.Single(info.Decision.History);
+        Assert.Equal((true, null, "Ask the vendor first."), (entry.OwnAnswer, entry.OptionId, entry.Rationale));
+        // The decision ledger is where a team member reads the answer.
+        var record = Assert.Single(h.Records.List("card", info.Key!));
+        Assert.Equal((StudioDecisionStatuses.Decided, null, "Ask the vendor first."), (record.Status, record.Choice, record.Reasons));
+
+        // Another text is refused, and a reopened card has no answer.
+        Assert.Equal(DecisionCardStatus.Conflict, (await h.Decisions.DecideAsync(jobId, _watchPath,
+            request with { Rationale = "Something else." }, "alice")).Status);
+        Assert.Equal(DecisionCardStatus.Success, (await h.Decisions.ReopenAsync(jobId, _watchPath,
+            new ReopenDecisionRequest { Note = "Changed" }, "alice")).Status);
+        var reopened = h.Scanner.FindJob(jobId, _watchPath)!.Decision!;
+        Assert.Equal((false, null), (reopened.OwnAnswer, reopened.Rationale));
+    }
+
+    [Theory]
+    [InlineData("a", "Ask the vendor first.")]
+    [InlineData(null, "  ")]
+    [InlineData(null, null)]
+    public async Task Decide_InOwnWords_NeedsATextAndNoOption(string? option, string? text)
+    {
+        var h = Build();
+        var jobId = h.Mutations.CreateJob(new CreateTaskRequest
+        {
+            Id = "own-invalid", Title = "T", WatchPath = _watchPath, Kind = TaskKinds.Decision, Decision = SampleContent(),
+        })!;
+
+        var outcome = await h.Decisions.DecideAsync(jobId, _watchPath,
+            new DecideCardRequest { OwnAnswer = true, OptionId = option, Rationale = text }, "alice");
+
+        Assert.Equal(DecisionCardStatus.InvalidRequest, outcome.Status);
+        Assert.Equal(DecisionCardErrorCode.OwnAnswerShape, Assert.Single(outcome.Errors!).Code);
+        Assert.Equal(DecisionStatuses.Pending, h.Scanner.FindJob(jobId, _watchPath)!.Decision!.Status);
     }
 
     [Fact]
@@ -441,11 +521,18 @@ public class DecisionCardServiceTests : IDisposable
         Assert.Null(info.Decision.ChosenOptionId);
         Assert.Equal("Costs changed", info.Decision.ReopenNote);
         Assert.Equal(2, info.Decision.History.Count);
-        var recordPath = Path.Combine(_watchPath, "docs", info.Decision.RecordPath!.Replace('/', Path.DirectorySeparatorChar));
-        var record = File.ReadAllText(recordPath);
-        Assert.Contains("Chosen option: a", record);
-        Assert.Contains("Costs changed", record);
-        Assert.Contains("\"action\": \"reopened\"", record);
+        var record = Assert.Single(h.Records.List("card", info.Key!));
+        Assert.Equal(info.Decision.DecisionId, record.Id);
+        Assert.Equal("open", record.Status);
+        Assert.Collection(record.Timeline, step => Assert.Equal("a", step.Choice),
+            step => Assert.Equal("Costs changed", step.Reasons));
+        var reminder = DecisionRecordService.Render(new DecisionRecord(info.Key!, info.Title, info.Decision)
+        {
+            Reminder = new(info.Decision.History[0].At, info.Decision.History[^1].At, [], "orchestrator"),
+        });
+        Assert.Contains("lifecycleState: review-requested", reminder);
+        Assert.Contains($"](/#/decisions/{record.Id})", reminder);
+        Assert.DoesNotContain("Costs changed", reminder);
 
         var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance).ReadAll(info.FolderPath);
         Assert.Contains(timeline, e => e.Kind == TimelineEventKinds.DecisionReopened);
@@ -509,8 +596,9 @@ public class DecisionCardServiceTests : IDisposable
         Assert.Equal(MoveJobStatus.Failure,
             h.States.MoveJob(dependantId, TaskStates.Ready, _watchPath).Status);
         Assert.Equal(2, h.Scanner.FindJob(jobId, _watchPath)!.Decision!.History.Count);
-        Assert.Contains("Initial choice", File.ReadAllText(recordPath));
-        Assert.Contains("New evidence", File.ReadAllText(recordPath));
+        Assert.Equal(recordBefore, File.ReadAllText(recordPath));
+        var record = h.Records.Read(decided.Decision.DecisionId!)!;
+        Assert.Equal(["Initial choice", "New evidence"], record.Timeline.Select(step => step.Reasons));
         Assert.Contains(timelineLog.ReadAll(decided.FolderPath), e => e.Kind == TimelineEventKinds.DecisionReopened);
         Assert.Contains(h.ActivityFeed.Read(_watchPath), e => e.Summary.StartsWith("Decision reopened:"));
     }
@@ -564,7 +652,7 @@ public class DecisionCardServiceTests : IDisposable
         DecisionCardService Decisions,
         TaskStateMachine States,
         TaskTransitionService Transitions,
-        OrchestratorLog ActivityFeed);
+        OrchestratorLog ActivityFeed, StudioDecisionStore Records);
 
     private Harness Build(IAtomicJsonFileWriter? fileWriter = null)
     {
@@ -593,9 +681,10 @@ public class DecisionCardServiceTests : IDisposable
         var registry = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
         var docs = new ProjectDocsService(scanner, registry, NullLogger<ProjectDocsService>.Instance);
         var records = new DecisionRecordService(docs);
+        var studioDecisions = new StudioDecisionStore(config, registry);
         var decisions = new DecisionCardService(
-            scanner, mutations, transitions, timeline, NullLogger<DecisionCardService>.Instance, records, activityFeed);
-        return new Harness(scanner, mutations, decisions, states, transitions, activityFeed);
+            scanner, mutations, transitions, timeline, NullLogger<DecisionCardService>.Instance, records, activityFeed, studioDecisions);
+        return new Harness(scanner, mutations, decisions, states, transitions, activityFeed, studioDecisions);
     }
 
     private IConfiguration BuildConfig() =>

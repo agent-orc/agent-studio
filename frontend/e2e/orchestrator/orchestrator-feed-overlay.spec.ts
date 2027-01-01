@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTheme, dismissDevErrorDialog, sampleColours, type Theme } from '../helpers/theme';
 import { contrastRatio } from '../helpers/contrast';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * Orchestrator-feed overlay regression (ASS-693 ticket): the overlay that
@@ -117,6 +118,7 @@ async function mockBackend(page: Page): Promise<void> {
     const list = /\/(watch-paths|tasks|clients|workspaces|tags|models)\b/.test(url);
     return route.fulfill({ status: 200, contentType: 'application/json', body: list ? '[]' : '{}' });
   });
+  await stubMockedStudioSession(page);
 
   // The board's `laneGroups` computed iterates each lane, so the grouped
   // endpoint must return the full lane-keyed shape (empty arrays) or the
@@ -237,7 +239,8 @@ test('workspace orchestrator feed: Activity opens it, filters, layout + contrast
   // Open the workspace Activity surface from its primary navigation entry.
   await page.goto('/');
   await dismissDevErrorDialog(page);
-  await page.getByTestId('studio-ab-activity').click();
+  await page.getByTestId('studio-nav-overview').click();
+  await page.getByTestId('studio-view-tab-feed').click();
 
   const feed = page.getByTestId('orchestrator-feed');
   await expect(feed).toBeVisible({ timeout: 15_000 });

@@ -40,6 +40,53 @@ public sealed class QualityStudioRegistrationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Reconcile_adopts_a_registration_when_the_create_response_was_lost()
+    {
+        var posts = 0;
+        var service = CreateService(request =>
+        {
+            if (request.Method == HttpMethod.Get)
+                return posts == 0 ? Json(HttpStatusCode.OK, """{"repositories":[]}""")
+                    : Json(HttpStatusCode.OK, """{"repositories":[{"id":"proj-002"}]}""");
+            posts++;
+            throw new HttpRequestException("Response lost after creation.");
+        }, out var settings);
+
+        Assert.Equal("not-registered", (await service.ReconcileProjectAsync("PROJ-002")).State);
+        Assert.Null(settings.Get("Agent Studio").QualityStudio?.RepositoryId);
+        var recovered = await service.ReconcileProjectAsync("PROJ-002");
+
+        Assert.Equal("registered", recovered.State);
+        Assert.Equal("proj-002", recovered.RepositoryId);
+        Assert.Equal(1, posts);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"repositories":[{}]}""")]
+    [InlineData("""{"repository":{"id":" "}}""")]
+    [InlineData("""[{"id":null}]""")]
+    public async Task Incomplete_lookup_defers_registration_and_archive_until_the_mapping_is_known(string reply)
+    {
+        var writes = 0;
+        var service = CreateService(request =>
+        {
+            if (request.Method != HttpMethod.Get) writes++;
+            return Json(HttpStatusCode.OK, reply);
+        }, out var settings, out var projects);
+
+        var active = await service.ReconcileProjectAsync("PROJ-002");
+        projects.SetArchived("PROJ-002", true);
+        var archived = await service.ReconcileProjectAsync("PROJ-002");
+
+        Assert.Equal(0, writes);
+        Assert.Equal("not-registered", active.State);
+        Assert.Null(active.RepositoryId);
+        Assert.Equal("archive-pending", archived.State);
+        Assert.Equal(archived, settings.Get("Agent Studio").QualityStudio);
+    }
+
+    [Fact]
     public async Task Adopts_existing_repository_by_external_reference()
     {
         var posts = 0;

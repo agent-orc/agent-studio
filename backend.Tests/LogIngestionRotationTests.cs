@@ -1,4 +1,6 @@
 using System.Text;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 
 using Xunit;
 
@@ -117,7 +119,12 @@ public sealed class LogIngestionRotationTests : IDisposable
         File.SetLastWriteTimeUtc(oldBus, DateTime.UtcNow.AddDays(-31));
         File.SetLastWriteTimeUtc(oldAuthority, DateTime.UtcNow.AddDays(-91));
 
-        Assert.Equal(2, CliOutputLogMaintenanceService.DeleteExpiredRuntimeFiles(_root, DateTimeOffset.UtcNow));
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _root,
+        }).Build();
+        var attempts = new AttemptAuthorityService(configuration, NullLogger<AttemptAuthorityService>.Instance);
+        Assert.Equal(2, CliOutputLogMaintenanceService.DeleteExpiredRuntimeFiles(_root, DateTimeOffset.UtcNow, attempts));
         Assert.False(File.Exists(oldBus));
         Assert.False(File.Exists(oldAuthority));
         Assert.True(File.Exists(newBus));

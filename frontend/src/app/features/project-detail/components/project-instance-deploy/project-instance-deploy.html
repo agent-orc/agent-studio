@@ -8,6 +8,26 @@
       <app-status-indicator [tone]="runTone()" [label]="runLabel()" [detail]="run()?.message" testId="instance-deploy-run-state" />
     </header>
 
+    @if (view.promotion; as promotion) {
+      <div class="instance-deploy__block" data-testid="prod-promotion">
+        <div class="instance-deploy__promotion-heading">
+          <h3>PROD promotion</h3>
+          <app-status-indicator [tone]="promotionStatus().tone" [label]="promotionStatus().label" />
+        </div>
+        @if (promotion.releaseId) {
+          <p>{{ promotion.releaseId }} @if (promotion.mode) { · {{ promotion.mode === 'team-member' ? 'Team decision' : promotion.mode === 'policy' ? 'Automatic policy' : 'Owner decision' }} }</p>
+        }
+        @if (promotion.reason) { <p class="instance-deploy__muted">{{ promotion.reason }}</p> }
+        <div class="instance-deploy__promotion-actions">
+          @if (promotion.decisionId) { <a [href]="'#/decisions/' + promotion.decisionId" data-testid="prod-promotion-decision">Promotion decision · {{ promotion.decisionId }}</a> }
+          @if (promotion.holdDecisionId) { <a [href]="'#/decisions/' + promotion.holdDecisionId" data-testid="prod-promotion-hold">Owner hold · {{ promotion.holdDecisionId }}</a> }
+          @else if (promotion.canManageHold) {
+            <button type="button" class="studio-button studio-button--secondary" [disabled]="holdBusy()" (click)="prepareHold.emit()">Manage owner hold</button>
+          }
+        </div>
+        @if (holdError(); as error) { <p role="alert">{{ error }}</p> }
+      </div>
+    }
     <div class="instance-deploy__grid">
       <div class="instance-deploy__block" data-testid="instance-deploy-live">
         <h3>Live release</h3>

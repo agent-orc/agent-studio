@@ -874,6 +874,20 @@ public sealed partial class TaskServerStore
         }
     }
 
+    // Claimed workers relay cases alongside the command evidence. Expire this transport copy
+    // while preserving the original digest for fenced, idempotent terminal report replay.
+    internal Task ExpireGateReportsAsync(CancellationToken ct)
+        => InWriteTransactionAsync(async (connection, transaction) =>
+        {
+            await ExecuteAsync(connection, """
+                UPDATE gate_attempts SET report_json=json_set(report_json,'$.commands',json((
+                    SELECT json_group_array(json_remove(value,'$.report')) FROM json_each(report_json,'$.commands'))))
+                WHERE reported_at < $cutoff AND report_json LIKE '%"report":%'
+                  AND EXISTS (SELECT 1 FROM json_each(report_json,'$.commands')
+                              WHERE json_type(value,'$.report') IS NOT NULL);
+                """, ct, transaction, ("$cutoff", Iso(UtcNow.AddDays(-FullCheckReport.DetailDays))));
+        }, ct);
+
     private static void ValidateGateReport(GatePlan plan, GateReport report)
     {
         if (GateRules.ReportViolation(plan, report) is { } violation)
@@ -982,7 +996,8 @@ public sealed partial class TaskServerStore
     {
         await using var command = Command(connection, """
             SELECT id, subject_id, attempt_number, state, executor_id, host_id, failure_classification,
-                   outcome, created_at, claimed_at, reported_at, cleaned_at, fence, deadline
+                   outcome, created_at, claimed_at, reported_at, cleaned_at, fence, deadline,
+                   execution_choice_json
               FROM gate_attempts WHERE id = $id;
             """, transaction, ("$id", id));
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -996,7 +1011,7 @@ public sealed partial class TaskServerStore
             Parse(reader.GetString(8)), reader.IsDBNull(9) ? null : Parse(reader.GetString(9)),
             reader.IsDBNull(10) ? null : Parse(reader.GetString(10)),
             reader.IsDBNull(11) ? null : Parse(reader.GetString(11)), reader.GetInt64(12),
-            reader.IsDBNull(13) ? null : Parse(reader.GetString(13)));
+            reader.IsDBNull(13) ? null : Parse(reader.GetString(13)), ReadExecutionChoice(reader, 14));
 
     private static async Task<GateLease> ReadGateLeaseAsync(SqliteConnection connection,
         SqliteTransaction transaction, string id, CancellationToken ct)
@@ -1022,7 +1037,8 @@ public sealed partial class TaskServerStore
         var attempts = new List<GateAttempt>();
         await using (var command = Command(connection, """
             SELECT id, subject_id, attempt_number, state, executor_id, host_id, failure_classification,
-                   outcome, created_at, claimed_at, reported_at, cleaned_at, fence, deadline
+                   outcome, created_at, claimed_at, reported_at, cleaned_at, fence, deadline,
+                   execution_choice_json
               FROM gate_attempts WHERE subject_id = $id ORDER BY attempt_number;
             """, transaction, ("$id", subjectId)))
         await using (var reader = await command.ExecuteReaderAsync(ct))

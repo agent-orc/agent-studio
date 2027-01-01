@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using AgentStudio.Pipeline;
 using AgentStudio.Runner;
 using AgentStudio.Tags;
@@ -108,6 +109,71 @@ public sealed class WatcherFixtureReplayTests : IDisposable
         var only = Assert.Single(cases);
         Assert.Equal(WatcherCaseStates.Open, only.State);
         Assert.Equal(1, only.SweepCount);
+    }
+
+    [Theory]
+    [InlineData(TaskStates.HumanReview, false, 0)]
+    [InlineData(TaskStates.HumanReview, true, 0)]
+    [InlineData(TaskStates.AutoReview, false, 1)]
+    [InlineData(TaskStates.Progress, false, 1)]
+    public async Task LaneStall_OnlyProposesForLanesThatNeedRepair(string lane, bool storedCase, int expectedProposals)
+    {
+        var stack = Build();
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.Zero));
+        var now = clock.GetUtcNow().UtcDateTime;
+        var facts = new OperationalStallSnapshot([], [], [], [], [],
+            [new(Project, lane, "AGT-123", now.AddHours(-25))], []);
+        var observation = Assert.Single(OperationalStallDetector.Detect(facts, new(), now));
+        Assert.Equal(lane == TaskStates.HumanReview, observation.WaitingForHumanDecision);
+        Assert.False(observation.RepairOwned);
+
+        WatcherHostedService Sweep(Stack services, WatcherSignalObservation signal) => new(
+            [new FixtureProbe([signal])], services.Engine, services.CaseStore, new WatcherEvidencePackBuilder(),
+            services.Analysis, services.Drafting, services.Activity, services.Contingent, services.Scanner,
+            services.Configuration, NullLogger<WatcherHostedService>.Instance, time: clock);
+
+        if (storedCase)
+        {
+            // Before the change this finding was eligible for proposals. Persist it
+            // below the threshold and reload it using a fresh store and engine.
+            await Sweep(stack, observation with { WaitingForHumanDecision = false })
+                .RunOnceAsync(stack.Options, CancellationToken.None);
+            Assert.Null(Assert.Single(stack.CaseStore.All(_root)).ProposalId);
+            stack = Build();
+        }
+
+        var sweep = Sweep(stack, observation);
+        var sweepCount = stack.Options.PersistenceSweepsBeforeProposal + 1;
+        for (var i = 0; i < sweepCount; i++)
+            await sweep.RunOnceAsync(stack.Options, CancellationToken.None);
+
+        var finding = Assert.Single(stack.CaseStore.All(_root));
+        Assert.Equal(sweepCount + (storedCase ? 1 : 0), finding.SweepCount);
+        Assert.Equal(finding.SweepCount, finding.OccurrenceCount);
+        Assert.Equal("warning", finding.Severity);
+        Assert.Equal(observation.SuggestedAction, finding.SuggestedAction);
+        if (lane == TaskStates.HumanReview)
+        {
+            Assert.Equal("Open the card and decide acceptance or integration.", finding.SuggestedAction);
+            Assert.Equal(WatcherCaseStates.Open, finding.State);
+            Assert.Null(finding.ProposalId);
+            Assert.Null(finding.ProposalJobId);
+        }
+        else
+        {
+            Assert.Equal(WatcherCaseStates.DecisionRequired, finding.State);
+            Assert.NotNull(finding.ProposalId);
+            Assert.NotNull(finding.ProposalJobId);
+        }
+
+        Assert.Equal(expectedProposals, stack.ProposalStore.All(_root).Count);
+        Assert.Equal(expectedProposals, stack.Scanner.ScanAllJobs().Count(x => x.State == TaskStates.Preparation));
+        var budget = stack.Contingent.GetSnapshot(_root, new(), now);
+        Assert.Equal(expectedProposals, budget.Day.ProposalsCreated);
+        Assert.Equal(expectedProposals, budget.Week.ProposalsCreated);
+        var activity = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance).Read(_watchPath);
+        Assert.Single(activity, x => x.Topic == "watcher-finding-raised");
+        Assert.Equal(expectedProposals, activity.Count(x => x.Topic == "watcher-decision-required"));
     }
 
     [Fact]

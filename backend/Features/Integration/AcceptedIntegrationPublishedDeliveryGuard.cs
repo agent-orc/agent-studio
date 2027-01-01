@@ -19,12 +19,12 @@ internal static class AcceptedIntegrationPublishedDeliveryGuard
         if (repo is null) return null;
         var published = PublishedAcceptanceTip(git, repo, branch, records[^1].IntegrationSha!, polling);
         if (published is null || records.Any(record =>
-                git.IsObservedDeliveryPublished(repo, record.IntegrationSha!, published, exactCommit: true))) return null;
+                git.IsObservedDeliveryPublished(repo, record.IntegrationSha!, published, exactCommit: true, publicationBranch: branch))) return null;
         // The sweep may only reopen a card after confirming the loss at origin.
         if (polling)
         {
             var confirmed = git.FetchPublishedIntegrationTip(repo, branch);
-            if (confirmed is null || records.Any(record => git.IsAncestor(repo, record.IntegrationSha!, confirmed)))
+            if (confirmed is null || records.Any(record => git.TryIsAncestor(repo, record.IntegrationSha!, confirmed) != false))
                 return null;
         }
         return $"The operator-accepted containing tree {records[^1].IntegrationSha} is no longer in published {branch}; publication was rewritten. The acceptance must return to Human Review.";
@@ -42,7 +42,7 @@ internal static class AcceptedIntegrationPublishedDeliveryGuard
         var external = ExternalPublishedVerificationStore.Read(job.WatchPath)
             .Where(record => IntegrationVerificationProjection.SameBranch(record.IntegrationBranch, branch)
                 && ReviewSubjectStore.IsValidResultSha(record.CandidateSha)
-                && git.IsObservedDeliveryPublished(repo, delivery!, record.CandidateSha, exactCommit: true))
+                && git.IsObservedCandidateDeliveryPublished(repo, delivery!, record.CandidateSha))
             .ToArray();
         if (records.Length == 0 && external.Length == 0) return false;
         var candidate = records.Select(record => record.IntegrationSha!)
@@ -50,9 +50,9 @@ internal static class AcceptedIntegrationPublishedDeliveryGuard
             .First();
         var published = PublishedAcceptanceTip(git, repo, branch, candidate, polling);
         return published is not null && (records.Any(record =>
-                   git.IsObservedDeliveryPublished(repo, record.IntegrationSha!, published, exactCommit: true))
+                   git.IsObservedDeliveryPublished(repo, record.IntegrationSha!, published, exactCommit: true, publicationBranch: branch))
             || external.Any(record =>
-                   git.IsObservedDeliveryPublished(repo, record.CandidateSha, published, exactCommit: true)));
+                   git.IsObservedDeliveryPublished(repo, record.CandidateSha, published, exactCommit: true, publicationBranch: branch)));
     }
 
     private static string? PublishedAcceptanceTip(GitService git, string repo, string branch,
@@ -75,14 +75,14 @@ internal static class AcceptedIntegrationPublishedDeliveryGuard
             && IntegrationVerificationProjection.SameBranch(item.IntegrationBranch, branch));
     }
 
-    internal static string? CurrentDeliverySha(TaskInfo job)
+    internal static string? CurrentDeliverySha(TaskInfo job, bool includeCompletionClaim = true)
     {
         var resolved = DeliveryRefResolver.Resolve(job.Id, job.FolderPath).ExpectedResultSha;
         if (ReviewSubjectStore.IsValidResultSha(resolved)) return resolved;
         var subject = ReviewSubjectStore.Read(job.FolderPath)?.ResultSha;
         return ReviewSubjectStore.IsValidResultSha(subject)
             ? subject
-            : job.CompletionClaim?.ResultSha;
+            : includeCompletionClaim ? job.CompletionClaim?.ResultSha : null;
     }
 
     /// <summary>
@@ -100,7 +100,9 @@ internal static class AcceptedIntegrationPublishedDeliveryGuard
     {
         var record = IntegrationVerificationStore.Read(job.FolderPath);
         return record is not null && IntegrationVerificationProjection.CarriesVerifiedDelivery(
-            record, branch, context.Delivery, sha => git.IsAncestor(context.Repo, sha, context.Published),
+            record, branch, context.Delivery,
+            sha => git.IsObservedDeliveryPublished(context.Repo, sha, context.Published,
+                exactCommit: true, publicationBranch: branch),
             sha => git.GetNetChangeSource(context.Repo, sha));
     }
 
@@ -143,6 +145,8 @@ internal static class AcceptedIntegrationPublishedDeliveryGuard
     public static bool KeepCompleted(TaskInfo job, string branch, string? failureCode, GitService? git,
         AgentMessageBusBridge? bus, ILogger logger, bool recoveryMerge = false)
     {
+        if (job.State == TaskStates.Completed && failureCode == AcceptedIntegrationFailureCodes.ServerCheckoutDamaged)
+            return true;
         if (recoveryMerge && KeepCompletedAfterRecoveryMerge(job, branch, failureCode, git, logger)) return true;
         if (job.State != TaskStates.Completed || git is null ||
             failureCode is not (AcceptedIntegrationFailureCodes.BranchSyncFailed or

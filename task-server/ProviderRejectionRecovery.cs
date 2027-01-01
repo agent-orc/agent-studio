@@ -245,9 +245,11 @@ public sealed partial class TaskServerStore
             string.Equals(item.CliType, provider, StringComparison.OrdinalIgnoreCase)
             && string.Equals(item.From, model, StringComparison.OrdinalIgnoreCase));
         ProviderModelFallback? crossProvider = null;
-        ProviderModelFallback? crossProviderSibling = null;
+        var crossProviderSiblings = new List<ProviderModelFallback>();
         // The versioned policy declares the same-class Anthropic route,
-        // including the Opus route for the Sol high floor.
+        // including the Opus route for the Sol high floor. Its declared
+        // siblings follow for two steps: the host-release sibling (5.6 to 5.5
+        // on Claude Code below 2.1.354) and the refusal sibling after it.
         if (string.Equals(provider, "codex", StringComparison.OrdinalIgnoreCase)
             && (model == "gpt-5.6-sol" || CodexRoutingPolicy.IsSupersededSolPreference(model)
                 || CodexRoutingPolicy.IsGpt62(model)))
@@ -259,20 +261,28 @@ public sealed partial class TaskServerStore
                     "model-capacity-equivalent", "claude",
                     ThinkingRank(thinking) >= ThinkingRank(equivalent.ThinkingLevel)
                         ? thinking : equivalent.ThinkingLevel);
-                var equivalentSibling = policy.ProviderRejectionFallbacks.FirstOrDefault(item =>
-                    item.CliType == crossProvider.CliType && item.From == crossProvider.To);
-                if (equivalentSibling is not null)
-                    crossProviderSibling = crossProvider with { To = equivalentSibling.To };
+                var from = crossProvider.To;
+                for (var step = 0; step < 2; step++)
+                {
+                    var equivalentSibling = policy.ProviderRejectionFallbacks.FirstOrDefault(item =>
+                        item.CliType == crossProvider.CliType && item.From == from);
+                    if (equivalentSibling is null) break;
+                    crossProviderSiblings.Add(crossProvider with { To = equivalentSibling.To });
+                    from = equivalentSibling.To;
+                }
             }
         }
-        return ProviderRejectionFallbackRoutes.Candidates(provider, false,
+        var routes = new List<ProviderModelFallback>(ProviderRejectionFallbackRoutes.Candidates(provider, false,
             sibling is null ? null : sibling with
             {
                 ThinkingLevel = CodexRoutingPolicy.IsGpt62(sibling.To)
                     ? CodexRoutingPolicy.ResolveThinkingLevel(thinking) : thinking,
                 Reason = "model-capacity-sibling"
             },
-            crossProvider, crossProviderSibling);
+            crossProvider, crossProviderSiblings.FirstOrDefault()));
+        for (var index = 1; index < crossProviderSiblings.Count; index++)
+            routes.Add(crossProviderSiblings[index]);
+        return routes;
     }
 
     private static string DescribeProviderRejection(ProviderRequestRejection rejection)

@@ -22,7 +22,12 @@ internal static class Program
           --edges <file>           Write area-to-area reference counts as CSV.
           --edges-scope <scope>    production (default), tests, or all.
 
-        Exit code 0 when every test file has a target project, 1 when files are
+        Measure backend cut-plan data:
+          dotnet run --project tools/dependency-map/src -- measure-production
+            --inputs <file> --project-dir <dir> --repo <dir> --out <dir>
+            [--generators] [--threads <count>] [--consumers <name=file,...>]
+
+        Test planning exits with code 0 when every test file has a target project, 1 when files are
         unplaced, 2 for invalid arguments or a solution that cannot be loaded.
         """;
 
@@ -34,6 +39,9 @@ internal static class Program
         Options options;
         try
         {
+            if (args is ["measure-production", .. var measurementArgs])
+                return Production.ProductionMeasurement.Run(measurementArgs);
+
             options = Options.Parse(args);
         }
         catch (ArgumentException error)

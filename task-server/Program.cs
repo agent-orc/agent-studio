@@ -16,6 +16,9 @@ if (RuntimeAssetProbe.TryRun(args, typeof(Program).Assembly, out var runtimeAsse
 if (args.Length > 0 && args[0] == "attempt-credentials")
     return await AgentStudio.TaskServer.AttemptCredentials.AttemptCredentialImportCommand.RunAsync(args[1..], default);
 
+if (args is ["kubernetes-fixture", .. var fixtureArgs])
+    return await AgentStudio.TaskServer.Execution.KubernetesFixtureCommand.RunAsync(fixtureArgs);
+
 if (args is ["root-key", .. var rootKeyArgs])
     return AttemptRootKeyCommand.Run(rootKeyArgs, Console.Out, Console.Error);
 
@@ -95,8 +98,13 @@ if (!string.IsNullOrWhiteSpace(taskServerSection[nameof(TaskServerOptions.QuotaA
 }
 builder.Services.AddSignalR();
 // The contributor lane check reads the same single property the binder binds.
-builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.AllowDuplicateProperties = false);
+builder.Services.ConfigureHttpJsonOptions(options =>
+{
+    options.SerializerOptions.AllowDuplicateProperties = false;
+    options.SerializerOptions.TypeInfoResolver = TeamMemberDataNames.ApiResolver;
+});
 builder.Services.AddSingleton<IResultFinalizationSummaryGenerator, ApplicationResultFinalizationSummaryGenerator>();
+builder.Services.AddSingleton<CodexRunsPerSignInCache>();
 builder.Services.AddSingleton<TaskServerStore>();
 builder.Services.AddSingleton<ITokenPricing, TokenEconomyPriceProvider>();
 builder.Services.AddSingleton<ModelCallStore>();
@@ -122,12 +130,14 @@ builder.Services.AddHttpClient("github-app", client => client.Timeout = TimeSpan
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton<AgentStudio.TaskServer.Contracts.GitHubApp.IGitHubAppVault, AttemptRootGitHubAppVault>();
 builder.Services.AddSingleton<AgentStudio.TaskServer.Contracts.GitHubApp.IRegisteredRepositoryCatalog, TaskServerRepositoryCatalog>();
+builder.Services.AddSingleton(new HostedRepositoryCredentials(
+    builder.Configuration["HostedGit:BaseUrl"], builder.Configuration["HostedGit:KeyFile"], TimeProvider.System));
 builder.Services.AddSingleton(services => new AgentStudio.TaskServer.Contracts.GitHubApp.GitHubAppBroker(
     new AgentStudio.TaskServer.Contracts.GitHubApp.GitHubAppClient(
         services.GetRequiredService<IHttpClientFactory>().CreateClient("github-app"), TimeProvider.System),
     services.GetRequiredService<AgentStudio.TaskServer.Contracts.GitHubApp.IGitHubAppVault>(),
     services.GetRequiredService<AgentStudio.TaskServer.Contracts.GitHubApp.IRegisteredRepositoryCatalog>(),
-    TimeProvider.System));
+    TimeProvider.System, services.GetRequiredService<HostedRepositoryCredentials>()));
 builder.Services.AddHostedService<GitHubAppVisibilityRefreshService>();
 builder.Services.AddSingleton<RuntimeCapacitySettingsService>();
 builder.Services.AddSingleton<HostProjectPolicyService>();
@@ -179,6 +189,8 @@ await using var app = builder.Build();
 var attemptKeyDataDirectory = app.Services.GetRequiredService<IOptions<TaskServerOptions>>().Value.ResolveDataDirectory();
 using var attemptKeyLease = RootKeyRotation.Lock(attemptKeyDataDirectory, exclusive: false);
 new RootKeyRotation(EncryptedAttemptRootSecretStore.DirectoryFor(attemptKeyDataDirectory)).RequireIdle();
+if (command.Kind == TaskServerCommandKind.Serve)
+    app.Services.GetRequiredService<IOptions<TaskServerOptions>>().Value.ValidateInstallationEnvironment();
 if (command.Kind == TaskServerCommandKind.Serve && modelRouteAdmissionEnabled)
     app.Services.GetRequiredService<IOptions<TaskServerOptions>>().Value.ValidateModelRouteAdmission();
 if (command.Kind == TaskServerCommandKind.WorkspaceGit)

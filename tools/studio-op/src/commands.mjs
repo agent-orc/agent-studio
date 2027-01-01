@@ -1,7 +1,7 @@
 import { submitBatch } from './batches.mjs';
 import fs from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { evaluateAcceptance } from './accept-policy.mjs';
+import { acceptanceVerdict } from './accept-policy.mjs';
 import { positiveInteger, required, usage } from './args.mjs';
 import { credentialStatus, describeToken, inspectCredential, isTokenShaped } from './credential.mjs';
 import { ARTICLE_KINDS, MAX_BODY_BYTES, articlePath, parseArticle, parseSource, scopeOf, slugOf } from './magazine.mjs';
@@ -12,6 +12,7 @@ import { serveAgent } from './agent.mjs';
 import { watchDecisions } from './watch.mjs';
 import { hostCommands } from './hosts.mjs';
 import { cardCommands } from './card-ops.mjs';
+import { cardLink } from './card-link.mjs';
 
 const enc = encodeURIComponent;
 const MAX_TEXT_BYTES = 256 * 1024;
@@ -158,6 +159,13 @@ function card1(positionals, what = 'card') {
   return card;
 }
 
+/** How the accept receipt names the evidence: build and tests, or the docs-only class (AGT-5228). */
+function evidenceText(evidence) {
+  return evidence.evidenceClass === 'docs-only'
+    ? 'evidence class docs-only (no build/test gate applies)'
+    : `build and tests ${evidence.buildTests}`;
+}
+
 function lines(...parts) {
   return parts.flat().filter(part => part !== null && part !== undefined && part !== '').join('\n');
 }
@@ -234,9 +242,11 @@ export const COMMANDS = {
         ? [credential.mode && `mode ${credential.mode}`, permissions,
           credential.ownedByUser === false && 'owned by another user'].filter(Boolean).join(', ')
         : 'missing';
-      const data = { credential, server, session, access, asksOwner: asked, levelSwitch: access?.switch ?? LEVEL_SWITCH,
+      const profile = { name: ctx.config.profile ?? null, clientId: ctx.config.clientId ?? 'local-default', configFile: ctx.configFile };
+      const data = { profile, credential, server, session, access, asksOwner: asked, levelSwitch: access?.switch ?? LEVEL_SWITCH,
         refusedRoutes: REFUSED_ROUTES, ownerKeeps: OWNER_KEEPS, securityModel: 'docs/security-model/index.html' };
       return { exitCode, ok: exitCode === EXIT.OK, data, text: lines(
+        profile.name ? `Profile:     ${profile.name} (client id ${profile.clientId}, ${profile.configFile})` : null,
         `Studio:      ${ctx.url}`,
         `Credential:  ${credential.file} (${fileStatus})`,
         credential.prefix ? `Token:       ${credential.kind}, prefix ${credential.prefix}${credential.id ? `, id ${credential.id}` : ''}, bound to ${credential.origin}` : null,
@@ -343,9 +353,12 @@ export const COMMANDS = {
         throw usage('invalid-option', '--run-intent must be revoke or steer.');
       const reason = archive ? archiveReason(options)
         : options.reason !== undefined ? checkedText(options.reason, 'reason') : undefined;
+      const subject = await readCard(ctx, card, options.project);
+      const link = cardLink(ctx.configuredOrigin, subject.key || subject.id);
       const answer = await cardWrite(ctx, card, options.project, 'POST', '/move',
         { targetState: lane, runIntent: options.runIntent, reason });
-      return { data: { card, lane, answer }, text: `Moved ${card} to ${lane}.` };
+      // The Studio may say what the move could not do, for example stop a merge that has started.
+      return { data: { card, lane, answer, link, ...(answer?.message ? { notice: answer.message } : {}) } };
     },
   },
 
@@ -392,10 +405,11 @@ export const COMMANDS = {
       if (options.noWait) throw usage('invalid-option', '--no-wait applies to --batch only.');
       const card = card1(positionals);
       const subject = await readCard(ctx, card, options.project);
+      const link = cardLink(ctx.configuredOrigin, subject.key || subject.id);
       // The dedicated route reads the review artifacts fresh, not the board's cached projection.
       const projection = await ctx.client.request('GET', cardPath(card, '/review-projection'),
         { query: { project: options.project ?? subject.projectName } });
-      const verdict = evaluateAcceptance(subject, projection);
+      const verdict = acceptanceVerdict(subject, projection);
       if (!verdict.acceptable)
         throw new OperationError('accept-refused',
           `${card} stays with the Owner: ${verdict.reasons.map(reason => reason.code).join(', ')}.`,
@@ -420,14 +434,15 @@ export const COMMANDS = {
         logEntry = await ctx.client.request('POST', '/api/operator/log', { body: {
           project, kind: 'did', cardKeys: [subject.key ?? card], auditIds: [],
           text: checkedText(`Accepted ${subject.key ?? card} as the operator verdict (OA-D5): review ${evidence.attemptId} `
-            + `outcome ${evidence.outcome}, build and tests ${evidence.buildTests}, no open decision.`
+            + `outcome ${evidence.outcome}, ${evidenceText(evidence)}, no open decision.`
             + (options.reason ? ` ${options.reason}` : ''), 'reason') } });
       } catch (error) {
         logError = error.code;
         ctx.output.note(`Accepted, but the operator log entry failed (${error.code}). Append it with studio-op log append.`);
       }
-      return { data: { card, accepted: true, evidence, answer, logEntry, logError },
-        text: `Accepted ${card} as the operator verdict: review ${evidence.attemptId} ${evidence.outcome}, build and tests ${evidence.buildTests}.` };
+      return { data: { card, accepted: true, evidence, answer, logEntry, logError, link },
+        text: `Accepted ${card} as the operator verdict: review ${evidence.attemptId} ${evidence.outcome}, ${evidenceText(evidence)}.`
+          + (link ? ` ${link}` : '') };
     },
   },
 
@@ -656,7 +671,7 @@ export const COMMANDS = {
   // AGT-3647 drain and resume; AGT-4781 hosts, host set, host reprobe and runner names.
   ...hostCommands,
 
-  // AGT-4782: attempts, park, unpark, brief, delete and summary of one card.
+  // AGT-4782: attempts, park, unpark, brief, delete and summary of one card; AGT-5029: exclusive; AGT-5422: improvement.
   ...cardCommands,
 
   log: {
@@ -689,7 +704,7 @@ export const COMMANDS = {
 
   'magazine publish': {
     summary: 'Publish or refresh a magazine article from a Markdown file with front matter.',
-    spec: { scope: 'string', slug: 'string', persona: 'string' },
+    spec: { scope: 'string', slug: 'string', teamMember: 'string' },
     async run(ctx, positionals, options) {
       const [file] = positionals;
       if (!file) throw usage('missing-argument', 'Name the article file, for example digest.md.');
@@ -703,7 +718,7 @@ export const COMMANDS = {
       if (!fields.title) throw usage('front-matter-invalid', 'The front matter needs a title.');
       if (!ARTICLE_KINDS.includes(fields.kind)) throw usage('front-matter-invalid', `The kind is ${ARTICLE_KINDS.join(', ')}.`);
       const article = { title: fields.title, summary: fields.summary ?? '', kind: fields.kind, body,
-        persona: options.persona ?? fields.persona ?? null, sources: (fields.sources ?? []).map(parseSource) };
+        teamMember: options.teamMember ?? fields.teamMember ?? null, sources: (fields.sources ?? []).map(parseSource) };
 
       // Read the current revision first and send it, so one call refreshes the
       // article; a writer that came in between makes Studio answer 409.

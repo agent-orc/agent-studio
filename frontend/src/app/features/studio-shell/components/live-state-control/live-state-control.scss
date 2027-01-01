@@ -1,0 +1,92 @@
+@use '../../../../../styles/mixins' as m;
+@include m.action-buttons;
+
+:host {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+// One frame only: the status indicator draws the state; the button adds no border.
+.live-state__trigger {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--studio-shell-control-h);
+  padding: var(--studio-spacing-0) var(--studio-spacing-1);
+  border: 0;
+  border-radius: var(--studio-shell-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover { background: var(--studio-bg-hover); }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}
+
+.live-state__backdrop {
+  position: fixed;
+  z-index: 60;
+  inset: 0;
+}
+
+.live-state__panel {
+  position: absolute;
+  z-index: 61;
+  top: calc(100% + var(--studio-spacing-2));
+  // The button sits right of the search, so the panel opens leftwards.
+  right: 0;
+  display: grid;
+  gap: var(--studio-spacing-3);
+  width: max-content;
+  min-width: 280px;
+  max-width: min(400px, calc(100vw - 32px));
+  padding: var(--studio-spacing-3);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-action-radius-sm);
+  background: var(--studio-bg-surface);
+  box-shadow: var(--studio-shadow-pop);
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-sm);
+  white-space: normal;
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}
+
+.live-state__facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  margin: var(--studio-spacing-0);
+
+  dt { color: var(--studio-fg-dim); }
+
+  dd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--studio-spacing-1);
+    min-width: 0;
+    margin: var(--studio-spacing-0);
+    color: var(--studio-fg-strong);
+    overflow-wrap: anywhere;
+  }
+}
+
+.live-state__mono { font-family: var(--font-mono); }
+.live-state__hint { color: var(--studio-fg-dim); }
+.live-state__line,
+.live-state__hint--line { flex-basis: 100%; }
+
+.live-state__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+}
+
+.live-state__update { display: inline-flex; }

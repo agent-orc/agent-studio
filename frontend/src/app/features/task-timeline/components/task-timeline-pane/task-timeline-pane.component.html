@@ -37,6 +37,16 @@
     </section>
   }
 
+  @if (decisionLoadFailed()) {
+    <p role="status">Decision records could not be loaded.</p>
+  }
+  @if (decisions().length) {
+    <section class="tl-decisions" aria-label="Decision records">
+      @for (record of decisions(); track record.id) {
+        <app-decision-summary [record]="record" />
+      }
+    </section>
+  }
   @if (hasEvents()) {
     <ol class="tl-list" data-testid="timeline-list">
       @for (event of displayEvents(); track eventIdentity(event)) {
@@ -61,6 +71,13 @@
             @if (event.details?.['selectionEventId']; as selectionEventId) {
               <a [href]="selectionViewHref(event)" data-testid="timeline-selection-link"
                  [attr.aria-label]="'View model selection event ' + selectionEventId">View model selection</a>
+            }
+            @if (decisionRecordLink(event); as record) {
+              <a [href]="record.href" data-testid="timeline-decision-record-link">Decision record {{ record.id }}</a>
+            }
+            @if (event.details?.['designDecisionReason']; as reason) {
+              <p class="tl-item__gap">{{ reason }} @for (id of designDecisionIds(event); track id) {
+                <a [href]="'#/decisions/' + id">View {{ id }}</a> }</p>
             }
             @if (isSteeringEvent(event.kind)) {
               @if (steeringInfo(event); as steer) {

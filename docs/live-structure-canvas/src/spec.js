@@ -1,4 +1,4 @@
-// View specification for persona assessments (structure-view-spec/v1).
+// View specification for team member assessments (structure-view-spec/v1).
 // A model call returns this declarative document; the generic renderer draws
 // it. It carries no code, markup or styles. The schema below is the single
 // source: build.mjs writes it to schema/ and validate() enforces it, plus the
@@ -14,14 +14,14 @@
     $schema: 'https://json-schema.org/draft/2020-12/schema',
     $id: 'https://agent-studio.local/schemas/structure-view-spec.v1.schema.json',
     title: 'Structure view specification v1',
-    description: 'Declarative assessment a persona returns for the live structure canvas. Plain text only; no code, markup or styles.',
+    description: 'Declarative assessment a team member returns for the live structure canvas. Plain text only; no code, markup or styles.',
     type: 'object', additionalProperties: false,
-    required: ['schemaVersion', 'id', 'revision', 'persona', 'createdAt', 'model', 'confidence', 'factsUsed', 'headline'],
+    required: ['schemaVersion', 'id', 'revision', 'team-member', 'createdAt', 'model', 'confidence', 'factsUsed', 'headline'],
     properties: {
       schemaVersion: { const: 'structure-view-spec/v1' },
       id,
       revision: { type: 'integer', minimum: 1 },
-      persona: { type: 'object', additionalProperties: false, required: ['id', 'role', 'title'],
+      teamMember: { type: 'object', additionalProperties: false, required: ['id', 'role', 'title'],
         properties: { id, role: { enum: ['operations', 'reliability', 'cost', 'security', 'quality'] }, title: safeText(60) } },
       createdAt: { type: 'string', format: 'date-time' },
       model: { type: 'object', additionalProperties: false, required: ['capabilityClass'],

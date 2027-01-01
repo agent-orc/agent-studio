@@ -74,7 +74,13 @@ public sealed class MonolithOrchestrationStore
     private readonly OrchestrationRolloutStore? _rollout;
     private readonly ILogger<MonolithOrchestrationStore> _logger;
     private readonly ConcurrentDictionary<string, byte> _waitingForCard = new(StringComparer.Ordinal);
+    // Terminal entries in a file-backed store retain metadata only. ReadOccurrence
+    // restores the full record for callers that return it or need to write it back.
     private readonly Dictionary<string, MonolithOrchestrationOccurrence> _runs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, MonolithOrchestrationOccurrence> _openRuns = new(StringComparer.Ordinal);
+    // ValueTuple's default comparer matches Claim's original UpdatedAt and RunId sort.
+    private readonly Dictionary<OrchestrationStage, SortedSet<(DateTime At, string RunId)>> _pending = [];
+    private readonly SortedSet<(DateTime At, string RunId)> _leased = [];
     private long _nextCreationSequence;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _completionGates = new(StringComparer.Ordinal);
     private int _applyingRecoveryPasses;
@@ -145,9 +151,8 @@ public sealed class MonolithOrchestrationStore
     public void SupersedeCard(string projectId, string taskId, string? observedState)
     {
         MonolithOrchestrationOccurrence[] open;
-        lock (_gate) open = _runs.Values.Where(item => item.Run.ProjectId == projectId
-            && item.Run.TaskId == taskId && IsLaneDecision(item) && !item.Shadow
-            && item.Run.Status is ("pending" or "leased" or "applying")).ToArray();
+        lock (_gate) open = _openRuns.Values.Where(item => item.Run.ProjectId == projectId
+            && item.Run.TaskId == taskId && IsLaneDecision(item) && !item.Shadow).ToArray();
         foreach (var item in open)
             Supersede(item.Run.RunId, observedState, reason: "card-moved");
     }
@@ -158,14 +163,13 @@ public sealed class MonolithOrchestrationStore
         lock (_gate) return _runs.Values.Where(item => item.Run.ProjectId == projectId
                 && item.AuthorityAttemptId == attemptId && IsLaneDecision(item) && !item.Shadow)
             .OrderBy(item => item.CreationSequence).ThenBy(item => item.Run.CreatedAt)
-            .ThenBy(item => item.Run.RunId, StringComparer.Ordinal).ToArray();
+            .ThenBy(item => item.Run.RunId, StringComparer.Ordinal).Select(ReadOccurrence).ToArray();
     }
 
     public IReadOnlyList<string> OpenLaneDecisionIds(string projectId, string taskId)
     {
-        lock (_gate) return _runs.Values.Where(item => item.Run.ProjectId == projectId
-            && item.Run.TaskId == taskId && IsLaneDecision(item) && !item.Shadow
-            && item.Run.Status is ("pending" or "leased" or "applying"))
+        lock (_gate) return _openRuns.Values.Where(item => item.Run.ProjectId == projectId
+            && item.Run.TaskId == taskId && IsLaneDecision(item) && !item.Shadow)
             .Select(item => item.Run.RunId).ToArray();
     }
 
@@ -202,8 +206,7 @@ public sealed class MonolithOrchestrationStore
                 Lease = item.Lease is null ? null : item.Lease with { Status = "cancelled" },
                 Run = item.Run with { Status = "cancelled", UpdatedAt = now, CompletedAt = now },
             };
-            Save(item);
-            _runs[runId] = item;
+            Persist(item);
         }
         if (_applier is IOrchestrationSupersessionAudit audit)
             audit.RecordSuperseded(item, observedState);
@@ -224,8 +227,7 @@ public sealed class MonolithOrchestrationStore
                 Lease = item.Lease is null ? null : item.Lease with { Status = "failed" },
                 Run = item.Run with { Status = "failed", UpdatedAt = now, CompletedAt = now },
             };
-            Save(item);
-            _runs[runId] = item;
+            Persist(item);
         }
     }
 
@@ -252,9 +254,9 @@ public sealed class MonolithOrchestrationStore
         Directory.CreateDirectory(directory);
         foreach (var file in Directory.EnumerateFiles(directory, "orch_*.json"))
         {
-            var occurrence = JsonSerializer.Deserialize<MonolithOrchestrationOccurrence>(File.ReadAllText(file), Json)
-                ?? throw new InvalidDataException($"Orchestration occurrence is empty: {file}");
-            _runs.Add(occurrence.Run.RunId, occurrence);
+            var occurrence = ReadFile(file);
+            _runs.Add(occurrence.Run.RunId, InMemoryRecord(occurrence));
+            AddOpenRun(occurrence);
             _nextCreationSequence = Math.Max(_nextCreationSequence, occurrence.CreationSequence);
         }
     }
@@ -273,6 +275,7 @@ public sealed class MonolithOrchestrationStore
             var existing = _runs.Values.FirstOrDefault(value => value.IdempotencyKey == idempotencyKey);
             if (existing is not null)
             {
+                existing = ReadOccurrence(existing);
                 if (existing.Run.ProjectId != projectId || existing.Run.TaskId != taskId
                     || existing.Run.CurrentStage != stage
                     || existing.ExpectedSourceState != expectedSourceState
@@ -302,8 +305,7 @@ public sealed class MonolithOrchestrationStore
                         EngineReceipt = null,
                         CancellationReason = null,
                     };
-                    Save(existing);
-                    _runs[existing.Run.RunId] = existing;
+                    Persist(existing);
                 }
                 return existing.Run;
             }
@@ -318,8 +320,7 @@ public sealed class MonolithOrchestrationStore
                     run.RunId, idempotencyKey, payloadJson, monolithAction,
                     monolithReason ?? string.Empty,
                     $"orchestration-decisions:{OrchestrationRolloutStore.LibraryVersion}:monolith"));
-            Save(occurrence);
-            _runs.Add(run.RunId, occurrence);
+            Persist(occurrence);
             return run;
         }
     }
@@ -391,19 +392,17 @@ public sealed class MonolithOrchestrationStore
         }
     }
 
-    public OrchestrationRunDto? Get(string runId)
-    {
-        lock (_gate) return _runs.GetValueOrDefault(runId)?.Run;
-    }
+    public OrchestrationRunDto? Get(string runId) => GetOccurrence(runId)?.Run;
 
     public MonolithOrchestrationOccurrence? GetOccurrence(string runId)
     {
-        lock (_gate) return _runs.GetValueOrDefault(runId);
+        lock (_gate) return _runs.TryGetValue(runId, out var item) ? ReadOccurrence(item) : null;
     }
 
     public OrchestrationRunDto? GetByIdempotencyKey(string key)
     {
-        lock (_gate) return _runs.Values.FirstOrDefault(item => item.IdempotencyKey == key)?.Run;
+        lock (_gate) return _runs.Values.Where(item => item.IdempotencyKey == key)
+            .Select(item => ReadOccurrence(item).Run).FirstOrDefault();
     }
 
     /// <summary>
@@ -421,8 +420,7 @@ public sealed class MonolithOrchestrationStore
             if (item.MonolithReceipt is not null || item.ShadowResolution is not null) return;
             item = item with { MonolithIntent = MonolithDecisionReceipt(item, action, reason),
                 MonolithIntentTarget = targetState };
-            Save(item);
-            _runs[runId] = item;
+            Persist(item);
         }
     }
 
@@ -434,8 +432,7 @@ public sealed class MonolithOrchestrationStore
             var item = Required(runId);
             if (item.MonolithIntent is null) return;
             item = item with { MonolithIntent = null, MonolithIntentTarget = null };
-            Save(item);
-            _runs[runId] = item;
+            Persist(item);
         }
     }
 
@@ -450,8 +447,7 @@ public sealed class MonolithOrchestrationStore
             {
                 item = item with { MonolithReceipt = item.MonolithIntent ?? MonolithDecisionReceipt(item, action, reason),
                     MonolithIntent = null, MonolithIntentTarget = null };
-                Save(item);
-                _runs[runId] = item;
+                Persist(item);
             }
             // A replay compares too: the receipt may have been saved by a call
             // that stopped before its comparison. Compare counts an occurrence once.
@@ -475,7 +471,7 @@ public sealed class MonolithOrchestrationStore
     public IReadOnlyList<MonolithOrchestrationOccurrence> UnrecordedShadowOutcomes()
     {
         lock (_gate) return _runs.Values.Where(item => item.Shadow && item.MonolithReceipt is null
-            && item.ShadowResolution is null && item.Run.Status != "cancelled").ToArray();
+            && item.ShadowResolution is null && item.Run.Status != "cancelled").Select(ReadOccurrence).ToArray();
     }
 
     /// <summary>
@@ -498,8 +494,7 @@ public sealed class MonolithOrchestrationStore
             {
                 item = item with { MonolithReceipt = item.MonolithIntent,
                     MonolithIntent = null, MonolithIntentTarget = null };
-                Save(item);
-                _runs[runId] = item;
+                Persist(item);
                 CompareShadow(item);
                 return;
             }
@@ -509,8 +504,7 @@ public sealed class MonolithOrchestrationStore
                 item.CreationSequence);
             item = item with { ShadowResolution = "monolith-outcome-unverified",
                 MonolithIntent = null, MonolithIntentTarget = null };
-            Save(item);
-            _runs[runId] = item;
+            Persist(item);
         }
     }
 
@@ -568,16 +562,34 @@ public sealed class MonolithOrchestrationStore
 
     public IReadOnlyList<OrchestrationRunDto> List(string? projectId, string? status)
     {
-        lock (_gate) return _runs.Values.Select(item => item.Run)
-            .Where(run => (projectId is null || run.ProjectId == projectId)
-                && (status is null || run.Status == status))
-            .OrderBy(run => run.CreatedAt).ThenBy(run => run.RunId).ToArray();
+        MonolithOrchestrationOccurrence[] records;
+        lock (_gate) records = FilterRuns(projectId, status).ToArray();
+        return records.Select(item => ReadOccurrence(item).Run).ToArray();
+    }
+
+    // These readers use run identity and state, so they can work from the in-memory metadata.
+    internal OrchestrationRunDto[] ListRunMetadata(string? projectId, string? status)
+    {
+        lock (_gate) return FilterRuns(projectId, status).Select(item => item.Run).ToArray();
+    }
+
+    private IEnumerable<MonolithOrchestrationOccurrence> FilterRuns(string? projectId, string? status)
+        => (status is "pending" or "leased" or "applying" ? _openRuns.Values : _runs.Values)
+            .Where(item => (projectId is null || item.Run.ProjectId == projectId)
+                && (status is null || item.Run.Status == status))
+            .OrderBy(item => item.Run.CreatedAt).ThenBy(item => item.Run.RunId);
+
+    internal (string RunId, string ProjectId, string TaskId, string ApplicationFailure)[] FailedApplications()
+    {
+        lock (_gate) return FilterRuns(null, "failed")
+            .Where(item => item.ApplicationFailure is not null)
+            .Select(item => (item.Run.RunId, item.Run.ProjectId, item.Run.TaskId, item.ApplicationFailure!))
+            .ToArray();
     }
 
     public IReadOnlyList<MonolithOrchestrationOccurrence> WaitingOccurrences()
     {
-        lock (_gate) return _runs.Values.Where(item => item.Claimable && !item.Shadow
-            && item.Run.Status is ("pending" or "leased" or "applying")).ToArray();
+        lock (_gate) return _openRuns.Values.Where(item => item.Claimable && !item.Shadow).ToArray();
     }
 
     public bool CanBlockCard(string runId, string projectId, string taskId, string state)
@@ -589,7 +601,7 @@ public sealed class MonolithOrchestrationStore
                 || item.ExpectedSourceState != state || item.Shadow) return false;
             if (item.Run.Status is "pending" or "leased" or "applying") return true;
             // An applied active choice can still hold the card for an operator ask.
-            return item.Run.Status == "completed" && item.Completion?.OutputJson is { } output
+            return item.Run.Status == "completed" && ReadOccurrence(item).Completion?.OutputJson is { } output
                 && (item.Profile == "CodingCompletion" || output.Contains("activeChoice", StringComparison.Ordinal));
         }
     }
@@ -604,7 +616,7 @@ public sealed class MonolithOrchestrationStore
     /// The newest occurrence of <paramref name="profile"/> for each card. A
     /// cancelled preparation never applied a decision and is not counted.
     /// </summary>
-    public IReadOnlyList<MonolithOrchestrationOccurrence> NewestPerTask(string profile)
+    internal IReadOnlyList<MonolithOrchestrationOccurrence> NewestMetadataPerTask(string profile)
     {
         lock (_gate) return _runs.Values
             .Where(item => item.Profile == profile && item.Run.Status != "cancelled")
@@ -632,8 +644,7 @@ public sealed class MonolithOrchestrationStore
                 Run = item.Run with { Status = "pending", UpdatedAt = _time.GetUtcNow().UtcDateTime,
                     CompletedAt = null },
             };
-            Save(item);
-            _runs[runId] = item;
+            Persist(item);
         }
     }
 
@@ -651,22 +662,38 @@ public sealed class MonolithOrchestrationStore
                 CancellationReason = reason,
                 Run = item.Run with { Status = "cancelled", UpdatedAt = now, CompletedAt = now },
             };
-            Save(item);
-            _runs[runId] = item;
+            Persist(item);
         }
     }
 
     public OrchestrationClaimResponse Claim(OrchestrationClaimRequest request)
+        => Claim(request, out _, out _);
+
+    internal OrchestrationClaimResponse Claim(OrchestrationClaimRequest request,
+        out int pendingVisited, out int leasesVisited)
     {
         ValidateIdentity(request.EngineId, request.InstanceId);
         if (request.SupportedStages.Count == 0) throw new ArgumentException("Supported stages are required.");
         lock (_gate)
         {
-            ExpireLeases();
-            var item = _runs.Values.Where(value => value.Run.Status == "pending" && value.Claimable
-                    && (value.Shadow || _rollout?.IsRolledBack(value.Profile) != true)
-                    && request.SupportedStages.Contains(value.Run.CurrentStage))
-                .OrderBy(value => value.Run.UpdatedAt).ThenBy(value => value.Run.RunId).FirstOrDefault();
+            leasesVisited = ExpireLeases();
+            pendingVisited = 0;
+            MonolithOrchestrationOccurrence? item = null;
+            (DateTime At, string RunId) best = default;
+            foreach (var stage in request.SupportedStages.Distinct())
+            {
+                if (!_pending.TryGetValue(stage, out var pending)) continue;
+                foreach (var key in pending)
+                {
+                    pendingVisited++;
+                    if (item is not null && key.CompareTo(best) >= 0) break;
+                    var candidate = _openRuns[key.RunId];
+                    if (!candidate.Shadow && _rollout?.IsRolledBack(candidate.Profile) == true) continue;
+                    item = candidate;
+                    best = key;
+                    break;
+                }
+            }
             if (item is null) return new OrchestrationClaimResponse("empty");
             var now = _time.GetUtcNow().UtcDateTime;
             var lease = new OrchestrationLeaseDto($"olease_{Guid.NewGuid():N}", item.Run.RunId,
@@ -674,8 +701,7 @@ public sealed class MonolithOrchestrationStore
                 now.AddSeconds(Ttl(request.RequestedTtlSeconds)), "active");
             item = item with { Lease = lease, LastFence = lease.Fence,
                 Run = item.Run with { Status = "leased", UpdatedAt = now } };
-            Save(item);
-            _runs[item.Run.RunId] = item;
+            Persist(item);
             return new OrchestrationClaimResponse("claimed", item.Run, lease);
         }
     }
@@ -685,7 +711,7 @@ public sealed class MonolithOrchestrationStore
         lock (_gate)
         {
             ExpireLeases();
-            var item = Required(runId);
+            var item = RequiredRecord(runId);
             if (item.Run.Status != "pending" || !item.Claimable
                 || item.Shadow
                 || _rollout?.IsRolledBack(item.Profile) != true)
@@ -696,8 +722,7 @@ public sealed class MonolithOrchestrationStore
                 now.AddMinutes(2), "active");
             item = item with { Lease = lease, LastFence = lease.Fence,
                 Run = item.Run with { Status = "leased", UpdatedAt = now } };
-            Save(item);
-            _runs[runId] = item;
+            Persist(item);
             return new OrchestrationClaimResponse("claimed", item.Run, lease);
         }
     }
@@ -711,8 +736,7 @@ public sealed class MonolithOrchestrationStore
                 request.LeaseId, request.Fence);
             lease = lease with { ExpiresAt = _time.GetUtcNow().UtcDateTime.AddSeconds(Ttl(request.RequestedTtlSeconds)) };
             item = item with { Lease = lease };
-            Save(item);
-            _runs[runId] = item;
+            Persist(item);
             return lease;
         }
     }
@@ -726,8 +750,7 @@ public sealed class MonolithOrchestrationStore
             var now = _time.GetUtcNow().UtcDateTime;
             item = item with { Lease = item.Lease! with { Status = "released" },
                 Run = item.Run with { Status = "pending", UpdatedAt = now } };
-            Save(item);
-            _runs[runId] = item;
+            Persist(item);
             return item.Run;
         }
     }
@@ -798,8 +821,7 @@ public sealed class MonolithOrchestrationStore
                 if (item.EngineReceipt is null)
                 {
                     item = item with { EngineReceipt = EngineReceipt(item, request) };
-                    Save(item);
-                    _runs[runId] = item;
+                    Persist(item);
                 }
             }
             else
@@ -820,8 +842,7 @@ public sealed class MonolithOrchestrationStore
                 item = item with { CompletionKey = request.IdempotencyKey, Completion = request,
                     EngineReceipt = EngineReceipt(item, request), ApplicationSubmittedAt = now,
                     Run = item.Run with { Status = "applying", UpdatedAt = now } };
-                Save(item);
-                _runs[runId] = item;
+                Persist(item);
             }
             return item;
         }
@@ -891,8 +912,7 @@ public sealed class MonolithOrchestrationStore
                             CompletedAt = terminal ? now : null,
                         },
                     };
-                    Save(item);
-                    _runs[runId] = item;
+                    Persist(item);
                     if (terminal) return item.Run;
                 }
                 throw;
@@ -908,8 +928,7 @@ public sealed class MonolithOrchestrationStore
             item = item with { Lease = item.Lease! with { Status = "settled" },
                 Run = item.Run with { Status = "completed", UpdatedAt = now,
                     CompletedAt = now, StageResults = [result] } };
-            Save(item);
-            _runs[runId] = item;
+            Persist(item);
             return item.Run;
         }
     }
@@ -1009,7 +1028,7 @@ public sealed class MonolithOrchestrationStore
 
     private MonolithOrchestrationOccurrence[] ApplyingOccurrences()
     {
-        lock (_gate) return _runs.Values.Where(item => item.Run.Status == "applying")
+        lock (_gate) return _openRuns.Values.Where(item => item.Run.Status == "applying")
             .OrderBy(SubmittedAt).ThenBy(item => item.CreationSequence).ToArray();
     }
 
@@ -1077,21 +1096,81 @@ public sealed class MonolithOrchestrationStore
         });
     }
 
-    private void ExpireLeases()
+    private int ExpireLeases()
     {
         var now = _time.GetUtcNow().UtcDateTime;
-        foreach (var item in _runs.Values.Where(value => value.Run.Status == "leased"
-                     && value.Lease is { ExpiresAt: var expiry } && expiry <= now).ToArray())
+        var visited = 0;
+        while (_leased.Count > 0)
         {
+            var key = _leased.Min;
+            visited++;
+            if (key.At > now) break;
+            var item = _openRuns[key.RunId];
             var expired = item with { Lease = item.Lease! with { Status = "expired" },
                 Run = item.Run with { Status = "pending", UpdatedAt = now } };
-            Save(expired);
-            _runs[item.Run.RunId] = expired;
+            Persist(expired);
         }
+        return visited;
     }
 
-    private MonolithOrchestrationOccurrence Required(string runId)
+    private MonolithOrchestrationOccurrence RequiredRecord(string runId)
         => _runs.GetValueOrDefault(runId) ?? throw new KeyNotFoundException("Orchestration run was not found.");
+
+    private MonolithOrchestrationOccurrence Required(string runId) => ReadOccurrence(RequiredRecord(runId));
+
+    private static bool IsTerminal(MonolithOrchestrationOccurrence item)
+        => item.Run.Status is "completed" or "failed";
+
+    private MonolithOrchestrationOccurrence InMemoryRecord(MonolithOrchestrationOccurrence item)
+        => _directory is not null && IsTerminal(item)
+            ? item with { Run = item.Run with { PayloadJson = string.Empty, StageResults = null },
+                Completion = null, Lease = null, MonolithIntent = null, MonolithIntentTarget = null }
+            : item;
+
+    private MonolithOrchestrationOccurrence ReadOccurrence(MonolithOrchestrationOccurrence item)
+        => _directory is not null && IsTerminal(item) ? ReadFile(RunPath(item.Run.RunId)) : item;
+
+    private static MonolithOrchestrationOccurrence ReadFile(string path)
+    {
+        // History reads can overlap atomic replacement of a terminal shadow receipt.
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        return JsonSerializer.Deserialize<MonolithOrchestrationOccurrence>(reader.ReadToEnd(), Json)
+            ?? throw new InvalidDataException($"Orchestration occurrence is empty: {path}");
+    }
+
+    private string RunPath(string runId) => Path.Combine(_directory!, runId + ".json");
+
+    // Call under _gate. Publish in-memory changes only after the file has been replaced.
+    private void Persist(MonolithOrchestrationOccurrence item)
+    {
+        Save(item);
+        var runId = item.Run.RunId;
+        if (_openRuns.Remove(runId, out var previous))
+        {
+            if (previous.Run.Status == "pending" && previous.Claimable)
+                _pending[previous.Run.CurrentStage].Remove((previous.Run.UpdatedAt, runId));
+            if (previous.Run.Status == "leased" && previous.Lease is { } lease)
+                _leased.Remove((lease.ExpiresAt, runId));
+        }
+        _runs[runId] = InMemoryRecord(item);
+        AddOpenRun(item);
+    }
+
+    private void AddOpenRun(MonolithOrchestrationOccurrence item)
+    {
+        var run = item.Run;
+        if (run.Status is not ("pending" or "leased" or "applying")) return;
+        _openRuns.Add(run.RunId, item);
+        if (run.Status == "pending" && item.Claimable)
+        {
+            if (!_pending.TryGetValue(run.CurrentStage, out var pending))
+                _pending.Add(run.CurrentStage, pending = []);
+            pending.Add((run.UpdatedAt, run.RunId));
+        }
+        if (run.Status == "leased" && item.Lease is { } lease)
+            _leased.Add((lease.ExpiresAt, run.RunId));
+    }
 
     private OrchestrationLeaseDto ActiveLease(MonolithOrchestrationOccurrence item,
         string engineId, string instanceId, string leaseId, long fence)
@@ -1116,7 +1195,7 @@ public sealed class MonolithOrchestrationStore
     private void Save(MonolithOrchestrationOccurrence occurrence)
     {
         if (_directory is null) return;
-        var path = Path.Combine(_directory, occurrence.Run.RunId + ".json");
+        var path = RunPath(occurrence.Run.RunId);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {

@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { listJobs } from '../helpers/jobs';
 import { api } from '../helpers/api';
+import { openPane } from '../helpers/task-panes';
 
 interface JobDetail {
   info: { id: string; watchPath: string; createdAt: string };
@@ -54,6 +55,7 @@ test.describe('Protocol pane — cool header + pill toggle', () => {
     );
 
     // Pill toggle visible with both tabs present.
+    await openPane(page, 'result');
     const protocolTab = page.getByTestId('inspector-tab-protocol');
     const activityTab = page.getByTestId('inspector-tab-activity');
     await expect(protocolTab).toBeVisible({ timeout: 10_000 });

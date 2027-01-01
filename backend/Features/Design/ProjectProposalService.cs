@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Diagnostics;
 using System.Collections.Concurrent;
 using System.Text.Json;
@@ -20,7 +21,11 @@ public sealed record ProjectProposal(
     string? RejectionReason,
     string? RejectionReasonRaw,
     string RelPath,
-    DateTime UpdatedAt);
+    DateTime UpdatedAt)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; init; }
+}
 
 public sealed record ProposalDecisionResult(ProjectProposal Proposal, string? SpawnedTask);
 
@@ -37,18 +42,21 @@ public sealed class ProjectProposalService
     private readonly TaskMutationService _mutations;
     private readonly ILogger<ProjectProposalService> _logger;
     private readonly ProjectProposalDraftingService? _drafting;
+    private readonly StudioDecisionStore? _decisions;
+    private readonly object _decisionGate = new();
     private readonly ConcurrentDictionary<string, IReadOnlyDictionary<string, string>> _evidenceByRoot =
         new(StringComparer.OrdinalIgnoreCase);
 
     public ProjectProposalService(TaskScannerService scanner, ProjectRegistry registry,
         TaskMutationService mutations, ILogger<ProjectProposalService> logger,
-        ProjectProposalDraftingService? drafting = null)
+        ProjectProposalDraftingService? drafting = null, StudioDecisionStore? decisions = null)
     {
         _scanner = scanner;
         _registry = registry;
         _mutations = mutations;
         _logger = logger;
         _drafting = drafting;
+        _decisions = decisions;
     }
 
     public IReadOnlyList<ProjectProposal>? List(string projectName)
@@ -65,10 +73,13 @@ public sealed class ProjectProposalService
             .ThenBy(p => SeverityRank(p.Severity))
             .ThenBy(p => p.Id, StringComparer.OrdinalIgnoreCase)
             .ToList();
-        _evidenceByRoot[root] = items
-            .Where(p => !string.IsNullOrWhiteSpace(p.EvidenceScreenshot))
-            .GroupBy(p => NormalizeEvidencePath(p.EvidenceScreenshot), StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => ResolveEvidencePath(root, group.First().EvidenceScreenshot), StringComparer.OrdinalIgnoreCase);
+        var evidence = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in items)
+        {
+            if (ResolveEvidencePath(root, item.EvidenceScreenshot) is { } full)
+                evidence.TryAdd(NormalizeEvidencePath(item.EvidenceScreenshot), full);
+        }
+        _evidenceByRoot[root] = evidence;
         return items;
     }
 
@@ -102,13 +113,24 @@ public sealed class ProjectProposalService
         List(projectName)?.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
 
     public ProposalDecisionResult? Decide(string projectName, string id, string decision,
-        string? rejectionReason = null, string? rejectionReasonRaw = null)
+        string? rejectionReason = null, string? rejectionReasonRaw = null, string actor = "operator")
+    {
+        lock (_decisionGate)
+            return DecideCore(projectName, id, decision, rejectionReason, rejectionReasonRaw, actor);
+    }
+
+    private ProposalDecisionResult? DecideCore(string projectName, string id, string decision,
+        string? rejectionReason, string? rejectionReasonRaw, string actor)
     {
         var started = Stopwatch.GetTimestamp();
         var root = ResolveRoot(projectName);
         var proposal = Get(projectName, id);
         if (root == null || proposal == null) return null;
         if (decision is not ("approve" or "reject")) throw new ArgumentException("Decision must be approve or reject.");
+
+        if (decision == "approve" && proposal.Status == "spawned"
+            || decision == "reject" && proposal.Status == "rejected" && proposal.RejectionReason == NullIfBlank(rejectionReason))
+            return new ProposalDecisionResult(proposal, proposal.SpawnedTask);
 
         string? spawnedTask = proposal.SpawnedTask;
         var status = decision == "reject" ? "rejected" : "approved";
@@ -119,7 +141,8 @@ public sealed class ProjectProposalService
             if (string.IsNullOrWhiteSpace(watchPath))
                 throw new InvalidOperationException("Proposal project has no task storage path.");
             var prompt = BuildImplementationPrompt(proposal);
-            var createdId = _mutations.CreateJob(new CreateTaskRequest
+            var prior = _scanner.FindJob($"proposal-{proposal.Id}", watchPath);
+            var createdId = prior?.Id ?? _mutations.CreateJob(new CreateTaskRequest
             {
                 Id = $"proposal-{proposal.Id}",
                 Title = $"[{proposal.Topic}] {proposal.Proposal}",
@@ -146,7 +169,23 @@ public sealed class ProjectProposalService
             RejectionReasonRaw = decision == "reject" ? NullIfBlank(rejectionReasonRaw) : proposal.RejectionReasonRaw,
             UpdatedAt = DateTime.UtcNow,
         };
-        Write(root, updated);
+        if (_decisions is null) Write(root, updated);
+        else
+        {
+            var step = StudioDecisionWriter.Step("project-proposal", updated.UpdatedAt, decision, rejectionReason,
+                actor, StudioDecisionDecider.ActorKind(actor));
+            var source = StudioDecisionWriter.Source("project-proposal", _decisions.ProjectKey(projectName), proposal.RelPath);
+            bool Link(string recordId)
+            {
+                updated = updated with { DecisionId = recordId };
+                Write(root, updated);
+                return true;
+            }
+            if (proposal.DecisionId is { } existing)
+                _decisions.Append(existing, $"proposal:{proposal.UpdatedAt:O}:{decision}", step, Link);
+            else
+                _decisions.WriteChoice(source, projectName, proposal.Proposal, spawnedTask, step, Link);
+        }
         _logger.LogInformation(
             "project-proposal-decision project={Project} proposalId={ProposalId} decision={Decision} status={Status} spawnedTask={SpawnedTask} elapsedMs={ElapsedMs}",
             projectName, id, decision, status, spawnedTask, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
@@ -235,7 +274,16 @@ public sealed class ProjectProposalService
         if (!full.StartsWith(dir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Proposal path escaped docs/concepts/proposals.");
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-        File.WriteAllText(full, Render(p));
+        var temp = full + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            File.WriteAllText(temp, Render(p));
+            File.Move(temp, full, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+        }
     }
 
     internal static string Render(ProjectProposal p) => $"""
@@ -253,7 +301,7 @@ public sealed class ProjectProposalService
         categories: {Quote(string.Join(",", p.Categories))}
         source: {Quote(p.Source)}
         rejectionReason: {(p.RejectionReason == null ? "null" : Quote(p.RejectionReason))}
-        rejectionReasonRaw: {(p.RejectionReasonRaw == null ? "null" : Quote(p.RejectionReasonRaw))}
+        rejectionReasonRaw: {(p.RejectionReasonRaw == null ? "null" : Quote(p.RejectionReasonRaw))}{(p.DecisionId is null ? "" : $"\ndecisionId: {Quote(p.DecisionId)}")}
         ---
 
         # {p.Proposal}
@@ -285,12 +333,12 @@ public sealed class ProjectProposalService
         if (!document.StartsWith(proposalsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Proposal path escaped docs/concepts/proposals.");
         if (File.Exists(document)) File.Delete(document);
-        if (!string.IsNullOrWhiteSpace(proposal.EvidenceScreenshot))
+        if (ResolveEvidencePath(root, proposal.EvidenceScreenshot) is { } evidence
+            && FilesystemPathBoundary.IsRegularFileUnder(root, evidence))
         {
-            var evidence = ResolveEvidencePath(root, proposal.EvidenceScreenshot);
             var referencedElsewhere = Directory.EnumerateFiles(proposalsRoot, "*.md", SearchOption.AllDirectories)
                 .Any(path => File.ReadAllText(path).Contains(proposal.EvidenceScreenshot, StringComparison.OrdinalIgnoreCase));
-            if (!referencedElsewhere && File.Exists(evidence)) File.Delete(evidence);
+            if (!referencedElsewhere) File.Delete(evidence);
         }
     }
 
@@ -303,13 +351,23 @@ public sealed class ProjectProposalService
     private static string NormalizeEvidencePath(string value) =>
         value.Replace('\\', '/').Trim().TrimStart('/');
 
-    private static string ResolveEvidencePath(string root, string relPath)
+    private static string? ResolveEvidencePath(string root, string relPath)
     {
+        if (string.IsNullOrWhiteSpace(relPath)) return null;
         var proposalsRoot = Path.GetFullPath(Path.Combine(root, ProposalsRel));
-        var full = Path.GetFullPath(Path.Combine(proposalsRoot, relPath));
-        if (!full.StartsWith(proposalsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Proposal evidence path escaped docs/concepts/proposals.");
-        return full;
+        try
+        {
+            var full = Path.GetFullPath(relPath, proposalsRoot);
+            var relative = Path.GetRelativePath(proposalsRoot, full);
+            if (relative is "." or ".." || Path.IsPathRooted(relative)
+                || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                return null;
+            return full;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
     }
 
     private static string Quote(string value) => JsonSerializer.Serialize(value);
@@ -342,7 +400,7 @@ public sealed class ProjectProposalService
                 string.IsNullOrWhiteSpace(V("source")) ? $"Visual survey: {V("generation")}" : V("source"),
                 values.TryGetValue("rejectionReason", out var reason) ? reason : null,
                 values.TryGetValue("rejectionReasonRaw", out var raw) ? raw : null,
-                rel, File.GetLastWriteTimeUtc(path));
+                rel, File.GetLastWriteTimeUtc(path)) { DecisionId = values.GetValueOrDefault("decisionId") };
         }
         catch { return null; }
     }

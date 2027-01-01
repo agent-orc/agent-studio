@@ -15,6 +15,11 @@ public sealed record TaskCoreResponse
     public string? Key { get; init; }
     public string Title { get; init; } = "";
     public string? Summary { get; init; }
+    public string? ShortVersion { get; init; }
+    public bool ShortVersionGenerated { get; init; }
+    [JsonPropertyName("goal")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TaskGoalLink? Goal { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AgentStudio.TaskServer.Contracts.MagazineDeliverableDeclaration? MagazineDeliverable { get; init; }
     public string Kind { get; init; } = "task";

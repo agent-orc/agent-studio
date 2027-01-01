@@ -84,6 +84,10 @@ Given a project's `RepositoryPath`, a new backend service:
 
 ### UI - two surfaces, not one
 
+> AGT-5388 removed the Explorer workspace tree (surface 1 below) from the
+> Projects page. Project URLs and their embedded previews now open from the
+> project hub's Project URLs rail and from Run > Development > Project URLs.
+
 Revised after feedback: this is **not** a Project-Hub-internal tree with
 subpages. It is two separate, existing surfaces, each getting exactly the
 extension it needs:

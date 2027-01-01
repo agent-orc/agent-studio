@@ -1,8 +1,10 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { setSettledTheme, setTheme, setThemeThroughControl } from '../helpers/theme';
 import { runTimeCardsFixture, runTimeDocsOnlyFixture, runTimeFixture } from '../../src/app/features/project-cycle-time/components/cycle-time-run-time/run-time-fixtures';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { integrationLaneFixture } from '../../src/app/features/project-cycle-time/components/integration-lane/integration-lane-fixtures';
 
 /**
  * Project Deck "Cycle Time" rail. Fully mocked (only the frontend is needed):
@@ -68,6 +70,7 @@ function row(key: string, completedAt: string, lead: number, gate: number, integ
     reviewRunSeconds: gate + integration,
     leadTimeSeconds: lead,
     cycleTimeSeconds: lead - queue,
+    episodeSeconds: lead,
     machineCycleSeconds: coding + gate + integration + 900,
     activeSeconds: coding + gate + integration,
     resourceWaitSeconds: 900,
@@ -87,7 +90,9 @@ function row(key: string, completedAt: string, lead: number, gate: number, integ
     integrationStage: outcome ? 'pre-human-review' : null,
     dataGaps: [],
     backwardTransitions: gate > 2000 ? 2 : 0,
-    transitions: null,
+    transitions: gate > 2000 ? taskTransitions() : [
+      { at: completedAt, from: key === 'CYC-1' ? '5e-escalated' : '5-human-review', to: '6-completed' },
+    ],
   };
 }
 
@@ -202,6 +207,7 @@ function payload(window: string) {
       aggregate('integrationAttempts', 'Integration attempts', 'count', n, 1),
     ],
     integrationOutcomes: [{ outcome: 'Merged', count: 2 }, { outcome: 'none', count: 1 }],
+    integrationLane: integrationLaneFixture(),
     transitions: transitionSummary(n),
     tasks,
   };
@@ -213,6 +219,10 @@ async function json(route: Route, body: unknown): Promise<void> {
 
 async function installRoutes(page: Page): Promise<void> {
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
+  await page.route(/\/api\/projects\/[^/]+\/milestones(?:\?|$)/, route => json(route, {
+    summary: { unreadCount: 0 }, milestones: [],
+  }));
   // The shared usage header expects an object; keep it inert for this panel fixture.
   await page.route('**/api/usage/cockpit**', route => route.fulfill({ status: 503,
     contentType: 'application/json', body: '{}' }));
@@ -247,6 +257,9 @@ async function installRoutes(page: Page): Promise<void> {
     const url = new URL(route.request().url());
     return json(route, payload(url.searchParams.get('window') ?? '7d'));
   });
+  await page.route('**/api/cycle-time/run-time/daily-use**', route => json(route, {
+    since: '2026-11-01', until: '2026-12-01', machines: [], days: [],
+  }));
   await page.route(/\/api\/projects\/[^/]+\/cycle-time\/run-time(?:\?|$)/, route => {
     const url = new URL(route.request().url());
     return json(route, { ...runTimeFixture(), window: url.searchParams.get('window') ?? '7d' });
@@ -279,9 +292,81 @@ test.beforeEach(async ({ page }) => {
   fs.mkdirSync(RESULTS_DIR, { recursive: true });
   await installRoutes(page);
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '1');
     localStorage.removeItem('atp.studio.tabs.v1');
   });
+});
+
+test('Insights shows and filters completed journeys without a project rail', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const request = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname.endsWith('/cycle-time') && url.searchParams.get('detail') === 'transitions';
+  });
+  await page.goto(`/#/projects/${PROJECT_ID}/cycle-time`);
+  await request;
+  const panel = page.getByTestId('project-cycle-time-panel');
+  await expect(panel.getByRole('heading', { name: 'Task journeys', exact: true })).toBeVisible();
+  await expect(page.getByTestId('project-shell-rail')).toHaveCount(0);
+  await expect(page.getByTestId('studio-project-picker-trigger')).toContainText(PROJECT_NAME);
+  const kpis = panel.getByTestId('journey-kpis');
+  await expect(kpis.locator('.studio-metric')).toHaveCount(5);
+  await expect(kpis.getByText('Lead time median')).toBeVisible();
+  await expect(kpis.locator('.studio-metric__value').nth(1)).toHaveText('11.1h');
+
+  const distribution = panel.getByTestId('journey-distribution');
+  const gate = distribution.locator('[data-stage="testGate"]');
+  await expect(gate).toContainText('10m–40m');
+  await expect(gate.getByRole('img')).toHaveAccessibleName('P10 10m, P25 10m, median 20m, P75 40m, P90 40m');
+  await expect(distribution.locator('[data-stage="queueWait"]')).toContainText('100%');
+  await expect(distribution.locator('[data-stage="coding"] td').last()).toHaveText('–');
+  await expect(panel.getByTestId('journey-ribbon').locator('[data-stage]')).toHaveCount(6);
+
+  const medianMark = gate.locator('.journeys__median');
+  const linearPosition = await medianMark.evaluate(el => (el as HTMLElement).style.left);
+  await panel.getByRole('button', { name: 'Log', exact: true }).click();
+  await expect(distribution).toHaveAttribute('data-scale', 'log');
+  expect(await medianMark.evaluate(el => (el as HTMLElement).style.left)).not.toBe(linearPosition);
+
+  const metric = panel.getByRole('group', { name: 'Metric', exact: true });
+  await metric.getByRole('button', { name: 'Active', exact: true }).click();
+  await expect(kpis.getByText('Active median')).toBeVisible();
+  await expect(kpis.locator('.studio-metric__value').nth(1)).toHaveText('1.4h');
+
+  const pathFilter = panel.getByRole('group', { name: 'Path', exact: true });
+  await pathFilter.getByRole('button', { name: 'Loops' }).click();
+  await expect(gate).toContainText('1 card');
+  await expect(gate.getByRole('img')).toHaveAccessibleName('P10 40m, P25 40m, median 40m, P75 40m, P90 40m');
+  await pathFilter.getByRole('button', { name: 'Escalated' }).click();
+  await expect(gate.getByRole('img')).toHaveAccessibleName('P10 10m, P25 10m, median 10m, P75 10m, P90 10m');
+  await pathFilter.getByRole('button', { name: '1-pass' }).click();
+  await expect(gate.getByRole('img')).toHaveAccessibleName('P10 20m, P25 20m, median 20m, P75 20m, P90 20m');
+  await pathFilter.getByRole('button', { name: 'All', exact: true }).click();
+
+  await panel.getByRole('button', { name: 'Compare before vs after' }).click();
+  await expect(panel.getByText('Choose a change date', { exact: false })).toBeVisible();
+  await panel.getByLabel('Change date (UTC)').fill('2026-08-21');
+  const comparison = panel.getByTestId('journey-comparison');
+  await expect(comparison.getByRole('row', { name: /^Before/ })).toContainText('1.2h');
+  await expect(comparison.getByRole('row', { name: /^On or after/ })).toContainText('1.5h');
+  await panel.getByRole('group', { name: 'Change period' }).getByRole('button', { name: 'Before', exact: true }).click();
+  await expect(gate).toContainText('1 card');
+  await panel.getByRole('group', { name: 'Change period' }).getByRole('button', { name: 'All dates' }).click();
+  await panel.getByRole('button', { name: 'Compare before vs after' }).click();
+  await panel.getByLabel('Change date (UTC)').fill('');
+  await metric.getByRole('button', { name: 'Lead time' }).click();
+  await expect(panel.getByTestId('journey-comparison')).toHaveCount(0);
+
+  await panel.getByRole('heading', { name: 'Task journeys', exact: true }).evaluate(el => el.scrollIntoView({ block: 'center' }));
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
+    const shot = path.join(RESULTS_DIR, `insights-1440x900-${theme}-mocked.png`);
+    await page.screenshot({ path: shot, animations: 'disabled' });
+    await testInfo.attach(`insights-${theme}`, { path: shot, contentType: 'image/png' });
+  }
+  expect(errors).toEqual([]);
 });
 
 test('cycle time rail renders aggregates, composition, drill-down, and both themes', async ({ page }, testInfo) => {
@@ -289,8 +374,6 @@ test('cycle time rail renders aggregates, composition, drill-down, and both them
   await page.goto(`/#/projects/${PROJECT_ID}/cycle-time`);
   const panel = page.getByTestId('project-cycle-time-panel');
   await expect(panel).toBeVisible({ timeout: 20_000 });
-  await dismissDevErrorDialog(page);
-  await expect(page.getByTestId('project-shell-rail-cycle-time')).toHaveAttribute('aria-current', 'page');
 
   await expect(page.getByTestId('cycle-time-window-7d')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('cycle-time-summary')).toContainText('3 tasks completed');
@@ -300,7 +383,7 @@ test('cycle time rail renders aggregates, composition, drill-down, and both them
   await expect(page.getByTestId('flow-resources')).toContainText('Review slot');
   await page.getByTestId('cycle-time-lane-toggle').click();
 
-  const segments = page.locator('[data-testid="cycle-time-bar"] .cyc__segment');
+  const segments = page.locator('[data-testid="journey-ribbon"] [data-stage]');
   await expect(segments).toHaveCount(6);
   expect(await segments.evaluateAll(els => els.map(e => e.getAttribute('data-stage')))).toEqual([
     'queueWait', 'coding', 'reviewWait', 'testGate', 'integration', 'humanReview',
@@ -362,20 +445,42 @@ test('cycle time rail renders aggregates, composition, drill-down, and both them
   await page.getByTestId('cycle-time-transitions').screenshot({ path: transitionsDark });
   await testInfo.attach('project-cycle-time--transitions--dark', { path: transitionsDark, contentType: 'image/png' });
 
-  const dayRequest = page.waitForRequest(request => request.url().includes('/cycle-time?window=1d'));
+  const dayRequest = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname.endsWith('/cycle-time') && url.searchParams.get('window') === '1d';
+  });
   await page.getByTestId('cycle-time-window-1d').click();
   await dayRequest;
   await expect(page.getByTestId('cycle-time-window-1d')).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('run time section shows shares, hours per day, checks, host load, builds and waits per card in both themes and on a phone', async ({ page }, testInfo) => {
+  const errors: string[] = [];
+  page.on('pageerror', err => errors.push(err.message));
+  page.on('console', message => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  page.on('requestfailed', request => {
+    if (request.failure()?.errorText !== 'net::ERR_ABORTED') errors.push(request.url());
+  });
+  await page.route('**/api/usage/cockpit**', route => json(route, {}));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`/#/projects/${PROJECT_ID}/cycle-time`);
   const section = page.getByTestId('cycle-time-run-time');
   await expect(section).toBeVisible({ timeout: 20_000 });
-  await dismissDevErrorDialog(page);
 
   await expect(page.getByTestId('run-time-coverage')).toContainText('983');
+  const resources = section.getByTestId('run-time-resources');
+  const coding = resources.getByRole('rowgroup').filter({ hasText: 'Coding' });
+  await expect(coding).toContainText('940 / 983');
+  await expect(coding).toContainText('6.4 GiB');
+  const review = resources.getByRole('rowgroup').filter({ hasText: '602 / 975' });
+  await expect(review).toContainText('421 s');
+  await expect(review).toContainText('601 / 975');
+  await expect(review).toContainText('4.0 GiB');
+  const unknown = resources.getByRole('rowgroup').filter({ hasText: '0 / 25' });
+  await expect(unknown.getByRole('cell', { name: 'No readings' })).toHaveCount(2);
   await expect(section.locator('[data-metric="coding-model"] strong')).toHaveText('14.3 %');
   await expect(section.locator('[data-metric="integration-median"] strong')).toHaveText('7.2 min');
   const codingSegments = section.locator('[data-testid="run-time-shares"] [data-kind="coding"] .rts__segment');
@@ -411,21 +516,71 @@ test('run time section shows shares, hours per day, checks, host load, builds an
     const height = await section.evaluate(el => el.scrollHeight);
     await page.setViewportSize({ width, height: Math.min(8000, height + 800) });
     await section.evaluate(el => el.scrollIntoView({ block: 'start' }));
+    const metrics = await resources.evaluate(el => {
+      const area = el.parentElement!;
+      const panel = el.closest<HTMLElement>('[data-testid="cycle-time-run-time"]')!;
+      const widths = [...el.querySelectorAll('th,td')].map(cell => cell.scrollWidth - cell.clientWidth);
+      return {
+        width: area.clientWidth,
+        pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        sectionOverflow: panel.scrollWidth - panel.clientWidth,
+        tableOverflow: area.scrollWidth - area.clientWidth,
+        cellOverflow: Math.max(...widths),
+      };
+    });
+    await testInfo.attach(`${name}--bounds`, { body: JSON.stringify(metrics), contentType: 'application/json' });
+    expect(metrics.sectionOverflow).toBeLessThanOrEqual(1);
+    expect(metrics.tableOverflow).toBeLessThanOrEqual(1);
+    expect(metrics.pageOverflow).toBeLessThanOrEqual(1);
+    expect(metrics.cellOverflow).toBeLessThanOrEqual(1);
     const shot = path.join(RESULTS_DIR, `${name}.png`);
     await section.screenshot({ path: shot });
     await testInfo.attach(name, { path: shot, contentType: 'image/png' });
   };
-  for (const theme of ['light', 'dark'] as const) {
-    await setTheme(page, theme);
-    await shoot(1280, `project-cycle-time--run-time--1280--${theme}--mocked`);
+  for (const width of [1280, 390]) {
+    for (const theme of ['light', 'dark'] as const) {
+      await setSettledTheme(page, theme);
+      await shoot(width, `project-cycle-time--run-time--${width}--${theme}--mocked`);
+    }
   }
+  expect(errors).toEqual([]);
+});
 
-  await setTheme(page, 'light');
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(section).toBeVisible();
-  const overflow = await section.evaluate(el => el.scrollWidth - el.clientWidth);
-  expect(overflow).toBeLessThanOrEqual(1);
-  await shoot(390, 'project-cycle-time--run-time--390--light--mocked');
+test('integration lane section splits the time after coding and names what held the longest waits', async ({ page }, testInfo) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.goto(`/#/projects/${PROJECT_ID}/cycle-time`);
+  const section = page.getByTestId('integration-lane');
+  await expect(section).toBeVisible({ timeout: 20_000 });
+
+  await expect(section.locator('[data-metric="lane-wait-median"] strong')).toHaveText('1h');
+  await expect(section.locator('[data-metric="lane-wait-p90"] strong')).toHaveText('2.5h');
+  expect(await section.locator('[data-testid="integration-lane-parts"] tbody tr').evaluateAll(rows =>
+    rows.map(row => row.getAttribute('data-part')))).toEqual(['reviewSlotWait', 'reviewRuns', 'laneWait', 'ownCheck', 'mergePush']);
+  await expect(section.locator('tr[data-reason="otherDelivery"]')).toContainText('Another delivery is checked');
+  await expect(section.locator('tr[data-reason="notRecorded"]')).toContainText('Reason not recorded');
+  await expect(section.locator('tr[data-task="AGT-5301"] [data-testid="integration-lane-holder"]')).toContainText('AGT-5299');
+  await expect(section.locator('tr[data-task="AGT-5310"] [data-testid="integration-lane-holder"]')).toContainText('repair AGT-5312');
+
+  const shoot = async (width: number, name: string) => {
+    await page.setViewportSize({ width, height: 900 });
+    const height = await section.evaluate(el => el.scrollHeight);
+    await page.setViewportSize({ width, height: Math.min(8000, height + 800) });
+    await section.evaluate(el => el.scrollIntoView({ block: 'start' }));
+    const shot = path.join(RESULTS_DIR, `${name}.png`);
+    await section.screenshot({ path: shot, animations: 'disabled' });
+    await testInfo.attach(name, { path: shot, contentType: 'image/png' });
+  };
+  for (const width of [1400, 390]) {
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await shoot(width, `project-cycle-time--integration-lane--${width}--${theme}--mocked`);
+      const overflow = await section.evaluate(el => el.scrollWidth - el.clientWidth);
+      expect(overflow).toBeLessThanOrEqual(1);
+    }
+  }
+  expect(pageErrors).toEqual([]);
 });
 
 function taskRunTime(key: string) {
@@ -445,3 +600,100 @@ function taskRunTime(key: string) {
     attempt('run_7', 'coding', '2026-08-19T08:00:00Z', { build: 900, tests: 600, lintGuards: 300, model: 600 }),
   ];
 }
+
+test('Daily use in the run time report', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  page.on('requestfailed', request => {
+    if (request.failure()?.errorText !== 'net::ERR_ABORTED') errors.push(request.url());
+  });
+  await page.route('**/api/usage/cockpit**', route => json(route, {}));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const machine = { id: 'builder', name: 'Build server' };
+  const gib = 2 ** 30;
+  const cpu = [26, 34, 30, 48, 41, 52, 33, 38, 27, 29, 48, 50, 0, 0, 32, 54, 51, 65, 40, 32, 39, 51, 56, 49, 61, 58, 64, 69, 46, 52];
+  const values = (median: number) => ({ count: 8, median, p90: median * 1.4, max: median * 1.8 });
+  await page.route('**/api/cycle-time/run-time/daily-use**', route => json(route, {
+    since: new URL(route.request().url()).searchParams.get('period') === '90d' ? '2026-09-02' : '2026-11-01',
+    until: '2026-12-01', machines: [machine, { id: 'test', name: 'Test server' }],
+    days: cpu.flatMap((mean, i) => mean ? [{
+      day: '2026-11-' + String(i + 1).padStart(2, '0'), machine,
+      host: {
+        hours: i === 14 ? 6 : 24, cpuMean: mean, cpuP95: mean + 10, cpuMax: mean + 18, load1: 5.2,
+        memoryMeanBytes: (7 + mean / 3) * gib, memoryMaxBytes: (10 + mean / 3) * gib, slotsMean: 2.4, slotsMax: 4,
+      },
+      runs: ['coding', 'review'].map((kind, k) => ({
+        kind, total: 10, measured: 8, cgroup: 6, processTree: 2,
+        cores: values((mean + k) / 30), peakBytes: values((mean + k) * gib / 15),
+      })),
+    }] : []),
+  }));
+  await page.goto(`/#/projects/${PROJECT_ID}/cycle-time`);
+  const daily = page.getByTestId('daily-use');
+  await expect(daily.getByRole('heading', { name: 'Daily use', exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(daily.getByRole('table')).toHaveCount(2);
+  await expect(daily.locator('[data-date="2026-11-13"] i')).toHaveCount(0);
+  await expect(daily.getByText(/2 sampled/).first()).toBeVisible();
+  const cpuDays = daily.getByRole('group', { name: 'CPU by day' });
+  const button = daily.getByRole('button', { name: 'Machine readings by day' });
+  const readings = daily.getByRole('region', { name: 'Machine readings', exact: true });
+  const reading = daily.getByTestId('daily-reading');
+  const review: Record<string, string | number>[] = [];
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 1100 });
+    const readingColours = new Set<string>();
+    for (const theme of ['light', 'dark'] as const) {
+      await setThemeThroughControl(page, theme);
+      await setSettledTheme(page, theme);
+      await cpuDays.getByRole('button', { name: /13 Nov 2026/ }).click();
+      await expect(reading).toContainText('No machine readings');
+      await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('ArrowRight');
+      await expect(reading).toContainText('6 h covered');
+      await expect(daily.getByRole('group', { name: 'Used memory by day' })
+        .getByRole('button', { name: /15 Nov 2026/ })).toHaveAttribute('aria-current', 'date');
+      await daily.evaluate(el => el.scrollIntoView({ block: 'start' }));
+      const readingColour = await reading.evaluate(el => getComputedStyle(el).color);
+      readingColours.add(readingColour);
+      expect(await daily.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await page.screenshot({ path: path.join(RESULTS_DIR, 'daily-use', `after-${width}-${theme}.png`) });
+      await button.click();
+      await expect(readings).toBeFocused();
+      await expect(readings.getByRole('row', { name: /15 Nov 2026/ })).toBeInViewport();
+      await expect(daily.getByRole('cell', { name: '6 h', exact: true })).toBeVisible();
+      const bounds = await daily.evaluate(el => {
+        const regions = Array.from(el.querySelectorAll<HTMLElement>('[role="region"]'));
+        return {
+          panelOverflow: el.scrollWidth - el.clientWidth,
+          pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          tableOverflow: Math.max(...regions.map(r => r.scrollWidth - r.clientWidth)),
+          textOverflow: Math.max(...Array.from(el.querySelectorAll('td, th, h4, figcaption, p')).map(r => r.scrollWidth - r.clientWidth)),
+        };
+      });
+      review.push({ width, theme, readingColour, ...bounds });
+      expect(Math.max(...Object.values(bounds))).toBeLessThanOrEqual(1);
+      await daily.evaluate(el => el.scrollIntoView({ block: 'start' }));
+      await expect(readings.getByRole('row', { name: /15 Nov 2026/ })).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: path.join(RESULTS_DIR, 'daily-use', `readings-${width}-${theme}.png`) });
+      await readings.press('End');
+      await expect.poll(() => readings.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+      await button.click();
+      await expect(readings).toHaveCount(0);
+    }
+    expect(readingColours.size, 'The Daily use readout reflects both Studio themes').toBe(2);
+  }
+  await daily.getByRole('combobox').selectOption('test');
+  await expect(daily.getByText('No CPU readings for this machine.')).toBeVisible();
+  await daily.getByRole('button', { name: '90 days' }).click();
+  await expect(daily.getByRole('combobox')).toHaveValue('test');
+  await daily.getByRole('combobox').selectOption('builder');
+  await expect(daily.getByRole('table', { name: 'Review runs by day' })).toBeVisible();
+  await expect(cpuDays.getByRole('button')).toHaveCount(90);
+  fs.writeFileSync(path.join(RESULTS_DIR, 'daily-use', 'capture.json'), JSON.stringify({
+    review, errors, reducedMotion: await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches),
+  }, null, 2));
+  expect(errors).toEqual([]);
+});

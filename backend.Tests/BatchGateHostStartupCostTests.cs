@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
 using Microsoft.AspNetCore.Hosting;
 using Xunit;
@@ -17,10 +16,11 @@ public sealed class BatchGateHostStartupCostTests(ITestOutputHelper output)
     [InlineData(50_000)]
     [InlineData(200_000)]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public async Task Host_start_cost_is_independent_of_sibling_count(int count)
     {
         using var temp = new TempWorkspace("instance-host-cost");
-        var instances = Path.Combine(LocalStateRoot.Resolve(), "agentstudio", "instances");
+        var instances = temp.Directory("agentstudio", "instances");
         var prefix = "cost-" + Guid.NewGuid().ToString("N") + "-";
         await Start(); // Warm compilation and process-wide caches.
         var empty = await Measure();
@@ -47,7 +47,7 @@ public sealed class BatchGateHostStartupCostTests(ITestOutputHelper output)
         {
             var workspace = Path.Combine(temp.Path, Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(workspace);
-            await using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+            await using var factory = new TestHostFactory { SharedStateRoot = temp.Path }.WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Test");
                 builder.UseTestSettings(new Dictionary<string, string?> { ["TaskRepository"] = workspace });

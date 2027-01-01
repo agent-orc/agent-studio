@@ -1,0 +1,7 @@
+@if (results()) {
+  <app-mobile-decide-results />
+} @else if (occurrenceId(); as id) {
+  <app-mobile-decide-question [occurrenceId]="id" />
+} @else {
+  <app-mobile-decide-list />
+}

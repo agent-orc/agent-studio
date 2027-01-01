@@ -106,7 +106,7 @@ public sealed class ParkedCardRecallSweepTests : IDisposable
             .Where(evt => evt.Kind == TimelineEventKinds.ParkedBlockerResolved)
             .ToList();
         Assert.Single(announced);
-        Assert.Contains("ready for a human to re-queue", announced[0].Summary);
+        Assert.Contains("The owning retry path is available", announced[0].Summary);
         Assert.Equal(TaskStates.HumanReview, announced[0].Details!["lane"]);
 
         // Reported, not requeued: the card is still exactly where it was parked.

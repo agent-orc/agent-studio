@@ -1,9 +1,12 @@
-import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, input, model, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, input, model, signal, viewChild } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { CliModelSelectorComponent } from '../cli-model-selector';
+import { MoreOptionsComponent } from '../more-options';
+import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import type { CliModelInfo } from '../../features/cli';
 import type { CliType, RegistryProjectSummary, RegistryWorkspaceListItem } from '../../models/task.model';
-import { AuthService } from '../../services/auth.service';
 import {
   PROJECT_COLOR_SWATCHES,
   deriveProjectShortCode,
@@ -16,21 +19,24 @@ import {
 @Component({
   selector: 'app-project-basics-form',
   standalone: true,
-  imports: [FormsModule, CliModelSelectorComponent],
+  imports: [FormsModule, NgTemplateOutlet, CliModelSelectorComponent, MoreOptionsComponent, SettingGroupComponent, SettingRowComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-basics-form.component.html',
   styleUrl: './project-basics-form.component.scss',
 })
 export class ProjectBasicsFormComponent {
-  private readonly auth = inject(AuthService);
-  readonly networked = computed(() => this.auth.status()?.profile === 'networked');
+  /** `identity` and `options` are the two parts of the create dialog; the others are settings topics. */
+  readonly topic = input.required<'identity' | 'options' | 'general' | 'repository' | 'agents'>();
+  /** The dialog stacks label and field; the settings topics use setting rows. */
+  readonly stacked = computed(() => this.topic() === 'identity' || this.topic() === 'options');
+  /** Shown beside the group heading of a settings topic. */
+  readonly projectId = input<string | null>(null);
   readonly mode = input<'create' | 'edit'>('create');
   readonly testidPrefix = input('project-basics');
   readonly disabled = input(false);
   readonly registration = input(false);
-  readonly showCodeLocation = input(true);
+  readonly showSubfolder = input(true);
   readonly showValidation = input(false);
-  readonly allowAgentInheritance = input(false);
   readonly workspaces = input<readonly RegistryWorkspaceListItem[]>([]);
   readonly projects = input<readonly RegistryProjectSummary[]>([]);
   readonly currentProjectId = input<string | null>(null);
@@ -41,12 +47,14 @@ export class ProjectBasicsFormComponent {
   readonly shortCode = model('');
   readonly color = model<string>(PROJECT_COLOR_SWATCHES[0]);
   readonly repositoryPath = model('');
-  readonly rootPath = model('');
+  readonly subfolder = model('');
   readonly repositoryUrl = model('');
   readonly agentOverrideEnabled = model(true);
   readonly cliDefault = model<CliType>('claude');
   readonly modelDefault = model('');
 
+  /** Open shows the field; an error in it opens the section. */
+  readonly moreOptionsOpen = signal(false);
   readonly swatches = PROJECT_COLOR_SWATCHES;
   private readonly touched = signal<ReadonlySet<ProjectBasicsField>>(new Set());
   private readonly shortCodeEdited = signal(false);
@@ -58,7 +66,7 @@ export class ProjectBasicsFormComponent {
     shortCode: this.shortCode(),
     color: this.color(),
     repositoryPath: this.repositoryPath(),
-    rootPath: this.rootPath(),
+    subfolder: this.subfolder(),
     repositoryUrl: this.repositoryUrl(),
     agentOverrideEnabled: this.agentOverrideEnabled(),
     cliDefault: this.cliDefault(),
@@ -73,6 +81,9 @@ export class ProjectBasicsFormComponent {
   }));
 
   constructor() {
+    effect(() => {
+      if (this.errorFor('subfolder')) this.moreOptionsOpen.set(true);
+    });
     effect(() => {
       if (this.mode() === 'create' && !this.displayName() && !this.shortCode()) {
         this.shortCodeEdited.set(false);

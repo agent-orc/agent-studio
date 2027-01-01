@@ -1,3 +1,4 @@
+import { TooltipDirective } from 'coding-agent-chat/shared';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import {
   ChangeDetectionStrategy,
@@ -10,10 +11,12 @@ import {
   output,
   signal,
 } from '@angular/core';
+import { finalize, type Subscription } from 'rxjs';
 
 import { TaskService } from '../../../../services/task.service';
 import type { TaskScreenshot } from '../../../../features/screenshots';
 import { ScreenshotStripComponent } from '../screenshot-strip/screenshot-strip.component';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 interface HourBucket {
   bucketKey: string;
@@ -46,7 +49,7 @@ const WINDOW_OPTIONS: { hours: number; label: string; testId: string }[] = [
   selector: 'app-workspace-screenshots',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [SegmentedControlComponent, ScreenshotStripComponent],
+  imports: [TooltipDirective, IconComponent, SegmentedControlComponent, ScreenshotStripComponent],
   templateUrl: './workspace-screenshots.html',
   styleUrl: './workspace-screenshots.scss',
 })
@@ -96,6 +99,7 @@ export class WorkspaceScreenshotsComponent implements OnInit, OnDestroy {
   });
 
   private timer: ReturnType<typeof setInterval> | null = null;
+  private request?: Subscription;
 
   ngOnInit(): void {
     this.refresh();
@@ -103,6 +107,7 @@ export class WorkspaceScreenshotsComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.request?.unsubscribe();
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
@@ -134,17 +139,20 @@ export class WorkspaceScreenshotsComponent implements OnInit, OnDestroy {
   }
 
   refresh(silent = false): void {
+    if (silent && this.request && !this.request.closed) return;
+    this.request?.unsubscribe();
     if (!silent) this.loading.set(true);
-    this.jobs.getWorkspaceScreenshots(this.windowHours(), this.effectiveProjectFilter()).subscribe({
-      next: (res) => {
-        this.entries.set(res?.screenshots ?? []);
-        this.loaded.set(true);
-      },
-      error: () => {
-        /* keep prior entries */
-      },
-      complete: () => this.loading.set(false),
-    });
+    this.request = this.jobs.getWorkspaceScreenshots(this.windowHours(), this.effectiveProjectFilter())
+      .pipe(finalize(() => this.loading.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.entries.set(res?.screenshots ?? []);
+          this.loaded.set(true);
+        },
+        error: () => {
+          /* keep prior entries */
+        },
+      });
   }
 
   onOpenTask(s: TaskScreenshot): void {

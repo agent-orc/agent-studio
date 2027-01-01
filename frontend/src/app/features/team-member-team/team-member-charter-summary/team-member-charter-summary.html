@@ -1,0 +1,26 @@
+@if (platform()) {
+  <section data-testid="platform-charter">
+    <h2>Infrastructure duties</h2>
+    <ul class="duties">
+      @for (duty of duties(); track $index) { <li>{{ duty }}</li> }
+    </ul>
+    <h2>Recent environment proposals</h2>
+    <ul class="proposal-list">
+      @for (item of recentChanges(); track item.id) {
+        <li>
+          <strong>{{ item.title }}</strong>
+          <div class="proposal-meta">
+            <time [attr.datetime]="item.createdAtUtc">{{ item.createdAtUtc | date:'mediumDate' }}</time>
+            <sui-status-indicator [tone]="teamMemberItemStateTone(item)" [label]="item.state | titlecase" [compact]="true" />
+          </div>
+          <app-environment-proposal-paths [paths]="item.environmentPaths" />
+        </li>
+      } @empty {
+        <li>No environment proposals yet.</li>
+      }
+    </ul>
+  </section>
+} @else {
+  <h2>Charter</h2>
+  <p>{{ charter() }}</p>
+}

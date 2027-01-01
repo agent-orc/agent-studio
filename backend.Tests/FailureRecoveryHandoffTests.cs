@@ -3,7 +3,7 @@ using AgentStudio.Operator;
 using AgentStudio.Security;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Infrastructure.Persistence;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Pipeline;
 using AgentStudio.Prompts;
 using AgentStudio.Registry;

@@ -1,0 +1,28 @@
+<section class="td-tiles" aria-label="Task summary" data-testid="task-summary-tiles">
+  @for (tile of tiles(); track tile.id; let index = $index) {
+    <button type="button" class="td-tile" [attr.data-testid]="'task-summary-tile-' + tile.id"
+            [attr.aria-label]="tile.label + ': ' + tile.value + '. Open ' + tile.pane"
+            (click)="tile.id === 'pipeline' ? openPipeline.emit() : openPane.emit(tile.pane)">
+      <span class="td-tile__label">{{ index + 1 }} · {{ tile.label }}</span>
+      @if (tile.tone) {
+        <app-status-indicator class="td-tile__value" [tone]="tile.tone" [label]="tile.value" testId="task-summary-now-state" />
+      } @else {
+        <span class="td-tile__value" data-testid="task-summary-tile-value">{{ tile.value }}</span>
+      }
+      @if (tile.steps.length > 0) {
+        <span class="td-tile__steps" aria-hidden="true">
+          @for (step of tile.steps; track step.id) {
+            @if ($index < firstStepCount) {
+              <app-status-indicator class="td-tile__step" [tone]="step.tone"
+                [label]="'' + ($index + 1)" [title]="step.title" [compact]="true" />
+            }
+          }
+          @if (tile.steps.length > firstStepCount) {
+            <span class="td-tile__detail">+{{ tile.steps.length - firstStepCount }}</span>
+          }
+        </span>
+      }
+      <span class="td-tile__detail">{{ tile.detail }}</span>
+    </button>
+  }
+</section>

@@ -335,6 +335,7 @@ public sealed class ConnectorUpstreamManager
                 ServerVersion: decision.ServerVersion);
         }
         catch (Exception exception) when (exception is HttpRequestException
+                                          or IOException
                                           or OperationCanceledException
                                           or InvalidOperationException)
         {

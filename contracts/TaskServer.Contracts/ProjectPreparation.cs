@@ -293,10 +293,25 @@ public sealed record ProjectExecutionDefinition(
     public ProjectDeploymentDefinition? Deployment { get; init; }
     public ProjectStructureDefinition? Structure { get; init; }
     public IReadOnlyList<ProjectTestSelectionArea> TestSelection { get; init; } = [];
-    /// <summary>Optional path-scoped build and preparation commands for integration compile checks only.</summary>
+    /// <summary>Optional path-scoped build and preparation commands for integration compile checks. Fast reviews use the same build scopes.</summary>
     public IReadOnlyList<ProjectTestSelectionArea> IntegrationBuild { get; init; } = [];
     /// <summary>Exact paths or directory prefixes outside this project's build and test inputs.</summary>
     public IReadOnlyList<string> VerificationNeutralPaths { get; init; } = [];
+    /// <summary>
+    /// <c>integration.buildAnchors</c> (GAT-1): repository-relative files that
+    /// integration scope recovery probes, next to its root solution and
+    /// <c>frontend/package.json</c> defaults, when the delivery diff is unavailable.
+    /// </summary>
+    public IReadOnlyList<string> IntegrationBuildAnchors { get; init; } = [];
+
+    /// <summary>
+    /// <c>preparation.timeoutSeconds</c> (AGT-4997): how long coding checkout
+    /// preparation may run. Null keeps <see cref="ProjectPreparationTimeout.Default"/>;
+    /// <see cref="ProjectPreparationTimeout.For"/> bounds a declared value by the
+    /// host upper limit. Gates keep their own preparation budget.
+    /// </summary>
+    public int? PreparationTimeoutSeconds { get; init; }
+
     public string? DeliveryFullSuite { get; init; }
 
     /// <summary>
@@ -407,6 +422,7 @@ public static partial class ProjectDefinitionReader
             "cachePaths", "capabilities", "environment", "devServer", "image", "release",
             "project", "quality", "stages", "pipeline", "artifacts", "environments", "lifecycles", "deploy",
             "variables", "tenants", "channels", "runbooks", "databases", "delivery", "structure", "testSelection", "integrationBuild",
+            "integration", "preparation",
         };
         foreach (var line in lines.Where(line => line.Indent == 0))
         {
@@ -441,6 +457,12 @@ public static partial class ProjectDefinitionReader
         foreach (var line in deliveryLines.Where(line => line.Indent == 2))
             if (KeyValue(line.Text).Key is not ("fullSuite" or "deployAfterGreenWindow" or "verificationNeutralPaths"))
                 issues.Add(new("delivery", "unknown-field", "Delivery contains an unsupported field."));
+        foreach (var line in Section(lines, "integration").Where(line => line.Indent == 2
+                     && !line.Text.StartsWith("- ", StringComparison.Ordinal)))
+            if (KeyValue(line.Text).Key is not "buildAnchors")
+                issues.Add(new($"integration.{KeyValue(line.Text).Key}", "unknown-field",
+                    $"Integration field '{KeyValue(line.Text).Key}' is not supported."));
+        var preparationTimeout = PreparationTimeoutSeconds(lines, issues);
         var fullSuite = NestedScalar(lines, "delivery", "fullSuite");
         if (fullSuite is not null && fullSuite is not ("required" or "optional" or "off"))
             issues.Add(new("delivery.fullSuite", "delivery-full-suite-invalid",
@@ -463,12 +485,40 @@ public static partial class ProjectDefinitionReader
             TestSelection = ParseTestSelection(lines, issues),
             IntegrationBuild = ParseTestSelection(lines, issues, "integrationBuild"),
             VerificationNeutralPaths = NestedStringList(lines, "delivery", "verificationNeutralPaths"),
+            IntegrationBuildAnchors = NestedStringList(lines, "integration", "buildAnchors"),
+            PreparationTimeoutSeconds = preparationTimeout,
             DeliveryFullSuite = fullSuite,
             DeliveryDeployAfterGreenWindow = deployAfterGreenWindow == "true",
         };
         issues.AddRange(ProjectDefinitionValidator.Validate(definition, repositoryFileExists, hosts));
         issues = LocateIssues(lines, issues);
         return new(issues.Count == 0 ? definition : null, issues, digest) { Parsed = definition };
+    }
+
+    /// <summary>
+    /// <c>preparation.timeoutSeconds</c> (AGT-4997): a positive whole number of
+    /// seconds, or null when the section or field is absent.
+    /// </summary>
+    private static int? PreparationTimeoutSeconds(IReadOnlyList<YamlLine> lines, List<ProjectDefinitionIssue> issues)
+    {
+        var header = lines.FirstOrDefault(line => line.Indent == 0 && KeyValue(line.Text).Key == "preparation");
+        if (header is null) return null;
+        if (KeyValue(header.Text).Value is not ("" or "{}"))
+            issues.Add(new("preparation", "preparation-shape-invalid", "preparation must be a mapping."));
+        foreach (var line in Section(lines, "preparation").Where(line => line.Indent == 2))
+        {
+            var key = KeyValue(line.Text).Key;
+            if (key is not "timeoutSeconds")
+                issues.Add(new($"preparation.{key}", "unknown-field", $"Preparation field '{key}' is not supported."));
+        }
+        var value = NestedScalar(lines, "preparation", "timeoutSeconds");
+        if (value is null) return null;
+        if (int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+                out var seconds) && seconds > 0)
+            return seconds;
+        issues.Add(new("preparation.timeoutSeconds", "preparation-timeout-invalid",
+            "preparation.timeoutSeconds must be a positive whole number of seconds."));
+        return null;
     }
 
     private static IReadOnlyList<YamlLine> Tokenize(string yaml, List<ProjectDefinitionIssue> issues)
@@ -1054,6 +1104,16 @@ public static partial class ProjectDefinitionValidator
                 issues.Add(new($"testSuites[{index}].id", "suite-id-invalid", "Test suite ids are required and unique."));
             if (string.IsNullOrWhiteSpace(suite.Category))
                 issues.Add(new($"testSuites[{index}].category", "suite-category-required", "A test suite category is required."));
+            else if (!ProjectTestSuiteCategories.All.Contains(suite.Category, StringComparer.Ordinal))
+                issues.Add(new($"testSuites[{index}].category", "suite-category-unknown",
+                    $"Unknown test suite category '{suite.Category}'. Use one of {string.Join(", ", ProjectTestSuiteCategories.All)}."));
+            // Commands identify suites in a run, and commands.* also runs for cards, merges and releases.
+            if (suite.Category == ProjectTestSuiteCategories.Nightly
+                && (definition.Commands.Build.Concat(definition.Commands.Test).Concat(definition.Commands.Lint)
+                        .Contains(suite.Command, StringComparer.Ordinal)
+                    || definition.TestSuites.Count(other => other.Command == suite.Command) > 1))
+                issues.Add(new($"testSuites[{index}].command", "nightly-command-shared",
+                    "A nightly suite runs only at night, so its command must not appear in commands or in another test suite."));
             if (suite.ExpectedDurationSeconds <= 0)
                 issues.Add(new($"testSuites[{index}].expectedDurationSeconds", "suite-duration-invalid", "Expected duration must be positive."));
             if (string.IsNullOrWhiteSpace(suite.Command))
@@ -1064,6 +1124,11 @@ public static partial class ProjectDefinitionValidator
             if (!SafeRelativePath(path.TrimEnd('/')) || path.Contains('\\') || path.Split('/').Contains("."))
                 issues.Add(new("delivery.verificationNeutralPaths", "neutral-path-invalid",
                     "Verification-neutral paths must be repository-relative files or directory prefixes."));
+        foreach (var path in definition.IntegrationBuildAnchors)
+            if (!SafeRelativePath(path) || path.Contains('\\') || path.Split('/').Contains(".")
+                || path.IndexOfAny(['*', '?', '[', ']']) >= 0)
+                issues.Add(new("integration.buildAnchors", "build-anchor-invalid",
+                    $"Build anchor '{path}' must be a repository-relative file path without traversal or wildcards."));
         foreach (var path in definition.CachePaths.Where(path => !SafeRelativePath(path)))
             issues.Add(new("cachePaths", "cache-path-invalid", $"Cache path '{path}' must be repository-relative without traversal."));
         foreach (var entry in definition.Environment)
@@ -1278,6 +1343,12 @@ public sealed record ProjectPreparationResult(
     /// </summary>
     public ProjectDefinitionFallback? DefinitionFallback { get; init; }
 
+    /// <summary>
+    /// The preparation budget applied to a valid definition (AGT-4997); null
+    /// when no definition was applied. Not persisted.
+    /// </summary>
+    public TimeSpan? Timeout { get; init; }
+
     public bool CacheHit => Manifest?.Caches.Count > 0
                             && Manifest.Caches.All(cache => cache.State == "hit");
 
@@ -1321,6 +1392,33 @@ public static class PreparationCacheEnvironment
         if (environment is null) return;
         foreach (var entry in environment) target[entry.Key] = entry.Value;
     }
+}
+
+/// <summary>
+/// Preparation budget of a coding checkout (AGT-4997, inventory RUN-1 and
+/// PRE-46). A project declares <c>preparation.timeoutSeconds</c> in
+/// <c>.agent-studio/project.yml</c>; the host bounds it by
+/// <see cref="HostUpperLimitSeconds"/>. Without a declaration the budget stays
+/// <see cref="DefaultSeconds"/>, the fixed value local and remote coding runs
+/// used before.
+/// </summary>
+public static class ProjectPreparationTimeout
+{
+    /// <summary>Budget when the project declares none: 20 minutes.</summary>
+    public const int DefaultSeconds = 20 * 60;
+
+    /// <summary>Host upper limit for a declared budget: 2 hours.</summary>
+    public const int HostUpperLimitSeconds = 2 * 60 * 60;
+
+    public static TimeSpan Default { get; } = TimeSpan.FromSeconds(DefaultSeconds);
+
+    public static TimeSpan HostUpperLimit { get; } = TimeSpan.FromSeconds(HostUpperLimitSeconds);
+
+    /// <summary>The declared budget bounded by the host upper limit, or the default.</summary>
+    public static TimeSpan For(ProjectExecutionDefinition? definition)
+        => definition?.PreparationTimeoutSeconds is > 0 and var seconds
+            ? TimeSpan.FromSeconds(Math.Min(seconds, HostUpperLimitSeconds))
+            : Default;
 }
 
 /// <summary>
@@ -1389,14 +1487,33 @@ public static partial class ProjectPreparationExecutor
         string workspace, string productCacheRoot, string manifestPath, string? subjectSha,
         Action<string>? log, TimeSpan timeout, CancellationToken cancellationToken, Guid? attemptCopyId = null,
         Action<ProcessStartInfo>? configureLaunch = null, ProjectDefinitionTarget? integrationTarget = null) =>
-        RunCoreAsync(workspace, productCacheRoot, manifestPath, subjectSha, log, timeout, cancellationToken,
+        RunCoreAsync(workspace, productCacheRoot, manifestPath, subjectSha, log, _ => timeout, cancellationToken,
             attemptCopyId, privateContainerCacheRoot: null, configureLaunch: configureLaunch,
             integrationTarget: integrationTarget);
+
+    /// <summary>
+    /// Prepares a coding checkout, local or remote (AGT-4997). Same as
+    /// <see cref="RunAsync"/>, except that the budget is the applied
+    /// definition's <c>preparation.timeoutSeconds</c> bounded by
+    /// <see cref="ProjectPreparationTimeout.HostUpperLimit"/>, and
+    /// <see cref="ProjectPreparationTimeout.Default"/> when nothing is declared.
+    /// With an applied integration-target fallback the target's declaration counts.
+    /// </summary>
+    /// <param name="environmentOverrides">Optional complete, host-filtered launch environment.
+    /// The selected Node path, preparation cache bindings and build-server fence still apply.</param>
+    public static Task<ProjectPreparationResult> RunCodingCheckoutAsync(
+        string workspace, string productCacheRoot, string manifestPath, string? subjectSha,
+        Action<string>? log, CancellationToken cancellationToken, Guid? attemptCopyId = null,
+        Action<ProcessStartInfo>? configureLaunch = null, ProjectDefinitionTarget? integrationTarget = null,
+        IReadOnlyDictionary<string, string?>? environmentOverrides = null) =>
+        RunCoreAsync(workspace, productCacheRoot, manifestPath, subjectSha, log, ProjectPreparationTimeout.For,
+            cancellationToken, attemptCopyId, privateContainerCacheRoot: null, configureLaunch: configureLaunch,
+            integrationTarget: integrationTarget, environmentOverrides: environmentOverrides);
 
     public static Task<ProjectPreparationResult> RunInContainerAsync(
         string workspace, string privateCacheRoot, string manifestPath, string? subjectSha,
         Action<string>? log, TimeSpan timeout, CancellationToken cancellationToken) =>
-        RunCoreAsync(workspace, privateCacheRoot, manifestPath, subjectSha, log, timeout, cancellationToken,
+        RunCoreAsync(workspace, privateCacheRoot, manifestPath, subjectSha, log, _ => timeout, cancellationToken,
             attemptCopyId: null, privateContainerCacheRoot: privateCacheRoot, configureLaunch: null,
             integrationTarget: null);
 
@@ -1406,20 +1523,25 @@ public static partial class ProjectPreparationExecutor
         string manifestPath,
         string? subjectSha,
         Action<string>? log,
-        TimeSpan timeout,
+        Func<ProjectExecutionDefinition, TimeSpan> timeoutFor,
         CancellationToken cancellationToken,
         Guid? attemptCopyId,
         string? privateContainerCacheRoot,
         Action<ProcessStartInfo>? configureLaunch,
-        ProjectDefinitionTarget? integrationTarget)
+        ProjectDefinitionTarget? integrationTarget,
+        IReadOnlyDictionary<string, string?>? environmentOverrides = null)
     {
         var definitionPath = Path.Combine(workspace, ProjectPreparationPaths.Definition.Replace('/', Path.DirectorySeparatorChar));
         if (!File.Exists(definitionPath)) return ProjectPreparationResult.NotConfigured();
 
         var read = ProjectDefinitionReader.ReadWorkspace(workspace, strict: true);
         if (read.IsValid && read.Definition is not null && read.DefinitionSha256 is not null)
-            return await PrepareWithDefinitionAsync(read, workspace, productCacheRoot, manifestPath, subjectSha, log,
-                timeout, cancellationToken, attemptCopyId, privateContainerCacheRoot, configureLaunch).ConfigureAwait(false);
+        {
+            var timeout = timeoutFor(read.Definition);
+            var result = await PrepareWithDefinitionAsync(read, workspace, productCacheRoot, manifestPath, subjectSha, log,
+                timeout, cancellationToken, attemptCopyId, privateContainerCacheRoot, configureLaunch, environmentOverrides).ConfigureAwait(false);
+            return result with { Timeout = timeout };
+        }
 
         var refusal = new ProjectPreparationResult(true, false, null, read.Issues, string.Empty, null,
             PreparationFailureKind.Definition, "definition:invalid", ProjectDefinitionIssueText.RefusalReason(read.Issues));
@@ -1436,9 +1558,10 @@ public static partial class ProjectPreparationExecutor
         if (!fallback.Applied) return refusal with { DefinitionFallback = fallback };
         log?.Invoke($"project-definition-fallback card-definition-invalid target={integrationTarget.Ref}@{integrationTarget.Sha} "
             + $"issues={string.Join(",", ProjectDefinitionIssueText.IssueKeys(fallback.CardIssueText))}");
+        var targetTimeout = timeoutFor(target.Definition!);
         var prepared = await PrepareWithDefinitionAsync(target, workspace, productCacheRoot, manifestPath, subjectSha, log,
-            timeout, cancellationToken, attemptCopyId, privateContainerCacheRoot, configureLaunch).ConfigureAwait(false);
-        return prepared with { DefinitionFallback = fallback };
+            targetTimeout, cancellationToken, attemptCopyId, privateContainerCacheRoot, configureLaunch, environmentOverrides).ConfigureAwait(false);
+        return prepared with { DefinitionFallback = fallback, Timeout = targetTimeout };
     }
 
     private static async Task<ProjectPreparationResult> PrepareWithDefinitionAsync(
@@ -1452,7 +1575,8 @@ public static partial class ProjectPreparationExecutor
         CancellationToken cancellationToken,
         Guid? attemptCopyId,
         string? privateContainerCacheRoot,
-        Action<ProcessStartInfo>? configureLaunch)
+        Action<ProcessStartInfo>? configureLaunch,
+        IReadOnlyDictionary<string, string?>? environmentOverrides)
     {
         if (read.Definition is null) throw new ArgumentException("A prepared definition must be valid.", nameof(read));
         var started = DateTimeOffset.UtcNow;
@@ -1529,8 +1653,28 @@ public static partial class ProjectPreparationExecutor
         }
         if (privateEnvironment is null)
             foreach (var entry in read.Definition.Environment) processStart.Environment[entry.Key] = entry.Value;
+        if (environmentOverrides is not null)
+        {
+            // A review supplies its complete credential-filtered environment.
+            // Retain the selected toolchain and executor-owned cache bindings.
+            processStart.Environment.Clear();
+            foreach (var entry in environmentOverrides)
+                processStart.Environment[entry.Key] = entry.Value;
+            if (selectedNodeBin is not null && environmentOverrides.ContainsKey("PATH"))
+                processStart.Environment["PATH"] = selectedNodeBin + Path.PathSeparator + processStart.Environment["PATH"];
+        }
         foreach (var binding in cacheBindings)
+        {
+            if (environmentOverrides is not null)
+            {
+                // npm accepts both spellings. Remove differently cased copies
+                // so the prepare script and subsequent review use one binding.
+                foreach (var key in processStart.Environment.Keys
+                             .Where(key => key.Equals(binding.EnvironmentVariable, StringComparison.OrdinalIgnoreCase)).ToArray())
+                    processStart.Environment.Remove(key);
+            }
             processStart.Environment[binding.EnvironmentVariable] = binding.WorkingPath;
+        }
         if (privateEnvironment is not null)
         {
             foreach (var entry in privateEnvironment)
@@ -1547,7 +1691,8 @@ public static partial class ProjectPreparationExecutor
         processStart.Environment["AGENT_STUDIO_PREPARATION"] = "1";
         processStart.Environment["AGENT_STUDIO_PREPARATION_MANIFEST"] = manifestPath;
 
-        log?.Invoke($"project-prepare started command={read.Definition.Commands.Prepare} definition={read.DefinitionSha256}");
+        log?.Invoke($"project-prepare started command={read.Definition.Commands.Prepare} definition={read.DefinitionSha256} "
+            + $"timeout={(int)timeout.TotalSeconds}s");
         string stdout = string.Empty;
         string stderr = string.Empty;
         int? exitCode = null;
@@ -1574,6 +1719,17 @@ public static partial class ProjectPreparationExecutor
             {
                 try { process.Kill(entireProcessTree: true); } catch { /* best effort containment */ }
                 try { await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false); } catch { /* already gone */ }
+                try
+                {
+                    await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+                    stdout = stdoutTask.Result;
+                    stderr = stderrTask.Result;
+                }
+                catch (TimeoutException)
+                {
+                    stdout = stdoutTask.IsCompletedSuccessfully ? stdoutTask.Result : phase.LastLine;
+                    stderr = stderrTask.IsCompletedSuccessfully ? stderrTask.Result : string.Empty;
+                }
                 throw;
             }
             finally

@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 using AgentStudio.Operations.Contracts;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Security;
@@ -31,6 +31,7 @@ public static class OperatorScopeKinds
 
 public static class OperatorOperationIds
 {
+    public const string ToolUseRead = TeamMemberToolUseOperation.Id;
     public const string Observe = "observe";
     public const string HostInspect = "host.inspect";
     public const string RouteRequestApply = "project.route-request.apply";
@@ -46,13 +47,22 @@ public static class OperatorOperationIds
     /// review content verdict and, where required, the integration.
     /// </summary>
     public const string CardAccept = "card.accept";
+    public const string CardAcceptance = "card.acceptance";
     /// <summary>AGT-4746: set the route (CLI, model, thinking level, pin) of a card that is not running.</summary>
     public const string CardRoute = "card.route";
+    public const string CardPlan = "card.plan";
+    /// <summary>AGT-5029: mark a card to run alone in its project with a reason, or clear the mark.</summary>
+    public const string CardExclusive = "card.exclusive";
+    /// <summary>AGT-5509: name the loss a card should reduce and its target, or remove both.</summary>
+    public const string CardImprovement = "card.improvement";
     /// <summary>AGT-4746: append a section to the prompt of a card that is not running.</summary>
     public const string CardPromptAppend = "card.prompt-append";
     /// <summary>AGT-4746: set or undo the model of review steps of one project.</summary>
     public const string StepRouteSet = "project.step-route.set";
     /// <summary>AGT-4746: prefer one provider for new and waiting cards, or end it.</summary>
+    public const string DistributionApply = "routing.distribution.apply";
+    /// <summary>AGT-5247: the Quota steward refers a distribution move outside the round's allowed set to the Owner.</summary>
+    public const string DistributionEscalate = "routing.distribution.escalate";
     public const string ProviderPreferenceSet = "routing.provider-preference";
     /// <summary>
     /// AGT-4768: create a goal, set its fields, move its state, continue an
@@ -60,6 +70,8 @@ public static class OperatorOperationIds
     /// and threshold confirmation stay with the Owner.
     /// </summary>
     public const string GoalChange = "goal.change";
+    public const string GoalPursue = "goal.pursue";
+    public const string GoalDraft = "goal.draft";
     public const string AttentionDismiss = "attention.dismiss";
     public const string OperatorArtifactRetry = "operator-artifact.retry";
     public const string OperatorLogAppend = "operator-log.append";
@@ -72,6 +84,14 @@ public static class OperatorOperationIds
     /// <summary>AGT-4761: move a Dossier's status with a reason; archiving is routine, like a card archive.</summary>
     public const string DossierMove = "dossier.move";
     public const string DossierDecision = "dossier.decision";
+    /// <summary>AGT-5024: propose a milestone of a project from a release, an approved concept or a reached goal.</summary>
+    public const string MilestonePropose = "milestone.propose";
+    /// <summary>AGT-5024: confirm or reject a proposed milestone with a reason; writes its decision record.</summary>
+    public const string MilestoneDecide = "milestone.decide";
+    /// <summary>AGT-5024: mark a milestone seen for the calling user.</summary>
+    public const string MilestoneSeen = "milestone.seen";
+    /// <summary>AGT-5024: send a course correction of a milestone; writes a decision record with its text.</summary>
+    public const string MilestoneCourseCorrect = "milestone.course-correct";
     public const string ServiceRestart = "service.restart";
     public const string HostDrain = "host.drain";
     public const string HostResume = "host.resume";
@@ -80,9 +100,11 @@ public static class OperatorOperationIds
     public const string HostCertificateIssue = "host.certificate.issue";
     public const string HostCertificateRevoke = "host.certificate.revoke";
     public const string GateRerun = "gate.rerun";
+    public const string DeployRecord = "deploy.record";
     public const string StageDeploy = "stage.deploy";
     public const string ProductionPromote = "production.promote";
     public const string RunnerCapacityTrial = "runner-capacity-trial";
+    public const string HostedGitCreate = "project.hosted-git.create";
     public const string ProjectTestingSet = "project.testing.set";
     public const string SecretsChange = "secrets.change";
     public const string ExposureChange = "exposure.change";
@@ -105,29 +127,40 @@ public static class OperatorOperationIds
     public const string CatalogueChange = "catalogue.change";
     public const string DeployBlockerOverride = "deploy.blocker-override";
     public const string PostMergeStopLift = "post-merge.stop-lift";
-    public const string PersonaChangeRequest = "persona.change-request";
-    public const string PersonaItemPublish = "persona.item.publish";
-    public const string PersonaReportPublish = "persona.report.publish";
-    public const string PersonaProposalDraft = "persona.proposal.draft";
-    public const string PersonaDecisionRequest = "persona.decision.request";
-    public const string PersonaProposalAccept = "persona.proposal.accept";
-    public const string PersonaImportanceAdjust = "persona.importance.adjust";
-    public const string PersonaBudgetRebalance = "persona.budget.rebalance";
-    public const string PersonaPause = "persona.pause";
+    public const string CardObject = "card.object";
+    public const string TeamMemberChangeRequest = "team-member.change-request";
+    public const string TeamMemberItemPublish = "team-member.item.publish";
+    public const string TeamMemberReportPublish = "team-member.report.publish";
+    public const string TeamMemberProposalDraft = "team-member.proposal.draft";
+    public const string TeamMemberDecisionRequest = "team-member.decision.request";
+    public const string TeamMemberProposalAccept = "team-member.proposal.accept";
+    public const string TeamMemberImportanceAdjust = "team-member.importance.adjust";
+    public const string TeamMemberBudgetRebalance = "team-member.budget.rebalance";
+    public const string TeamMemberPause = "team-member.pause";
+    public const string DesignRuleChange = "design.rule.change";
+    public const string DesignReviewUi = "design.review.ui";
 
-    public static readonly IReadOnlyList<string> PersonaPublish =
-        [PersonaItemPublish, PersonaReportPublish, PersonaProposalDraft, PersonaDecisionRequest];
-    public static readonly IReadOnlyList<string> PersonaManager =
-        [PersonaProposalAccept, PersonaImportanceAdjust, PersonaBudgetRebalance, PersonaPause];
-    public static readonly IReadOnlyList<string> PersonaAll = [.. PersonaPublish, .. PersonaManager];
-    // The chief of staff also requeues through the persona operation route; card.requeue
-    // stays a plain T1 operator operation and never requires a persona principal elsewhere.
-    public static readonly IReadOnlyList<string> PersonaManagerRoute = [.. PersonaManager, CardRequeue];
-    public static readonly IReadOnlyList<string> PersonaRoute = [.. PersonaPublish, .. PersonaManagerRoute];
+    public static readonly IReadOnlyList<string> TeamMemberPublish =
+        [TeamMemberItemPublish, TeamMemberReportPublish, TeamMemberProposalDraft, TeamMemberDecisionRequest];
+    public static readonly IReadOnlyList<string> TeamMemberManager =
+        [TeamMemberProposalAccept, TeamMemberImportanceAdjust, TeamMemberBudgetRebalance, TeamMemberPause];
+    public static readonly IReadOnlyList<string> TeamMemberAll = [.. TeamMemberPublish, .. TeamMemberManager];
+    // The chief of staff also requeues through the team member operation route; card.requeue
+    // stays a plain T1 operator operation and never requires a team member principal elsewhere.
+    public static readonly IReadOnlyList<string> TeamMemberManagerRoute = [.. TeamMemberManager, CardRequeue];
+    public static readonly IReadOnlyList<string> TeamMemberRoute = [.. TeamMemberPublish, .. TeamMemberManagerRoute];
 }
 
 /// <summary>One catalogued operation: exactly one tier and the kind of scope it acts on.</summary>
-public sealed record OperatorOperation(string Id, OperatorTier Tier, string ScopeKind, string Title);
+public sealed record OperatorOperation(string Id, OperatorTier Tier, string ScopeKind, string Title)
+{
+    internal TeamDecisionOperation? TeamDecision { get; init; }
+}
+
+internal sealed record TeamDecisionOperation(IReadOnlyList<string> Paths, string? Trigger,
+    IReadOnlyList<TeamDecisionOutcome> Outcomes);
+
+internal sealed record TeamDecisionOutcome(string Id, bool RequiresRuleIdAndReason = false);
 
 /// <summary>
 /// How a route's request body refines its operation. The rule names the
@@ -151,12 +184,12 @@ public enum OperatorRouteRefinement
     GateEvidence,
     /// <summary>The target environment decides between a stage deploy and a production promotion, then gate evidence.</summary>
     ReleaseDeployment,
-    PersonaOperation,
+    TeamMemberOperation,
 }
 
 /// <summary>The request facts a refinement reads; the classifier collects them.</summary>
 public sealed record OperatorRequestFacts(string? TargetLane = null, string? EnvironmentKind = null,
-    bool FullGateEvidence = false, string? PersonaOperationId = null,
+    bool FullGateEvidence = false, string? TeamMemberOperationId = null,
     bool OperatorOverride = false, bool ArchiveOverride = false);
 
 /// <summary>
@@ -185,11 +218,15 @@ public static class OperatorOperationCatalog
         internal string[] Segments { get; } = Pattern.Split('/', StringSplitOptions.RemoveEmptyEntries);
     }
 
-    /// <summary>Operations admitted through the typed Steering request with no generic operator route.</summary>
-    internal static IReadOnlyList<string> ScopedPersonaOperations => SteeringPolicy.Operations;
+    /// <summary>Scoped team member operations with no generic operator route.</summary>
+    internal static IReadOnlyList<string> ScopedTeamMemberOperations { get; } =
+        [.. SteeringPolicy.Operations, OperatorOperationIds.CardObject, OperatorOperationIds.GoalDraft, OperatorOperationIds.GoalPursue, OperatorOperationIds.CardPlan,
+            OperatorOperationIds.DesignRuleChange, OperatorOperationIds.DesignReviewUi, OperatorOperationIds.CardAcceptance,
+            OperatorOperationIds.DistributionEscalate, OperatorOperationIds.ToolUseRead];
 
     public static readonly IReadOnlyList<OperatorOperation> Operations =
     [
+        new(OperatorOperationIds.ToolUseRead, OperatorTier.T0, OperatorScopeKinds.Workspace, "Read tool-use metrics"),
         new(OperatorOperationIds.Observe, OperatorTier.T0, OperatorScopeKinds.Workspace,
             "Read board, cards, runs, logs, metrics, host status, audit and credential metadata"),
         new(OperatorOperationIds.HostInspect, OperatorTier.T0, OperatorScopeKinds.Host, "Inspect a host"),
@@ -205,16 +242,46 @@ public static class OperatorOperationCatalog
             "Archive a card without unintegrated delivery, with a written reason"),
         new(OperatorOperationIds.CardAccept, OperatorTier.T1, OperatorScopeKinds.Project,
             "Accept a card in Human Review whose evidence the completion check admits"),
+        new(OperatorOperationIds.CardAcceptance, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Decide acceptance of a held card with a blind second opinion")
+        {
+            TeamDecision = new([], "held Human Review card", [new("accept"), new("reject")]),
+        },
         new(OperatorOperationIds.CardRoute, OperatorTier.T1, OperatorScopeKinds.Project,
             "Set the route of a card that is not running"),
+        new(OperatorOperationIds.CardExclusive, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Mark a card to run alone in its project with a reason, or clear the mark"),
+        new(OperatorOperationIds.CardImprovement, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Name the loss a card should reduce and its target, remove both, or write the lesson of its closed check"),
         new(OperatorOperationIds.CardPromptAppend, OperatorTier.T1, OperatorScopeKinds.Project,
             "Append a section to the prompt of a card that is not running"),
         new(OperatorOperationIds.StepRouteSet, OperatorTier.T1, OperatorScopeKinds.Project,
             "Set or undo the model of review steps"),
+        new(OperatorOperationIds.DistributionApply, OperatorTier.T1, OperatorScopeKinds.Workspace,
+            "Apply or undo a temporary card distribution move or a whole distribution round"),
+        new(OperatorOperationIds.DistributionEscalate, OperatorTier.T2, OperatorScopeKinds.Workspace,
+            "Refer a distribution move outside the round's allowed set to the Owner"),
         new(OperatorOperationIds.ProviderPreferenceSet, OperatorTier.T1, OperatorScopeKinds.Workspace,
             "Prefer one provider for new and waiting cards, or end it"),
+        new(OperatorOperationIds.CardPlan, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Plan cards from a project brief in a team member occurrence"),
+        new(OperatorOperationIds.GoalPursue, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Pursue one goal as its team lead"),
+        new(OperatorOperationIds.GoalDraft, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Propose a Draft goal in a team member occurrence"),
+        new(OperatorOperationIds.DesignRuleChange, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Decide on changes to Studio design rules")
+        {
+            TeamDecision = new(["docs/quality/design/**"], null, [new("accept"), new("changes-required")]),
+        },
+        new(OperatorOperationIds.DesignReviewUi, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Decide on visual review concerns")
+        {
+            TeamDecision = new([], "visual-review verdict `concerns` citing a DR id",
+                [new("accept"), new("changes-required"), new("waive", RequiresRuleIdAndReason: true)]),
+        },
         new(OperatorOperationIds.GoalChange, OperatorTier.T1, OperatorScopeKinds.Project,
-            "Change a goal or the goals a Dossier links"),
+            "Move a goal or set the goals a Dossier links"),
         new(OperatorOperationIds.AttentionDismiss, OperatorTier.T1, OperatorScopeKinds.Workspace, "Dismiss open operator attention items"),
         new(OperatorOperationIds.OperatorArtifactRetry, OperatorTier.T1, OperatorScopeKinds.Host, "Request one exact artifact retry"),
         new(OperatorOperationIds.OperatorLogAppend, OperatorTier.T1, OperatorScopeKinds.Project, "Append an operator log entry"),
@@ -224,6 +291,14 @@ public static class OperatorOperationCatalog
             "Set a Dossier's kind, area, tags, title or summary"),
         new(OperatorOperationIds.DossierDecision, OperatorTier.T1, OperatorScopeKinds.Project,
             "Edit or confirm a decision in a document"),
+        new(OperatorOperationIds.MilestonePropose, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Propose a milestone from a release, an approved concept or a reached goal"),
+        new(OperatorOperationIds.MilestoneDecide, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Confirm or reject a proposed milestone with a reason"),
+        new(OperatorOperationIds.MilestoneSeen, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Mark a milestone seen for the calling user"),
+        new(OperatorOperationIds.MilestoneCourseCorrect, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Send a course correction of a milestone to the team lead"),
         new(OperatorOperationIds.DossierMove, OperatorTier.T1, OperatorScopeKinds.Project,
             "Move a Dossier's status with a written reason, archiving included"),
         new(OperatorOperationIds.ServiceRestart, OperatorTier.T1, OperatorScopeKinds.Host, "Restart an allowlisted service"),
@@ -237,13 +312,15 @@ public static class OperatorOperationCatalog
         new(OperatorOperationIds.HostCertificateRevoke, OperatorTier.T1, OperatorScopeKinds.Host,
             "Revoke a host certificate"),
         new(OperatorOperationIds.GateRerun, OperatorTier.T1, OperatorScopeKinds.Project, "Re-run a gate"),
+        new(OperatorOperationIds.DeployRecord, OperatorTier.T1, OperatorScopeKinds.Project, "Record deploy"),
         new(OperatorOperationIds.StageDeploy, OperatorTier.T1, OperatorScopeKinds.Environment,
             "Deploy a gate-verified commit to stage"),
         new(OperatorOperationIds.ProductionPromote, OperatorTier.T1, OperatorScopeKinds.Environment,
             "Promote a commit with full gate evidence"),
         new(OperatorOperationIds.RouteRequestApply, OperatorTier.T2, OperatorScopeKinds.Project, "Confirm one scoped route operation"),
-        new(OperatorOperationIds.PersonaChangeRequest, OperatorTier.T2, OperatorScopeKinds.Workspace, "Confirm a persona change"),
+        new(OperatorOperationIds.TeamMemberChangeRequest, OperatorTier.T2, OperatorScopeKinds.Workspace, "Confirm a team member change"),
         new(OperatorOperationIds.RunnerCapacityTrial, OperatorTier.T2, OperatorScopeKinds.Project, "Confirm a runner capacity trial"),
+        new(OperatorOperationIds.HostedGitCreate, OperatorTier.T1, OperatorScopeKinds.Project, "Create hosted repository"),
         new(OperatorOperationIds.ProjectTestingSet, OperatorTier.T2, OperatorScopeKinds.Project, "Set the testing strategy"),
         new(OperatorOperationIds.SecretsChange, OperatorTier.T2, OperatorScopeKinds.Project, "Change secrets"),
         new(OperatorOperationIds.ExposureChange, OperatorTier.T2, OperatorScopeKinds.Project, "Change firewall or exposure"),
@@ -264,14 +341,15 @@ public static class OperatorOperationCatalog
             "Override a deploy or restart preflight blocker"),
         new(OperatorOperationIds.PostMergeStopLift, OperatorTier.T2, OperatorScopeKinds.Project,
             "Lift a develop stop caused by an environment fault"),
-        new(OperatorOperationIds.PersonaItemPublish, OperatorTier.T1, OperatorScopeKinds.Workspace, "Publish a persona item"),
-        new(OperatorOperationIds.PersonaReportPublish, OperatorTier.T1, OperatorScopeKinds.Workspace, "Publish a persona report"),
-        new(OperatorOperationIds.PersonaProposalDraft, OperatorTier.T1, OperatorScopeKinds.Workspace, "Draft a persona proposal"),
-        new(OperatorOperationIds.PersonaDecisionRequest, OperatorTier.T1, OperatorScopeKinds.Workspace, "Request an Owner decision"),
-        new(OperatorOperationIds.PersonaProposalAccept, OperatorTier.T1, OperatorScopeKinds.Workspace, "Accept a proposal"),
-        new(OperatorOperationIds.PersonaImportanceAdjust, OperatorTier.T1, OperatorScopeKinds.Workspace, "Adjust importance"),
-        new(OperatorOperationIds.PersonaBudgetRebalance, OperatorTier.T1, OperatorScopeKinds.Workspace, "Rebalance persona budget"),
-        new(OperatorOperationIds.PersonaPause, OperatorTier.T1, OperatorScopeKinds.Workspace, "Pause a persona"),
+        new(OperatorOperationIds.CardObject, OperatorTier.T1, OperatorScopeKinds.Project, "Object to a card during brief check"),
+        new(OperatorOperationIds.TeamMemberItemPublish, OperatorTier.T1, OperatorScopeKinds.Workspace, "Publish a team member item"),
+        new(OperatorOperationIds.TeamMemberReportPublish, OperatorTier.T1, OperatorScopeKinds.Workspace, "Publish a team member report"),
+        new(OperatorOperationIds.TeamMemberProposalDraft, OperatorTier.T1, OperatorScopeKinds.Workspace, "Draft a team member proposal"),
+        new(OperatorOperationIds.TeamMemberDecisionRequest, OperatorTier.T1, OperatorScopeKinds.Workspace, "Request an Owner decision"),
+        new(OperatorOperationIds.TeamMemberProposalAccept, OperatorTier.T1, OperatorScopeKinds.Workspace, "Accept a proposal"),
+        new(OperatorOperationIds.TeamMemberImportanceAdjust, OperatorTier.T1, OperatorScopeKinds.Workspace, "Adjust importance"),
+        new(OperatorOperationIds.TeamMemberBudgetRebalance, OperatorTier.T1, OperatorScopeKinds.Workspace, "Rebalance team member budget"),
+        new(OperatorOperationIds.TeamMemberPause, OperatorTier.T1, OperatorScopeKinds.Workspace, "Pause a team member"),
     ];
 
     /// <summary>Typed host operations of the Operations Server, by their definition id.</summary>
@@ -306,15 +384,26 @@ public static class OperatorOperationCatalog
         new("POST", "/api/tasks/{}/continue", OperatorOperationIds.CardSteer),
         new("POST", "/api/tasks/{}/attention", OperatorOperationIds.CardAttention),
         new("PUT", "/api/tasks/{}/route", OperatorOperationIds.CardRoute),
+        new("PUT", "/api/tasks/{}/exclusive", OperatorOperationIds.CardExclusive),
+        new("PUT", "/api/tasks/{}/improvement", OperatorOperationIds.CardImprovement),
+        new("DELETE", "/api/tasks/{}/improvement", OperatorOperationIds.CardImprovement),
+        new("PUT", "/api/tasks/{}/improvement/lesson", OperatorOperationIds.CardImprovement),
         new("POST", "/api/tasks/{}/prompt/append", OperatorOperationIds.CardPromptAppend),
         new("POST", "/api/projects/{}/step-routes", OperatorOperationIds.StepRouteSet),
         new("POST", "/api/projects/{}/step-routes/{}/undo", OperatorOperationIds.StepRouteSet),
+        new("POST", "/api/quota-distribution/moves", OperatorOperationIds.DistributionApply),
+        new("POST", "/api/quota-distribution/moves/{}/undo", OperatorOperationIds.DistributionApply),
+        new("POST", "/api/quota-distribution/step-moves/{}/undo", OperatorOperationIds.DistributionApply),
+        new("POST", "/api/quota-distribution/rounds/{}/undo", OperatorOperationIds.DistributionApply),
         new("W", "/api/model-selection/policy/provider-preference", OperatorOperationIds.ProviderPreferenceSet),
         new("POST", "/api/operator/attention/dismiss", OperatorOperationIds.AttentionDismiss),
-        new("POST", "/api/projects/{}/goals", OperatorOperationIds.GoalChange),
-        new("PUT", "/api/projects/{}/goals/{}", OperatorOperationIds.GoalChange),
         new("POST", "/api/projects/{}/goals/{}/move", OperatorOperationIds.GoalChange),
-        new("POST", "/api/projects/{}/goals/{}/continue-as-guardrail", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/milestones", OperatorOperationIds.GoalChange),
+        new("PUT", "/api/projects/{}/goals/{}/milestones/{}", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/milestones/{}/criteria/{}", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/milestones/{}/move", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/milestones/{}/reach", OperatorOperationIds.GoalChange),
+        new("POST", "/api/projects/{}/goals/{}/milestones/{}/miss", OperatorOperationIds.GoalChange),
         new("PUT", "/api/projects/{}/workbenches/{}/goals", OperatorOperationIds.GoalChange),
         // AGT-4747: the desk's plain accept applies only a delivery its completion check admits: green acceptance.
         new("POST", "/api/operator/attention/{}/cards/{}/accept", OperatorOperationIds.CardAccept),
@@ -325,14 +414,23 @@ public static class OperatorOperationCatalog
         new("POST", "/api/tasks/{}/brief-check/skip", OperatorOperationIds.GateBypass),
         new("POST", "/api/operator/attention/{}/cards/{}/accept-and-move-gap-with-override", OperatorOperationIds.CardAcceptOverride),
         new("POST", "/api/operator/attention/{}/cards/{}/send-back", OperatorOperationIds.CardSteer),
-        new("POST", "/api/projects/{}/operator-admission/{}/preview", OperatorOperationIds.PersonaReportPublish),
+        new("POST", "/api/projects/{}/operator-admission/{}/preview", OperatorOperationIds.TeamMemberReportPublish),
         new("POST", "/api/operator/log", OperatorOperationIds.OperatorLogAppend),
         new("POST", "/api/operator/log/article", OperatorOperationIds.OperatorLogAppend),
+        // AGT-5285: an operator entry in a goal journal is an operator note on the goal.
+        new("POST", "/api/projects/{}/goals/{}/journal", OperatorOperationIds.OperatorLogAppend),
         // AGT-4761: Dossier authoring from the terminal.
         new("POST", "/api/projects/{}/dossiers", OperatorOperationIds.DossierCreate),
+        // CH-8: deleting a Draft Dossier is a delete like DELETE /api/tasks/{}; the route refuses a published one.
+        new("DELETE", "/api/projects/{}/dossiers/{}", OperatorOperationIds.DataDelete),
         new("PUT", "/api/projects/{}/dossiers/{}/page", OperatorOperationIds.DossierPublish),
         new("PUT", "/api/projects/{}/dossiers/{}/fields", OperatorOperationIds.DossierSet),
         new("POST", "/api/projects/{}/dossiers/{}/decisions", OperatorOperationIds.DossierDecision),
+        new("POST", "/api/projects/{}/milestones", OperatorOperationIds.MilestonePropose),
+        new("POST", "/api/projects/{}/milestones/{}/confirm", OperatorOperationIds.MilestoneDecide),
+        new("POST", "/api/projects/{}/milestones/{}/reject", OperatorOperationIds.MilestoneDecide),
+        new("POST", "/api/projects/{}/milestones/{}/seen", OperatorOperationIds.MilestoneSeen),
+        new("POST", "/api/projects/{}/milestones/{}/course-corrections", OperatorOperationIds.MilestoneCourseCorrect),
         new("POST", "/api/projects/{}/dossiers/{}/move", OperatorOperationIds.DossierMove),
         new("POST", "/api/hosts/{}/certificates", OperatorOperationIds.HostCertificateIssue),
         new("POST", "/api/hosts/{}/certificates/{}/revoke", OperatorOperationIds.HostCertificateRevoke),
@@ -353,20 +451,24 @@ public static class OperatorOperationCatalog
         new("POST", "/api/tasks/{}/review/retry", OperatorOperationIds.GateRerun),
         new("POST", "/api/tasks/{}/pipeline/steps/{}/run", OperatorOperationIds.GateRerun),
         new("POST", "/api/projects/{}/develop-check/fresh-run", OperatorOperationIds.GateRerun),
+        new("POST", "/api/projects/{}/deploy/records", OperatorOperationIds.DeployRecord),
+        new("POST", "/api/projects/{}/deploy/version-summary", OperatorOperationIds.DeployRecord),
         new("POST", "/api/projects/{}/environments/releases", OperatorOperationIds.StageDeploy,
             OperatorRouteRefinement.GateEvidence),
         new("POST", "/api/projects/{}/environments/promotions/approve", OperatorOperationIds.ProductionPromote,
             OperatorRouteRefinement.GateEvidence),
         new("POST", "/api/projects/{}/deploy/releases/{}/deployments", OperatorOperationIds.StageDeploy,
             OperatorRouteRefinement.ReleaseDeployment),
-        new("POST", "/api/workspaces/{}/personas/{}/change-requests", OperatorOperationIds.PersonaChangeRequest),
-        new("POST", "/api/workspaces/{}/personas/{}/operations/{}", OperatorOperationIds.PersonaItemPublish,
-            OperatorRouteRefinement.PersonaOperation),
+        new("POST", "/api/workspaces/{}/team-members/{}/change-requests", OperatorOperationIds.TeamMemberChangeRequest),
+        new("POST", "/api/bench/runs", OperatorOperationIds.TeamMemberChangeRequest),
+        new("POST", "/api/workspaces/{}/team-members/{}/operations/{}", OperatorOperationIds.TeamMemberItemPublish,
+            OperatorRouteRefinement.TeamMemberOperation),
 
         // --- T2 high risk ----------------------------------------------------
         new("POST", "/api/projects/{}/operator-admission/route-change/requests/{}/{}", OperatorOperationIds.RouteRequestApply),
         new("POST", "/api/projects/{}/operator-admission/{}/permits/{}/confirm-capacity-trial", OperatorOperationIds.RunnerCapacityTrial),
         new("POST", "/api/projects/{}/operator-admission/{}/permits/{}/restore-capacity-trial", OperatorOperationIds.RunnerCapacityTrial),
+        new("POST", "/api/projects/{}/hosted-repository", OperatorOperationIds.HostedGitCreate),
         new("PUT", "/api/projects/{}/testing", OperatorOperationIds.ProjectTestingSet),
         new("W", "/api/secrets/**", OperatorOperationIds.SecretsChange),
         new("W", "/api/projects/{}/secrets/**", OperatorOperationIds.SecretsChange),
@@ -413,7 +515,7 @@ public static class OperatorOperationCatalog
     private static readonly Dictionary<string, OperatorOperation> ById =
         Operations.ToDictionary(operation => operation.Id, StringComparer.Ordinal);
 
-    public static OperatorOperation? Find(string? id) => id is not null && ById.TryGetValue(id, out var operation) ? operation : null;
+    public static OperatorOperation? Find(string? id) => id is not null && ById.TryGetValue(TeamMemberDataNames.CurrentToken(id), out var operation) ? operation : null;
 
     /// <summary>The catalogue operation of a typed host operation, or <c>null</c> when it is not catalogued.</summary>
     public static OperatorOperation? ForTypedOperation(string typedOperationId)
@@ -466,8 +568,8 @@ public static class OperatorOperationCatalog
                 IamEnvironments.Production => OperatorOperationIds.ProductionPromote,
                 _ => null,
             },
-            OperatorRouteRefinement.PersonaOperation => OperatorOperationIds.PersonaRoute.Contains(facts.PersonaOperationId ?? "")
-                ? facts.PersonaOperationId : null,
+            OperatorRouteRefinement.TeamMemberOperation => Find(facts.TeamMemberOperationId) is { } memberOperation
+                && OperatorOperationIds.TeamMemberRoute.Contains(memberOperation.Id) ? memberOperation.Id : null,
             _ => rule.OperationId,
         };
         return Find(id);
@@ -482,7 +584,7 @@ public static class OperatorOperationCatalog
         OperatorRouteRefinement.GateEvidence => [rule.OperationId, OperatorOperationIds.GateBypass],
         OperatorRouteRefinement.ReleaseDeployment =>
             [OperatorOperationIds.StageDeploy, OperatorOperationIds.ProductionPromote, OperatorOperationIds.GateBypass],
-        OperatorRouteRefinement.PersonaOperation => OperatorOperationIds.PersonaRoute,
+        OperatorRouteRefinement.TeamMemberOperation => OperatorOperationIds.TeamMemberRoute,
         _ => [rule.OperationId],
     };
 

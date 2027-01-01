@@ -106,6 +106,10 @@ public static class GitHubAppEndpoints
             => Run(context, async () => Results.Ok(await broker.StatusAsync(refresh == true, ct))))
             .RequireStudioRole(StudioUserRoles.Owner);
 
+        group.MapGet("/repositories", (HttpContext context, GitHubAppBroker broker, CancellationToken ct)
+            => Run(context, async () => Results.Ok(await broker.ListReachableRepositoriesAsync(ct))))
+            .RequireStudioRole(StudioUserRoles.Owner);
+
         group.MapGet("/provisioning-coverage", (string repositoryUrl, bool personalOwner, HttpContext context,
             GitHubAppBroker broker, CancellationToken ct) => Run(context, async () =>
         {
@@ -160,11 +164,12 @@ public static class GitHubAppEndpoints
             // SM-9: a host receives tokens only for the repositories of its bound projects.
             if (binding.Projects.IsEmpty) return Results.NoContent();
             var repositories = (await store.RunnerRepositoryUrlsAsync(binding.Projects, ct))
-                .Select(url => GitHubRepositoryName.TryParse(url)?.Canonical).OfType<string>()
+                .Select(url => GitHubRepositoryName.TryParse(url)?.Canonical
+                    ?? (HostedRepositoryCredentials.IsRepositoryUrl(url) ? url : null)).OfType<string>()
                 .ToHashSet(StringComparer.Ordinal);
             var credentials = await broker.IssueAllAsync(access, runnerId, ct,
-                admits: repository => GitHubRepositoryName.TryParse(repository.RepositoryUrl) is { } name
-                    && repositories.Contains(name.Canonical));
+                admits: repository => repositories.Contains(GitHubRepositoryName.TryParse(repository.RepositoryUrl)?.Canonical
+                    ?? repository.RepositoryUrl ?? ""), hostedIntegration: binding.Role == RunnerCredentialRoles.Integration);
             return credentials.Count == 0
                 ? Results.NoContent()
                 : Results.Ok(new RepositoryCredentialsResponse(credentials, GitHubAppBroker.HostRefreshSeconds));

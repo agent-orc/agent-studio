@@ -22,11 +22,13 @@
       }
       <span class="pane-tab__label">{{ tab.label }}</span>
       @if (tab.badge !== null && tab.badge !== undefined && tab.badge !== '' && tab.badge !== 0) {
-        <app-count-badge class="pane-tab__badge"
+        <app-count-badge class="pane-tab__count"
                          [value]="tab.badge"
                          [tone]="tab.id === activeTabId() ? 'active' : 'default'"
                          variant="pane-tab"
                          [attr.data-testid]="tab.testid ? tab.testid + '-badge' : null" />
+      } @else if (tab.badgeSlot) {
+        <span class="pane-tab__badge-slot" aria-hidden="true"></span>
       }
       @if (tab.indicator === 'spinner') {
         <span class="pane-tab__spinner" aria-hidden="true"></span>
@@ -61,10 +63,12 @@
       }
       <span class="pane-tab__label">{{ tab.label }}</span>
       @if (tab.badge !== null && tab.badge !== undefined && tab.badge !== '' && tab.badge !== 0) {
-        <app-count-badge class="pane-tab__badge"
+        <app-count-badge class="pane-tab__count"
                          [value]="tab.badge"
                          tone="default"
                          variant="pane-tab" />
+      } @else if (tab.badgeSlot) {
+        <span class="pane-tab__badge-slot"></span>
       }
       @if (tab.indicator === 'spinner') {
         <span class="pane-tab__spinner"></span>

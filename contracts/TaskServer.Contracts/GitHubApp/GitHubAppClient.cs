@@ -29,7 +29,7 @@ public sealed record GitHubAppInfo(
 public sealed record GitHubUserInstallation(long Id, long AppId, string Account, string AccountType);
 
 /// <summary>One repository an installation's selection covers, with GitHub's own visibility.</summary>
-public sealed record GitHubInstallationRepository(string Owner, string Name, bool Private)
+public sealed record GitHubInstallationRepository(string Owner, string Name, bool Private, string? DefaultBranch = null)
 {
     public string Canonical => new GitHubRepositoryName(Owner, Name).Canonical;
 }
@@ -122,6 +122,16 @@ public sealed class GitHubAppClient(HttpClient http, TimeProvider clock)
         return document.RootElement.GetProperty("id").GetInt64();
     }
 
+    /// <summary>Whether an installation covers every repository of its account instead of a selection.</summary>
+    public async Task<bool> InstallationCoversAccountAsync(
+        long appId, string privateKeyPem, long installationId, CancellationToken ct)
+    {
+        using var request = ApiRequest(HttpMethod.Get,
+            $"/app/installations/{installationId.ToString(CultureInfo.InvariantCulture)}", CreateJwt(appId, privateKeyPem));
+        using var document = await SendAsync(request, "read the installation", ct);
+        return document.RootElement.TryGetProperty("repository_selection", out var selection) && selection.GetString() == "all";
+    }
+
     /// <summary>A one-hour token limited to one repository and the requested permissions; the answer is checked against both.</summary>
     public async Task<GitHubInstallationToken> CreateInstallationTokenAsync(
         long appId,
@@ -201,7 +211,9 @@ public sealed class GitHubAppClient(HttpClient http, TimeProvider clock)
                     if (string.IsNullOrEmpty(owner) || string.IsNullOrEmpty(name)) continue;
                     // A repository whose flag is missing counts as private: it can never turn public by omission.
                     var isPrivate = !item.TryGetProperty("private", out var flag) || flag.ValueKind != JsonValueKind.False;
-                    found.Add(new GitHubInstallationRepository(owner, name, isPrivate));
+                    var defaultBranch = item.TryGetProperty("default_branch", out var branch) && branch.ValueKind == JsonValueKind.String
+                        ? branch.GetString() : null;
+                    found.Add(new GitHubInstallationRepository(owner, name, isPrivate, defaultBranch));
                 }
                 if (repositories.GetArrayLength() < 100) break;
             }

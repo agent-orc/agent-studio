@@ -385,7 +385,12 @@ public sealed class AutoReviewDeliveryResumeService
                 // fence refused the delivery, and the card is not owed this park.
                 if (Superseded(task, review!) is { } supersededDuringGate)
                     return supersededDuringGate;
-                if (CurrentAutoReviewCard(task) is null)
+                // AGT-5487: a delivery whose card was taken out keeps its pending
+                // settlement and spends no resume attempt, so it joins the queue
+                // again when the card returns, even within this pass.
+                var withdrawn = result.FailureCode == AcceptedIntegrationFailureCodes.CardLeftLane;
+                if (withdrawn) ClearResumeFailure(task, review!.AttemptId);
+                if (withdrawn || CurrentAutoReviewCard(task) is null)
                     return new AutoReviewResumeOutcome(AutoReviewResumeAction.None,
                         AutoReviewResumePolicy.Reasons.OutsideAutoReview, Resumed: false);
                 integrationOutcome = result.Outcome.ToString();
@@ -543,9 +548,10 @@ public sealed class AutoReviewDeliveryResumeService
         var outcomeLabel = review.Outcome?.ToString() ?? "Pass";
         if (!IsCurrent(review))
             return new AutoReviewResumeOutcome(AutoReviewResumeAction.None, "superseded-review-generation", Resumed: false);
+        var target = RemoteDeliveryParkReason.ReviewLane(integrationOutcome, TaskStates.HumanReview);
         var moved = await _transitions.MoveAsync(
             task.Id,
-            TaskStates.HumanReview,
+            target,
             task.WatchPath,
             ct,
             cause: $"remote-review-resume:{review.AttemptId}",
@@ -560,7 +566,7 @@ public sealed class AutoReviewDeliveryResumeService
                 $"lane:resume:{review.AttemptId}"),
             suppressProductExecution: true,
             expectedSourceState: TaskStates.AutoReview,
-            transitionCause: LaneChangeCauses.ReviewVerdict,
+            transitionCause: target == TaskStates.Escalated ? LaneChangeCauses.Escalated : LaneChangeCauses.ReviewVerdict,
             transitionDetail: integrationOutcome ?? outcomeLabel).ConfigureAwait(false);
 
         if (moved.Status == MoveJobStatus.SourceStateMismatch)
@@ -584,16 +590,17 @@ public sealed class AutoReviewDeliveryResumeService
         }
 
         var folder = moved.NewFolderPath ?? task.FolderPath;
-        _escalation.RecordRemoteReviewParkVerdict(
-            task.ProjectName,
-            task.Id,
-            folder,
-            outcomeLabel,
-            review.TerminalReason ?? $"Remote Review settled {outcomeLabel} before the backend restarted.",
-            ReviewAttemptChainSummary.Build(_authority
-                .GetTaskProjection(review.TaskKey, includeArchived: true)
-                .ReviewAttempts
-                .Select(ReviewAttemptChainEntry.From)));
+        if (target == TaskStates.HumanReview)
+            _escalation.RecordRemoteReviewParkVerdict(
+                task.ProjectName,
+                task.Id,
+                folder,
+                outcomeLabel,
+                review.TerminalReason ?? $"Remote Review settled {outcomeLabel} before the backend restarted.",
+                ReviewAttemptChainSummary.Build(_authority
+                    .GetTaskProjection(review.TaskKey, includeArchived: true)
+                    .ReviewAttempts
+                    .Select(ReviewAttemptChainEntry.From)));
         if (settlement is not null) RemoteDeliverySettlementStore.Advance(
             folder,
             settlement,

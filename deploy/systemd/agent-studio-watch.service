@@ -1,0 +1,32 @@
+# AGT-5350: watches the public health route of Studio from a second host (KORI)
+# and reports an outage the Studio host cannot report itself. Install steps,
+# configuration and test: docs/operations/setup/studio-outage-watch.md.
+[Unit]
+Description=Agent Studio outage watch (checks Studio from a second host)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=agent-runner
+Group=agent-runner
+WorkingDirectory=/var/lib/agent-runner
+# RUNNER_SERVER_URL, RUNNER_ID and the runner credential hand closed outages over to Studio.
+EnvironmentFile=-/etc/agent-runner/runner.env
+# STUDIO_WATCH_* values; read after runner.env so they win.
+EnvironmentFile=/etc/agent-runner/studio-watch.env
+ExecStart=/opt/agent-host/current/agent-host studio-watch
+Restart=always
+RestartSec=10s
+TimeoutStopSec=30s
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/agent-runner
+SyslogIdentifier=agent-studio-watch
+
+[Install]
+WantedBy=multi-user.target

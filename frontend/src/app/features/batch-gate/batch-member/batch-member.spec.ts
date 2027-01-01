@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../testing/studio-hint';
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { describe, expect, it, vi } from 'vitest';
@@ -29,7 +30,7 @@ describe('BatchMemberComponent', () => {
     await fixture.whenStable();
     const badge = fixture.nativeElement.querySelector('[data-testid="batch-member-badge"]') as HTMLElement;
     expect(badge.textContent).toContain('in a red batch: Suite failed; isolate the culprit');
-    expect(badge.title).toBe('Suite failed; isolate the culprit');
+    expect(studioHint(badge)).toBe('Suite failed; isolate the culprit');
   });
   it('shows a review fix wait on the card', async () => {
     const state = signal({ ...redHalvingState, members: { ...redHalvingState.members,
@@ -45,7 +46,7 @@ describe('BatchMemberComponent', () => {
     await fixture.whenStable();
     const badge = fixture.nativeElement.querySelector('[data-testid="batch-member-badge"]') as HTMLElement;
     expect(badge.textContent).toContain('Review fix before batch');
-    expect(badge.title).toContain('before batch admission');
+    expect(studioHint(badge)).toContain('before batch admission');
   });
   it('shows a fallback badge from state membership without reading the board card', async () => {
     const state = signal(redHalvingState);
@@ -104,7 +105,7 @@ describe('BatchMemberComponent', () => {
     const badge = fixture.nativeElement.querySelector('[data-testid="batch-member-badge"]') as HTMLElement;
     expect(badge.textContent).toContain('Per-task fallback · unattributable history');
     expect(badge.dataset['reason']).toBe('unattributable');
-    expect(badge.title).toBe('Immutable result ref does not resolve to the expected SHA.');
+    expect(studioHint(badge)).toBe('Immutable result ref does not resolve to the expected SHA.');
   });
 
   it('names what a per-task fallback waits for on the card', async () => {
@@ -129,7 +130,7 @@ describe('BatchMemberComponent', () => {
     await fixture.whenStable();
     const badge = fixture.nativeElement.querySelector('[data-testid="batch-member-badge"]') as HTMLElement;
     expect(badge.textContent).toContain('Per-task fallback · ejected from batch · waits for engine decision');
-    expect(badge.title).toBe(detail);
+    expect(studioHint(badge)).toBe(detail);
   });
 
   it('shows the pending approved push on its matching card', async () => {
@@ -153,7 +154,7 @@ describe('BatchMemberComponent', () => {
     await fixture.whenStable();
     const badge = fixture.nativeElement.querySelector('[data-testid="task-card-integration-push-wait"]') as HTMLElement;
     expect(badge.textContent).toContain('4.5 min');
-    expect(badge.title).toContain('restart recovery');
+    expect(studioHint(badge)).toContain('restart recovery');
   });
 
   it('shows a red pre-check and its reason on the card', async () => {
@@ -179,6 +180,6 @@ describe('BatchMemberComponent', () => {
     await fixture.whenStable();
     const badge = fixture.nativeElement.querySelector('[data-testid="batch-member-badge"]') as HTMLElement;
     expect(badge.textContent).toContain('Pre-check red');
-    expect(badge.title).toContain('/api/v1/routes');
+    expect(studioHint(badge)).toContain('/api/v1/routes');
   });
 });

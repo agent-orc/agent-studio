@@ -35,6 +35,19 @@
         }
       </div>
 
+      @if (d.workerResources; as resources) {
+        @if (resources.length) {
+          <section class="rt__section" aria-labelledby="rt-resources-title">
+            <h4 id="rt-resources-title" class="rt__heading">CPU and peak memory by host</h4>
+            <app-run-time-resources [resources]="resources" />
+          </section>
+        }
+      }
+    }
+
+    <app-daily-use />
+
+    @if (hasData()) {
       <section class="rt__section" aria-labelledby="rt-shares-title">
         <h4 id="rt-shares-title" class="rt__heading">Share of wall time</h4>
         <app-run-time-shares [composition]="d.composition" />

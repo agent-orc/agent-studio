@@ -477,7 +477,7 @@ public sealed class TaskServerOperatorCaseTests
     }
 
     private sealed class Factory(string data, TimeProvider clock, string studio, string? engine, string? ownerCode)
-        : WebApplicationFactory<Program>
+        : InitializedTaskServerFactory(data)
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -485,7 +485,7 @@ public sealed class TaskServerOperatorCaseTests
             builder.ConfigureServices(services => services.AddSingleton(clock));
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["TaskServer:DataDirectory"] = data,
+                ["TaskServer:DataDirectory"] = DataDirectory,
                 ["TaskServer:ListenUrl"] = string.Empty,
                 ["TaskServer:RetentionSchedulerEnabled"] = "false",
                 ["AUTH"] = "bearer",

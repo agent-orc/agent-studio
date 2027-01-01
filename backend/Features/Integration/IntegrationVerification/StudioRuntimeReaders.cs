@@ -11,45 +11,56 @@ public sealed class StudioRuntimeReaders(BuildIdentity build, PublishedArtifactS
     V1ReviewExecutorRegistry registry, AttemptAuthorityService authority, PullGateStore gates,
     IConfiguration configuration, IHttpClientFactory clients)
 {
+    internal sealed record ObservedReader(RuntimeReaderIdentity Identity, string Source);
+
     public async Task<RuntimeReaderCohort> ReadAsync(CancellationToken ct)
+        => new((await ReadWithSourcesAsync(ct)).Select(reader => reader.Identity).ToArray());
+
+    internal async Task<IReadOnlyList<ObservedReader>> ReadWithSourcesAsync(CancellationToken ct)
     {
-        var local = ReadLocal();
+        var local = ObserveLocal();
         if (!TaskServerPlaneProxy.IsConfigured(configuration)) return local;
         using var client = clients.CreateClient(TaskServerPlaneProxy.ClientName);
         var server = await client.GetFromJsonAsync<RuntimeReaderCohort>("/api/v1/integrations/runtime-readers", ct);
         if (server is null || !server.Readers.Any(reader => reader.Role == RuntimeReaderRoles.TaskServer))
             throw new InvalidDataException("Active Task Server identity is unavailable.");
-        return new([.. local.Readers, .. server.Readers]);
+        local.AddRange(server.Readers.Select(reader => new ObservedReader(reader,
+            reader.Role == RuntimeReaderRoles.TaskServer ? "build" : "task-server")));
+        return local;
     }
 
     internal RuntimeReaderCohort ReadLocal()
+        => new(ObserveLocal().Select(reader => reader.Identity).ToArray());
+
+    private List<ObservedReader> ObserveLocal()
     {
-        var readers = new List<RuntimeReaderIdentity>
+        var readers = new List<ObservedReader>
         {
-            FromBuild(RuntimeReaderRoles.Studio, "studio", build, published),
+            new(FromBuild(RuntimeReaderRoles.Studio, "studio", build, published), "build"),
         };
         var snapshots = registry.ListCapabilitySnapshots();
-        readers.AddRange(snapshots.Select(host => new RuntimeReaderIdentity(RuntimeReaderRoles.Runner,
+        readers.AddRange(snapshots.Select(host => new ObservedReader(new RuntimeReaderIdentity(RuntimeReaderRoles.Runner,
             host.RunnerId + "/" + host.InstanceId, host.Release?.ReleaseId, host.Release?.Commit,
             host.Release?.ImageRef, host.Capabilities.Select(capability =>
                 $"{capability.Key}:{capability.AdvertisedStatus}:{capability.HealthState}:{capability.Version}:{capability.IsFresh}")
-                .ToArray())));
+                .ToArray()), "runner-snapshot")));
         readers.AddRange(authority.ListActiveReviewAttempts(includeExpired: true)
             .Where(attempt => attempt.Lease is not null)
             .Select(attempt => ReviewWorkerReader(attempt.Lease!, snapshots))
             .OfType<RuntimeReaderIdentity>()
-            .DistinctBy(reader => reader.Instance));
-        readers.AddRange(gates.RuntimeReaders());
+            .DistinctBy(reader => reader.Instance)
+            .Select(reader => new ObservedReader(reader, "review-lease")));
+        readers.AddRange(gates.RuntimeReaders().Select(reader => new ObservedReader(reader, "pull-gate")));
         var sshHosts = configuration.GetSection("RemoteGate:ShardHosts").GetChildren()
             .Select(section => section["SshHost"]).Append(configuration["RemoteGate:SshHost"])
             .OfType<string>().Where(host => !string.IsNullOrWhiteSpace(host)).Distinct(StringComparer.Ordinal);
         foreach (var host in sshHosts)
         {
             var installation = configuration.GetSection($"RuntimeCompatibility:SshReleases:{host}");
-            readers.Add(new(RuntimeReaderRoles.Gate, "ssh:" + host, installation["Release"],
-                installation["Revision"], installation["Integrity"], ["ssh-gate"]));
+            readers.Add(new(new(RuntimeReaderRoles.Gate, "ssh:" + host, installation["Release"],
+                installation["Revision"], installation["Integrity"], ["ssh-gate"]), "ssh-gate"));
         }
-        return new(readers);
+        return readers;
     }
 
     /// <summary>

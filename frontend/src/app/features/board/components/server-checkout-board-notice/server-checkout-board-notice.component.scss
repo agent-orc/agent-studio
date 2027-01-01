@@ -1,0 +1,89 @@
+@use '../../../../../styles/mixins' as m;
+
+@include m.action-buttons;
+
+:host { display: block; }
+
+.board-checkout {
+  margin: 0 var(--studio-spacing-3) var(--studio-spacing-2);
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+  border-radius: var(--studio-action-radius-sm);
+  background: color-mix(in srgb, var(--studio-status-warning) 10%, transparent);
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-sm);
+  line-height: 1.4;
+
+  &[data-tone='success'] { background: color-mix(in srgb, var(--studio-status-success) 10%, transparent); }
+  &[data-tone='danger'] { background: color-mix(in srgb, var(--studio-status-danger) 10%, transparent); }
+  &[data-tone='info'] { background: color-mix(in srgb, var(--studio-status-info) 10%, transparent); }
+}
+
+.board-checkout__headline {
+  margin: 0 0 var(--studio-spacing-1);
+  color: var(--studio-fg-strong);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+// The columns are shared, so names, states and buttons line up between projects.
+.board-checkout__lines {
+  display: grid;
+  grid-template-columns: fit-content(16rem) max-content minmax(0, 1fr) max-content;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.board-checkout__line {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+
+.board-checkout__facts {
+  display: grid;
+  grid-column: span 3;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+
+.board-checkout__project {
+  color: var(--studio-fg-strong);
+  overflow-wrap: anywhere;
+}
+
+.board-checkout__secondary {
+  min-width: 0;
+  color: var(--studio-fg-dim);
+  overflow-wrap: anywhere;
+
+  code { font-family: var(--font-mono); }
+}
+
+.board-checkout__more { grid-column: 1 / -1; }
+.board-checkout__toggle { @include m.disclosure-control; }
+
+@media (max-width: 640px) {
+  .board-checkout__lines { display: block; }
+
+  .board-checkout__line {
+    display: block;
+    padding: var(--studio-spacing-2) 0;
+  }
+
+  .board-checkout__facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  }
+
+  .board-checkout__secondary { flex: 1 1 100%; }
+  .btn { margin-top: var(--studio-spacing-2); }
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .btn,
+  .board-checkout__toggle { min-height: var(--studio-target-coarse-min); }
+}

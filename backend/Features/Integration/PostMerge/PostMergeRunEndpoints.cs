@@ -1,4 +1,5 @@
 using AgentStudio.Registry;
+using AgentStudio.Runner;
 using AgentStudio.Tasks;
 using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
@@ -32,7 +33,7 @@ public static class PostMergeRunEndpoints
                     {
                         Quarantines = incidents.ActiveQuarantines(project), LineStop = state.LineStop,
                         ClosedWindow = state.ClosedWindow, GateSubjectId = state.GateSubjectId,
-                        InconclusiveReason = state.InconclusiveReason,
+                        InconclusiveReason = state.InconclusiveReason, LastRed = DevelopLastRedRun.From(state),
                     };
                 }).ToArray());
         });
@@ -48,7 +49,7 @@ public static class PostMergeRunEndpoints
                 run.TipSha, run.StartedAtUtc, run.ExecutionHost)).ToArray());
         });
         app.MapGet("/api/runner/post-merge/projects", async (HttpContext context, ProjectRegistry registry,
-            ProjectSettingsService settings) =>
+            ProjectSettingsService settings, IFullCheckPriority priority, PostMergeRunStore store, TimeProvider clock) =>
         {
             RunnerCapabilitySnapshotDto? host = null;
             if (!PostMergeWindowClaims.IsLocalManual(context))
@@ -59,8 +60,15 @@ public static class PostMergeRunEndpoints
                     return Results.Ok(Array.Empty<PostMergeProjectTarget>());
                 host = eligible;
             }
+            // AGT-5585: a host takes the projects in this order, so the next free place goes to the first one with work.
+            var now = clock.GetUtcNow();
             return Results.Ok(registry.List().Where(project => PostMergeWindowClaims.Allows(context, registry, project, host))
-                .Select(project => PostMergeWindowClaims.Target(project, settings)).OfType<PostMergeProjectTarget>().ToArray());
+                .Select(project => PostMergeWindowClaims.Target(project, settings)).OfType<PostMergeProjectTarget>()
+                .Select(target => target with
+                {
+                    NightlyPriority = MonolithTransitionAdapter.PostMergeNightly(store.Read(target.ProjectId), now).TakesPriority,
+                })
+                .OrderByDescending(target => priority.ComesFirst(target.Project)).ToArray());
         });
         app.MapPost("/api/runner/post-merge/projects/{project}/claim", async (string project, PostMergeClaimRequest request,
             HttpContext context, ProjectRegistry registry, ProjectSettingsService settings, PostMergeRunStore store,
@@ -95,16 +103,29 @@ public static class PostMergeRunEndpoints
                 return PostMergeWindowClaims.Refuse(context, PostMergeClaimProtocol.EnvelopeUnavailable);
             var grant = current!.Lease with { ExpiresAtUtc = now + PostMergeClaimProtocol.GrantDuration };
             store.WriteGrant(record.Id, current with { Lease = grant });
+            // AGT-5583: a dedicated host that holds the window still asks for it, so no other host takes it between two runs.
+            // AGT-5701: a drained host keeps its running check but asks for no further window.
+            if (PostMergeWindowClaims.IsDrained(context))
+                store.LeaveWindow(record.Id, host.RunnerId, host.HostId);
+            else if (store.ReadDedicatedRequest(record.Id) is { } asked && asked.RunnerId == host.RunnerId)
+                store.WriteDedicatedRequest(record.Id, asked with { AskedAtUtc = now });
             return Results.Ok(grant);
         }).AddEndpointFilter(PostMergeWindowClaims.SerializeAsync);
         app.MapPost("/api/runner/post-merge/projects/{project}/placement", async (string project,
             PostMergeWindowObservation observation, string? kind, ProjectRegistry registry,
-            PostMergeGateScheduler scheduler, ProjectSettingsService settings, CancellationToken ct) =>
+            PostMergeGateScheduler scheduler, ProjectSettingsService settings, HttpContext context,
+            PostMergeRunStore store, CancellationToken ct) =>
         {
             var record = registry.FindByIdOrDisplayName(project) ?? registry.FindByShortCode(project);
             if (record is null) return Results.NotFound();
             if (!IsSha(observation.TipSha) || kind is not (null or "window" or "nightly"))
                 return Results.BadRequest();
+            // AGT-5701: a drain after the claim also ends here, before the host queues or starts a check.
+            if (context.Items[typeof(PostMergeWindowGrant)] is PostMergeWindowGrant grant && PostMergeWindowClaims.IsDrained(context))
+            {
+                store.LeaveWindow(record.Id, grant.RunnerId, grant.HostId);
+                return PostMergeWindowClaims.Refuse(context, PostMergeClaimProtocol.RunnerDrained);
+            }
             var branch = settings.Get(record.DisplayName).IntegrationBranch;
             return Results.Ok(await scheduler.PlaceAsync(record, observation.TipSha,
                 new(record.DisplayName, string.IsNullOrWhiteSpace(branch) ? "develop" : branch, kind ?? "window"), ct));
@@ -123,20 +144,23 @@ public static class PostMergeRunEndpoints
         }).AddEndpointFilter(PostMergeWindowClaims.SerializeAsync)
           .AddEndpointFilter(PostMergeWindowClaims.AuthorizeExecutionAsync);
         app.MapPost("/api/runner/post-merge/projects/{project}/window", (string project,
-            PostMergeWindowObservation observation, ProjectRegistry registry, PostMergeRunStore store) =>
+            PostMergeWindowObservation observation, HttpContext context, ProjectRegistry registry, PostMergeRunStore store) =>
         {
             var record = registry.FindByIdOrDisplayName(project) ?? registry.FindByShortCode(project);
             if (record is null) return Results.NotFound();
             if (observation.TipSha is not { Length: 40 } || !observation.TipSha.All(Uri.IsHexDigit)
-                || observation.WindowMinutes < 0 || observation.AdmissionReason?.Length > 256)
+                || observation.WindowMinutes < 0 || observation.AdmissionReason?.Length > 256
+                || observation.OwnerRunId is { Length: > 80 or 0 })
                 return Results.BadRequest(new { error = "invalid post-merge window observation" });
-            store.ObserveWindow(record.Id, observation);
+            store.ObserveWindow(record.Id, observation with
+                { HostId = (context.Items[typeof(PostMergeWindowGrant)] as PostMergeWindowGrant)?.HostId });
             return Results.NoContent();
         }).AddEndpointFilter(PostMergeWindowClaims.SerializeAsync)
           .AddEndpointFilter(PostMergeWindowClaims.AuthorizeWriteAsync);
         app.MapGet("/api/runner/post-merge/projects/{project}", (string project,
             ProjectRegistry registry, PostMergeRunStore store, ProjectSettingsService settings, PostMergeIncidentService incidents,
-            HttpContext context, TimeProvider clock, bool? runtimeReaders, StudioRuntimeReaders readers) =>
+            HttpContext context, TimeProvider clock, bool? runtimeReaders, StudioRuntimeReaders readers,
+            IFullCheckPriority priority) =>
         {
             var record = registry.FindByIdOrDisplayName(project) ?? registry.FindByShortCode(project);
             if (record is null || !PostMergeWindowClaims.Allows(context, registry, record)) return Results.NotFound();
@@ -155,6 +179,9 @@ public static class PostMergeRunEndpoints
                     // AGT-3965: fast selects the affected routine suites, balanced every routine suite.
                     WindowSuites = TestingStrategies.WindowSuites(strategy),
                 };
+            // AGT-5585: the next window starts with the first merge and runs every routine suite, so it is a full check.
+            if (TestingStrategies.ExpectsPostMergeRuns(strategy) && priority.ComesFirst(record.DisplayName))
+                state = state with { WindowMaxMerges = 1, WindowSuites = PostMergeWindowSuiteModes.Routine };
             return Results.Ok(state with
             {
                 Quarantines = incidents.ActiveQuarantines(record), Holds = incidents.ActiveHolds(record),
@@ -171,7 +198,7 @@ public static class PostMergeRunEndpoints
         }).AddEndpointFilter(PostMergeWindowClaims.SerializeAsync)
           .AddEndpointFilter(PostMergeWindowClaims.AuthorizeWriteAsync);
         app.MapPost("/api/runner/post-merge/projects/{project}/runs", async (string project,
-            PostMergeRunRecord run, ProjectRegistry registry, PostMergeRunStore store,
+            PostMergeRunRecord run, ProjectRegistry registry, PostMergeRunStore store, TestRuns.FullCheckRecorder history,
             PostMergeIncidentService incidents, HttpContext context, TimeProvider clock, IBatchGateSubjectAuthority gates) =>
         {
             var record = registry.FindByIdOrDisplayName(project) ?? registry.FindByShortCode(project);
@@ -197,16 +224,11 @@ public static class PostMergeRunEndpoints
                     || verdict.FlakyTests?.Any(test => string.IsNullOrWhiteSpace(test) || test.Length > 256) == true
                     || verdict.FailedTests?.Count > 64
                     || verdict.FailedTests?.Any(test => test.Length > 256) == true)
-                || run.Failure is { } failure && (string.IsNullOrWhiteSpace(failure.Fingerprint)
-                    || failure.Fingerprint.Length > 64 || failure.LogExcerpt is null
-                    || failure.LogExcerpt.Length > 2000 || failure.FailingTests is null
-                    || failure.FailingTests.Count > 64 || failure.FailingTests.Any(test => test.Length > 256)
-                    || failure.FailingPaths is null
-                    || failure.FailingPaths.Count > 128 || failure.SuspectMerges is null
-                    || failure.SuspectMerges.Count > 512
-                    || failure.Attribution is { } attribution && !ValidAttribution(attribution))
+                || run.Failure is { } failure && !ValidFailure(failure)
+                || run.FurtherFailures is { } further && (run.Failure is null || further.Count > 64
+                    || further.Any(item => item is null || !ValidFailure(item)))
                 || run.Verdicts.Any(verdict => verdict.DurationMs < 0)
-                || !ValidRt3Evidence(run))
+                || !ValidRt3Evidence(run) || !TestRuns.FullCheckPolicy.ValidReports(run))
                 return Results.BadRequest(new { error = "invalid post-merge run" });
             var owner = context.Request.Headers["X-Post-Merge-Owner"].FirstOrDefault();
             var fenceText = context.Request.Headers["X-Post-Merge-Fence"].FirstOrDefault();
@@ -240,13 +262,14 @@ public static class PostMergeRunEndpoints
             var redacted = run with
             {
                 ExecutionHost = grant?.HostId ?? run.ExecutionHost,
+                Reports = null,
                 HostEnvelopeUnavailable = null,
                 Verdicts = run.Verdicts.Select(verdict => verdict with
                 { OutputTail = verdict.OutputTail is null ? null : CredentialRedactor.Redact(verdict.OutputTail),
                     FailureMessages = verdict.FailureMessages?.ToDictionary(pair => pair.Key,
                         pair => CredentialRedactor.Redact(pair.Value), StringComparer.Ordinal) }).ToArray(),
-                Failure = run.Failure is null ? null : run.Failure with
-                { LogExcerpt = CredentialRedactor.Redact(run.Failure.LogExcerpt) },
+                Failure = run.Failure is null ? null : Redact(run.Failure),
+                FurtherFailures = run.FurtherFailures?.Select(Redact).ToArray(),
             };
             // AGT-4760: a red receipt without the reference envelope is environment evidence.
             var safe = PostMergeEnvironmentFault.Normalize(redacted);
@@ -257,13 +280,26 @@ public static class PostMergeRunEndpoints
                 && store.ReadReceiptEvidence(record.Id).Runs.FirstOrDefault(stored => stored.Id == run.Id) is { } prior
                 && System.Text.Json.JsonSerializer.Serialize(prior with { HostEnvelopeUnavailable = null })
                     == System.Text.Json.JsonSerializer.Serialize(redacted))
+            {
+                if (!history.PostMerge(record.Id, prior, run.Reports))
+                    return HistoryUnavailable();
                 return Results.Ok(store.Read(record.Id) with { Quarantines = incidents.ActiveQuarantines(record), Holds = incidents.ActiveHolds(record) });
+            }
             if (state is null && PostMergeRunStore.HasBlankCommandEvidence(safe))
                 return Results.BadRequest(new { error = "invalid post-merge run" });
             if (state is not null && owner is not null && store.ReadCustody(record.Id) is { } custody)
                 context.Response.Headers["X-Post-Merge-Fence"] = custody.Fence.ToString(System.Globalization.CultureInfo.InvariantCulture);
             if (state is not null)
-                incidents.Apply(record, state.Runs.LastOrDefault(receipt => receipt.Id == safe.Id) ?? safe);
+            {
+                var recorded = true;
+                if (safe.Status == "running" && state.Runs.LastOrDefault() is
+                    { Status: "inconclusive", Reason: PostMergeRunStore.ExpiredCustodyReason } interrupted)
+                    recorded = history.PostMerge(record.Id, interrupted, null);
+                var accepted = state.Runs.LastOrDefault(receipt => receipt.Id == safe.Id) ?? safe;
+                incidents.Apply(record, accepted);
+                if (!recorded || !history.PostMerge(record.Id, accepted, run.Reports))
+                    return HistoryUnavailable();
+            }
             if (state is null)
                 context.Response.Headers[PostMergeClaimProtocol.RefusalHeader] = "Run receipt does not match active or recorded custody.";
             return state is null ? Results.Conflict(new { error = "post-merge run already claimed or stale" })
@@ -272,8 +308,22 @@ public static class PostMergeRunEndpoints
           .AddEndpointFilter(PostMergeWindowClaims.AuthorizeExecutionAsync);
     }
 
+    private static PostMergeFailureEvidence Redact(PostMergeFailureEvidence failure)
+        => failure with { LogExcerpt = CredentialRedactor.Redact(failure.LogExcerpt) };
+
+    private static bool ValidFailure(PostMergeFailureEvidence failure)
+        => !string.IsNullOrWhiteSpace(failure.Fingerprint) && failure.Fingerprint.Length <= 64
+            && failure.LogExcerpt is { Length: <= 2000 }
+            && failure.FailingTests is { Count: <= 64 } && failure.FailingTests.All(test => test.Length <= 256)
+            && failure.FailingPaths is { Count: <= 128 } && failure.SuspectMerges is { Count: <= 512 }
+            && (failure.SuiteId is null || !string.IsNullOrWhiteSpace(failure.SuiteId) && failure.SuiteId.Length <= 128)
+            && (failure.Attribution is null || ValidAttribution(failure.Attribution));
+
     // RT-3 (AGT-3988) receipt fields. All are optional, so receipts of older
     // runners stay valid; present fields are bounded and use the shared vocabulary.
+    private static IResult HistoryUnavailable() => Results.Problem(
+        "Run accepted. Retry the same receipt to complete test history.", statusCode: StatusCodes.Status503ServiceUnavailable);
+
     private static bool ValidRt3Evidence(PostMergeRunRecord run)
     {
         if (run.TestVerdicts is { } tests && (tests.Count > 256 || tests.Any(test => test is null
@@ -294,13 +344,23 @@ public static class PostMergeRunEndpoints
                 || !PostMergeRunPhases.All.Contains(item.Phase ?? "") || !IsSha(item.Sha)
                 || item.Tests < 0 || item.Tests > 64 || item.DurationMs < 0)))
             return false;
+        if (run.CommandMemory is { } commands && (commands.Count > 4096 || commands.Any(item => item is null
+            || item.CommandDigest is not { Length: 64 } || !item.CommandDigest.All(Uri.IsHexDigit)
+            || item.Memory is null || !ValidMemory(item.Memory)))) return false;
         return ValidEnvelope(run.Envelope) && ValidEnvelope(run.ReferenceEnvelope);
     }
 
+    private static bool ValidMemory(TestMemoryEvidence? memory)
+        => memory is not ({ MaxBytes: < 0 } or { HighBytes: < 0 } or { PeakBytes: < 0 }
+            or { HighEvents: < 0 } or { FullStallMicroseconds: < 0 }
+            or { LowEvents: < 0 } or { OomGroupKills: < 0 } or { OomKills: < 0 }
+            or { MaxEvents: < 0 } or { OomEvents: < 0 } or { PartialStallMicroseconds: < 0 }
+            or { ContainerLifetimePeakBytes: < 0 } or { SampledRunPeakBytes: < 0 });
+
     private static bool ValidEnvelope(PostMergeEnvelopeFingerprint? envelope)
         => envelope is null
-            || IsDigest(envelope.AllowlistDigest) && IsDigest(envelope.DeclaredEnvironmentDigest)
-            && envelope.CgroupKind is "worker" or "daemon" or "process" or "none" or "unavailable"
+            || ValidMemory(envelope.Memory) && IsDigest(envelope.AllowlistDigest) && IsDigest(envelope.DeclaredEnvironmentDigest)
+            && envelope.CgroupKind is "worker" or "container" or "daemon" or "process" or "none" or "unavailable"
             && envelope.CpuMax is not { Length: > 64 }
             && envelope.ProcessorCount is >= 0 and <= 4096
             && envelope.SdkVersion is not { Length: > 64 }
@@ -335,7 +395,23 @@ public sealed record DevelopStateSummary(string Project, string? DevelopState, s
     public int QuarantinedCount => Quarantines.Count;
     public int HeldCount => Quarantines.Count(entry => entry.Kind == "held");
     public string? LineStop { get; init; }
+    /// <summary>The latest red run while <see cref="LineStop"/> is set; null otherwise.</summary>
+    public DevelopLastRedRun? LastRed { get; init; }
     public string? InconclusiveReason { get; init; }
     public PostMergeWindowClosure? ClosedWindow { get; init; }
     public string? GateSubjectId { get; init; }
+}
+
+/// <summary>What failed in the latest red run. <see cref="FailedCommands"/> is capped; the count is not.</summary>
+public sealed record DevelopLastRedRun(string RunId, string TipSha, DateTimeOffset? FinishedAtUtc,
+    IReadOnlyList<string> FailedCommands, int FailedCommandCount)
+{
+    private const int MaxCommands = 3;
+
+    internal static DevelopLastRedRun? From(PostMergeProjectState state)
+    {
+        if (state.LineStop is null || state.Runs.LastOrDefault(run => run.Status == "red") is not { } red) return null;
+        var failed = red.Verdicts.Where(verdict => verdict.ExitCode != 0).Select(verdict => verdict.Command).ToArray();
+        return new(red.Id, red.TipSha, red.FinishedAtUtc, failed.Take(MaxCommands).ToArray(), failed.Length);
+    }
 }

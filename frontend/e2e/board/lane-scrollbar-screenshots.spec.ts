@@ -15,11 +15,9 @@ import * as path from 'node:path';
 async function gotoBoard(page: Page): Promise<void> {
   await page.goto('/');
   const studio = page.getByTestId('studio-board');
-  const legacy = page.getByTestId('kanban-dashboard');
   const welcome = page.getByTestId('studio-welcome');
   await Promise.race([
     studio.first().waitFor({ state: 'visible', timeout: 8_000 }),
-    legacy.first().waitFor({ state: 'visible', timeout: 8_000 }),
     welcome.first().waitFor({ state: 'visible', timeout: 8_000 }),
   ]).catch(() => { /* nothing */ });
 

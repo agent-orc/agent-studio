@@ -8,7 +8,8 @@ public sealed record RunTargetReconcilerSettings(
     int HttpsPort = 443,
     int HealthAttempts = 20,
     double HealthIntervalSeconds = 3,
-    string? BackupDirectory = null);
+    string? BackupDirectory = null,
+    string? EdgeBind = null);
 
 public sealed record RunTargetCycleResult(
     IReadOnlyList<RunTargetObservation> Observations,
@@ -112,7 +113,7 @@ public sealed class RunTargetReconciler(
         var removed = new List<RunTargetRemoval>();
         var deletedDatabases = new List<RunTargetDatabaseDeletion>();
 
-        if (specs.Count > 0 || removals.Count > 0 || state.Apps.Count > 0 || (desired.DatabaseDeletions ?? []).Count > 0)
+        if (specs.Count > 0 || removals.Count > 0 || state.Apps.Count > 0 || state.Previews.Count > 0 || (desired.DatabaseDeletions ?? []).Count > 0)
         {
             // Removals first, so a domain they free can go to a new app in this cycle.
             foreach (var (key, removal) in removals)
@@ -160,7 +161,18 @@ public sealed class RunTargetReconciler(
                 }
                 if (edgeReady && app.Current is not null) await SuperviseAsync(key, app, state, ct);
             }
-            if (edgeReady) await PublishRoutesAsync(state, ct);
+            if (edgeReady && await PublishRoutesAsync(state, ct))
+            {
+                for (var index = 0; index < reports.Count; index++)
+                {
+                    var report = reports[index];
+                    if (!report.Healthy) continue;
+                    var spec = specs.Values.Single(item => item.Project == report.Project && item.JobId == report.JobId);
+                    var key = RunTargetNames.AppKey(spec.Project, spec.EnvironmentId);
+                    reports[index] = report with { DeployedHostnames = spec.Domains.Where(domain =>
+                        state.DomainOwners.GetValueOrDefault(domain) == key).ToArray() };
+                }
+            }
             store.Save(state);
         }
 
@@ -549,35 +561,58 @@ public sealed class RunTargetReconciler(
         return resolved;
     }
 
-    private async Task<bool> EnsureEdgeAsync(RunTargetHostState state, CancellationToken ct)
+    internal async Task<bool> EnsureEdgeAsync(RunTargetHostState state, CancellationToken ct)
     {
         if (!RunTargetNames.IsDigest(settings.EdgeImage))
         {
             log($"run-target: edge unavailable: image {settings.EdgeImage} is not pinned by sha256 digest");
             return false;
         }
-        // Caddy must find a Caddyfile when it first starts.
-        if (store.Read(store.CaddyfilePath) is null)
-            store.WriteIfChanged(store.CaddyfilePath, RenderRoutes(state).Text);
-        var composeChanged = store.WriteIfChanged(store.EdgeComposePath, RunTargetComposeFile.Edge(
-            settings.EdgeImage, store.CaddyDirectory, settings.CertificateDirectory, settings.HttpPort, settings.HttpsPort));
+        var compose = RunTargetComposeFile.Edge(settings.EdgeImage, store.CaddyDirectory,
+            settings.CertificateDirectory, settings.HttpPort, settings.HttpsPort,
+            settings.EdgeBind, settings.Edge.UpstreamTls);
+        store.WriteIfChanged(store.EdgeComposePath, compose);
+        // A written Compose file is not proof the running edge uses it. Keep
+        // the applied configuration separately so a failed start or restart
+        // between the write and Compose up retries the requested binding.
+        var appliedPath = store.EdgeComposePath + ".applied";
         var status = await docker.InspectAsync(RunTargetNames.EdgeContainer, ct);
-        if (!composeChanged && status.State == RunTargetContainerState.Running) return true;
-        var started = await docker.ComposeUpAsync(RunTargetNames.EdgeContainer, store.EdgeComposePath, ct);
-        if (!started.Ok)
+        var applied = store.Read(appliedPath);
+        if (applied != compose || status.State != RunTargetContainerState.Running || store.Read(store.CaddyfilePath) is null)
         {
-            log($"run-target: edge unavailable: {started.Detail}");
-            return false;
+            if (applied == compose) File.Delete(appliedPath);
+            // Prepare the matching HTTP/TLS routes before a recreated edge starts.
+            store.WriteIfChanged(store.CaddyfilePath, RenderRoutes(state).Text);
+            var started = await docker.ComposeUpAsync(RunTargetNames.EdgeContainer, store.EdgeComposePath, ct);
+            if (!started.Ok)
+            {
+                log($"run-target: edge unavailable: {started.Detail}");
+                return false;
+            }
+            // A recreated edge has lost the app networks attached at run time,
+            // including those of apps Studio sends no spec for.
+            foreach (var (key, app) in state.Apps.Where(item => item.Value.Current is not null))
+                if (!await AttachAsync(key, $"{app.Project}/{app.EnvironmentId}", ct)) return false;
+            // Compose may have kept a running container, so reload the prepared routes.
+            if (status.State == RunTargetContainerState.Running)
+            {
+                var reload = await docker.ReloadEdgeAsync(ct);
+                if (!reload.Ok)
+                {
+                    log($"run-target: edge unavailable: {reload.Detail}");
+                    return false;
+                }
+            }
+            store.WriteIfChanged(appliedPath, compose);
         }
-        // A recreated edge has lost the app networks attached at run time,
-        // including those of apps Studio sends no spec for.
-        foreach (var (key, app) in state.Apps.Where(item => item.Value.Current is not null))
-            await AttachAsync(key, $"{app.Project}/{app.EnvironmentId}", ct);
+        // Retry attachments for previews even if the edge was already running.
+        foreach (var (key, preview) in state.Previews.Where(item => item.Value.Routed))
+            await AttachAsync(key, preview.Domain, ct);
         return true;
     }
 
     /// <summary>Creates the app network if needed and connects the edge to it.</summary>
-    private async Task<bool> AttachAsync(string key, string name, CancellationToken ct)
+    internal async Task<bool> AttachAsync(string key, string name, CancellationToken ct)
     {
         var network = RunTargetNames.AppNetwork(key);
         var attach = await docker.EnsureNetworkAsync(network, ct);
@@ -587,14 +622,17 @@ public sealed class RunTargetReconciler(
     }
 
     /// <summary>Renders the routes of every current revision and reloads Caddy when they changed.</summary>
-    private async Task<bool> PublishRoutesAsync(RunTargetHostState state, CancellationToken ct)
+    internal async Task<bool> PublishRoutesAsync(RunTargetHostState state, CancellationToken ct, bool forceReload = false)
     {
         var owners = new Dictionary<string, string>(state.DomainOwners, StringComparer.Ordinal);
         var rendered = RenderRoutes(state);
         foreach (var key in rendered.ConflictingAppKeys)
-            NoteDomainConflict(state.Apps[key], "it declares a domain another environment on this host routed first; that domain is not routed to it");
+        {
+            if (state.Apps.TryGetValue(key, out var app))
+                NoteDomainConflict(app, "it declares a domain another environment on this host routed first; that domain is not routed to it");
+        }
         var before = store.Read(store.CaddyfilePath);
-        if (!store.WriteIfChanged(store.CaddyfilePath, rendered.Text)) return true;
+        if (!store.WriteIfChanged(store.CaddyfilePath, rendered.Text) && !forceReload) return true;
         var reloaded = await docker.ReloadEdgeAsync(ct);
         if (reloaded.Ok) return true;
         log($"run-target: edge reload failed, keeping the previous routes: {reloaded.Detail}");
@@ -608,6 +646,9 @@ public sealed class RunTargetReconciler(
         var routes = state.Apps
             .Where(item => item.Value.Current is not null)
             .Select(item => new RunTargetRoute(item.Key, item.Value.Domains, item.Value.Edge, item.Value.Current!.Upstream))
+            .Concat(state.Previews.Where(item => item.Value.Routed)
+                .Select(item => new RunTargetRoute(item.Key, [item.Value.Domain], item.Value.Edge,
+                    $"{RunTargetPreviewZone.ComposeProject(item.Key)}:{item.Value.Port}")))
             .ToArray();
         state.DomainOwners = RunTargetCaddyfile.ClaimDomains(state.DomainOwners, routes);
         return RunTargetCaddyfile.Render(routes, state.DomainOwners, settings.Edge);

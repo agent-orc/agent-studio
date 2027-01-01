@@ -18,10 +18,7 @@ internal static partial class ReviewTestReportPolicy
         // A successful custom command can prove its exit status without using
         // one of the test reporters we parse. Keep incomplete known runners
         // visible as infrastructure failures rather than treating them as green.
-        if (result.Success && !HasExplicitMissingReport(result)
-            && !LooksLikeIncompleteRunner(result)
-            && !RecognizedRunner(command, result)
-            && !setupChanged) return false;
+        if (result.Success && !setupChanged && !RecognizedRunner(command, result)) return false;
         var failures = RemoteReviewWorkspace.ParsedTestFailures(result);
         return (result.ExitCode != 0 && failures.Count == 0)
                || !ReviewBaselineTestResultPolicy.HasResult(failures, result.StdOut, result.StdErr);
@@ -45,7 +42,7 @@ internal static partial class ReviewTestReportPolicy
         if (!DotNetTestInvocation().IsMatch(invocation)) return null;
         var filter = ReadFilter(command, invocation);
         if (string.IsNullOrWhiteSpace(filter)) return null;
-        var output = result.StdOut + "\n" + result.StdErr;
+        var output = TestConsoleOutput.Read(result);
         return NoMatchingTests().Matches(output).Any(match => MatchesReportedFilter(match.Groups["filter"].Value, filter))
             && !ReviewTestFailureAttribution.TestHostAborted(output)
             && !ReviewBaselineTestResultPolicy.HasResult(RemoteReviewWorkspace.ParsedTestFailures(result), result.StdOut, result.StdErr)
@@ -90,8 +87,11 @@ internal static partial class ReviewTestReportPolicy
     {
         var invocation = Path.GetFileNameWithoutExtension(command.FileName) + " "
                          + string.Join(' ', command.Arguments);
-        var output = result.StdOut + "\n" + result.StdErr;
-        return RunnerInvocation().IsMatch(invocation) || EmptyRunnerOutput().IsMatch(output);
+        var output = TestConsoleOutput.Read(result);
+        return RunnerInvocation().IsMatch(invocation)
+               || EmptyRunnerOutput().IsMatch(output)
+               || VitestReportPath().IsMatch(output)
+               || output.Contains("Application bundle generation complete", StringComparison.Ordinal);
     }
 
     [GeneratedRegex(@"\b(?:dotnet\s+test|node\s+--test|(?:jest|vitest)\b)",
@@ -102,16 +102,9 @@ internal static partial class ReviewTestReportPolicy
         RegexOptions.CultureInvariant)]
     private static partial Regex EmptyRunnerOutput();
 
-    private static bool LooksLikeIncompleteRunner(ProcessResult result)
-    {
-        var output = result.StdOut + "\n" + result.StdErr;
-        return output.Contains("Application bundle generation complete", StringComparison.Ordinal)
-               && !ReviewBaselineTestResultPolicy.HasResult([], result.StdOut, result.StdErr);
-    }
-
     internal static string MissingPhase(ProcessResult result)
     {
-        var output = result.StdOut + "\n" + result.StdErr;
+        var output = TestConsoleOutput.Read(result);
         if (!output.Contains("Application bundle generation complete", StringComparison.Ordinal))
             return "test runner did not report a completed test";
         return output.Contains(" RUN  v", StringComparison.Ordinal)
@@ -121,12 +114,12 @@ internal static partial class ReviewTestReportPolicy
 
     internal static string MissingReportPath(ProcessResult result, string consoleArtifactPath)
     {
-        var match = VitestReportPath().Match(result.StdOut + "\n" + result.StdErr);
+        var match = VitestReportPath().Match(TestConsoleOutput.Read(result));
         return match.Success ? match.Groups["path"].Value.TrimEnd(':') : consoleArtifactPath;
     }
 
     internal static bool HasExplicitMissingReport(ProcessResult result)
-        => VitestReportPath().IsMatch(result.StdOut + "\n" + result.StdErr);
+        => VitestReportPath().IsMatch(TestConsoleOutput.Read(result));
 
     [GeneratedRegex(@"Vitest completed without (?:a readable report at|test results in) (?<path>\S+)",
         RegexOptions.CultureInvariant)]

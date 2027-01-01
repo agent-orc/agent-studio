@@ -4,12 +4,14 @@ import {
   contextFreshnessTone,
   resolveAttachmentUrl,
   sameOrchestratorChatTurns,
+  settleLocalTurns,
   suppressLocalDuplicates,
 } from './orchestrator-side-sheet.util';
 import { buildDemoEvents } from './orchestrator-side-sheet.demo-events';
 import { parseBugHashtags } from './orchestrator-side-sheet.bug-directive';
 import type { OrchestratorChatTurn } from '../../../../features/orchestrator';
 import type { ChatEvent } from 'coding-agent-chat/core';
+import type { LiveChatTurn } from '../../state/orchestrator-chat-turn-stream.store';
 
 /**
  * Direct coverage for the pure helpers extracted out of the side-sheet
@@ -70,6 +72,12 @@ describe('orchestrator-side-sheet.util', () => {
       expect(suppressLocalDuplicates(server, local).map((t) => t.id)).toEqual([]);
     });
 
+    it('never pairs a refused local send with a later successful retry', () => {
+      const refused = { ...turn('l1', 'hello'), pending: false, errorMessage: 'Quota refused' };
+      const retry = turn('s2', 'hello');
+      expect(suppressLocalDuplicates([retry], [refused])).toEqual([retry]);
+    });
+
     it('keeps server turns that no local turn matches', () => {
       const server = [turn('s1', 'hello'), turn('s2', 'world')];
       const local = [turn('l1', 'hello')];
@@ -111,6 +119,21 @@ describe('orchestrator-side-sheet.util', () => {
       expect(sameOrchestratorChatTurns([turn], copy)).toBe(true);
     });
 
+    it('propagates a settled owner decision on an existing reply', () => {
+      const open = { id: 'DEC-AGT-1', mode: 'owner-only' as const, options: [{ id: 'reject', label: 'Reject' }] };
+      expect(sameOrchestratorChatTurns(
+        [{ ...turn, decisions: [open] }],
+        [{ ...turn, decisions: [{ ...open, options: null, choice: 'reject' }] }],
+      )).toBe(false);
+    });
+
+    it('refreshes a reply when its notes receipt arrives and retains equal snapshots', () => {
+      const noted = { workspaceId: 'ws-one', instanceId: 'member-1', noteIds: ['N-17', 'N-20'] };
+      const withReceipt = { ...turn, noted };
+      expect(sameOrchestratorChatTurns([turn], [withReceipt])).toBe(false);
+      expect(sameOrchestratorChatTurns([withReceipt], [{ ...turn, noted: { ...noted, noteIds: [...noted.noteIds] } }])).toBe(true);
+    });
+
     it('propagates real turn and nested metadata changes', () => {
       expect(sameOrchestratorChatTurns([turn], [{ ...turn, text: 'changed' }])).toBe(false);
       expect(sameOrchestratorChatTurns([turn], [{
@@ -130,6 +153,47 @@ describe('orchestrator-side-sheet.util', () => {
   });
 
   describe('buildOrchestratorConversationEvents', () => {
+    it('shows the configured and the executed model on a turn that ran another model (CH-10)', () => {
+      const recorded: OrchestratorChatTurn = {
+        id: 'fallback-reply',
+        ts: '2026-12-19T10:00:00Z',
+        role: 'orchestrator',
+        text: 'Answered by the fallback.',
+        model: 'claude-haiku-5-5',
+        cliType: 'claude',
+        configuredModel: 'gpt-6.2-sol',
+        metadata: { model: 'claude-haiku-5-5', effort: 'low' },
+      };
+      const same: OrchestratorChatTurn = {
+        ...recorded, id: 'same-reply', ts: '2026-12-19T10:01:00Z',
+        model: 'gpt-6.2-sol', configuredModel: 'gpt-6.2-sol', metadata: { model: 'gpt-6.2-sol' },
+      };
+
+      const [fallback, plain] = buildOrchestratorConversationEvents([recorded, same], [], [], 'demo', 'project:demo');
+
+      expect(fallback).toMatchObject({
+        model: 'claude-haiku-5-5 (configured gpt-6.2-sol)',
+        metadata: { model: 'claude-haiku-5-5 (configured gpt-6.2-sol)' },
+      });
+      expect(plain).toMatchObject({ model: 'gpt-6.2-sol', metadata: { model: 'gpt-6.2-sol' } });
+    });
+
+    it('puts the answering team member on its reply and leaves Studio chat replies without an author (TM-5)', () => {
+      const member: OrchestratorChatTurn = {
+        id: 'member', ts: '2026-12-20T10:00:00Z', role: 'orchestrator', text: 'Looks good.',
+        memberInstanceId: 'quality-demo', memberHandle: '@quinn-demo', memberName: 'Quinn Berg', memberRole: 'Quality lead',
+      };
+      const studio: OrchestratorChatTurn = { id: 'studio', ts: '2026-12-20T10:01:00Z', role: 'orchestrator', text: 'Hi.' };
+      const [memberEvent, studioEvent] = buildOrchestratorConversationEvents([member, studio], [], [], 'demo', 'project:demo');
+
+      expect(memberEvent).toMatchObject({
+        kind: 'message.orchestrator',
+        author: { id: 'quality-demo', name: 'Quinn Berg', handle: 'quinn-demo', role: 'Quality lead', avatar: { initials: 'QB' } },
+      });
+      expect(studioEvent).not.toHaveProperty('author');
+      expect(sameOrchestratorChatTurns([member], [{ ...member, memberName: 'Quinn' }])).toBe(false);
+    });
+
     it('dedupes optimistic turns, resolves attachments, maps actors, and sorts the transcript', () => {
       const server: OrchestratorChatTurn[] = [
         {
@@ -299,6 +363,79 @@ describe('orchestrator-side-sheet.util', () => {
       expect(events[0].timestamp).toBe(new Date(base).toISOString());
       const ordered = events.map((e) => Date.parse(e.timestamp));
       expect(ordered).toEqual([...ordered].sort((a, b) => a - b));
+    });
+  });
+
+  describe('streamed turns (CH-3)', () => {
+    const user: OrchestratorChatTurn = { id: 'u1', ts: '2026-12-14T08:00:00Z', role: 'user', text: 'Which cards are escalated?' };
+    const reply: OrchestratorChatTurn = { id: 'reply-1', ts: '2026-12-14T08:00:09Z', role: 'orchestrator', text: 'Five cards.' };
+    const live = (overrides: Partial<LiveChatTurn> = {}): LiveChatTurn => ({
+      contextKey: 'project:demo', turnId: 'turn-1', status: 'running', lastSeq: 3,
+      // A browser clock ahead of the server must not move the rows above the question.
+      acceptedAt: '2026-12-14T09:00:00Z',
+      steps: [
+        { stepId: 'item_1', label: 'Read board digest', kind: 'read', status: 'done',
+          startedAt: '2026-12-14T07:59:00Z', finishedAt: '2026-12-14T07:59:00.400Z', seq: 1 },
+        { stepId: 'item_2', label: 'rg escalation', kind: 'search', status: 'running',
+          startedAt: '2026-12-14T07:59:01Z', finishedAt: null, seq: 2 },
+      ],
+      messages: ['Five cards moved'], draft: '', textAt: '2026-12-14T07:59:02Z',
+      replyTurnId: null, error: null, endedAt: null, stopRequested: false,
+      ...overrides,
+    });
+    const build = (serverTurns: OrchestratorChatTurn[], turns: LiveChatTurn[]) =>
+      buildOrchestratorConversationEvents(serverTurns, [], [], 'demo', 'project:demo', true, turns);
+
+    it('shows the running turn\'s steps and streamed text after the question', () => {
+      const events = build([user], [live()]);
+
+      expect(events.map(event => event.id)).toEqual(['u1', 'live:turn-1:step:item_1', 'live:turn-1:step:item_2', 'live:turn-1:reply']);
+      const step = events[1];
+      expect(step).toEqual(expect.objectContaining({
+        kind: 'toolBurst', status: 'done', families: { read: 1 }, samples: { read: 'Read board digest' }, durationMs: 400,
+      }));
+      expect(events[2]).toEqual(expect.objectContaining({ status: 'running', families: { search: 1 } }));
+      expect(events[3]).toEqual(expect.objectContaining({ kind: 'message.orchestrator', body: 'Five cards moved', pending: true }));
+    });
+
+    it('puts the steps before the stored reply and the Stopped marker after it', () => {
+      const stopped = live({ status: 'stopped', replyTurnId: 'reply-1', endedAt: '2026-12-14T08:00:09Z' });
+      const events = build([user, reply], [stopped]);
+
+      expect(events.map(event => event.id)).toEqual([
+        'u1', 'live:turn-1:step:item_1', 'live:turn-1:step:item_2', 'reply-1', 'live:turn-1:stopped',
+      ]);
+      expect(events.at(-1)).toEqual(expect.objectContaining({ kind: 'system.status', label: 'Stopped' }));
+    });
+
+    it('preserves steering identity and placement as the stored reply arrives before the terminal event', () => {
+      const steering = { id: 'follow-up-1', at: '2026-12-14T08:00:04Z', text: 'Focus on the migration.' };
+      const running = live({ steeringMessages: [steering] });
+      const stored = { ...reply, steeringMessages: [steering] };
+      const expected = ['u1', 'live:turn-1:step:item_1', 'live:turn-1:step:item_2', 'steering:follow-up-1'];
+      expect(build([user], [running]).map(event => event.id)).toEqual([...expected, 'live:turn-1:reply']);
+      expect(build([user, stored], [running]).map(event => event.id)).toEqual([...expected, 'reply-1']);
+      expect(build([user, stored], [live({ status: 'completed', replyTurnId: reply.id, steeringMessages: [steering] })])
+        .map(event => event.id)).toEqual([...expected, 'reply-1']);
+      expect(build([user, stored], []).map(event => event.id)).toEqual(['u1', 'steering:follow-up-1', 'reply-1']);
+    });
+
+    it('links the question to its stored reply or keeps it with the failure when there is no reply', () => {
+      const local = [{ ...user, id: 'local:1', streamId: 'turn-1', pending: true }];
+
+      expect(settleLocalTurns(live({ status: 'completed', replyTurnId: 'reply-1' }), local)).toEqual([
+        expect.objectContaining({ id: 'local:1', pending: false, storedReplyId: 'reply-1' }),
+      ]);
+      expect(settleLocalTurns(live({ status: 'failed', error: 'Quota refused' }), local)).toEqual([
+        expect.objectContaining({ id: 'local:1', pending: false, errorMessage: 'Quota refused' }),
+      ]);
+    });
+
+    it('keeps the streamed text until the stored reply has been read back', () => {
+      const finished = live({ status: 'completed', replyTurnId: 'reply-1' });
+
+      expect(build([user], [finished]).map(event => event.id)).toContain('live:turn-1:reply');
+      expect(build([user, reply], [finished]).map(event => event.id)).not.toContain('live:turn-1:reply');
     });
   });
 });

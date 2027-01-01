@@ -39,6 +39,130 @@ public sealed class TelemetryIntakeEndpointTests : IAsyncDisposable
     private readonly List<WebApplication> _apps = [];
 
     [Fact]
+    public async Task Collector_routes_three_namespaces_with_durable_counts_and_no_access_to_other_routes()
+    {
+        const string collectors = "/api/telemetry/collectors";
+        const string cluster = "hosting";
+        var directory = new ShopStageDirectory { Declared = ["stage", "prod"] };
+        var harness = await Start(directory: directory, secureRoutes: true);
+        var credentialPath = $"{collectors}/{cluster}/credential";
+        using var created = await harness.Client.PostAsync(credentialPath, null);
+        created.EnsureSuccessStatusCode();
+        var credential = (await created.Content.ReadFromJsonAsync<CollectorCredentialResponse>())!;
+        Assert.EndsWith(Metrics, credential.MetricsEndpoint);
+
+        foreach (var (ns, environment) in new[] { ("shop-stage", "stage"), ("shop-prod", "prod") })
+        {
+            using var mapping = await harness.Client.PutAsJsonAsync($"{collectors}/{cluster}/namespaces/{ns}",
+                new CollectorNamespaceMappingRequest("shop", environment));
+            Assert.Equal(HttpStatusCode.NoContent, mapping.StatusCode);
+        }
+        using var invalid = await harness.Client.PutAsJsonAsync($"{collectors}/{cluster}/namespaces/bad",
+            new CollectorNamespaceMappingRequest("shop", "missing"));
+        Assert.Equal(HttpStatusCode.NotFound, invalid.StatusCode);
+
+        // A data-point attribute cannot choose its destination. Each accepted
+        // point goes to the namespace on its resource.
+        var payload = CollectorMetrics(("shop-stage", 1), ("shop-prod", 2), ("unmapped", 3));
+        using var upload = await Send(harness, Metrics, payload, credential.Secret, "application/json");
+        Assert.Equal(HttpStatusCode.OK, upload.StatusCode);
+        using var response = JsonDocument.Parse(await upload.Content.ReadAsStringAsync());
+        Assert.Equal("1", response.RootElement.GetProperty("partialSuccess").GetProperty("rejectedDataPoints").GetString());
+
+        // Recreate store, queue, and access state before the writer handles the batch.
+        var recovered = await Start(directory: directory, secureRoutes: true);
+        Assert.Equal(3, await recovered.Writer.DrainOnceAsync(CancellationToken.None));
+        Assert.Equal(0, await recovered.Writer.DrainOnceAsync(CancellationToken.None));
+        var state = (await recovered.Client.GetFromJsonAsync<CollectorConfigurationResponse>(collectors))!;
+        Assert.Equal(2, state.Mappings.Count);
+        Assert.Equal(new CollectorNamespaceCountResponse(cluster, "unmapped", 1), Assert.Single(state.Unmapped));
+        var store = recovered.Services.GetRequiredService<TelemetryStore>();
+        Assert.Equal(2, store.KnownEnvironments().Count);
+        var reader = new StoreOperationsTelemetryReader(store, recovered.Services.GetRequiredService<TelemetryOptions>());
+        var now = _clock.GetUtcNow();
+        Assert.Equal(1, reader.ReadMetrics("shop", "stage", now.AddHours(-1), now)!.CpuCores);
+        Assert.Equal(2, reader.ReadMetrics("shop", "prod", now.AddHours(-1), now)!.CpuCores);
+
+        foreach (var route in new[] { "/api/projects", "/api/tasks", "/api/auth/status" })
+        {
+            Assert.Equal(HttpStatusCode.OK, (await recovered.Client.GetAsync(route)).StatusCode);
+            using var request = new HttpRequestMessage(HttpMethod.Get, route);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential.Secret);
+            using var refused = await recovered.Client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        }
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await Send(recovered, Logs, [], credential.Secret, "application/json")).StatusCode);
+
+        using var otherCredentialResponse = await recovered.Client.PostAsync($"{collectors}/other/credential", null);
+        var other = (await otherCredentialResponse.Content.ReadFromJsonAsync<CollectorCredentialResponse>())!;
+        Assert.Equal(HttpStatusCode.OK, (await Send(recovered, Metrics, CollectorMetrics(("shop-stage", 40)),
+            other.Secret, "application/json")).StatusCode);
+        Assert.Equal(1, await recovered.Writer.DrainOnceAsync(CancellationToken.None));
+        Assert.Equal(1, reader.ReadMetrics("shop", "stage", now.AddHours(-1), now)!.CpuCores);
+        Assert.Contains(new CollectorNamespaceCountResponse("other", "shop-stage", 1), store.ReadCollectorCounts());
+
+        using var rotated = await recovered.Client.PostAsync(credentialPath, null);
+        var replacement = (await rotated.Content.ReadFromJsonAsync<CollectorCredentialResponse>())!;
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await Send(recovered, Metrics, payload, credential.Secret, "application/json")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK,
+            (await Send(recovered, Metrics, "{\"resourceMetrics\":[]}"u8.ToArray(), replacement.Secret, "application/json")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await recovered.Client.DeleteAsync(credentialPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await Send(recovered, Metrics, payload, replacement.Secret, "application/json")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Collector_refuses_the_whole_upload_when_one_destination_has_no_series_capacity()
+    {
+        const string collectors = "/api/telemetry/collectors";
+        var directory = new ShopStageDirectory { Declared = ["stage", "prod"] };
+        var harness = await Start(new TelemetryOptions { MaxSeriesPerEnvironment = 1 }, directory: directory);
+        using var issued = await harness.Client.PostAsync(collectors + "/hosting/credential", null);
+        var token = (await issued.Content.ReadFromJsonAsync<CollectorCredentialResponse>())!.Secret;
+        foreach (var ns in directory.Declared)
+        {
+            using var mapping = await harness.Client.PutAsJsonAsync(collectors + "/hosting/namespaces/" + ns,
+                new CollectorNamespaceMappingRequest("shop", ns));
+            mapping.EnsureSuccessStatusCode();
+        }
+        var store = harness.Services.GetRequiredService<TelemetryStore>();
+        var now = _clock.GetUtcNow();
+        store.Write(new("shop", "prod"), [new("existing", "By", MetricKind.Gauge, MetricTemporality.Unspecified,
+            TelemetryAttributes.Empty, TelemetryAdmissionPolicy.UnixNanos(now), 0, 1, 1, null, null)], [], now);
+        using var upload = await Send(harness, Metrics, CollectorMetrics(("stage", 1), ("prod", 2), ("discard", 3)),
+            token, "application/json");
+        Assert.Equal(HttpStatusCode.TooManyRequests, upload.StatusCode);
+        Assert.Equal(0, harness.Queue.PendingRecords);
+        Assert.Empty(store.ReadCollectorCounts());
+        Assert.Empty(store.MetricNames(new("shop", "stage")));
+    }
+
+    private static byte[] CollectorMetrics(params (string Namespace, int Cores)[] points)
+        => JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            resourceMetrics = points.Select(point => new
+            {
+                resource = new { attributes = new[] { NamespaceAttribute(point.Namespace) } },
+                scopeMetrics = new[]
+                {
+                    new
+                    {
+                        metrics = new[] { new { name = "k8s.pod.cpu.usage",
+                            gauge = new { dataPoints = new[] { new
+                            {
+                                asDouble = point.Cores, attributes = new[] { NamespaceAttribute("shop-prod") }
+                            } } } } }
+                    }
+                }
+            })
+        });
+
+    private static object NamespaceAttribute(string name)
+        => new { key = "k8s.namespace.name", value = new { stringValue = name } };
+
+    [Fact]
     public async Task Traces_accept_the_default_ingest_token_and_reject_unscoped_tokens()
     {
         var harness = await Start();
@@ -742,7 +866,7 @@ public sealed class TelemetryIntakeEndpointTests : IAsyncDisposable
     }
 
     private async Task<Harness> Start(TelemetryOptions? options = null, ITelemetryExportSink? sink = null,
-        ITelemetryEnvironmentDirectory? directory = null, ISecretStore? secretStore = null)
+        ITelemetryEnvironmentDirectory? directory = null, ISecretStore? secretStore = null, bool secureRoutes = false)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["TaskRepository"] = _root })
@@ -764,6 +888,12 @@ public sealed class TelemetryIntakeEndpointTests : IAsyncDisposable
         builder.Services.AddSingleton<TelemetryWriter>();
         if (sink is not null) builder.Services.AddSingleton(sink);
         var app = builder.Build();
+        if (secureRoutes)
+        {
+            app.UseMiddleware<AccessSecurityMiddleware>();
+            foreach (var path in new[] { "/api/projects", "/api/tasks", "/api/auth/status" })
+                app.MapGet(path, () => Results.Ok());
+        }
         app.MapTelemetryEndpoints();
         await app.StartAsync();
         _apps.Add(app);

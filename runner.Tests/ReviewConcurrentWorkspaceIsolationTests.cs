@@ -67,8 +67,12 @@ public sealed class ReviewConcurrentWorkspaceIsolationTests : IDisposable
         {
             Assert.Equal("1", item["nodeReuse"]);
             Assert.Equal("0", item["msbuildServer"]);
-            Assert.Equal("false", item["sharedCompilation"]);
+            Assert.Equal(OperatingSystem.IsLinux() ? "true" : "false", item["sharedCompilation"]);
+            if (OperatingSystem.IsLinux()) Assert.True(Guid.TryParseExact(item["compilationId"], "N", out _));
         });
+
+        if (OperatingSystem.IsLinux())
+            Assert.Equal(Workers, observed.Select(item => item["compilationId"]).Distinct().Count());
 
         // And the writable namespaces stay pairwise disjoint under concurrency.
         foreach (var key in new[] { "debugPath", "tmpdir", "home", "port" })
@@ -149,10 +153,10 @@ public sealed class ReviewConcurrentWorkspaceIsolationTests : IDisposable
     private static ReviewCommandDto Probe(string reportPath)
         => Shell(
             "verify-isolation",
-            "printf 'nodeReuse=%s\\nmsbuildServer=%s\\nsharedCompilation=%s\\n" +
+            "printf 'nodeReuse=%s\\nmsbuildServer=%s\\nsharedCompilation=%s\\ncompilationId=%s\\n" +
             "debugPath=%s\\ntmpdir=%s\\nhome=%s\\nport=%s\\n' " +
             "\"$MSBUILDDISABLENODEREUSE\" \"$DOTNET_CLI_USE_MSBUILD_SERVER\" " +
-            "\"$UseSharedCompilation\" \"$MSBUILDDEBUGPATH\" \"$TMPDIR\" \"$HOME\" \"$PORT\" " +
+            "\"$UseSharedCompilation\" \"$SharedCompilationId\" \"$MSBUILDDEBUGPATH\" \"$TMPDIR\" \"$HOME\" \"$PORT\" " +
             $"> {Quote(reportPath)}",
             timeoutSeconds: 60);
 

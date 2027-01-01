@@ -1,3 +1,7 @@
+import { GraphMentionsDirective } from '../../../focus-graph/references/graph-mention-picker/graph-mention-picker';
+import { OrchestratorChatAttachmentsDirective } from './orchestrator-side-sheet.attachments';
+import { OrchestratorChatRecipientDirective } from './orchestrator-side-sheet.recipient';
+import { chatMessageText } from '../../chat-attachment-policy';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -12,46 +16,54 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
+import type { Observable } from 'rxjs';
 import { TaskService } from '../../../../services/task.service';
 import { TASK_REFERENCE_CHAT_PROVIDER } from '../../../../services/task-reference-chat.provider';
 import { setVisibleInterval, clearVisibleInterval, VisibleIntervalHandle } from '../../../../utils/visible-interval';
 import type { WatchPathEntry } from '../../../../models/task.model';
 import type {
-  ChatExecutionContext,
-  ChatExecutionReadiness,
-  ComposerLocationContext,
-  OrchestratorChatTurn,
+  ChatExecutionContext, ChatExecutionReadiness, ComposerLocationContext, OrchestratorChatResponse, OrchestratorChatTurn,
   OrchestratorContextSourceOption,
 } from '../../../../features/orchestrator';
-import {
-  buildChatNavigationContext,
-} from '../../../../features/orchestrator';
-import { AssignmentPanelComponent } from '../../../persona-team';
+import { AssignmentPanelComponent } from '../../../team-member-team';
+import { OrchestratorThreadTimeline } from './orchestrator-thread-timeline';
+import { dragPanelWidth } from './orchestrator-side-sheet.resize';
+import type { QuestionChoice } from '../../chat-question';
+import { chosenReply, type ChoiceBody } from '../../chat-handover';
+import type { ChatSessionRow } from '../../state/chat-session-list';
 import { ChatComponent } from 'coding-agent-chat/composer';
+import { ArtifactSwitch, composerPlaceholder } from './orchestrator-side-sheet.artifact-switch';
+import { receiveComposerHandoff } from './orchestrator-side-sheet.composer-handoff';
 import { ConversationViewComponent } from 'coding-agent-chat/conversation';
 import {
-  ChatContextAttachment,
-  ChatEvent,
-  ChatModelSelection,
-  ChatSubmitEvent,
+  ChatContextAttachment, ChatDraftAttachment, ChatEvent, ChatModelSelection, ChatQueuedFollowUp, ChatSubmitEvent,
 } from 'coding-agent-chat/core';
 import { SidesheetComponent } from '@studio/ui/components/sidesheet/sidesheet.component';
 import { OrchestratorContextHeaderComponent } from '../orchestrator-context-header/orchestrator-context-header.component';
 import { OrchestratorPanelHeaderComponent } from '../orchestrator-panel-header/orchestrator-panel-header.component';
+import { ChatMemberMenuComponent } from '../chat-member-menu/chat-member-menu';
 import { OrchestratorJumpLatestComponent } from '../orchestrator-jump-latest/orchestrator-jump-latest.component';
+import { OrchestratorChatModelSourceComponent } from '../orchestrator-chat-model-source/orchestrator-chat-model-source.component';
+import { OrchestratorArtifactWorkspaceComponent } from '../orchestrator-artifact-workspace/orchestrator-artifact-workspace.component';
 import { OrchestratorContextReceiptComponent } from '../orchestrator-context-receipt/orchestrator-context-receipt.component';
 import { OrchestratorContextPickerComponent } from '../orchestrator-context-picker/orchestrator-context-picker.component';
 import { OrchestratorChatWaitingComponent } from '../orchestrator-chat-waiting/orchestrator-chat-waiting.component';
 import { OrchestratorChatUsageHeaderComponent } from '../orchestrator-chat-usage-header/orchestrator-chat-usage-header.component';
+import { OrchestratorChatOpinionsComponent } from '../orchestrator-chat-opinions/orchestrator-chat-opinions.component';
+import { OrchestratorChatOpinionAskComponent } from '../orchestrator-chat-opinion-ask/orchestrator-chat-opinion-ask.component';
+import { teamEditorHref } from '../../chat-opinion';
+import { ProjectLookupService } from '../../../../services/project-lookup.service';
+import { OrchestratorChatProposalsComponent } from '../orchestrator-chat-proposals/orchestrator-chat-proposals.component';
 import { OrchestratorPanelStateService } from '../../state/orchestrator-panel-state.service';
 import { OrchestratorChatActivityService } from '../../state/orchestrator-chat-activity.service';
 import { OrchestratorChatSessionsStore } from '../../state/orchestrator-chat-sessions.store';
 import { OrchestratorContextDigestService } from '../../state/orchestrator-context-digest.service';
 import { OrchestratorComposerModelService } from '../../state/orchestrator-composer-model.service';
+import { OrchestratorChatTurnStreamStore, type LiveChatTurn } from '../../state/orchestrator-chat-turn-stream.store';
+import { OrchestratorChatFollowUpStore } from '../../state/orchestrator-chat-follow-ups.store';
 import {
-  buildOrchestratorConversationEvents,
-  contextFreshnessTone,
-  sameOrchestratorChatTurns,
+  buildOrchestratorConversationEvents, contextFreshnessTone, sameOrchestratorChatTurns, settleLocalTurns,
+  type OptimisticOrchestratorChatTurn,
 } from './orchestrator-side-sheet.util';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import {
@@ -61,16 +73,17 @@ import {
   parseOrchestratorContextKey,
   resolveEffectiveContextKey,
 } from './orchestrator-context-key.util';
-import { pageContextKey, type PageContext } from '../../../../models/page-context.model';
+import type { PageContext } from '../../../../models/page-context.model';
 import {
   AUTOMATIC_CONTEXT_ATTACHMENT_ID,
   buildComposerContextAttachments,
   buildContextChipPresentation,
+  buildCurrentTabSource,
 } from '../../composer-location-context';
-import { UiPreferencesService } from '../../../shell/state/ui-preferences.service';
+import { UiPreferencesService } from '../../../../core/workspace/ui-preferences.service';
 import { PlanStripComponent } from '../../../plan-strip';
 import { OrchestratorTaskPlanStore } from '../../state/orchestrator-task-plan.store';
-import { StudioPanelStateService } from '../../../studio-shell/services/studio-panel-state.service';
+import { StudioPanelStateService } from '../../../../core/navigation/studio-panel-state.service';
 import { ConversationScrollFocusDirective } from '../../../../directives/conversation-scroll-focus.directive';
 
 /**
@@ -81,7 +94,7 @@ import { ConversationScrollFocusDirective } from '../../../../directives/convers
 @Component({
   selector: 'app-orchestrator-side-sheet',
   standalone: true,
-  imports: [
+  imports: [GraphMentionsDirective, OrchestratorChatAttachmentsDirective, OrchestratorChatRecipientDirective,
     ChatComponent, AssignmentPanelComponent,
     ConversationViewComponent,
     ConversationScrollFocusDirective,
@@ -90,11 +103,10 @@ import { ConversationScrollFocusDirective } from '../../../../directives/convers
     OrchestratorContextReceiptComponent,
     OrchestratorContextPickerComponent,
     OrchestratorChatWaitingComponent,
-    OrchestratorChatUsageHeaderComponent,
-    OrchestratorPanelHeaderComponent,
-    OrchestratorJumpLatestComponent,
-    PlanStripComponent,
-    StatusIndicatorComponent,
+    OrchestratorChatUsageHeaderComponent, OrchestratorChatProposalsComponent, OrchestratorChatOpinionsComponent, OrchestratorChatOpinionAskComponent,
+    OrchestratorPanelHeaderComponent, ChatMemberMenuComponent, OrchestratorJumpLatestComponent,
+    OrchestratorChatModelSourceComponent, OrchestratorArtifactWorkspaceComponent,
+    PlanStripComponent, StatusIndicatorComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './orchestrator-side-sheet.component.html',
@@ -102,14 +114,24 @@ import { ConversationScrollFocusDirective } from '../../../../directives/convers
   providers: [TASK_REFERENCE_CHAT_PROVIDER, OrchestratorContextDigestService, OrchestratorTaskPlanStore],
   host: {
     '[class.is-open]': 'open()',
+    '[class.is-embedded]': 'embedded()',
+    '[attr.inert]': 'open() ? null : ""',
     // Use the saved width while open; the host style sets the closed width.
-    '[style.width.px]': 'open() ? panelWidth() : null'
+    '[style.width.px]': 'open() && !embedded() ? panelWidth() : null'
   }
 })
 export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   readonly jobService = inject(TaskService);
   readonly composerModel = inject(OrchestratorComposerModelService);
   readonly projects = input<string[]>([]);
+  /** Undefined uses dock navigation. Null is the Chat view with no selected thread. */
+  readonly thread = input<ChatSessionRow | null>();
+  readonly embedded = computed(() => this.thread() !== undefined);
+  readonly threadTitle = computed(() => {
+    const thread = this.thread();
+    if (!thread) return 'Conversation';
+    return thread.scopeLabel === thread.title ? thread.title : `${thread.scopeLabel} · ${thread.title}`;
+  });
   readonly preferredProject = input<string | null>(null);
   readonly requestedProject = input<{ projectName: string } | null>(null);
   readonly projectRequestHandled = output<{ projectName: string }>();
@@ -175,7 +197,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   private readonly studioPanels = inject(StudioPanelStateService);
   /** Shared with the left sidebar Chats panel: sessions, unread state, open key. */
   readonly sessionsStore = inject(OrchestratorChatSessionsStore);
-  readonly open = this.panelState.open;
+  readonly open = computed(() => this.embedded() ? !!this.thread() : this.panelState.open());
   readonly panelWidth = this.panelState.width;
   readonly activeProject = signal<string | null>(null);
   readonly selectedContextKey = signal<string | null>(null);
@@ -295,15 +317,17 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     }
     return buildNavigationContextKey(this.navigationProject(), this.navigationJobKey());
   });
-  private readonly contextResolution = computed(() => resolveEffectiveContextKey(
-    this.navigationContextKey(),
-    this.selectedContextKey(),
-    this.selectedContextNavigationKey(),
-    this.projects(),
-    this.contextSessions(),
-  ));
+  private readonly contextResolution = computed(() => this.embedded()
+    ? { key: this.thread()?.contextKey ?? null, discardedSelection: false }
+    : resolveEffectiveContextKey(
+      this.navigationContextKey(),
+      this.selectedContextKey(),
+      this.selectedContextNavigationKey(),
+      this.projects(),
+      this.contextSessions(),
+    ));
   private readonly effectiveSelectionKey = computed(() =>
-    this.contextResolution().discardedSelection ? null : this.selectedContextKey());
+    this.embedded() ? this.contextKey() : this.contextResolution().discardedSelection ? null : this.selectedContextKey());
   private readonly parsedContext = computed(() => parseOrchestratorContextKey(this.contextResolution().key));
 
   readonly effectiveProject = computed<string | null>(() =>
@@ -354,6 +378,9 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   readonly contextKey = computed<string | null>(() => this.contextResolution().key);
 
   readonly turns = signal<OrchestratorChatTurn[]>([], { equal: sameOrchestratorChatTurns });
+  readonly opinionGroups = signal<NonNullable<OrchestratorChatResponse['opinionGroups']>>([], { equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  private readonly projectLookup = inject(ProjectLookupService);
+  protected readonly opinions = viewChild(OrchestratorChatOpinionsComponent);
   readonly latestContextReceipt = computed(() =>
     [...this.turns()].reverse().find(turn => turn.role === 'orchestrator' && turn.contextReceipt)?.contextReceipt ?? null);
   readonly loading = signal(false);
@@ -361,6 +388,12 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     const key = this.contextKey();
     return key ? this.chatActivity.pendingContextKeys().has(key) : false;
   });
+  readonly turnStream = inject(OrchestratorChatTurnStreamStore);
+  readonly liveTurns = computed(() => this.turnStream.turnsFor(this.contextKey()));
+  /** CH-6: the context's server-side follow-up queue, shown by the composer and the conversation view. */
+  readonly followUps = inject(OrchestratorChatFollowUpStore);
+  readonly queuedFollowUps = computed(() => this.followUps.itemsFor(this.contextKey()));
+  readonly followUpCapabilities = computed(() => this.followUps.capabilities(this.contextKey(), this.sending()));
   readonly errorMsg = signal<string | null>(null);
   readonly executionContext = signal<ChatExecutionContext | null>(null);
   readonly executionReadiness = signal<ChatExecutionReadiness | null>(null);
@@ -369,6 +402,18 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   readonly contextAttachments = signal<OrchestratorContextSourceOption[]>([]);
   private readonly assignments = viewChild(AssignmentPanelComponent);
   private readonly contextPicker = viewChild<OrchestratorContextPickerComponent>('contextPicker');
+  private readonly attachmentIntake = viewChild(OrchestratorChatAttachmentsDirective);
+  private readonly chatRecipient = viewChild(OrchestratorChatRecipientDirective);
+
+  private readonly chatLocation = computed<ComposerLocationContext | null>(() => {
+    const thread = this.thread();
+    if (!thread) return this.composerContext();
+    const project = this.effectiveProject();
+    if (thread.kind === 'workbench') {
+      return { project, surface: 'Dossier', detail: thread.title, referenceKey: thread.scopeLabel };
+    }
+    return { project, surface: thread.kind === 'task' ? 'Task' : 'Project', detail: thread.scopeLabel };
+  });
 
   readonly automaticContextPresentation = computed(() => buildContextChipPresentation({
     project: this.effectiveProject(),
@@ -376,24 +421,11 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     contextKind: this.contextKind(),
     taskKey: this.effectiveJobKey(),
     taskTitle: this.effectiveJobTitle(),
-    location: this.composerContext(),
+    location: this.chatLocation(),
   }));
 
-  readonly currentTabSource = computed<OrchestratorContextSourceOption | null>(() => {
-    if (this.contextKind() !== 'project') return null;
-    const project = this.effectiveProject();
-    const page = this.pageContext();
-    if (!project || !page || page.projectName !== project) return null;
-    const reference = { kind: 'page' as const, reference: pageContextKey(page), projectId: project };
-    return {
-      id: `${reference.kind}:${project}:${reference.reference}`,
-      category: 'current',
-      label: page.title,
-      detail: `${page.pageType === 'workbench' ? 'Dossier' : 'Page'} · ${page.relPath}`,
-      estimateTokens: 1_200,
-      reference,
-    };
-  });
+  readonly currentTabSource = computed(() =>
+    buildCurrentTabSource(this.contextKind(), this.effectiveProject(), this.pageContext()));
   /** Automatic context rides on every task or Dossier turn; project scope may drop it once. */
   readonly automaticContextIncluded = computed(() =>
     this.contextKind() !== 'project' || !this.contextDismissed());
@@ -415,13 +447,11 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   readonly selectedContextAttachmentIds = computed(() =>
     new Set(this.contextAttachments().map(source => source.id)));
 
+  readonly artifactSwitch = new ArtifactSwitch(this.contextKey, () => this.composerModel.effectiveSelection().cliType);
   /** Scope-aware prompt. The composer names no agent - the model selector does. */
-  readonly composerPlaceholder = computed(() =>
-    `Ask about this ${this.contextKind() === 'task' ? 'task' : this.contextKind() === 'workbench' ? 'Dossier' : 'project'}... `
-    + 'try /bug <description> to file a bug');
+  readonly composerPlaceholder = computed(() => composerPlaceholder(this.contextKind(), this.artifactSwitch.on()));
 
-  /** Locally-buffered user turns shown immediately (server is source of truth on next refresh). */
-  private readonly localTurns = signal<OrchestratorChatTurn[]>([]);
+  private readonly timeline = new OrchestratorThreadTimeline();
 
   /**
    * Inline event cards interleaved with the chat (Slice B mechanism).
@@ -432,6 +462,10 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
    * review and Playwright regression coverage of the rendering contract.
    */
   readonly events = signal<ChatEvent[]>([]);
+  readonly visibleEvents = computed(() => [
+    ...this.events(),
+    ...this.timeline.events(this.contextKey()),
+  ]);
 
   onModelCommit(selection: ChatModelSelection): void {
     this.composerModel.commit(selection);
@@ -439,9 +473,14 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
 
   private pollTimer: VisibleIntervalHandle | null = null;
   private detachSessions: (() => void) | null = null;
-  private readonly requestSubscription = this.sessionsStore.requests.subscribe(request => {
-    if (request.kind === 'open') this.openChatContext(request.contextKey);
-    else this.onNavigateToContext(request.contextKey);
+  private readonly requestSubscription = this.sessionsStore.navigateRequests.subscribe(key => this.onNavigateToContext(key));
+  protected readonly composer = viewChild(ChatComponent);
+  private readonly composerDrafts = new Map<string, string>();
+  private transcriptRevision = 0;
+  private appliedTranscriptRevision = 0;
+  private readonly turnEnded = this.turnStream.ended.subscribe(turn => this.onTurnEnded(turn));
+  private readonly followUpQuestionStored = this.followUps.questionStored.subscribe(contextKey => {
+    if (this.contextKey() === contextKey) this.refreshChat(true, false);
   });
   private previousProjectEntryRevision = 0;
   private pendingStandardProjectEntry = false;
@@ -449,11 +488,12 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   /** Canonical next-gen transcript consumed by `<cac-conversation-view>`. */
   readonly conversationEvents = computed(() => buildOrchestratorConversationEvents(
     this.turns(),
-    this.localTurns(),
-    this.events(),
+    this.timeline.turns(this.contextKey()),
+    this.visibleEvents(),
     this.effectiveProject(),
     this.contextKey() ?? this.effectiveProject() ?? 'orchestrator-chat',
     this.uiPreferences.chatMetadataEnabled(),
+    this.liveTurns(), this.opinionGroups(), teamEditorHref(this.projectLookup.workspaceList(), this.effectiveProject()),
   ));
 
   readonly contextChipText = computed<string | null>(() => {
@@ -494,6 +534,24 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       });
     });
 
+    // Keep unsent text with its thread. The dock uses its existing
+    // single draft as it follows navigation outside Chat.
+    let previousComposer: ChatComponent | undefined;
+    let previousDraftKey: string | null = null;
+    effect(() => {
+      const composer = this.composer();
+      const draftKey = this.embedded() ? this.thread()?.contextKey ?? null : 'dock';
+      if (composer === previousComposer && draftKey === previousDraftKey) return;
+      if (previousComposer && previousDraftKey) {
+        this.composerDrafts.delete(previousDraftKey);
+        if (previousComposer.draftText.trim()) this.composerDrafts.set(previousDraftKey, previousComposer.draftText);
+      }
+      if (composer && draftKey) composer.draftText = this.composerDrafts.get(draftKey) ?? '';
+      previousComposer = composer;
+      previousDraftKey = draftKey;
+    });
+    receiveComposerHandoff(this.composer, this.open);
+
     // MC-2: reload when the *effective context* changes — pinning freezes
     // the scope, so following the effective value (not the raw picker)
     // keeps a pinned sheet on its frozen thread while nav moves on. We track
@@ -504,12 +562,19 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       const proj = this.effectiveProject();
       const key = this.contextKey();
       untracked(() => this.contextDigestState.selectContext(key));
-      this.open();
-      if (this.open() && key) {
-        this.localTurns.set([]);
+      const open = this.open();
+      this.appliedTranscriptRevision = ++this.transcriptRevision;
+      if (open && key) {
+        this.turns.set([]);
+        this.executionContext.set(null);
         this.executionReadiness.set(null);
-        untracked(() => this.contextDigestState.load(key, false));
-        if (proj) this.refresh(false);
+        this.errorMsg.set(null);
+        untracked(() => {
+          if (this.embedded()) this.contextActionsOpen.set(false);
+          this.contextDigestState.load(key, false);
+          if (proj) this.refresh(false);
+          if (proj && key !== 'global') this.followUps.load(key);
+        });
       }
     });
 
@@ -564,10 +629,18 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       });
     });
 
-    // S5's standard entry is a one-shot shell event, not a derivation from the
-    // current route. This distinction preserves the operator's panel posture
-    // through all ordinary project, task, Dossier, and Wiki navigation.
     effect(() => {
+      if (this.embedded() || !this.sessionsStore.openRequest()) return;
+      untracked(() => {
+        const key = this.sessionsStore.consumeOpenRequest();
+        if (key) this.openChatContext(key);
+      });
+    });
+
+    // The standard project entry can open chat once. Ordinary navigation
+    // closes the dock and does not issue another project-entry event.
+    effect(() => {
+      if (this.embedded()) return;
       const entryRevision = this.projectEntryRevision();
       const context = this.composerContext();
       const openOnEntry = this.uiPreferences.openProjectChatOnEntry();
@@ -625,9 +698,12 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   ngOnInit(): void {
     // Slow poll: the chat history only changes when the user sends a
     // message (which we already refresh after) or when something else
-    // appends a turn. 30s keeps the UI honest without burning quota.
+    // appends a turn. 30s keeps the UI honest without burning quota; a running turn replays its events.
     this.pollTimer = setVisibleInterval(() => {
-      if (this.open() && this.effectiveProject() && !this.loading() && !this.sending()) {
+      this.turnStream.replayRunning();
+      const key = this.contextKey();
+      if (key && this.queuedFollowUps().length > 0) this.followUps.load(key);
+      if (!this.sending() && this.open() && this.effectiveProject() && !this.loading()) {
         this.refresh(true);
       }
     }, 30_000);
@@ -660,6 +736,8 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     this.detachSessions?.();
     this.detachSessions = null;
     this.requestSubscription.unsubscribe();
+    this.turnEnded.unsubscribe();
+    this.followUpQuestionStored.unsubscribe();
   }
 
   show(): void { this.panelState.setOpen(true); }
@@ -743,33 +821,10 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     this.setActiveProject(proj);
   }
 
-  /**
-   * Drag the left-edge splitter to resize the panel. The orchestrator
-   * sits on the right of the viewport (flex-direction: row-reverse on
-   * .app-shell), so dragging the handle LEFT widens the panel: dx =
-   * startX - clientX, newWidth = startW + dx. Width is committed to
-   * OrchestratorPanelStateService which persists to localStorage and
-   * clamps within [360, min(1100, 96vw)].
-   */
+  /** OrchestratorPanelStateService persists the width to localStorage and clamps it within [360, min(1100, 96vw)]. */
   startResize(event: MouseEvent): void {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startW = this.panelWidth();
-    const onMove = (e: MouseEvent) => {
-      this.panelState.setWidth(startW + (startX - e.clientX));
-    };
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-    };
-    document.body.style.cursor = 'ew-resize';
-    document.body.style.userSelect = 'none';
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    dragPanelWidth(event, this.panelWidth(), width => this.panelState.setWidth(width));
   }
-
 
   onOpenSettings(): void {
     this.openSettings.emit();
@@ -838,18 +893,22 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   }
 
   private refreshChat(silent: boolean, reconcileMissingSession: boolean): void {
-    const proj = this.effectiveProject();
-    if (!proj) return;
+    if (!this.effectiveProject()) return;
     const key = this.contextKey();
     if (!key) {
       this.errorMsg.set('This chat context is unavailable. Return to a project or task, then try again.');
       return;
     }
+    const revision = ++this.transcriptRevision;
+    const stale = () => this.contextKey() !== key || revision < this.appliedTranscriptRevision;
     if (!silent) this.loading.set(true);
     this.readChat(key).subscribe({
       next: (resp) => {
-        if (this.contextKey() !== key) return;
+        if (stale()) return;
+        this.appliedTranscriptRevision = revision;
         this.turns.set(resp.turns ?? []);
+        this.timeline.reconcile(key, resp.turns ?? []);
+        this.opinionGroups.set(resp.opinionGroups ?? []);
         this.executionContext.set(resp.executionContext ?? null);
         this.executionReadiness.set(resp.executionReadiness ?? null);
         this.errorMsg.set(null);
@@ -857,15 +916,16 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
           && !this.contextSessions().some((session) => session.contextKey === key)) {
           this.refreshContextSessions();
         }
-        if (!silent) this.loading.set(false);
+        this.loading.set(false);
       },
       error: (err) => {
-        if (this.contextKey() !== key) return;
+        if (stale()) return;
+        this.appliedTranscriptRevision = revision;
         const message = orchestratorContextErrorMessage(err, 'Failed to load orchestrator chat');
         this.errorMsg.set(message);
         this.executionReadiness.set({ ready: false, code: 'readiness-unavailable',
           reason: 'Chat readiness could not be checked. Refresh to try again.' });
-        if (!silent) this.loading.set(false);
+        this.loading.set(false);
       }
     });
   }
@@ -878,8 +938,9 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
    */
   private readonly bugEventTargets = new Map<string, { jobId: string; watchPath: string }>();
 
-  async onSubmit(event: ChatSubmitEvent): Promise<void> {
-    if (this.assignments()?.command(event.text)) return;
+  async onSubmit(event: ChatSubmitEvent, choice?: ChoiceBody): Promise<void> {
+    const withOpinion = this.opinions()?.asking === true;
+    if (!withOpinion && (this.assignments()?.command(event.text) || this.opinions()?.command(event))) return;
     if (this.loading() || this.executionReadiness()?.ready === false) return;
     const proj = this.effectiveProject();
     if (!proj) return;
@@ -890,142 +951,125 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       this.errorMsg.set('This chat context is unavailable. Return to a project or task, then try again.');
       return;
     }
-    const capturedAt = new Date();
-    const explicitReferenceSnapshot = this.contextAttachments().map(source => ({ ...source.reference }));
-    const navigationSnapshot = {
-      kind: this.contextKind(),
-      jobId: this.effectiveJobId(),
-      taskKey: this.effectiveJobKey(),
-      jobTitle: this.effectiveJobTitle(),
-      jobState: this.effectiveJobState(),
-      page: this.pageContext(),
-    };
-    const contextIncludedSnapshot = this.automaticContextIncluded();
-    const text = event.text.trim();
+    const images = event.attachments ?? [];
+    const text = chatMessageText(event.text, images.length);
     if (!text) return;
 
-    // The bug directive uses the active project and appends to this chat's events.
-    if (text === '/bug' || text.startsWith('/bug ') || text.startsWith('/bug\n')) {
-      this.handleBugDirective(text, proj);
+    if (/^\/(bug|grant|revoke)(?:\s|$)/.test(text)) {
+      const { handleComposerDirective } = await import('./orchestrator-side-sheet.lazy');
+      handleComposerDirective(text, proj, contextKey, this.watchPaths(), this.jobService, this.timeline,
+        this.bugEventTargets, this.chatActivity, error => {
+          if (this.contextKey() !== contextKey) return;
+          if (error) this.errorMsg.set(error);
+          else this.refreshChat(true, true);
+        });
       return;
     }
 
     // Render the user's turn immediately so the chat doesn't sit silent
-    // while the orchestrator thinks (Opus replies often take 30-60s).
-    const localId = `local:${Date.now()}`;
-    const localTurn: OrchestratorChatTurn & { pending?: boolean } = {
-      id: localId,
-      ts: new Date().toISOString(),
-      role: 'user',
-      text,
-      pending: true,
-    };
-    this.localTurns.update((curr) => [...curr, localTurn]);
+    // until the first step arrives: 20 turns measured on 6-7 December 2026 (studio-chat-claude-code-parity,
+    // Measurements) answered after a median 9.1 s (3.3 to 35.7 s, up to 26.2 s of it queue; run median 6.3 s).
+    const localTurn: OptimisticOrchestratorChatTurn = {
+      id: `local:${Date.now()}`, ts: new Date().toISOString(), role: 'user', text,
+      pending: true, afterTurnId: this.timeline.afterTurnId(contextKey, this.turns()),
+      localAttachments: images.map(({ alt, previewUrl }) => ({ alt, previewUrl })) };
+    const send = this.composeSend(contextKey, text, choice, images);
+    this.timeline.updateTurns(contextKey, current => [...current, localTurn]);
     this.chatActivity.start(contextKey);
-    const lazy = await import('./orchestrator-side-sheet.lazy');
-
-    // Task and Dossier scope are attached to every turn. Project scope is
-    // also attached by default, with one explicit one-message exclusion
-    // available in the menu.
-    const mandatoryScope = navigationSnapshot.kind !== 'project';
-    const contextPayload = contextIncludedSnapshot
-      ? buildChatNavigationContext({
-          activeJobId: navigationSnapshot.jobId,
-          activeTaskKey: navigationSnapshot.taskKey,
-          activeJobTitle: navigationSnapshot.jobTitle,
-          activeJobState: navigationSnapshot.jobState,
-          pageContext: navigationSnapshot.page,
-          observedSurface: this.composerContext()?.surface ?? null,
-          now: () => capturedAt,
-        })
-      : null;
-
-    // MC-2: route the send to the current context thread so a task page's
-    // turns accumulate in — and read back from — their own history. A
-    // project/board context falls through to the per-project route.
-    const sendBody = {
-      text,
-      navigationContext: contextPayload,
-      contextEnvelope: lazy.buildOrchestratorContextEnvelope(
-        contextKey,
-        contextPayload,
-        explicitReferenceSnapshot,
-        () => capturedAt,
-      ),
-      model: this.composerModel.effectiveSelection().model || null,
-      thinkingLevel: this.composerModel.effectiveSelection().thinkingLevel,
-      selectionSource: this.composerModel.selectionSource(),
+    const fail = (err: unknown, fallback: string) => {
+      this.chatActivity.finish(contextKey);
+      this.refreshContextSessions();
+      const message = orchestratorContextErrorMessage(err, fallback);
+      this.timeline.updateTurns(contextKey, turns =>
+        turns.map(turn => turn === localTurn ? { ...turn, pending: false, errorMessage: message } : turn));
     };
-    const send$ = this.jobService.sendOrchestratorChatByContext(contextKey, sendBody);
-    send$.subscribe({
-      next: (response) => {
-        const contextStillVisible = this.contextKey() === contextKey;
-        if (contextStillVisible && response.executionContext) {
-          this.executionContext.set(response.executionContext);
+    const sent = await send.catch((err: unknown) => fail(err, 'Failed to attach the images'));
+    if (!sent) return;
+    const request: Observable<{ turnId?: string | null }> = withOpinion
+      ? this.jobService.askWithSecondOpinion(contextKey, sent.body) : this.jobService.sendOrchestratorChatByContext(contextKey, sent.body);
+    request.subscribe({
+      next: ({ turnId }) => {
+        sent.accepted();
+        if (turnId) {
+          this.timeline.updateTurns(contextKey, turns =>
+            turns.map(turn => turn === localTurn ? { ...turn, streamId: turnId } : turn));
+          this.turnStream.begin(contextKey, turnId);
+        } else {
+          // AGT-5103: no giver, so no turn started. The chat shows why.
+          this.chatActivity.finish(contextKey);
+          this.timeline.updateTurns(contextKey, turns => turns.filter(turn => turn !== localTurn));
+          if (this.contextKey() === contextKey) this.opinions()?.notStarted(text);
         }
-        if (contextStillVisible && !mandatoryScope && !contextIncludedSnapshot) {
-          this.contextDismissed.set(false);
-        }
-        if (contextStillVisible) this.contextAttachments.set([]);
-        this.chatActivity.finish(contextKey);
-        this.refreshContextSessions();
-        // Fetch the server's view of the conversation. While the local turn
-        // is still in the list, `suppressLocalDuplicates` hides the matching
-        // server user turn so the bubble does not duplicate momentarily.
-        this.readChat(contextKey).subscribe({
-          next: (resp) => {
-            if (this.contextKey() === contextKey) {
-              this.turns.set(resp.turns ?? []);
-              this.errorMsg.set(null);
-              this.localTurns.set([]);
-            }
-          },
-          error: () => {
-            // Fallback: clear local turn anyway so the user is not stuck
-            // looking at a pending bubble forever.
-            if (this.contextKey() === contextKey) this.localTurns.set([]);
-          }
-        });
       },
-      error: (err) => {
-        this.chatActivity.finish(contextKey);
-        this.refreshContextSessions();
-        const message = orchestratorContextErrorMessage(err, 'Failed to send');
-        if (this.contextKey() === contextKey) {
-          this.localTurns.update((curr) =>
-            curr.map((t) => (t.id === localId ? { ...t, pending: false, errorMessage: message } : t))
-          );
-        }
-      }
+      error: (err) => fail(err, 'Failed to send'),
     });
+  }
+
+  /** CH-6 and TM-12: a message typed during a turn is queued, or with `steer` handed into the running turn's
+   *  CLI session, with the same body a send carries. Commands and directives still run at once. */
+  async onFollowUp(item: ChatQueuedFollowUp, steer = false, choice?: ChoiceBody): Promise<void> {
+    const contextKey = this.contextKey();
+    const text = chatMessageText(item.text, item.attachments?.length ?? 0);
+    if (!contextKey || !text) return;
+    if (this.assignments()?.command(text) || this.opinions()?.command({ text, attachments: [...item.attachments ?? []] })) return;
+    if (/^\/(bug|grant|revoke)(?:\s|$)/.test(text)) {
+      await this.onSubmit({ text, attachments: [] });
+      return;
+    }
+    const sent = await this.composeSend(contextKey, text, choice, item.attachments).catch((err: unknown) =>
+      void this.errorMsg.set(orchestratorContextErrorMessage(err, 'Failed to attach the images')));
+    if (!sent) return;
+    this.followUps[steer ? 'steer' : 'queue'](contextKey, item, sent.body);
+    sent.accepted();
   }
 
   /**
-   * Slice E: parse `/bug <description>` and create a backlog task via
-   * the existing `POST /api/tasks` endpoint. The directive must land in
-   * `0-backlog` with `taskType=bug` so it goes through triage instead of
-   * skipping straight into `2-ready`. Hashtag patterns at the start of
-   * any line in the description are parsed into workspace tag ids.
+   * Snapshot the composer's context (navigation, explicit sources, model)
+   * into one send body before any await. Task and Dossier scope ride on every
+   * turn; project scope may leave it out once. `accepted` clears those
+   * one-message choices once the body has gone out.
    */
-  private handleBugDirective(text: string, project: string): void {
-    void import('./orchestrator-side-sheet.lazy').then(({ handleBugDirective }) => {
-      handleBugDirective({
-        text,
-        project,
-        watchPaths: this.watchPaths(),
-        jobService: this.jobService,
-        appendUser: (id, ts, body) => this.localTurns.update(current => [
-          ...current, { id, ts, role: 'user', text: body }
-        ]),
-        appendEvent: item => this.appendBugEvent(item),
-        addTarget: (eventId, jobId, watchPath) =>
-          this.bugEventTargets.set(eventId, { jobId, watchPath }),
-      });
-    });
+  private async composeSend(contextKey: string, text: string, choice?: ChoiceBody,
+    images: readonly ChatDraftAttachment[] = []) {
+    const included = this.automaticContextIncluded();
+    const project = this.effectiveProject();
+    const selection = this.composerModel.sendSelection();
+    const snapshot = {
+      contextKey, text, ...choice, capturedAt: new Date(),
+      navigation: included ? {
+        activeJobId: this.effectiveJobId(), activeTaskKey: this.effectiveJobKey(),
+        activeJobTitle: this.effectiveJobTitle(), activeJobState: this.effectiveJobState(),
+        pageContext: this.pageContext(), observedSurface: this.chatLocation()?.surface ?? null,
+      } : null,
+      explicitReferences: this.contextAttachments().map(source => ({ ...source.reference })),
+      cliType: selection?.cliType || null, model: selection?.model || null, thinkingLevel: selection?.thinkingLevel ?? null,
+      selectionSource: this.composerModel.selectionSource(), recipient: this.chatRecipient()?.forSend(), artifact: this.artifactSwitch.on(),
+    };
+    const resetsInclusion = this.contextKind() === 'project' && !included;
+    const body = (await import('./orchestrator-side-sheet.lazy')).buildChatSendBody(snapshot);
+    if (images.length > 0 && project) body.attachments = await this.attachmentIntake()?.uploadImages(project, images);
+    const accepted = () => {
+      this.chatRecipient()?.sent();
+      if (this.contextKey() === contextKey) {
+        if (resetsInclusion) this.contextDismissed.set(false);
+        this.contextAttachments.set([]);
+      }
+      this.refreshContextSessions();
+    };
+    return { body, accepted };
   }
 
-  private appendBugEvent(ev: ChatEvent): void {
-    this.events.update((curr) => [...curr, ev]);
+  /** CH-9 and AGT-5102: an option click (an answer, or a handover confirmation) goes out as the next user message. */
+  onOptionChosen(choice: QuestionChoice): void {
+    const reply = chosenReply(this.turns(), choice);
+    if (reply) void (this.sending() ? this.onFollowUp(reply.message, false, reply.body) : this.onSubmit(reply.message, reply.body));
+  }
+
+  /** A streamed turn ended: its stored reply replaces the streamed text (CH-3). */
+  private onTurnEnded(turn: LiveChatTurn): void {
+    this.refreshContextSessions();
+    this.timeline.updateTurns(turn.contextKey, local => settleLocalTurns(turn, local));
+    if (this.contextKey() === turn.contextKey) this.refreshChat(true, false);
   }
 
   /**

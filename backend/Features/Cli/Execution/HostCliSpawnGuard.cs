@@ -22,7 +22,7 @@ public static class HostCliSpawnGuard
         if (!networked) return;
         var executable = (provider ?? Path.GetFileNameWithoutExtension(
             startInfo.FileName.Replace('\\', '/'))).ToLowerInvariant();
-        if (executable is not ("claude" or "codex" or "gemini")) return;
+        if (executable is not ("claude" or "codex" or "gemini" or "agy")) return;
         throw new InvalidOperationException(
             $"Host {executable} execution is disabled in the networked profile; use a runner job.");
     }

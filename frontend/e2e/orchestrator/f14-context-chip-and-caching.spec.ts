@@ -1,4 +1,5 @@
 import { test, expect, Page, Request } from '@playwright/test';
+import { installStreamedTurnBridge } from '../helpers/streamed-chat-turns';
 
 /**
  * F14 regression coverage for the subtle orchestrator-chat context chip,
@@ -66,6 +67,7 @@ async function stubChatAndCapture(page: Page): Promise<CapturedRequest[]> {
     });
   });
 
+  await installStreamedTurnBridge(page);
   return captured;
 }
 

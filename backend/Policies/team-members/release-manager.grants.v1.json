@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "role": "release-manager",
+  "grants": [
+    { "operation": "observe", "tier": "T0", "target": "published deploy runs, releases, evidence and the project's .agents/deploy/RELEASE.md" },
+    { "operation": "team-member.item.publish", "tier": "T1", "target": "release findings of its own project" },
+    { "operation": "team-member.report.publish", "tier": "T1", "target": "deploy reports of its own project" },
+    { "operation": "team-member.proposal.draft", "tier": "T1", "target": "commit proposals to its own project's environment folder, applied through Studio" },
+    { "operation": "team-member.decision.request", "tier": "T1", "target": "approvals its project's deploy class requires" },
+    { "operation": "stage.deploy", "tier": "T1", "target": "deploy runs of its own project through Studio; no shell, no cluster-admin, no database access" },
+    { "operation": "deploy.record", "tier": "T1", "target": "deploy records of its own project" }
+  ]
+}

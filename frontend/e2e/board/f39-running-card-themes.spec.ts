@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 /**
  * F39 — Job-card running-state in the light theme.
  *
@@ -101,6 +102,7 @@ async function installRoutes(page: Page) {
     }
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined);
   });
+  await stubMockedStudioSession(page);
 
   await page.route('**/api/v1/studio/board**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(GROUPED_PAYLOAD) }));
@@ -212,7 +214,7 @@ function contrastRatio(fgRaw: string, bgRaw: string): number {
 async function seedBoardTab(page: Page): Promise<void> {
   // The studio-shell boots into the "Welcome" pane unless a persisted tab
   // tells it which board to restore. We pre-seed the localStorage key the
-  // tab service reads on startup so the kanban-dashboard renders straight
+  // tab service reads on startup so the Studio board renders straight
   // away (no need to script a click through the project picker).
   await page.addInitScript(() => {
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
@@ -230,10 +232,8 @@ test.describe('F39 - running task-card across themes', () => {
       await installRoutes(page);
       await page.goto('/?includeFixtures=true');
       await page.waitForLoadState('domcontentloaded');
-      // vsCodeLayout (default since 2026) uses data-testid="studio-board"
-      // for the kanban surface; legacy "kanban-dashboard" only renders under
-      // the flag-off path. Wait for either to be visible.
-      await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+      // The Studio board surface is data-testid="studio-board".
+      await expect(page.locator('[data-testid="studio-board"]').first())
         .toBeVisible({ timeout: 10_000 });
       await expect(page.locator('[data-testid="task-card"]').first()).toBeVisible({ timeout: 10_000 });
       await setTheme(page, theme);
@@ -307,10 +307,8 @@ test.describe('F39 - running task-card across themes', () => {
       await installRoutes(page);
       await page.goto('/?includeFixtures=true');
       await page.waitForLoadState('domcontentloaded');
-      // vsCodeLayout (default since 2026) uses data-testid="studio-board"
-      // for the kanban surface; legacy "kanban-dashboard" only renders under
-      // the flag-off path. Wait for either to be visible.
-      await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+      // The Studio board surface is data-testid="studio-board".
+      await expect(page.locator('[data-testid="studio-board"]').first())
         .toBeVisible({ timeout: 10_000 });
       await expect(page.locator('[data-testid="task-card"]').first()).toBeVisible({ timeout: 10_000 });
       await setTheme(page, 'light');

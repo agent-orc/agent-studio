@@ -66,16 +66,16 @@ public sealed partial class BatchGateStore
         {
             if (!File.Exists(path)) return null;
             var claimed = path + "." + Guid.NewGuid().ToString("N") + ".claimed";
-            File.Move(path, claimed);
+            MoveStoredFile(path, claimed);
             BatchGateEngineIntent intent;
             try { intent = Read<BatchGateEngineIntent>(claimed); }
             catch (Exception exception) when (exception is JsonException or InvalidDataException)
             {
-                File.Move(claimed, Path.ChangeExtension(claimed, ".unreadable"));
+                MoveStoredFile(claimed, Path.ChangeExtension(claimed, ".unreadable"));
                 SilentCatch.Note(exception, "BatchGateStore: unreadable engine intent kept for an operator");
                 return null;
             }
-            File.Delete(claimed);
+            DeleteStoredFile(claimed);
             return intent;
         }
     }
@@ -97,7 +97,7 @@ public sealed partial class BatchGateStore
                 try
                 {
                     if (receipt.AtUtc - Read<BatchGateEngineIntentReceipt>(file).AtUtc > EngineIntentReceiptRetention)
-                        File.Delete(file);
+                        DeleteStoredFile(file);
                 }
                 catch (Exception exception) when (exception is JsonException or InvalidDataException or IOException)
                 {
@@ -114,7 +114,7 @@ public sealed partial class BatchGateStore
         return File.Exists(path) ? Read<BatchGateEngineIntentReceipt>(path) : null;
     }
 
-    private static void Replace<T>(string path, T value)
+    private void Replace<T>(string path, T value)
     {
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -124,7 +124,7 @@ public sealed partial class BatchGateStore
                 JsonSerializer.Serialize(stream, value, Json);
                 stream.Flush(flushToDisk: true);
             }
-            File.Move(temporary, path, overwrite: true);
+            MoveStoredFile(temporary, path, overwrite: true);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }

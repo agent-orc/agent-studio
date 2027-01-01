@@ -11,19 +11,23 @@ public sealed record StartTestQuarantineRequest(string Test, string Card, string
     public string? AttributedRevertCardId { get; init; }
     public IReadOnlyList<string> OwnerExemptCardIds { get; init; } = [];
 }
-public sealed record LiftTestQuarantineRequest(IReadOnlyList<string>? EvidenceRunIds = null);
+public sealed record LiftTestQuarantineRequest(IReadOnlyList<string>? EvidenceRunIds = null, string? Reason = null);
 
 public static class TestQuarantineEndpoints
 {
+    private const int MaximumReasonLength = 280;
+
     public static void MapTestQuarantineEndpoints(this WebApplication app)
     {
         app.MapGet("/api/projects/{name}/test-quarantines", (string name, ProjectRegistry registry,
-            TestQuarantineStore store, PostMergeIncidentService incidents) =>
+            TestQuarantineStore store, PostMergeIncidentService incidents, DeliveryIntegrationQueueBoard queue,
+            TaskScannerService scanner, TimeProvider clock) =>
         {
             var project = Find(registry, name);
             if (project is null) return Results.NotFound();
-            return Results.Ok(store.Read(project.Id).Entries
-                .Concat(incidents.ActiveQuarantines(project).Where(entry => entry.Source == "repository")).ToArray());
+            return Results.Ok(TestQuarantineListEntry.Project(project, store.Read(project.Id).Entries
+                .Concat(incidents.ActiveQuarantines(project).Where(entry => entry.Source == "repository")),
+                queue, scanner, clock.GetUtcNow()));
         }).RequirePermission(IamPermissions.ProjectRead);
         app.MapPost("/api/projects/{name}/test-quarantines/start", (string name, StartTestQuarantineRequest request,
             HttpContext context, ProjectRegistry registry, TestQuarantineStore store, PostMergeRunStore runs,
@@ -35,7 +39,7 @@ public static class TestQuarantineEndpoints
                 || string.IsNullOrWhiteSpace(request.Card) || request.Card.Length > 128
                 || string.IsNullOrWhiteSpace(request.IncidentFingerprint) || request.IncidentFingerprint.Length > 64
                 || request.CoveringFolders?.Count > 64 || request.CoveringFolders?.Any(path => path.Length > 512) == true
-                || request.Reason?.Length > 280 || request.OwnerExemptCardIds.Count > 64
+                || request.Reason?.Length > MaximumReasonLength || request.OwnerExemptCardIds.Count > 64
                 || request.OwnerExemptCardIds.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 128)
                 || request.AttributedRevertCardId?.Length > 128)
                 return Results.BadRequest(new { error = "Invalid quarantine entry." });
@@ -87,6 +91,9 @@ public static class TestQuarantineEndpoints
             if (project is null) return Results.NotFound();
             var entry = store.Read(project.Id).Entries.FirstOrDefault(entry => entry.Id == id);
             if (entry is null) return Results.NotFound();
+            var reason = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim();
+            if (reason?.Length > MaximumReasonLength)
+                return Results.BadRequest(new { error = $"The reason may have at most {MaximumReasonLength} characters." });
             var covering = incidents.CoveringRuns(project, entry).TakeLast(2).ToArray();
             var evidence = covering.Select(item => item.RunId).ToArray();
             if (!Owner(context) && (request.EvidenceRunIds is null || !request.EvidenceRunIds.SequenceEqual(evidence)))
@@ -94,7 +101,7 @@ public static class TestQuarantineEndpoints
             return Mutate(() =>
             {
                 var lifted = store.Lift(project.Id, id, Actor(context),
-                    Owner(context), covering.Select(item => item.Fact).ToArray(), evidence, clock.GetUtcNow());
+                    Owner(context), covering.Select(item => item.Fact).ToArray(), evidence, clock.GetUtcNow(), reason);
                 incidents.CloseLifted(project, lifted);
                 return lifted;
             }, store, project.Id, "Lift", clock.GetUtcNow());

@@ -287,6 +287,23 @@ public sealed class ProjectCycleTimeServiceTests : IDisposable
     }
 
     [Fact]
+    public void Row_CarriesTheCardModel_ForTheJourneyModelFilter()
+    {
+        var completedAt = T0.AddHours(1);
+        var task = Task("modelled", TaskStates.Completed, createdAt: T0, enteredLaneAt: completedAt) with { Model = "claude-opus-5-5" };
+        var events = new List<TimelineEvent>
+        {
+            Created(T0, TaskStates.Ready),
+            Lane(T0.AddMinutes(1), TaskStates.Ready, TaskStates.Progress),
+            Lane(completedAt, TaskStates.Progress, TaskStates.Completed),
+        };
+
+        Assert.Equal("claude-opus-5-5", TaskCycleTimeAnalyzer.Analyze(task, events, null).Row!.Model);
+        Assert.Equal("claude-opus-5-5", TaskCycleTimeAnalyzer.Analyze(task, [], null).Row!.Model);
+        Assert.Null(TaskCycleTimeAnalyzer.Analyze(task with { Model = null }, events, null).Row!.Model);
+    }
+
+    [Fact]
     public void CreationAfterCompletion_IsClampedAndFlagged_AndReAcceptanceDoesNotMoveAnchor()
     {
         // task.json createdAt rewritten after completion (clock skew): lead time must not go negative.

@@ -12,6 +12,29 @@ namespace AgentRunner.Tests;
 public sealed class DeviceLoginExecutorTests
 {
     [Fact]
+    public async Task Verification_uses_an_isolated_home_linked_to_the_reserved_entry()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var home = Directory.CreateTempSubdirectory("codex-verification-").FullName;
+        try
+        {
+            var auth = Path.Combine(home, "auth.json");
+            var observed = Path.Combine(home, "observed");
+            File.WriteAllText(auth, Guid.NewGuid().ToString("N"));
+            var binary = Path.Combine(home, "fake-codex");
+            ExecutableScript.Write(binary, $"""
+                #!/bin/sh
+                readlink "$CODEX_HOME/auth.json" > '{observed}'
+                exit 1
+                """);
+
+            Assert.False(await CodexPoolProbe.VerifyAsync(binary, home, default));
+            Assert.Equal(auth, File.ReadAllText(observed).Trim());
+        }
+        finally { Directory.Delete(home, recursive: true); }
+    }
+
+    [Fact]
     public async Task Runner_claims_reports_instructions_and_completes_over_the_outbound_channel()
     {
         if (OperatingSystem.IsWindows()) return;
@@ -23,8 +46,7 @@ public sealed class DeviceLoginExecutorTests
             var code = new string('A', 4) + "-" + new string('B', 4);
             var credential = Path.Combine(directory, "auth.json");
             var cli = Path.Combine(directory, "fake-codex");
-            await File.WriteAllTextAsync(cli, $"#!/bin/sh\nprintf '%s\\n' 'https://auth.openai.com/codex/device' '{code}'\nprintf fixture > '{credential}'\n");
-            File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            ExecutableScript.Write(cli, $"#!/bin/sh\nprintf '%s\\n' 'https://auth.openai.com/codex/device' '{code}'\nprintf fixture > '{credential}'\n");
             var calls = new List<(string Path, string Body)>();
             using var http = new HttpClient(new Handler(async request =>
             {
@@ -62,8 +84,7 @@ public sealed class DeviceLoginExecutorTests
             var code = new string('A', 4) + "-" + new string('B', 4);
             var credential = Path.Combine(directory, "auth.json");
             var cli = Path.Combine(directory, "fake-codex");
-            await File.WriteAllTextAsync(cli, $"#!/bin/sh\nprintf '%s\\n' 'https://auth.openai.com/codex/device' '{code}'\nprintf fixture > '{credential}'\n");
-            File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            ExecutableScript.Write(cli, $"#!/bin/sh\nprintf '%s\\n' 'https://auth.openai.com/codex/device' '{code}'\nprintf fixture > '{credential}'\n");
             DeviceLoginInstructionsRequest? instructions = null;
             var result = await new DeviceLoginExecutor(cli, credential, _ => Task.FromResult(true))
                 .RunAsync((message, _) => { instructions = message; return Task.CompletedTask; }, default);
@@ -85,8 +106,7 @@ public sealed class DeviceLoginExecutorTests
             var code = new string('A', 4) + "-" + new string('B', 4);
             var clock = new FakeTimeProvider(new DateTimeOffset(2026, 10, 17, 12, 0, 0, TimeSpan.Zero));
             var cli = Path.Combine(directory, "fake-codex");
-            await File.WriteAllTextAsync(cli, $"#!/bin/sh\nprintf '%s\\n' 'https://auth.openai.com/codex/device' '{code}'\nsleep 10\n");
-            File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            ExecutableScript.Write(cli, $"#!/bin/sh\nprintf '%s\\n' 'https://auth.openai.com/codex/device' '{code}'\nsleep 10\n");
             using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(5), clock);
             var instructions = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var run = new DeviceLoginExecutor(cli, Path.Combine(directory, "auth.json"),
@@ -115,8 +135,7 @@ public sealed class DeviceLoginExecutorTests
             var code = new string('A', 4) + "-" + new string('B', 4);
             var credential = Path.Combine(directory, "auth.json");
             var cli = Path.Combine(directory, "fake-codex");
-            await File.WriteAllTextAsync(cli, $"#!/bin/sh\nprintf '%s\\n' 'https://auth.openai.com/codex/device' '{code}'\nprintf fixture > '{credential}'\n");
-            File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            ExecutableScript.Write(cli, $"#!/bin/sh\nprintf '%s\\n' 'https://auth.openai.com/codex/device' '{code}'\nprintf fixture > '{credential}'\n");
             var result = await new DeviceLoginExecutor(cli, credential, _ => Task.FromResult(false))
                 .RunAsync((_, _) => Task.CompletedTask, default);
             Assert.Equal("failed", result.Result);
@@ -144,9 +163,8 @@ public sealed class DeviceLoginExecutorTests
             var credential = Path.Combine(directory, "auth.json");
             await File.WriteAllTextAsync(credential, "previous credential");
             var cli = Path.Combine(directory, "fake-codex");
-            await File.WriteAllTextAsync(cli, "#!/bin/sh\nprintf '%s\\n' 'https://auth.openai.com/codex/device' 'ABCD-EFGH'\n"
+            ExecutableScript.Write(cli, "#!/bin/sh\nprintf '%s\\n' 'https://auth.openai.com/codex/device' 'ABCD-EFGH'\n"
                 + $"printf replacement > '{credential}'\n");
-            File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             var probing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             using var cancel = new CancellationTokenSource();
             var run = new DeviceLoginExecutor(cli, credential, async ct =>
@@ -177,13 +195,12 @@ public sealed class DeviceLoginExecutorTests
             var token = "sk-ant-" + new string('x', 32);
             var credential = Path.Combine(directory, "auth.json");
             var script = Path.Combine(directory, "fake-provider");
-            await File.WriteAllTextAsync(script,
+            ExecutableScript.Write(script,
                 "#!/bin/sh\ncase \"$*\" in\n"
                 + $"  'login --device-auth') printf '%s\\n' 'https://auth.openai.com/codex/device' '{code}'; printf fixture > '{credential}';;\n"
                 + $"  'setup-token') printf '%s\\n' 'https://claude.ai/oauth/authorize' '{token}';;\n"
                 + "  *) exit 9;;\n"
                 + "esac\n");
-            File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             Assert.Equal("completed", (await new DeviceLoginExecutor(script, credential, _ => Task.FromResult(true))
                 .RunAsync((_, _) => Task.CompletedTask, default)).Result);
             Assert.Equal("completed", (await new DeviceLoginExecutor(script, Path.Combine(directory, "claude-token"),
@@ -211,9 +228,8 @@ public sealed class DeviceLoginExecutorTests
             var token = "sk-ant-" + new string('y', 32);
             var tokenFile = DeviceLoginExecutor.ClaudeTokenPath(directory);
             var cli = Path.Combine(directory, "fake-claude");
-            await File.WriteAllTextAsync(cli,
+            ExecutableScript.Write(cli,
                 $"#!/bin/sh\nprintf '%s\\n' 'Visit https://claude.ai/oauth/authorize?client_id=studio' '{token}'\n");
-            File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             DeviceLoginInstructionsRequest? instructions = null;
             string? probedToken = null;
             string? processTokenDuringProbe = null;
@@ -294,9 +310,8 @@ public sealed class DeviceLoginExecutorTests
             }
             var beforeCandidate = realCalls;
             var cli = Path.Combine(directory, "fake-claude");
-            await File.WriteAllTextAsync(cli,
+            ExecutableScript.Write(cli,
                 $"#!/bin/sh\nprintf '%s\\n' 'https://claude.ai/oauth/authorize' '{candidate}'\n");
-            File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             var file = DeviceLoginExecutor.ClaudeTokenPath(directory);
             var result = await new DeviceLoginExecutor(cli, file, clock: clock, provider: "claude", authProbe: probe)
                 .RunAsync((_, _) => Task.CompletedTask, CancellationToken.None);
@@ -326,9 +341,8 @@ public sealed class DeviceLoginExecutorTests
             using var client = new TaskServerClient(http, "runner-a", usesDurableTaskServer: true);
             var candidate = "sk-ant-" + new string('q', 32);
             var cli = Path.Combine(directory, "fake-claude");
-            await File.WriteAllTextAsync(cli,
+            ExecutableScript.Write(cli,
                 $"#!/bin/sh\nprintf '%s\\n' 'https://claude.ai/oauth/authorize' '{candidate}'\n");
-            File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             var file = DeviceLoginExecutor.ClaudeTokenPath(directory);
             Environment.SetEnvironmentVariable(ProviderAuthEnvironment.ClaudeCodeOAuthToken, "previous-token");
             var result = await new DeviceLoginExecutor(cli, file, _ =>
@@ -367,9 +381,8 @@ public sealed class DeviceLoginExecutorTests
             await File.WriteAllTextAsync(file, oldToken + "\n");
             Environment.SetEnvironmentVariable(ProviderAuthEnvironment.ClaudeCodeOAuthToken, oldToken);
             var cli = Path.Combine(directory, "fake-claude");
-            await File.WriteAllTextAsync(cli,
+            ExecutableScript.Write(cli,
                 $"#!/bin/sh\nprintf '%s\\n' 'https://claude.ai/oauth/authorize' '{candidate}'\n");
-            File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             var probe = new ProviderAuthProbe(clock: clock.GetUtcNow);
             probe.UseRealRequest((_, _, _) => Task.FromResult(new ProcessResult(
                 ProviderAuthEnvironment.ClaudeTokenForChild() == candidate ? 0 : 1, "OK", "")), null!);
@@ -409,9 +422,8 @@ public sealed class DeviceLoginExecutorTests
             await File.WriteAllTextAsync(file, oldToken + "\n");
             Environment.SetEnvironmentVariable(ProviderAuthEnvironment.ClaudeCodeOAuthToken, oldToken);
             var cli = Path.Combine(directory, "fake-claude");
-            await File.WriteAllTextAsync(cli,
+            ExecutableScript.Write(cli,
                 $"#!/bin/sh\nprintf '%s\\n' 'https://claude.ai/oauth/authorize' '{candidate}'\n");
-            File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             var probe = new ProviderAuthProbe(clock: clock.GetUtcNow);
             probe.UseRealRequest((_, _, _) => Task.FromResult(new ProcessResult(
                 ProviderAuthEnvironment.ClaudeTokenForChild() == candidate ? 0 : 1, "OK", "")), null!);
@@ -547,11 +559,10 @@ public sealed class DeviceLoginExecutorTests
             var code = new string('A', 4) + "-" + new string('B', 4);
             var credential = Path.Combine(directory, "auth.json");
             var cli = Path.Combine(directory, "fake-codex");
-            await File.WriteAllTextAsync(cli, "#!/bin/sh\n"
+            ExecutableScript.Write(cli, "#!/bin/sh\n"
                 + "[ -p /dev/stdin ] || exit 7\n"
                 + "if read -r line; then exit 8; fi\n"
                 + $"printf '%s\\n' 'https://auth.openai.com/codex/device' '{code}'\nprintf fixture > '{credential}'\n");
-            File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             var result = await new DeviceLoginExecutor(cli, credential, _ => Task.FromResult(true))
                 .RunAsync((_, _) => Task.CompletedTask, default).WaitAsync(TimeSpan.FromSeconds(10));
             Assert.Equal("completed", result.Result);
@@ -763,7 +774,7 @@ public sealed class DeviceLoginExecutorTests
             }
             catch (IOException)
             {
-                Assert.True(process.HasExited); // The fake exited before the write.
+                // The fake closed its input before the write. Its exit can become visible later; the wait below covers it.
             }
             await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
 
@@ -892,7 +903,7 @@ public sealed class DeviceLoginExecutorTests
         string? pidFile = null, bool waitAfterWrongCode = false)
     {
         var cli = Path.Combine(directory, "fake-claude-setup-token");
-        File.WriteAllText(cli, "#!/bin/sh\n"
+        ExecutableScript.Write(cli, "#!/bin/sh\n"
             + (pidFile is null ? "" : $"echo $$ > '{pidFile}'\n")
             + "[ \"$*\" = setup-token ] || exit 9\n"
             + "if [ ! -t 0 ] || [ ! -t 1 ]; then\n"
@@ -908,7 +919,6 @@ public sealed class DeviceLoginExecutorTests
             + (waitAfterWrongCode ? "  echo 'Press Enter to retry.'\n  exec sleep 60\n" : "  exit 1\n")
             + "fi\n"
             + $"printf '\\n%s\\n' '{token}'\n");
-        File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         return cli;
     }
 
@@ -920,8 +930,7 @@ public sealed class DeviceLoginExecutorTests
     private static string ParkedCli(string directory, string pidFile, string url, string secondLine)
     {
         var cli = Path.Combine(directory, "fake-parked-cli");
-        File.WriteAllText(cli, $"#!/bin/sh\necho $$ > '{pidFile}'\nprintf '%s\\n' '{url}' '{secondLine}'\nexec sleep 30\n");
-        File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ExecutableScript.Write(cli, $"#!/bin/sh\necho $$ > '{pidFile}'\nprintf '%s\\n' '{url}' '{secondLine}'\nexec sleep 30\n");
         return cli;
     }
 

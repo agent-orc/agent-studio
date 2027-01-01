@@ -1,0 +1,116 @@
+@if (profile(); as data) {
+  <section class="profile" aria-label="Team member profile" data-testid="team-member-profile">
+    <dl class="overview">
+      <div>
+        <dt>Member since</dt>
+        <dd><strong><time [attr.datetime]="data.memberSinceUtc">{{ data.memberSinceUtc | date:'mediumDate':'UTC' }}</time></strong></dd>
+        <dd>{{ data.runs | number }} runs · {{ data.activeDays | number }} active days</dd>
+      </div>
+      <div>
+        <dt>Experience</dt>
+        <dd><strong>{{ data.notes | number }} notes</strong></dd>
+        <dd>{{ data.lessons | number }} lessons</dd>
+      </div>
+      <div>
+        <dt>Decisions · last 4 weeks</dt>
+        <dd><strong>{{ data.decisions.count | number }} decisions</strong></dd>
+        <dd>{{ data.decisions.accepted | number }} accepted · {{ data.decisions.overridden | number }} overridden</dd>
+        <dd>@if (data.decisions.acceptancePercent !== null) {
+          {{ data.decisions.acceptancePercent | number:'1.0-1' }}% acceptance
+        } @else { No resolved decisions }</dd>
+      </div>
+      <div>
+        <dt>Session cost</dt>
+        <dd>Last <strong>{{ (data.costs.lastSessionUsd | currency:'USD':'symbol':'1.2-4') ?? 'Unavailable' }}</strong></dd>
+        <dd>Average <strong>{{ (data.costs.averageSessionUsd | currency:'USD':'symbol':'1.2-4') ?? 'Unavailable' }}</strong></dd>
+        <dd>This week <strong>{{ data.costs.thisWeekPricedUsd | currency:'USD':'symbol':'1.2-4' }}</strong>
+          @if (data.costs.thisWeekUnknownPriceSessions) { · {{ data.costs.thisWeekUnknownPriceSessions }} unpriced }
+        </dd>
+        <dd>{{ data.costs.thisWeekTokens | number }} / {{ data.costs.weeklyBudgetTokens | number }} tokens this week
+          @if (data.costs.weeklyBudgetTokens > 0) {
+            <meter class="budget" [max]="data.costs.weeklyBudgetTokens" [value]="data.costs.thisWeekTokens"
+              aria-label="Weekly token budget used"></meter>
+          }
+        </dd>
+      </div>
+    </dl>
+
+    <div class="detail">
+      <section aria-labelledby="profile-development">
+        <h3 id="profile-development">Weekly development</h3>
+        <table class="numbers">
+          <thead><tr><th scope="col">Week of</th><th scope="col">Notes</th><th scope="col">Accepted</th><th scope="col">Cost (USD)</th></tr></thead>
+          <tbody>
+            @for (week of data.weeks; track week.startUtc; let current = $last) {
+              <tr [class.current-week]="current">
+                <th scope="row"><time [attr.datetime]="week.startUtc">{{ week.startUtc | date:'MMM d':'UTC' }}</time>@if (current) { <small> to date</small> }</th>
+                <td>{{ week.notes | number }}</td>
+                <td>@if (week.acceptancePercent !== null) { {{ week.acceptancePercent | number:'1.0-1' }}% } @else { <span aria-label="No resolved decisions">–</span> }</td>
+                <td>{{ week.pricedUsd | currency:'USD':'symbol':'1.2-4' }}
+                  @if (week.unknownPriceSessions) { <small>{{ week.unknownPriceSessions }} unpriced</small> }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </section>
+
+      <section aria-labelledby="profile-models">
+        <h3 id="profile-models">Model history</h3>
+        <ul class="entries">
+          @for (model of data.models; track model.fromUtc + model.model + model.thinkingLevel) {
+            <li>
+              <strong>{{ model.model }}@if (model.thinkingLevel) { · {{ model.thinkingLevel }} }</strong>
+              <span>{{ model.decisions | number }} {{ model.decisions === 1 ? 'decision' : 'decisions' }}</span>
+              <small>{{ model.fromUtc | date:'mediumDate':'UTC' }} · {{ (model.toUtc | date:'mediumDate':'UTC') ?? 'Current' }}</small>
+            </li>
+          } @empty { <li>No model sessions recorded.</li> }
+        </ul>
+      </section>
+
+      <section aria-labelledby="profile-context">
+        <h3 id="profile-context">Last session context</h3>
+        @if (data.lastContext; as context) {
+          <p><time [attr.datetime]="context.atUtc">{{ context.atUtc | date:'medium':'UTC' }} UTC</time></p>
+          <table class="numbers">
+            <thead><tr><th scope="col">Source</th><th scope="col">Est. tokens</th></tr></thead>
+            <tbody>
+              @for (source of context.sources; track sourceKey(source)) {
+                <tr><th scope="row">{{ source.ref }} <small>{{ source.kind }}</small></th>
+                  <td>{{ (source.tokenCount | number) ?? 'Unavailable' }}</td></tr>
+              } @empty { <tr><td colspan="2">No sources recorded.</td></tr> }
+            </tbody>
+          </table>
+          @if (context.omitted === null) {
+            <p>Source omissions were not recorded.</p>
+          } @else if (context.omitted.length) {
+            <h4>Left out for lack of room</h4>
+            <ul class="omissions">@for (source of context.omitted; track $index) { <li>{{ source }}</li> }</ul>
+          } @else {
+            <p>No sources left out for lack of room.</p>
+          }
+        } @else { <p>No sessions recorded.</p> }
+      </section>
+    </div>
+  </section>
+
+  <section class="names" aria-labelledby="profile-names">
+    <h3 id="profile-names">Name history</h3>
+    <ul class="entries">
+      @for (row of data.names; track row.fromUtc + row.handle + row.name) {
+        <li>
+          <strong>{{ row.name }} <small>{{ row.handle }}</small></strong>
+          <span>{{ row.fromUtc | date:'mediumDate':'UTC' }} · {{ (row.toUtc | date:'mediumDate':'UTC') ?? 'Current' }}</span>
+          <small>By {{ row.actor }}</small>
+        </li>
+      }
+    </ul>
+  </section>
+
+  @if (instanceId(); as instance) {
+    <app-version-history class="versions" kind="team-member" [objectId]="instance" [refresh]="refresh()"
+      heading="Settings history" />
+  }
+} @else if (unavailable()) {
+  <p role="status">Team member profile unavailable. <button class="retry" type="button" (click)="retryLoad()">Retry</button></p>
+}

@@ -13,7 +13,7 @@ public static class PipelineStepModelDefaults
     public static string? RuntimeDefaultFor(PipelineStep step) => step.Kind switch
     {
         StepKind.Orchestrator when IsSummaryAssessment(step) => ModelIds.ClaudeHaiku55,
-        StepKind.Aspect when step.Id == PipelineCatalogue.CodeQualityVerifierStep.Id => ModelIds.ClaudeOpus55,
+        StepKind.Aspect when step.Id == PipelineCatalogue.CodeQualityVerifierStep.Id => ModelIds.ClaudeOpus56,
         StepKind.Aspect => QualityModel,
         StepKind.Drift when step.Id != PipelineCatalogue.DriftCodePatternStepId => QualityModel,
         StepKind.Module when step.Id == PipelineCatalogue.PreOrchestratorPrepStepId => SupportModel,

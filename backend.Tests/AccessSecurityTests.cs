@@ -442,6 +442,7 @@ public sealed class AccessSecurityTests : IDisposable
             ("GET", $"/api/v1/runners/{id}/cli-update", RunnerScopes.Claim),
             ("POST", $"/api/v1/runners/{id}/cli-update/result", RunnerScopes.Events),
             ("POST", $"/api/v1/runners/{id}/provider-canary/codex", RunnerScopes.Claim),
+            ("POST", $"/api/v1/runners/{id}/live-probe/codex", RunnerScopes.Claim),
             ("POST", $"/api/v1/runners/{id}/quota/claim", RunnerScopes.Claim),
             ("PUT", $"/api/v1/runners/{id}/quota/report", RunnerScopes.Events),
             ("GET", $"/api/v1/runners/{id}/provider-comparison", RunnerScopes.Claim),
@@ -453,6 +454,7 @@ public sealed class AccessSecurityTests : IDisposable
             ("POST", "/api/v1/runs/run/lease/release", RunnerScopes.Lease),
             ("POST", "/api/v1/runs/run/events", RunnerScopes.Events),
             ("POST", "/api/v1/runs/run/artifacts", RunnerScopes.Artifacts),
+            ("GET", "/api/v1/runs/run/artifacts", RunnerScopes.Artifacts),
             ("GET", "/api/v1/runs/run/artifacts/artifact/content", RunnerScopes.Artifacts),
             ("GET", "/api/v1/artifact-limits", RunnerScopes.Claim),
             ("POST", "/api/v1/runs/run/completion", RunnerScopes.Completion),
@@ -491,6 +493,7 @@ public sealed class AccessSecurityTests : IDisposable
             ("POST", "/api/runner/completion", RunnerScopes.Completion),
             ("POST", "/api/runner/project-chat/claim", RunnerScopes.Claim),
             ("POST", "/api/runner/project-chat/renew", RunnerScopes.Lease),
+            ("POST", "/api/runner/project-chat/progress", RunnerScopes.Lease),
             ("POST", "/api/runner/project-chat/complete", RunnerScopes.Completion),
             ("POST", "/api/runner/orchestrator-decisions/claim", RunnerScopes.Claim),
             ("POST", "/api/runner/orchestrator-decisions/complete", RunnerScopes.Completion),
@@ -747,6 +750,7 @@ public sealed class AccessSecurityTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Reference_caddy_profile_contains_transport_limits_and_websocket_proxy()
     {
         var path = Path.Combine(RepositoryRoot.Find(), "deploy", "networked", "Caddyfile");

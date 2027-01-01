@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-taskboard.local/schemas/picture-pairs.schema.json",
+  "title": "Picture pairs of a delivery",
+  "description": "The file results/picture-pairs.json of a card: matching pictures from before and after a change, with numbered marks. The server also requires that both paths name delivered pictures, before and after by VisualReviewEvidence, that view, width and theme together appear once, that mark numbers are unique in a pair, and that a rectangle ends inside the picture (x + width and y + height at most 100).",
+  "type": "object",
+  "required": ["pairs"],
+  "properties": {
+    "pairs": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "required": ["view", "width", "theme", "before", "after"],
+        "properties": {
+          "view": { "$ref": "#/$defs/text", "description": "Name of the view a person reads." },
+          "width": { "type": "integer", "minimum": 1, "description": "Viewport width in pixels." },
+          "theme": { "type": "string", "enum": ["light", "dark"] },
+          "before": { "$ref": "#/$defs/path" },
+          "after": { "$ref": "#/$defs/path" },
+          "marks": { "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/mark" } }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "text": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "\\S" },
+    "path": {
+      "type": "string",
+      "pattern": "^results/(?!\\.{1,2}(/|$))[^/\\\\]+(/(?!\\.{1,2}(/|$))[^/\\\\]+)*$",
+      "description": "Path of a delivered picture. It stays inside results/."
+    },
+    "mark": {
+      "type": "object",
+      "required": ["number", "rect", "before", "after"],
+      "properties": {
+        "number": { "type": "integer", "minimum": 1, "maximum": 4 },
+        "rect": {
+          "type": "object",
+          "description": "Left, top, width and height in percent of the picture. Width and height are above 0.",
+          "required": ["x", "y", "width", "height"],
+          "properties": {
+            "x": { "type": "number", "minimum": 0, "maximum": 100 },
+            "y": { "type": "number", "minimum": 0, "maximum": 100 },
+            "width": { "type": "number", "minimum": 0, "maximum": 100 },
+            "height": { "type": "number", "minimum": 0, "maximum": 100 }
+          },
+          "additionalProperties": false
+        },
+        "before": { "$ref": "#/$defs/text", "description": "What was there before." },
+        "after": { "$ref": "#/$defs/text", "description": "What is there now." }
+      },
+      "additionalProperties": false
+    }
+  }
+}

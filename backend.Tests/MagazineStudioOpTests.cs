@@ -4,8 +4,6 @@ using AgentStudio.Magazine;
 using AgentStudio.Registry;
 using AgentStudio.TestSupport;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Hosting.Server;
-using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,6 +18,7 @@ namespace AgentStudio.Tests;
 /// local profile serves plain HTTP on loopback; token scopes are covered by
 /// <see cref="MagazineEndpointTests"/>.
 /// </summary>
+[Trait("Category", "Guard")]
 public sealed class MagazineStudioOpTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "magazine-studio-op-" + Guid.NewGuid().ToString("N"));
@@ -44,10 +43,7 @@ public sealed class MagazineStudioOpTests : IDisposable
                 ["AllowedHosts"] = "*",
             }));
         });
-        factory.UseKestrel(0);
-        factory.StartServer();
-        var url = factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!
-            .Addresses.First().Replace("[::]", "127.0.0.1", StringComparison.Ordinal).Replace("localhost", "127.0.0.1", StringComparison.Ordinal);
+        var url = factory.StartOnFreePort();
         var workspaces = factory.Services.GetRequiredService<WorkspaceRegistry>();
         workspaces.EnsureLoaded();
         var project = factory.Services.GetRequiredService<ProjectRegistry>().EnsureProjectForStorage(
@@ -78,6 +74,7 @@ public sealed class MagazineStudioOpTests : IDisposable
         var article = store.Get(scope, "decision-notes")!;
         Assert.Equal("Decision notes: 10 November", article.Title);
         Assert.Equal("decision-brief", article.Kind);
+        Assert.Equal("Editor", article.Author.TeamMember);
         Assert.Equal([new MagazineSource("card", "AGT-3714"), new MagazineSource("batch", "batch-17")], article.Sources);
         Assert.Contains("all accepted", article.Body, StringComparison.Ordinal);
         Assert.Contains("24 can be accepted", store.Get(scope, "decision-notes", 1)!.Body, StringComparison.Ordinal);
@@ -93,6 +90,7 @@ public sealed class MagazineStudioOpTests : IDisposable
         "  29 cards wait for you: 24 can be accepted,",
         "  4 need your decision, 1 gets rework.",
         "kind: decision-brief",
+        "teamMember: Editor",
         "sources: [card:AGT-3714, batch:batch-17]",
         "---",
         "",

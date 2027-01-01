@@ -19,8 +19,8 @@ import uuid
 import zipfile
 
 
-CODEX_CLI_VERSION = "0.172.0"
-CLAUDE_CLI_VERSION = "2.1.332"
+CODEX_CLI_VERSION = "0.177.4"
+CLAUDE_CLI_VERSION = "2.1.354"
 SERVER_OWNER = "STUDIO_NETWORKED_SWITCH_OWNER"
 IMAGE_REVISION = '{{index .Config.Labels "org.opencontainers.image.revision"}}'
 REVIEW_PLAN_LABEL = '{{index .Config.Labels "org.agent-studio.review-plan"}}'
@@ -38,7 +38,21 @@ REGISTRY_HOST = r"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?"
 REPOSITORY_PATH = r"[a-z0-9]+(?:[._-]+[a-z0-9]+)*(?:/[a-z0-9]+(?:[._-]+[a-z0-9]+)*)*"
 LEGACY_GHCR_REPOSITORIES = {"api": "ghcr.io/agent-orc/agent-studio-api",
                             "web": "ghcr.io/agent-orc/agent-studio-web",
-                            "engine": "ghcr.io/agent-orc/agent-studio-orchestrator-engine"}
+                            "engine": "ghcr.io/agent-orc/agent-studio-orchestrator-engine",
+                            "operations-server": "ghcr.io/agent-orc/agent-operations-server",
+                            "operations-agent": "ghcr.io/agent-orc/agent-operations-agent"}
+OPERATIONS_SERVICES = ("operations-server", "operations-agent")
+
+
+def operations_settings(refs):
+    changes = {}
+    for service in OPERATIONS_SERVICES:
+        prefix = "STUDIO_" + service.upper().replace("-", "_")
+        repository, digest = refs[service].rsplit("@sha256:", 1)
+        changes[prefix + "_IMAGE_REPOSITORY"] = repository
+        changes[prefix + "_DIGEST"] = digest
+    return changes
+
 
 
 def registry_repository(config, repository):
@@ -248,8 +262,8 @@ def verify_edge_proxy(directory, env_file):
         fail("running edge needs the direct API retry configuration")
 
 
-def copy_web_assets(root, staged, release):
-    """Claim the entire static bundle, using identical bytes at shared URLs."""
+def copy_web_assets(root, staged, release, include=None):
+    """Claim the static bundle, or its included names, using identical bytes at shared URLs."""
     root, staged = Path(root), Path(staged)
     files = root / "files"
     if not re.fullmatch(r"[0-9a-f]{12,64}", release):
@@ -261,6 +275,8 @@ def copy_web_assets(root, staged, release):
         if source.is_symlink():
             fail(f"web bundle contains a symbolic link: {relative}")
         if not source.is_file() or relative.as_posix() == "index.html":
+            continue
+        if include and not include(relative.as_posix()):
             continue
         target = files / relative
         if target.is_file():
@@ -287,36 +303,56 @@ def copy_web_assets(root, staged, release):
 
 def record_web_releases(root, staged_releases):
     """Keep the newest releases and their files in a private snapshot."""
+    claim_web_releases(root, staged_releases)
+    prune_web_releases(root, RETAINED_WEB_RELEASES)
+
+
+def web_manifests(root):
+    return {path.stem: json.loads(path.read_text()) for path in (Path(root) / "releases").glob("*.json")}
+
+
+def claim_web_releases(root, staged_releases):
+    """Record the files of each release, oldest first, without removing anything."""
     root = Path(root)
     files, releases = root / "files", root / "releases"
     files.mkdir(parents=True, exist_ok=True)
     releases.mkdir(parents=True, exist_ok=True)
-    manifests = {path.stem: json.loads(path.read_text()) for path in releases.glob("*.json")}
+    manifests = web_manifests(root)
     for release, names in staged_releases:
         sequence = max((value["sequence"] for value in manifests.values()), default=0) + 1
-        manifests[release] = {"sequence": sequence, "files": names}
+        manifests[release] = {"sequence": sequence, "files": names, "retainedAt": time.time()}
         descriptor, temporary = tempfile.mkstemp(prefix=".release-", dir=releases)
         with os.fdopen(descriptor, "w") as stream:
             json.dump(manifests[release], stream)
         os.replace(temporary, releases / f"{release}.json")
+    # The web container reads as another user, whatever umask created these.
+    for path in (files, *(path for path in files.rglob("*") if path.is_dir())):
+        path.chmod(0o755)
 
-    kept = sorted(manifests, key=lambda key: manifests[key]["sequence"])[-RETAINED_WEB_RELEASES:]
+
+def prune_web_releases(root, count, max_age_seconds=None):
+    """Remove releases beyond the count or age, and every file no kept release claims."""
+    root = Path(root)
+    files, releases = root / "files", root / "releases"
+    manifests = web_manifests(root)
+    kept = sorted(manifests, key=lambda key: manifests[key]["sequence"])[-count:]
+    if max_age_seconds is not None:
+        # Manifests written before the timestamp existed fall back to their file time.
+        oldest = time.time() - max_age_seconds
+        kept = [key for key in kept if manifests[key].get(
+            "retainedAt", (releases / f"{key}.json").stat().st_mtime) >= oldest]
     referenced = {name for key in kept for name in manifests[key]["files"]}
     for key in set(manifests) - set(kept):
         (releases / f"{key}.json").unlink()
-    files.chmod(0o755)
     for path in sorted(files.rglob("*"), reverse=True):
         relative = path.relative_to(files).as_posix()
         if path.is_file() and relative not in referenced:
             path.unlink()
-        elif path.is_dir():
-            if any(path.iterdir()):
-                path.chmod(0o755)
-            else:
-                path.rmdir()
+        elif path.is_dir() and not any(path.iterdir()):
+            path.rmdir()
 
 
-def stage_web_assets(root, source, release, from_image):
+def stage_web_assets(root, source, release, from_image, include=None):
     """Copy /srv/studio out of a web image or running container into the retained set."""
     created = run(["docker", "create", "--pull=never", source]) if from_image else None
     with tempfile.TemporaryDirectory(prefix="studio-web-") as staged:
@@ -325,7 +361,7 @@ def stage_web_assets(root, source, release, from_image):
         finally:
             if created:
                 subprocess.run(["docker", "rm", "-f", created], capture_output=True, timeout=60)
-        return release, copy_web_assets(root, staged, release)
+        return release, copy_web_assets(root, staged, release, include)
 
 
 def seed_web_snapshot(previous, snapshot):
@@ -437,6 +473,12 @@ def switch_server_locked(host, api_image, web_image, changes, env_file, check=No
             if "STUDIO_API_IMAGE_REPOSITORY" in changes and (
                     rendered["api"].get("image") != api_image or rendered["frontend"].get("image") != web_image):
                 fail("installed Compose file does not use the staged internal API and frontend image references")
+            if "STUDIO_OPERATIONS_SERVER_IMAGE_REPOSITORY" in changes:
+                for service in OPERATIONS_SERVICES:
+                    prefix = "STUDIO_" + service.upper().replace("-", "_")
+                    ref = changes[prefix + "_IMAGE_REPOSITORY"] + "@sha256:" + changes[prefix + "_DIGEST"]
+                    if rendered[service].get("image") != ref:
+                        fail(f"installed Compose file does not use the exact {service} image")
             if generation is not None and rendered["api"]["environment"].get("ServingGeneration__Requested") != str(generation):
                 fail("installed Compose file does not configure the verified serving generation")
             if not any(volume.get("target") == "/srv/retained" and volume.get("source") == str(files)
@@ -465,6 +507,8 @@ def switch_server_locked(host, api_image, web_image, changes, env_file, check=No
              "--wait", "--wait-timeout", str(API_WAIT_SECONDS), "api"],
             cwd=directory, timeout=API_SWITCH_SECONDS)
         compose(directory, env_file, "--wait", "--wait-timeout", str(API_WAIT_SECONDS), "frontend")
+        if "STUDIO_OPERATIONS_SERVER_IMAGE_REPOSITORY" in changes:
+            compose(directory, env_file, "--wait", "--wait-timeout", str(API_WAIT_SECONDS), *OPERATIONS_SERVICES)
         env_set(env_file, {WEB_ASSET_BASE_PATH: None})
         for old in snapshots.iterdir():
             if old != snapshot and re.fullmatch(r"[0-9a-f]{32}", old.name):
@@ -543,7 +587,10 @@ def review_release_id(commit, built_at):
     return f"{stamp}-review-{commit[:12]}"
 
 
-def review_dockerfile(base, commit, plan, release_id, built_at):
+def review_dockerfile(base, commit, plan, release_id, built_at, agy_pin, agy_installer):
+    version = json.loads(agy_pin)["version"]
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        fail("review image needs a valid agy release version")
     # Without these the copied agent host reported only its assembly version,
     # "0.9.5+sha.unknown", and Execution Hosts called an old build current (AGT-3689).
     return (f"FROM {base}\n"
@@ -552,6 +599,13 @@ def review_dockerfile(base, commit, plan, release_id, built_at):
             f"@anthropic-ai/claude-code@{CLAUDE_CLI_VERSION} "
             f'&& test "$(codex --version)" = "codex-cli {CODEX_CLI_VERSION}" '
             f'&& test "$(claude --version)" = "{CLAUDE_CLI_VERSION} (Claude Code)"\n'
+            f"ARG AGY_CLI_VERSION={version}\n"
+            "ENV AGY_CLI_DISABLE_AUTO_UPDATE=true\n"
+            # Embed the installer and pin so both are covered by the plan digest.
+            f"COPY <<'AGY_RELEASE_PIN' /tmp/agy-install/agy-release.json\n{agy_pin.rstrip()}\nAGY_RELEASE_PIN\n"
+            f"COPY <<'AGY_INSTALLER' /tmp/agy-install/install-image-cli.sh\n{agy_installer.rstrip()}\nAGY_INSTALLER\n"
+            "RUN sh /tmp/agy-install/install-image-cli.sh /tmp/agy-install/agy-release.json /usr/local/bin "
+            "&& rm -rf /tmp/agy-install\n"
             "USER agent\n"
             "COPY publish/ /opt/agent-host/\n"
             f"ENV RUNNER_RELEASE_ID={release_id} RUNNER_RELEASE_COMMIT={commit} "
@@ -650,6 +704,12 @@ def server_snapshot(host, config):
                           gateRevision=values.get(recorded + "Revision") or None if gate else None)
     if len(revisions) != 1 or not re.fullmatch(r"[a-f0-9]{40}", next(iter(revisions))):
         fail("running API and web need the same exact commit")
+    if config.get("prodPromotion"):
+        images["environmentSettingsSha256"] = hashlib.sha256(Path(host["envFile"]).read_bytes()).hexdigest()
+        for service in OPERATIONS_SERVICES:
+            container = running_compose_service(host["composeProject"], service)
+            observed = running_image(container, config["images"][service], LEGACY_GHCR_REPOSITORIES[service])
+            images.update({service + "Digest": observed["digest"], service + "ImageId": observed["imageId"]})
     return {**images, "commit": revisions.pop(), "switchOwner": env_read(host["envFile"]).get(SERVER_OWNER)}
 
 
@@ -679,7 +739,8 @@ def prepare_images(host, config, spec):
     prior = spec["previous"]
     role = host["role"]
     if role == "server":
-        for key in ("api", "web"):
+        keys = ("api", "web", *OPERATIONS_SERVICES) if config.get("prodPromotion") else ("api", "web")
+        for key in keys:
             repository = registry_repository(config, config["images"][key])
             candidate = mirror_ref(repository, spec[key])
             stage_image(candidate)
@@ -735,6 +796,7 @@ def candidate_settings(host, fence):
     # The recorded gate release changes with the worker path it describes (AGT-4758).
     release = fence.get("gateRelease")
     return {**server_repositories(fence["apiImage"], fence["webImage"]),
+            **(operations_settings(fence["operationsImages"]) if "operationsImages" in fence else {}),
             "STUDIO_API_DIGEST": fence["apiImage"].rsplit("@sha256:", 1)[1],
             "STUDIO_WEB_DIGEST": fence["webImage"].rsplit("@sha256:", 1)[1],
             "STUDIO_GATE_SSH_HOST": host["gateSshHost"],
@@ -772,6 +834,11 @@ def observe_candidate(host, fence):
                     return result
                 if service == "api" and generation:
                     check_serving_generation(container, generation)
+            for service, image in fence.get("operationsImages", {}).items():
+                container = running_compose_service(host["composeProject"], service)
+                if (run(["docker", "inspect", "--format", IMAGE_REVISION, container]) != fence["commit"]
+                        or image_identity(image) != run(["docker", "inspect", "--format", "{{.Image}}", container]).removeprefix("sha256:")):
+                    return {"owned": True, "healthy": True, "matched": False}
         except RuntimeError:
             return result
         lease = lease_path(env_file)
@@ -784,7 +851,8 @@ def observe_candidate(host, fence):
 def running_images_allow_restore(host, fence):
     # A failed switch may leave the old container running, or either service
     # stopped. An unrelated running image belongs to a different intervention.
-    for service, key in (("api", "api"), ("frontend", "web")):
+    services = [("api", "api"), ("frontend", "web"), *((service, service) for service in fence.get("operationsImages", {}))]
+    for service, key in services:
         running = run(["docker", "ps", "--filter", f"label=com.docker.compose.project={host['composeProject']}",
                        "--filter", f"label=com.docker.compose.service={service}", "--format", "{{.ID}}"]).splitlines()
         if len(running) > 1:
@@ -792,7 +860,7 @@ def running_images_allow_restore(host, fence):
         if running:
             observed = run(["docker", "inspect", "--format", "{{.Image}}", running[0]])
             if observed not in (fence["previous"][key + "ImageId"],
-                                "sha256:" + image_identity(fence[key + "Image"])):
+                                "sha256:" + image_identity(fence.get("operationsImages", {}).get(key) or fence[key + "Image"])):
                 return False
     return True
 
@@ -805,11 +873,14 @@ def restore_server(host, config, fence):
         fail("server rollback snapshot has invalid image digests")
     api_image = f'{config["images"]["api"]}@sha256:{api}'
     web_image = f'{config["images"]["web"]}@sha256:{web}'
-    for key in ("api", "web"):
+    operations = {key: f'{config["images"][key]}@sha256:{previous[key + "Digest"]}'
+                  for key in fence.get("operationsImages", {})}
+    for key in ("api", "web", *operations):
         registry_repository(config, config["images"][key])
 
     def restore_images():
-        for image, key in ((api_image, "apiImageId"), (web_image, "webImageId")):
+        for image, key in ((api_image, "apiImageId"), (web_image, "webImageId"),
+                           *((image, service + "ImageId") for service, image in operations.items())):
             if "sha256:" + stage_image(image) != previous[key]:
                 fail("rollback digest does not identify the captured image")
 
@@ -824,8 +895,13 @@ def restore_server(host, config, fence):
                 fail(f"{service} rollback container is not healthy")
             if service == "api" and generation:
                 check_serving_generation(container, generation)
+        for service, image in operations.items():
+            container = running_compose_service(host["composeProject"], service)
+            if run(["docker", "inspect", "--format", "{{.Image}}", container]) != previous[service + "ImageId"]:
+                fail(f"{service} rollback image mismatch")
 
     changes = {**server_repositories(api_image, web_image),
+               **(operations_settings(operations) if operations else {}),
                "STUDIO_API_DIGEST": api, "STUDIO_WEB_DIGEST": web,
                "STUDIO_GATE_SSH_HOST": previous["gateSshHost"], "STUDIO_GATE_WORKER_PATH": previous["workerPath"],
                "STUDIO_GATE_RELEASE": previous.get("gateRelease"),
@@ -1151,10 +1227,10 @@ def advance_worker_roll(host, rollout, old, candidate, path, owner, expected, im
 
     return result()
 
-# Catalog generations a deploy keeps: its own and the one before. Readers of the
-# previous deploy are drained before the switch but can still hold unresolved work.
-CATALOG_GENERATIONS = 2
+# AGT-5032: retention follows live readers and rollback evidence, not a fixed number
+# of deploy generations. Deploy 77 evicted a generation that older review workers still read.
 CATALOG_ENTRY_POINTS = {"studio": "OrchestratorApi.dll", "gate": "OrchestratorApi.dll", "runner": "agent-host.dll"}
+CATALOG_READER_ROLES = ("studio", "task-server", "runner", "gate")
 # RuntimeAssetPublication refuses to extract archives beyond these limits.
 CATALOG_MAX_ENTRIES = 20000
 CATALOG_MAX_BYTES = 2 * 1024 * 1024 * 1024
@@ -1207,7 +1283,7 @@ def release_zip(source, root, role, prefix=""):
                     info.external_attr = (0o755 if member.mode & 0o111 else 0o644) << 16
                     with stream.extractfile(member) as content, archive.open(info, "w") as target:
                         shutil.copyfileobj(content, target)
-                    if name in ("build-manifest.json", "RELEASE-SHA"):
+                    if name in ("build-manifest.json", "RELEASE-SHA", "version-facts.json"):
                         with stream.extractfile(member) as content:
                             identity[name] = content.read(64 * 1024)
         sha256 = digest(temporary)
@@ -1253,34 +1329,155 @@ def studio_identity(files, image_revision):
     return manifest.get("tag"), published or manifest.get("commit"), manifest.get("integrity")
 
 
-def merge_catalog(existing, history, owner, records):
-    """Adds this deploy's records and prunes the records of deploy generations that fell out of retention.
+def known_reader(reader):
+    """A reader publication can resolve: RuntimeAssetPublication.HasReleaseIdentity."""
+    release, revision = reader.get("release"), reader.get("revision")
+    return isinstance(release, str) and bool(release.strip()) \
+        and isinstance(revision, str) and re.fullmatch(r"[0-9a-fA-F]{7,64}", revision) is not None
 
-    Records no deploy generation lists, such as rows an operator added by hand, stay.
+
+def reader_matches(record, reader):
+    """The catalog rows publication resolves for a reader: RuntimeAssetPublication.Matches."""
+    revision = record.get("revision")
+    return record.get("role") == reader.get("role") and record.get("release") == reader.get("release") \
+        and isinstance(revision, str) and re.fullmatch(r"[0-9a-fA-F]{40,64}", revision) is not None \
+        and revision.lower().startswith(reader["revision"].lower()) \
+        and (reader.get("integrity") is None or record.get("integrity") == reader["integrity"])
+
+
+def archive_resolves(root, record, checked):
+    """True when the record's archive exists below the catalog and has the recorded SHA-256."""
+    name, sha256 = record.get("archive"), record.get("sha256")
+    if not isinstance(name, str) or not name or Path(name).name != name \
+            or not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
+        return False
+    if name not in checked:
+        path = root / name
+        checked[name] = digest(path) if path.is_file() else None
+    return checked[name] == sha256.lower()
+
+
+def add_generation(history, owner, metadata, records):
+    """Adds records to this deploy's generation. A retry or a later write of the same deploy adds nothing twice."""
+    generations = [dict(item, records=list(item["records"])) for item in history]
+    own = next((item for item in generations if item.get("owner") == owner), None)
+    if own is None:
+        own = {"owner": owner, "records": []}
+        generations.append(own)
+    own.update(metadata)
+    for record in records:
+        if catalog_key(record) not in own["records"]:
+            own["records"].append(catalog_key(record))
+    return generations
+
+
+def plan_retention(root, catalog, generations, owner, retention):
+    """Decides which deploy generations a checked retirement may prune (AGT-5032).
+
+    A generation stays while it is the candidate, the intended rollback, or holds a
+    record a live reader resolves to. Anything uncertain (an unknown reader, a reader
+    without exactly one record, a rollback without its generation, or a needed archive
+    whose bytes do not resolve) holds retirement, so nothing is pruned.
     """
-    added = {json.dumps(catalog_key(record)) for record in records}
-    generations = [item for item in history if item.get("owner") != owner]
-    generations.append({"owner": owner, "records": [catalog_key(record) for record in records]})
-    kept = generations[-CATALOG_GENERATIONS:]
-    retained = {json.dumps(key) for item in kept for key in item["records"]}
-    dropped = {json.dumps(key) for item in generations[:-CATALOG_GENERATIONS] for key in item["records"]} - retained
-    catalog, pruned = [], []
-    for record in existing:
-        key = json.dumps(catalog_key(record))
-        if key in added:
-            continue
-        (pruned if key in dropped else catalog).append(record)
-    catalog.extend(records)
-    return catalog, kept, pruned
+    def name(item):
+        return json.dumps(item)
+
+    held, observed, live = [], [], set()
+    for reader in retention["cohort"]:
+        entry = {key: reader.get(key) for key in ("role", "instance", "release", "revision", "integrity", "source")}
+        matches = [record for record in catalog if reader_matches(record, reader)] if known_reader(reader) else []
+        live.update(name(catalog_key(record)) for record in matches)
+        if not known_reader(reader):
+            held.append(f"{reader['role']} reader {reader['instance']} reports no release identity")
+        elif len(matches) != 1:
+            held.append(f"{reader['role']} {reader['release']} ({reader['revision']}) of {reader['instance']} "
+                        f"matches {len(matches)} catalog records")
+        observed.append({**entry, "archive": matches[0]["archive"] if len(matches) == 1 else None,
+                         "resolved": len(matches) == 1})
+    target = retention.get("rollback") or {}
+    earlier = [item for item in generations if item.get("owner") != owner]
+    exact = [item for item in earlier if target.get("commit") and item.get("commit") == target["commit"]
+             and item.get("apiDigest") == target.get("apiDigest")]
+    rollback = exact[-1] if exact else None
+    if rollback is None and earlier and "commit" not in earlier[-1]:
+        # Generations written before AGT-5032 carry no release identity: the newest one is the rollback.
+        rollback = earlier[-1]
+    if rollback is None and earlier:
+        held.append(f"the rollback release {target.get('commit')} has no catalog generation")
+    reasons = {}
+    for item in generations:
+        keys = {name(key) for key in item["records"]}
+        if item.get("owner") == owner:
+            reasons[item["owner"]] = "candidate"
+        elif item is rollback:
+            reasons[item["owner"]] = "rollback"
+        elif keys & live:
+            reasons[item["owner"]] = "live"
+    needed = live | {name(key) for item in generations if item["owner"] in reasons
+                     and reasons[item["owner"]] in ("candidate", "rollback") for key in item["records"]}
+    present = {name(catalog_key(record)) for record in catalog}
+    checked = {}
+    for record in catalog:
+        if name(catalog_key(record)) in needed and not archive_resolves(root, record, checked):
+            held.append(f"the archive {record.get('archive')} of {record.get('role')} {record.get('release')} "
+                        "does not resolve")
+    if rollback is not None:
+        missing = [key for key in rollback["records"] if name(key) not in present]
+        if missing:
+            held.append(f"the rollback generation lacks {len(missing)} catalog record(s)")
+    retired = [] if held else [item for item in generations if item["owner"] not in reasons]
+    kept = {name(key) for item in generations if item["owner"] in reasons for key in item["records"]}
+    prunable = {name(key) for item in retired for key in item["records"]} - kept - live
+    report = {
+        "status": "held" if held else "applied", "held": held, "observedReaders": observed,
+        "rollback": None if rollback is None else {
+            "owner": rollback["owner"], "commit": rollback.get("commit"), "apiDigest": rollback.get("apiDigest"),
+            "artifacts": [{"role": record["role"], "release": record["release"], "archive": record.get("archive")}
+                          for record in catalog if catalog_key(record) in rollback["records"]]},
+        "retained": [{"owner": item["owner"], "commit": item.get("commit"), "reason": reasons[item["owner"]]}
+                     for item in generations if item["owner"] in reasons],
+        "retired": [{"owner": item["owner"], "commit": item.get("commit")} for item in retired],
+    }
+    return prunable, {item["owner"] for item in retired}, report
+
+
+def candidate_blockers(cohort, studio, commit):
+    """Readers of this candidate that publication could not resolve. They keep its admission closed."""
+    blockers = []
+    studios = [reader for reader in cohort if reader.get("role") == "studio"]
+    if not studios or not all(known_reader(reader) and reader_matches(studio, reader) for reader in studios):
+        blockers.append("the reader cohort does not come from this installation's candidate Studio "
+                        f"{studio['release']} ({studio['revision']})")
+    for reader in cohort:
+        if reader.get("role") in ("runner", "gate") and known_reader(reader) \
+                and commit.startswith(reader["revision"].lower()) and not reader["resolved"]:
+            blockers.append(f"candidate {reader['role']} {reader['release']} of {reader['instance']} has no catalog record")
+    return blockers
 
 
 def runtime_catalog(host, config, spec, archives):
-    """Writes one catalog record and archive per reader release the deploy installed (AGT-4758)."""
+    """Writes the catalog records and archives of the reader releases a deploy installed (AGT-4758).
+
+    With a `retention` object it also retires generations no live reader, rollback
+    or candidate needs and prunes their records and archives (AGT-5032).
+    """
     owner, commit, image = spec["owner"], spec["commit"], spec["apiImage"]
     if not re.fullmatch(r"[0-9a-f]{32}", owner) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         fail("runtime compatibility catalog needs the deploy owner and exact commit")
     if not re.fullmatch(re.escape(config["images"]["api"]) + r"@sha256:[0-9a-f]{64}", image):
         fail("runtime compatibility catalog needs the pinned candidate API image")
+    installation = spec.get("installation")
+    if installation is not None and (not isinstance(installation, str) or not installation):
+        fail("runtime compatibility catalog needs a named installation")
+    retention = spec.get("retention")
+    if retention is not None:
+        cohort = retention.get("cohort") if isinstance(retention, dict) else None
+        if installation is None or not isinstance(cohort, list) or not all(
+                isinstance(reader, dict) and reader.get("role") in CATALOG_READER_ROLES
+                and isinstance(reader.get("instance"), str) and type(reader.get("resolved")) is bool
+                and all(reader.get(key) is None or isinstance(reader[key], str)
+                        for key in ("release", "revision", "integrity")) for reader in cohort):
+            fail("runtime compatibility retention needs the installation and the observed reader cohort")
     data = Path(env_read(host["envFile"]).get("STUDIO_DATA_DIR", ""))
     if not data.is_absolute():
         fail("runtime compatibility catalog needs an absolute STUDIO_DATA_DIR")
@@ -1307,8 +1504,12 @@ def runtime_catalog(host, config, spec, archives):
             fail("runtime compatibility catalog is unreadable; rebuild it by hand before deploying")
         if not isinstance(existing, list) or not isinstance(history, list) \
                 or not all(isinstance(record, dict) for record in existing) \
-                or not all(isinstance(item, dict) and isinstance(item.get("records"), list) for item in history):
+                or not all(isinstance(item, dict) and isinstance(item.get("owner"), str)
+                           and isinstance(item.get("records"), list) for item in history):
             fail("runtime compatibility catalog is unreadable; rebuild it by hand before deploying")
+        foreign = {item["installation"] for item in history if item.get("installation") not in (None, installation)}
+        if installation is not None and foreign:
+            fail(f"runtime compatibility catalog belongs to installation {sorted(foreign)[0]}, not {installation}")
 
         records = []
         with tempfile.TemporaryDirectory(prefix="networked-catalog-") as scratch:
@@ -1332,20 +1533,45 @@ def runtime_catalog(host, config, spec, archives):
                 or not isinstance(studio["revision"], str) \
                 or not re.fullmatch(r"[0-9a-fA-F]{40,64}", studio["revision"]):
             fail("runtime compatibility catalog cannot write a studio record: its release or full revision is unknown")
-        unique = {json.dumps(catalog_key(record)): record for record in records}
-        catalog, kept, pruned = merge_catalog(existing, history, owner, list(unique.values()))
+        unique = list({json.dumps(catalog_key(record)): record for record in records}.values())
+        added = {json.dumps(catalog_key(record)) for record in unique}
+        # Candidate records are additive: a same-identity row is replaced, nothing else changes here.
+        catalog = [record for record in existing if json.dumps(catalog_key(record)) not in added] + unique
+        metadata = {"commit": commit, "apiDigest": image.rsplit("@sha256:", 1)[1]}
+        if installation is not None:
+            metadata["installation"] = installation
+        generations = add_generation(history, owner, metadata, unique)
+        checked = {}
+        if not all(archive_resolves(root, record, checked) for record in unique):
+            fail("runtime compatibility catalog cannot verify the candidate archives it wrote")
+        report, blockers, prunable, retired = None, [], set(), set()
+        if retention is not None:
+            cohort = [dict(reader, resolved=known_reader(reader) and sum(
+                reader_matches(record, reader) for record in catalog) == 1) for reader in retention["cohort"]]
+            blockers = candidate_blockers(cohort, studio, commit)
+            prunable, retired, report = plan_retention(root, catalog, generations, owner,
+                                                       {**retention, "cohort": cohort})
+            if blockers:
+                report.update(status="held", held=report["held"] + blockers, retired=[])
+                prunable, retired = set(), set()
+        pruned = [record for record in catalog if json.dumps(catalog_key(record)) in prunable]
+        catalog = [record for record in catalog if json.dumps(catalog_key(record)) not in prunable]
         # The catalog never names a missing archive: archives first, then the catalog,
-        # then retention, and only then removal of archives no record names.
+        # then the generations, and only after a checked retirement removal of archives no record names.
         write_catalog_file(catalog_path, catalog)
-        write_catalog_file(history_path, kept)
-        referenced = {record.get("archive") for record in catalog}
+        write_catalog_file(history_path, [item for item in generations if item["owner"] not in retired])
         removed = []
-        for path in root.iterdir():
-            if re.fullmatch(r"[0-9a-f]{64}\.zip", path.name) and path.name not in referenced:
-                path.unlink()
-                removed.append(path.name)
-    return {"records": list(unique.values()), "pruned": pruned, "removedArchives": sorted(removed),
-            "catalogSha256": digest(catalog_path)}
+        if report is not None and report["status"] == "applied":
+            referenced = {record.get("archive") for record in catalog}
+            for path in root.iterdir():
+                if re.fullmatch(r"[0-9a-f]{64}\.zip", path.name) and path.name not in referenced:
+                    path.unlink()
+                    removed.append(path.name)
+        if blockers:
+            fail("runtime compatibility catalog wrote the candidate records and pruned nothing, but admission "
+                 "stays closed: " + "; ".join(blockers))
+    return {"records": unique, "pruned": pruned, "removedArchives": sorted(removed),
+            "catalogSha256": digest(catalog_path), "retention": report}
 
 
 def main(request):
@@ -1413,6 +1639,13 @@ def main(request):
             repository = registry_repository(config, config["images"][key])
             mirror_ref(repository, image)
             verify_image(IMAGE_REVISION, image, fence["commit"])
+
+        if config.get("prodPromotion"):
+            if set(fence.get("operationsImages", {})) != set(OPERATIONS_SERVICES):
+                fail("PROD switch needs both exact operations images")
+            for key, image in fence["operationsImages"].items():
+                mirror_ref(registry_repository(config, config["images"][key]), image)
+                verify_image(IMAGE_REVISION, image, fence["commit"])
 
         def check(env_file):
             require_no_foreign_lease(env_file, fence["owner"])

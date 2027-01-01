@@ -1,5 +1,27 @@
 namespace AgentStudio.Watcher;
 
+/// <summary>
+/// The confirmed sign-in of one machine at one provider, over all its runner
+/// roles. <see cref="Decides"/> is false while no fresh report says anything
+/// about the sign-in, for example during a rate limit.
+/// </summary>
+public sealed record ProviderSignInHost(string HostId, string Name, string Provider,
+    ProviderSignInState State, DateTime SinceUtc, bool Decides, IReadOnlyList<string> Names)
+{
+    /// <summary>A card failure names its host by id or by a runner name.</summary>
+    public bool Is(string host, string provider)
+        => Provider == provider && (HostId == host || Names.Contains(host, StringComparer.OrdinalIgnoreCase));
+}
+
+/// <summary>AGT-5480: what every connected host reports about its provider sign-ins.</summary>
+public interface IProviderSignIns
+{
+    IReadOnlyList<ProviderSignInHost> Read(DateTime nowUtc);
+
+    /// <summary>Cards in Ready and pending reviews that need this provider.</summary>
+    int WaitingCards(string provider);
+}
+
 /// <summary>A coding host's admission and current load, as the admission control reads it now.</summary>
 /// <param name="CalmSinceUtc">
 /// Start of the current run of samples whose load per core stays under the

@@ -1,37 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { buildInspectorTabs } from './protocol-pane-view-model';
+import { buildInspectorTab } from './protocol-pane-view-model';
 
-function resultTab(overrides: Partial<Parameters<typeof buildInspectorTabs>[0]> = {}) {
-  return buildInspectorTabs({
-    summaryStatus: 'none',
-    hasStatusMarkdown: false,
-    hasCliActivity: false,
-    isHumanReview: false,
-    isRunning: false,
-    ...overrides,
-  }).find(tab => tab.id === 'protocol')!;
-}
-
-describe('buildInspectorTabs', () => {
-  it('keeps the fixed Task, Activity, Result order without a Chat tab', () => {
-    expect(buildInspectorTabs({
-      summaryStatus: 'none',
-      hasStatusMarkdown: false,
-      hasCliActivity: false,
-      isHumanReview: false,
-      isRunning: false,
-    }).map(tab => tab.label)).toEqual(['Task', 'Activity', 'Result']);
+describe('buildInspectorTab', () => {
+  it('names the Runs pane Activity and the Result pane Result', () => {
+    expect(buildInspectorTab('activity', { summaryStatus: 'none', isRunning: false }).label).toBe('Activity');
+    expect(buildInspectorTab('protocol', { summaryStatus: 'none', isRunning: false })).toMatchObject({
+      label: 'Result', testid: 'inspector-tab-protocol',
+    });
   });
 
-  it('keeps Result disabled for a fresh task with no run activity', () => {
-    expect(resultTab().disabled).toBe(true);
-  });
-
-  it('enables Result when CLI activity exists without a summary or verdict', () => {
-    expect(resultTab({ hasCliActivity: true }).disabled).toBe(false);
-  });
-
-  it('keeps Result available in human review even when the summary is missing', () => {
-    expect(resultTab({ isHumanReview: true }).disabled).toBe(false);
+  it('marks a live run on Activity and a summary in progress on Result', () => {
+    expect(buildInspectorTab('activity', { summaryStatus: 'none', isRunning: true }).indicator).toBe('live');
+    expect(buildInspectorTab('protocol', { summaryStatus: 'generating', isRunning: false }).indicator).toBe('spinner');
+    expect(buildInspectorTab('protocol', { summaryStatus: 'ready', isRunning: true }).indicator).toBeUndefined();
   });
 });

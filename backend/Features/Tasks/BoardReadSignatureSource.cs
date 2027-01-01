@@ -204,6 +204,7 @@ public sealed class BoardReadSignatureSource(
         BoardAuthoritySnapshot? authority = null;
         long leaseTicks = 0;
         var configuredRunners = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var bindingProjects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         // Runner queues decide the "position n in queue" chip on Ready cards and
         // the runner mode pill, and they move without any file changing.
@@ -215,6 +216,20 @@ public sealed class BoardReadSignatureSource(
             hash.Add(status.ActiveJobId);
             hash.Add(status.QueuedJobIds.Count);
             foreach (var queued in status.QueuedJobIds) hash.Add(queued);
+            // The waiting reason of a Ready card comes from the breaker, the
+            // pickup gate and the per-card skips. Pickup ticks change them in
+            // memory, so no file or index generation moves with them (AGT-5341).
+            hash.Add(status.BreakerCooldownUntil);
+            hash.Add(status.BreakerReason);
+            hash.Add(status.PickupGate?.Code);
+            hash.Add(status.PickupGate?.Detail);
+            hash.Add(status.PickupSkips.Count);
+            foreach (var skip in status.PickupSkips)
+            {
+                hash.Add(skip.JobId);
+                hash.Add(skip.Code);
+                hash.Add(skip.Detail);
+            }
         }
 
         using var cardTrace = TaskSwitchTrace.Span("compose.cards");
@@ -225,6 +240,15 @@ public sealed class BoardReadSignatureSource(
             if (completedSummary && job.State == TaskStates.Completed) continue;
             hash.Add(job.TaskKey);
             hash.Add(job.State);
+
+            // AGT-5675: the projects and the liveness of a runner have no version,
+            // so the hold they produce is folded once per project.
+            if (job.State == TaskStates.Ready && bindingProjects.Add(job.ProjectName)
+                && runners.RunnerBinding(job.ProjectName) is { } binding)
+            {
+                hash.Add(binding.Reason);
+                hash.Add(binding.Runners[0].Id);
+            }
 
             var progress = job.State == TaskStates.Progress;
             var execution = progress ? router.Get(job.CliType).GetExecution(job.TaskKey) : null;
@@ -244,6 +268,9 @@ public sealed class BoardReadSignatureSource(
                 hash.Add(activity);
                 hash.Add(runners.ResolveRunnerBadge(job));
                 hash.Add(runners.GetQuotaFallbackForJob(job.Id, job.ProjectName));
+                // AGT-5481: a heartbeat starts and ends the sign-in wait line.
+                authority ??= attemptAuthority.ReadBoardAuthoritySnapshot();
+                hash.Add(TaskLiveStatusProjection.CapacityWaitOf(job, authority, _time.GetUtcNow().UtcDateTime));
             }
             if (job.State == TaskStates.AutoReview)
             {

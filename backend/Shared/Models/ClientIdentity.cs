@@ -253,6 +253,8 @@ public record ClientSummary
     public DateTime? RunnerEffectiveMaxParallelismAppliedAt { get; init; }
     public double? RunnerClaimMaxLoadPerCore { get; init; }
     public DateTime? RunnerClaimMaxLoadPerCoreUpdatedAt { get; init; }
+    /// <summary>AGT-5478: set while the host of this runner is paused for new coding work.</summary>
+    public HostCodingPause? CodingPause { get; init; }
     /// <summary>Present only for a synthetic registry row representing an unreadable identity file.</summary>
     public string? IdentityFileError { get; init; }
     public string? IdentityFileName { get; init; }

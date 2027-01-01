@@ -34,6 +34,7 @@
 
   <ItemGroup>
     <Compile Include="../backend.Tests/Architecture/CliInvocationCentralizationGuardTests.cs" Link="CliInvocationCentralizationGuardTests.cs" />
+    <Compile Include="../backend.Tests/TestSupport/ConfirmedAccessChanges.cs" Link="ConfirmedAccessChanges.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -41,6 +42,20 @@
     <None Update="Fixtures\review-repeats\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures\needs-input\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures\visual-review\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures\naming-baseline\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../backend.Tests/Fixtures/cli/sessions/fake-session-cli.py" Link="Fixtures/cli/sessions/fake-session-cli.py" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../backend.Tests/Fixtures/quota/claude/claude-usage-v2.1.354-slow-panel.json" Link="Fixtures/quota/claude/claude-usage-v2.1.354-slow-panel.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- The detached worker runs with its own deps.json, outside the test host's
+       ASP.NET shared framework. Copy the runner's private runtime dependencies
+       that the test project's framework reference otherwise excludes. -->
+  <Target Name="CopyDetachedWorkerDependencies" AfterTargets="Build">
+    <ItemGroup>
+      <DetachedWorkerDependency Include="../runner/bin/$(Configuration)/$(TargetFramework)/Microsoft.Extensions.Logging.Abstractions.dll" />
+      <DetachedWorkerDependency Include="../runner/bin/$(Configuration)/$(TargetFramework)/Microsoft.Extensions.DependencyInjection.Abstractions.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(DetachedWorkerDependency)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
 
 </Project>

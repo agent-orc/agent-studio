@@ -114,6 +114,9 @@ export async function boardStudio(t) {
         { attemptId: 'review-9', taskKey: 'DEMO-9', executorId: 'kori-review', observedAt: '2026-12-07T09:52:00Z',
           placement: { decision: 'admit', reason: 'review-host-no-other-host', codingHostId: 'kori', detail: 'Other card.' } },
       ] : [],
+      lastEmptyReviewClaims: state.startMemoryHold ? ['kori-review', 'kori-review-2'].map(executorId => ({
+        executorId, instanceId: `${executorId}:1`, reason: 'host-start-memory', admissionReason: null,
+        observedAt: '2026-12-27T04:05:00Z', detail: state.startMemoryHold })) : [],
     });
     if (route === '/api/operator/coding-capacity') return send(200, {
       fleet: {}, projects: [{ project: 'Demo', totalSlots: 1, usedSlots: state.blocked ? 1 : 0, freeSlots: state.blocked ? 0 : 1,
@@ -145,11 +148,13 @@ export async function boardStudio(t) {
       if (state.failCreates > 0) { state.failCreates--; return send(503, { error: 'unavailable' }); }
       const key = `DEMO-${cards.size + 1}`;
       const card = { key, id: `created-${cards.size}`, projectName: 'Demo', state: body.targetState,
-        title: body.title, mode: body.mode, cliType: body.cliType, model: body.model, thinkingLevel: body.thinkingLevel, references: {},
+        title: body.title, mode: body.mode, cliType: body.cliType, model: body.model, thinkingLevel: body.thinkingLevel, summary: body.summary, references: {},
         creationSource: body.creationSource, createdAt: new Date().toISOString() };
       cards.set(key, card);
       // A timed-out POST: Studio created the card, but its answer never arrives.
       if (state.loseCreateAnswers > 0) { state.loseCreateAnswers--; return req.socket.destroy(); }
+      // A changed or incomplete answer: neither a key nor an id to read the card detail by.
+      if (state.createAnswer === 'malformed') return send(200, {});
       // A Studio before AGT-4742 answers { id, routing } without the key (AGT-4734).
       return send(200, state.createAnswer === 'keyed' ? { id: card.id, taskKey: key, routing: null } : { id: card.id, routing: null });
     }
@@ -189,6 +194,8 @@ export async function boardStudio(t) {
           for (const other of cards.values()) if (other.state === '2-ready') other.order = (other.order ?? 0) + 1;
           card.order = 0;
         }
+        // The server's brief check reads the stored summary when a card enters Ready.
+        if (body.targetState === '2-ready' && card.state !== '2-ready') (state.briefChecks ??= []).push({ key: card.key, summary: card.summary });
         card.state = body.targetState;
       }
       if (suffix === '/continue') { card.state = '2-ready'; return send(202, { status: 'queued' }); }

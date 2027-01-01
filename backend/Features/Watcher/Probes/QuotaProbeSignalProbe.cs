@@ -53,13 +53,13 @@ public sealed class QuotaProbeSignalProbe : IWatcherSignalProbe
                     DetectorClass = WatcherDetectorClasses.Silence,
                     Project = WorkspaceProject,
                     FingerprintKey = $"quota-probe:{snapshot.CliType}",
-                    Summary = $"Quota probe for '{snapshot.CliType}' has been failing since {failedAt:u} ({(nowUtc - failedAt).TotalHours:F1}h): {snapshot.Error}",
+                    Summary = $"Quota probe for '{snapshot.CliType}' has been failing since {failedAt:u} ({(nowUtc - failedAt).TotalHours:F1}h): {snapshot.Error ?? snapshot.ProbeError}",
                     ObservedAtUtc = nowUtc,
                     Details = new Dictionary<string, string>
                     {
                         ["cliType"] = snapshot.CliType,
                         ["probeFailedAtUtc"] = failedAt.ToString("O"),
-                        ["error"] = snapshot.Error ?? "(no error text)",
+                        ["error"] = snapshot.Error ?? snapshot.ProbeError ?? "(no error text)",
                     },
                 });
 
@@ -79,7 +79,7 @@ public sealed class QuotaProbeSignalProbe : IWatcherSignalProbe
                             ["cliType"] = snapshot.CliType,
                             ["previousVersion"] = previous.CliVersion ?? "(unknown)",
                             ["currentVersion"] = snapshot.CliVersion ?? "(unknown)",
-                            ["error"] = snapshot.Error ?? "(no error text)",
+                            ["error"] = snapshot.Error ?? snapshot.ProbeError ?? "(no error text)",
                         },
                     });
                 }

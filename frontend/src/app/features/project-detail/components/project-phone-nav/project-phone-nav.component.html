@@ -1,0 +1,39 @@
+<button #opener type="button" class="phone-nav__button" data-testid="project-phone-nav-button" aria-haspopup="dialog"
+        [attr.aria-expanded]="open()" [attr.aria-label]="current().label + ', choose a project page'" (click)="openMenu(opener)">
+  <app-studio-icon [name]="current().railIcon ?? 'dot'" [size]="18" />
+  <span class="phone-nav__name">{{ current().label }}</span>
+  <app-studio-icon name="chevronDown" [size]="16" />
+</button>
+
+<app-mobile-sheet label="Project pages" [swipe]="true" [(open)]="open">
+  <div class="phone-nav__sheet" data-testid="project-phone-nav-sheet">
+    <header class="phone-nav__head">
+      <h2 class="phone-nav__title">{{ projectName() }}</h2>
+      <button type="button" class="phone-nav__close" data-testid="project-phone-nav-close" aria-label="Close project pages"
+              (click)="sheet().close()">
+        <app-studio-icon name="close" [size]="18" />
+      </button>
+    </header>
+    <nav aria-label="Project pages">
+      @for (section of sections(); track section.id) {
+        <h3 class="phone-nav__group" data-testid="project-phone-nav-group">{{ section.label }}</h3>
+        <ul class="phone-nav__pages">
+          @for (page of section.pages; track page.item.key) {
+            <li>
+              <button type="button" class="phone-nav__row" [class.phone-nav__row--nested]="page.nested"
+                      [attr.aria-current]="page.item.key === current().key ? 'page' : null"
+                      [attr.data-testid]="'project-phone-nav-page-' + page.item.key" (click)="choose(page.item)">
+                <app-studio-icon [name]="page.item.railIcon ?? 'dot'" [size]="18" />
+                <span>{{ page.item.label }}</span>
+              </button>
+            </li>
+          }
+        </ul>
+      }
+    </nav>
+    <button type="button" class="phone-nav__row phone-nav__feed" data-testid="project-phone-nav-feed" (click)="showFeed()">
+      <app-studio-icon name="activity" [size]="18" />
+      <span>Open activity feed</span>
+    </button>
+  </div>
+</app-mobile-sheet>

@@ -1,0 +1,115 @@
+:host { display: block; min-width: 0; }
+
+// AGT-5027: the previews of a concept card. Flat controls in the Concept tab's
+// vocabulary, no left bar (R1), tokens only so both themes follow (R5).
+.previews {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  min-width: 0;
+  padding-top: var(--studio-spacing-2);
+  border-top: 1px solid var(--studio-border);
+  color: var(--studio-fg);
+}
+
+.previews__head,
+.previews__pickers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  min-width: 0;
+}
+.previews__title { margin: var(--studio-spacing-0); color: var(--studio-fg-strong); font-size: var(--studio-compat-type-7); font-weight: 600; }
+.previews__count { color: var(--studio-fg-muted); }
+.previews__figure { color: var(--studio-fg-strong); font-variant-numeric: tabular-nums; }
+.previews__muted { margin: var(--studio-spacing-0); color: var(--studio-fg-muted); overflow-wrap: anywhere; }
+.previews__error { margin: var(--studio-spacing-0); color: var(--studio-error); overflow-wrap: anywhere; }
+
+
+.previews__height {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--studio-spacing-1);
+  color: var(--studio-fg-muted);
+}
+.previews__height input { width: 8rem; accent-color: var(--studio-accent); }
+
+.previews__button,
+.previews__chip,
+.previews__remove {
+  padding: var(--studio-spacing-1) var(--studio-spacing-2);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-spacing-1);
+  background: var(--studio-bg-elevated);
+  color: var(--studio-fg-strong);
+  font: inherit;
+  cursor: pointer;
+}
+.previews__button { margin-left: auto; }
+.previews__button--primary { margin-left: var(--studio-spacing-0); border-color: var(--studio-accent); background: var(--studio-accent); color: var(--studio-on-accent); }
+.previews__button:hover:not(.previews__button--primary),
+.previews__chip:hover,
+.previews__remove:hover { background: var(--studio-bg-hover); }
+.previews__chip[aria-pressed='true'] { border-color: var(--studio-border-strong); background: var(--studio-bg-selected); }
+.previews__button:focus-visible,
+.previews__chip:focus-visible,
+.previews__remove:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
+
+.previews__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-1);
+  min-width: 0;
+  margin: var(--studio-spacing-0);
+  padding: var(--studio-spacing-0);
+  list-style: none;
+}
+.previews__item { display: inline-flex; gap: var(--studio-spacing-0); min-width: 0; }
+.previews__chip { min-width: 0; overflow-wrap: anywhere; text-align: start; }
+.previews__kind { color: var(--studio-fg-muted); font-size: var(--studio-compat-type-10); }
+.previews__remove { color: var(--studio-fg-muted); }
+
+.previews__form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius-sm);
+  background: var(--studio-bg-elevated);
+}
+.previews__form .previews__muted { flex-basis: 100%; }
+.previews__field {
+  display: grid;
+  flex: 1 1 14rem;
+  gap: var(--studio-spacing-1);
+  min-width: 0;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-compat-type-10);
+}
+.previews__field--inline { display: inline-flex; flex: 0 1 auto; align-items: center; }
+.previews__field input[type='text'],
+.previews__field select {
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--studio-spacing-1) var(--studio-spacing-2);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius-sm);
+  background: var(--studio-bg-surface);
+  color: var(--studio-fg);
+  font: inherit;
+  font-size: var(--studio-compat-type-13);
+}
+.previews__field input:focus-visible,
+.previews__field select:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
+
+// Two frames sit side by side once the pane is wide enough for both, and stack in a
+// narrow pane. auto-fit rather than a container query: a size container would
+// become the containing block of the maximized frame's position: fixed.
+.previews__grid { display: grid; gap: var(--studio-spacing-2); min-width: 0; }
+.previews__grid--split { grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
+
+@media (max-width: 600px) {
+  .previews__button { width: 100%; margin-left: var(--studio-spacing-0); }
+}

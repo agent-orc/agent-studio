@@ -1,6 +1,10 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { toggleProjectChat } from '../helpers/studio-nav';
+import { installStreamedTurnBridge } from '../helpers/streamed-chat-turns';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -113,6 +117,7 @@ async function stubBoardBootstrap(page: Page): Promise<string[]> {
     unexpectedRequests.push(`${request.method()} ${new URL(request.url()).pathname}`);
     await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
   });
+  await stubMockedStudioSession(page);
 
   await page.route('**/api/v1/studio/auth/status', async (route) => {
     await fulfillKnownGet(
@@ -187,6 +192,7 @@ async function stubBoardBootstrap(page: Page): Promise<string[]> {
   // The live hub is outside this mocked regression's scope. Aborting the hub
   // is the established hermetic-suite behavior and avoids retrying a fake 404.
   await page.route('**/hubs/**', async (route) => route.abort());
+  await installStreamedTurnBridge(page);
   return unexpectedRequests;
 }
 
@@ -400,9 +406,7 @@ async function openSideSheet(page: Page, openContextMenu = true) {
 }
 
 async function showSideSheet(page: Page, openContextMenu = true) {
-  const toggle = page.getByTestId('orch-side-sheet-toggle');
-  await expect(toggle).toBeVisible({ timeout: 10_000 });
-  await toggle.click();
+  await toggleProjectChat(page);
   await expect(page.getByTestId('orch-side-sheet')).toBeVisible();
   if (openContextMenu) {
     await page.getByTestId('orch-context-badge').click();
@@ -436,7 +440,7 @@ test.describe('Orchestrator context header · where am I', () => {
     await expect(page.getByTestId('orch-execution-revision')).toHaveText(
       `· develop@${head.slice(0, 8)}`,
     );
-    await expect(execution).toHaveAttribute('title', new RegExp(
+    expect(await readStudioHint(execution)).toMatch(new RegExp(
       `Execution: agent-runner-01[\\s\\S]*Repository: ${repoPath}[\\s\\S]*Branch: develop[\\s\\S]*HEAD: ${head}`,
     ));
 
@@ -511,10 +515,10 @@ test.describe('Orchestrator context header · where am I', () => {
     const sheet = page.getByTestId('orch-side-sheet');
     await expect(page.getByTestId('chat-composer-foot')).toHaveCount(1);
     // Three rows at most: chips, textarea, footer. No toolbar row, no
-    // breadcrumb, no attach affordance.
+    // breadcrumb; the footer carries the attach button (CH-11).
     await expect(page.getByTestId('chat-toolbar')).toHaveCount(0);
     await expect(page.getByTestId('chat-composer-context')).toHaveCount(0);
-    await expect(page.getByTestId('chat-attach')).toHaveCount(0);
+    await expect(page.getByTestId('chat-attach')).toHaveCount(1);
     await expect(page.getByTestId('chat-context-attachment-context:automatic'))
       .toContainText('Board');
     await expect(page.getByText('Make a task from your message', { exact: true })).toHaveCount(0);
@@ -526,6 +530,8 @@ test.describe('Orchestrator context header · where am I', () => {
     await page.keyboard.press('Shift+Tab');
     await expect(page.getByTestId('chat-context-attachment-add')).toBeFocused();
     await input.focus();
+    await page.keyboard.press('Tab');
+    await expect(page.getByTestId('chat-attach')).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(page.getByTestId('cac-model-selector-trigger')).toBeFocused();
     await page.keyboard.press('Tab');
@@ -563,25 +569,19 @@ test.describe('Orchestrator context header · where am I', () => {
   ]) {
     test(`keeps the Dossier context chip row compact in ${variant.name}`, async ({ page }) => {
       await page.setViewportSize({ width: 1280, height: variant.height });
+      // AGT-5388: the Projects page tree that opened the Dossier is gone, and
+      // the hermetic mock surface has no project page, so the Dossier tab is
+      // the restored view, like the other cases seed their board or task tab.
       await seedActiveTab(page, {
-        kind: 'board',
+        kind: 'workbench',
         projectName: LONG_CONTEXT_PROJECT,
-      }, `board:${LONG_CONTEXT_PROJECT}`, variant.theme);
+        workbenchId: LONG_CONTEXT_WORKBENCH,
+        title: LONG_CONTEXT_TITLE,
+      }, `workbench:${LONG_CONTEXT_PROJECT}:${LONG_CONTEXT_WORKBENCH}`, variant.theme);
       const unexpectedRequests = await stubLongWorkbench(page);
       await page.goto('/');
       await page.waitForLoadState('domcontentloaded');
-      const workbenchSection = page.getByTestId(
-        `studio-explorer-project-workbenches-${LONG_CONTEXT_PROJECT}`,
-      );
-      const workbench = page.getByTestId(
-        `studio-explorer-workbench-${LONG_CONTEXT_PROJECT}-${LONG_CONTEXT_WORKBENCH}`,
-      );
-      if (await page.locator('app-orchestrator-side-sheet.is-open').count()) {
-        await page.getByTestId('orch-side-sheet-toggle').click();
-      }
-      if (!await workbench.isVisible()) await workbenchSection.click();
-      await expect(workbench).toBeVisible();
-      await workbench.click();
+      await expect(page.getByTestId('workbench-viewer')).toBeVisible({ timeout: 20_000 });
       await page.setViewportSize({ width: variant.width, height: variant.height });
       if (!await page.locator('app-orchestrator-side-sheet.is-open').count()) {
         await showSideSheet(page, false);
@@ -757,7 +757,7 @@ test.describe('Orchestrator context header · where am I', () => {
 
       const geometry = await page.evaluate(() => {
         const sheet = document.querySelector<HTMLElement>('[data-testid="orch-side-sheet"]')!;
-        const editor = document.querySelector<HTMLElement>('app-studio-shell .studio-editor')!;
+        const editor = document.querySelector<HTMLElement>('app-studio-shell .studio-main')!;
         const sharedHeader = sheet.querySelector<HTMLElement>('.sidesheet__header')!;
         const panelHeader = sheet.querySelector<HTMLElement>('[data-testid="orch-panel-header"]')!;
         const identity = sheet.querySelector<HTMLElement>('[data-testid="orch-panel-context-identity"]')!;
@@ -829,7 +829,7 @@ test.describe('Orchestrator context header · where am I', () => {
         ),
       ).toBe(true);
       await expect(contextName).toHaveCSS('text-overflow', 'ellipsis');
-      await expect(contextName).toHaveAttribute('title', LONG_CONTEXT_PROJECT);
+      expect(await readStudioHint(contextName)).toBe(LONG_CONTEXT_PROJECT);
 
       await ensureSideSheetOpen();
       await page.screenshot({

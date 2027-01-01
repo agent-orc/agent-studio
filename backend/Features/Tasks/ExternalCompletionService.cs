@@ -78,7 +78,7 @@ public sealed class ExternalCompletionService
         string actor,
         CancellationToken ct = default)
     {
-        if (string.Equals(request?.Source?.Trim(), Personas.InstallationAssignmentRunner.ResultSource,
+        if (string.Equals(request?.Source?.Trim(), TeamMembers.InstallationAssignmentRunner.ResultSource,
             StringComparison.OrdinalIgnoreCase))
             return new(ExternalCompletionStatus.InvalidRequest, "This evidence source is reserved for the assignment runner.");
         if (_scanner.FindJob(jobId, watchPath) is not { } card ||
@@ -93,7 +93,7 @@ public sealed class ExternalCompletionService
     internal async Task<ExternalCompletionOutcome> PublishAssignmentAsync(string jobId, string watchPath,
         string report, Func<bool> authorised, Func<IDisposable?> acquirePublicationGuard, CancellationToken ct)
     {
-        const string source = Personas.InstallationAssignmentRunner.ResultSource;
+        const string source = TeamMembers.InstallationAssignmentRunner.ResultSource;
         await _assignmentPublications.WaitAsync(ct);
         try
         {
@@ -202,6 +202,13 @@ public sealed class ExternalCompletionService
             return await RefuseUnverifiedAsync(
                 jobId, watchPath, info, request, source, summary, decisionReason, verification, now, ct);
         }
+
+        // Without a proven commit nothing written below can integrate the card,
+        // so the delivery chain's lane rule (AGT-2920) already decides the move.
+        // Refuse before any evidence is written instead of half-reconciling.
+        if (decision == OutOfBandStampDecision.StampUnproven
+            && _transitions.DeliveryLaneRefusal(info, targetState) is { } laneRefusal)
+            return new ExternalCompletionOutcome(ExternalCompletionStatus.MoveConflict, laneRefusal, jobId, info.State);
 
         if (assignment)
         {
@@ -317,6 +324,8 @@ public sealed class ExternalCompletionService
                     ExternalCompletionStatus.MoveFailed, "Task disappeared before the lane move.", jobId);
             case MoveJobStatus.TargetFolderExists:
             case MoveJobStatus.DirectoryLocked:
+            case MoveJobStatus.DesignDecisionRequired:
+            case MoveJobStatus.IntegrationFailed:
             case MoveJobStatus.SourceStateMismatch when acquirePublicationGuard is not null:
                 return new ExternalCompletionOutcome(ExternalCompletionStatus.MoveConflict, move.Message, jobId);
             default:

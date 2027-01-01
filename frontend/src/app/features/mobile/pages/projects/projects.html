@@ -1,0 +1,1 @@
+@if (servers()) { <app-servers-list /> } @else if (stage(); as stage) { <app-projects-stage [stage]="stage" /> } @else { <app-projects-list /> }

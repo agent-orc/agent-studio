@@ -16,6 +16,7 @@ import { expect, test } from '../fixtures/dev-backend';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { openPipeline } from '../helpers/task-panes';
 
 const resultsDir = process.env.JOB_RESULTS_DIR
   ? path.join(process.env.JOB_RESULTS_DIR, 'decision-chain')
@@ -285,6 +286,7 @@ test('decision chain and cost of deciding render on the card and in project usag
     await setTheme(page, theme);
     await page.getByTestId('escalation-summary').screenshot({ path: path.join(resultsDir, `escalated-blocker-${theme}--mocked.png`) });
     await chain.scrollIntoViewIfNeeded();
+    await openPipeline(page);
     await page.getByTestId('overview-pipeline').screenshot({ path: path.join(resultsDir, `overview-decision-chain-${theme}--mocked.png`) });
   }
 

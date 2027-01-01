@@ -1,6 +1,12 @@
 using System.Diagnostics;
 using System.Text.Json;
+using AgentStudio.Integration;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
@@ -306,6 +312,25 @@ public sealed class TaskLanePipelineBusinessStateMachineTests : IDisposable
         var status = File.ReadAllText(Path.Combine(outcome.NewFolderPath!, "status.md"));
         Assert.DoesNotContain("Parked with no recorded cause.", status);
         Assert.Contains("None recorded in this synthesized scaffold", status);
+    }
+
+    [Fact]
+    public void Result_migration_retries_partial_failure_and_skips_a_successful_restart()
+    {
+        _fixture.SeedTask(TaskStates.Archive, "legacy-accepted");
+        var folder = _fixture.Scanner.FindJob("legacy-accepted", _fixture.WatchPath)!.FolderPath;
+        var status = Path.Combine(folder, "status.md");
+        Directory.CreateDirectory(status);
+        Assert.Throws<IOException>(() => _fixture.Transitions.BackfillResultsOnBoot(_fixture.Root));
+
+        Directory.Delete(status);
+        _fixture.Transitions.BackfillResultsOnBoot(_fixture.Root);
+        Assert.Contains("operator-result-backfill", File.ReadAllText(status));
+        File.Delete(status);
+        var restarted = _fixture.CreateTransitions(scanner: _fixture.RestartScanner());
+        restarted.BackfillResultsOnBoot(_fixture.Root);
+        Assert.False(File.Exists(status));
+        Assert.Equal(1, restarted.BackfillMissingResultDocuments().Repaired);
     }
 
     [Fact]
@@ -886,6 +911,113 @@ public sealed class TaskLanePipelineEdgeCaseTests : IDisposable
         Assert.Equal(0, AutoReviewPostProcessingRecoveryService.RunRecoveryScan(
             _fixture.Scanner, transitions, lifecycle, NullLogger.Instance,
             configuration: configuration).ReviewAttemptsReissued);
+    }
+
+    [Fact]
+    public async Task First_pickup_sees_recovered_lane_and_attempts_even_when_a_late_report_fails()
+    {
+        const string key = "AGT-7";
+        var project = _fixture.WatchPath;
+        var folder = Path.Combine(project, "tasks", "000", key);
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
+        {
+            id = key, key, title = "Interrupted task", agent = "claude",
+            state = TaskStates.Progress, sessionName = "old-run", sessionChain = new[] { "old-run" }
+        }));
+        var log = Path.Combine(folder, "logs", "cli-output.log");
+        Directory.CreateDirectory(Path.GetDirectoryName(log)!);
+        File.WriteAllText(log, "[2030-01-01T12:00:00Z] [stdout] interrupted");
+        File.SetLastWriteTimeUtc(log, _fixture.Clock.GetUtcNow().UtcDateTime.AddHours(-1));
+        new PickupLockFile(NullLogger<PickupLockFile>.Instance).TryAcquire(folder, new PickupLockOwner
+        {
+            Pid = 2_000_000_000, Hostname = Environment.MachineName, Role = "primary",
+            BackendName = "interrupted", ProjectName = TaskLanePipelineFixture.Project, JobId = key,
+        }, out _);
+        // Keep review authority on a separate archived card. A settled run
+        // on the interrupted card would require recovery to Auto Review.
+        const string archived = "AGT-8";
+        var archive = Path.Combine(project, "tasks", "000", archived);
+        Directory.CreateDirectory(archive);
+        File.WriteAllText(Path.Combine(archive, "task.json"), JsonSerializer.Serialize(new
+        {
+            id = archived, key = archived, title = "Old review", state = TaskStates.Archive, agent = "claude"
+        }));
+        var authority = _fixture.CreateAttemptAuthority(() => _fixture.Clock.GetUtcNow().UtcDateTime);
+        var review = CreateOpenReviewAttempt(authority, archived, "restart");
+        var admission = new FirstPickup(key, project, review.AttemptId);
+        using var stopReport = new ManualResetEventSlim();
+        var reportEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.UseSetting("Startup:HostedServices", "true");
+            builder.UseSetting("Startup:RepairSweeps", "true");
+            builder.UseSetting("Runner:RunLiveness:Enabled", "true");
+            builder.UseSetting("TaskRepository", _fixture.Root);
+            builder.UseSetting("WatchPaths:0:Name", TaskLanePipelineFixture.Project);
+            builder.UseSetting("WatchPaths:0:Path", project);
+            builder.UseSetting("WatchPaths:0:RootPath", _fixture.RepositoryPath);
+            builder.UseSetting("WatchPaths:0:RepositoryPath", _fixture.RepositoryPath);
+            builder.ConfigureTestServices(services =>
+            {
+                // Capture the first hosted pickup before any other worker or HTTP client.
+                services.RemoveAll<IHostedService>();
+                services.AddSingleton<IHostedService>(provider =>
+                {
+                    admission.Services = provider;
+                    return admission;
+                });
+                services.AddSingleton<PickupHoldSweep>(_ =>
+                {
+                    reportEntered.TrySetResult();
+                    stopReport.Wait();
+                    throw new IOException("pickup report unavailable");
+                });
+            });
+        });
+
+        try
+        {
+            using var http = factory.CreateClient();
+            await reportEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            using var response = await http.GetAsync("/healthz");
+            Assert.True(response.IsSuccessStatusCode);
+            Assert.Equal(TaskStates.Ready, admission.Lane);
+            Assert.Equal(AttemptLifecycleState.Superseded, admission.Review);
+            Assert.Equal("000/" + key, admission.Location);
+            Assert.Equal(1, admission.BoardBuilds);
+        }
+        finally { stopReport.Set(); }
+        var repairs = factory.Services.GetRequiredService<StartupRepairAdmission>();
+        await repairs.Drained.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Contains(("PickupHoldSweep", "failed"), repairs.Snapshot());
+        Assert.Contains(("ResultDocumentBackfill", "completed"), repairs.Snapshot());
+        using var client = factory.CreateClient();
+        using var board = await client.GetAsync("/api/tasks/grouped");
+        Assert.True(board.IsSuccessStatusCode);
+    }
+
+    private sealed class FirstPickup(string key, string project, string reviewId) : IHostedService
+    {
+        public IServiceProvider Services { private get; set; } = null!;
+        public string? Lane { get; private set; }
+        public AttemptLifecycleState? Review { get; private set; }
+        public string? Location { get; private set; }
+        public long BoardBuilds { get; private set; }
+
+        public Task StartAsync(CancellationToken ct)
+        {
+            Review = Services.GetRequiredService<AttemptAuthorityService>().GetReview(reviewId)?.State;
+            Lane = Services.GetRequiredService<TaskScannerService>().FindJob(key, project)?.State;
+            Location = TaskLayoutIndex.ReadByKey(project).GetValueOrDefault(key);
+            BoardBuilds = Services.GetRequiredService<BoardReadConcurrencyGate>().Builds;
+            Services.GetRequiredService<ReviewAttemptTaskLifecycleService>()
+                .ClaimNextReview("reviewer", "review-host", "review-instance", 60);
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken ct) => Task.CompletedTask;
     }
 
     [Fact]

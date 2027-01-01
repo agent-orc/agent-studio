@@ -10,13 +10,13 @@
         [compact]="true"
         testId="overview-steering-receipt-state" />
       @if (current.details?.['commandId']; as commandId) {
-        <span class="receipt__identity" [title]="commandId">command {{ commandId }}</span>
+        <span class="receipt__identity" tabindex="0" [appTooltip]="commandId">command {{ commandId }}</span>
       }
       @if (current.details?.['attemptId']; as attemptId) {
-        <span class="receipt__identity" [title]="attemptId">attempt {{ attemptId }}</span>
+        <span class="receipt__identity" tabindex="0" [appTooltip]="attemptId">attempt {{ attemptId }}</span>
       }
       @if (current.details?.['settlementId']; as settlementId) {
-        <span class="receipt__identity" [title]="settlementId">settlement {{ settlementId }}</span>
+        <span class="receipt__identity" tabindex="0" [appTooltip]="settlementId">settlement {{ settlementId }}</span>
       }
     </span>
   </div>

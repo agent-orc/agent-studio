@@ -11,17 +11,17 @@ public sealed record DispatchRecutReceipt(string Id, string Project, string Work
     DateTimeOffset At, string State, DispatchRecutFacts Facts, DispatchRecutPlan Plan,
     IReadOnlyList<DispatchRecutOriginal> Originals, IReadOnlyDictionary<string, DispatchRecutText> Texts,
     IReadOnlyDictionary<string, string> Replacements, IReadOnlyList<string> ProposalIds,
-    DateTimeOffset? UndoUntil = null, string? Error = null, long? LeaseFence = null, string? PersonaId = null);
+    DateTimeOffset? UndoUntil = null, string? Error = null, long? LeaseFence = null, string? TeamMemberId = null);
 
 public sealed partial class DispatchStore
 {
     public DispatchRecutReceipt? ReadRecut(string project, string id)
     {
-        lock (PersonaGate(project)) return Read<DispatchRecutReceipt>(Path.Combine(Project(project), "recuts", Key(id) + ".json"));
+        lock (TeamMemberGate(project)) return Read<DispatchRecutReceipt>(Path.Combine(Project(project), "recuts", Key(id) + ".json"));
     }
     public IReadOnlyList<DispatchRecutReceipt> ReadRecuts(string project)
     {
-        lock (PersonaGate(project))
+        lock (TeamMemberGate(project))
         {
             var path = Path.Combine(Project(project), "recuts");
             return !Directory.Exists(path) ? [] : Directory.EnumerateFiles(path, "*.json")
@@ -30,13 +30,13 @@ public sealed partial class DispatchStore
     }
     public void WriteRecut(DispatchRecutReceipt receipt)
     {
-        lock (PersonaGate(receipt.Project))
+        lock (TeamMemberGate(receipt.Project))
             Write(Path.Combine(Project(receipt.Project), "recuts", Key(receipt.Id) + ".json"), receipt);
     }
 
     public void LogRecut(DispatchRecutReceipt receipt)
     {
-        lock (PersonaGate(receipt.Project))
+        lock (TeamMemberGate(receipt.Project))
         {
             var id = receipt.Id + ":" + receipt.State;
             var log = ReadDispatcherLog(receipt.Project);

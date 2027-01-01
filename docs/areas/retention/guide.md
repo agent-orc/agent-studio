@@ -11,7 +11,7 @@ Retention covers how long Agent Studio keeps what it produces: task artifacts, a
 | Topic | Today |
 |---|---|
 | Task artifact retention | `retention/` engine, run by the Task Server against its SQLite store or the legacy file tree; daily schedule at 03:00 server time |
-| Card archive | Lane `7-archive`; a routine operator move with a written reason, Owner confirmation only when delivery is not integrated |
+| Card archive | Lane `7-archive`; a routine move by an operator token or session, or a team member session (AGT-5016), with a written one-line reason; Owner confirmation only when delivery is not integrated |
 | Git refs | Stale-branch sweep per project, `report-only` by default, `reclaim` on opt-in |
 | Host storage | Bounded sweeps for clean-context homes, salvage, gate caches, rotated logs, Docker scenario images |
 | Installation backups | Newest 12 local archives by default; off-host retention is configured at the target |

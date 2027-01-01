@@ -346,13 +346,13 @@
       "image": {
         "sourceClass": "pinned",
         "path": "../../assets/images/detail-three-panes--pinned.png",
-        "alt": "Task detail view with prompt, protocol, and Git panes visible side by side.",
-        "caption": "Task detail view with prompt, protocol, and Git context open together."
+        "alt": "Task detail on its Changes pane, under the task header and summary tiles.",
+        "caption": "Task detail with its Git evidence one pane tab away from the brief and the result."
       },
       "state": {
         "route": "/tasks/DEMO-9",
         "viewport": "1440x900",
-        "relevantState": "A pinned DEMO-9 task is open and the Git pane has been toggled on.",
+        "relevantState": "A pinned DEMO-9 task is open on its Changes pane.",
         "dataSource": "Pinned DEMO-9 task selected by the Playwright spec."
       },
       "capture": {
@@ -360,8 +360,7 @@
         "steps": [
           "Open /.",
           "Open the pinned DEMO-9 task card.",
-          "Wait for pane-protocol.",
-          "Click pane-toggle-git.",
+          "Open the Changes pane (task-pane-tab-changes).",
           "Wait for pane-git.",
           "Capture docs/assets/images/detail-three-panes--pinned.png."
         ]
@@ -375,7 +374,7 @@
           "component": "reviewTaskCapture",
           "pages": ["/", "/context-management", "/patterns/plus-one-developer"],
           "role": "Review evidence proof image",
-          "copyIntent": "Show that a reviewable task keeps protocol and Git evidence visible at the same time."
+          "copyIntent": "Show that a reviewable task keeps its Git evidence one pane tab away from the brief and the result."
         }
       ]
     },

@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../../testing/studio-hint';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -16,7 +17,7 @@ import { TaskReferenceNavigationService } from '../../../../services/task-refere
 import { TaskService } from '../../../../services/task.service';
 import { CliCatalogStore } from '../../../cli';
 import { ActionPanelCoordinator } from '../../../../services/action-panel-coordinator.service';
-import { WorkbenchDecisionDraftStore } from '../../state/workbench-decision-draft.store';
+import { WorkbenchDecisionDraftStore } from '../../../dossier-reader';
 import { WorkbenchDecisionActionsComponent } from '../workbench-decision-actions/workbench-decision-actions.component';
 import { WorkbenchDecisionPanelComponent } from './workbench-decision-panel';
 import { decisionOutcomeTone, decisionStageTone } from './workbench-decision-panel.util';
@@ -167,7 +168,7 @@ describe('WorkbenchDecisionPanelComponent', () => {
     fixture.detectChanges();
     const record = fixture.nativeElement.querySelector('[data-testid="workbench-decision-record"]') as HTMLButtonElement;
     expect(record.disabled).toBe(false);
-    expect(fixture.nativeElement.textContent).toContain('1 of 2 answered');
+    expect(fixture.nativeElement.textContent).toContain('1 of 2 chosen');
     record.click();
     const prepare = http.expectOne('/api/projects/Agent%20Studio/workbenches/routing-policy/decisions/prepare');
     expect(prepare.request.body).toEqual(expect.objectContaining({ outcome: 'record-only', responses: partial, task: null }));
@@ -186,7 +187,7 @@ describe('WorkbenchDecisionPanelComponent', () => {
     const record = fixture.nativeElement.querySelector('[data-testid="workbench-decision-record"]') as HTMLButtonElement;
     expect(record.textContent).toContain('Save answers');
     expect(record.disabled).toBe(false);
-    expect(fixture.nativeElement.textContent).toContain('1 of 1 answered');
+    expect(fixture.nativeElement.textContent).toContain('1 of 1 chosen');
     expect(fixture.nativeElement.textContent).toContain('1 note');
     record.click();
     const prepare = http.expectOne('/api/projects/Agent%20Studio/workbenches/routing-policy/decisions/prepare');
@@ -208,6 +209,25 @@ describe('WorkbenchDecisionPanelComponent', () => {
       .toContain('Saved in Dossier');
     expect((fixture.nativeElement.querySelector('[data-testid="workbench-decision-record"]') as HTMLButtonElement)
       .disabled).toBe(true);
+  });
+
+  it('counts a preselected recommendation as chosen, not confirmed, the same way as the concept card (UI-1)', () => {
+    const html = `<section data-decision-id="route" data-decision-kind="single"><h3>Choose the route</h3>
+      <label data-option-id="direct"><input type="radio" checked>Direct path</label>
+      <label data-option-id="queue"><input type="radio">Queue first</label></section>`;
+    const recommended = [{ ...RESPONSES[0], comment: null }];
+    fixture.componentRef.setInput('document', { ...DOCUMENT, html });
+    fixture.componentRef.setInput('responses', recommended);
+    fixture.detectChanges();
+    const count = () => fixture.nativeElement.querySelector('[data-testid="workbench-decision-answer-count"]')
+      ?.textContent?.replace(/\s+/g, ' ');
+
+    expect(count()).toContain('1 of 1 chosen');
+    expect(count()).toContain('0 of 1 confirmed');
+
+    fixture.componentRef.setInput('document', { ...DOCUMENT, html, workbench: { ...DOCUMENT.workbench, recordedResponses: recommended } });
+    fixture.detectChanges();
+    expect(count()).toContain('1 of 1 confirmed');
   });
 
   it('marks answers that differ from the saved ones as not saved yet', () => {
@@ -555,6 +575,28 @@ describe('WorkbenchDecisionPanelComponent', () => {
     expect(round.textContent).toContain('runner slot');
   });
 
+  it('marks exactly one primary action in the footer and in each confirmation form (DR-20)', () => {
+    fixture.componentRef.setInput('inline', true);
+    fixture.componentRef.setInput('responses', RESPONSES);
+    fixture.detectChanges();
+    const labels = (selector: string) =>
+      Array.from(fixture.nativeElement.querySelectorAll(selector) as NodeListOf<HTMLElement>)
+        .map(button => button.textContent?.trim());
+    const primary = () => labels('.decision-actions__buttons .decision-actions__primary');
+
+    expect(labels('.decision-actions__buttons button'))
+      .toEqual(['Request rework', 'Save answers', 'Start one combined task']);
+    expect(primary()).toEqual(['Start one combined task']);
+
+    click('workbench-decision-start');
+    expect(primary()).toEqual(['Confirm and start']);
+    (fixture.nativeElement.querySelector('.decision-actions__buttons button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    click('workbench-decision-rework');
+    expect(primary()).toEqual(['Confirm rework request']);
+  });
+
   it('explains why no card can run the revision instead of failing silently', () => {
     fixture.componentRef.setInput('document', {
       ...DOCUMENT,
@@ -568,7 +610,7 @@ describe('WorkbenchDecisionPanelComponent', () => {
     const rework = fixture.nativeElement.querySelector(
       '[data-testid="workbench-decision-rework"]') as HTMLButtonElement;
     expect(rework.disabled).toBe(true);
-    expect(rework.title).toContain('is archived');
+    expect(studioHint(rework.parentElement)).toContain('is archived');
   });
 
   it('preselects the catalog default model when no default is stored', () => {

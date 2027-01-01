@@ -51,6 +51,9 @@ class RepositoryPostureTests(unittest.TestCase):
             "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
         }
         self.assertEqual([], checks.inspect_headers(headers))
+        for microphone, accepted in (("(self)", True), ("*", False), ('(self "https://other.invalid")', False)):
+            permissions = f"camera=(), microphone={microphone}, geolocation=()"
+            self.assertEqual(accepted, not checks.inspect_headers({**headers, "Permissions-Policy": permissions}), microphone)
         for header in headers:
             self.assertTrue(checks.inspect_headers({**headers, header: ""}), header)
 

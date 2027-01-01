@@ -14,7 +14,7 @@ import { TaskSelectionService } from '../../state/task-selection.service';
 import { TaskState } from '../../../../models/task.model';
 import type { TaskInfo, TaskReferenceLink } from '../../../../models/task.model';
 import { ProjectDocsService } from '../../../../services/project-docs.service';
-import { StudioTabStateService } from '../../../studio-shell/services/studio-tab-state.service';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 
 /**
  * AGT-2029 render-path coverage for the detail-view dependency line.

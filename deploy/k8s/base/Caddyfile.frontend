@@ -1,0 +1,92 @@
+{
+    # Only the ingress controller (pod network, STUDIO_TRUSTED_PROXIES) may hand over the client address.
+    # The API trusts the same range (Security__TrustedProxyAddresses). Kept equal to
+    # deploy/compose/monolith-networked/Caddyfile.frontend apart from these lines.
+    servers {
+        trusted_proxies static {$STUDIO_TRUSTED_PROXIES}
+        trusted_proxies_strict
+    }
+}
+
+:8080 {
+    encode zstd gzip
+
+    @health path /healthz
+    handle @health {
+        reverse_proxy api:5031 {
+            header_up Host {$STUDIO_DOMAIN}
+            header_down -X-Agent-Studio-Tag
+            header_down -X-Agent-Studio-Commit
+        }
+    }
+
+    @api path /api /api/* /git/* /hubs /hubs/* /.well-known/agent-studio/*
+    handle @api {
+        reverse_proxy api:5031 {
+            header_up X-Forwarded-Proto https
+            header_up X-Forwarded-For {client_ip}
+            # Stream SignalR and server-sent responses without buffering.
+            flush_interval -1
+        }
+    }
+
+    handle {
+        # Studio shell policy (StudioResponseHeaderPolicy.FrontendShellContentSecurityPolicy).
+        # Only the shell gets it: API responses carry StudioResponseHeaderPolicy's
+        # stricter policies, which allow no inline script.
+        header {
+            Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' wss://generativelanguage.googleapis.com; frame-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self' https://github.com; frame-ancestors 'self'"
+            X-Frame-Options SAMEORIGIN
+            Cross-Origin-Opener-Policy same-origin
+            Permissions-Policy "camera=(), microphone=(self), geolocation=(), payment=(), usb=()"
+            Referrer-Policy same-origin
+            X-Content-Type-Options nosniff
+        }
+        # A file comes from the quick interface change behind the link
+        # /srv/live/current (AGT-5569), then from the image, then from the
+        # hashed bundles that the deploy adapter retains from earlier releases
+        # for open tabs (AGT-4548). Every request resolves the link again, so
+        # a switch needs no restart. pass_thru continues with the next place
+        # if the link changes between the match and the read.
+        @file not path /index.html
+        @live file {
+            root /srv/live/current
+            try_files {path}
+        }
+        @current file {
+            root /srv/studio
+            try_files {path}
+        }
+        @retained file {
+            root /srv/retained
+            try_files {path}
+        }
+        route {
+            route @file {
+                file_server @live {
+                    root /srv/live/current
+                    pass_thru
+                }
+                file_server @current {
+                    root /srv/studio
+                    pass_thru
+                }
+                file_server @retained {
+                    root /srv/retained
+                    pass_thru
+                }
+            }
+            # The start page, also for every application route. It never comes
+            # from the retained files.
+            header Cache-Control no-cache
+            rewrite * /index.html
+            file_server {
+                root /srv/live/current
+                pass_thru
+            }
+            file_server {
+                root /srv/studio
+            }
+        }
+    }
+}

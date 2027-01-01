@@ -130,6 +130,11 @@ public sealed record CliOneShotRequest(
     /// </summary>
     public string? StepId { get; init; }
 
+    internal bool RequiresHeavyProcess => StepId is not null
+        || Source?.StartsWith("aspect-", StringComparison.OrdinalIgnoreCase) == true
+        || Source is "code-review-step" or "review-decision" or "drift-analysis"
+        || SelectionConsumer is { } consumer && SelectionConsumers.IsReview(consumer);
+
     /// <summary>
     /// Runtime prompt template the final prompt was rendered from, e.g.
     /// <c>review-aspect-requirement-fit.md</c>. Recorded as provenance
@@ -144,6 +149,27 @@ public sealed record CliOneShotRequest(
     /// must never receive task-server observability files.
     /// </summary>
     public string? WatchPath { get; init; }
+
+    /// <summary>
+    /// Called with every complete stdout line while the CLI runs, before the
+    /// process exits. Streamed chat turns use it to publish step events; the
+    /// result still parses the whole output. Implementations that cannot
+    /// stream ignore it. The callback must not block or throw.
+    /// </summary>
+    public Action<string>? OutputLineObserver { get; init; }
+
+    /// <summary>
+    /// AGT-5165: the absolute scratch folder of a chat turn that may write artifacts. Claude and
+    /// Codex then may write only there (<see cref="AgentStudio.TaskServer.Contracts.ChatArtifactSandbox"/>);
+    /// a Codex call must use it as <see cref="WorkingDirectory"/>. Null keeps the usual posture.
+    /// </summary>
+    public string? ArtifactScratch { get; init; }
+
+    /// <summary>
+    /// AGT-5519: set for a lookup, which reads and never writes. It stays on the request when quota
+    /// admission changes the CLI. Null keeps the usual posture.
+    /// </summary>
+    public CliLookupPosture? Lookup { get; init; }
 }
 
 /// <summary>
@@ -177,6 +203,12 @@ public sealed record CliOneShotResult(
     public string? EffectiveModel { get; init; }
     public string? EffectiveThinkingLevel { get; init; }
 
+    /// <summary>
+    /// How the call ended, one of <see cref="ProviderCallCauses"/>, when the transport knows it.
+    /// Null leaves the decision to the output of the call.
+    /// </summary>
+    public string? Cause { get; init; }
+
     /// <summary>True when admission intentionally did not launch a provider.</summary>
     public bool QuotaDeferred { get; init; }
 
@@ -209,16 +241,19 @@ public sealed class CliOneShotRegistry
     private readonly Dictionary<string, ICliOneShot> _quotaAware = new(StringComparer.OrdinalIgnoreCase);
     private readonly IModelSelectionService? _selection;
     private readonly QuotaAdmissionRecorder? _quotaRecorder;
+    private readonly OneShotHostAvailability? _hosts;
     private readonly object _dispatcherLock = new();
 
     public CliOneShotRegistry(
         IEnumerable<ICliOneShot> implementations,
         QuotaAdmissionService? quotaAdmission = null,
         QuotaAdmissionRecorder? quotaRecorder = null,
-        IModelSelectionService? modelSelection = null)
+        IModelSelectionService? modelSelection = null,
+        OneShotHostAvailability? hosts = null)
     {
         _byCli = implementations.ToDictionary(i => i.CliType, StringComparer.OrdinalIgnoreCase);
         _selection = modelSelection ?? quotaAdmission?.Selection;
+        _hosts = hosts;
         _quotaRecorder = quotaRecorder;
     }
 
@@ -261,7 +296,11 @@ public sealed class CliOneShotRegistry
     }
 
     private ModelSelectionCall DispatchSelectionCall(CliOneShotRequest request, string source)
-        => SelectionCallFor(request, source) with { HostAcceptsFallback = (cli, _) => _byCli.ContainsKey(cli) };
+        => SelectionCallFor(request, source) with
+        {
+            OneShotHostAccepts = (cli, _) => _byCli.ContainsKey(cli),
+            HostAcceptsFallback = (cli, _) => _byCli.ContainsKey(cli),
+        };
 
     internal async Task<CliOneShotResult> DispatchAsync(
         CliOneShotRequest request,
@@ -275,7 +314,12 @@ public sealed class CliOneShotRegistry
         }
 
         var source = request.StepId ?? request.Source ?? "one-shot";
-        var plan = _selection.Select(DispatchSelectionCall(request, source)).Admission;
+        var call = DispatchSelectionCall(request, source);
+        if (_hosts is not null && !request.IsExplicitPin
+            && OneShotEffortDial.IsOneShot(call.Request.Consumer)
+            && await _hosts.ReadAsync(ct).ConfigureAwait(false) is { } accepts)
+            call = call with { OneShotHostAccepts = (cli, model) => _byCli.ContainsKey(cli) && accepts(cli, model) };
+        var plan = _selection.Select(call).Admission;
         var task = TaskFrom(request);
         if (task is not null)
             _quotaRecorder?.EmitAdmissionDecision(task, plan, source);
@@ -318,6 +362,7 @@ public sealed class CliOneShotRegistry
             CliType = plan.CliType,
             Model = plan.Model ?? request.Model,
             ThinkingLevel = plan.ThinkingLevel,
+            ClaudeMaxOutputTokens = plan.CliType == CliTypes.Claude ? request.ClaudeMaxOutputTokens : null,
             // Provider-native session ids cannot cross CLI families.
             ExtraArgs = string.Equals(plan.CliType, request.CliType, StringComparison.OrdinalIgnoreCase)
                 ? request.ExtraArgs
@@ -365,7 +410,9 @@ public sealed class CliOneShotRegistry
         {
             var result = await implementation.RunAsync(effective, ct).ConfigureAwait(false);
             if (!result.QuotaDeferred && !result.HostWaiting)
-                _selection.RecordExecution(plan.SelectionEventId, effective.CliType, !result.Ok && result.ExitCode != 0);
+                _selection.RecordExecution(plan.SelectionEventId, HealthProvider(effective),
+                    result.Cause ?? ProviderOutagePolicy.ForCall(result.Ok, result.ParsedText, effective.CliType, result.ExitCode,
+                        result.Stdout, string.IsNullOrWhiteSpace(result.Stderr) ? result.Error : result.Stderr));
             return result with
             {
                 QuotaAdmission = plan,
@@ -384,6 +431,13 @@ public sealed class CliOneShotRegistry
                 QuotaFallbackMarker.Clear(task.FolderPath);
         }
     }
+
+    /// <summary>
+    /// The provider whose health this result describes. Short card versions are optional
+    /// background text: they reach the ledger, but never open or lift the provider circuit.
+    /// </summary>
+    private static string? HealthProvider(CliOneShotRequest request)
+        => request.TemplateRef == RuntimePromptService.CardShortVersion ? null : request.CliType;
 
     /// <summary>
     /// The selection question of one one-shot. Review aspects and the grade

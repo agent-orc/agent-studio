@@ -27,6 +27,19 @@ describe('orderModelCatalog', () => {
     expect(ordered[1]).toMatchObject({ deprecated: false, available: true, olderGeneration: true });
   });
 
+  it('lists GPT-6.3 Astra first without making the GPT-6.2 Sol default an older generation', () => {
+    const ordered = orderModelCatalog([
+      model('gpt-6.2-sol', { isDefault: true }),
+      model('gpt-6.2-astra'),
+      model('gpt-6.3-astra'),
+      model('gpt-6-sol'),
+    ]);
+
+    expect(ordered.map((item) => item.id)).toEqual(['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-sol']);
+    expect(ordered.slice(0, 3).every((item) => !item.olderGeneration)).toBe(true);
+    expect(ordered[3]).toMatchObject({ olderGeneration: true, availabilityNote: 'Older generation' });
+  });
+
   it('sorts leading family generations first and older generations newest-first', () => {
     const ordered = orderModelCatalog([
       model('claude-opus-4-7'),

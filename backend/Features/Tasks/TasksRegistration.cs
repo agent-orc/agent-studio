@@ -13,6 +13,7 @@ internal static class TasksRegistration
         registrations.AddSingleton<CliOutputLogMaintenanceService>();
         registrations.AddSingleton<TaskKeyResolver>();
         registrations.AddSingleton<ScreenshotIndexService>();
+        registrations.AddSingleton<PicturePairService>();
         // F21: TaskStateMachine, TaskMutationService, and TaskAccessService share
         // the per-project lane mutex. See docs/system/architecture/runner-lanes/progress-lane-writers.md.
         registrations.AddSingleton<LaneMutexRegistry>();
@@ -50,6 +51,11 @@ internal static class TasksRegistration
         // re-parsing the same files independently.
         registrations.AddSingleton<TaskReader>();
         registrations.AddSingleton<TaskProvenanceService>();
+        // AGT-5318: provenance and branch reclaim of a lane move run after the
+        // answer, from durable files, in move order.
+        registrations.AddSingleton<TaskMoveFollowUpQueue>();
+        registrations.AddSingleton<TaskMoveFollowUpHandler>();
+        registrationOrder.Add(495, () => registrations.AddHostedService<TaskMoveFollowUpWorker>());
         registrations.AddSingleton<BoardMergeStatusService>();
         registrations.AddSingleton<TaskIntegrationStatusService>();
         registrations.AddSingleton<TaskIntegrationRecoveryService>();
@@ -61,12 +67,18 @@ internal static class TasksRegistration
         // AGT-3564: Human Review acceptance readiness (a dry run of the completion checks).
         registrations.AddSingleton<AcceptanceReadinessService>();
         registrations.AddSingleton<DecisionCardService>();
+        registrations.AddSingleton<AgentStudio.DecisionRecords.StudioVersionCapture>();
+        registrations.AddSingleton<AgentStudio.DecisionRecords.StudioDecisionStore>();
+        registrations.AddSingleton<AgentStudio.DecisionRecords.StudioDesignReferrals>();
+        registrations.AddSingleton<AgentStudio.DecisionRecords.StudioVersionReader>();
+        registrations.AddSingleton<AgentStudio.DecisionRecords.StudioDecisionCostService>();
 
         // Decision cards, apply step and creation paths (Dossier decision-cards D3=C, D5=A).
         registrations.AddSingleton<DecisionApplyService>();
         registrations.AddSingleton<DecisionCardRequests>();
         registrations.AddSingleton<DecisionReminderSweep>();
         registrationOrder.Add(450, () => registrations.AddHostedService<DecisionReminderSweepHostedService>());
+        registrationOrder.Add(455, () => registrations.AddHostedService<AgentStudio.DecisionRecords.StudioVersionFacts>());
         registrations.AddSingleton<DeliveryChainReconciler>();
         registrationOrder.Add(470, () => registrations.AddHostedService(sp => sp.GetRequiredService<DeliveryChainReconciler>()));
         registrations.AddSingleton<IBatchMoveItemExecutor, BatchMoveItemExecutor>();
@@ -134,13 +146,29 @@ internal static class TasksRegistration
         // the check off on this host.
         registrations.AddSingleton<BriefCheckEntry>();
         registrations.AddSingleton<BriefCheckRunner>();
+        registrations.AddSingleton<CardStewardCheck>();
         registrations.AddSingleton<BriefCheckService>();
         registrationOrder.Add(910, () => registrations.AddSingleton<IAiOperatorEffect, BriefCheckRoutingEffect>());
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(920, () => registrations.AddHostedService(sp => sp.GetRequiredService<BriefCheckService>()));
+        if (!publicDemoExecutionProfile)
+            registrationOrder.Add(925, () => registrations.AddHostedService<CardShortVersionWorker>());
         registrations.AddSingleton<AcceptedIntegrationInventorySweep>();
         registrations.AddSingleton<HistoricalIntegrationVerificationSweep>();
         registrations.AddSingleton<IntegrationGenerationReconcileSweep>();
+        registrations.AddSingleton<AcceptanceVerdictRunner>();
+        registrations.AddSingleton(sp => new AcceptanceTeamDecisions(
+            sp.GetRequiredService<TaskScannerService>(), sp.GetRequiredService<TaskIntegrationStatusService>(),
+            sp.GetRequiredService<TaskTransitionService>(), sp.GetRequiredService<AcceptanceReadinessService>(),
+            sp.GetRequiredService<AgentStudio.Runner.TaskRunnerService>(), sp.GetRequiredService<AgentStudio.Registry.ProjectRegistry>(),
+            sp.GetRequiredService<AgentStudio.TeamMembers.TeamDefinitionReader>(),
+            sp.GetRequiredService<AgentStudio.TeamMembers.TeamMemberActivationStore>(),
+            sp.GetRequiredService<AgentStudio.DecisionRecords.StudioDecisionStore>(),
+            sp.GetRequiredService<AgentStudio.TeamMembers.TeamDecisionCoordinator>(),
+            sp.GetRequiredService<AcceptanceVerdictRunner>(), sp.GetService<AttemptAuthorityService>(),
+            sp.GetRequiredService<AgentStudio.Security.AccessSecurityStore>(), sp.GetRequiredService<TimelineLog>(),
+            sp.GetRequiredService<PipelineExecutionLog>(), sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<ILogger<AcceptanceTeamDecisions>>()));
         registrations.AddSingleton<AcceptanceRailHostedService>();
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(1120, () => registrations.AddHostedService(sp => sp.GetRequiredService<AcceptanceRailHostedService>()));

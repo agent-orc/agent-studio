@@ -1,0 +1,6 @@
+{
+  "profile": "agt-prod",
+  "url": "https://studio.example.test",
+  "clientId": "agt-prod-operator",
+  "tokenFile": "operator-token"
+}

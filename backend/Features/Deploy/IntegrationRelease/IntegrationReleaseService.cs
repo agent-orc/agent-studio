@@ -23,6 +23,8 @@ public static class IntegrationReleaseStates
     public const string PromotionTrain = "promotion-train";
     /// <summary>The integration branch tip has no green gate verdict yet.</summary>
     public const string WaitingForGate = "waiting-for-gate";
+    /// <summary>The tip lacks a quick change that is live in Staging (AGT-5568); the message names the cards.</summary>
+    public const string WaitingForQuickChanges = "waiting-for-quick-changes";
     /// <summary>The tip passed its gate and has no release yet.</summary>
     public const string Ready = "ready";
     /// <summary>The tip already has a release.</summary>
@@ -169,8 +171,8 @@ public sealed class IntegrationReleaseService
         if (current is null) return null;
         if (!HasLifecycle(project, current))
             return Stop(project, IntegrationReleaseStates.Unconfigured,
-                "This project declares no Staging and Production environments, so nothing is released.",
-                "Declare Staging and Production under docs/deployments/environments or in project.yml. "
+                "This project is missing the environments required for its deploy class, so nothing is released.",
+                "Declare Production and, for K2, Staging under docs/deployments/environments or in project.yml. "
                 + "Studio then creates a release after each green integration.");
         var repo = _git.ResolveRepoRootForProject(project);
         if (repo is null || !_git.IsGitRepo(repo))
@@ -202,7 +204,7 @@ public sealed class IntegrationReleaseService
         }
         if (atTip is null || !HasLifecycle(project, atTip))
             return Stop(project, IntegrationReleaseStates.Blocked,
-                $"Commit {Short(tip)} of {branch} does not declare Staging and Production.",
+                $"Commit {Short(tip)} of {branch} does not declare the environments required for its deploy class.",
                 "Integrate the environment declarations; Studio then releases that commit.", tip);
         var lifecycle = atTip.Where(item => item.Kind is "stage" or "production").ToArray();
         if (lifecycle.FirstOrDefault(item => ProjectEnvironmentService.ArtifactTemplate(item.Template, item.SshSteps)
@@ -252,6 +254,10 @@ public sealed class IntegrationReleaseService
                     "Publish a green full-suite verdict for this commit, or set delivery.fullSuite to optional.", tip);
             verdict = candidate.Verdict;
         }
+        // Only a K2 release queues Staging. Every round looks again, so the release follows the integration.
+        if (_deploy.DeploySettings(project)?.DeployClass is null or DeployClasses.K2
+            && _deploy.QuickChangesMissing(project, EnvironmentKinds.Staging, tip) is { } missing)
+            return new(WaitingForQuickChanges(project, tip, missing), null, null, null, null);
         return new(new(project, IntegrationReleaseStates.Ready,
                 $"The tip {Short(tip)} of {branch} passed its gate and has no release yet.",
                 "Studio creates its release automatically; Create release does it now.", tip, null, true),
@@ -286,6 +292,8 @@ public sealed class IntegrationReleaseService
                     "Try again; the next green integration also creates a release.");
             var outcome = _deploy.CreateRelease(project, artifact, commit, actor,
                 branch: "refs/heads/" + facts.Branch, preDeliveryVerdict: facts.Verdict);
+            if (outcome.Reason == DeployRefusalReasons.QuickChangesMissing)
+                return WaitingForQuickChanges(project, commit, outcome.Error!);
             if (outcome.Kind != DeployOutcomeKind.Ok)
                 return Blocked(project, commit, outcome.Error ?? "The release was refused.",
                     outcome.Reason switch
@@ -398,11 +406,13 @@ public sealed class IntegrationReleaseService
         => _git.GetFileAtCommit(repo, tip, ProjectPreparationPaths.Definition) is { } yaml
             ? ProjectDefinitionReader.Parse(yaml).Definition : null;
 
-    private static bool HasLifecycle(string project, IReadOnlyList<EnvironmentDeclaration> declarations)
+    private bool HasLifecycle(string project, IReadOnlyList<EnvironmentDeclaration> declarations)
     {
+        if (_deploy.BenchmarkHasLifecycle(project, declarations) is { } benchmark) return benchmark;
         var environments = DeployService.MapEnvironments(project, declarations);
-        return environments.Any(item => item.Kind == EnvironmentKinds.Staging)
-            && environments.Any(item => item.Kind == EnvironmentKinds.Production);
+        return environments.Any(item => item.Kind == EnvironmentKinds.Production)
+            && (_deploy.DeploySettings(project)?.DeployClass is DeployClasses.K1 or DeployClasses.K3
+                || environments.Any(item => item.Kind == EnvironmentKinds.Staging));
     }
 
     /// <summary>The repository path the deploy host extracts, or null for the whole tree.</summary>
@@ -413,6 +423,10 @@ public sealed class IntegrationReleaseService
 
     private IntegrationReleaseStatus Blocked(string project, string commit, string message, string nextStep)
         => new(project, IntegrationReleaseStates.Blocked, message, nextStep, commit, null, true);
+
+    private static IntegrationReleaseStatus WaitingForQuickChanges(string project, string commit, string message)
+        => new(project, IntegrationReleaseStates.WaitingForQuickChanges, message,
+            "Studio creates the release by itself when these cards are integrated.", commit, null, false);
 
     private static Facts Stop(string project, string state, string message, string nextStep,
         string? commit = null, string? releaseId = null)

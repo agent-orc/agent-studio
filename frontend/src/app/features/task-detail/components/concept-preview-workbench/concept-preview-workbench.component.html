@@ -1,0 +1,108 @@
+<section class="previews" data-testid="concept-previews" aria-labelledby="concept-previews-title">
+  <div class="previews__head">
+    <h4 class="previews__title" id="concept-previews-title">Previews</h4>
+    <span class="previews__count" data-testid="concept-previews-count">
+      <span class="previews__figure">{{ previews().length }}</span> {{ previews().length === 1 ? 'preview' : 'previews' }}
+    </span>
+    <app-segmented-control [options]="modeOptions()" [value]="compare() ? 'compare' : 'single'" ariaLabel="Frames"
+                           (valueChange)="setCompare($event === 'compare')" />
+    <label class="previews__height">
+      <span>Height</span>
+      <input type="range" data-testid="concept-preview-height" [min]="heightBounds.min" [max]="heightBounds.max"
+             [step]="heightBounds.step" [value]="height()" (input)="setHeight($event)" />
+      <span class="previews__figure">{{ height() }} px</span>
+    </label>
+    <button type="button" class="previews__button" data-testid="concept-preview-add-open"
+            [attr.aria-expanded]="adding()" (click)="openAdd()"><app-disclosure-marker [open]="adding()" [size]="10" /> Add HTML or URL</button>
+  </div>
+
+  @if (adding()) {
+    <form class="previews__form" data-testid="concept-preview-add-form" (submit)="submitAdd($event)">
+      <app-segmented-control [options]="addKindOptions" [value]="addKind()" ariaLabel="What to add"
+                             (valueChange)="setAddKind($event)" />
+      <label class="previews__field">
+        <span>Title (optional)</span>
+        <input type="text" maxlength="120" data-testid="concept-preview-add-title" [value]="addTitle()" (input)="text('title', $event)" />
+      </label>
+      @if (addKind() === 'file') {
+        <label class="previews__field">
+          <span>HTML file</span>
+          <input type="file" accept=".html,.htm,text/html" data-testid="concept-preview-add-file" (change)="pickFile($event)" />
+        </label>
+      } @else {
+        <label class="previews__field">
+          <span>https: address or Studio path</span>
+          <input type="text" inputmode="url" placeholder="https://example.com/mockup" data-testid="concept-preview-add-url"
+                 [value]="addUrl()" (input)="text('url', $event)" />
+        </label>
+      }
+      <button type="submit" class="previews__button previews__button--primary" data-testid="concept-preview-add-submit">Add for this session</button>
+      <p class="previews__muted">Added previews stay in this browser session and are gone after a reload. Nothing is stored on the card.</p>
+      @if (addError(); as text) {
+        <p class="previews__error" role="alert" data-testid="concept-preview-add-error">{{ text }}</p>
+      }
+    </form>
+  }
+
+  @if (previews().length === 0) {
+    <p class="previews__muted" data-testid="concept-previews-empty">
+      @switch (filesState()) {
+        @case ('loading') { Looking for HTML files in the Dossier folder… }
+        @case ('error') { The Dossier folder could not be read. Add an HTML file or URL for this session. }
+        @default { The delivery has no HTML files or https links. Add an HTML file or URL for this session. }
+      }
+    </p>
+  } @else {
+    <div class="previews__pickers">
+      @if (!compare()) {
+        <ul class="previews__list" data-testid="concept-preview-list" aria-label="Previews">
+          @for (preview of previews(); track preview.id) {
+            <li class="previews__item">
+              <button type="button" class="previews__chip" data-testid="concept-preview-option" [attr.data-preview-id]="preview.id"
+                      [attr.aria-pressed]="left()?.id === preview.id" (click)="select('left', preview.id)">
+                <span class="previews__kind">{{ preview.origin === 'session' ? 'Session' : preview.kind === 'url' ? 'Link' : 'HTML' }}</span>
+                {{ preview.title }}
+              </button>
+              @if (preview.origin === 'session') {
+                <button type="button" class="previews__remove" data-testid="concept-preview-remove"
+                        [attr.aria-label]="'Remove ' + preview.title" (click)="removeSession(preview)">×</button>
+              }
+            </li>
+          }
+        </ul>
+      } @else {
+        <label class="previews__field previews__field--inline">
+          <span>Left</span>
+          <select data-testid="concept-preview-select-left" (change)="selectFrom('left', $event)">
+            @for (preview of previews(); track preview.id) {
+              <option [value]="preview.id" [selected]="left()?.id === preview.id">{{ preview.title }}</option>
+            }
+          </select>
+        </label>
+        <label class="previews__field previews__field--inline">
+          <span>Right</span>
+          <select data-testid="concept-preview-select-right" (change)="selectFrom('right', $event)">
+            @for (preview of previews(); track preview.id) {
+              <option [value]="preview.id" [selected]="right()?.id === preview.id">{{ preview.title }}</option>
+            }
+          </select>
+        </label>
+      }
+    </div>
+
+    <div class="previews__grid" data-testid="concept-preview-grid" [class.previews__grid--split]="compare()">
+      @if (left(); as preview) {
+        <app-concept-preview-frame [preview]="preview" [projectName]="projectName()" [workbenchId]="workbenchId()"
+          [label]="compare() ? 'Left' : null" [height]="height()" [maximized]="maximized() === 'left'"
+          (maximize)="toggleMaximize('left')" />
+      }
+      @if (compare()) {
+        @if (right(); as preview) {
+          <app-concept-preview-frame [preview]="preview" [projectName]="projectName()" [workbenchId]="workbenchId()"
+            label="Right" [height]="height()" [maximized]="maximized() === 'right'"
+            (maximize)="toggleMaximize('right')" />
+        }
+      }
+    </div>
+  }
+</section>

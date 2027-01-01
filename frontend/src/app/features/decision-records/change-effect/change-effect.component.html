@@ -1,0 +1,63 @@
+<section aria-labelledby="change-effect-heading" data-testid="change-effect">
+  <h2 id="change-effect-heading">Effect</h2>
+  @if (value(); as effect) {
+    <div class="effect-head">
+      <app-status-indicator [tone]="tone(effect)" [label]="label(effect)" data-testid="change-effect-outcome" />
+      <p>{{ effect.reason }}</p>
+    </div>
+    <dl class="effect-facts">
+      <div><dt>Affected area</dt><dd>{{ areaLabel(effect) }}</dd></div>
+      <div><dt>Before</dt><dd class="numeric">{{ day(effect.before.startUtc) }} to {{ day(effect.before.endUtc) }} ·
+        {{ effect.before.runs | number }} {{ effect.before.runs === 1 ? 'run' : 'runs' }}</dd></div>
+      <div><dt>After</dt><dd class="numeric">{{ day(effect.after.startUtc) }} to {{ effect.state === 'closed' ? day(effect.after.endUtc) : 'today' }} ·
+        {{ effect.after.runs | number }} {{ effect.after.runs === 1 ? 'run' : 'runs' }}</dd></div>
+    </dl>
+    <p class="muted">The window closes when 14 days have passed and 20 affected runs have happened. A figure counts as moved
+      when it moved by more than its largest week-to-week change before the change.</p>
+
+    <table class="effect-table" aria-labelledby="change-effect-heading">
+      <thead><tr>
+        <th scope="col">Figure</th>
+        <th scope="col" class="number">Before</th>
+        <th scope="col" class="number">After</th>
+        <th scope="col" class="number">Weekly variation</th>
+        <th scope="col">Movement</th>
+      </tr></thead>
+      <tbody>
+        @for (figure of effect.figures; track figure.figure) {
+          <tr data-testid="change-effect-figure">
+            <th scope="row">{{ figure.label }}<span class="muted unit">{{ figure.unit }}</span></th>
+            <td class="number"><span class="phone-label" aria-hidden="true">Before</span>
+              {{ figure.before === null ? 'None' : (figure.before | number:'1.0-4') }}
+              <span class="muted basis">{{ figure.beforeBasis | number }}</span></td>
+            <td class="number"><span class="phone-label" aria-hidden="true">After</span>
+              {{ figure.after === null ? 'None' : (figure.after | number:'1.0-4') }}
+              <span class="muted basis">{{ figure.afterBasis | number }}</span></td>
+            <td class="number"><span class="phone-label" aria-hidden="true">Weekly variation</span>
+              {{ figure.variation === null ? 'None' : (figure.variation | number:'1.0-4') }}</td>
+            <td><app-status-indicator [compact]="true" [tone]="movementTone(figure)" [label]="movement(figure)" /></td>
+          </tr>
+        }
+      </tbody>
+    </table>
+    <p class="muted">The small number beside a value is how many decisions, runs or cards it rests on.</p>
+
+    <h3>Inside the window</h3>
+    <ul class="overlaps">
+      @for (overlap of effect.overlaps; track overlap.kind + overlap.atUtc + overlap.label) {
+        <li data-testid="change-effect-overlap">
+          <span class="muted numeric">{{ day(overlap.atUtc) }}</span>
+          <span>{{ overlapKind(overlap.kind) }}</span>
+          @if (overlap.decisionId; as id) { <a [href]="'#/decisions/' + id">{{ overlap.label }}</a> } @else { <span>{{ overlap.label }}</span> }
+          @if (overlap.sameArea) { <app-status-indicator [compact]="true" tone="warning" label="Same area" /> }
+        </li>
+      } @empty { <li class="muted">No other change, deploy or new model inside the window.</li> }
+    </ul>
+  } @else if (error() === 'missing') {
+    <p class="muted">This change has no measurable area.</p>
+  } @else if (error()) {
+    <p role="status">The effect could not be loaded.</p>
+  } @else {
+    <app-loading-surface kind="list" label="Loading effect" />
+  }
+</section>

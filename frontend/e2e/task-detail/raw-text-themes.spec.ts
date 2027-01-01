@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { api } from '../helpers/api';
+import { openPaneTab } from '../helpers/task-panes';
 
 /**
  * F32 — Raw-text (Markdown source) viewer must stay readable in both themes.
@@ -133,7 +134,7 @@ test.describe('F32 — Raw-text viewer stays readable across themes', () => {
 
         // F48: open the prompt editor from the Files-tab card. The detail
         // pane opens on the Overview tab, so select the Files tab first.
-        await page.getByTestId('prompt-tab-description').click();
+        await openPaneTab(page, 'description');
         await page.getByTestId('file-card-prompt-edit').click();
 
         const editor = page.getByTestId('prompt-editor');

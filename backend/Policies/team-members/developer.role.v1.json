@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "developer",
+  "revision": "2026.12.1",
+  "kind": "developer",
+  "charter": "Implement one card in its worktree and deliver a verified result.",
+  "skills": [
+    { "kind": "area-best-practice", "id": "studio/angular", "version": "^1.0.0" },
+    { "kind": "area-best-practice", "id": "studio/dotnet", "version": "^1.0.0" },
+    { "kind": "area-best-practice", "id": "studio/design", "version": "^1.0.0" }
+  ]
+}

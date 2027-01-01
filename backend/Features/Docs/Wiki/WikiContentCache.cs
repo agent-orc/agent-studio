@@ -196,6 +196,8 @@ public sealed class WikiContentCache
         }
         catch (Exception ex)
         {
+            // A failed rebuild cannot keep a stale checkout snapshot published.
+            slot.Snapshot = null;
             _logger?.LogError(ex, "wiki-cache-fill-failed project={Project} reason={Reason}", projectName, reason);
             throw;
         }
@@ -242,4 +244,8 @@ internal sealed record WikiContentSnapshot(
     WikiPulseInbox Inbox,
     WikiPulseCritical Critical,
     WikiPulseWarnings Warnings,
-    WorkbenchCatalogue? Workbenches);
+    WorkbenchCatalogue? Workbenches)
+{
+    internal IReadOnlyDictionary<string, string[]> ArticleTags { get; init; } =
+        new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+}

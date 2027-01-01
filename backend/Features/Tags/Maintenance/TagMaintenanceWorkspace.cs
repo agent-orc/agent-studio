@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -20,6 +21,11 @@ public sealed class TagMaintenanceWorkspace(TaskScannerService scanner, TaskMuta
     ProjectRegistry registry, ManagedRepositoryMutationService repositoryMutations)
     : ITagMaintenanceWorkspace
 {
+    private readonly ConcurrentDictionary<string,
+        (AutoTagFileStamp Stamp, List<GlossaryTerm> Terms)> _glossaryCache = new(StringComparer.Ordinal);
+
+    internal Action<string>? OnAutoTagContentRead { get; set; }
+
     public IReadOnlyList<string> Projects() => scanner.GetWatchPaths().Select(p => p.Name)
         .Distinct(StringComparer.Ordinal).ToArray();
 
@@ -36,9 +42,21 @@ public sealed class TagMaintenanceWorkspace(TaskScannerService scanner, TaskMuta
     public TagMaintenanceSnapshot CaptureForClassification(string project) =>
         CaptureCore(project, includeOtherProjects: false);
 
-    private TagMaintenanceSnapshot CaptureCore(string project, bool includeOtherProjects)
+    internal TagMaintenanceSnapshot CaptureForAutomaticClassification(string project, IReadOnlyList<TaskInfo> cards) =>
+        CaptureCore(project, includeOtherProjects: false, cards);
+
+    private TagMaintenanceSnapshot CaptureCore(string project, bool includeOtherProjects,
+        IReadOnlyList<TaskInfo>? automaticCards = null)
     {
         if (!Projects().Contains(project)) throw new ArgumentException("Unknown project.");
+        var automatic = automaticCards != null;
+        AutoTagContentSource Source(string kind, AutoTagFileStamp stamp, Func<string?> read, string? metadata = null) =>
+            new(stamp, () =>
+            {
+                OnAutoTagContentRead?.Invoke(kind);
+                return read();
+            }, metadata);
+
         var items = new List<TagMaintenanceItem>();
         var unreadable = new List<TagMaintenanceUnreadableItem>();
         var checkouts = (includeOtherProjects ? Projects() : [project])
@@ -49,11 +67,20 @@ public sealed class TagMaintenanceWorkspace(TaskScannerService scanner, TaskMuta
         {
             unreadable.Add(new(name, kind, id, error));
         }
-        foreach (var task in scanner.ScanAllJobsWithArchive().Where(task =>
+        foreach (var task in (automaticCards ?? scanner.ScanAllJobsWithArchive()).Where(task =>
             includeOtherProjects || task.ProjectName == project))
-            items.Add(new(task.ProjectName, "card", task.Id, task.Title, [.. task.Tags ?? []],
-                task.ProjectName == project ? scanner.ReadJobFile(task.Id, "prompt.md", task.WatchPath) ?? "" : "",
-                !task.Fixture && !task.Id.StartsWith("tag-maintenance-", StringComparison.Ordinal) && task.State != TaskStates.Archive && task.State != TaskStates.Completed));
+        {
+            var item = new TagMaintenanceItem(task.ProjectName, "card", task.Id, task.Title, [.. task.Tags ?? []],
+                !automatic && task.ProjectName == project ? scanner.ReadJobFile(task.Id, "prompt.md", task.WatchPath) ?? "" : "",
+                !task.Fixture && !task.Id.StartsWith("tag-maintenance-", StringComparison.Ordinal) && task.State != TaskStates.Archive && task.State != TaskStates.Completed);
+            if (automatic && AutoTaggingPolicy.EligibleCard(task) && item.Tags.Length == 0)
+                item = item with
+                {
+                    AutoTagSource = Source("card", AutoTagFileStamp.Read(Path.Combine(task.FolderPath, "prompt.md")),
+                        () => scanner.ReadJobFile(task.Id, "prompt.md", task.WatchPath) ?? ""),
+                };
+            items.Add(item);
+        }
         var areaIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var name in includeOtherProjects ? Projects() : [project])
         {
@@ -65,7 +92,10 @@ public sealed class TagMaintenanceWorkspace(TaskScannerService scanner, TaskMuta
                 Unreadable(name, "checkout", "", $"Repository checkout missing for {name}.");
                 continue;
             }
-            var catalogue = dossiers.List(name, includeHistory: true);
+            var wiki = automatic ? docs.GetWikiTaggingSnapshot(name) : null;
+            var catalogue = automatic && wiki != null
+                ? wiki.Workbenches ?? dossiers.ListFromSource(name, wiki.Source, includeHistory: true)
+                : dossiers.List(name, includeHistory: true);
             if (catalogue == null && !withoutCheckout.Contains(name))
                 Unreadable(name, "dossier-inventory", "", $"Dossier inventory unavailable for {name}.");
             foreach (var dossier in catalogue?.Items ?? [])
@@ -78,19 +108,36 @@ public sealed class TagMaintenanceWorkspace(TaskScannerService scanner, TaskMuta
                     continue;
                 }
                 entryPaths.Add(dossier.EntryPath.StartsWith("docs/") ? dossier.EntryPath[5..] : dossier.EntryPath);
-                var html = name == project ? dossiers.Read(name, dossier.Id)?.Html : "";
+                var html = !automatic && name == project ? dossiers.Read(name, dossier.Id)?.Html : "";
                 if (html == null)
                 {
                     Unreadable(name, "dossier", dossier.Id, "Dossier content unavailable.");
                     continue;
                 }
-                items.Add(new(name, "dossier", dossier.Id, dossier.Title, dossier.Tags,
-                    name == project ? TagMaintenancePolicy.DossierText(dossier.Summary, dossier.Decision, html) : "",
+                var item = new TagMaintenanceItem(name, "dossier", dossier.Id, dossier.Title, dossier.Tags,
+                    !automatic && name == project ? TagMaintenancePolicy.DossierText(dossier.Summary, dossier.Decision, html) : "",
                     dossier.LifecycleState != "archived" && dossier.Status != "archived",
-                    dossier.Decision?.ConfirmedAt != null));
+                    dossier.Decision?.ConfirmedAt != null);
+                if (automatic && wiki != null)
+                {
+                    var stamp = AutoTagFileStamp.Read(Path.Combine(wiki.Source.BaseDir, dossier.EntryPath));
+                    if (stamp.Length < 0)
+                    {
+                        Unreadable(name, "dossier", dossier.Id, "Dossier content unavailable.");
+                        continue;
+                    }
+                    item = item with
+                    {
+                        AutoTagSource = Source("dossier", stamp,
+                            () => WorkbenchCatalogueService.ReadTaggingContent(wiki.Source, dossier) is { } content
+                                ? TagMaintenancePolicy.DossierText(dossier.Summary, dossier.Decision, content) : null,
+                            TagMaintenancePolicy.DossierText(dossier.Summary, dossier.Decision, "")),
+                    };
+                }
+                items.Add(item);
             }
-            docs.InvalidateWikiContent(name);
-            var tree = docs.GetWikiTree(name);
+            if (!automatic) docs.InvalidateWikiContent(name);
+            var tree = automatic ? wiki?.TreeResult.Tree : docs.GetWikiTree(name);
             if (tree == null)
             {
                 if (!withoutCheckout.Contains(name))
@@ -101,15 +148,32 @@ public sealed class TagMaintenanceWorkspace(TaskScannerService scanner, TaskMuta
             {
                 if (node.Type != "folder" && node.RelPath is { } path && !entryPaths.Contains(path))
                 {
-                    var file = docs.ReadWikiFile(name, path);
-                    if (file == null) Unreadable(name, "wiki", path, $"Wiki content unavailable: {name}/{path}.");
-                    else items.Add(new(name, "wiki", path, node.Title, ProjectDocsService.FrontmatterTags(file.Content),
-                        name == project ? file.Content : "", !path.StartsWith("archive/", StringComparison.Ordinal)
-                            && !string.Equals(node.Classification?.Status, "archived", StringComparison.OrdinalIgnoreCase)
-                            && (path.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
-                                || path.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
-                                || path.EndsWith(".htm", StringComparison.OrdinalIgnoreCase)),
-                        node.Classification?.Type == "adr" || path.Contains("/decisions/", StringComparison.Ordinal)));
+                    var active = !path.StartsWith("archive/", StringComparison.Ordinal)
+                        && !string.Equals(node.Classification?.Status, "archived", StringComparison.OrdinalIgnoreCase)
+                        && (path.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+                            || path.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
+                            || path.EndsWith(".htm", StringComparison.OrdinalIgnoreCase));
+                    var terminologySource = node.Classification?.Type == "adr"
+                        || path.Contains("/decisions/", StringComparison.Ordinal);
+                    var error = $"Wiki content unavailable: {name}/{path}.";
+                    if (wiki == null)
+                    {
+                        var file = docs.ReadWikiFile(name, path);
+                        if (file == null) Unreadable(name, "wiki", path, error);
+                        else items.Add(new(name, "wiki", path, node.Title,
+                            ProjectDocsService.FrontmatterTags(file.Content),
+                            name == project ? file.Content : "", active, terminologySource));
+                    }
+                    else if (wiki.Source.Info.Error == null && ProjectDocsService.WikiTaggingPath(wiki, path) is { } fullPath
+                        && AutoTagFileStamp.Read(fullPath) is { Length: >= 0 } stamp)
+                    {
+                        items.Add(new(name, "wiki", path, node.Title,
+                            wiki.ArticleTags.GetValueOrDefault(path) ?? node.Tags ?? [], "", active, terminologySource)
+                        {
+                            AutoTagSource = Source("wiki", stamp, () => docs.ReadWikiTaggingFile(wiki, path)?.Content),
+                        });
+                    }
+                    else Unreadable(name, "wiki", path, error);
                 }
                 foreach (var child in node.Children) Visit(child);
             }
@@ -120,10 +184,23 @@ public sealed class TagMaintenanceWorkspace(TaskScannerService scanner, TaskMuta
             (!includeOtherProjects && unreadable.Any(item => item.Project == project && item.Kind == "checkout"))
             ? [] : areas.List(project).ToDictionary(area => area.Id, area =>
         {
-            var result = glossaries.Read(project, area.Id);
+            if (automatic && glossaries.ResolveFullPath(project, area.Id) is { } path)
+            {
+                var stamp = AutoTagFileStamp.Read(path);
+                if (_glossaryCache.TryGetValue(path, out var cached) && cached.Stamp == stamp)
+                    return cached.Terms;
+                var terms = ReadGlossary(area.Id);
+                _glossaryCache[path] = (stamp, terms);
+                return terms;
+            }
+            return ReadGlossary(area.Id);
+        });
+        List<GlossaryTerm> ReadGlossary(string id)
+        {
+            var result = glossaries.Read(project, id);
             if (!result.Success) throw new InvalidOperationException(result.Error);
             return result.Glossary!.Terms.ToList();
-        });
+        }
         return new(tags.GetAll().ToList(), areaIds.Order().ToList(), glossary,
             items.OrderBy(i => i.Project).ThenBy(i => i.Kind).ThenBy(i => i.Id).ToList(),
             unreadable.OrderBy(i => i.Project).ThenBy(i => i.Kind).ThenBy(i => i.Id).ToList())

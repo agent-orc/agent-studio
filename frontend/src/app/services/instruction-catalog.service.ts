@@ -11,7 +11,8 @@ export type InstructionOwnerSource =
   | 'owner-map'
   | 'type-default'
   | 'override'
-  | 'inherited';
+  | 'inherited'
+  | 'package';
 
 /** One commit that changed an instruction file; `release` is the first release tag containing it. */
 export interface InstructionCommit {
@@ -19,6 +20,16 @@ export interface InstructionCommit {
   committedAt: string;
   subject: string;
   release: string | null;
+}
+
+/** Where a version comes from: kept prompt number, Git commit count, charter revision, content digest or package version (AGT-5118). */
+export type InstructionVersionSource = 'kept' | 'git' | 'revision' | 'digest' | 'package';
+
+/** The version the Version column shows; `id` is the full digest, commit or revision. */
+interface InstructionVersion {
+  label: string;
+  id: string;
+  source: InstructionVersionSource;
 }
 
 /** Where the product states of the catalogue come from (AGT-4817); null without a Studio source project. */
@@ -40,6 +51,8 @@ export interface InstructionItem {
   ownerTitle: string | null;
   ownerSource: InstructionOwnerSource | null;
   revision: string | null;
+  /** Optional during rolling frontend/backend upgrades. */
+  version?: InstructionVersion | null;
   lastChange: InstructionCommit | null;
   reviewStatus: string | null;
   lastReviewedAt: string | null;
@@ -81,16 +94,16 @@ export interface InstructionDetail {
   historyStatus: InstructionHistoryStatus;
 }
 
-export interface PersonaInstructionRead {
+interface TeamMemberInstructionRead {
   item: InstructionItem;
   reason: string;
 }
 
-export interface PersonaInstructions {
-  personaId: string;
+export interface TeamMemberInstructions {
+  teamMemberId: string;
   title: string;
   owned: InstructionItem[];
-  reads: PersonaInstructionRead[];
+  reads: TeamMemberInstructionRead[];
   history: InstructionHistoryStatus;
 }
 
@@ -100,6 +113,14 @@ export const INSTRUCTION_TYPE_LABELS: Readonly<Record<InstructionType, string>> 
   'agent-doc': 'Agent doc',
   charter: 'Charter',
 };
+
+/** Global instructions and overrides for the same scope as the Instructions view. */
+export function instructionsInProject(items: readonly InstructionItem[], project: string | null): readonly InstructionItem[] {
+  return project
+    ? items.filter(item => item.overrideScope !== 'project'
+      || item.overrideProject?.localeCompare(project, undefined, { sensitivity: 'accent' }) === 0)
+    : items;
+}
 
 /** Read client for `/api/admin/instructions` (AGT-4787). */
 @Injectable({ providedIn: 'root' })
@@ -115,9 +136,9 @@ export class InstructionCatalogService {
     return firstValueFrom(this.http.get<InstructionDetail>(`${this.base}/detail`, { params: { id } }));
   }
 
-  persona(personaId: string): Promise<PersonaInstructions> {
-    return firstValueFrom(this.http.get<PersonaInstructions>(
-      `${this.base}/personas/${encodeURIComponent(personaId)}`));
+  teamMember(teamMemberId: string): Promise<TeamMemberInstructions> {
+    return firstValueFrom(this.http.get<TeamMemberInstructions>(
+      `${this.base}/team-members/${encodeURIComponent(teamMemberId)}`));
   }
 }
 

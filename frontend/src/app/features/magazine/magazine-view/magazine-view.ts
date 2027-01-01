@@ -1,11 +1,14 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, OnDestroy, afterRenderEffect, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import { NotificationService } from '@studio/ui/services/notification.service';
-import { catchError, of, switchMap, tap } from 'rxjs';
+import { catchError, forkJoin, map, of, switchMap, tap } from 'rxjs';
+import { DecisionSummaryComponent } from '../../decision-records/decision-summary/decision-summary.component';
+import type { DecisionRecord } from '../../decision-records/decision-record';
+import { DecisionRecordsService } from '../../../services/decision-records.service';
 import { AuthSessionState } from '../../../services/auth.service';
 import { copyTextToClipboard } from '../../../services/clipboard.util';
 import { TASK_REFERENCE_CHAT_PROVIDER } from '../../../services/task-reference-chat.provider';
@@ -14,13 +17,13 @@ import { DossierCatalogueService } from '../../../services/dossier-catalogue.ser
 import { DossierReferenceNavigationService } from '../../../services/dossier-reference-navigation.service';
 import { resolveDossierReference } from '../../../services/dossier-reference.util';
 import { withProjectHubRoute } from '../../project-detail/route';
-import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
-import { magazineHref, teamHref } from '../../studio-shell/services/studio-route';
-import type { IssueLocation, MagazineLocation } from '../../studio-shell/studio-shell.types';
-import { WeeklyIssueViewComponent } from '../../persona-team/weekly-issue-view/weekly-issue-view';
+import { StudioTabStateService } from '../../../core/navigation/studio-tab-state.service';
+import { magazineHref, teamHref } from '../../../core/navigation/studio-route';
+import type { IssueLocation, MagazineLocation } from '../../../core/navigation/studio-tab';
+import { WeeklyIssueViewComponent } from '../../team-member-team/weekly-issue-view/weekly-issue-view';
 import { BatchPanelComponent } from '../../batch-gate/batch-panel/batch-panel';
 
-export interface MagazineAuthor { principal: string; persona: string | null; personaId?: string | null; roleId?: string | null }
+export interface MagazineAuthor { principal: string; teamMember: string | null; teamMemberId?: string | null; roleId?: string | null }
 export interface MagazineSource { kind: string; ref: string }
 export interface MagazineSummary { scope: string; slug: string; revision: number; title: string; summary: string; kind: string; authors: MagazineAuthor[]; sources: MagazineSource[]; updatedAt: string; pinned: boolean; leadImportance?: number | null }
 export interface MagazineArticle extends MagazineSummary { body: string; currentRevision: number; author: MagazineAuthor; items?: readonly MagazineEditorialItem[] }
@@ -38,7 +41,7 @@ export interface MagazineChild { scope: string; label: string }
 
 @Component({
   selector: 'app-magazine-view', standalone: true,
-  imports: [NgTemplateOutlet, MarkdownViewComponent, BatchPanelComponent, LoadingSurfaceComponent, WeeklyIssueViewComponent], providers: [TASK_REFERENCE_CHAT_PROVIDER],
+  imports: [NgTemplateOutlet, MarkdownViewComponent, BatchPanelComponent, LoadingSurfaceComponent, WeeklyIssueViewComponent, DecisionSummaryComponent], providers: [TASK_REFERENCE_CHAT_PROVIDER],
   templateUrl: './magazine-view.html', styleUrl: './magazine-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -74,6 +77,15 @@ export class MagazineViewComponent implements OnDestroy {
   readonly closeBatch = () => this.batchTarget.set(null);
   readonly articles = signal<MagazineSummary[]>([]);
   readonly article = signal<MagazineArticle | null>(null);
+  private readonly decisionRecords = inject(DecisionRecordsService);
+  readonly decisionSources = toSignal(toObservable(this.article).pipe(
+    switchMap(article => {
+      const ids = [...new Set(article?.sources.filter(source => source.kind === 'decision').map(source => source.ref))];
+      return ids.length ? forkJoin(ids.map(id => this.decisionRecords.read(id).pipe(
+        map(record => [id, record] as const),
+      ))).pipe(map(records => new Map(records))) : of(new Map<string, DecisionRecord | null>());
+    }),
+  ), { initialValue: new Map<string, DecisionRecord | null>() });
   readonly history = signal<MagazineHistory | null>(null);
   readonly busy = signal(true);
   readonly error = signal(false);
@@ -145,7 +157,7 @@ export class MagazineViewComponent implements OnDestroy {
   ngOnDestroy(): void { this.observer?.disconnect(); }
   byline(author: MagazineAuthor): string {
     const role = author.roleId?.replace(/[-_]/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase());
-    return [author.persona || author.principal, role].filter(Boolean).join(' · ');
+    return [author.teamMember || author.principal, role].filter(Boolean).join(' · ');
   }
   authors(article: MagazineSummary): string { return article.authors.map(author => this.byline(author)).join(', '); }
   relativeTime(at: string): string {
@@ -167,7 +179,7 @@ export class MagazineViewComponent implements OnDestroy {
   }
   listLink(): string {
     const fromIssue = this.fromIssue();
-    if (fromIssue) return teamHref({ kind: 'team', personaId: 'magazine', ...fromIssue }, window.location.hash);
+    if (fromIssue) return teamHref({ kind: 'team', teamMemberId: 'magazine', ...fromIssue }, window.location.hash);
     const scope = this.scope();
     if (this.fromProjectHub() && this.scopeProject()) {
       return withProjectHubRoute(window.location.hash, scope.slice('project:'.length), 'magazine');

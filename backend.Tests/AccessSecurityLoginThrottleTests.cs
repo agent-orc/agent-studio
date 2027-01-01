@@ -580,6 +580,29 @@ public sealed class AccessSecurityLoginThrottleTests : IDisposable
     }
 
     [Fact]
+    public void Logout_during_password_verification_prevents_the_change_and_preserves_other_sessions()
+    {
+        Action? duringVerification = null;
+        var store = NewStore(verifyPassword: (password, hash) =>
+        {
+            duringVerification?.Invoke();
+            return PasswordSecretHasher.VerifyPassword(password, hash);
+        });
+        var owner = store.Bootstrap(new BootstrapRequest("owner", Password, null));
+        var principal = store.AuthenticateSession(owner.SessionToken)!;
+        var other = store.Login("owner", Password, "192.0.2.1");
+        duringVerification = () => store.Logout(principal.Session);
+
+        var error = Assert.Throws<SecurityOperationException>(() =>
+            store.ChangePassword(principal, new ChangePasswordRequest(Password, "new long pass phrase!")));
+
+        Assert.Equal(401, error.Status);
+        Assert.Null(store.AuthenticateSession(owner.SessionToken));
+        Assert.NotNull(store.AuthenticateSession(other.SessionToken));
+        Assert.Equal(principal.User.PasswordHash, store.ListUsers().Single().PasswordHash);
+    }
+
+    [Fact]
     public async Task Password_change_hash_does_not_hold_store_lock_and_wrong_password_is_throttled()
     {
         using var entered = new ManualResetEventSlim();

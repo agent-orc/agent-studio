@@ -17,6 +17,27 @@ public sealed class RemoteReviewReportEvidenceTests : IDisposable
         Path.GetTempPath(), "remote-review-evidence-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
+    public async Task Review_attempt_projects_the_settled_round_with_subjects_and_reasons()
+    {
+        Directory.CreateDirectory(_root);
+        var id = "rfi_" + new string('a', 64);
+        var claim = new ReviewFindingClaim("src/Lease.cs Renew", "Always extend", "Early exit", "src/Lease.cs:12") { Id = id };
+        var request = Request(new string('a', 40), []) with
+        {
+            FindingRound = new([claim], [new(id, "not-rechecked") { Reason = "Input limit" },
+                new("rfi_" + new string('b', 64), "addressed", "src/Other.cs:3")]),
+        };
+        await RemoteReviewReportEvidence.WriteAsync(_root, "review_repair", "subject-1", request, new string('c', 64),
+            new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc), default);
+        var attempt = Assert.Single(AgentStudio.Review.ReviewProjectionReader.Read(Job(_root), [], null).Attempts);
+        var items = attempt.FindingRechecks!;
+        Assert.Equal(2, items.Count);
+        Assert.Equal(id, items[0].Id);
+        Assert.Equal(("not-rechecked", claim.Subject, "Input limit"), (items[0].Disposition, items[0].Subject, items[0].Reason));
+        Assert.Equal("addressed", items[1].Disposition);
+    }
+
+    [Fact]
     public async Task ObservedModels_SurviveCommandEvidenceAndReceiptReplayWithoutAggregateDoubleCounting()
     {
         var frame = """
@@ -205,7 +226,11 @@ public sealed class RemoteReviewReportEvidenceTests : IDisposable
         var request = Request(new string('a', 40), []) with
         {
             SuiteSelection = new(["frontend-unit"], ["backend-routine"],
-                ["Only frontend/ changed."]) { AttemptedSuites = ["frontend-unit"] },
+                ["Only frontend/ changed."])
+                {
+                    AttemptedSuites = ["frontend-unit"],
+                    OmittedBuilds = [new("dotnet build app.sln", "No scope selects it.")],
+                },
         };
         var now = new DateTime(2026, 11, 24, 12, 0, 0, DateTimeKind.Utc);
         var file = await RemoteReviewReportEvidence.WriteAsync(_root, "selection", "subject",
@@ -213,6 +238,7 @@ public sealed class RemoteReviewReportEvidenceTests : IDisposable
         var report = await File.ReadAllTextAsync(Path.Combine(_root, file));
         Assert.Contains("Suites ran: frontend-unit", report);
         Assert.Contains("Suites omitted: backend-routine", report);
+        Assert.Contains("Build commands omitted: dotnet build app.sln: No scope selects it.", report);
         var evidence = AgentStudio.TestRuns.TaskScopedTestEvidenceReader.Read(Job(_root));
         Assert.Contains(evidence.Sources, item => item.Reason.Contains("Suites ran: frontend-unit", StringComparison.Ordinal)
             && item.Reason.Contains("Suites omitted: backend-routine", StringComparison.Ordinal));
@@ -679,6 +705,30 @@ public sealed class RemoteReviewReportEvidenceTests : IDisposable
         Assert.Null(attempt.WorkerReleaseSuperseded);
         if (expected is null)
             Assert.DoesNotContain("workerReleaseStable:", report, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Report_shows_every_raise_and_stop_of_the_review_workers_memory_limit()
+    {
+        Directory.CreateDirectory(_root);
+        var head = new string('a', 40);
+        const string raised = "2026-12-28T04:00:00Z [runner] worker-memory-throttle action=raised memoryMaxBefore=8.0GiB "
+            + "memoryMaxAfter=12.0GiB memoryAvailable=36.0GiB";
+        const string stopped = "2026-12-28T04:20:00Z [runner] worker-memory-throttle action=stopped memoryAvailable=8.0GiB";
+        var content = Encoding.UTF8.GetBytes($"{raised}\n{stopped}\n");
+        var plain = Request(head, [Command("verify-2", "candidate", head, null)]);
+        var at = new DateTime(2026, 12, 28, 5, 0, 0, DateTimeKind.Utc);
+
+        var file = await RemoteReviewReportEvidence.WriteAsync(_root, "review_memory", "subject-1",
+            plain with { Artifacts = [Artifact(ReviewArtifactNames.WorkerMemory, content, Digest(content))] },
+            new string('c', 64), at, default);
+        var without = await RemoteReviewReportEvidence.WriteAsync(_root, "review_plain", "subject-1", plain,
+            new string('c', 64), at, default);
+
+        var report = (await File.ReadAllTextAsync(Path.Combine(_root, file))).ReplaceLineEndings("\n");
+        Assert.Contains($"## Worker memory limit\n\n- {raised}\n- {stopped}\n", report, StringComparison.Ordinal);
+        Assert.DoesNotContain("## Worker memory limit",
+            await File.ReadAllTextAsync(Path.Combine(_root, without)), StringComparison.Ordinal);
     }
 
     private static ReviewCommandEvidenceDto Command(

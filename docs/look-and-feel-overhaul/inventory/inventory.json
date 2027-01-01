@@ -114,7 +114,7 @@
     "frontend/src/app/features/orchestrator/components/prompt-coverage-section/prompt-coverage-section.component.html",
     "frontend/src/app/features/orchestrator/components/prompt-review-section/prompt-review-section.component.html",
     "frontend/src/app/features/orchestrator/components/transition-rollout-panel/transition-rollout-panel.component.html",
-    "frontend/src/app/features/persona-team/persona-team-view/persona-team-view.html",
+    "frontend/src/app/features/team-member-team/team-member-team-view/team-member-team-view.html",
     "frontend/src/app/features/plan-strip/plan-strip.component.html",
     "frontend/src/app/features/project-detail/components/analysis-report-drilldown/analysis-report-drilldown.html",
     "frontend/src/app/features/project-detail/components/deploy-environment-card/deploy-environment-card.html",
@@ -378,7 +378,7 @@
     "frontend/src/app/features/access/components/access-break-glass/access-break-glass.html",
     "frontend/src/app/features/batch-gate/batch-panel/batch-panel.html",
     "frontend/src/app/features/board/components/create-task-dialog/create-task-dialog.component.html",
-    "frontend/src/app/features/persona-team/persona-team-view/persona-team-view.html",
+    "frontend/src/app/features/team-member-team/team-member-team-view/team-member-team-view.html",
     "frontend/src/app/features/project-detail/components/deploy-environment-card/deploy-environment-card.html",
     "frontend/src/app/features/project-detail/components/deployment-definition-editor/deployment-definition-editor.html",
     "frontend/src/app/features/project-detail/components/dossier-promotion-notice/dossier-promotion-notice.component.html",
@@ -477,7 +477,7 @@
     "frontend/src/app/features/cli/components/cli-console/cli-console.html",
     "frontend/src/app/features/orchestrator/components/load-distribution/load-distribution.component.html",
     "frontend/src/app/features/orchestrator/components/orchestrator-feed/orchestrator-feed.html",
-    "frontend/src/app/features/persona-team/persona-team-view/persona-team-view.html",
+    "frontend/src/app/features/team-member-team/team-member-team-view/team-member-team-view.html",
     "frontend/src/app/features/project-cycle-time/components/project-cycle-time-panel/project-cycle-time-panel.component.html",
     "frontend/src/app/features/project-detail/components/execution-assignment-card/execution-assignment-card.html",
     "frontend/src/app/features/project-detail/components/gate-economics-block/gate-economics-block.html",
@@ -606,7 +606,7 @@
    "templateUsers": 15,
    "users": [
     "frontend/src/app/app.html",
-    "frontend/src/app/features/persona-team/persona-team-view/persona-team-view.html",
+    "frontend/src/app/features/team-member-team/team-member-team-view/team-member-team-view.html",
     "frontend/src/app/features/project-detail/components/operations-security/operations-security.html",
     "frontend/src/app/features/project-detail/components/project-deploy-area/project-deploy-area.html",
     "frontend/src/app/features/project-detail/components/project-deploy-history/project-deploy-history.html",
@@ -2330,8 +2330,8 @@
     "frontend/src/app/features/dev-tools/components/tag-manager-dialog/tag-manager-dialog.component.html": 4,
     "frontend/src/app/features/task-detail/components/protocol-pane/protocol-pane/protocol-pane.component.html": 4,
     "frontend/src/app/features/orchestrator/components/prompt-admin-panel/prompt-admin-panel.component.html": 3,
-    "frontend/src/app/features/persona-team/persona-team-view/persona-team-view.html": 3,
-    "frontend/src/app/features/persona-team/weekly-issue-view/weekly-issue-view.html": 3,
+    "frontend/src/app/features/team-member-team/team-member-team-view/team-member-team-view.html": 3,
+    "frontend/src/app/features/team-member-team/weekly-issue-view/weekly-issue-view.html": 3,
     "frontend/src/app/features/project-detail/components/project-proposals-panel/project-proposals-panel.component.html": 3,
     "frontend/src/app/features/remote-hosts/components/remote-host-card/remote-host-card.html": 3,
     "frontend/src/app/features/task-detail/components/continue-round-panel/continue-mode-refusal/continue-mode-refusal.component.html": 3,
@@ -2555,8 +2555,8 @@
     "frontend/src/app/features/orchestrator/components/prompt-call-telemetry/prompt-call-telemetry.component.html": 1,
     "frontend/src/app/features/orchestrator/components/prompt-coverage-section/prompt-coverage-section.component.html": 1,
     "frontend/src/app/features/orchestrator/components/transition-rollout-panel/transition-rollout-panel.component.html": 1,
-    "frontend/src/app/features/persona-team/persona-team-view/persona-team-view.html": 1,
-    "frontend/src/app/features/persona-team/weekly-issue-view/weekly-issue-view.html": 1,
+    "frontend/src/app/features/team-member-team/team-member-team-view/team-member-team-view.html": 1,
+    "frontend/src/app/features/team-member-team/weekly-issue-view/weekly-issue-view.html": 1,
     "frontend/src/app/features/plan-strip/plan-strip.component.html": 1,
     "frontend/src/app/features/project-cycle-time/components/project-cycle-time-panel/project-cycle-time-panel.component.html": 1,
     "frontend/src/app/features/project-detail/components/analysis-report-drilldown/analysis-report-drilldown.html": 1,
@@ -2882,7 +2882,7 @@
     "frontend/src/app/features/orchestrator/components/global-orchestrator-card/global-orchestrator-card.html": 1,
     "frontend/src/app/features/orchestrator/components/orchestrator-feed/orchestrator-feed.html": 1,
     "frontend/src/app/features/orchestrator/components/orchestrator-side-sheet/orchestrator-side-sheet.component.html": 1,
-    "frontend/src/app/features/persona-team/persona-team-view/persona-team-view.html": 1,
+    "frontend/src/app/features/team-member-team/team-member-team-view/team-member-team-view.html": 1,
     "frontend/src/app/features/project-cycle-time/components/cycle-time-task-transitions/cycle-time-task-transitions.component.html": 1,
     "frontend/src/app/features/project-cycle-time/components/project-cycle-time-panel/project-cycle-time-panel.component.html": 1,
     "frontend/src/app/features/project-detail/components/deploy-actions/deploy-actions.html": 1,
@@ -3002,8 +3002,8 @@
     "frontend/src/app/features/orchestrator/components/prompt-catalogue-nav/prompt-catalogue-nav.component.scss",
     "frontend/src/app/features/orchestrator/components/prompt-meta-summary/prompt-meta-summary.component.scss",
     "frontend/src/app/features/orchestrator/components/transition-rollout-panel/transition-rollout-panel.component.scss",
-    "frontend/src/app/features/persona-team/persona-team-view/persona-team-view.scss",
-    "frontend/src/app/features/persona-team/weekly-issue-view/weekly-issue-view.scss",
+    "frontend/src/app/features/team-member-team/team-member-team-view/team-member-team-view.scss",
+    "frontend/src/app/features/team-member-team/weekly-issue-view/weekly-issue-view.scss",
     "frontend/src/app/features/project-cycle-time/components/cycle-time-transitions/cycle-time-transitions.component.scss",
     "frontend/src/app/features/project-cycle-time/components/flow-overview/flow-overview.component.scss",
     "frontend/src/app/features/project-detail/components/analysis-report-drilldown/analysis-report-drilldown.scss",
@@ -3476,32 +3476,32 @@
      "columns": "max-content 1fr"
     },
     {
-     "file": "frontend/src/app/features/persona-team/persona-team-view/persona-team-view.scss",
+     "file": "frontend/src/app/features/team-member-team/team-member-team-view/team-member-team-view.scss",
      "selector": ".team-pool",
      "columns": "repeat(4, minmax(0, 1fr))"
     },
     {
-     "file": "frontend/src/app/features/persona-team/persona-team-view/persona-team-view.scss",
+     "file": "frontend/src/app/features/team-member-team/team-member-team-view/team-member-team-view.scss",
      "selector": ".team-grid",
      "columns": "repeat(auto-fill, minmax(min(290px, 100%), 1fr))"
     },
     {
-     "file": "frontend/src/app/features/persona-team/persona-team-view/persona-team-view.scss",
+     "file": "frontend/src/app/features/team-member-team/team-member-team-view/team-member-team-view.scss",
      "selector": ".team-sheet-controls",
      "columns": "repeat(auto-fit, minmax(min(245px, 100%), 1fr))"
     },
     {
-     "file": "frontend/src/app/features/persona-team/weekly-issue-view/weekly-issue-view.scss",
+     "file": "frontend/src/app/features/team-member-team/weekly-issue-view/weekly-issue-view.scss",
      "selector": ".weekly-story",
      "columns": "auto minmax(0,1fr)"
     },
     {
-     "file": "frontend/src/app/features/persona-team/weekly-issue-view/weekly-issue-view.scss",
+     "file": "frontend/src/app/features/team-member-team/weekly-issue-view/weekly-issue-view.scss",
      "selector": ".weekly-watch>div",
      "columns": "minmax(0,2fr) minmax(0,1fr) auto"
     },
     {
-     "file": "frontend/src/app/features/persona-team/weekly-issue-view/weekly-issue-view.scss",
+     "file": "frontend/src/app/features/team-member-team/weekly-issue-view/weekly-issue-view.scss",
      "selector": ".weekly-trends",
      "columns": "repeat(auto-fit,minmax(140px,1fr))"
     },
@@ -7841,7 +7841,7 @@
    "id": "team",
    "label": "Team",
    "roots": [
-    "app-persona-team-view"
+    "app-team-member-team-view"
    ],
    "components": 2,
    "templateLines": 247,
@@ -7876,12 +7876,12 @@
    "commitsSince": 8,
    "files": {
     "templates": [
-     "frontend/src/app/features/persona-team/persona-team-view/persona-team-view.html",
-     "frontend/src/app/features/persona-team/weekly-issue-view/weekly-issue-view.html"
+     "frontend/src/app/features/team-member-team/team-member-team-view/team-member-team-view.html",
+     "frontend/src/app/features/team-member-team/weekly-issue-view/weekly-issue-view.html"
     ],
     "styles": [
-     "frontend/src/app/features/persona-team/persona-team-view/persona-team-view.scss",
-     "frontend/src/app/features/persona-team/weekly-issue-view/weekly-issue-view.scss"
+     "frontend/src/app/features/team-member-team/team-member-team-view/team-member-team-view.scss",
+     "frontend/src/app/features/team-member-team/weekly-issue-view/weekly-issue-view.scss"
     ]
    }
   },

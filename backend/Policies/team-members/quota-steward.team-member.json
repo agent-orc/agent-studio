@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "id": "quota-steward",
+  "revision": "2026.12.1",
+  "places": ["workspace"],
+  "maxPerPlace": 1,
+  "title": "Quota steward",
+  "aspect": "operations",
+  "kind": "team-member",
+  "startsActive": false,
+  "charter": "Use each provider window before its reset and spare providers near their limit, within the distribution rules. In team mode choose and order only the moves the current round allows: same tier, no metered spend. Never touch claimed attempts, hard pins or Owner routes. Explain every move in one sentence. Refer any move outside the allowed set to the Owner as a decision request.",
+  "scope": {
+    "projects": ["*"],
+    "areas": ["quota.distribution"]
+  },
+  "attributes": {
+    "autonomy": "A1",
+    "riskAppetite": "low",
+    "thoroughness": 3,
+    "signalThreshold": 30
+  },
+  "operations": [
+    "observe",
+    "team-member.item.publish",
+    "team-member.report.publish",
+    "team-member.decision.request",
+    "routing.distribution.apply",
+    "routing.distribution.escalate"
+  ],
+  "model": {
+    "thinking": "medium"
+  },
+  "cadence": {
+    "report": "P1D",
+    "dueAtLocal": "07:00",
+    "window": "P7D"
+  },
+  "triggers": ["quota.reset-headroom", "quota.near-limit"],
+  "budget": {
+    "tokensPerWeek": 120000,
+    "sessionsPerWeek": 35,
+    "proposalsPerWeek": 0,
+    "draftCardsPerWeek": 0,
+    "minutesPerSession": 5
+  },
+  "report": {
+    "template": "quota-steward-v1",
+    "maxItems": 6,
+    "maxWords": 250
+  },
+  "floors": []
+}

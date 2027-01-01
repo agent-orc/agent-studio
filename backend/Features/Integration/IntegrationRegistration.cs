@@ -20,10 +20,14 @@ internal static class IntegrationRegistration
         // AGT-3095: artifact writes refused after settlement raise one alarm per runner.
         registrations.AddSingleton<IArtifactUploadAfterSettlementAlarm>(sp =>
             sp.GetRequiredService<AgentStudio.Pipeline.PipelineHealthService>());
+        registrations.AddSingleton<IIntegrationLaneStallAlarm>(sp =>
+            sp.GetRequiredService<AgentStudio.Pipeline.PipelineHealthService>());
         registrations.AddSingleton<DeliveryIntegrationQueueBoard>();
         registrations.AddSingleton<MergeIntoDevelopRunner>();
         registrations.AddSingleton<PostMergeRunStore>();
+        registrations.AddSingleton<ProjectFaultRates>();
         registrations.AddSingleton<PostMergeGateScheduler>();
+        registrations.AddSingleton<IIntegrationBranchHistory, GitIntegrationBranchHistory>();
         registrations.AddSingleton<PostMergeIncidentService>();
         registrations.AddSingleton<PostMergeModeService>();
         // AGT-3965: fast and balanced say visibly when develop gets no post-merge runs.

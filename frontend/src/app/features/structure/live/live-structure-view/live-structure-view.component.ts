@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, afterRenderEffect, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -17,8 +18,8 @@ import { layoutLiveScene, type LiveLayout, type LiveLayoutMode } from '../live-s
 import { drawLiveMinimap, type LiveMinimapTransform } from '../live-structure.minimap';
 import { LIVE_LAYERS, buildLiveScene, diskUsed, pathOf, percent, type LiveLayer, type LiveNode, type LiveScene } from '../live-structure.model';
 import { LiveHistory, anchorOf, closestView, focusOf, jumpView, restoreAnchor, sameView } from '../live-structure.navigation';
-import { readLivePalette, type LivePalette } from '../live-structure.painter';
-import { LiveRenderer } from '../live-structure.renderer';
+import { observeLiveCanvas, readLivePalette, type LivePalette } from '../live-structure.painter';
+import { LiveRenderer, type LiveHit } from '../live-structure.renderer';
 import { LiveStructureSourcesService } from '../live-structure.sources';
 
 type Layers = Record<LiveLayer, boolean>;
@@ -34,8 +35,7 @@ const DEFAULT_LAYERS: Layers = { perf: true, network: true, storage: false, back
 @Component({
   selector: 'app-live-structure-view',
   standalone: true,
-  imports: [DisclosureMarkerComponent, LiveStructureDetailsComponent, LiveStructureJumpComponent, LiveStructureLayersComponent,
-    LiveStructureOutlineComponent, SegmentedControlComponent, StatusIndicatorComponent, StudioIconComponent],
+  imports: [AppTooltipDirective, DisclosureMarkerComponent, LiveStructureDetailsComponent, LiveStructureJumpComponent, LiveStructureLayersComponent, LiveStructureOutlineComponent, SegmentedControlComponent, StatusIndicatorComponent, StudioIconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './live-structure-view.component.html',
   styleUrl: './live-structure-view.component.scss',
@@ -54,6 +54,8 @@ export class LiveStructureViewComponent {
   /** Called with the layers and the focus whenever they change, so the host can keep them in the address. */
   readonly persist = input<((state: { layers: string; focus: string | null }) => void) | null>(null);
 
+  readonly cardHint = signal<string | null>(null);
+  private readonly canvasHint = viewChild.required('canvas', { read: AppTooltipDirective });
   readonly canvasRef = viewChild.required<ElementRef<HTMLCanvasElement>>('canvas');
   readonly stageRef = viewChild.required<ElementRef<HTMLElement>>('stage');
   readonly minimapRef = viewChild<ElementRef<HTMLCanvasElement>>('minimap');
@@ -97,6 +99,11 @@ export class LiveStructureViewComponent {
     return this.built.scene;
   });
   readonly selectedNode = computed(() => { const id = this.selected(); return id ? this.scene().byId.get(id) ?? null : null; });
+  readonly showVmStorage = computed(() => {
+    const node = this.selectedNode();
+    return this.phone() && this.sheet() === 'open' && this.panelTab() === 'details' && node?.kind === 'service'
+      && node.parent?.kind === 'vm' && node.parent.children.some(child => child.kind === 'disk');
+  });
   readonly selectedLinkModel = computed(() => { const id = this.selectedLink(); return id ? this.scene().links.find(link => link.id === id) ?? null : null; });
   readonly levelName = computed(() => LIVE_LEVELS[this.level() - 1]);
   readonly activeLayers = computed(() => LIVE_LAYERS.filter(layer => this.layers()[layer.id]).map(layer => layer.id).join(','));
@@ -152,34 +159,30 @@ export class LiveStructureViewComponent {
     });
     effect(() => { const scene = this.scene(), mode = this.mode(); untracked(() => this.applyScene(scene, mode)); });
     effect(() => { this.layers(); this.order(); this.selected(); this.selectedLink(); untracked(() => this.invalidate()); });
+    // Crossing a card boundary on the same canvas fires no mouseenter.
+    afterRenderEffect(() => {
+      const hint = this.canvasHint();
+      hint.hide();
+      if (this.cardHint()) hint.scheduleShow();
+    });
     afterNextRender(() => {
       const canvas = this.canvasRef().nativeElement, stage = this.stageRef().nativeElement;
       // Without a 2D context (a browser without canvas, a test DOM) the outline and the card details still work.
       if (!canvas.getContext?.('2d') || typeof ResizeObserver === 'undefined' || typeof matchMedia === 'undefined') return;
       this.renderer = new LiveRenderer(canvas, this.camera);
-      const motion = matchMedia('(prefers-reduced-motion: reduce)');
-      const palette = (): void => {
-        this.camera.reduced = motion.matches;
+      const disconnect = observeLiveCanvas(stage, this.element.nativeElement, reduced => {
+        this.camera.reduced = reduced;
         this.palette = readLivePalette(this.element.nativeElement);
         this.renderer!.setPalette(this.palette);
         this.invalidate();
-      };
-      palette();
-      motion.addEventListener('change', palette);
-      // The theme is an attribute of the document; the canvas reads its colours again when it changes.
-      const theme = new MutationObserver(palette);
-      theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-studio-theme', 'class', 'style'] });
-      const resize = new ResizeObserver(() => this.measure());
-      resize.observe(stage);
-      resize.observe(this.element.nativeElement);
+      }, () => this.measure());
       const detach = attachLiveGestures(canvas, this.camera, {
         tap: (x, y, double) => this.onTap(x, y, double),
-        hover: (x, y) => this.onHover(x, y),
-        leave: () => { if (this.hover || this.hoverLink) { this.hover = null; this.hoverLink = null; canvas.dataset['pointing'] = 'false'; this.invalidate(); } },
+        hover: (x, y) => this.setHover(this.renderer?.pick(x, y, this.state()) ?? null),
+        leave: () => this.setHover(null),
         changed: () => this.invalidate(),
       });
-      void document.fonts?.ready.then(palette);
-      destroyRef.onDestroy(() => { detach(); resize.disconnect(); theme.disconnect(); motion.removeEventListener('change', palette); });
+      destroyRef.onDestroy(() => { detach(); disconnect(); });
       this.measure();
     });
   }
@@ -192,9 +195,15 @@ export class LiveStructureViewComponent {
     if (!width || !height || !this.renderer) return;
     this.mode.set(phone || width / height < 0.82 ? 'tall' : 'wide');
     // The way back and the jump field lie over the top of the plan, the level read-out over its foot.
-    this.camera.measure(width, height, { left: 0, top: 44, right: 0, bottom: 48 }, true);
+    // The phone sheet changes the stage height after selection. Keep the
+    // world centre in the remaining space and reveal the selection there.
+    const sheetResize = phone && this.camera.width === width && this.camera.height !== height;
+    const docked = phone && this.sheet() === 'open';
+    this.camera.measure(width, height, { left: 0, top: this.showVmStorage() ? 56 : 44, right: 0, bottom: docked ? 0 : 48 }, !sheetResize);
     this.renderer.resize(width, height);
     this.applyScene(this.scene(), this.mode());
+    const selected = this.selected();
+    if (sheetResize && docked && selected) this.reveal(selected);
   }
 
   /**
@@ -276,15 +285,15 @@ export class LiveStructureViewComponent {
   private state(): Parameters<LiveRenderer['pick']>[2] {
     return { layers: this.layers(), order: this.order(), selected: this.selected(), selectedLink: this.selectedLink(), hover: this.hover, hoverLink: this.hoverLink };
   }
-  private onHover(x: number, y: number): void {
-    const hit = this.renderer?.pick(x, y, this.state()) ?? null;
+  private setHover(hit: LiveHit | null): void {
+    this.cardHint.set(hit?.card ?? null);
     const node = hit?.node ?? null, link = hit?.link ?? null;
-    this.canvasRef().nativeElement.title = hit?.card ?? '';
     if (node === this.hover && link === this.hoverLink) return;
     this.hover = node; this.hoverLink = link;
     this.canvasRef().nativeElement.dataset['pointing'] = String(!!hit);
     this.invalidate();
   }
+
   private onTap(x: number, y: number, double: boolean): void {
     const hit = this.renderer?.pick(x, y, this.state()) ?? null;
     if (hit?.card) { this.openCard(hit.card); return; }

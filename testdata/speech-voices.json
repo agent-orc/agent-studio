@@ -1,0 +1,13 @@
+{
+  "about": "The voices a member can have (AGT-5611) and the voice of each role until the team file names another one. SpeechVoices and RoundVoice of the server and the voices of the page \"Look and voice\" are checked against this file.",
+  "voices": ["Achernar", "Achird", "Algenib", "Algieba", "Alnilam", "Aoede", "Autonoe", "Callirrhoe", "Charon", "Despina", "Enceladus", "Erinome", "Fenrir", "Gacrux", "Iapetus", "Kore", "Laomedeia", "Leda", "Orus", "Puck", "Pulcherrima", "Rasalgethi", "Sadachbia", "Sadaltager", "Schedar", "Sulafat", "Umbriel", "Vindemiatrix", "Zephyr", "Zubenelgenubi"],
+  "roles": {
+    "chief-of-staff": "Gacrux",
+    "release-manager": "Fenrir",
+    "deployment-hosting": "Algenib",
+    "quality-lead": "Kore",
+    "review-lead": "Sulafat",
+    "cost-controller": "Schedar",
+    "documentation-editor": "Charon"
+  }
+}

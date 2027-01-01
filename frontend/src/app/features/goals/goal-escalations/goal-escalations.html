@@ -1,0 +1,25 @@
+@if (escalations().length || showEmpty()) {
+  <section class="escalations" [attr.aria-labelledby]="headingId()" data-testid="goal-escalations">
+    <h3 class="studio-label" [id]="headingId()">Hard-limit escalations</h3>
+    @if (escalations().length) {
+      <ul class="escalations__list">
+        @for (decision of escalations(); track decision.id) {
+          <li class="escalations__item" [attr.data-testid]="'goal-escalation-' + decision.id">
+            <div class="escalations__line">
+              <app-status-indicator tone="danger" label="Owner decides" detail="A hard limit conflicts with other work" [compact]="true" />
+              <span class="escalations__id">{{ decision.id }}</span>
+              <span class="escalations__question">{{ decision.question }}</span>
+            </div>
+            <p class="escalations__recommendation" [attr.data-testid]="'goal-escalation-recommended-' + decision.id">
+              Recommended: <strong>{{ decision.choice }}</strong>. The other option: {{ alternative }}.
+            </p>
+            <p class="escalations__fine">Open since {{ decision.atUtc | date: 'EEE d MMM, HH:mm' }}. Without an answer, nothing changes.</p>
+            <a class="escalations__link" [href]="'#/decisions/' + decision.id" [attr.data-testid]="'goal-escalation-open-' + decision.id">Answer in the Decision Desk</a>
+          </li>
+        }
+      </ul>
+    } @else {
+      <p class="escalations__fine" data-testid="goal-escalations-none">None. A hard-limit escalation would stand first in this list.</p>
+    }
+  </section>
+}

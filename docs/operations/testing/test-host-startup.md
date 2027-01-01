@@ -39,6 +39,25 @@ hosts whose environment is `Test` or `Testing`.
 host with each hosted-service start, named sweep, and startup phase. Use an
 isolated directory per test process when measuring startup.
 
+For production timing and the work that must precede the first pickup, follow
+[API startup phases](../studio-host-tools.md#api-startup-phases). A minimal host
+can hold the first publication to exercise a cold read or restored board.
+A full host runs the deferred queue after `ApplicationStarted`. Await
+`StartupRepairAdmission.Drained` before asserting the outcome of a report.
+
+## Stand-in provider sign-ins
+
+`TestTempRoot.Redirect()` also calls `TestProviderHome.Install()`. It creates
+`<suite-root>/provider-home` with 16 stand-in Codex sign-ins
+(`.codex-sign-ins/1` to `.codex-sign-ins/16`) and an empty `.claude` folder, and
+points `CODEX_HOME` and `CLAUDE_CONFIG_DIR` there. Child processes inherit both
+variables, and the folder disappears with the suite root. A test must not rely
+on a sign-in of the machine: `~/.codex` and `~/.claude` can be missing, and
+their locks belong to real work. A test that needs one of the variables unset or
+different sets it for itself and restores the old value. The opt-in billable
+test `Billable_codex_capture_replays_after_a_lost_ack` takes the real Codex
+folder from `STUDIO_CODEX_LEDGER_HOME`.
+
 ## Local state isolation and startup cost
 
 The module initializer calls `TestTempRoot.Redirect()` before resolving any

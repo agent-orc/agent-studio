@@ -22,7 +22,9 @@
                   <button type="button" [disabled]="saving() === item.id" (click)="returnToPrimary(item)">Return to primary</button>
                 </div>
               } @else {
-                <button type="button" disabled title="The selection policy controls quota and health returns">Return to primary</button>
+                <span tabindex="0" appTooltip="The selection policy controls quota and health returns">
+                  <button type="button" disabled>Return to primary</button>
+                </span>
                 <span>Returns when the selection policy allows it.</span>
               }
             </article>

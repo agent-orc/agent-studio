@@ -78,6 +78,8 @@ def collect(results):
     article = checks["Article"](source)
     workbench = json.loads((dossier / "workbench.json").read_text())
     entry = "docs/portable-skill-library/index.html"
+    count = len(workbench["implementationTasks"])
+    sources = ", ".join(workbench["sourceTaskKeys"])
 
     # Copy only this Dossier, preserving its canonical repository-relative identity.
     snapshot = results / "dossier"
@@ -90,7 +92,7 @@ def collect(results):
         shutil.copyfile(dossier / name, results / name)
     readable = ReadableArticle(source)
     (results / "report.md").write_text(
-        f"Canonical repository Dossier: `{entry}`. Complete readable article, including all thirteen prompts.\n\n"
+        f"Canonical repository Dossier: `{entry}`. Complete readable article, including all {count} entry briefs.\n\n"
         + "".join(readable.parts).strip() + "\n")
     sections = [f"# Required Dossier sections\n\nCanonical source: `{entry}`. Verbatim HTML text extracts.\n"]
     for key in ("alternatives", "recommendation", "evidence", "open-decisions"):
@@ -108,21 +110,26 @@ def collect(results):
         cards.append(card)
         (card_dir / f"{task['id']}.md").write_text(card)
     (results / "implementation-cards.md").write_text("".join(cards))
-    review = [f"# {task_key}: review entry\n\nSource card: AGT-4032. Canonical Dossier: `{entry}`.\n\n",
+    review = [f"# {task_key}: review entry\n\nSource cards: {sources}. Canonical Dossier: `{entry}`.\n\n",
               "The required content is reproduced below in small, individually inspectable files. "
-              "The complete HTML and descriptor also contain all four sections and thirteen full prompts.\n\n",
+              f"The complete HTML and descriptor also contain all four sections and {count} full entry briefs.\n\n",
               "## Required content\n\n| Section | Actual text | Characters |\n| --- | --- | ---: |\n"]
     for key in ("alternatives", "recommendation", "evidence", "open-decisions"):
         review.append(f"| {key} | [Read section](sections/{key}.md) | {len(article.sections[key].strip())} |\n")
-    review.append("\n## Complete card sequence\n\n| Id | Title and full prompt | dependsOn |\n| --- | --- | --- |\n")
+    review.append("\n## Slice status\n\n| Slice | Status | Open entries |\n| --- | --- | --- |\n")
+    for item in workbench["deliveredSlices"]:
+        review.append(f"| {item['id']} {item['title']} | {item['status']} | {', '.join(item['openEntries']) or 'none'} |\n")
+    review.append("\n## Open entries\n\n| Id | Title and full brief | dependsOn |\n| --- | --- | --- |\n")
     for task in workbench["implementationTasks"]:
         review.append(f"| {task['id']} | [{task['title']}](cards/{task['id']}.md) | {', '.join(task['dependsOn']) or 'none'} |\n")
     review.append("\n[Complete HTML](report.html), [readable report](report.md), [descriptor](workbench.json), "
                   "[requirement map](review-map.md), [verification](verification.json), "
                   "[file hashes](review-manifest.json).\n\n"
-                  "The decisions remain recommendations. This repair restores reviewable concept content; "
-                  "it does not implement the thirteen proposed product slices.\n")
+                  "SL-D1 to SL-D10 stay decided; the open questions carry recommendations. "
+                  "This delivery changes only the Dossier and implements no entry.\n")
     (results / "review-entry.md").write_text("".join(review))
+    chain = "; ".join(f"{t['id']} after {', '.join(t['dependsOn'])}" for t in workbench["implementationTasks"] if t["dependsOn"])
+    totals = {k: sum(1 for i in workbench["deliveredSlices"] if i["status"] == k) for k in ("delivered", "partly", "open")}
     deliverables = f"""# Deliverables
 
 <!-- agent-studio:concept-dossier -->
@@ -132,26 +139,23 @@ def collect(results):
 <!-- /agent-studio:concept-dossier -->
 
 The repository Dossier is canonical. Status: decision-pending; phase: decision-ready.
-All eight brief topics, four marked required sections, ten recommended decisions
-and thirteen complete implementation cards are present. The dependency chain is
-SL-1 -> SL-2 -> SL-3 -> SL-4 -> SL-5 -> SL-6 -> SL-7 -> SL-8 -> SL-9 -> SL-10 -> SL-11 -> SL-12 -> SL-13.
+SL-1 to SL-13 compared with develop: {totals['delivered']} delivered, {totals['partly']} partly, {totals['open']} open.
+{count} open entries, each with a full brief; ordered dependencies: {chain}.
 
-- [Complete readable Dossier](report.md): all analysis and every full card prompt.
-- [Review entry](review-entry.md): required sections and full card sequence with individual file links.
+- [Complete readable Dossier](report.md): all analysis and every full entry brief.
+- [Review entry](review-entry.md): required sections, slice status and entries with individual file links.
 - [HTML entrypoint](report.html): byte-identical to the canonical entrypoint.
 - [Required sections](required-sections.md): actual text, with contract markers.
-- [All implementation cards](implementation-cards.md): complete prompts and dependency arrays.
-- [Descriptor](workbench.json): authoritative metadata and implementationTasks array.
-- [Review map](review-map.md): every requirement and all nine AGT-3465 predecessor slices.
+- [All implementation entries](implementation-cards.md): complete briefs and dependency arrays.
+- [Descriptor](workbench.json): authoritative metadata, deliveredSlices and implementationTasks.
+- [Review map](review-map.md): slice status table, entries, open questions and AGT-3465 mapping.
 - [Canonical snapshot](dossier/index.html): byte-identical copies of every Dossier file.
 - [Verification](verification.json): structure, links, arithmetic and collected-byte checks.
 - [File manifest](review-manifest.json): canonical identity, sizes and SHA-256 hashes.
 - [Initial delivery check](verification-before.json): observed collection state before packaging.
 
-The Dossier and its documentation-index entry change in the repository. Product source and
-configuration are untouched. Document verification does not establish skill
-effectiveness, live CLI transport or operator approval. External source links
-refer to the repository or official documentation; those sources are not bundled.
+Only files under docs/portable-skill-library/ change. Document verification does not establish
+skill effectiveness, live CLI transport or operator approval.
 """
     if (results / "checks.md").exists():
         deliverables += "\n[Run verification](checks.md) records the build, focused tests, guards and lint.\n"
@@ -170,9 +174,9 @@ refer to the repository or official documentation; those sources are not bundled
 - Path: `{entry}`
 <!-- /agent-studio:concept-dossier -->
 
-Source card: AGT-4032. The collected report contains the complete Dossier and all thirteen card prompts.
-deliverables.md and review-entry.md index the canonical snapshot, individual section extracts,
-all full card prompts, verification.json and review-manifest.json.
+Source cards: {sources}. The collected report contains the complete Dossier and all {count} entry briefs.
+deliverables.md and review-entry.md index the canonical snapshot, section extracts,
+all full entry briefs, verification.json and review-manifest.json.
 Status decision-pending; phase decision-ready. No operator approval is claimed.
 """
     # Task evidence stays entirely inside the explicitly supplied results directory.
@@ -187,7 +191,7 @@ Status decision-pending; phase decision-ready. No operator approval is claimed.
                 "bytes": path.stat().st_size,
                 "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             }
-    manifest = {"sourceTaskKey": "AGT-4032", "deliveryTaskKey": task_key, "canonicalEntrypoint": entry,
+    manifest = {"sourceTaskKeys": workbench["sourceTaskKeys"], "deliveryTaskKey": task_key, "canonicalEntrypoint": entry,
                 "dossierUpdatedAt": workbench["updatedAt"], "files": files,
                 "limits": "Collected bytes verified locally; later reviewer ingestion and approval are not claimed."}
     (results / "review-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")

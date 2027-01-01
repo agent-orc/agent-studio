@@ -1,0 +1,36 @@
+/* HoverInspectorDirective portals this host into the body overlay root and
+   sets left/top; it stays inside the viewport at every width. */
+:host {
+  position: fixed;
+  top: 0;
+  left: -9999px;
+  display: block;
+  box-sizing: border-box;
+  width: 360px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  margin: var(--studio-spacing-0);
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-compat-radius-3);
+  background: var(--studio-bg-surface);
+  box-shadow: var(--elevation-popover);
+  color: var(--studio-fg);
+  font-size: var(--studio-compat-type-6);
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+:host(:focus) {
+  outline: none;
+}
+
+:host(:focus-visible) {
+  box-shadow: var(--elevation-popover), var(--studio-control-focus-ring);
+}
+
+.hip__status {
+  margin: var(--studio-spacing-0);
+  color: var(--studio-fg-dim);
+}

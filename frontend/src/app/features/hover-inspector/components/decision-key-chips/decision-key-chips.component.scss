@@ -1,0 +1,37 @@
+:host {
+  display: block;
+}
+
+.dkc {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--studio-spacing-1) var(--studio-spacing-2);
+  font-size: var(--studio-font-size-sm);
+}
+
+.dkc__label {
+  color: var(--studio-fg-dim);
+}
+
+.dkc__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-1);
+  margin: var(--studio-spacing-0);
+  padding: var(--studio-spacing-0);
+  list-style: none;
+}
+
+.dkc__key {
+  color: var(--studio-link-ink);
+  font-family: var(--font-mono);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: help;
+
+  &:hover,
+  &:focus-visible {
+    text-decoration-style: solid;
+  }
+}

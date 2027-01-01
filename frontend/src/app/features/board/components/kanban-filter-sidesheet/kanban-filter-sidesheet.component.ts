@@ -14,10 +14,11 @@ import { NgTemplateOutlet } from '@angular/common';
 import { ClientSummary, TagRegistryEntry } from '../../../../models/task.model';
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
 import { BoardFiltersService, type EnvironmentCardFilter } from '../../state/board-filters.service';
-import { TypeFilterOption } from '../filters-dropdown/filters-dropdown.component';
 
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import { SidesheetComponent } from '@studio/ui/components/sidesheet/sidesheet.component';
+import type { IconName } from '../../../../models/icon-name';
+import { IconComponent } from '../../../../components/icon/icon.component';
 /**
  * VS Code-style right-edge sidesheet that hosts the board's search box and
  * faceted filters in one place. The board reflows live as the user types
@@ -37,10 +38,21 @@ import { SidesheetComponent } from '@studio/ui/components/sidesheet/sidesheet.co
  * of truth per ADR-0034 - `App` only re-exposes it - and routing a boolean
  * through the shell would grow an already over-budget `app.ts`.
  */
+/** One task-type filter chip. */
+export interface TypeFilterOption {
+  /** Backend-side value, e.g. `bug`, `feature`, `chore`. */
+  value: string;
+  /** Visible chip label, e.g. `Bugs`. */
+  label: string;
+  icon: IconName;
+  /** CSS modifier suffix (`bug` / `feature` / `chore`). */
+  kind: string;
+}
+
 @Component({
   selector: 'app-kanban-filter-sidesheet',
   standalone: true,
-  imports: [TooltipDirective, SidesheetComponent, NgTemplateOutlet],
+  imports: [IconComponent, TooltipDirective, SidesheetComponent, NgTemplateOutlet],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './kanban-filter-sidesheet.component.html',
   styleUrl: './kanban-filter-sidesheet.component.scss',

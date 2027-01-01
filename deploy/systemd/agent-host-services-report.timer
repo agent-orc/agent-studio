@@ -1,0 +1,12 @@
+# AGT-5350: report the Studio host's services shortly after each boot and then
+# every 15 minutes, so the operations page shows the current state.
+[Unit]
+Description=Agent Studio host service report after boot and every 15 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=15min
+Unit=agent-host-services-report.service
+
+[Install]
+WantedBy=timers.target

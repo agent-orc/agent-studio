@@ -1,0 +1,10 @@
+/* TM-5: a retired or unavailable member named in the draft puts the
+   library's recipient chip in the warning tone (concept cases W2 and W10). */
+:host ::ng-deep .sheet__composer.is-recipient-warning .recipient-chip {
+  border-color: var(--studio-accent-warn);
+  background: color-mix(in srgb, var(--studio-accent-warn) 12%, transparent);
+}
+
+:host ::ng-deep .sheet__composer.is-recipient-warning .recipient-chip__reason {
+  color: var(--studio-accent-warn-strong);
+}

@@ -292,13 +292,16 @@ public sealed class NetworkedEdgeHardeningOwnHostTests : NetworkedEdgeHardeningT
         }
 
         // An unreadable security state throws inside the endpoint, so the
-        // exception handler writes the 500.
+        // exception handler writes the 500. A state damaged before the start
+        // without a good copy stops the start (AGT-5348), so the damage happens
+        // after it, before the store's first read.
         var broken = Path.Combine(_workspace, "broken");
-        Directory.CreateDirectory(Path.Combine(broken, ".security"));
-        File.WriteAllText(Path.Combine(broken, ".security", "access-state.json"), "{ not json");
         using (var factory = BuildFactory(repository: broken))
         {
             using var client = NewClient(factory);
+            var store = factory.Services.GetRequiredService<AccessSecurityStore>();
+            store.ResetForTests();
+            File.WriteAllText(Path.Combine(store.SecurityFolder, "access-state.json"), "{ not json");
             using var failed = await client.GetAsync("/api/auth/status");
             Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
             Assert.Contains("An unexpected server error occurred.", await failed.Content.ReadAsStringAsync());
@@ -468,6 +471,9 @@ public sealed class NetworkedEdgeHardeningOwnHostTests : NetworkedEdgeHardeningT
         using var read = await SendAsync(client, HttpMethod.Get, "/api/auth/session", login.SessionToken, "https://other.studio.test", fetchSite: "cross-site");
         Assert.Equal(HttpStatusCode.OK, read.StatusCode);
 
+        using (var confirmed = new HttpRequestMessage(HttpMethod.Post, "/api/auth/runner-enrollments") { Content = JsonContent.Create(enrollment) })
+            factory.Services.GetRequiredService<AccessSecurityStore>().Admit(
+                await StepUpPurposeRequest.ResolveAsync(await StepUpTestSupport.PurposeOf(confirmed), default));
         using var created = await SendAsync(client, HttpMethod.Post, "/api/auth/runner-enrollments", login.SessionToken, Studio, csrf: login.CsrfToken, body: enrollment);
         created.EnsureSuccessStatusCode();
         var code = (await created.Content.ReadFromJsonAsync<OneTimeEnrollmentResponse>())!.EnrollmentCode;
@@ -574,6 +580,41 @@ public sealed class NetworkedEdgeHardeningOwnHostTests : NetworkedEdgeHardeningT
             Assert.Equal(HttpStatusCode.Unauthorized, await LoginAsync(spoofing, $"198.51.100.{attempt + 20}", "wrong password phrase"));
         Assert.Equal((HttpStatusCode)429, await LoginAsync(spoofing, "198.51.100.99", Password));
     }
+
+    /// <summary>
+    /// AGT-5030: in k3s the ingress controller gets a pod address from the pod
+    /// network, so the trusted proxy is a CIDR range. A peer inside the range
+    /// forwards the client address; a peer outside it cannot.
+    /// </summary>
+    [Fact]
+    public async Task Trusted_proxy_range_forwards_the_client_address_from_any_peer_in_the_range()
+    {
+        using (var ingress = BuildPodNetworkFactory("10.42.7.19", "pod-network"))
+        {
+            using var client = NewClient(ingress);
+            ingress.Services.GetRequiredService<AccessSecurityStore>().Bootstrap(new BootstrapRequest("first.owner", Password, null));
+            for (var attempt = 0; attempt < 10; attempt++)
+                Assert.Equal(HttpStatusCode.Unauthorized, await LoginAsync(client, "198.51.100.7", "wrong password phrase"));
+            Assert.Equal((HttpStatusCode)429, await LoginAsync(client, "198.51.100.7", Password));
+            Assert.Equal(HttpStatusCode.OK, await LoginAsync(client, "198.51.100.8", Password));
+        }
+
+        using var outside = BuildPodNetworkFactory("10.43.0.5", "outside-range");
+        using var spoofing = NewClient(outside);
+        outside.Services.GetRequiredService<AccessSecurityStore>().Bootstrap(new BootstrapRequest("first.owner", Password, null));
+        for (var attempt = 0; attempt < 10; attempt++)
+            Assert.Equal(HttpStatusCode.Unauthorized, await LoginAsync(spoofing, $"198.51.100.{attempt + 20}", "wrong password phrase"));
+        Assert.Equal((HttpStatusCode)429, await LoginAsync(spoofing, "198.51.100.99", Password));
+    }
+
+    /// <summary>The networked host with the k3s pod range as its only trusted proxy, seen from <paramref name="remoteIp"/>.</summary>
+    private WebApplicationFactory<Program> BuildPodNetworkFactory(string remoteIp, string repository)
+        => BuildFactory(remoteIp: remoteIp, repository: Path.Combine(_workspace, repository))
+            .WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Security:TrustedProxyAddresses"] = "10.42.0.0/16",
+                })));
 
     private WebApplicationFactory<Program> BuildFactory(
         string? remoteIp = null, bool previewUpstream = false, string? projectPath = null, string? repository = null,

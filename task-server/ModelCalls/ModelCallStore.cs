@@ -46,6 +46,7 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                     + (version < 3 ? ModelCallSchema.AddPricingFacts : "")
                     + (version < 6 ? ModelCallSchema.AddReconciliation : "")
                     + (version < 7 ? ModelCallSchema.AddExplorer : "")
+                    + ModelCallSchema.TeamMemberNames
                     + $"PRAGMA user_version = {ModelCallSchema.Version};";
                 await command.ExecuteNonQueryAsync(ct);
                 transaction.Commit();
@@ -409,7 +410,7 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
 
             var coverageSnapshot = explorer is null ? null
                 : await ReadExplorerCoverageAsync(connection, transaction, project, explorer, fromMs, untilMs,
-                    filteredCalls, WindowCommand, run is null && explorer.Bucket is null && explorer.Series,
+                    filteredCalls, WindowCommand, run is null && explorer.Bucket is null && explorer.Series is true,
                     ct);
 
             var totals = await ReadWindowTotalsAsync(WindowCommand, filteredCalls, ct);
@@ -594,12 +595,12 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
             await using var connection = await OpenReadAsync(ct);
             if (connection is null)
             {
-                CheckedSnapshot(new(Snapshot: snapshot), 0, 0);
+                CheckedSnapshot(new() { Snapshot = snapshot }, 0, 0);
                 return null;
             }
             using var transaction = snapshot is null ? null : connection.BeginTransaction(deferred: true);
             if (transaction is not null)
-                await ReadExplorerSnapshotAsync(connection, transaction, project, new(Snapshot: snapshot), ct);
+                await ReadExplorerSnapshotAsync(connection, transaction, project, new() { Snapshot = snapshot }, ct);
             await using var command = Command(connection, transaction, $"""
                 SELECT c.id, c.card, c.task_id, c.run, c.ordinal, c.happened_at_ms,
                        (EXISTS(SELECT 1 FROM model_call_alias a WHERE a.call_id = c.id)
@@ -627,7 +628,7 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                 ("$usage", usageRevision), ("$price", priceRevision));
             await using var row = await command.ExecuteReaderAsync(ct);
             if (!await row.ReadAsync(ct)) return null;
-            var oneShot = String(row, 36) is { } source ? JsonSerializer.Deserialize<OneShotCallSource>(source) : null;
+            var oneShot = String(row, 36) is { } source ? JsonSerializer.Deserialize<OneShotCallSource>(source, OneShotSourceJson) : null;
             var aliased = row.GetBoolean(6) || oneShot is not null;
             var kind = row.GetString(7);
             var wait = row.IsDBNull(21) ? null : new ModelCallWaitEvidence(row.GetString(21), row.GetString(22), row.GetString(23));

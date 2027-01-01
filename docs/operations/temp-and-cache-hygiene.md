@@ -65,11 +65,12 @@ touched. It points `TMPDIR`, `TMP` and `TEMP` - the variables
 
 so the several hundred fixtures that build their paths from
 `Path.GetTempPath()` land inside that directory instead of beside it. The
-directory is removed at process exit, and any suite root a *killed* host left
-behind is swept by the next test process once it is older than six hours - by
-name shape (`ats-` plus eight hex characters), so nothing else in the base
-directory is ever a candidate. A crashed run therefore costs one entry under
-`/tmp`, not a hundred.
+host tries to remove its directory at process exit. A killed host can miss
+this callback. The full check owns a separate directory for each command and
+removes it after reading its output and reports, including on a failed test.
+In a shared base directory the next test host sweeps suite roots older than
+six hours. It checks both the exact name (`ats-` plus eight hex characters) and
+the exclusive handle on `.active` so a long-running suite keeps its files.
 
 ### The suite root is bounded in length
 
@@ -162,6 +163,19 @@ six-hour sweep. A verify command avoids it up front:
 `MSBUILDDISABLENODEREUSE=1` and `-nodeReuse:false` are already part of the
 review attempt environment and of the frozen plan.
 
+### Test-host Git checkouts
+
+Saving a repository URL can start a background checkout. In backend HTTP tests
+that only pass repository identity to another service, call
+`builder.WithoutAutomaticCheckout()` in the test host setup. For checkout
+behavior, seed a local origin. A retry test that needs a missing repository
+can use `builder.UseMissingLocalOrigin()`.
+
+The backend test host checks clone requests at `GitProcessBoundary` before Git
+starts. It reports the remote address even when the checkout runs in the
+background. Local paths, loopback Git fixtures and registered addresses routed
+to local transports can exercise the real checkout path.
+
 ### Provider CLIs are stubbed below the suite root (AGT-3087)
 
 Services built without `ClaudeCli:Path` fall back to the bare name `claude`,
@@ -181,8 +195,9 @@ directory first on the process `PATH`:
   stderr and exits 1.
 
 An explicitly configured `ClaudeCli:Path` (a `StubCli` script,
-`fake-cli.mjs`) is not affected. `CLAUDE_CONFIG_DIR` is left alone. To keep
-the invocation log after the suite root is deleted, set
+`fake-cli.mjs`) is not affected. `Redirect()` also points `CODEX_HOME` and
+`CLAUDE_CONFIG_DIR` at [stand-in sign-ins](testing/test-host-startup.md#stand-in-provider-sign-ins)
+below the suite root. To keep the invocation log after the suite root is deleted, set
 `AGENT_STUDIO_TEST_CLI_GUARD_LOG` to an absolute directory outside it. The
 tripwire `TestCliGuardTests.No_claude_transcript_carries_the_suite_root_token`
 fails when a transcript folder carries this host's `ats-<token>`. Clean up the
@@ -222,10 +237,20 @@ older than 72 hours are swept hourly (`ReviewWorkspaceRetention`).
 ## 2a. Coding workers: private temp and compiler CPU accounting (AGT-4745)
 
 With SDK 10.0.301 on Linux, builds with distinct `TMPDIR` values can still
-connect to the same `VBCSCompiler` pipe. The coding worker and its CLI receive
-`UseSharedCompilation=false`, so each build starts its own compiler process
-inside the worker's cgroup. Coding teardown skips the shared compiler endpoint
-when it asks the SDK to stop build servers.
+connect to the same `VBCSCompiler` pipe. AGT-5219 assigns each Linux coding
+attempt a random `SharedCompilationId` and sets `UseSharedCompilation=true`
+at both the worker and CLI boundaries. The first build starts the compiler
+inside that worker's cgroup, where subsequent builds reuse it. Older specs
+without an ID and non-Linux workers disable shared compilation. The runner
+reaps only the compiler with the attempt's exact pipe name and user before
+writing the result, with slot cleanup covering interrupted workers. SDK
+shutdown still skips the shared default compiler endpoint.
+
+`agent-check verify` reuses this compiler and starts no other build server.
+After the build it stops the compiler if less than 30 % of the memory of the
+host or of a limited cgroup above the check is free. The build step of the
+receipt shows `compiler` (`new`, `kept`, `stopped`) and `freeMemoryShare`.
+Without an attempt-owned ID it builds with `--disable-build-servers`.
 
 The runner starts each coding worker with `TMPDIR=/tmp/cw-<12 hex>`, a short
 path based on the worker directory digest that leaves room for Unix socket
@@ -342,6 +367,49 @@ AGT-3078 (12.10.2026): before this fix, the delete stopped at the read-only pack
 files, so every dispatch left its full fetched pack behind - 681 folders and
 56.2 GiB on the Stable host, 36 GiB of it from one day.
 
+## 5. Shared project repositories: one pack, no interrupted transfers
+
+Every project has one shared repository per host, `$RUNNER_WORKDIR/<project>/repo`,
+and all task worktrees of the project use its objects. Each fetch can add a
+pack that repeats existing objects, and a killed transfer leaves a `tmp_pack_*`
+file. On 27.12.2026 runner-01 held 4.7 GB for a project whose complete pack
+has 0.35 GB.
+
+`runner/SharedRepositoryMaintenance.cs` (AGT-5445) cleans them. It runs in the
+coding daemon after the salvage and worktree sweep: five minutes after start,
+then every `RUNNER_SALVAGE_SWEEP_HOURS`, and only with
+`RUNNER_SALVAGE_RETENTION=apply`. It does not need the Task Server.
+
+| Step | When | What |
+|---|---|---|
+| Remove interrupted transfers | Every sweep | Deletes `tmp_pack_*`, `tmp_idx_*` and `tmp_rev_*` in `objects/pack` whose last write is older than one hour |
+| `git gc --prune=2.weeks.ago` | At most once in 24 hours, with more than 10 packs or more than 3000 loose objects | Two threads, 256 MB window memory per thread, `nice -n 15` on Linux, stopped after 30 minutes |
+
+Refs, remotes and worktrees stay. `gc.worktreePruneExpire=never` keeps the
+metadata of every worktree, and unreachable objects survive for two weeks. The
+deletion holds the repository gate that preparation and saving use. `git gc`
+holds it only until its process has started, so a card never waits for it.
+
+The start time of the last `git gc` per repository is written to
+`$RUNNER_STATE_DIR/shared-repository-maintenance.json` before the run. A
+restart, a failure or a timeout therefore does not repeat it within 24 hours.
+
+Each action writes one line:
+
+```text
+shared-repository-maintenance project=PROJ-002 action=gc reason=completed packsBefore=17 packsAfter=1 bytesBefore=... bytesAfter=... seconds=...
+```
+
+| `action` | `reason` |
+|---|---|
+| `remove-temp` | `interrupted-transfer`, or `delete-failed` with `error=` |
+| `gc` | `completed`, `timed-out`, or `exit-<code>` with `error=` |
+| `skipped` | `below-threshold`, `ran-recently`, `low-disk-space` (less free space than the packs use), `disk-space-unknown`, `repository-busy` (a card held the gate), `inventory-failed`, `state-write-failed`, `failed` |
+
+```bash
+journalctl -u agent-runner --since '-1 day' | grep shared-repository-maintenance
+```
+
 ## When `/tmp` fills up anyway
 
 1. Measure before deleting, so the next card has a prefix breakdown:
@@ -377,6 +445,12 @@ a gate and waits above the warning limits after a critical reading. Operations
 shows this host as `gate-ssh:<host>`; a missing work root uses its nearest existing
 parent filesystem. A low-space finding includes measured product
 consumers when the directory scan can finish.
+
+A runner reads free space in every sample. It counts its worktree, log and result
+archive folders in one background task, only while a disk is below a warning
+limit and at most every 30 minutes. Samples carry the last finished folder sizes
+and omit them until the first count finishes, so a size can be older than the
+free space beside it.
 
 The warning defaults are 20 GiB or 15% free. The critical defaults are 8 GiB
 or 5% free. Either limit crossing is enough. Critical space pauses new coding,

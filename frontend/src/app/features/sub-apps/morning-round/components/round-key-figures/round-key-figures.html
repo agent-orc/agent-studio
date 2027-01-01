@@ -1,0 +1,9 @@
+<ul class="figures" aria-label="Key figures" data-testid="morning-round-key-figures">
+  @for (figure of figures(); track $index) {
+    <li class="figure">
+      <b class="figure__value">{{ figure.value }}</b>
+      <span class="figure__words">{{ figure.words }}</span>
+      @if (figure.compare) { <app-status-indicator [tone]="tones[figure.judgement]" [label]="figure.compare" [compact]="true" [wrap]="true" /> }
+    </li>
+  }
+</ul>

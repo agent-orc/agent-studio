@@ -76,6 +76,7 @@ public sealed class NetworkedSecurityEndpointTests
         protected override void ConfigureHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Test");
+            builder.UseMissingLocalOrigin();
             builder.ConfigureServices(services =>
             {
                 services.AddSingleton<IStartupFilter>(new RemoteIpStartupFilter(() => _remoteIp));
@@ -141,6 +142,78 @@ public sealed class NetworkedSecurityEndpointTests
     private WebApplicationFactory<Program> Ready(string? remoteIp = null, bool publicCloudflareEdge = false,
         TimeProvider? clock = null)
         => publicCloudflareEdge ? _publicEdge.Ready(remoteIp, clock) : _host.Ready(remoteIp, clock);
+
+    [Fact]
+    public async Task Repository_url_added_later_offers_owner_checkout_and_leaves_a_taken_folder_alone()
+    {
+        var factory = Ready();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
+        client.DefaultRequestHeaders.Add("Sec-Fetch-Site", "same-origin");
+        var store = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var owner = store.Bootstrap(new BootstrapRequest("checkout.owner", "correct horse battery staple!", null));
+        var user = store.CreateUser(new CreateUserRequest("checkout.operator", "Operator", StudioRoles.Operator, ["*"], "temporary pass phrase!"));
+        var op = store.Login(user.User.Username, user.TemporaryPassword, "ops|127.0.0.1");
+        store.ChangePassword(store.AuthenticateSession(op.SessionToken)!,
+            new ChangePasswordRequest(user.TemporaryPassword, "new permanent pass phrase!"));
+
+        async Task<HttpResponseMessage> Send(HttpMethod method, string path, object? body = null, bool asOwner = true)
+        {
+            using var request = new HttpRequestMessage(method, path);
+            request.Headers.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={(asOwner ? owner.SessionToken : op.SessionToken)}");
+            request.Headers.Add("X-CSRF-Token", asOwner ? owner.CsrfToken : op.CsrfToken);
+            if (body is not null) request.Content = JsonContent.Create(body);
+            return await client.SendAsync(request);
+        }
+
+        using var created = await Send(HttpMethod.Post, "/api/projects",
+            new { workspaceId = DefaultWorkspace.Id, displayName = "Later Checkout" });
+        created.EnsureSuccessStatusCode();
+        var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        var route = $"/api/projects/{id}/server-checkout";
+        using var unavailable = await Send(HttpMethod.Get, route);
+        Assert.Equal(HttpStatusCode.OK, unavailable.StatusCode);
+        Assert.Equal("unavailable", (await unavailable.Content.ReadFromJsonAsync<ProjectServerCheckoutStatus>())!.State);
+        using var saved = await Send(HttpMethod.Put, $"/api/projects/{id}",
+            new { repositoryUrl = "https://example.test/later.git" });
+        saved.EnsureSuccessStatusCode();
+        // The save starts the checkout by itself (AGT-5513); the missing local origin makes it fail.
+        async Task<ProjectServerCheckoutStatus> Settled()
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            while (true)
+            {
+                using var read = await Send(HttpMethod.Get, route);
+                Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+                var current = (await read.Content.ReadFromJsonAsync<ProjectServerCheckoutStatus>())!;
+                if (current.State != "running") return current;
+                await Task.Delay(50, deadline.Token);
+            }
+        }
+        Assert.Equal("failed", (await Settled()).State);
+        using var forbidden = await Send(HttpMethod.Post, route, new { }, asOwner: false);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        using var badBranch = await Send(HttpMethod.Put, "/api/projects/Later%20Checkout/integration-branch",
+            new { branch = "https://example.test/later.git" });
+        Assert.Equal(HttpStatusCode.BadRequest, badBranch.StatusCode);
+        Assert.Contains("valid Git branch name", await badBranch.Content.ReadAsStringAsync());
+
+        var registry = factory.Services.GetRequiredService<ProjectRegistry>();
+        var project = registry.FindById(id)!;
+        Assert.Null(project.RepositoryPath);
+        var target = ProjectServerCheckoutService.ManagedPath(project);
+        Directory.CreateDirectory(target);
+        var marker = Path.Combine(target, "keep.txt");
+        File.WriteAllText(marker, "keep");
+        using var started = await Send(HttpMethod.Post, route, new { });
+        Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
+        var status = await Settled();
+        Assert.Equal("failed", status.State);
+        // A taken folder is not an error any more: only the unreachable host is.
+        Assert.Contains("could not clone", status.Error);
+        Assert.Equal("keep", File.ReadAllText(marker));
+        Assert.Null(registry.FindById(id)!.RepositoryPath);
+    }
 
     [Fact]
     public async Task Bootstrap_and_invitation_routes_record_the_browser_and_resolved_address()
@@ -229,7 +302,8 @@ public sealed class NetworkedSecurityEndpointTests
 
         clock.Advance(TimeSpan.FromSeconds(30));
         using var stepUp = await browser.PostAsJsonAsync("/api/auth/step-up",
-            new StepUpRequest(SecondFactorCodes.CurrentTotp(totp, clock.GetUtcNow().UtcDateTime)));
+            new StepUpRequest(SecondFactorCodes.CurrentTotp(totp, clock.GetUtcNow().UtcDateTime), Purpose: new(
+                StepUpActions.HostEnrollmentApprove, "POST", approval, null, JsonSerializer.Serialize(new { projects = new[] { ids[0] } }))));
         stepUp.EnsureSuccessStatusCode();
         using var widening = await browser.PostAsJsonAsync(approval, new { projects = new[] { ids[2] } });
         await AssertEnrollmentError(widening, HttpStatusCode.BadRequest, "enrollment-project-widening");
@@ -542,7 +616,7 @@ public sealed class NetworkedSecurityEndpointTests
         Directory.CreateDirectory(Path.Combine(projectPath, "2-ready"));
         File.WriteAllText(Path.Combine(taskPath, "task.json"), JsonSerializer.Serialize(new
         {
-            id = taskKey, title = "Networked runner smoke", state = "3-progress",
+            id = taskKey, key = taskKey, title = "Networked runner smoke", state = "3-progress",
             order = 1, agent = "codex", kind = "task",
         }));
         File.WriteAllText(Path.Combine(taskPath, "prompt.md"), "Complete the fixture task.");
@@ -623,7 +697,7 @@ public sealed class NetworkedSecurityEndpointTests
         Assert.Equal(HttpStatusCode.NotFound, (await anonymous.PostAsJsonAsync("/api/clients/register", new { displayName = "open-runner", kind = "service" })).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsync("/hubs/jobs/negotiate", null)).StatusCode);
 
-        using var browser = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test"), HandleCookies = true });
+        using var browser = factory.CreateStepUpClient(arrangeAccess: true);
         browser.DefaultRequestHeaders.Add("Sec-Fetch-Site", "same-origin");
         var bootstrap = await browser.PostAsJsonAsync("/api/auth/bootstrap", new
         {

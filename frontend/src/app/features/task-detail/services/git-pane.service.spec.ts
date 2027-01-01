@@ -23,6 +23,17 @@ describe('GitPaneService hidden pane loading', () => {
     http.expectNone(request => request.url.endsWith('/api/tasks/job-review/code-review/list'));
     http.verify();
   });
+  it('reads a provenance reply that is not an object as no provenance (AGT-5021)', async () => {
+    await TestBed.configureTestingModule({ providers: [GitPaneService,
+      provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(),
+      provideRouter([])] }).compileComponents();
+    const service = TestBed.inject(GitPaneService);
+    const http = TestBed.inject(HttpTestingController);
+    service.setJob({ id: 'job-stub', watchPath: '/wp', state: '5-human-review' } as TaskInfo, false);
+    http.expectOne(request => request.url.endsWith('/api/tasks/job-stub/provenance')).flush([]);
+    expect(service.provenanceLoaded()).toBe(true);
+    expect(service.provenance()).toBeNull();
+  });
   it('waits for the pane to open and reuses the same task snapshot', async () => {
     await TestBed.configureTestingModule({ providers: [GitPaneService,
       provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(),

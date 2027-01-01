@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -8,10 +9,12 @@ import {
   input,
 } from '@angular/core';
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
+import { IconComponent } from '../../../../components/icon/icon.component';
 import { ActiveFilterPill, BoardFiltersService } from '../../state/board-filters.service';
 
 @Component({
   selector: 'app-active-board-filters',
+  imports: [AppTooltipDirective, IconComponent],
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './active-board-filters.component.html',

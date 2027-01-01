@@ -103,7 +103,7 @@ public sealed partial class OperatorDpopEndpointTests : IClassFixture<NetworkedS
         var start = store.StartOperatorSignIn(new StartOperatorSignInRequest(new OperatorDevicePublicKey("EC", "P-256",
             OperatorDevicePublicKey.Base64Url(point.X!), OperatorDevicePublicKey.Base64Url(point.Y!)), "agent@test", agent.Id, []), "198.51.100.7", "test");
         clock.Advance(TimeSpan.FromSeconds(30));
-        store.VerifyStepUp(human, SecondFactorCodes.CurrentTotp(totp, clock.GetUtcNow().UtcDateTime));
+        human = store.ConfirmStepUp(human, StepUpActions.OperatorSignInConfirm, SecondFactorCodes.CurrentTotp(totp, clock.GetUtcNow().UtcDateTime));
         store.ConfirmOperatorSignIn(new ConfirmOperatorSignInRequest(start.UserCode, agent.Id, [], 8), human, "198.51.100.7");
         var token = store.PollOperatorSignIn(start.PollHandle).Token!;
 
@@ -112,6 +112,7 @@ public sealed partial class OperatorDpopEndpointTests : IClassFixture<NetworkedS
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public async Task Median_added_server_time_over_one_thousand_requests_is_below_two_milliseconds()
     {
         var (factory, store, ownerToken, agentId, token, key, clock) = Setup();

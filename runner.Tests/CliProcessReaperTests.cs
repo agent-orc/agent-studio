@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
 using Xunit;
@@ -14,6 +15,12 @@ namespace AgentRunner.Tests;
 [Collection(HostProcessReapCollection.Name)]
 public sealed class CliProcessReaperTests : IDisposable
 {
+    private static readonly TimeSpan CommDeadline = TimeSpan.FromSeconds(10);
+
+    // A child that survives the reap keeps the output pipe open. The limit turns
+    // that into a red test instead of a wait for the child's own 300 seconds.
+    private static readonly TimeSpan ShellTreeExitLimit = TimeSpan.FromSeconds(30);
+
     private readonly string _root = Path.Combine(
         Path.GetTempPath(),
         $"cli-process-reaper-tests-{Guid.NewGuid():N}");
@@ -32,16 +39,12 @@ public sealed class CliProcessReaperTests : IDisposable
             "/bin/sh",
             ["-c", "sleep 300 & wait"],
             workingDirectory: workspace);
-        for (var attempt = 0;
-             attempt < 100 && WorktreeProcessReaper.FindByCwd(workspace).Count == 0;
-             attempt++)
-            await Task.Delay(20);
-        Assert.NotEmpty(WorktreeProcessReaper.FindByCwd(workspace));
+        await WaitForCommAsync(workspace, "sleep");
 
         var before = CliProcessReaper.ReapedCount;
         var reaped = await CliProcessReaper.ReapWorkspaceAsync(
             workspace, "review-attempt-1", logs.Add, CancellationToken.None);
-        var process = await processTask;
+        var process = await processTask.WaitAsync(ShellTreeExitLimit);
 
         Assert.True(reaped > 0, "expected at least the sleep child to be reaped");
         Assert.NotEqual(0, process.ExitCode);
@@ -97,11 +100,7 @@ public sealed class CliProcessReaperTests : IDisposable
             "/bin/sh",
             ["-c", "sleep 300 & wait"],
             workingDirectory: workspace);
-        for (var attempt = 0;
-             attempt < 100 && WorktreeProcessReaper.FindByCwd(workspace).Count == 0;
-             attempt++)
-            await Task.Delay(20);
-        Assert.NotEmpty(WorktreeProcessReaper.FindByCwd(workspace));
+        await WaitForCommAsync(workspace, "sleep");
 
         var logs = new List<string>();
         var reconciler = new ReviewSlotReconciler(
@@ -114,7 +113,7 @@ public sealed class CliProcessReaperTests : IDisposable
             new HashSet<string>(StringComparer.Ordinal),
             now,
             CancellationToken.None);
-        var process = await processTask;
+        var process = await processTask.WaitAsync(ShellTreeExitLimit);
 
         Assert.Equal(1, result.Purged);
         Assert.Empty(state.LoadAll());
@@ -145,7 +144,7 @@ public sealed class CliProcessReaperTests : IDisposable
         Assert.Contains(logs, line =>
             line.StartsWith("cli-process-reaped", StringComparison.Ordinal)
             && line.Contains("attempt=orphan", StringComparison.Ordinal)
-            && line.Contains("review budget", StringComparison.Ordinal));
+            && line.Contains("orphan CLI budget", StringComparison.Ordinal));
     }
 
     [SkippableFact]
@@ -197,15 +196,11 @@ public sealed class CliProcessReaperTests : IDisposable
             "/bin/sh",
             ["-c", "sleep 300 & wait"],
             workingDirectory: deletedCwd);
-        for (var attempt = 0;
-             attempt < 100 && WorktreeProcessReaper.FindByCwd(deletedCwd).Count == 0;
-             attempt++)
-            await Task.Delay(20);
-        Assert.NotEmpty(WorktreeProcessReaper.FindByCwd(deletedCwd));
+        await WaitForCommAsync(deletedCwd, "sleep");
         Directory.Delete(Path.Combine(root, "review-attempt-build"), recursive: true);
 
         var reaped = CliOrphanSweep.Sweep([root], TimeSpan.FromDays(365), logs.Add);
-        var process = await processTask;
+        var process = await processTask.WaitAsync(ShellTreeExitLimit);
 
         Assert.True(reaped > 0, "expected the stranded shell tree to be reaped");
         Assert.NotEqual(0, process.ExitCode);
@@ -248,6 +243,74 @@ public sealed class CliProcessReaperTests : IDisposable
         await processTask;
     }
 
+    [SkippableTheory]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    [Trait("Category", "MachineBound")]
+    [Trait("Category", "ReviewFlaky")]
+    [InlineData(3, false, false, false, true)]
+    [InlineData(1, false, false, false, false)]
+    [InlineData(3, true, false, false, false)]
+    [InlineData(3, true, false, true, false)]
+    [InlineData(3, false, true, false, false)]
+    [InlineData(3, false, true, true, false)]
+    public async Task OrphanSweep_checks_age_and_exclusions_for_a_deleted_workspace(
+        int ageHours, bool appServer, bool protectedPath, bool underWorkRoot, bool expectReap)
+    {
+        PlatformGate.LinuxOnly("the sweep scans /proc for process ownership and cwd");
+
+        var workRoot = Path.Combine(_root, "coding-work");
+        var workspace = Path.Combine(underWorkRoot ? workRoot : _root, "copied-frontend");
+        Directory.CreateDirectory(workspace);
+        var startInfo = new ProcessStartInfo("/bin/sh")
+        {
+            WorkingDirectory = workspace,
+            RedirectStandardInput = true,
+            UseShellExecute = false,
+        };
+        startInfo.ArgumentList.Add("-c");
+        startInfo.ArgumentList.Add("read -r line");
+        startInfo.ArgumentList.Add(appServer ? "codex" : "preview-server");
+        if (appServer) startInfo.ArgumentList.Add("app-server");
+
+        using var process = Process.Start(startInfo)!;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        try
+        {
+            var now = process.StartTime.ToUniversalTime().AddHours(ageHours);
+            var procDir = $"/proc/{process.Id}";
+            Directory.Delete(workspace);
+            var logs = new List<string>();
+
+            // Use this test's child as a process parented to the daemon.
+            // Simulate process age without waiting for the two-hour limit.
+            var reaped = CliOrphanSweep.SweepProcesses(
+                [procDir], [workRoot], TimeSpan.FromHours(24), logs.Add,
+                protectedPath ? [workspace] : [], now);
+
+            if (expectReap)
+            {
+                Assert.Equal(1, reaped);
+                await process.WaitForExitAsync(deadline.Token);
+                Assert.Contains(logs, line =>
+                    line.Contains($"pid={process.Id} age=10800s", StringComparison.Ordinal)
+                    && line.Contains("command=", StringComparison.Ordinal)
+                    && line.Contains("preview-server", StringComparison.Ordinal)
+                    && line.Contains("reparented process with a deleted cwd", StringComparison.Ordinal));
+            }
+            else
+            {
+                Assert.Equal(0, reaped);
+                Assert.False(process.HasExited);
+                Assert.Empty(logs);
+            }
+        }
+        finally
+        {
+            process.StandardInput.Close();
+            await process.WaitForExitAsync(deadline.Token);
+        }
+    }
+
     /// <summary>
     /// /proc/&lt;pid&gt;/comm reflects the basename of the path passed to
     /// execve, not argv[0]. A symlink named "claude" pointing at the real
@@ -265,13 +328,14 @@ public sealed class CliProcessReaperTests : IDisposable
 
     private static async Task WaitForCommAsync(string root, string comm)
     {
-        for (var attempt = 0; attempt < 100; attempt++)
+        var elapsed = Stopwatch.StartNew();
+        while (elapsed.Elapsed < CommDeadline)
         {
             if (WorktreeProcessReaper.FindByCwd(root).Any(process => HasComm(process.Pid, comm)))
                 return;
             await Task.Delay(20);
         }
-        Assert.Fail($"no process with comm '{comm}' appeared under {root} in time");
+        Assert.Fail($"no process \"{comm}\" in {root} after {CommDeadline.TotalSeconds:0} s");
     }
 
     private static bool HasComm(int pid, string comm)

@@ -1,0 +1,92 @@
+@use '../../run-page' as run;
+@use '../../../../../styles/work-panel' as work;
+
+@include run.page;
+
+.dist-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2) var(--studio-spacing-3);
+  font-size: var(--studio-font-size-sm);
+}
+
+.dist-mode__label { color: var(--studio-fg-muted); font-weight: 600; }
+
+.dist-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  margin: 0;
+  font-size: var(--studio-font-size-sm);
+}
+
+.dist-stale {
+  margin: 0;
+  color: var(--studio-state-warn);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.dist-group {
+  margin: 0;
+  padding: 0 var(--studio-spacing-4) var(--studio-spacing-2);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  font-weight: 600;
+}
+
+.dist-group--next {
+  padding-top: var(--studio-spacing-3);
+  border-top: 1px solid var(--studio-border-muted);
+}
+
+.dist-steps { margin: 0; padding: 0; list-style: none; }
+
+.dist-step {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--studio-spacing-2) var(--studio-spacing-4);
+  padding: var(--studio-spacing-2) var(--studio-spacing-4);
+  border-top: 1px solid var(--studio-border-muted);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.dist-step__text { min-width: 0; overflow-wrap: anywhere; }
+// A route breaks at the arrow before it breaks inside a model name.
+.dist-route { display: inline-block; max-width: 100%; }
+.dist-step__end { display: flex; flex-shrink: 0; align-items: center; gap: var(--studio-spacing-4); }
+
+.dist-btn {
+  @include work.button;
+
+  border-radius: var(--studio-radius-sm);
+  white-space: nowrap;
+
+  &:disabled { opacity: 0.5; cursor: not-allowed; }
+}
+
+.dist-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+// Phone: rows keep one line each and the table scrolls inside its panel.
+@media (width < 720px) {
+  .run-table th,
+  .run-table td { white-space: nowrap; }
+
+  .dist-btn { min-height: var(--studio-target-coarse-min); }
+  .dist-group { padding-inline: var(--studio-spacing-3); }
+
+  // A step row has no table: its end time and button go below the text.
+  .dist-step { flex-direction: column; align-items: stretch; padding: var(--studio-spacing-2) var(--studio-spacing-3); }
+  .dist-step__end { justify-content: space-between; }
+}

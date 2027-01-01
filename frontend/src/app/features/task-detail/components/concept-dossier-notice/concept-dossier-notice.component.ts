@@ -14,7 +14,7 @@ import { FormsModule } from '@angular/forms';
 import { TaskInfo, TaskState, type ConceptDossierSummary } from '../../../../models/task.model';
 import { laneName } from '../../../../models/lane-presentation';
 import { NotificationService } from '@studio/ui/services/notification.service';
-import { studioProjectSlug } from '../../../../services/studio-project-slug.util';
+import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
 import { TaskService } from '../../../../services/task.service';
 import { ProjectDocsService } from '../../../../services/project-docs.service';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';

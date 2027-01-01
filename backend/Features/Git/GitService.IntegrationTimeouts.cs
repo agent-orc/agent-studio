@@ -8,26 +8,19 @@ public partial class GitService
 {
     private const int IntegrationGitAttempts = 3;
 
-    internal Func<ProcessStartInfo, string?, TimeSpan, CancellationToken, GitProcessResult> IntegrationGitForTesting { get; set; }
-        = (start, stdin, timeout, ct) => GitProcessBoundary.Run(start, stdin, timeout, ct);
-
-    private int IntegrationCommandTimeoutSeconds => Math.Clamp(
-        _config.GetValue<int?>("GitNetwork:IntegrationCommandTimeoutSeconds")
-        ?? (int)GitNetworkProcessRunner.DefaultTimeout.TotalSeconds, 1, 900);
-
     private GitProcessResult RunIntegrationGit(
         string root, string[] args, CancellationToken ct, string? stdin = null,
         IReadOnlyDictionary<string, string?>? environment = null,
         Func<(bool Completed, string? Error)>? recover = null)
     {
-        var initialSeconds = IntegrationCommandTimeoutSeconds;
+        var initialSeconds = (int)_commands.IntegrationCommandTimeout.TotalSeconds;
         for (var attempt = 1; ; attempt++)
         {
             ct.ThrowIfCancellationRequested();
             var start = CreateGitStartInfo(root, args, stdin, environment);
             var timeout = TimeSpan.FromSeconds(initialSeconds * (1 << (attempt - 1)));
             var timer = Stopwatch.StartNew();
-            var result = IntegrationGitForTesting(start, stdin, timeout, ct);
+            var result = _commands.Run(start, stdin, timeout, ct);
             if (result.FailureKind != GitProcessFailureKind.TimedOut)
             {
                 ct.ThrowIfCancellationRequested();
@@ -65,11 +58,12 @@ public partial class GitService
     }
 
     private GitProcessResult RunIntegrationMerge(
-        string root, string before, string source, string[] args, CancellationToken ct)
+        string root, string before, string source, string[] args, CancellationToken ct,
+        IReadOnlyDictionary<string, string?>? environment = null)
     {
         ct.ThrowIfCancellationRequested();
         // Finish the mutation and its recovery under the caller's integration lock.
-        return RunIntegrationGit(root, args, CancellationToken.None, recover: () =>
+        return RunIntegrationGit(root, args, CancellationToken.None, environment: environment, recover: () =>
         {
             var head = ReadHeadShaAt(root);
             if (head is null)

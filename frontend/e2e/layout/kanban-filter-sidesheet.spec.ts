@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { api } from '../helpers/api';
 import { createJob, listJobs } from '../helpers/jobs';
+import { openBoardFilters } from '../helpers/studio-nav';
 
 interface WatchPath { name: string; path: string; rootPath: string; }
 
@@ -18,12 +19,13 @@ async function cleanup(prefix: string): Promise<void> {
 }
 
 /**
- * F25: the kanban filter UI lives only in the activity-bar "Filters"
- * panel on the left. The previous right-edge slide-in sheet and the
- * tab-action / header filter triggers are gone. The `/` keyboard
- * shortcut opens the panel and focuses the inline search input.
+ * F25 / AGT-5019: the kanban filter UI is the inline filter panel beside the
+ * board, opened by the board toolbar's Filters button (it used to be the
+ * activity-bar "Filters" panel). The previous right-edge slide-in sheet and
+ * the header filter trigger are gone. The `/` keyboard shortcut opens the
+ * panel and focuses the inline search input.
  */
-test.describe('Kanban filter panel (activity bar)', () => {
+test.describe('Kanban filter panel (board toolbar)', () => {
   const PREFIX = 'e2e-fsheet-';
 
   test.beforeEach(async () => { await cleanup(PREFIX); });
@@ -67,17 +69,14 @@ test.describe('Kanban filter panel (activity bar)', () => {
       await expect(page.getByTestId('studio-board-filter-trigger')).toHaveCount(0);
       await expect(page.getByTestId('kanban-filter-sidesheet-trigger')).toHaveCount(0);
 
-      // Activity-bar Filters icon opens the inline panel.
-      const filtersIcon = page.locator('[data-testid="studio-activity-bar"] [data-panel="filters"]');
-      await expect(filtersIcon).toBeVisible({ timeout: 10_000 });
+      // The board toolbar's Filters button opens the inline panel.
+      await expect(page.getByTestId('studio-board-filters-toggle')).toBeVisible({ timeout: 10_000 });
+      await openBoardFilters(page);
       const inlinePanel = page.getByTestId('kanban-filter-sidesheet-inline');
-      if (!(await inlinePanel.isVisible().catch(() => false))) {
-        await filtersIcon.click();
-      }
       await expect(inlinePanel).toBeVisible({ timeout: 5_000 });
 
-      // No right-edge filter sidesheet host in the DOM (only the
-      // inline `studioFilterPanel`-projected instance survives).
+      // No right-edge filter sidesheet host in the DOM (only the inline
+      // instance in the board filter panel survives).
       const sidesheetHosts = page.locator('app-kanban-filter-sidesheet');
       const inlineHost = sidesheetHosts.filter({ has: page.getByTestId('kanban-filter-sidesheet-inline') });
       await expect(sidesheetHosts).toHaveCount(await inlineHost.count());
@@ -151,13 +150,9 @@ test.describe('Kanban filter panel (activity bar)', () => {
       const otherCards = page.locator('app-job-card').filter({ hasNotText: unique });
       await expect(otherCards).toHaveCount(0);
 
-      // Open the activity-bar Filters panel and confirm the search
-      // input mirrors the hydrated URL query.
-      const filtersIcon = page.locator('[data-testid="studio-activity-bar"] [data-panel="filters"]');
-      const inlinePanel = page.getByTestId('kanban-filter-sidesheet-inline');
-      if (!(await inlinePanel.isVisible().catch(() => false))) {
-        await filtersIcon.click();
-      }
+      // Open the board filter panel and confirm the search input mirrors
+      // the hydrated URL query.
+      await openBoardFilters(page);
       await expect(page.getByTestId('kanban-filter-sidesheet-search')).toHaveValue(unique);
     } finally {
       await deleteJob(a.id, watchPath);

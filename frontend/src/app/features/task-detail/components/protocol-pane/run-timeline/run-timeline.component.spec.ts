@@ -10,16 +10,9 @@ import type { CliExecutionContext, RunPromptEntry, RunRecord } from '../../../..
 import type { TaskInfo } from '../../../../../models/task.model';
 
 /**
- * Cycle 11c smoke. Compiles + instantiates the standalone component.
- * What this catches: broken templateUrl/styleUrl resolution, broken
- * inject() wiring, broken signal init, decorator metadata regressions.
- *
- * What it does NOT catch: full render-path bugs that require seeded
- * inputs or per-component service stubs — those would need a
- * hand-tuned spec. `detectChanges()` is wrapped in try/catch so a
- * missing-input or missing-provider failure surfaces as a console
- * note instead of a red test, which keeps this generator-driven layer
- * stable across template tweaks.
+ * Generated start test: creates the component and renders it once. A failed
+ * creation or a failed first render fails the test. Stub missing providers and
+ * seed required inputs in this file.
  */
 describe('RunTimelineComponent (smoke)', () => {
   it('compiles + instantiates without throwing', async () => {
@@ -33,11 +26,7 @@ describe('RunTimelineComponent (smoke)', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(RunTimelineComponent);
-    try { fixture.detectChanges(); } catch (e) {
-      // Render needs more setup than the generic generator provides.
-      // The instantiation above is still a real smoke check.
-      console.warn('[smoke] RunTimelineComponent initial render skipped:', (e as Error).message);
-    }
+    fixture.detectChanges();
     expect(fixture.componentInstance).toBeTruthy();
   });
 
@@ -84,7 +73,84 @@ describe('RunTimelineComponent (smoke)', () => {
     expect(text).toContain('Run #2 re-opened into #3 via Restart');
     expect(fixture.componentInstance.triggerLabel(runRecord(4, 'continue', 'completed', 'legacy', 1)))
       .toBe('Not recorded');
-    expect(text).toContain('🌀');
+    const clis = [...fixture.nativeElement.querySelectorAll('.run-card__cli')] as HTMLElement[];
+    const codex = clis.find((cli) => cli.getAttribute('aria-label') === fixture.componentInstance.cliLabel('codex'))!;
+    expect(codex.querySelector('app-icon')?.getAttribute('data-icon')).toBe('code');
+    expect(fixture.componentInstance.cliIcon(null)).toBeNull();
+  });
+
+  function timelineWithContext() {
+    TestBed.configureTestingModule({
+      imports: [RunTimelineComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    });
+    const fixture = TestBed.createComponent(RunTimelineComponent);
+    fixture.componentRef.setInput('job', taskInfo());
+    fixture.componentRef.setInput('runs', [
+      { ...runRecord(1, 'start', 'stopped', null, 10), contextRef: 'logs/run-context/run-1.md' },
+      { ...runRecord(2, 'continue', 'completed', 'Resume', 20), contextRef: 'logs/run-context/run-2.md' },
+    ]);
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    function reveal(index: number) {
+      const root: HTMLElement = fixture.nativeElement;
+      root.querySelector<HTMLButtonElement>(`[data-testid="run-icon-${index}"]`)!.click();
+      fixture.detectChanges();
+      root.querySelector<HTMLButtonElement>(`[data-testid="run-context-toggle-${index}"]`)!.click();
+      fixture.detectChanges();
+    }
+    return { fixture, http, reveal };
+  }
+
+  it('keeps the resumed run visible when the stopped run fails late', () => {
+    const { fixture, http, reveal } = timelineWithContext();
+    reveal(1);
+    const commits = http.expectOne(r => r.url.endsWith('/runs/1/commits'));
+    const context = http.expectOne(r => r.url.endsWith('/runs/1/context'));
+    reveal(2);
+    http.expectOne(r => r.url.endsWith('/runs/2/commits')).flush({
+      commits: [{ sha: 'abc', shortSha: 'abc', subject: 'Resume work', added: 1, removed: 0, filesChanged: 1 }],
+    });
+    http.expectOne(r => r.url.endsWith('/runs/2/context')).flush({ context: 'Resumed context' });
+    for (const request of [commits, context]) {
+      if (!request.cancelled) request.flush({ error: 'First run unavailable' }, { status: 404, statusText: 'Missing' });
+    }
+    fixture.detectChanges();
+    const panel = fixture.nativeElement.querySelector('[data-testid="run-popover-2"]');
+    expect(panel.textContent).toContain('Resumed context');
+    expect(panel.textContent).toContain('Resume work');
+    expect(panel.textContent).not.toContain('First run unavailable');
+    http.verify();
+  });
+
+  it('isolates cached commits and pending context when another task has the same run index', () => {
+    const { fixture, http, reveal } = timelineWithContext();
+    reveal(1);
+    http.expectOne(r => r.url.endsWith('/runs/1/commits')).flush({
+      commits: [{ sha: 'abc', shortSha: 'abc', subject: 'First task', added: 1, removed: 0, filesChanged: 1 }],
+    });
+    const pending = http.expectOne(r => r.url.endsWith('/runs/1/context'));
+    fixture.componentRef.setInput('job', { ...taskInfo(), title: 'Updated title' });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('First task');
+    expect(pending.cancelled).toBe(false);
+
+    fixture.componentRef.setInput('job', { ...taskInfo(), taskKey: 'other::task-1', watchPath: 'other' });
+    fixture.componentRef.setInput('runs', [
+      { ...runRecord(1, 'start', 'completed', null, 5), contextRef: 'logs/run-context/run-1.md' },
+    ]);
+    fixture.detectChanges();
+    if (!pending.cancelled) pending.flush({ context: 'First task context' });
+    expect(fixture.componentInstance.selectedRun()).toBeNull();
+    reveal(1);
+    http.expectOne(r => r.url.endsWith('/runs/1/commits') && r.params.get('watchPath') === 'other')
+      .flush({ commits: [] });
+    http.expectOne(r => r.url.endsWith('/runs/1/context') && r.params.get('watchPath') === 'other')
+      .flush({ context: 'Second task context' });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Second task context');
+    expect(fixture.nativeElement.textContent).not.toContain('First task');
+    http.verify();
   });
 
   it('links review-trigger provenance to its report', async () => {
@@ -102,6 +168,60 @@ describe('RunTimelineComponent (smoke)', () => {
 
     expect(fixture.componentInstance.triggerLabel(reviewRun)).toBe('Review concern: Code Quality (review_01bb)');
     expect(fixture.componentInstance.triggerReportHref(reviewRun)).toContain('remote-review-grade-review_01bb.md');
+  });
+
+  it.each([
+    ['no web', ['Web access', 'no web']],
+    ['web, read only', ['Web access', 'web, read only']],
+    ['web, may change files', ['Web access', 'web, may change files', 'This run may read the web and change files.']],
+    [undefined, []],
+  ])('shows the recorded web access level %s (AGT-5655)', async (webAccess, expected) => {
+    await TestBed.configureTestingModule({
+      imports: [RunTimelineComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(RunTimelineComponent);
+    fixture.componentRef.setInput('job', taskInfo());
+    fixture.componentRef.setInput('runs', [{ ...runRecord(1, 'start', 'completed', null, 20), webAccess }]);
+    fixture.componentInstance.toggle(1);
+    fixture.detectChanges();
+
+    const texts = (fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="run-web-access"] span');
+    expect([...texts].map((text) => text.textContent?.trim())).toEqual(expected);
+  });
+
+  it('keeps the route reason with the selected attempt across refresh and prompt changes', async () => {
+    await TestBed.configureTestingModule({
+      imports: [RunTimelineComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(RunTimelineComponent);
+    const previous = runRecord(1, 'start', 'completed', null, 20);
+    const current = {
+      ...runRecord(2, 'continue', 'running', 'Check the result again.', 5),
+      routeChange: 'codex / gpt-6.2-sol / high. The previous provider reached its quota.',
+    };
+    fixture.componentRef.setInput('job', taskInfo());
+    fixture.componentRef.setInput('runs', [previous, current]);
+    const root = fixture.nativeElement as HTMLElement;
+    const row = () => root.querySelector('[data-testid="run-route-change"]');
+    fixture.detectChanges();
+    const icon = root.querySelector<HTMLButtonElement>('[data-testid="run-icon-2"]')!;
+    icon.click();
+    fixture.detectChanges();
+    expect(row()?.textContent).toContain(current.routeChange);
+
+    fixture.componentRef.setInput('runs', [{ ...current, status: 'completed' }, { ...previous }]);
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="run-icon-2"]')).toBe(icon);
+    expect(row()?.textContent).toContain(current.routeChange);
+
+    root.querySelector<HTMLButtonElement>('[data-testid="run-icon-1"]')!.click();
+    fixture.detectChanges();
+    expect(row()).toBeNull();
+    icon.click();
+    fixture.detectChanges();
+    expect(row()?.textContent).toContain(current.routeChange);
   });
 
   it('surfaces captured reissue prompt context from the run header', async () => {

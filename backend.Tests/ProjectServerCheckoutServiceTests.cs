@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using AgentStudio.Projects;
 using AgentStudio.Registry;
+using AgentStudio.TaskServer.Contracts.GitHubApp;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -25,21 +26,20 @@ public sealed class ProjectServerCheckoutServiceTests : IDisposable
     {
         Directory.CreateDirectory(_root);
         _origin = Path.Combine(_root, "origin.git");
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["TaskRepository"] = _root,
-        }).Build();
+        var config = Configuration();
         _projects = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
         _settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
     }
 
-    [Fact]
-    public async Task Url_project_without_checkout_is_cloned_onto_its_integration_branch_and_registered()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Url_project_without_checkout_is_cloned_onto_its_integration_branch_and_registered(bool networked)
     {
         SeedOrigin(publishDevelop: true);
         var project = AddUrlProject("Second project");
         _settings.SetIntegrationBranch(project.DisplayName, "develop");
-        var service = Service();
+        var service = Service(networked);
         Assert.Equal("missing", service.Get(project.Id)?.State);
 
         var started = service.Start(project.Id);
@@ -93,7 +93,8 @@ public sealed class ProjectServerCheckoutServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Foreign_folder_at_the_checkout_path_is_never_overwritten()
+    [Trait("Category", "MachineBound")]
+    public async Task A_taken_folder_leads_to_a_free_one_and_stays_untouched()
     {
         SeedOrigin(publishDevelop: false);
         var project = AddUrlProject("Occupied");
@@ -101,11 +102,88 @@ public sealed class ProjectServerCheckoutServiceTests : IDisposable
         Directory.CreateDirectory(occupied);
         File.WriteAllText(Path.Combine(occupied, "notes.txt"), "keep me");
 
-        var failed = await Service().RunAsync(project.Id, CancellationToken.None);
+        File.WriteAllText(occupied + "-2", "a file, not a folder");
 
-        Assert.Equal("failed", failed.State);
-        Assert.Contains("already exists", failed.Error);
+        var finished = await Service().RunAsync(project.Id, CancellationToken.None);
+
+        Assert.Equal("ready", finished.State);
+        Assert.Equal(occupied + "-3", finished.RepositoryPath);
+        Assert.True(File.Exists(Path.Combine(occupied + "-3", "README.md")));
+        Assert.Equal("keep me", File.ReadAllText(Assert.Single(Directory.GetFileSystemEntries(occupied))));
+        Assert.Equal("a file, not a folder", File.ReadAllText(occupied + "-2"));
+
+        // Deleting the project removes Studio's own copy only.
+        NetworkedRepositoryCheckout.RemoveIfOwned(_projects.FindById(project.Id)!);
+        Assert.False(Directory.Exists(occupied + "-3"));
         Assert.Equal("keep me", File.ReadAllText(Path.Combine(occupied, "notes.txt")));
+    }
+
+    [Theory]
+    [InlineData("PROJ-7-old")]
+    [InlineData("PROJ-71")]
+    [InlineData("PROJ-7-")]
+    public void Deleting_a_project_keeps_a_folder_studio_did_not_name(string folder)
+    {
+        var path = Path.Combine(_root, "repository-checkouts", folder);
+        Directory.CreateDirectory(path);
+
+        NetworkedRepositoryCheckout.RemoveIfOwned(new ProjectRecord
+        {
+            Id = "PROJ-7", RepositoryPath = path, StorageLocation = Path.Combine(_root, "projects", "PROJ-7", "tasks"),
+        });
+
+        Assert.True(Directory.Exists(path));
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task A_subfolder_chosen_before_the_copy_becomes_the_working_directory()
+    {
+        SeedOrigin(publishDevelop: false, "apps/web/index.html");
+        var workspaces = new WorkspaceRegistry(Configuration(), NullLogger<WorkspaceRegistry>.Instance);
+        var project = AddUrlProject("Monorepo");
+        _projects.Update(project.Id, new UpdateProjectRequest { RepositorySubfolder = "apps/missing" }, workspaces);
+        var service = Service();
+
+        var failed = await service.RunAsync(project.Id, CancellationToken.None);
+        Assert.Equal("failed", failed.State);
+        Assert.Contains("'apps/missing' does not exist in the repository", failed.Error);
+        Assert.Null(_projects.FindById(project.Id)!.RepositoryPath);
+        Assert.Empty(Directory.GetDirectories(Path.Combine(_root, "repository-checkouts")));
+
+        _projects.Update(project.Id, new UpdateProjectRequest { RepositorySubfolder = @"apps\web/" }, workspaces);
+        Assert.Equal("apps/web", ProjectSummary.From(_projects.FindById(project.Id)!).RepositorySubfolder);
+        var ready = await service.RunAsync(project.Id, CancellationToken.None);
+
+        Assert.Equal("ready", ready.State);
+        var registered = _projects.FindById(project.Id)!;
+        Assert.Equal(Path.Combine(ready.RepositoryPath!, "apps", "web"), registered.RootPath);
+        Assert.Equal("apps/web", ProjectSummary.From(registered).RepositorySubfolder);
+
+        var cleared = _projects.Update(project.Id, new UpdateProjectRequest { ClearRepositorySubfolder = true }, workspaces);
+        Assert.Equal(cleared.RepositoryPath, cleared.RootPath);
+        foreach (var outside in new[] { "../other", "/etc", "C:/other", "apps/.git" })
+            Assert.Throws<ArgumentException>(() => _projects.Update(project.Id,
+                new UpdateProjectRequest { RepositorySubfolder = outside }, workspaces));
+    }
+
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task Existing_matching_clone_and_manual_path_are_preserved_on_networked_profile()
+    {
+        SeedOrigin(publishDevelop: false);
+        var project = AddUrlProject("Existing checkout");
+        var target = ProjectServerCheckoutService.ManagedPath(project);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        Git(_root, "clone", _origin, target);
+        Git(target, "remote", "set-url", "origin", Url);
+        File.WriteAllText(Path.Combine(target, "README.md"), "owner edit");
+        var service = Service(networked: true);
+
+        _projects.SetRepositoryPath(project.Id, target);
+        Assert.Equal("present", service.Get(project.Id)?.State);
+        Assert.Throws<InvalidOperationException>(() => service.Start(project.Id));
+        Assert.Equal(target, _projects.FindById(project.Id)!.RepositoryPath);
+        Assert.Equal("owner edit", File.ReadAllText(Path.Combine(target, "README.md")));
     }
 
     [Fact]
@@ -124,20 +202,33 @@ public sealed class ProjectServerCheckoutServiceTests : IDisposable
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
     }
 
-    private ProjectServerCheckoutService Service()
+    private IConfiguration Configuration() => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+    {
+        ["TaskRepository"] = _root,
+    }).Build();
+
+    private ProjectServerCheckoutService Service(bool networked = false)
     {
         var credentials = new LocalFirstRunGitSetup(_projects,
             new LocalFirstRunRepositoryProbe(new FakeTimeProvider()),
             Path.Combine(_root, "first-run-git"), Path.Combine(_root, "gitconfig"));
+        // No App is connected here, so the clone uses the environment below as the host's own access.
+        var configuration = new ConfigurationBuilder().Build();
+        var clock = new FakeTimeProvider();
+        var broker = new GitHubAppBroker(new GitHubAppClient(new HttpClient(), clock),
+            new CloneAppVault { Connected = false }, new CloneCatalog(), clock);
+        var access = new ProjectRepositoryAccess(new ProjectRepositoryAppCoverage(broker, null!, configuration),
+            broker, configuration, NullLogger<ProjectRepositoryAccess>.Instance, null, _root);
         // The registered URL is an https GitHub address; this maps it onto the
         // local bare repository the way the e2e Git shim does.
-        return new ProjectServerCheckoutService(_projects, _settings, credentials, null, null,
+        return new ProjectServerCheckoutService(_projects, _settings, credentials, access, null, null,
             new Dictionary<string, string?>
             {
+                ["GIT_ALLOW_PROTOCOL"] = "file",
                 ["GIT_CONFIG_COUNT"] = "1",
                 ["GIT_CONFIG_KEY_0"] = $"url.file://{_origin}.insteadOf",
                 ["GIT_CONFIG_VALUE_0"] = Url,
-            });
+            }, networked);
     }
 
     private ProjectRecord AddUrlProject(string name, string? url = Url)
@@ -158,7 +249,7 @@ public sealed class ProjectServerCheckoutServiceTests : IDisposable
         });
     }
 
-    private void SeedOrigin(bool publishDevelop)
+    private void SeedOrigin(bool publishDevelop, string? extraFile = null)
     {
         var seed = Path.Combine(_root, "seed");
         Directory.CreateDirectory(seed);
@@ -167,7 +258,12 @@ public sealed class ProjectServerCheckoutServiceTests : IDisposable
         Git(seed, "config", "user.name", "Fixture");
         Git(seed, "config", "user.email", "fixture@example.invalid");
         File.WriteAllText(Path.Combine(seed, "README.md"), "fixture\n");
-        Git(seed, "add", "README.md");
+        if (extraFile is not null)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(seed, extraFile))!);
+            File.WriteAllText(Path.Combine(seed, extraFile), "extra\n");
+        }
+        Git(seed, "add", ".");
         Git(seed, "commit", "-m", "initial");
         Git(seed, "remote", "add", "origin", _origin);
         Git(seed, "push", "origin", "main");

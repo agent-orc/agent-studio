@@ -40,6 +40,7 @@ internal sealed class RemoteReviewAgentCommandRunner : IReviewAgentCommandRunner
     private readonly string _homePath;
     private readonly Action<string> _log;
     private readonly string? _modelCallProject;
+    private readonly ReviewCodexActivity? _codexActivity;
 
     public RemoteReviewAgentCommandRunner(
         RunnerOptions options,
@@ -48,7 +49,8 @@ internal sealed class RemoteReviewAgentCommandRunner : IReviewAgentCommandRunner
         string artifactPath,
         string homePath,
         Action<string> log,
-        string? modelCallProject = null)
+        string? modelCallProject = null,
+        string? workerDirectory = null)
     {
         _options = options;
         _lease = lease;
@@ -57,6 +59,11 @@ internal sealed class RemoteReviewAgentCommandRunner : IReviewAgentCommandRunner
         _homePath = homePath;
         _log = log;
         _modelCallProject = modelCallProject;
+        if (workerDirectory is not null)
+        {
+            _codexActivity = new ReviewCodexActivity(workerDirectory, log);
+            _codexActivity.Start();
+        }
     }
 
     public string PlannedExecutable(ReviewCommandDto command)
@@ -168,7 +175,7 @@ internal sealed class RemoteReviewAgentCommandRunner : IReviewAgentCommandRunner
                 },
                 cleanContextRoot: _homePath,
                 extraCliArguments: extraArguments,
-                stopToken: ct);
+                stopToken: ct, reviewActivity: _codexActivity);
             ct.ThrowIfCancellationRequested();
             var provider = ProviderOutputEvidenceExtractor.Extract(raw.StdOut);
             var response = string.IsNullOrWhiteSpace(provider.FinalAssistantOutput)
@@ -182,7 +189,14 @@ internal sealed class RemoteReviewAgentCommandRunner : IReviewAgentCommandRunner
                 ? (await CodexReviewSandboxProbe.RunAsync(_options, ct, log: _log)).NamespaceFailure
                 : null;
             return new CommandExecution(
-                new ProcessResult(raw.ExitCode, response ?? string.Empty, raw.StdErr),
+                raw with
+                {
+                    StdOut = response ?? string.Empty,
+                    ProviderCause = timedOut
+                        ? ProviderOutagePolicy.Classify(invocation.CliType, raw.ExitCode, raw.StdOut, raw.StdErr, timedOut: true)
+                        : ProviderOutagePolicy.ForCall(raw.Success && !provider.ProviderReportedFailure, provider.FinalAssistantOutput,
+                            invocation.CliType, raw.ExitCode, raw.StdOut, raw.StdErr),
+                },
                 started,
                 finished,
                 timedOut ? "timeout" : null,
@@ -308,6 +322,7 @@ internal sealed class RemoteReviewAgentCommandRunner : IReviewAgentCommandRunner
         if (!TryJsonProperty(frame, "usage", out var counters) || counters.ValueKind != JsonValueKind.Object) return [];
         var input = JsonLong(counters, "input_tokens");
         var cache = Math.Max(JsonLong(counters, "cached_input_tokens"), JsonLong(counters, "cache_read_input_tokens"));
+        var cacheWrite = JsonLong(counters, "cache_creation_input_tokens");
         bool? inputIncludesCached = false;
         if (codex)
         {
@@ -316,20 +331,22 @@ internal sealed class RemoteReviewAgentCommandRunner : IReviewAgentCommandRunner
             var reportedCache = JsonNumber(counters, "cached_input_tokens");
             if (reportedCache is { } knownCache && knownCache <= input)
             {
-                var normalized = ProviderUsageNormalization.OpenAi(input, knownCache);
+                var normalized = ProviderUsageNormalization.OpenAi(input, knownCache,
+                    JsonLong(counters, "cache_write_input_tokens"));
                 input = normalized.InputTokens;
                 cache = normalized.CacheReadTokens;
+                cacheWrite = normalized.CacheWriteTokens;
                 inputIncludesCached = normalized.InputIncludesCached;
             }
             else
             {
                 cache = 0;
+                cacheWrite = 0;
                 inputIncludesCached = null;
             }
         }
         return [ModelRow(observedModel, pinnedModel, input,
-            JsonLong(counters, "output_tokens"), cache,
-            JsonLong(counters, "cache_creation_input_tokens"), inputIncludesCached)];
+            JsonLong(counters, "output_tokens"), cache, cacheWrite, inputIncludesCached)];
     }
 
     private static ReviewModelUsageDto ModelRow(string? observed, string pinned, long input, long output,

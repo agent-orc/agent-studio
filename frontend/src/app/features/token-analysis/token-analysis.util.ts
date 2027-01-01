@@ -5,7 +5,7 @@ import type {
   TokenAnalysisQuotaWindow,
   TokenAnalysisSlice,
 } from './models/token-analysis.model';
-import { TOKEN_USAGE_KINDS } from './models/token-analysis.model';
+import { KIND_LABELS, TOKEN_USAGE_KINDS, kindLabel } from './models/token-analysis.model';
 import type { AnalysisMeasure, TokenAnalysisFilters } from './token-analysis-filters.util';
 import { cardId } from './token-analysis-filters.util';
 
@@ -140,22 +140,7 @@ export function filterOptions(cards: readonly TokenAnalysisCard[]): FilterOption
   };
 }
 
-export const KIND_LABELS: Record<string, string> = {
-  'coding': 'Coding run',
-  'fix-round': 'Fix round',
-  'review-aspect': 'Review aspect',
-  'review-grade': 'Review grade',
-  'deep-review': 'Deep review',
-  'gate': 'Gate',
-  'orchestrator-decision': 'Decision',
-  'chat': 'Chat',
-  'enrichment': 'Enrichment and one-shot',
-  'other': 'Other',
-};
-
-export function kindLabel(kind: string): string {
-  return KIND_LABELS[kind] ?? kind;
-}
+export { KIND_LABELS, kindLabel };
 
 /** Fixed colour per usage kind: identity never follows rank. */
 export function kindColor(kind: string): string {

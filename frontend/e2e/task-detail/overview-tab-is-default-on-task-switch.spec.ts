@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { api, BACKEND } from '../helpers/api';
 import { createJob, waitForJob } from '../helpers/jobs';
+import { openPaneTab } from '../helpers/task-panes';
 
 interface WatchPath { name: string; path: string; rootPath: string; }
 
@@ -26,7 +27,7 @@ async function openTaskDirectly(page: Page, jobId: string, watchPath: string): P
   // dropdown can hide on narrow viewports or for some states, so it is
   // not a reliable mount-check.
   await expect(page.getByTestId('detail-panes')).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId('prompt-tab-overview')).toBeVisible({ timeout: 10_000 });
+  await openPaneTab(page, 'overview', 10_000);
   await dismissUpdateBanners(page);
 }
 

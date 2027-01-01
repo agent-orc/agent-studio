@@ -48,7 +48,10 @@ public static class OverlapComparisonSet
             .ToArray();
         var running = exposed
             .Where(card => string.Equals(card.State, TaskStates.Progress, StringComparison.Ordinal))
-            .Select(card => new RunningTask(card.Id, predict(card) ?? TaskParallelism.Default)
+            // AGT-5029: a running card's operator exclusive mark holds the
+            // project whatever the prediction source is.
+            .Select(card => new RunningTask(card.Id,
+                    TaskScopePrediction.HonourExclusiveMark(card, predict(card) ?? TaskParallelism.Default))
                 { CardKey = card.Key ?? card.TaskKey ?? card.Id, Version = DeliveryVersion(card) })
             .ToArray();
         if (runningOnly)

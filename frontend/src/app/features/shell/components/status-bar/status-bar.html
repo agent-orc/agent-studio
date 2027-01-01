@@ -1,88 +1,127 @@
 <div class="statusbar" data-testid="status-bar">
   @if (shellAccess.operator()) {
-  <div class="statusbar__group statusbar__group--left">
-    <!-- Renders only while recoveries are pending; its dialog code loads with it. -->
-    @defer (on immediate) { <app-crash-recovery-prompt /> }
-    <app-statusbar-item
-      bullet="●"
-      [signalTone]="hostLoad()?.tone ?? 'unknown'"
-      [signalCorrelation]="hostLoad()?.correlation ?? 'unknown'"
-      [label]="runningLabel()"
-      [tooltip]="runningTooltip()"
-      [warning]="runningSourcesDiverge()"
-      testid="status-bar-running"
-      (activated)="openRunnerEntry()" />
-    <app-statusbar-item class="statusbar__review"
-      bullet="◎"
-      [signalTone]="reviewAttention() ? 'mismatch' : (reviewActiveSlots() > 0 ? 'working' : null)"
-      [label]="reviewLabel()"
-      [tooltip]="reviewTooltip()"
-      [button]="false"
-      testid="status-bar-review" />
-    <app-statusbar-item class="statusbar__automation"
-      [button]="false"
-      icon="refresh"
-      [iconSize]="11"
-      [label]="'auto ' + autoCount() + '/' + projectCount()"
-      [tooltip]="autoTooltip()" />
-    @if (latestCliRepair(); as repair) {
-      <app-statusbar-item
-        [button]="false"
-        bullet="●"
-        [signalTone]="repair.outcome === 'attempting' ? null : 'mismatch'"
-        [label]="cliRepairLabel()"
-        [tooltip]="repair.detail"
-        [warning]="repair.outcome !== 'attempting'"
-        [warningLabel]="cliRepairWarningLabel()"
-        testid="status-bar-cli-repair" />
+    @if (detailsOpen()) {
+      <button type="button" class="statusbar__dismiss" tabindex="-1" aria-label="Close status details"
+              (click)="closeDetails(stale)"></button>
     }
-
-    @if (fallbackCount() > 0) {
-      <app-statusbar-item
-        [button]="false"
-        icon="warn"
-        [label]="'fallback: ' + fallbackCount() + (fallbackCount() === 1 ? ' project' : ' projects')"
-        tooltip="Quota fallback active"
-        testid="status-bar-quota-fallback" />
-    }
-  </div>
-
-  @if (visibleUsageClis().length || usage.snapshot()?.cost) {
-    <span class="statusbar__sep" aria-hidden="true" data-testid="status-bar-separator"></span>
-  }
-  <div class="statusbar__group statusbar__group--right statusbar__usage"
-       role="group" aria-label="Subscription usage" data-testid="status-bar-usage-entries">
-      @for (cli of visibleUsageClis(); track usageKey(cli)) {
-        @let v = usageView(cli);
-        <a class="statusbar__item statusbar__item--btn statusbar__usage-entry" [attr.data-testid]="'footer-usage-' + cli.cliId"
-                [href]="cli.cliId.toLowerCase() === 'gemini' ? '#/workspace/settings/caps' : '#/workspace/settings/tokens/' + cli.cliId.toLowerCase()"
-                [attr.data-state]="v.state" [attr.data-usage-trigger]="'cli:' + usageKey(cli)"
-                [attr.aria-label]="v.ariaLabel" [title]="v.tooltip">
-          <strong>{{ v.name }} </strong>
-          @for (window of v.windows; track window.id) {
-            <span>{{ window.text }} {{ window.reset }} </span>
-          } @empty { <span>Usage unavailable </span> }
-          @if (cli.probeFailedAt) { <span>Probe failed </span> }
-          @if (v.age) { <span class="statusbar__age">{{ v.age }}</span> }
-        </a>
-        @if (hostProblem(cli.cliId); as problem) {
-          <button type="button" class="statusbar__item statusbar__item--btn statusbar__host-problem" [attr.data-testid]="'footer-host-problem-' + cli.cliId"
-                  [title]="'Open Execution Hosts to restore ' + v.name + ' sign-in.'"
-                  (click)="navigateToExecutionHosts()">{{ v.name }}: {{ problem }}</button>
+    <div class="statusbar__details" tabindex="-1"
+         (keydown.escape)="closeDetails(stale)">
+      <div class="statusbar__group statusbar__group--left">
+        <!-- Renders only while recoveries are pending; its dialog code loads with it. -->
+        @defer (on immediate) { <app-crash-recovery-prompt /> }
+        @if (planesSettled()) {
+          @if (boardKnown()) {
+            <app-statusbar-item
+              bullet="●"
+              [signalTone]="hostLoad()?.tone ?? 'unknown'"
+              [signalCorrelation]="hostLoad()?.correlation ?? 'unknown'"
+              [label]="runningLabel()"
+              [tooltip]="runningTooltip()"
+              [warning]="runningSourcesDiverge()"
+              testid="status-bar-running"
+              (activated)="openRunnerEntry()" />
+            <app-statusbar-item
+              bullet="◎"
+              [signalTone]="reviewAttention() ? 'mismatch' : (reviewActiveSlots() > 0 ? 'working' : null)"
+              [label]="reviewLabel()"
+              [tooltip]="reviewTooltip()"
+              [button]="false"
+              testid="status-bar-review" />
+          } @else {
+            <app-statusbar-item [button]="false" bullet="●" label="cards not available"
+              tooltip="The board could not be read. It is read again automatically." testid="status-bar-board-unavailable" />
+          }
+          <app-statusbar-item
+            [button]="false"
+            icon="refresh"
+            [iconSize]="11"
+            [label]="runnerKnown() ? 'auto ' + autoCount() + '/' + projectCount() : 'auto not available'"
+            [tooltip]="runnerKnown() ? autoTooltip() : 'The runner status could not be read. It is read again automatically.'"
+            testid="status-bar-auto" />
         }
+        @if (latestCliRepair(); as repair) {
+          <app-statusbar-item
+            [button]="false"
+            bullet="●"
+            [signalTone]="repair.outcome === 'attempting' ? null : 'mismatch'"
+            [label]="cliRepairLabel()"
+            [tooltip]="repair.detail"
+            [warning]="repair.outcome !== 'attempting'"
+            [warningLabel]="cliRepairWarningLabel()"
+            testid="status-bar-cli-repair" />
+        }
+
+        @if (fallbackCount() > 0) {
+          <app-statusbar-item
+            [button]="false"
+            icon="warn"
+            [label]="'fallback: ' + fallbackCount() + (fallbackCount() === 1 ? ' project' : ' projects')"
+            tooltip="Quota fallback active"
+            testid="status-bar-quota-fallback" />
+        }
+      </div>
+
+      @if (visibleUsageClis().length || usage.snapshot()?.cost) {
+        <span class="statusbar__sep" aria-hidden="true" data-testid="status-bar-separator"></span>
       }
-      @if (usage.snapshot()?.cost; as cost) {
-        @let c = costView();
-        <button type="button" class="statusbar__item statusbar__item--btn statusbar__usage-entry" data-testid="footer-usage-cost"
-                [attr.data-state]="c.state" data-usage-trigger="cost" [title]="c.detail" [attr.aria-label]="c.ariaLabel"
-                (click)="openUsageDetail.emit({ section: 'cost', cliId: null })">
-          <strong>Today</strong> <span>{{ c.value }}</span>
-          @if (c.state === 'partial') { <span>Partial</span> }
-          @if (c.state === 'stale') { <span class="statusbar__age">{{ age(cost.coverage.observedAt) }}</span> }
-        </button>
+      <div class="statusbar__group statusbar__group--right statusbar__usage"
+           role="group" aria-label="Subscription usage" data-testid="status-bar-usage-entries">
+          @if (weeklyQuotaAvailable()) {
+            <span class="statusbar__weekly-caption" data-testid="footer-weekly-quota">Weekly quota</span>
+          }
+          @for (cli of visibleUsageClis(); track usageKey(cli)) {
+            @let v = usageView(cli);
+            <a class="statusbar__item statusbar__item--btn statusbar__usage-entry" [attr.data-testid]="'footer-usage-' + cli.cliId"
+                    [href]="cli.cliId.toLowerCase() === 'gemini' ? '#/workspace/settings/caps' : '#/workspace/settings/tokens/' + cli.cliId.toLowerCase()"
+                    [attr.data-state]="v.state" [attr.data-usage-trigger]="'cli:' + usageKey(cli)"
+                    [attr.aria-label]="v.ariaLabel" [appTooltip]="v.tooltip">
+              <strong>{{ v.name }} </strong>
+              <span class="statusbar__weekly-value">{{ v.weekly ?? 'Unavailable' }}</span>
+            </a>
+            @if (hostProblem(cli.cliId); as problem) {
+              <button type="button" class="statusbar__item statusbar__item--btn statusbar__host-problem" [attr.data-testid]="'footer-host-problem-' + cli.cliId"
+                      [appTooltip]="v.name + ': ' + problem + '. Open Execution Hosts to restore sign-in.'"
+                      (click)="navigateToExecutionHosts()">{{ v.name }}: {{ problem }}</button>
+            }
+          }
+          @if (usage.snapshot()?.cost; as cost) {
+            @let c = costView();
+            <button type="button" class="statusbar__item statusbar__item--btn statusbar__usage-entry" data-testid="footer-usage-cost"
+                    [attr.data-state]="c.state" data-usage-trigger="cost" [appTooltip]="c.detail" [attr.aria-label]="c.ariaLabel"
+                    (click)="openUsageDetail.emit({ section: 'cost', cliId: null })">
+              <strong>Today </strong> <span>{{ costText(cost.todayUsd, c.state) }}</span>
+            </button>
+          }
+          <app-usage-alarm-status />
+      </div>
+      @if (detailsOpen() && usageNote(); as note) {
+        <section class="statusbar__stale-details" id="status-bar-stale-details"
+                 aria-label="Incomplete or old usage" data-testid="status-bar-stale-details">
+          <p data-testid="status-bar-usage-note-text">{{ note }}</p>
+          @if (staleUsageClis().length) {
+            <h2>Stale subscriptions</h2>
+            <ul>
+              @for (cli of staleUsageClis(); track usageKey(cli)) {
+                @let view = usageView(cli);
+                <li>
+                  <strong>{{ view.account }}</strong>@if (cli.plan) { ({{ cli.plan }}) } · {{ age(cli.fetchedAt) }}
+                  @if (cli.probeFailedAt) { <span> · Probe failed</span> }
+                  @for (window of view.windows; track window.id) {
+                    <div>{{ window.text }} {{ window.reset }}</div>
+                  }
+                </li>
+              }
+            </ul>
+          }
+        </section>
       }
-      <app-usage-alarm-status />
-  </div>
+    </div>
+    <button #stale type="button" class="statusbar__item statusbar__item--btn statusbar__stale"
+            data-testid="status-bar-stale" aria-controls="status-bar-stale-details"
+            [hidden]="!usageNote()" [attr.aria-expanded]="detailsOpen()"
+            [attr.aria-label]="usageNote()" [appTooltip]="detailsOpen() ? null : usageNote()" #noteTip="appTooltip"
+            (keydown.escape)="closeDetails(stale)"
+            (click)="noteTip.hide(); detailsOpen.update(open => !open)"><app-studio-icon class="statusbar__warning" name="warn" [size]="12" /></button>
   } @else {
     <span class="statusbar__item" data-testid="status-bar-limited">Board</span>
   }

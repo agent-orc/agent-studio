@@ -1,0 +1,163 @@
+@use '../../styles/mixins' as m;
+
+$control-width: 320px;
+
+.setting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--studio-spacing-1) var(--studio-spacing-5);
+  align-items: center;
+  min-width: 0;
+  padding: var(--studio-spacing-3) var(--studio-spacing-4);
+}
+
+.setting-row + .setting-row {
+  border-top: 1px solid var(--studio-border);
+}
+
+.setting-row__text,
+.setting-row__control {
+  min-width: 0;
+}
+
+.setting-row__text:empty,
+.setting-row__control:empty {
+  display: none;
+}
+
+.setting-row__label {
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-md);
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.setting-row__hint,
+.setting-row__text > [settinghint],
+.setting-row__source {
+  margin: 0;
+  font-size: var(--studio-font-size-sm);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.setting-row__control {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--studio-spacing-1);
+  max-width: 100%;
+  /* The last column also when the row has no text on its left. */
+  grid-column-end: -1;
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-md);
+
+  > .setting-row__fields { width: $control-width; }
+}
+
+.setting-row__source { text-align: right; }
+
+/* Text and select fields of every topic share one size. */
+.setting-row__control > :is(input:not([type='checkbox'], [type='radio'], [type='range']), select, .setting-row__fields),
+.setting-row__fields > :is(input:not([type='checkbox'], [type='radio'], [type='range']), select, textarea) {
+  width: $control-width;
+  max-width: 100%;
+}
+
+.setting-row__control > :is(input:not([type='checkbox'], [type='radio'], [type='range']), select),
+.setting-row__fields > :is(input:not([type='checkbox'], [type='radio'], [type='range']), select, textarea) {
+  @include m.form-control;
+
+  &[aria-invalid='true'] { border-color: var(--studio-error); }
+
+  /* A disabled setting stays readable: its value is still the current one. */
+  &:disabled {
+    border-color: var(--studio-wiki-source-disabled-border);
+    background: var(--studio-wiki-source-disabled-bg);
+    color: var(--studio-wiki-source-disabled-fg);
+    opacity: 1;
+  }
+}
+
+.setting-row__control > input:is([type='checkbox'], [type='radio']) {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+.setting-row__control > input { accent-color: var(--studio-accent); }
+
+.setting-row__control > input[type='range'] { width: $control-width; max-width: 100%; }
+
+/* Two fields of one setting, or a field with an action below it. */
+.setting-row__fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-2);
+
+  > textarea { height: auto; padding-block: var(--studio-spacing-2); }
+}
+
+.setting-row__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--studio-spacing-2);
+}
+
+/* The shell gives its buttons an outer margin that a row does not need. */
+.setting-group .setting-row .studio-button,
+.setting-group.setting-group > section > .setting-group__head .studio-button {
+  margin: 0;
+}
+
+.setting-row--block {
+  grid-template-columns: minmax(0, 1fr);
+
+  > .setting-row__control { align-items: stretch; }
+}
+
+.setting-row__error,
+.setting-row__success {
+  margin: 0;
+  font-size: var(--studio-font-size-sm);
+}
+
+/*
+ * The project shell sets one text colour for everything below it in the light
+ * theme. The repeated class keeps the muted and state colours above that rule.
+ */
+.setting-row.setting-row {
+  .setting-row__hint,
+  .setting-row__text > [settinghint],
+  .setting-row__source { color: var(--studio-fg-muted); }
+
+  .setting-row__text > .setting-row__error,
+  .setting-row__error { color: var(--studio-error); }
+
+  .setting-row__text > .setting-row__success,
+  .setting-row__success { color: var(--studio-success); }
+}
+
+/* A remedy link lands on the row: an even tint, never a left bar (DR-1). */
+.setting-row[aria-current='location'] {
+  background: var(--studio-nav-active-bg);
+
+  &:focus { outline: none; }
+}
+
+@media (width < 768px) {
+  .setting-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--studio-spacing-2);
+  }
+
+  .setting-row__control { align-items: stretch; }
+  .setting-row__source { text-align: left; }
+  .setting-row__control > :is(button, input[type='checkbox'], input[type='radio']) { align-self: flex-start; }
+  .setting-row__actions { justify-content: flex-start; }
+
+  .setting-row__control > :is(input:not([type='checkbox'], [type='radio']), select, .setting-row__fields),
+  .setting-row__fields > :is(input:not([type='checkbox'], [type='radio']), select, textarea) { width: 100%; }
+}

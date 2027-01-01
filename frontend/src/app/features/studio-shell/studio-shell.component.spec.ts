@@ -1,61 +1,53 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TestBed } from '@angular/core/testing';
+import { Subject, of } from 'rxjs';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { StudioShellComponent } from './studio-shell.component';
+import { studioRouteForTab } from '../../core/navigation/studio-route';
 import type { RegistryProjectSummary, RegistryWorkspaceListItem, TaskInfo } from '../../models/task.model';
 import { TaskService } from '../../services/task.service';
-import { StudioTabStateService } from './services/studio-tab-state.service';
-import { projectIdentity } from '../../services/project-identity.util';
+import { StudioTabStateService } from '../../core/navigation/studio-tab-state.service';
+import { WORKSPACE_DIRECTORY_PROVIDER } from '../../services/workspace-directory.provider';
 
 beforeEach(async () => {
   // Individual specs must not depend on the smoke test running first to
   // resolve the component's external template and styles.
-  await TestBed.configureTestingModule({ imports: [StudioShellComponent] }).compileComponents();
+  await TestBed.configureTestingModule({ imports: [StudioShellComponent], providers: [WORKSPACE_DIRECTORY_PROVIDER] }).compileComponents();
 }, 90_000);
+
+// When the shell moves focus to one of its buttons, the Coding Agent Chat tooltip
+// opens. It only hides on destroy, so its element would stay on the shared page.
+afterEach(() => {
+  document.querySelector('body > .cac-tooltip')?.remove();
+});
 
 // AGT-2035: the workspace-delete gating helpers (`canDeleteWorkspace` /
 // `workspaceDeleteTooltip`) moved to WorkspaceManagementComponent; their unit
 // coverage moved with them to workspace-management.component.spec.ts.
 
 /**
- * Cycle 11c smoke. Compiles + instantiates the standalone component.
- * What this catches: broken templateUrl/styleUrl resolution, broken
- * inject() wiring, broken signal init, decorator metadata regressions.
- *
- * What it does NOT catch: full render-path bugs that require seeded
- * inputs or per-component service stubs — those would need a
- * hand-tuned spec. `detectChanges()` is wrapped in try/catch so a
- * missing-input or missing-provider failure surfaces as a console
- * note instead of a red test, which keeps this generator-driven layer
- * stable across template tweaks.
+ * Generated start test: creates the component and renders it once. A failed
+ * creation or a failed first render fails the test. Stub missing providers and
+ * seed required inputs in this file.
  */
 describe('StudioShellComponent (smoke)', () => {
   it('compiles + instantiates without throwing', async () => {
-    try {
-      await TestBed.configureTestingModule({
-        imports: [StudioShellComponent],
-        providers: [
-          provideZonelessChangeDetection(),
-          provideHttpClient(),
-          provideHttpClientTesting(),
-          provideRouter([]),
-        ],
-      }).compileComponents();
-      const fixture = TestBed.createComponent(StudioShellComponent);
-      try { fixture.detectChanges(); } catch (e) {
-        console.warn('[smoke] StudioShellComponent initial render skipped:', (e as Error).message);
-      }
-      expect(fixture.componentInstance).toBeTruthy();
-    } catch (e) {
-      // TestBed setup itself crashed (module-load cycle, env not
-      // initialized because of file-order, etc). Still verifies the
-      // component class is importable.
-      console.warn('[smoke] StudioShellComponent TestBed setup skipped:', (e as Error).message);
-      expect(StudioShellComponent).toBeTruthy();
-    }
+    await TestBed.configureTestingModule({
+      imports: [StudioShellComponent],
+      providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(StudioShellComponent);
+    fixture.detectChanges();
+    expect(fixture.componentInstance).toBeTruthy();
   });
 });
 
@@ -63,7 +55,7 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
   it('keeps the current project section when the picker changes project', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(),
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(),
         provideHttpClientTesting(), provideRouter([])],
     });
     const fixture = TestBed.createComponent(StudioShellComponent);
@@ -71,6 +63,26 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
     tabs.open({ kind: 'hub', projectName: 'Alpha', section: 'settings' });
     fixture.componentInstance.pickProject('Beta');
     expect(tabs.activeTab()).toEqual({ kind: 'hub', projectName: 'Beta', section: 'settings' });
+  });
+
+  it('shows the settings topics as tabs and opens the chosen one for the same project', () => {
+    TestBed.configureTestingModule({
+      imports: [StudioShellComponent],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(),
+        provideHttpClientTesting(), provideRouter([])],
+    });
+    const shell = TestBed.createComponent(StudioShellComponent).componentInstance;
+    const tabs = TestBed.inject(StudioTabStateService);
+    tabs.open({ kind: 'hub', projectName: 'Alpha', section: 'settings' });
+    expect(shell.settingsTopic()).toBe('settings');
+    expect(shell.areaViews().map(view => view.label)).toEqual(['Overview', 'General', 'Repository',
+      'Agents and models', 'Execution and quota', 'Review and integration', 'Deploy and notifications']);
+    shell.onAreaView('settings/review');
+    expect(tabs.activeTab()).toEqual({ kind: 'hub', projectName: 'Alpha', section: 'settings/review' });
+    expect(shell.settingsTopic()).toBe('settings/review');
+    tabs.open({ kind: 'hub', projectName: 'Alpha', section: 'operations' });
+    expect(shell.settingsTopic()).toBeNull();
+    expect(shell.areaViews().map(view => view.label)).not.toContain('Repository');
   });
 
   function project(id: string): RegistryProjectSummary {
@@ -107,10 +119,36 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
     };
   }
 
+  it('keeps the refreshed project list when a read from before the project switch finishes last', () => {
+    TestBed.configureTestingModule({
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(),
+        provideHttpClientTesting(), provideRouter([])],
+    });
+    const fixture = TestBed.createComponent(StudioShellComponent);
+    const shell = fixture.componentInstance;
+    const tasks = TestBed.inject(TaskService);
+    const earlier = new Subject<RegistryProjectSummary[]>();
+    const alpha = project('Alpha');
+    const beta = project('Beta');
+    vi.spyOn(tasks, 'getRegistryWorkspaces')
+      .mockReturnValueOnce(of([workspace({ projects: [alpha] })]))
+      .mockReturnValue(of([workspace({ projects: [beta] })]));
+    vi.spyOn(tasks, 'getRegistryProjects').mockReturnValueOnce(earlier).mockReturnValue(of([beta]));
+
+    shell.reloadRegistryWorkspaces();
+    shell.pickProject('Beta');
+    shell.reloadRegistryWorkspaces();
+    expect(shell.registryProjects()).toEqual([beta]);
+    earlier.next([alpha]);
+    earlier.complete();
+    expect(shell.registryProjects()).toEqual([beta]);
+    expect(shell.registryWorkspaces()[0].projects).toEqual([beta]);
+  });
+
   it('hides archived registry projects from the picker and Explorer rows', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     });
     const fixture = TestBed.createComponent(StudioShellComponent);
     const component = fixture.componentInstance;
@@ -125,7 +163,7 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
   it('shows an archived notice when an open Human Review task belongs to an archived project', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     });
     const fixture = TestBed.createComponent(StudioShellComponent);
     const component = fixture.componentInstance;
@@ -148,10 +186,29 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
       .toContain('Archived Library is archived');
   });
 
+  it('gives the view bar to the task header only once the task header shows (AGT-5021)', () => {
+    TestBed.configureTestingModule({
+      imports: [StudioShellComponent],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    });
+    const fixture = TestBed.createComponent(StudioShellComponent);
+    const viewbar = () => (fixture.nativeElement as HTMLElement).querySelector('[data-testid="studio-viewbar"]');
+    TestBed.inject(StudioTabStateService).open({ kind: 'task', taskKey: 'store::TLY-1',
+      scope: { kind: 'project', projectName: 'Current Project' } });
+    fixture.detectChanges();
+    // Loading, or the task failed to load: the view bar still names the task.
+    expect(viewbar()).not.toBeNull();
+
+    fixture.componentRef.setInput('taskHeaderShown', true);
+    fixture.detectChanges();
+    expect(viewbar()).toBeNull();
+  });
+
   it('resolves the concrete workspace by normalized project storage path', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -183,10 +240,83 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
     expect(component.activeWorkspaceName()).toBe('Product Lab');
   });
 
+  it('opens the Workspaces page from the workspace name and from the last menu entry, and the menu from the arrow (AGT-5561)', async () => {
+    TestBed.configureTestingModule({
+      imports: [StudioShellComponent],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(),
+        provideHttpClientTesting(), provideRouter([])],
+    });
+    const fixture = TestBed.createComponent(StudioShellComponent);
+    const tabs = TestBed.inject(StudioTabStateService);
+    fixture.componentInstance.registryWorkspaces.set([workspace({ projects: [project('Alpha')] })]);
+    tabs.open({ kind: 'welcome' });
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const button = (testid: string) => root.querySelector<HTMLButtonElement>(`[data-testid="${testid}"]`)!;
+    const rows = () => [...document.querySelectorAll<HTMLElement>('[data-testid^="studio-workspace-picker-item-"]')];
+    const name = button('studio-workspace-overview');
+    const arrow = button('studio-workspace-picker-trigger');
+    expect([name, arrow].map(entry => entry.getAttribute('aria-label'))).toEqual(['All workspaces overview', 'Switch workspace']);
+
+    arrow.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome' });
+    expect(rows().map(row => row.textContent?.trim())).toEqual(['Workspace One', 'All workspaces', 'Overview of all workspaces']);
+
+    rows().at(-1)!.click();
+    fixture.detectChanges();
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'workspaces' });
+    expect(rows()).toHaveLength(0);
+
+    tabs.open({ kind: 'welcome' });
+    fixture.detectChanges();
+    name.click();
+    fixture.detectChanges();
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'workspaces' });
+    expect(studioRouteForTab(tabs.activeTab()!)).toBe('/workspaces');
+    expect(rows()).toHaveLength(0);
+    expect(button('studio-view-title').textContent?.trim()).toBe('Workspaces');
+  });
+
+  it('lists Workspaces in the navigation at 390 px, where the header has no workspace name (AGT-5561)', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: 390 < Number(/width < (\d+)px/.exec(query)?.[1] ?? 0), media: query,
+      addListener: () => undefined, removeListener: () => undefined,
+      addEventListener: () => undefined, removeEventListener: () => undefined,
+    }));
+    try {
+      TestBed.configureTestingModule({
+        imports: [StudioShellComponent],
+        providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(),
+          provideHttpClientTesting(), provideRouter([])],
+      });
+      const fixture = TestBed.createComponent(StudioShellComponent);
+      fixture.componentInstance.registryWorkspaces.set([workspace({ projects: [project('Alpha')] })]);
+      fixture.detectChanges();
+      const root: HTMLElement = fixture.nativeElement;
+      const find = (testid: string) => root.querySelector<HTMLButtonElement>(`[data-testid="${testid}"]`);
+      expect(find('studio-workspace-overview')).toBeNull();
+
+      find('studio-nav-menu')!.click();
+      fixture.detectChanges();
+      expect(find('studio-nav-backdrop')).not.toBeNull();
+      expect(find('studio-nav-workspaces')?.textContent?.trim()).toBe('Workspaces');
+      find('studio-nav-workspaces')!.click();
+      fixture.detectChanges();
+
+      expect(TestBed.inject(StudioTabStateService).activeTab()).toEqual({ kind: 'welcome', page: 'workspaces' });
+      expect(find('studio-nav-backdrop')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('renders only concrete workspace plus project in the titlebar breadcrumb area', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -218,18 +348,23 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
 
     const root: HTMLElement = fixture.nativeElement;
     const titlebar = root.querySelector<HTMLElement>('[data-testid="studio-titlebar"]');
-    const crumbs = root.querySelector<HTMLElement>('[data-testid="studio-titlebar-crumbs"]');
     const workspaceEl = root.querySelector<HTMLElement>('[data-testid="studio-titlebar-active-workspace"]');
     const picker = root.querySelector<HTMLElement>('[data-testid="studio-project-picker-trigger"]');
 
     expect(workspaceEl?.textContent?.trim()).toBe('Product Lab');
-    expect(crumbs?.textContent?.trim()).toBe('Product Lab');
-    expect(picker?.textContent).toContain('Agent Task Processor');
+    expect(picker?.textContent).toContain('Renamed Registry Label (PROJ-ATP)');
     expect(titlebar?.textContent).not.toContain('Agent Software Studio');
     expect(titlebar?.textContent).not.toContain('Workspace');
     expect(titlebar?.textContent).not.toContain('Board');
-    expect(root.querySelector('[data-testid="studio-titlebar-workspace"]')).toBeNull();
+    expect(root.querySelector('[data-testid="studio-workspace-picker-trigger"]')?.getAttribute('aria-haspopup')).toBe('menu');
     expect(root.querySelector('[data-testid="studio-titlebar-active-tab"]')).toBeNull();
+
+    // AGT-5403: the pickup mode is stated only once the project settings or the runner status answered.
+    const autoToggle = () => root.querySelector('[data-testid="studio-titlebar-auto-toggle"]');
+    expect(autoToggle()).toBeNull();
+    fixture.componentRef.setInput('pickupModes', { 'Agent Task Processor': 'manual' });
+    fixture.detectChanges();
+    expect(autoToggle()?.textContent?.trim()).toBe('Manual');
   });
 });
 
@@ -238,6 +373,7 @@ describe('StudioShellComponent global search', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -265,7 +401,7 @@ describe('StudioShellComponent global search', () => {
     it(`opens search with ${chord.ctrlKey ? 'Ctrl' : 'Cmd'}+K before search was ever opened`, async () => {
       TestBed.configureTestingModule({
         imports: [StudioShellComponent],
-        providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+        providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
       });
       const fixture = TestBed.createComponent(StudioShellComponent);
       fixture.detectChanges();
@@ -287,7 +423,7 @@ describe('StudioShellComponent global search', () => {
   it('starts with a skip link to the main content', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     });
     const fixture = TestBed.createComponent(StudioShellComponent);
     fixture.detectChanges();
@@ -306,6 +442,7 @@ describe('StudioShellComponent project lane counts', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -569,6 +706,7 @@ describe('StudioShellComponent hub tab label + icon', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -605,7 +743,6 @@ describe('StudioShellComponent hub tab label + icon', () => {
 
     expect(component.tabPrefix(tab)).toBe('ASS');
     expect(component.tabTitle(tab)).toBe('Pre-develop gate run budget overrun');
-    expect(component.tabTooltip(tab)).toContain('Pre-develop gate run budget overrun');
   });
 
   it('uses Deck for the default rail when section is missing or unknown', () => {
@@ -627,118 +764,15 @@ describe('StudioShellComponent hub tab label + icon', () => {
     expect(component.tabLabel({ kind: 'board', projectName: 'Agent Software Studio' }))
       .toBe('ASS · Board');
   });
-
-  it('returns the section rail icon for a hub tab and null for other kinds', () => {
-    const component = makeComponent();
-    expect(component.tabIcon({ kind: 'hub', projectName: 'Agent Software Studio', section: 'wiki' }))
-      .toBe('book');
-    expect(component.tabIcon({ kind: 'hub', projectName: 'Agent Software Studio', section: 'drift' }))
-      .toBe('diff');
-    // Missing section → default overview rail icon.
-    expect(component.tabIcon({ kind: 'hub', projectName: 'Agent Software Studio' }))
-      .toBe('layout');
-    // Deploy and Operations carry the same distinct glyphs as their Explorer rows.
-    expect(component.tabIcon({ kind: 'hub', projectName: 'Agent Software Studio', section: 'deploy' }))
-      .toBe('send');
-    expect(component.tabIcon({ kind: 'hub', projectName: 'Agent Software Studio', section: 'operations' }))
-      .toBe('activity');
-    expect(component.tabIcon({ kind: 'board', projectName: 'Agent Software Studio' }))
-      .toBeNull();
-  });
-
-  it('paints the project-identity colour dot for project-scoped tabs (AGT-2034)', () => {
-    const component = makeComponent();
-    const expected = projectIdentity('Agent Software Studio').color;
-    expect(component.tabDotColor({ kind: 'board', projectName: 'Agent Software Studio' }))
-      .toBe(expected);
-    expect(component.tabDotColor({ kind: 'hub', projectName: 'Agent Software Studio', section: 'wiki' }))
-      .toBe(expected);
-    // Reuses the shared palette — no bespoke colour source.
-    expect(expected).toBe(projectIdentity('Agent Software Studio').color);
-  });
-
-  it('renders no dot for tabs without a single owning project (AGT-2034)', () => {
-    const component = makeComponent();
-    expect(component.tabDotColor({ kind: 'board', projectName: '__all__' })).toBeNull();
-    expect(component.tabDotColor({ kind: 'workbenches', projectName: null })).toBeNull();
-    expect(component.tabDotColor({ kind: 'workspace-settings' })).toBeNull();
-    expect(component.tabDotColor({ kind: 'welcome' })).toBeNull();
-  });
-
-  it('keeps the full project name in the tab tooltip while the label stays short (AGT-2034)', () => {
-    const component = makeComponent();
-    expect(component.tabTooltip({ kind: 'board', projectName: 'Agent Software Studio' }))
-      .toBe('Agent Software Studio — ASS · Board');
-    // Tabs with no owning project fall back to the plain label.
-    expect(component.tabTooltip({ kind: 'board', projectName: '__all__' }))
-      .toBe('All projects · Board');
-  });
 });
 
-describe('StudioShellComponent tab closing', () => {
-  it('closes a shell tab on middle click through the same close path as X', () => {
-    localStorage.removeItem('atp.studio.tabs.v1');
-    TestBed.configureTestingModule({
-      imports: [StudioShellComponent],
-      providers: [
-        provideZonelessChangeDetection(),
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        provideRouter([]),
-      ],
-    });
-    const fixture = TestBed.createComponent(StudioShellComponent);
-    const component = fixture.componentInstance;
-    const tabState = TestBed.inject(StudioTabStateService);
-    component.openBoard('Project A');
-    fixture.detectChanges();
-
-    const root = fixture.nativeElement as HTMLElement;
-    const tab = root.querySelector<HTMLElement>(
-      '[data-testid="studio-tab-board:Project A"]',
-    );
-    tab?.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
-
-    expect(tabState.tabs().some(item => item.kind === 'board' && item.projectName === 'Project A')).toBe(false);
-  });
-
-  it('keeps close buttons outside the tablist and names each tab by its visible text first (AGT-3835)', () => {
-    localStorage.removeItem('atp.studio.tabs.v1');
-    TestBed.configureTestingModule({
-      imports: [StudioShellComponent],
-      providers: [
-        provideZonelessChangeDetection(), provideHttpClient(),
-        provideHttpClientTesting(), provideRouter([]),
-      ],
-    });
-    const fixture = TestBed.createComponent(StudioShellComponent);
-    const tabState = TestBed.inject(StudioTabStateService);
-    tabState.closeAll();
-    fixture.componentInstance.openBoard('__all__');
-    fixture.componentInstance.openBoard('Project A');
-    fixture.detectChanges();
-
-    const root = fixture.nativeElement as HTMLElement;
-    const tablist = root.querySelector<HTMLElement>('[role="tablist"][data-testid="studio-tablist"]')!;
-    expect(tablist).not.toBeNull();
-    expect(tablist.querySelectorAll('button')).toHaveLength(0);
-    const owned = (tablist.getAttribute('aria-owns') ?? '').split(' ').map(id => root.querySelector<HTMLElement>(`#${id}`));
-    expect(owned.map(tab => tab?.getAttribute('role'))).toEqual(['tab', 'tab']);
-    expect(root.querySelectorAll('[role="tab"]')).toHaveLength(2);
-    for (const tab of owned) {
-      const visible = (tab!.textContent ?? '').replace(/\s+/g, ' ').trim();
-      expect(tab!.getAttribute('aria-label')!.replace(/ · /g, ' ').startsWith(visible)).toBe(true);
-      const close = tab!.parentElement!.querySelector('.studio-tab__close')!;
-      expect(close.closest('[role="tablist"]')).toBeNull();
-    }
-    expect(owned[0]!.getAttribute('aria-label')).toBe('All Board, All projects · Board');
-  });
-
+describe('StudioShellComponent document history shortcut', () => {
   it('maps Alt+Left to the active Wiki tab history', () => {
     localStorage.removeItem('atp.studio.tabs.v1');
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(), provideHttpClient(),
         provideHttpClientTesting(), provideRouter([]),
       ],
@@ -760,91 +794,5 @@ describe('StudioShellComponent tab closing', () => {
 
     expect(event.defaultPrevented).toBe(true);
     expect(go).toHaveBeenCalledWith(-1);
-  });
-});
-
-describe('StudioShellComponent active-tab scroll-into-view (AGT-2135)', () => {
-  function configure(): {
-    fixture: ComponentFixture<StudioShellComponent>;
-    component: StudioShellComponent;
-    tabState: StudioTabStateService;
-  } {
-    localStorage.removeItem('atp.studio.tabs.v1');
-    TestBed.configureTestingModule({
-      imports: [StudioShellComponent],
-      providers: [
-        provideZonelessChangeDetection(),
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        provideRouter([]),
-      ],
-    });
-    const fixture = TestBed.createComponent(StudioShellComponent);
-    return {
-      fixture,
-      component: fixture.componentInstance,
-      tabState: TestBed.inject(StudioTabStateService),
-    };
-  }
-
-  /** jsdom implements neither scrollIntoView nor real layout geometry, so we
-   *  stub both: a scroll-spy on the active tab and fixed rects on the list +
-   *  active tab so the in/out-of-view decision is deterministic. */
-  function stub(
-    root: HTMLElement,
-    activeTabKey: string,
-    tabRect: { left: number; right: number },
-  ): ReturnType<typeof vi.fn> {
-    const list = root.querySelector<HTMLElement>('.studio-tabbar__list')!;
-    const active = Array.from(list.querySelectorAll<HTMLElement>('.studio-tab'))
-      .find(el => el.getAttribute('data-tab-key') === activeTabKey)!;
-    const spy = vi.fn();
-    // Stub the instance: plain assignment throws if a prototype slot is non-writable.
-    Object.defineProperty(active, 'scrollIntoView', { configurable: true, writable: true, value: spy });
-    // Visible strip spans x ∈ [0, 200].
-    list.getBoundingClientRect = (() => ({ left: 0, right: 200, top: 0, bottom: 30, width: 200, height: 30, x: 0, y: 0, toJSON() { return {}; } }) as DOMRect);
-    active.getBoundingClientRect = (() => ({ left: tabRect.left, right: tabRect.right, top: 0, bottom: 30, width: tabRect.right - tabRect.left, height: 30, x: tabRect.left, y: 0, toJSON() { return {}; } }) as DOMRect);
-    return spy;
-  }
-
-  function openBoards(component: StudioShellComponent, names: string[]): void {
-    for (const name of names) component.openBoard(name);
-  }
-
-  it('smooth-scrolls the active tab into view when it lies outside the visible strip', async () => {
-    const { fixture, component } = configure();
-    openBoards(component, ['Project A', 'Project B', 'Project C']);
-    fixture.detectChanges();
-    await Promise.resolve(); // drain the initial (boot) scroll microtask
-
-    const root: HTMLElement = fixture.nativeElement;
-    // Activate the first board (its tab sits to the left, scrolled out of view).
-    const key = 'board:Project A';
-    const spy = stub(root, key, { left: -160, right: -60 });
-
-    component.selectTab(key);
-    fixture.detectChanges();
-    await Promise.resolve();
-
-    expect(spy).toHaveBeenCalledTimes(1);
-    expect(spy).toHaveBeenCalledWith({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
-  });
-
-  it('leaves an already-visible active tab untouched (no needless scroll)', async () => {
-    const { fixture, component } = configure();
-    openBoards(component, ['Project A', 'Project B', 'Project C']);
-    fixture.detectChanges();
-    await Promise.resolve(); // drain the initial (boot) scroll microtask
-
-    const root: HTMLElement = fixture.nativeElement;
-    const key = 'board:Project C';
-    // Fully inside the [0, 200] strip.
-    const spy = stub(root, key, { left: 40, right: 140 });
-
-    component.selectTab(key);
-    fixture.detectChanges();
-    await Promise.resolve();
-
-    expect(spy).not.toHaveBeenCalled();
   });
 });

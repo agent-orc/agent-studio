@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { api } from '../helpers/api';
 import { createJob } from '../helpers/jobs';
+import { openPane } from '../helpers/task-panes';
 
 interface WatchPath { path: string; name?: string }
 
@@ -33,6 +34,8 @@ test.describe('F38: protocol pane no longer renders the screenshot strip', () =>
       await page.setViewportSize({ width: 1600, height: 980 });
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
 
+      // The protocol is the Result pane (AGT-5021).
+      await openPane(page, 'result', 15_000);
       const protocol = page.getByTestId('pane-protocol');
       await expect(protocol).toBeVisible({ timeout: 15_000 });
 

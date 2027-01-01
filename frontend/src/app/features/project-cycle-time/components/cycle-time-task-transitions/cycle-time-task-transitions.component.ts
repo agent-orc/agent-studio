@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, effect, inject, input, signal } from '@angular/core';
 import type { HttpErrorResponse } from '@angular/common/http';
 import { ProjectCycleTimeService } from '../../services/project-cycle-time.service';
@@ -11,6 +12,7 @@ import { formatDuration, formatTimestamp, formatTokens, formatUsd, laneLabel } f
  */
 @Component({
   selector: 'app-cycle-time-task-transitions',
+  imports: [AppTooltipDirective],
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './cycle-time-task-transitions.component.html',

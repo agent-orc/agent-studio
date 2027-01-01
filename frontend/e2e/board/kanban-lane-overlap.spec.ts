@@ -1,6 +1,7 @@
 import { test, expect, Page } from '@playwright/test';
 import { startLongTaskRecorder } from '../helpers/timing';
 
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 /**
  * Robustness regression for the post-ADR-0025/0026/0028/0029 lane
  * catalog (Backlog / In Preparation / Orch Prep / Human Ready / In
@@ -20,8 +21,9 @@ import { startLongTaskRecorder } from '../helpers/timing';
  *
  *   - Long-task cumulative < 50 ms during a 5 s scroll burst at every
  *     measured width.
- *   - No two lanes share a horizontal pixel range (their
- *     `getBoundingClientRect()` left/right ranges are pairwise disjoint).
+ *   - No two lanes share a box (their `getBoundingClientRect()` boxes
+ *     are pairwise disjoint; the Studio board stacks a container's lanes
+ *     vertically).
  *   - Collapsing a lane and re-expanding it within 200 ms produces no
  *     overlap, sampled at 50 ms intervals during the transition.
  *
@@ -145,6 +147,7 @@ async function installBoardMocks(page: Page): Promise<void> {
     }
     await route.fallback();
   });
+  await stubMockedStudioSession(page);
 
   await page.route('**/api/watch-paths', async (route) => {
     await route.fulfill({
@@ -230,12 +233,14 @@ interface LaneRect {
   testid: string;
   left: number;
   right: number;
+  top: number;
+  bottom: number;
   width: number;
 }
 
 async function readLaneRects(page: Page): Promise<LaneRect[]> {
   return await page.evaluate((laneStates: readonly string[]) => {
-    const rects: Array<{ state: string; testid: string; left: number; right: number; width: number }> = [];
+    const rects: Array<{ state: string; testid: string; left: number; right: number; top: number; bottom: number; width: number }> = [];
     for (const state of laneStates) {
       // Either the expanded column or the collapsed rail will be in the DOM.
       const candidates = [
@@ -251,6 +256,8 @@ async function readLaneRects(page: Page): Promise<LaneRect[]> {
           testid: el.getAttribute('data-testid') ?? state,
           left: r.left,
           right: r.right,
+          top: r.top,
+          bottom: r.bottom,
           width: r.width,
         });
       }
@@ -259,17 +266,21 @@ async function readLaneRects(page: Page): Promise<LaneRect[]> {
   }, LANE_STATES as unknown as readonly string[]);
 }
 
-function assertDisjointHorizontally(rects: LaneRect[], at: string): void {
-  const sorted = [...rects].sort((a, b) => a.left - b.left);
-  for (let i = 0; i < sorted.length - 1; i++) {
-    const a = sorted[i];
-    const b = sorted[i + 1];
-    // Allow 0.5 px sub-pixel rounding tolerance. Real overlap (content
-    // leaking) shows up as multi-pixel intersection.
-    expect(
-      a.right,
-      `${at}: lane "${a.testid}" (right=${a.right.toFixed(1)}) overlaps lane "${b.testid}" (left=${b.left.toFixed(1)})`,
-    ).toBeLessThanOrEqual(b.left + 0.5);
+/**
+ * The Studio board stacks the lanes of a container vertically and places the
+ * containers side by side, so two lanes may share a horizontal range but never
+ * a box. Allow 0.5 px sub-pixel rounding tolerance; real overlap (content
+ * leaking) shows up as multi-pixel intersection.
+ */
+function assertNoOverlap(rects: LaneRect[], at: string): void {
+  for (let i = 0; i < rects.length; i++) {
+    for (let j = i + 1; j < rects.length; j++) {
+      const a = rects[i];
+      const b = rects[j];
+      const overlaps = a.left < b.right - 0.5 && b.left < a.right - 0.5
+        && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+      expect(overlaps, `${at}: lane "${a.testid}" overlaps lane "${b.testid}"`).toBe(false);
+    }
   }
 }
 
@@ -293,10 +304,10 @@ test.describe('Kanban lane robustness across widths and during collapse', () => 
   });
 
   for (const { width, height, label } of WIDTHS) {
-    test(`lanes do not overlap horizontally at ${label} px`, async ({ page }) => {
+    test(`lanes do not overlap at ${label} px`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await page.goto('/');
-      await expect(page.getByTestId('kanban-dashboard')).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('studio-board')).toBeVisible({ timeout: 10_000 });
       await expect(page.getByTestId('lane-4-auto-review')).toBeVisible();
 
       // Wait for the auto-review lane's 30 cards to settle.
@@ -313,7 +324,7 @@ test.describe('Kanban lane robustness across widths and during collapse', () => 
         expect(seenStates.has(state), `lane ${state} should render at ${label}`).toBe(true);
       }
 
-      assertDisjointHorizontally(rects, `width=${label}`);
+      assertNoOverlap(rects, `width=${label}`);
 
       await page.screenshot({
         path: `test-results/kanban-lane-overlap-${label}.png`,
@@ -324,7 +335,7 @@ test.describe('Kanban lane robustness across widths and during collapse', () => 
     test(`long-task budget stays under 50 ms during a 5 s scroll burst at ${label} px`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await page.goto('/');
-      await expect(page.getByTestId('kanban-dashboard')).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('studio-board')).toBeVisible({ timeout: 10_000 });
       await expect(page.getByTestId('lane-4-auto-review')).toBeVisible();
 
       await expect.poll(async () =>
@@ -351,7 +362,8 @@ test.describe('Kanban lane robustness across widths and during collapse', () => 
       let direction = 1;
       while (Date.now() - start < 5_000) {
         await page.evaluate((dy) => {
-          const lane = document.querySelector('[data-testid="lane-4-auto-review"] .column__body') as HTMLElement | null;
+          // The container's lane stack is the scroll surface on the Studio board.
+          const lane = document.querySelector('[data-testid="lane-4-auto-review"]')?.closest('.lane-group__lanes') as HTMLElement | null;
           if (lane) lane.scrollBy({ top: dy, behavior: 'instant' as ScrollBehavior });
           else window.scrollBy({ top: dy, behavior: 'instant' as ScrollBehavior });
         }, direction * 200);
@@ -380,7 +392,7 @@ test.describe('Kanban lane robustness across widths and during collapse', () => 
   test('collapse and re-expand of a lane completes in <= 200 ms with no transient overlap', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/');
-    await expect(page.getByTestId('kanban-dashboard')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('studio-board')).toBeVisible({ timeout: 10_000 });
     await expect(page.getByTestId('lane-4-auto-review')).toBeVisible();
 
     // Pick the Ready lane: it is in the middle of the Backlog group and
@@ -406,7 +418,7 @@ test.describe('Kanban lane robustness across widths and during collapse', () => 
     await expect(rail, 'Ready lane should be a rail within 200 ms of collapse').toBeVisible({ timeout: 200 });
 
     for (let i = 0; i < collapseSamples.length; i++) {
-      assertDisjointHorizontally(collapseSamples[i], `collapse t=${i * 50}ms`);
+      assertNoOverlap(collapseSamples[i], `collapse t=${i * 50}ms`);
     }
 
     // Re-expand and assert the same.
@@ -423,7 +435,7 @@ test.describe('Kanban lane robustness across widths and during collapse', () => 
     ).toBeVisible({ timeout: 200 });
 
     for (let i = 0; i < expandSamples.length; i++) {
-      assertDisjointHorizontally(expandSamples[i], `expand t=${i * 50}ms`);
+      assertNoOverlap(expandSamples[i], `expand t=${i * 50}ms`);
     }
   });
 });

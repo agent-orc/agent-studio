@@ -1,0 +1,19 @@
+@for (check of checks(); track check.key) {
+  <div class="sandbox-check">
+    <app-status-indicator [compact]="true" [wrap]="true" [tone]="check.ready ? 'success' : 'warning'"
+      [label]="check.label" />
+    @if (check.detail || check.showWriteHelp) {
+      <div>
+        @if (check.detail) { <span>{{ check.detail }}</span> }
+        @if (check.showWriteHelp) {
+          <span>Allow the Codex sandbox on this host or use another host. The runner checks again every minute.</span>
+        }
+      </div>
+    }
+  </div>
+}
+@if (otherCapabilities().length) {
+  <ul aria-label="Other capabilities">
+    @for (cap of otherCapabilities(); track cap) { <li>{{ cap }}</li> }
+  </ul>
+}

@@ -13,6 +13,7 @@ public sealed class HostServiceRegistrationSnapshotCollection
 }
 
 [Collection("Host service registration snapshot")]
+[Trait("Category", "Guard")]
 public sealed class HostServiceRegistrationSnapshotTests
 {
     [Theory]
@@ -40,15 +41,25 @@ public sealed class HostServiceRegistrationSnapshotTests
             var failure = Assert.Throws<TargetInvocationException>(() =>
                 typeof(Program).Assembly.EntryPoint!.Invoke(null, [arguments]));
             Assert.IsType<HostCapturedException>(failure.InnerException);
-            var expected = Path.Combine(RepositoryRoot.Find(), "backend.Tests", "Fixtures",
-                "host-registrations", securityProfile + ".txt");
-            var baseline = File.ReadAllLines(expected);
+            var baselineFile = $"backend.Tests/Fixtures/host-registrations/{securityProfile}.txt";
+            var baselinePath = Path.Combine(RepositoryRoot.Find(), baselineFile);
             Assert.NotNull(observer.Registrations);
-            Assert.Equal(baseline.Length, observer.Registrations.Length);
+            if (Environment.GetEnvironmentVariable("HOST_REGISTRATION_SNAPSHOT_CAPTURE") == "1")
+            {
+                File.WriteAllLines(baselinePath, observer.Registrations);
+                return;
+            }
+
+            var baseline = File.ReadAllLines(baselinePath);
+            var refresh = $"Baseline file: {baselineFile}\n"
+                + $"For an intentional registration change, rerun {nameof(HostServiceRegistrationSnapshotTests)} "
+                + "with HOST_REGISTRATION_SNAPSHOT_CAPTURE=1 and review both fixture diffs.";
+            Assert.True(baseline.Length == observer.Registrations.Length,
+                $"Snapshot row count differs. Expected {baseline.Length}, actual {observer.Registrations.Length}.\n{refresh}");
             for (var index = 0; index < baseline.Length; index++)
             {
                 Assert.True(baseline[index] == observer.Registrations[index],
-                    $"Snapshot row {index + 1} differs.\nExpected: {baseline[index]}\nActual:   {observer.Registrations[index]}");
+                    $"Snapshot row {index + 1} differs.\nExpected: {baseline[index]}\nActual:   {observer.Registrations[index]}\n{refresh}");
             }
         }
         finally

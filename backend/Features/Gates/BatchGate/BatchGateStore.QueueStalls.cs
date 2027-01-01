@@ -56,11 +56,11 @@ public sealed partial class BatchGateStore
     {
         foreach (var stale in Directory.EnumerateFiles(folder, "*.json").Order(StringComparer.Ordinal)
                      .SkipLast(RetainedQueueStalls).ToArray())
-            File.Delete(stale);
+            DeleteStoredFile(stale);
         // The first AGT-3219 builds kept every project's events in one flat
         // folder that was read whole for each report; that layout is retired.
         foreach (var legacy in Directory.EnumerateFiles(Path.Combine(_root, "queue-stalls"), "*.json").ToArray())
-            File.Delete(legacy);
+            DeleteStoredFile(legacy);
     }
 
     private string QueueStallFolder(string project) => Path.Combine(_root, "queue-stalls", SafeName(project));
@@ -81,7 +81,7 @@ public sealed partial class BatchGateStore
     public void CloseQueueStallEpisode(string project)
     {
         var path = QueueStallEpisodePath(project);
-        if (File.Exists(path)) File.Delete(path);
+        if (File.Exists(path)) DeleteStoredFile(path);
     }
 
     private string QueueStallEpisodePath(string project)
@@ -126,7 +126,7 @@ public sealed partial class BatchGateStore
             var path = QueueWaitPath(reviewAttemptId);
             if (!File.Exists(path)) return;
             BatchGateDurableWrites.Starting(path);
-            File.Delete(path);
+            DeleteStoredFile(path);
             BatchGateDurableWrites.Completed(path);
         }
     }
@@ -134,7 +134,7 @@ public sealed partial class BatchGateStore
     private string QueueWaitPath(string reviewAttemptId)
         => Path.Combine(_root, "queue-waits", SafeName(reviewAttemptId) + ".json");
 
-    private static void ReplaceQueueStallRecord<T>(string path, T value)
+    private void ReplaceQueueStallRecord<T>(string path, T value)
     {
         BatchGateDurableWrites.Starting(path);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -143,7 +143,7 @@ public sealed partial class BatchGateStore
             JsonSerializer.Serialize(stream, value, Json);
             stream.Flush(flushToDisk: true);
         }
-        File.Move(temporary, path, overwrite: true);
+        MoveStoredFile(temporary, path, overwrite: true);
         BatchGateDurableWrites.Completed(path);
     }
 
@@ -157,7 +157,7 @@ public sealed partial class BatchGateStore
         var resolved = Path.Combine(_root, "pending", SafeName(reviewAttemptId) + ".json.resolved");
         if (!File.Exists(resolved)) return;
         BatchGateDurableWrites.Starting(resolved);
-        File.Delete(resolved);
+        DeleteStoredFile(resolved);
         BatchGateDurableWrites.Completed(resolved);
     }
 

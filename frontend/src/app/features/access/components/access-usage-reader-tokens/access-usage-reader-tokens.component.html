@@ -1,0 +1,53 @@
+@if (error(); as message) {
+  <p class="access-error" role="alert">{{ message }}</p>
+}
+@if (pending() === 'load') {
+  <sui-loading-surface kind="list" label="Loading usage reader tokens" />
+}
+@if (ready()) {
+  @if (created(); as result) {
+    <app-secret-reveal testId="access-usage-reader-issued" [title]="'New usage reader token ' + result.token.name"
+                       [value]="result.secret" note="This secret is shown only now." copyLabel="Copy secret"
+                       (dismissed)="created.set(null)">
+      <p class="access-hint">Store it as the environment secret STUDIO_USAGE_TOKEN. Send it as a bearer from the application server.</p>
+    </app-secret-reveal>
+  } @else {
+    <div class="access-form">
+      <div class="access-form__row">
+        <label class="access-field">Project
+          <select data-testid="usage-reader-project" [disabled]="busy()" [value]="project()" (change)="project.set($any($event.target).value)">
+            <option value="" [selected]="!project()">Select project</option>
+            @for (item of projects(); track item.id) {
+              <option [value]="item.id" [selected]="project() === item.id">{{ item.displayName }}</option>
+            }
+          </select>
+        </label>
+        <label class="access-field">Name
+          <input data-testid="usage-reader-name" autocomplete="off" maxlength="80" [disabled]="busy()" [value]="name()" (input)="name.set($any($event.target).value)" />
+        </label>
+      </div>
+      <div class="access-form__actions">
+        <button type="button" class="btn btn--primary" data-testid="usage-reader-issue" [disabled]="busy() || !canIssue()"
+                [appPendingButton]="pending() === 'issue'" pendingLabel="Issuing token…" (click)="issue()">Issue token</button>
+      </div>
+    </div>
+  }
+  @if (active().length) {
+    <ul class="access-list" aria-label="Usage reader tokens">
+      @for (token of active(); track token.id) {
+        <li class="access-list__item" [attr.data-testid]="'usage-reader-row-' + token.id">
+          <div class="access-list__fact usage-reader-fact">
+            <strong>{{ token.name }}</strong>
+            <span class="access-hint">{{ projectName(token.project) }} · {{ token.project }}</span>
+          </div>
+          <button type="button" class="btn btn--ghost btn--danger" [disabled]="busy()"
+                  [appPendingButton]="pending() === token.id" pendingLabel="Revoking token…"
+                  [attr.data-testid]="'usage-reader-revoke-' + token.id"
+                  [attr.aria-label]="'Revoke ' + token.name" (click)="revoke(token)">Revoke</button>
+        </li>
+      }
+    </ul>
+  } @else {
+    <p class="access-hint">Issue a token to give an application server read access to its project's usage.</p>
+  }
+}

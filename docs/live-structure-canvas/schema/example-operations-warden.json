@@ -2,7 +2,7 @@
   "schemaVersion": "structure-view-spec/v1",
   "id": "ows-2026-11-17-2130",
   "revision": 3,
-  "persona": {
+  "teamMember": {
     "id": "operations-warden",
     "role": "operations",
     "title": "Operations warden"

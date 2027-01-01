@@ -1,4 +1,7 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { DecisionSummaryComponent } from '../../../decision-records/decision-summary/decision-summary.component';
+import type { DecisionRecord } from '../../../decision-records/decision-record';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import {
   AspectFindingsListComponent,
@@ -24,6 +27,8 @@ import {
 } from '../../models/task-timeline.model';
 import {
   executionContextDisclosure,
+  timelineDecisionRecordLink,
+  timelineDesignDecisionIds,
   timelineDetailEntries,
   timelineEventReason,
   timelineEventSummary,
@@ -50,7 +55,7 @@ import {
   selector: 'app-task-timeline-pane',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TooltipDirective, AspectFindingsListComponent, SteeringDetailComponent],
+  imports: [TooltipDirective, AspectFindingsListComponent, SteeringDetailComponent, DecisionSummaryComponent],
   templateUrl: './task-timeline-pane.component.html',
   styleUrl: './task-timeline-pane.component.scss',
 })
@@ -73,6 +78,24 @@ export class TaskTimelinePaneComponent {
 
   /** Raw ledger rows, oldest first (the story reads forward). */
   readonly events = this.poll.events;
+  private readonly http = inject(HttpClient);
+  private readonly cardKey = computed(() => this.job()?.key ?? this.job()?.id);
+  private readonly decisionEvents = computed(() => this.events()
+    .filter(event => event.details?.['decisionId']).map(event => event.ts + event.details?.['decisionId']).join(','));
+  readonly decisions = signal<DecisionRecord[]>([]);
+  readonly decisionLoadFailed = signal(false);
+  private readonly loadDecisions = effect(onCleanup => {
+    const key = this.cardKey();
+    this.decisionEvents();
+    this.decisions.set([]);
+    this.decisionLoadFailed.set(false);
+    if (!key) return;
+    const request = this.http.get<DecisionRecord[]>('/api/decision-records', { params: { place: 'card', key } }).subscribe({
+      next: rows => this.decisions.set(rows),
+      error: () => this.decisionLoadFailed.set(true),
+    });
+    onCleanup(() => request.unsubscribe());
+  });
   readonly completionLoop = this.poll.completionLoop;
   readonly runs = computed(() => this.runPoll?.runs() ?? []);
 
@@ -227,18 +250,11 @@ export class TaskTimelinePaneComponent {
     return timelineKindLabel(kind);
   }
 
-  eventTitle(event: TaskTimelineEvent): string {
-    return timelineEventTitle(event);
-  }
-
-  eventSummary(event: TaskTimelineEvent): string | null {
-    return timelineEventSummary(event);
-  }
-
-  eventReason(event: TaskTimelineEvent): string | null {
-    return timelineEventReason(event);
-  }
-
+  readonly eventTitle = timelineEventTitle;
+  readonly eventSummary = timelineEventSummary;
+  readonly eventReason = timelineEventReason;
+  readonly decisionRecordLink = timelineDecisionRecordLink;
+  readonly designDecisionIds = timelineDesignDecisionIds;
   eventIdentity(event: TaskTimelineEvent): string {
     return [
       event.ts,

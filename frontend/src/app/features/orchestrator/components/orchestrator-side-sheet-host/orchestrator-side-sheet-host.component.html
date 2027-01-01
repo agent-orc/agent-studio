@@ -1,6 +1,7 @@
-@defer (when open() || projectEntryRevision() > 0) {
+@defer (when open() || !!thread() || projectEntryRevision() > 0) {
   <app-orchestrator-side-sheet
     [class.app__sidesheet]="legacy()"
+    [thread]="thread()"
     [projects]="projects()"
     [preferredProject]="preferredProject()"
     [requestedProject]="requestedProject()"

@@ -253,7 +253,7 @@ The page kinds are `design`, `concept`, `exploration`, `workbench`, and
 passes its due date, `DecisionReminderSweep` gives its ADR-style record under
 `operations/decisions/<KEY>.md` the frontmatter `pageKind: decision` and
 `lifecycleState: review-requested`, so the workbench inbox lists it. Deciding the
-card rewrites the record without the frontmatter, and the page leaves the inbox.
+card replaces the reminder with a link to its [installation decision record](decision-records.md), and the page leaves the inbox.
 See [the task domain](../domains/tasks.md) for the reminder rule.
 `editedBy` and `editedAt` describe the lifecycle edit, not an inferred Git
 author. Every transition appends a history entry and updates the current state,
@@ -269,7 +269,11 @@ authoring shapes into one projection and groups them by the same state machine.
 The descriptor may also carry `pattern: ui | concept`. This presentation hint
 selects the catalogue icon and the article-template variant, not a separate
 lifecycle or content system. Missing and unknown values resolve to `concept`
-without making the descriptor invalid. Existing active documents adopt the
+without making the descriptor invalid. A `phase` outside `informational`,
+`shaping`, `testing` and `decision-ready` likewise reads as absent (`phase:
+null`, the same lifecycle and open-decision projection as a descriptor without
+`phase`), and the catalogue item lists the stored value and the allowed phases
+in its `findings` array instead of turning into a repair row. Existing active documents adopt the
 field and the canonical v3 Dossier template only when their content is
 otherwise revised. The authoring contract and copyable source live in
 [`article-document-authoring.md`](../../operations/article-document-authoring.md).
@@ -286,8 +290,8 @@ node and folder row:
 | Field | Meaning |
 |---|---|
 | `kind` | `plan`, `decision`, `research`, `guide` or `story` (the document board's kinds); `null` when unset. A Guide is a page with kind `guide` and an owner. |
-| `owner` | Owner persona id; `ownerTitle` is its persona title when the Studio knows the persona. |
-| `contributors` | Further persona ids. |
+| `owner` | Owner team member id; `ownerTitle` is its team member title when the Studio knows the team member. |
+| `contributors` | Further team member ids. |
 | `kindSource`, `ownerSource` | `dossier`, `sidecar`, `folder-rule` or `default` (owner only). |
 
 Resolution order, first value wins:

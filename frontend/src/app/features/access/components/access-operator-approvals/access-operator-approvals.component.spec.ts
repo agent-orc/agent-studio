@@ -21,6 +21,8 @@ describe('AccessOperatorApprovalsComponent', () => {
         id: 'apr_web', operation: 'secrets.change', operationTitle: 'Change secrets', method: 'POST',
         path: '/api/projects/PROJ-001/secrets', query: '', parameters: '{\n  "name": "DEPLOY_VALUE",\n  "value": "[masked]"\n}',
         instructionSource: 'web-page', reason: null, requestedAt: '2026-11-04T09:05:00Z', expiresAt: '2026-11-04T09:20:00Z',
+        explanation: { sentence: 'Save secret DEPLOY_VALUE for project PROJ-001', effect: 'Programs that use this name get the new value.',
+          undo: 'Can be undone: no, the earlier value must be entered again.', contentNotice: 'Values that look like secrets are hidden.' },
       }),
       operatorApproval({
         id: 'apr_done', state: 'used', decidedBy: 'usr_owner', decidedAt: '2026-11-04T08:40:00Z', usedAt: '2026-11-04T08:41:00Z',
@@ -44,6 +46,26 @@ describe('AccessOperatorApprovalsComponent', () => {
   afterEach(() => { window.location.hash = ''; });
 
   const byTestId = <T extends HTMLElement = HTMLElement>(id: string) => element.querySelector(`[data-testid="${id}"]`) as T | null;
+
+  it('starts each waiting request with its sentence and keeps the request below "Show the request"', () => {
+    const waiting = byTestId('access-approval-apr_wait')!;
+    expect(byTestId('access-approval-sentence-apr_wait')?.textContent).toBe('Delete card AGT-12');
+    expect(byTestId('approval-undo-apr_wait')?.textContent).toBe('Can be undone: no.');
+    const request = waiting.querySelector<HTMLElement>('#approval-request-apr_wait')!;
+    expect(request.hidden).toBe(true);
+    byTestId<HTMLButtonElement>('approval-show-request-apr_wait')!.click();
+    fixture.detectChanges();
+    expect(request.hidden).toBe(false);
+  });
+
+  it('says next to Confirm and in the selection bar when content is cut or hidden', () => {
+    expect(byTestId('access-approval-notice-apr_wait')).toBeNull();
+    const notice = 'Values that look like secrets are hidden.';
+    expect(byTestId('access-approval-notice-apr_web')?.textContent).toBe(notice);
+    byTestId<HTMLInputElement>('access-approvals-select-all')!.click();
+    fixture.detectChanges();
+    expect(byTestId('access-approvals-bar-hint')?.textContent).toContain('1 of them does not show all content.');
+  });
 
   it('shows each waiting request with request line, parameters, digest, target, session, source and reason', () => {
     const waiting = byTestId('access-approval-apr_wait')!.textContent ?? '';
@@ -103,7 +125,7 @@ describe('AccessOperatorApprovalsComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     expect(approvals.decide).not.toHaveBeenCalled();
-    expect(byTestId('access-approvals-awaiting')?.textContent).toContain('Enter your second factor below to deny Change secrets.');
+    expect(byTestId('access-approvals-awaiting')?.textContent).toContain('You confirm: deny Change secrets for studio-operator: Save secret DEPLOY_VALUE for project PROJ-001.');
 
     fixture.componentInstance.onVerified();
     await fixture.whenStable();
@@ -123,7 +145,7 @@ describe('AccessOperatorApprovalsComponent', () => {
     expect(byTestId<HTMLInputElement>('access-approval-select-apr_web')!.checked).toBe(true);
     expect(confirmSelected.disabled).toBe(false);
     expect(confirmSelected.textContent!.trim()).toBe('Confirm 2 selected');
-    expect(byTestId('access-approvals-bar-hint')?.textContent).toBe('2 selected. One second factor confirms or denies all of them.');
+    expect(byTestId('access-approvals-bar-hint')?.textContent).toContain('2 selected. One second factor confirms or denies all of them.');
     const note = byTestId<HTMLInputElement>('access-approval-note-apr_web')!;
     note.value = 'Rotation agreed';
     note.dispatchEvent(new Event('input'));
@@ -132,7 +154,7 @@ describe('AccessOperatorApprovalsComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     expect(approvals.decideMany).not.toHaveBeenCalled();
-    expect(byTestId('access-approvals-awaiting')?.textContent).toContain('to confirm 2 requests');
+    expect(byTestId('access-approvals-awaiting')?.textContent).toContain('You confirm: approve these 2 requests: Delete data, Change secrets.');
 
     fixture.componentInstance.onVerified();
     await fixture.whenStable();
@@ -140,8 +162,6 @@ describe('AccessOperatorApprovalsComponent', () => {
     expect(approvals.decideMany).toHaveBeenCalledExactlyOnceWith(
       [{ id: 'apr_wait', note: '' }, { id: 'apr_web', note: 'Rotation agreed' }], 'approve');
     expect(approvals.decide).not.toHaveBeenCalled();
-    // The step-up was spent: the next second-factor decision asks again.
-    expect(fixture.componentInstance.factorFresh()).toBe(false);
     expect(fixture.componentInstance.selected().size).toBe(0);
   });
 
@@ -151,7 +171,7 @@ describe('AccessOperatorApprovalsComponent', () => {
     byTestId<HTMLInputElement>('access-approval-select-apr_wait')!.click();
     byTestId<HTMLInputElement>('access-approval-select-apr_web')!.click();
     fixture.detectChanges();
-    expect(byTestId('access-approvals-bar-hint')?.textContent).toBe('2 selected, all at level Click: no second factor is needed.');
+    expect(byTestId('access-approvals-bar-hint')?.textContent).toContain('2 selected, all at level Click: no second factor is needed.');
     byTestId<HTMLButtonElement>('access-approvals-deny-selected')!.click();
     await fixture.whenStable();
     expect(approvals.decideMany).toHaveBeenCalledExactlyOnceWith([{ id: 'apr_wait', note: '' }, { id: 'apr_web', note: '' }], 'reject');

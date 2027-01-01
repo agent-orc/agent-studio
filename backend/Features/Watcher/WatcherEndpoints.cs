@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using AgentStudio.Shared;
 using AgentStudio.Tasks;
 using AgentStudio.Security;
@@ -160,7 +161,7 @@ public static class WatcherEndpoints
             WatcherSuppressionStore suppressions,
             TaskMutationService mutations,
             TaskTransitionService transitions,
-            TaskScannerService scanner) =>
+            TaskScannerService scanner, StudioDecisionStore decisions, CancellationToken ct) =>
         {
             var workspaceRoot = configuration["TaskRepository"] ?? "";
             if (string.IsNullOrWhiteSpace(workspaceRoot)) return Results.NotFound();
@@ -168,69 +169,82 @@ public static class WatcherEndpoints
             if (!WatcherProposalOutcomes.All.Contains(req.Outcome, StringComparer.OrdinalIgnoreCase))
                 return Results.BadRequest(new { error = $"Unknown outcome '{req.Outcome}'." });
 
-            var proposal = proposals.FindById(workspaceRoot, id);
-            if (proposal == null) return Results.NotFound();
-            if (proposal.Decision != null) return Results.Conflict(new { error = "This proposal already has a decision." });
-
-            if (string.Equals(req.Outcome, WatcherProposalOutcomes.Rejected, StringComparison.OrdinalIgnoreCase)
-                && string.IsNullOrWhiteSpace(req.Reason))
-                return Results.BadRequest(new { error = "A rejection needs a reason." });
-
-            var decidedBy = context.Request.Headers["X-Client-Id"].FirstOrDefault() ?? "operator";
-            var nowUtc = DateTime.UtcNow;
-            var options = WatcherOptions.FromConfiguration(configuration);
-            var jobId = proposal.JobId ?? proposal.CommentedJobId;
-            var job = jobId == null ? null : scanner.FindJob(jobId);
-
-            switch (req.Outcome.ToLowerInvariant())
+            await proposals.DecisionGate.WaitAsync(ct);
+            try
             {
-                case "approved":
-                case "edited":
-                    if (job == null) return Results.NotFound(new { error = $"Proposal card '{jobId}' no longer exists." });
-                    if (!string.IsNullOrWhiteSpace(proposal.RecommendedModel) && proposal.RecommendedModel != "(unavailable)")
-                        mutations.SetJobModel(job.Id, proposal.RecommendedModel, job.WatchPath);
-                    await transitions.MoveAsync(job.Id, TaskStates.Ready, job.WatchPath, cause: "watcher-proposal-decided", reason: $"Watcher proposal {proposal.Id} {req.Outcome}.");
-                    break;
+                var proposal = proposals.FindById(workspaceRoot, id);
+                if (proposal == null) return Results.NotFound();
+                if (proposal.Decision != null) return Results.Conflict(new { error = "This proposal already has a decision." });
 
-                case "merged":
-                    if (string.IsNullOrWhiteSpace(req.MergedIntoJobId))
-                        return Results.BadRequest(new { error = "merged needs mergedIntoJobId." });
-                    var target = scanner.FindJob(req.MergedIntoJobId);
-                    if (target == null) return Results.BadRequest(new { error = $"Merge target '{req.MergedIntoJobId}' not found." });
-                    if (job != null)
-                        await transitions.MoveAsync(job.Id, TaskStates.Archive, job.WatchPath, cause: "watcher-proposal-decided", reason: $"Merged into {target.Id}.");
-                    break;
+                if (string.Equals(req.Outcome, WatcherProposalOutcomes.Rejected, StringComparison.OrdinalIgnoreCase)
+                    && string.IsNullOrWhiteSpace(req.Reason))
+                    return Results.BadRequest(new { error = "A rejection needs a reason." });
 
-                case "rejected":
-                    if (job != null)
-                        await transitions.MoveAsync(job.Id, TaskStates.Archive, job.WatchPath, cause: "watcher-proposal-decided", reason: req.Reason);
-                    suppressions.Suppress(workspaceRoot, proposal.Fingerprint, req.Reason!, TimeSpan.FromDays(options.SuppressionDays), nowUtc);
-                    break;
-            }
+                var decidedBy = TaskCrudEndpoints.OperatorActor(context);
+                var nowUtc = DateTime.UtcNow;
+                var options = WatcherOptions.FromConfiguration(configuration);
+                var jobId = proposal.JobId ?? proposal.CommentedJobId;
+                var job = jobId == null ? null : scanner.FindJob(jobId);
 
-            var decided = proposal with
-            {
-                Decision = new WatcherProposalDecisionRecord
+                switch (req.Outcome.ToLowerInvariant())
                 {
-                    Outcome = req.Outcome.ToLowerInvariant(),
-                    Reason = req.Reason,
-                    MergedIntoJobId = req.MergedIntoJobId,
-                    DecidedAtUtc = nowUtc,
-                    DecidedBy = decidedBy,
-                },
-            };
-            proposals.Save(workspaceRoot, decided);
+                    case "approved":
+                    case "edited":
+                        if (job == null) return Results.NotFound(new { error = $"Proposal card '{jobId}' no longer exists." });
+                        if (!string.IsNullOrWhiteSpace(proposal.RecommendedModel) && proposal.RecommendedModel != "(unavailable)")
+                            mutations.SetJobModel(job.Id, proposal.RecommendedModel, job.WatchPath);
+                        await transitions.MoveAsync(job.Id, TaskStates.Ready, job.WatchPath, cause: "watcher-proposal-decided", reason: $"Watcher proposal {proposal.Id} {req.Outcome}.");
+                        break;
 
-            var watcherCase = cases.FindById(workspaceRoot, proposal.CaseId);
-            if (watcherCase != null)
-            {
-                var newState = string.Equals(req.Outcome, WatcherProposalOutcomes.Rejected, StringComparison.OrdinalIgnoreCase)
-                    ? WatcherCaseStates.Suppressed
-                    : WatcherCaseStates.Resolved;
-                cases.Save(workspaceRoot, watcherCase with { State = newState });
+                    case "merged":
+                        if (string.IsNullOrWhiteSpace(req.MergedIntoJobId))
+                            return Results.BadRequest(new { error = "merged needs mergedIntoJobId." });
+                        var target = scanner.FindJob(req.MergedIntoJobId);
+                        if (target == null) return Results.BadRequest(new { error = $"Merge target '{req.MergedIntoJobId}' not found." });
+                        if (job != null)
+                            await transitions.MoveAsync(job.Id, TaskStates.Archive, job.WatchPath, cause: "watcher-proposal-decided", reason: $"Merged into {target.Id}.");
+                        break;
+
+                    case "rejected":
+                        if (job != null)
+                            await transitions.MoveAsync(job.Id, TaskStates.Archive, job.WatchPath, cause: "watcher-proposal-decided", reason: req.Reason);
+                        suppressions.Suppress(workspaceRoot, proposal.Fingerprint, req.Reason!, TimeSpan.FromDays(options.SuppressionDays), nowUtc);
+                        break;
+                }
+
+                var decided = proposal with
+                {
+                    Decision = new WatcherProposalDecisionRecord
+                    {
+                        Outcome = req.Outcome.ToLowerInvariant(),
+                        Reason = req.Reason,
+                        MergedIntoJobId = req.MergedIntoJobId,
+                        DecidedAtUtc = nowUtc,
+                        DecidedBy = decidedBy,
+                    },
+                };
+                var step = StudioDecisionWriter.Step("watcher-proposal", nowUtc, decided.Decision!.Outcome, req.Reason,
+                    decidedBy, StudioDecisionDecider.ActorKind(decidedBy));
+                decisions.WriteChoice(StudioDecisionWriter.Source("watcher-proposal", proposal.Id),
+                    proposal.Project, proposal.Title, job?.Key ?? jobId, step, recordId =>
+                    {
+                        decided = decided with { Decision = decided.Decision with { DecisionId = recordId } };
+                        proposals.SaveDurably(workspaceRoot, decided);
+                        return true;
+                    });
+
+                var watcherCase = cases.FindById(workspaceRoot, proposal.CaseId);
+                if (watcherCase != null)
+                {
+                    var newState = string.Equals(req.Outcome, WatcherProposalOutcomes.Rejected, StringComparison.OrdinalIgnoreCase)
+                        ? WatcherCaseStates.Suppressed
+                        : WatcherCaseStates.Resolved;
+                    cases.Save(workspaceRoot, watcherCase with { State = newState });
+                }
+
+                return Results.Ok(new { proposal = decided });
             }
-
-            return Results.Ok(new { proposal = decided });
+            finally { proposals.DecisionGate.Release(); }
         });
     }
 }

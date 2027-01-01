@@ -10,18 +10,19 @@ import { TooltipDirective } from 'coding-agent-chat/shared';
 import { IdentityChipComponent } from '../../../../../components/identity-chip/identity-chip.component';
 import type { WikiPageStewardship } from '../../../../../models/project-docs.model';
 import { wikiKindLabel, wikiOwnerLabel, wikiSourceHint } from '../wiki-stewardship';
+import { IconComponent } from '../../../../../components/icon/icon.component';
 
 /**
- * Kind chip, owner persona and product state badge of one Wiki page
+ * Kind chip, owner team member and product state badge of one Wiki page
  * (AGT-4786). The page header and folder rows show all three in full; tree
- * rows use the compact form, where the owner is a persona glyph and the
+ * rows use the compact form, where the owner is a team member glyph and the
  * product state a dot in the badge's tone, each with the full text as tooltip. An unset kind, a missing owner and an unknown product state
  * render nothing, so a row never shows a speculative block.
  */
 @Component({
   selector: 'app-wiki-page-stewardship',
   standalone: true,
-  imports: [IdentityChipComponent, ProductStateBadgeComponent, TooltipDirective],
+  imports: [IconComponent, IdentityChipComponent, ProductStateBadgeComponent, TooltipDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './wiki-page-stewardship.component.html',
   styleUrl: './wiki-page-stewardship.component.scss',

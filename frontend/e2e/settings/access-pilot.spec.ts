@@ -181,7 +181,7 @@ test('a destructive row action leads to the confirmation in the detail, and Esca
   await expect(panel).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
-  await expect(page.getByTestId('workspace-settings-rail-access')).toBeAttached();
+  await expect(page.getByTestId('workspace-access-overlay')).toBeAttached();
 
   // Keyboard: the row button opens the detail and gets focus back when it closes.
   const open = rowOpen(access, 'access-user-tom.okafor');
@@ -492,9 +492,9 @@ test('text on the new parts meets WCAG AA contrast in both themes', async ({ pag
     'section purpose': '#access-people p',
     'outline, current entry': '[data-testid="access-outline-access-people"]',
     'outline, other entry': '[data-testid="access-outline-access-groups"]',
-    'chip, Owner role': '[data-testid="access-user-mara"] [title="Owner · Workspace"] span:first-child',
-    'chip, scope': '[data-testid="access-user-mara"] [title="Owner · Workspace"] span:last-child',
-    'chip, role through a group': '[data-testid="access-user-priya.nair"] [title="Viewer · Mobile App"] span:first-child',
+    'chip, Owner role': '[data-testid="access-user-mara"] [aria-label="Owner · Workspace"] span:first-child',
+    'chip, scope': '[data-testid="access-user-mara"] [aria-label="Owner · Workspace"] span:last-child',
+    'chip, role through a group': '[data-testid="access-user-priya.nair"] [aria-label="Viewer · Mobile App"] span:first-child',
     'grid, second line': '[data-testid="access-user-mara"] td[data-role="identity"] span:last-child',
     'grid, meta': '[data-testid="access-user-mara"] td[data-role="meta"]',
     'primary action': '[data-testid="access-invite-open"]',

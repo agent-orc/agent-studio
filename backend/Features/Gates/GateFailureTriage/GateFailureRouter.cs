@@ -1,4 +1,6 @@
 using System.Text.Json;
+using AgentStudio.OrchestrationDecisions;
+using AgentStudio.Runner;
 
 namespace AgentStudio.Gates;
 
@@ -26,6 +28,13 @@ public sealed record GateFailureTriageReceipt
     public string? ParkReason { get; init; }
     public string? CauseKey { get; init; }
     public DateTime RoutedAt { get; init; }
+    public DateTime? MergeCompletedAt { get; init; }
+
+    /// <summary>
+    /// For a run-budget stop: the subject when this gate log was first routed
+    /// (AGT-5316). A later change of it allows one new attempt.
+    /// </summary>
+    public GateRunBudgetSubject? RunBudgetSubject { get; init; }
 }
 
 /// <summary>
@@ -65,6 +74,7 @@ public sealed class GateFailureRouter
     private readonly Func<TaskInfo, string, CancellationToken, Task>? _fixRoundStarter;
     private readonly TimeProvider _time;
     private readonly GateEnvironmentRetryService? _retries;
+    private readonly GateHostOutageMonitor? _hostHealth;
 
     public GateFailureRouter(
         TaskIntegrationStatusService integrationStatus,
@@ -78,7 +88,8 @@ public sealed class GateFailureRouter
         TaskRunnerService? continuations = null,
         TimeProvider? time = null,
         Func<TaskInfo, string, CancellationToken, Task>? fixRoundStarter = null,
-        GateEnvironmentRetryService? retries = null)
+        GateEnvironmentRetryService? retries = null,
+        GateHostOutageMonitor? hostHealth = null)
     {
         _integrationStatus = integrationStatus;
         _pipelineLog = pipelineLog;
@@ -92,6 +103,7 @@ public sealed class GateFailureRouter
         _fixRoundStarter = fixRoundStarter;
         _time = time ?? TimeProvider.System;
         _retries = retries;
+        _hostHealth = hostHealth;
     }
 
     /// <summary>
@@ -118,24 +130,33 @@ public sealed class GateFailureRouter
 
         var deliverySha = DeliverySha(card);
         var step = _integrationStatus.ReadLatestMergeStep(card);
-        var newest = HasNoGateLog(status) ? null : NewestGateLog(card.FolderPath);
+        var newest = HasNoGateLog(status) || deliverySha is null ? null : NewestGateLog(card.FolderPath, deliverySha);
         var logName = LogName(status, newest);
         var receipt = ReadReceipt(card.FolderPath);
         var settled = receipt?.Triage is not null && receipt.Route is not null
+            && (newest is not null || HasNoGateLog(status))
             && string.Equals(receipt.LogName, logName, StringComparison.Ordinal)
             && string.Equals(receipt.DeliverySha, deliverySha, StringComparison.OrdinalIgnoreCase)
             && (receipt.Route.Action != GateFailureRouteAction.AttachToCause
                 || !string.IsNullOrWhiteSpace(receipt.CauseKey));
         // The receipt already holds the verdict for this exact log, so a
         // reconciler tick does not re-read a 100 KB log every 30 seconds.
-        var triage = settled && receipt!.Triage!.Class != GateFailureClasses.Undecidable
+        if (receipt?.Route?.Action == GateFailureRouteAction.WaitForGateHost
+            && receipt.MergeCompletedAt != step?.CompletedAt)
+            settled = false;
+        var triage = settled && receipt!.Triage!.Class is not (GateFailureClasses.Undecidable or GateFailureClasses.IntegrationBranch)
             ? receipt!.Triage!
             : Classify(status.Failure?.Code, newest, step);
         // A side-effecting route already ran for this exact log; repeat its answer.
         // An environment replay is re-decided every time, because the ladder may
         // have spent its last rung since.
-        if (settled && triage.Class != GateFailureClasses.Undecidable
-            && receipt!.Route!.Action != GateFailureRouteAction.ReplayGate)
+        if (triage.Kind == GateEnvironmentKinds.Transport && _retries?.IsReplayInFlight(card) == true)
+            return new GateFailureRouting(triage,
+                new GateFailureRoute(GateFailureRouteAction.WaitForGate, null, "gate-transport-in-flight"), null);
+        var outage = _hostHealth?.Current;
+        if (settled && triage.Class == receipt!.Triage!.Class && triage.Class != GateFailureClasses.Undecidable
+            && receipt!.Route!.Action != GateFailureRouteAction.ReplayGate
+            && (receipt.Route.Action != GateFailureRouteAction.WaitForGateHost || outage is null))
             return new GateFailureRouting(receipt.Triage!, receipt.Route, receipt.ParkReason, receipt.CauseKey);
 
         var ledger = GateEnvironmentRetryReceipts.Read(_timeline, card.FolderPath, deliverySha, step?.CompletedAt);
@@ -160,6 +181,21 @@ public sealed class GateFailureRouter
         var otherCards = cards?.Where(key => !string.Equals(key, cardKey, StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
+        // AGT-5316: the subject is pinned the first time this gate log is routed.
+        GateRunBudgetSubject? budgetSubject = null;
+        var budgetSubjectChanged = false;
+        if (triage.RunBudget is not null)
+        {
+            var current = GateRunBudgetStops.Current(status, _configuration,
+                _settings.Get(card.ProjectName).BuildTestGateTimeoutSeconds);
+            var recorded = receipt is { RunBudgetSubject: not null }
+                && string.Equals(receipt.LogName, logName, StringComparison.Ordinal)
+                && string.Equals(receipt.DeliverySha, deliverySha, StringComparison.OrdinalIgnoreCase)
+                ? receipt.RunBudgetSubject : null;
+            budgetSubject = recorded ?? current;
+            budgetSubjectChanged = GateRunBudgetStops.Changed(recorded, current);
+        }
+
         var facts = new GateFailureRoutingFacts(
             ReplayBudgetLeft(card, deliverySha, status, triage, ledger),
             otherCards?.Length,
@@ -167,7 +203,10 @@ public sealed class GateFailureRouter
             _settings.Get(card.ProjectName).AutomaticFailureContinuationsEnabled,
             FixRoundsSpentForFingerprint(card, triage.Fingerprint),
             EvidenceRetryHasPassedReview: triage.CanReplayEvidence && deliverySha is not null
-                && _retries?.HasPassedReview(card.Key ?? card.TaskKey, deliverySha).Passed == true);
+                && _retries?.HasPassedReview(card.Key ?? card.TaskKey, deliverySha).Passed == true,
+            GateHostOutageSinceUtc: outage?.SinceUtc,
+            GateHostOutageExpired: OutageExpired(outage),
+            RunBudgetSubjectChanged: budgetSubjectChanged);
         var route = GateFailureRoutingPolicy.Decide(triage, facts);
         RetypeMergeStep(card, step, triage);
 
@@ -194,7 +233,8 @@ public sealed class GateFailureRouter
                 break;
         }
 
-        var parkReason = route.Parks ? GateFailureRoutingPolicy.ParkReason(triage, route, causeKey) : null;
+        var parkReason = route.Parks || route.Action == GateFailureRouteAction.WaitForGateHost
+            ? GateFailureRoutingPolicy.ParkReason(triage, route, causeKey) : null;
         if (!settled || receipt!.Route != route || receipt.Triage?.ReasonLine != triage.ReasonLine)
         {
             WriteReceipt(card.FolderPath, new GateFailureTriageReceipt
@@ -205,7 +245,10 @@ public sealed class GateFailureRouter
                 Route = route,
                 ParkReason = parkReason,
                 CauseKey = causeKey,
-                RoutedAt = _time.GetUtcNow().UtcDateTime,
+                RoutedAt = settled && receipt!.Route!.Action == GateFailureRouteAction.WaitForGateHost
+                    ? receipt.RoutedAt : _time.GetUtcNow().UtcDateTime,
+                MergeCompletedAt = step?.CompletedAt,
+                RunBudgetSubject = budgetSubject,
             });
             _logger.LogInformation(
                 "gate-failure-routed project={Project} job={JobId} class={Class} kind={Kind} fingerprint={Fingerprint} action={Action} reason={Reason} otherCards={OtherCards} cause={Cause}",
@@ -257,7 +300,7 @@ public sealed class GateFailureRouter
         }
     }
 
-    internal static string? NewestGateLog(string folder)
+    internal static string? NewestGateLog(string folder, string? deliverySha = null)
     {
         var dir = Path.Combine(folder, "post-steps");
         if (!Directory.Exists(dir)) return null;
@@ -265,7 +308,35 @@ public sealed class GateFailureRouter
             .SelectMany(prefix => Directory.EnumerateFiles(dir, prefix + "-*.log"))
             .OrderByDescending(File.GetLastWriteTimeUtc)
             .ThenByDescending(path => path, StringComparer.Ordinal)
-            .FirstOrDefault();
+            .FirstOrDefault(path => deliverySha is null || MatchesDelivery(path, deliverySha));
+    }
+
+    private static bool MatchesDelivery(string path, string deliverySha)
+    {
+        try
+        {
+            using var reader = new StreamReader(path);
+            _ = reader.ReadLine();
+            return reader.ReadLine()?.Split(' ').Contains("deliverySha=" + deliverySha,
+                StringComparer.OrdinalIgnoreCase) == true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    internal void CloseRecoveredCause(TaskInfo card, TaskIntegrationStatus? status)
+    {
+        if (_interventions is null || card.References.BlockedBy.Count == 0)
+            return;
+        var integrated = status?.Status == IntegrationStatuses.Integrated;
+        var green = !integrated && DeliverySha(card) is { } sha
+            && NewestGateLog(card.FolderPath, sha) is { } log
+            && Classify(null, log, null).Kind == GateUndecidableKinds.GreenLog;
+        if (integrated || green)
+            _interventions.CloseRecoveredGateCause(card,
+                integrated ? "The sole origin integrated." : "The sole origin's current merge gate passed.");
     }
 
     private bool ReplayBudgetLeft(TaskInfo card, string? deliverySha, TaskIntegrationStatus status,
@@ -282,6 +353,9 @@ public sealed class GateFailureRouter
         if (GateEnvironmentRetryFactsReader.ResumesWithoutRung(status)) return true;
         if (triage.CanReplayEvidence)
             return !ledger.EvidenceReplaySpent;
+        // AGT-5316: a run-budget stop gets one attempt on a fresh ladder.
+        if (triage.RunBudget is not null)
+            return ledger.AttemptsSpent == 0;
         return !ledger.Parked && ledger.AttemptsSpent < options.MaxAttempts;
     }
 
@@ -318,7 +392,7 @@ public sealed class GateFailureRouter
         // A new gate run records a new merge step, so a step that already
         // carries a triage line was typed for exactly this log.
         var reason = step.Reason ?? string.Empty;
-        if (step.FailureCode == code && reason.StartsWith("[gate-triage ", StringComparison.Ordinal)) return;
+        if (step.FailureCode == code && reason.StartsWith($"[gate-triage {triage.Class}] ", StringComparison.Ordinal)) return;
         _pipelineLog.RecordStep(card.FolderPath, step with
         {
             FailureCode = code,
@@ -341,7 +415,8 @@ public sealed class GateFailureRouter
             status.IntegrationBranch ?? "develop",
             step?.StepId ?? IntegrationGateJournal.PreDevelopBuildGateStep,
             triage,
-            step?.EvidenceRef);
+            step?.EvidenceRef,
+            IntegrationGateReceipts.ReadFailedStage(card.FolderPath, step?.EvidenceRef));
         try
         {
             if (_fixRoundStarter is not null)
@@ -427,6 +502,55 @@ public sealed class GateFailureRouter
         }
     }
 
+    private bool OutageExpired(GateHostOutage? outage)
+    {
+        var minutes = _configuration.GetValue<int?>(GateHostOutagePolicy.EscalateMinutesConfigKey);
+        var bound = minutes is > 0 ? TimeSpan.FromMinutes(minutes.Value) : GateHostOutagePolicy.DefaultEscalateAfter;
+        return outage is not null && MonolithTransitionAdapter.GateHostOutageEscalates(
+            outage.SinceUtc, _time.GetUtcNow(), bound, alreadyEscalated: false);
+    }
+
+    // The nullable fact distinguishes an original failure, a current wait, and
+    // an expired wait in the delivery-chain decision subject, including Engine mode.
+    internal bool? HostWaitExpired(TaskInfo card, TaskIntegrationStatus? status)
+    {
+        if (!GateEnvironmentRetryFactsReader.IsTransportFailure(status)) return null;
+        var receipt = ReadHostOutageRoute(card, _integrationStatus.ReadLatestMergeStep(card));
+        if (receipt is null) return null;
+        return receipt.Route!.Action == GateFailureRouteAction.ParkExhausted || OutageExpired(_hostHealth?.Current);
+    }
+
+    internal static GateFailureTriageReceipt? ReadHostWait(TaskInfo card, PipelineStepExecution? step)
+        => ReadHostOutageRoute(card, step) is { Route.Action: GateFailureRouteAction.WaitForGateHost } wait
+            ? wait : null;
+
+    /// <summary>
+    /// Records on a waiting card why its replay was refused (AGT-5438). A final
+    /// refusal replaces the wait by the parked route the delivery chain
+    /// escalates; any other refusal keeps the wait and only names its reason.
+    /// A repeated refusal with the same reason writes nothing.
+    /// </summary>
+    internal static void RecordReplayRefusal(string folder, GateFailureTriageReceipt wait, bool final,
+        string refusal, DateTime now)
+    {
+        var route = final ? GateFailureRoutingPolicy.EndHostWait(wait.Route!) : wait.Route!;
+        var reason = GateFailureRoutingPolicy.ParkReason(wait.Triage!, route, replayRefusal: refusal);
+        if (route == wait.Route && reason == wait.ParkReason) return;
+        // RoutedAt orders the waits and names their replay, so a kept wait keeps it.
+        WriteReceipt(folder, wait with { Route = route, ParkReason = reason, RoutedAt = final ? now : wait.RoutedAt });
+    }
+
+    private static GateFailureTriageReceipt? ReadHostOutageRoute(TaskInfo card, PipelineStepExecution? step)
+    {
+        if (step?.Status != PipelineStepStatus.Failed) return null;
+        var receipt = ReadReceipt(card.FolderPath);
+        return receipt is { Triage: not null, Route.GateHostOutageSinceUtc: not null, DeliverySha: not null }
+            && receipt.MergeCompletedAt == step.CompletedAt
+            && string.Equals(receipt.DeliverySha, DeliverySha(card), StringComparison.OrdinalIgnoreCase)
+            && receipt.LogName == Path.GetFileName(NewestGateLog(card.FolderPath, receipt.DeliverySha))
+            ? receipt : null;
+    }
+
     private static void WriteReceipt(string folder, GateFailureTriageReceipt receipt)
     {
         var dir = Path.Combine(folder, "post-steps");
@@ -435,6 +559,7 @@ public sealed class GateFailureRouter
         var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
         File.WriteAllText(temporary, JsonSerializer.Serialize(receipt, Json));
         File.Move(temporary, path, overwrite: true);
+        SidecarFileGeneration.Changed(path);
     }
 }
 
@@ -448,7 +573,8 @@ public static class GateFailureFixRoundPrompt
         string integrationBranch,
         string stage,
         GateFailureTriage triage,
-        string? evidenceRef)
+        string? evidenceRef,
+        FailedGateStage? failedStage = null)
         => IntegrationContinuationPrompt.Build(
             taskKey,
             deliveryRef,
@@ -458,5 +584,6 @@ public static class GateFailureFixRoundPrompt
             triage.ReasonLine.TrimEnd('.'),
             gateEvidence: triage.Kind == GateProductKinds.Definition
                 ? null : "failing items: " + string.Join("; ", triage.FailingItems),
-            evidenceRef: evidenceRef);
+            evidenceRef: evidenceRef,
+            failedStage: failedStage);
 }

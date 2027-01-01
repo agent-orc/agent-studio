@@ -95,16 +95,11 @@ public static class RemoteQueueStarvationPolicy
         bool allowsLocalCoding = false,
         bool denyAllLocalRuns = false,
         IReadOnlyDictionary<string, TaskIntegrationStatus>? integration = null,
-        Func<string, RunnerClaimHoldDto?>? claimHoldForRunner = null)
+        Func<string, RunnerClaimHoldDto?>? claimHoldForRunner = null,
+        Func<string, RunnerBindingBlock?>? bindingBlockForProject = null)
     {
         var liveRunners = runners
-            .Where(runner => string.Equals(
-                runner.RunnerDaemonState,
-                "running",
-                StringComparison.OrdinalIgnoreCase))
-            .Where(runner => runner.Kind != ClientIdentityKind.Retired)
-            .Where(runner => runner.LastSeenAt is { } lastSeen
-                             && now - lastSeen.ToUniversalTime() <= TimeSpan.FromMinutes(2))
+            .Where(runner => RemoteRunnerLiveness.IsLive(runner, now))
             .ToList();
         var admittingRunners = liveRunners.Where(runner => runner.DrainRequestedAt is null)
             .Select(runner => (Runner: runner, Hold: claimHoldForRunner?.Invoke(runner.Id)))
@@ -157,9 +152,12 @@ public static class RemoteQueueStarvationPolicy
         var claimProgressStalled = progressReferenceAt is { } referenceAt
                                    && now - referenceAt >= threshold;
 
+        // AGT-5675: the claim passes over these projects without a refusal.
+        var bindingBlocks = routedReadyTasks.Select(task => task.ProjectName).Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(project => project, project => bindingBlockForProject?.Invoke(project), StringComparer.OrdinalIgnoreCase);
         var candidates = routedReadyTasks
             .Select(task => (Task: task, Gate: BuildProfileGate.Evaluate(
-                projectSettings(task.ProjectName).BuildProfile),
+                projectSettings(task.ProjectName).BuildProfile), Binding: bindingBlocks[task.ProjectName],
                 LocalPlacementBlocked: ProjectExecutionPolicy.ResolveExecutionLocation(projectSettings(task.ProjectName))
                     == ExecutionLocations.Local && !allowsLocalCoding
                     && (denyAllLocalRuns || WorktreeRunPolicy.RequiresWorktree(task.Mode))))
@@ -168,12 +166,13 @@ public static class RemoteQueueStarvationPolicy
         // claimable card that has waited past the grace while slots are free,
         // is acute before the age threshold: the claim should offer the card behind.
         List<TaskInfo> skipped = availableSlots > 0
-            ? candidates.Where(candidate => RemoteClaimDurableRefusal.Is(candidate.Task.RemoteDispatchRejection))
+            ? candidates.Where(candidate => candidate.Binding is null
+                    && RemoteClaimDurableRefusal.Is(candidate.Task.RemoteDispatchRejection))
                 .Select(candidate => candidate.Task).ToList()
             : [];
         var claimable = candidates
             .Where(candidate => skipped.Count > 0
-                && candidate.Gate.AllowsPickup && !candidate.LocalPlacementBlocked
+                && candidate.Gate.AllowsPickup && !candidate.LocalPlacementBlocked && candidate.Binding is null
                 && candidate.Task.RemoteDispatchRejection is null
                 && now - candidate.Task.EnteredLaneAt.ToUniversalTime() >= ClaimableGrace)
             .Select(candidate => candidate.Task.Id)
@@ -189,6 +188,7 @@ public static class RemoteQueueStarvationPolicy
         var items = candidates
             .Where(candidate => !candidate.Gate.AllowsPickup
                            || candidate.LocalPlacementBlocked
+                           || candidate.Binding is not null
                            || candidate.Task.RemoteDispatchRejection is not null
                            || claimable.Contains(candidate.Task.Id)
                            || (claimProgressStalled
@@ -205,11 +205,13 @@ public static class RemoteQueueStarvationPolicy
                     EnteredLaneAt = candidate.Task.EnteredLaneAt,
                     LastRejection = candidate.Task.RemoteDispatchRejection,
                     BlockReasonCode = candidate.LocalPlacementBlocked ? RemoteExecutionRequirement.Code
+                        : candidate.Binding is not null ? PickupHoldMechanisms.RunnerProjectBinding
                         : !candidate.Gate.AllowsPickup ? "build-profile-gate"
                         : candidate.Task.RemoteDispatchRejection is { Code: "host-disk-pressure" } disk ? disk.Code
                         : candidate.Task.RemoteDispatchRejection is { IsCompletionPending: true } completion ? completion.Code : null,
                     BlockReason = candidate.LocalPlacementBlocked
                         ? $"Project {candidate.Task.ProjectName} is placed at local execution, but local agent execution is disabled on this orchestrator."
+                        : candidate.Binding is { } binding ? binding.Reason
                         : !candidate.Gate.AllowsPickup ? candidate.Gate.Reason
                         : candidate.Task.RemoteDispatchRejection is { Code: "host-disk-pressure" } pressure ? pressure.Reason
                         : candidate.Task.RemoteDispatchRejection is { IsCompletionPending: true } pending ? $"{pending.Code}: {pending.Reason}" : null,
@@ -228,7 +230,8 @@ public static class RemoteQueueStarvationPolicy
         {
             Active = items.Count > 0
                      && (availableSlots > 0 || items.Any(item =>
-                         item.BlockReasonCode is "build-profile-gate" or RemoteExecutionRequirement.Code or RunnerClaimHold)),
+                         item.BlockReasonCode is "build-profile-gate" or RemoteExecutionRequirement.Code or RunnerClaimHold
+                             or PickupHoldMechanisms.RunnerProjectBinding)),
             WaitingTaskCount = items.Count,
             AvailableSlots = availableSlots,
             ThresholdMinutes = Math.Max(1, (int)Math.Ceiling(threshold.TotalMinutes)),
@@ -326,7 +329,7 @@ public static class RemoteQueueStarvationVisibility
                      || pickupPauses.Count > 0
                      || (visibleItems.Count > 0
                          && (snapshot.AvailableSlots > 0 || visibleItems.Any(item =>
-                             string.Equals(item.BlockReasonCode, "build-profile-gate", StringComparison.Ordinal)))),
+                             item.BlockReasonCode is "build-profile-gate" or PickupHoldMechanisms.RunnerProjectBinding))),
             WaitingTaskCount = visibleItems.Count,
             HasRejections = visibleItems.Any(item => item.LastRejection is not null),
             BuildProfileGateBlockedTaskCount = visibleItems.Count(item =>
@@ -406,14 +409,16 @@ public sealed class RemoteQueueStarvationWatchdog : BackgroundService
         var next = RemoteQueueStarvationPolicy.Evaluate(
             now,
             TimeSpan.FromMinutes(thresholdMinutes),
-            snapshot.Live,
+            // AGT-5281: a card its paused goal holds waits by the owner's choice, not for a runner.
+            snapshot.Live.Where(task => _runner?.GoalPickup(task)?.Admit != false),
             _settings.Get,
             snapshot.References,
             _clients.ListAll(),
             _runner?.AllowsLocalCoding == true,
             SecurityProfiles.IsNetworked(_configuration),
             integration,
-            id => _executors?.CurrentClaimHold(id, now));
+            id => _executors?.CurrentClaimHold(id, now),
+            project => _runner?.RunnerBinding(project));
         if (_executors is not null)
             next = RemoteQueueStarvationLatchOverlay.Apply(next,
                 ProviderAuthLatchPolicy.Detect(_executors.ListCapabilitySnapshots(), now));

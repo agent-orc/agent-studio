@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Xunit;
 
-namespace AgentStudio.Tests;
+namespace AgentStudio.Tests.Architecture;
 
 /// <summary>
 /// Mechanically enforces the rule behind the bug
@@ -71,6 +71,7 @@ public class HumanReviewVerdictDriftTest
         RegexOptions.Compiled);
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void NoMoveToEscalated_OutsideWhitelist()
     {
         var repoRoot = ResolveRepoRoot();
@@ -85,6 +86,7 @@ public class HumanReviewVerdictDriftTest
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void WhitelistEntries_StillExist()
     {
         var repoRoot = ResolveRepoRoot();

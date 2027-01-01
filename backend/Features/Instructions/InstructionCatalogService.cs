@@ -1,11 +1,17 @@
-using AgentStudio.Personas;
+using System.Security.Cryptography;
+using System.Text;
+using AgentStudio.DecisionRecords;
+using AgentStudio.Shared;
+using AgentStudio.Runner;
+using AgentStudio.TeamMembers;
+using Microsoft.Data.Sqlite;
 
 namespace AgentStudio.Instructions;
 
 /// <summary>
 /// One catalogue of everything agents read (Owner decision E17, AGT-4787):
-/// runtime prompts and their overrides, skills, agent docs and persona
-/// charters, each with its owner persona, last change and release history.
+/// runtime prompts and their overrides, skills, agent docs and team member
+/// charters, each with its owner team member, last change and release history.
 /// The catalogue reads files and published history only; it never starts Git
 /// (history comes from <see cref="InstructionHistoryService"/>).
 /// </summary>
@@ -16,29 +22,32 @@ public sealed class InstructionCatalogService
     private readonly RuntimePromptService _prompts;
     private readonly PromptReviewService _reviews;
     private readonly PromptAdminService _promptAdmin;
-    private readonly PersonaCatalogue _personas;
+    private readonly TeamMemberCatalogue _teamMembers;
     private readonly InstructionOwnerMap _owners;
     private readonly InstructionHistoryService _history;
     private readonly InstructionProductStates? _productStates;
+    private readonly StudioDecisionStore? _versions;
     private readonly string _repositoryRoot;
 
     public InstructionCatalogService(
         RuntimePromptService prompts,
         PromptReviewService reviews,
         PromptAdminService promptAdmin,
-        PersonaCatalogue personas,
+        TeamMemberCatalogue teamMembers,
         InstructionOwnerMap owners,
         InstructionHistoryService history,
         IConfiguration configuration,
-        InstructionProductStates? productStates = null)
+        InstructionProductStates? productStates = null,
+        StudioDecisionStore? versions = null)
     {
         _prompts = prompts;
         _reviews = reviews;
         _promptAdmin = promptAdmin;
-        _personas = personas;
+        _teamMembers = teamMembers;
         _owners = owners;
         _history = history;
         _productStates = productStates;
+        _versions = versions;
         _repositoryRoot = InstructionRepository.Root(configuration);
     }
 
@@ -50,7 +59,7 @@ public sealed class InstructionCatalogService
         return new InstructionCatalogResponse
         {
             Items = items,
-            Owners = _personas.Entries
+            Owners = _teamMembers.Entries
                 .Select(entry => new InstructionOwnerOption(entry.Descriptor.Id, entry.Descriptor.Title))
                 .ToList(),
             History = HistoryStatus(read),
@@ -78,28 +87,28 @@ public sealed class InstructionCatalogService
     }
 
     /// <summary>
-    /// The instructions a persona owns and the ones its runs read: its charter
-    /// and the runtime prompts of a persona research card. Null for a persona
+    /// The instructions a team member owns and the ones its runs read: its charter
+    /// and the runtime prompts of a team member research card. Null for a team member
     /// outside the built-in catalogue.
     /// </summary>
-    public PersonaInstructionsResponse? GetPersonaInstructions(string personaId)
+    public TeamMemberInstructionsResponse? GetTeamMemberInstructions(string teamMemberId)
     {
-        var persona = _personas.Find(personaId);
-        if (persona is null) return null;
+        var teamMember = _teamMembers.Find(teamMemberId);
+        if (teamMember is null) return null;
         var read = _history.Read();
         var items = BuildItems(read.Snapshot).Select(entry => entry.Item).ToList();
         var byId = items.ToDictionary(item => item.Id, StringComparer.Ordinal);
-        var reads = new List<PersonaInstructionRead>();
-        foreach (var (id, reason) in PersonaRunReads(persona.Descriptor.Id))
+        var reads = new List<TeamMemberInstructionRead>();
+        foreach (var (id, reason) in TeamMemberRunReads(teamMember.Descriptor.Id))
         {
-            if (byId.TryGetValue(id, out var item)) reads.Add(new PersonaInstructionRead(item, reason));
+            if (byId.TryGetValue(id, out var item)) reads.Add(new TeamMemberInstructionRead(item, reason));
         }
-        var owned = items.Where(item => string.Equals(item.Owner, persona.Descriptor.Id, StringComparison.Ordinal)).ToList();
+        var owned = items.Where(item => string.Equals(item.Owner, teamMember.Descriptor.Id, StringComparison.Ordinal)).ToList();
         _productStates?.Apply([.. owned, .. reads.Select(entry => entry.Item)]);
-        return new PersonaInstructionsResponse
+        return new TeamMemberInstructionsResponse
         {
-            PersonaId = persona.Descriptor.Id,
-            Title = persona.Descriptor.Title,
+            TeamMemberId = teamMember.Descriptor.Id,
+            Title = teamMember.Descriptor.Title,
             Owned = owned,
             Reads = reads,
             History = HistoryStatus(read),
@@ -107,16 +116,16 @@ public sealed class InstructionCatalogService
     }
 
     /// <summary>
-    /// What every run of a catalogue persona reads. The charter goes into the
-    /// persona's run prompt (<c>PersonaOccurrence</c>) and its research-card
-    /// brief (<c>PersonaResearchCard</c>); a research card runs as a Research
+    /// What every run of a catalogue team member reads. The charter goes into the
+    /// team member's run prompt (<c>TeamMemberOccurrence</c>) and its research-card
+    /// brief (<c>TeamMemberResearchCard</c>); a research card runs as a Research
     /// mode card and so reads the runner, mode-framing and summary prompts.
     /// </summary>
-    internal static IReadOnlyList<(string Id, string Reason)> PersonaRunReads(string personaId)
+    internal static IReadOnlyList<(string Id, string Reason)> TeamMemberRunReads(string teamMemberId)
     {
         var reads = new List<(string, string)>
         {
-            (InstructionIds.Charter(personaId), "Charter, put into the persona's run prompt and its research-card brief."),
+            (InstructionIds.Charter(teamMemberId), "Charter, put into the team member's run prompt and its research-card brief."),
             (InstructionIds.Prompt(RuntimePromptService.RunnerFreshStart), "Research cards start from this runner prompt."),
         };
         if (TaskModes.IsReportOnly(TaskModes.Research))
@@ -144,7 +153,7 @@ public sealed class InstructionCatalogService
         AddAgentDocs(entries, history);
         AddCharters(entries, history);
         foreach (var entry in entries)
-            entry.Item.OwnerTitle = entry.Item.Owner is { } owner ? _personas.Find(owner)?.Descriptor.Title : null;
+            entry.Item.OwnerTitle = entry.Item.Owner is { } owner ? _teamMembers.Find(owner)?.Descriptor.Title : null;
         return entries;
     }
 
@@ -152,6 +161,7 @@ public sealed class InstructionCatalogService
     {
         var names = _prompts.EnumerateTemplateNames();
         var snapshot = _reviews.GetSnapshot(names, readGitRevisions: false);
+        var kept = KeptPromptNumbers();
         var owners = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var name in names)
         {
@@ -174,6 +184,7 @@ public sealed class InstructionCatalogService
                     Path = path,
                     Owner = owner,
                     OwnerSource = owner is null ? null : InstructionOwnerSources.PromptCompanion,
+                    Version = PromptVersion(kept, name, _prompts.TryReadDefault(name)),
                     LastChange = history?.For(path).FirstOrDefault(),
                     ReviewStatus = review?.Status,
                     LastReviewedAt = review is null || review.LastReviewedAt == default ? null : review.LastReviewedAt,
@@ -197,8 +208,9 @@ public sealed class InstructionCatalogService
                     : "Application-wide prompt without a shipped default.",
                 Group = meta.Group,
                 Path = Path.Combine(_prompts.OverrideDirectory, name),
-                Owner = overrideOwner.Persona,
+                Owner = overrideOwner.TeamMember,
                 OwnerSource = overrideOwner.Source,
+                Version = PromptVersion(kept, name, _prompts.TryReadOverride(name)),
                 IsOverride = true,
                 OverrideScope = InstructionOverrideScopes.Global,
                 OverrideOf = hasDefault ? InstructionIds.Prompt(name) : null,
@@ -222,6 +234,7 @@ public sealed class InstructionCatalogService
                 Group = meta.Group,
                 Owner = owner,
                 OwnerSource = owner is null ? null : InstructionOwnerSources.Inherited,
+                Version = PromptVersion(null, projectOverride.PromptName, content),
                 IsOverride = true,
                 OverrideScope = InstructionOverrideScopes.Project,
                 OverrideProject = projectOverride.ProjectName,
@@ -233,8 +246,40 @@ public sealed class InstructionCatalogService
 
     private void AddSkills(List<CatalogEntry> entries, InstructionHistorySnapshot? history)
     {
+        var installedPaths = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var package in RunSkillSelector.InstalledPackages())
+        {
+            var metadata = SkillLibrary.Entry(package);
+            var content = package.MainText;
+            if (metadata.Error is not null || content is null) continue;
+
+            var path = $".agents/skills/{package.Package}/SKILL.md";
+            var id = InstructionIds.File(InstructionTypes.Skill, path);
+            var heading = InstructionHeading.Parse(content);
+            var owner = metadata.OwnerRoleId is { } role && _teamMembers.Find(role) is not null
+                ? new InstructionOwner(role, InstructionOwnerSources.Package)
+                : _owners.Resolve(id, InstructionTypes.Skill);
+            entries.Add(new CatalogEntry(new InstructionItem
+            {
+                Id = id,
+                Type = InstructionTypes.Skill,
+                Name = "SKILL.md",
+                Title = heading.Title ?? package.Package,
+                Description = heading.Description ?? "Portable specialist workflow for agents.",
+                Group = "Agent skills",
+                Path = path,
+                Owner = owner.TeamMember,
+                OwnerSource = owner.Source,
+                Version = new InstructionVersion(metadata.Version!, "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(content))),
+                    InstructionVersionSources.Package),
+                LastChange = history?.For(path).FirstOrDefault(),
+            }, () => content));
+            installedPaths.Add(path);
+        }
+
         foreach (var path in SkillPaths())
         {
+            if (installedPaths.Contains(path)) continue;
             var full = FullPath(path);
             var heading = InstructionHeading.Read(full);
             var isSkillFolder = path.EndsWith("/SKILL.md", StringComparison.Ordinal);
@@ -270,33 +315,35 @@ public sealed class InstructionCatalogService
             Description = description,
             Group = group,
             Path = path,
-            Owner = owner.Persona,
+            Owner = owner.TeamMember,
             OwnerSource = owner.Source,
+            Version = FileVersion(history, path, full),
             LastChange = history?.For(path).FirstOrDefault(),
         }, () => ReadText(full)));
     }
 
     private void AddCharters(List<CatalogEntry> entries, InstructionHistorySnapshot? history)
     {
-        foreach (var entry in _personas.Entries)
+        foreach (var entry in _teamMembers.Entries)
         {
             var descriptor = entry.Descriptor;
             var id = InstructionIds.Charter(descriptor.Id);
-            var path = $"backend/Policies/personas/{descriptor.Id}{PersonaCatalogue.ResourceSuffix}";
+            var path = $"backend/Policies/team-members/{descriptor.Id}{TeamMemberCatalogue.ResourceSuffix}";
             var owner = _owners.Resolve(id, InstructionTypes.Charter, descriptor.Id);
-            var charter = descriptor.Charter;
+            var charter = descriptor.Charter + "\n\n" + TeamMemberNotesMarkdown.Charter;
             entries.Add(new CatalogEntry(new InstructionItem
             {
                 Id = id,
                 Type = InstructionTypes.Charter,
                 Name = descriptor.Id,
                 Title = descriptor.Title + " charter",
-                Description = "Persona charter, put into the persona's run prompts.",
-                Group = "Persona charters",
+                Description = "Team member charter, put into the team member's run prompts.",
+                Group = "Team member charters",
                 Path = path,
-                Owner = owner.Persona,
+                Owner = owner.TeamMember,
                 OwnerSource = owner.Source,
                 Revision = descriptor.Revision,
+                Version = new InstructionVersion(descriptor.Revision, descriptor.Revision, InstructionVersionSources.Revision),
                 LastChange = history?.For(path).FirstOrDefault(),
             }, () => charter));
         }
@@ -325,6 +372,48 @@ public sealed class InstructionCatalogService
             }
         }
     }
+
+    /// <summary>
+    /// The numbers the Studio database keeps for each runtime prompt version (AGT-4976). The
+    /// fact producer keeps every effective prompt, so the numbers exist without a Git checkout.
+    /// </summary>
+    private IReadOnlyDictionary<(string Id, string Version), int> KeptPromptNumbers()
+    {
+        if (_versions is null) return new Dictionary<(string Id, string Version), int>();
+        try
+        {
+            return _versions.KeptVersionNumbers(StudioVersionKinds.Prompt);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException
+            or SqliteException)
+        {
+            SilentCatch.Warn(ex, "The Instructions catalogue could not read the kept prompt versions.");
+            return new Dictionary<(string Id, string Version), int>();
+        }
+    }
+
+    /// <summary>A prompt version: its kept number when the Studio keeps this content, else the content digest.</summary>
+    private static InstructionVersion? PromptVersion(IReadOnlyDictionary<(string Id, string Version), int>? kept,
+        string name, string? content)
+    {
+        if (content is null) return null;
+        var digest = RuntimePromptService.ContentSha(content);
+        return kept is not null && kept.TryGetValue((name, digest), out var number)
+            ? new InstructionVersion("v" + number, "sha256:" + digest, InstructionVersionSources.Kept)
+            : Digest(digest);
+    }
+
+    /// <summary>A repository file version: its commit count from the published history, else the content digest.</summary>
+    private static InstructionVersion? FileVersion(InstructionHistorySnapshot? history, string path, string fullPath)
+    {
+        var commits = history?.For(path) ?? [];
+        if (commits.Count > 0)
+            return new InstructionVersion("v" + commits.Count, commits[0].Sha, InstructionVersionSources.Git);
+        return ReadText(fullPath) is { } content ? Digest(RuntimePromptService.ContentSha(content)) : null;
+    }
+
+    private static InstructionVersion Digest(string digest) =>
+        new(digest[..7], "sha256:" + digest, InstructionVersionSources.Digest);
 
     private string FullPath(string relative) =>
         Path.Combine(_repositoryRoot, relative.Replace('/', Path.DirectorySeparatorChar));
@@ -357,7 +446,7 @@ public static class InstructionIds
     public static string Prompt(string name) => "prompt:" + name;
     public static string GlobalOverride(string name) => "prompt-override:global:" + name;
     public static string ProjectOverride(string project, string step) => $"prompt-override:project:{project}:{step}";
-    public static string Charter(string personaId) => "charter:" + personaId;
+    public static string Charter(string teamMemberId) => "charter:" + teamMemberId;
     public static string File(string type, string path) => type + ":" + path;
 }
 
@@ -369,6 +458,20 @@ internal static class InstructionHeading
         string[] lines;
         try { lines = File.ReadLines(fullPath).Take(40).ToArray(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return (null, null); }
+        return ParseLines(lines);
+    }
+
+    public static (string? Title, string? Description) Parse(string content)
+    {
+        using var reader = new StringReader(content);
+        var lines = new List<string>();
+        while (lines.Count < 40 && reader.ReadLine() is { } line)
+            lines.Add(line);
+        return ParseLines(lines.ToArray());
+    }
+
+    private static (string? Title, string? Description) ParseLines(string[] lines)
+    {
         string? title = null, description = null;
         if (lines.Length > 0 && lines[0].Trim() == "---")
         {
@@ -386,6 +489,28 @@ internal static class InstructionHeading
     private static string Unquote(string value) => value.Trim().Trim('"', '\'');
 }
 
+/// <summary>Where an <see cref="InstructionVersion"/> comes from.</summary>
+public static class InstructionVersionSources
+{
+    /// <summary>The number the Studio database keeps for this prompt content.</summary>
+    public const string Kept = "kept";
+    /// <summary>The commit count of the file in the published Git history.</summary>
+    public const string Git = "git";
+    /// <summary>The descriptor revision of a team member charter.</summary>
+    public const string Revision = "revision";
+    /// <summary>The first characters of the SHA-256 content digest, without a kept number or Git history.</summary>
+    public const string Digest = "digest";
+    /// <summary>The semantic version of an installed skill package.</summary>
+    public const string Package = "package";
+}
+
+/// <summary>
+/// The version of one instruction (AGT-5118): <paramref name="Label"/> is shown in the
+/// Version column, <paramref name="Id"/> is the full version (content digest, commit or
+/// revision) and <paramref name="Source"/> one of <see cref="InstructionVersionSources"/>.
+/// </summary>
+public sealed record InstructionVersion(string Label, string Id, string Source);
+
 public sealed class InstructionItem
 {
     public string Id { get; init; } = "";
@@ -397,14 +522,16 @@ public sealed class InstructionItem
     public string Group { get; init; } = "";
     /// <summary>Repository-relative path; the override file path for a global override; null for a project override.</summary>
     public string? Path { get; init; }
-    /// <summary>Owner persona id; null when nobody owns the instruction.</summary>
+    /// <summary>Owner team member id; null when nobody owns the instruction.</summary>
     public string? Owner { get; init; }
-    /// <summary>Title of the owner persona; null when unowned or the id names no catalogue persona.</summary>
+    /// <summary>Title of the owner team member; null when unowned or the id names no catalogue team member.</summary>
     public string? OwnerTitle { get; set; }
     /// <summary><see cref="InstructionOwnerSources"/>; null when unowned.</summary>
     public string? OwnerSource { get; init; }
-    /// <summary>Descriptor revision of a persona charter.</summary>
+    /// <summary>Descriptor revision of a team member charter.</summary>
     public string? Revision { get; init; }
+    /// <summary>The version the Version column shows (AGT-5118); null when the content cannot be read.</summary>
+    public InstructionVersion? Version { get; init; }
     /// <summary>Latest commit that changed <see cref="Path"/>; null when history is pending, unavailable, or the file is not in Git.</summary>
     public InstructionCommit? LastChange { get; init; }
     public string? ReviewStatus { get; init; }
@@ -458,13 +585,13 @@ public sealed class InstructionDetail
     public InstructionHistoryStatus HistoryStatus { get; init; } = new();
 }
 
-public sealed record PersonaInstructionRead(InstructionItem Item, string Reason);
+public sealed record TeamMemberInstructionRead(InstructionItem Item, string Reason);
 
-public sealed class PersonaInstructionsResponse
+public sealed class TeamMemberInstructionsResponse
 {
-    public string PersonaId { get; init; } = "";
+    public string TeamMemberId { get; init; } = "";
     public string Title { get; init; } = "";
     public List<InstructionItem> Owned { get; init; } = [];
-    public List<PersonaInstructionRead> Reads { get; init; } = [];
+    public List<TeamMemberInstructionRead> Reads { get; init; } = [];
     public InstructionHistoryStatus History { get; init; } = new();
 }

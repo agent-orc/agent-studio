@@ -1,6 +1,4 @@
 using System.Collections.Concurrent;
-using AgentStudio.Pipeline;
-using AgentStudio.Shared;
 
 namespace AgentStudio.Git;
 
@@ -18,7 +16,6 @@ public partial class GitService
 
     private readonly ConcurrentDictionary<(string CommonDirectory, string Branch), PublicationObservation>
         _publicationObservations = new();
-    private readonly GenerationSingleFlightCache<bool?> _observedContainment = new(maxEntries: 8192);
 
     internal readonly record struct PublishedTipObservation(string? Tip, bool Fetched);
 
@@ -62,28 +59,6 @@ public partial class GitService
         var fetched = FetchIntegrationBranch(root, branch, ct);
         return fetched.Success && fetched.Outcome != IntegrationBranchSyncOutcome.NoRemote
             ? GetBranchTip(root, $"refs/remotes/origin/{branch}") : null;
-    }
-
-    internal bool IsObservedDeliveryPublished(string root, string delivery, string tip, bool exactCommit = false)
-    {
-        if (!ReviewSubjectStore.IsValidResultSha(delivery) || !ReviewSubjectStore.IsValidResultSha(tip))
-            return false;
-        var common = GitRefFiles.CommonDirectory(root);
-        bool? Read() => exactCommit ? TryIsAncestor(root, delivery, tip) : TryIsDeliveryPublished(root, delivery, tip);
-        // Shallow history and worktree-specific grafts can change ancestry at fixed SHAs.
-        if (common is null || File.Exists(Path.Combine(common, "shallow"))
-            || File.Exists(Path.Combine(common, "info", "grafts"))
-            || Directory.Exists(Path.Combine(common, "refs", "replace")))
-            return Read() == true;
-        GitProcessBudget.Token.ThrowIfCancellationRequested();
-        // A packed-ref rewrite can install or remove a replacement without
-        // changing either SHA. Local merge-driver config also affects merge-tree.
-        var packed = FileStamp(Path.Combine(common, "packed-refs"));
-        var config = FileStamp(Path.Combine(common, "config"));
-        return _observedContainment.GetOrCreateVersioned(
-            $"{common}\0{delivery}\0{exactCommit}", $"{tip}:{packed}:{config}",
-            value => value.HasValue ? TimeSpan.FromMinutes(10) : TimeSpan.Zero,
-            Read) == true;
     }
 
     private static (long Length, long Ticks) FileStamp(string path)

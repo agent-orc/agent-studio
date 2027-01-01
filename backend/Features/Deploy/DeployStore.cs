@@ -1,4 +1,7 @@
 using System.Text.Json;
+using AgentStudio.Projects;
+using AgentStudio.Infrastructure.Persistence;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Deploy;
 
@@ -15,10 +18,25 @@ public sealed class DeployStore
     private const int MaxLogLinesRead = 2000;
     private readonly IConfiguration _configuration;
     private readonly object _auditGate = new();
+    private readonly object _quickChangeGate = new();
     private readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions ReleaseChangesJson = new(JsonSerializerDefaults.Web)
+    {
+        TypeInfoResolver = TeamMemberDataNames.StorageResolver,
+        WriteIndented = true,
+    };
     private readonly JsonSerializerOptions _line = new(JsonSerializerDefaults.Web);
 
-    public DeployStore(IConfiguration configuration) => _configuration = configuration;
+    internal event Action<string>? QuickChangeSaved;
+
+    private readonly ProjectSettingsService _settings;
+
+    public DeployStore(IConfiguration configuration, ProjectSettingsService? settings = null)
+    {
+        _configuration = configuration;
+        _settings = settings ?? new ProjectSettingsService(
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ProjectSettingsService>.Instance, configuration);
+    }
 
     public IReadOnlyList<Release> ReadReleases(string project)
         => ReadReleaseRecords(project).Select(item => item.Release).ToArray();
@@ -214,21 +232,104 @@ public sealed class DeployStore
         }
     }
 
-    /// <summary>Newest first.</summary>
+    private sealed record StoredDeploySettings(string DeployClass, bool HoldAutomatic, IReadOnlyList<DeployAuditEntry> Changes,
+        string? QuickChanges = null, string? BetaReleaseBy = null, int? QuickChangeGoal = null, int? QuickChangeHoldLine = null,
+        string? QuickScope = null)
+    {
+        public QuickChangeLimits Limits() => QuickChangeLimits.Effective(QuickChangeGoal, QuickChangeHoldLine);
+    }
+
+    internal static (DeploySettingsResponse Settings, IReadOnlyList<DeployAuditEntry> Changes) ReadLegacySettings(string path)
+    {
+        var settings = JsonSerializer.Deserialize<StoredDeploySettings>(File.ReadAllText(path), new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            ?? throw new JsonException("Deploy settings are empty.");
+        var deployClass = DeployClasses.Effective(settings.DeployClass);
+        var limits = settings.Limits();
+        return (new DeploySettingsResponse(deployClass, settings.HoldAutomatic, QuickChangeModes.Effective(settings.QuickChanges),
+            BetaReleaseModes.Effective(settings.BetaReleaseBy, deployClass), limits.Goal, limits.HoldLine) { QuickScope = settings.QuickScope ?? QuickScopes.Interface }, settings.Changes ?? []);
+    }
+
+    internal DeploySettingsResponse ReadSettings(string project) => _settings.Deployment(project);
+
+    /// <summary>
+    /// Sets the choices of a project while Studio creates it, without an audit
+    /// entry because nobody changed a setting. Returns the choices before, so a
+    /// failed creation can put them back.
+    /// </summary>
+    internal DeployProjectChoices InitializeChoices(string project, DeployProjectChoices choices)
+    {
+        var old = _settings.UpdateDeployment(project, new(null, null, choices.QuickChanges, choices.BetaReleaseBy), "project-creation", null);
+        return new(old.QuickChanges, old.BetaReleaseBy);
+    }
+
+    /// <summary>
+    /// Saves the settings with their audit entry. A class K3 project stores the
+    /// Owner as <c>betaReleaseBy</c>, so a later change of the class does not
+    /// bring an earlier choice back.
+    /// </summary>
+    internal DeploySettingsResponse SaveSettings(string project, DeploySettingsRequest request, string actor, DateTime now)
+        => _settings.UpdateDeployment(project, request, actor, (old, saved) =>
+        {
+            if (old == saved) return null;
+            return new DeployAuditEntry(now, actor, "deploy-settings-changed", null, null, null,
+                $"Deploy class {old.DeployClass} to {saved.DeployClass}. Automatic hold {old.HoldAutomatic} to {saved.HoldAutomatic}. "
+                + $"Quick changes {old.QuickChanges} to {saved.QuickChanges}. Quick scope {old.QuickScope} to {saved.QuickScope}. "
+                + $"Beta release by {old.BetaReleaseBy} to {saved.BetaReleaseBy}. "
+                + $"Quick change goal {old.QuickChangeGoal} to {saved.QuickChangeGoal}. Hold line {old.QuickChangeHoldLine} to {saved.QuickChangeHoldLine}.");
+        });
+
+    /// <summary>Newest first, including settings changes committed with the settings.</summary>
     public IReadOnlyList<DeployAuditEntry> ReadAudit(string project, int limit)
     {
         var path = Path.Combine(ProjectRoot(project), "audit.jsonl");
         lock (_auditGate)
         {
-            if (!File.Exists(path)) return [];
-            return File.ReadLines(path).Where(line => line.Length > 0)
-                .Select(line => JsonSerializer.Deserialize<DeployAuditEntry>(line, _line)!)
-                .Reverse().Take(limit).ToArray();
+            var settings = _settings.DeploymentAudit(project).Reverse();
+            var runs = File.Exists(path)
+                ? File.ReadLines(path).Where(line => line.Length > 0)
+                    .Select(line => JsonSerializer.Deserialize<DeployAuditEntry>(line, _line)!).Reverse()
+                : Enumerable.Empty<DeployAuditEntry>();
+            return runs.Concat(settings).OrderByDescending(entry => entry.AtUtc).Take(limit).ToArray();
         }
     }
 
+    /// <summary>The quick changes of a project in the order they were recorded (AGT-5565).</summary>
+    public IReadOnlyList<QuickChangeRecord> ReadQuickChanges(string project)
+    {
+        var path = Path.Combine(ProjectRoot(project), "quick-changes.json");
+        return File.Exists(path)
+            ? JsonSerializer.Deserialize<List<QuickChangeRecord>>(File.ReadAllText(path), _json) ?? []
+            : [];
+    }
+
+    /// <summary>Adds the record of a card, or replaces it: a card has one quick change.</summary>
+    public void SaveQuickChange(QuickChangeRecord record) => SaveQuickChange(record, _ => true);
+
     /// <summary>
-    /// The documents, instructions and personas that differ between two release
+    /// Saves only while the stored record of the card, or null, still passes
+    /// <paramref name="expected"/>. Returns whether it did (AGT-5568).
+    /// </summary>
+    public bool SaveQuickChange(QuickChangeRecord record, Func<QuickChangeRecord?, bool> expected)
+    {
+        lock (_quickChangeGate)
+        {
+            var records = ReadQuickChanges(record.Project).ToList();
+            var index = records.FindIndex(item =>
+                string.Equals(item.CardKey, record.CardKey, StringComparison.OrdinalIgnoreCase));
+            if (!expected(index < 0 ? null : records[index])) return false;
+            if (index < 0) records.Add(record);
+            else records[index] = record;
+            var root = ProjectRoot(record.Project);
+            Directory.CreateDirectory(root);
+            var path = Path.Combine(root, "quick-changes.json");
+            DurableFile.Write(path, stream => JsonSerializer.Serialize(stream, records, _json));
+        }
+        QuickChangeSaved?.Invoke(record.Project);
+        return true;
+    }
+
+    /// <summary>
+    /// The documents, instructions and team members that differ between two release
     /// commits (AGT-4788). Commits are immutable, so a stored set is final.
     /// </summary>
     public ReleaseChangeSet? ReadReleaseChanges(string project, string fromCommit, string toCommit)
@@ -237,7 +338,7 @@ public sealed class DeployStore
         if (!File.Exists(path)) return null;
         try
         {
-            return JsonSerializer.Deserialize<ReleaseChangeSet>(File.ReadAllText(path), _json);
+            return JsonSerializer.Deserialize<ReleaseChangeSet>(File.ReadAllText(path), ReleaseChangesJson);
         }
         catch (JsonException)
         {
@@ -251,7 +352,7 @@ public sealed class DeployStore
         var path = ReleaseChangesPath(project, changes.FromCommit, changes.ToCommit);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         if (File.Exists(path)) return;
-        var temporary = WriteFlushed(path, changes);
+        var temporary = WriteFlushed(path, changes, ReleaseChangesJson);
         try
         {
             File.Move(temporary, path, overwrite: false);
@@ -283,12 +384,12 @@ public sealed class DeployStore
             ? record with { Environments = record.Environments ?? [] }
             : throw new JsonException($"Release file {Path.GetFileName(path)} has no release.");
 
-    private string WriteFlushed<T>(string path, T value)
+    private string WriteFlushed<T>(string path, T value, JsonSerializerOptions? options = null)
     {
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
-            JsonSerializer.Serialize(stream, value, _json);
+            JsonSerializer.Serialize(stream, value, options ?? _json);
             stream.Flush(flushToDisk: true);
         }
         return temporary;

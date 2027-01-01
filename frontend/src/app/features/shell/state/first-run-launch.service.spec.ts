@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { AuthService } from '../../../services/auth.service';
-import { WorkspaceOverlaysService } from './workspace-overlays.service';
+import { WorkspaceOverlaysService } from '../../../core/workspace/workspace-overlays.service';
 import { FirstRunLaunchService } from './first-run-launch.service';
 import { ShellAccessService } from '../../../services/shell-access.service';
 

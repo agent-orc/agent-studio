@@ -107,7 +107,7 @@ button {
   cursor: pointer;
 }
 
-.decision-actions__buttons button:last-child {
+.decision-actions__primary {
   border-color: var(--studio-accent-3);
   background: color-mix(in srgb, var(--studio-accent-3) 16%, var(--studio-bg));
 }

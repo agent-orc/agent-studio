@@ -7,6 +7,7 @@ using System.Text.Json;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.AttemptCredentials;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TaskServer.Contracts.GitHubApp;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -46,6 +47,42 @@ public sealed class AttemptCredentialBrokerTests
         Assert.Equal(HttpStatusCode.OK, await AccessAsync(repositoryUrl, "git-upload-pack"));
         Assert.Equal(HttpStatusCode.Forbidden, await AccessAsync(repositoryUrl, "git-receive-pack"));
         Assert.Equal(HttpStatusCode.Forbidden, await AccessAsync("https://github.com/example/other.git", "git-upload-pack"));
+    }
+
+    [Fact]
+    public async Task Hosted_token_exchange_and_renewal_are_read_only_and_revoked_at_completion()
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 19, 10, 0, 0, TimeSpan.Zero));
+        const string origin = "https://studio.example.invalid";
+        const string repository = origin + "/git/ws-bench/PROJ-001.git";
+        var keyFile = Path.Combine(temp.Path, "hosted.key");
+        Directory.CreateDirectory(temp.Path);
+        File.WriteAllBytes(keyFile, RandomNumberGenerator.GetBytes(32));
+        var authority = new HostedRepositoryCredentials(origin, keyFile, clock);
+        var (store, identity, claim, _) = await ClaimAsync(temp.Path, clock, repositoryUrl: repository);
+        identity = identity with { RepositorySource = repository };
+        var roots = new MemoryRoots();
+        using var http = new HttpClient(new GitHubInstallationDouble(clock));
+        var issuer = new GitHubAppTokenIssuer(http, roots, clock: clock, hosted: authority);
+        var wrong = identity with { RepositorySource = origin + "/git/ws-bench/PROJ-002.git" };
+        Assert.Equal("credential-repository-mismatch", (await Assert.ThrowsAsync<TaskServerConflictException>(() =>
+            store.CreateAttemptCredentialCapabilityAsync(wrong, default))).Code);
+        var capability = await store.CreateAttemptCredentialCapabilityAsync(identity, default);
+        var material = await store.ExchangeAttemptCredentialAsync(identity, capability.IssuanceId,
+            capability.Capability, issuer, roots, default);
+        Assert.Equal(HostedRepositoryCredentials.Review, authority.Validate(material.Token, repository)?.Role);
+        Assert.Null(authority.Validate(material.Token, wrong.RepositorySource!));
+        Assert.Equal(clock.GetUtcNow().AddHours(1).UtcDateTime, material.ExpiresAtUtc);
+        await store.RenewLeaseAsync(claim.Run!.RunId, new LeaseRenewRequest(
+            "runner", "instance", claim.Lease!.LeaseId, claim.Lease.Fence, 240), "test", default);
+        var renewed = await store.RenewAttemptCredentialAsync(identity, material.IssuanceId, issuer, roots, default);
+        Assert.Equal(HostedRepositoryCredentials.Review, authority.Validate(renewed.Token, repository)?.Role);
+        Assert.Null(authority.Validate(material.Token, repository));
+        await FinishAsync(store, claim);
+        Assert.Equal(1, await store.RevokeFinishedAttemptCredentialsAsync(issuer, roots, default));
+        Assert.Null(authority.Validate(renewed.Token, repository));
+        Assert.Empty(roots.Values);
     }
 
     private sealed class GitHubInstallationDouble(TimeProvider clock) : HttpMessageHandler
@@ -235,7 +272,8 @@ public sealed class AttemptCredentialBrokerTests
         Assert.Equal("revoked-at-completion", (await ReadCleanupAsync(restarted, current.IssuanceId)).Revocation);
     }
 
-    private static async Task<LiveClaim> ClaimAsync(string dataDirectory, TimeProvider clock, string prefix = "PROJ")
+    private static async Task<LiveClaim> ClaimAsync(string dataDirectory, TimeProvider clock, string prefix = "PROJ",
+        string? repositoryUrl = null)
     {
         var store = new TaskServerStore(Options.Create(new TaskServerOptions
             { DataDirectory = dataDirectory, AttemptCredentialCanaryEnabled = true }), clock);
@@ -243,7 +281,7 @@ public sealed class AttemptCredentialBrokerTests
         var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Workspace"), "test", default);
         var project = await store.CreateProjectAsync(
             new CreateProjectRequest(workspace.WorkspaceId, "Project " + prefix, prefix), "test", default);
-        var repositoryUrl = $"https://github.com/example/attempt-proof-{prefix.ToLowerInvariant()}.git";
+        repositoryUrl ??= $"https://github.com/example/attempt-proof-{prefix.ToLowerInvariant()}.git";
         await store.RegisterProjectRepositoryAsync(new RegisterProjectRepositoryRequest(
             project.ProjectId, project.WorkspaceId, project.Name, project.TaskKeyPrefix,
             repositoryUrl, "develop"), "test", default);

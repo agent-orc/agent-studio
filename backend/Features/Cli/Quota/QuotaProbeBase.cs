@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Text.RegularExpressions;
 
 namespace AgentStudio.Cli;
@@ -102,13 +103,18 @@ public abstract class QuotaProbeBase : IQuotaProbe
     /// Spawn the CLI and orchestrate a multi-step interactive sequence. Each <see cref="ProbeStep"/>
     /// optionally waits for a regex pattern to appear, sends keys, then waits for output to settle.
     /// <paramref name="onPatternMatched"/> observes confirmed matches before their keys are sent.
+    /// <paramref name="onSpawned"/> receives the session, whose last screen stays readable after a failure.
+    /// <paramref name="afterSteps"/> runs on the open session. Its flag is false when a step
+    /// stopped the sequence, for example because a dialog was open.
     /// Returns the final ANSI-stripped snapshot.
     /// </summary>
     protected async Task<string> ProbeWithStepsAsync(
         IEnumerable<ProbeStep> steps,
         int initialIdleMs,
         CancellationToken ct,
-        Action<ProbeStep>? onPatternMatched = null)
+        Action<ProbeStep>? onPatternMatched = null,
+        Action<PtySession>? onSpawned = null,
+        Func<PtySession, bool, CancellationToken, Task>? afterSteps = null)
     {
         var cli = _router.Get(CliType);
         var (available, _, resolvedPath) = cli.TestCliPath();
@@ -135,6 +141,10 @@ public abstract class QuotaProbeBase : IQuotaProbe
             networked: _networked);
         await pty.WaitForIdleAsync(idleMs: 1500, timeoutMs: initialIdleMs, ct);
 
+        onSpawned?.Invoke(pty);
+        if (CliType == CliTypes.Claude) await pty.AcceptClaudeFolderTrustAsync(ct);
+
+        var completed = true;
         foreach (var step in steps)
         {
             if (step.ClearBufferBefore) pty.ClearBuffer();
@@ -146,10 +156,16 @@ public abstract class QuotaProbeBase : IQuotaProbe
                 if (patternMatched) onPatternMatched?.Invoke(step);
                 if (match == null)
                 {
+                    if (CliType == CliTypes.Claude) ClaudeFolderTrust.ThrowIfExited(pty.ExitCode);
                     _logger.LogDebug("Probe step '{Step}' did not see expected pattern within {Ms}ms",
                         step.Name, step.WaitTimeoutMs);
-                    if (step.RequirePattern) break; // give up; downstream parser will report best-effort failure
+                    if (step.RequirePattern)
+                    {
+                        completed = false; // give up; downstream parser will report best-effort failure
+                        break;
+                    }
                 }
+                else if (step.SkipWhen?.Invoke(pty.SnapshotStripped()) == true) continue;
             }
             if (step.PreSendDelayMs > 0)
             {
@@ -164,12 +180,23 @@ public abstract class QuotaProbeBase : IQuotaProbe
                 }
                 else
                 {
+                    if (step.CanSendKeys is not null)
+                    {
+                        ClaudeFolderTrust.ThrowIfExited(pty.ExitCode);
+                        if (!step.CanSendKeys(pty.SnapshotStripped(), pty.RenderedScreen()))
+                        {
+                            completed = false;
+                            break;
+                        }
+                    }
+                    if (step.ClearBufferBeforeSend) pty.ClearBuffer();
                     await pty.SendKeysAsync(step.SendKeys, ct);
                     await pty.WaitForIdleAsync(idleMs: step.SettleIdleMs, timeoutMs: step.SettleTimeoutMs, ct);
                 }
             }
         }
 
+        if (afterSteps is not null) await afterSteps(pty, completed, ct);
         var snap = pty.SnapshotStripped();
         try { await pty.SendKeysAsync("<Esc><Esc>", ct); } catch (Exception __ex) { SilentCatch.Note(__ex, "QuotaProbeBase:140"); }
         return snap;
@@ -194,7 +221,12 @@ public abstract class QuotaProbeBase : IQuotaProbe
         /// actually matched. Required for trust-prompt steps that, once dismissed once,
         /// never reappear: blindly sending the dismissal keys after the timeout leaks them
         /// into the chat input as a stray message and corrupts the next slash command.</summary>
-        bool SendKeysOnlyIfMatched = false);
+        bool SendKeysOnlyIfMatched = false,
+        bool ClearBufferBeforeSend = false,
+        /// <summary>Receives the output since the last clear and the rendered screen. False stops the sequence.</summary>
+        Func<string, string, bool>? CanSendKeys = null,
+        /// <summary>Skips the step after a pattern match when the snapshot shows it is not needed.</summary>
+        Func<string, bool>? SkipWhen = null);
 
     /// <summary>Truncate snapshots before storing them on a QuotaSnapshot to keep payloads small.</summary>
     protected static string TruncateForDebug(string? snapshot, int max = 1500)

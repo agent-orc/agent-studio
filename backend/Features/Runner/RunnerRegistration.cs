@@ -1,3 +1,6 @@
+using AgentStudio.DecisionRecords;
+using AgentStudio.TeamMembers;
+
 namespace AgentStudio.Runner;
 
 internal static class RunnerRegistration
@@ -35,7 +38,35 @@ internal static class RunnerRegistration
         registrations.AddSingleton<OrchestratorChat>();
         registrations.AddSingleton<RemoteChatWorkBroker>();
         registrations.AddSingleton<LocalChatUsageTracker>();
+        registrations.AddSingleton(services =>
+            new OrchestratorChatTurnGate(services.GetRequiredService<IConfiguration>()));
+        registrations.AddSingleton<ChatActionStore>();
+        registrations.AddSingleton<ChatActionService>();
+        registrations.AddSingleton<ChatConfigurationChanges>();
+        registrations.AddSingleton<ITeamChatDecisionCoordinator>(sp => sp.GetRequiredService<TeamDecisionCoordinator>());
+        registrations.AddSingleton(sp => new ChatMemberProposals(sp.GetRequiredService<ITeamChatDecisionCoordinator>(),
+            sp.GetRequiredService<ChatActionService>(), sp.GetRequiredService<StudioDecisionStore>(),
+            sp.GetRequiredService<PeoplePartnerReviews>(), sp.GetRequiredService<ChatConfigurationChanges>(),
+            sp.GetRequiredService<ChatOpinionService>));
+        registrations.AddSingleton<ChatRecipientResolver>();
+        registrations.AddSingleton(sp => new ChatHandovers(sp.GetRequiredService<ChatRecipientResolver>(),
+            sp.GetRequiredService<TeamDefinitionReader>()));
+        registrations.AddSingleton<ChatMemberGrounds>();
+        registrations.AddSingleton<ChatSessionRuntime>();
         registrations.AddSingleton<OrchestratorChatService>();
+        registrations.AddSingleton<OrchestratorChatFollowUpStore>();
+        registrations.AddSingleton<OrchestratorChatTurnService>();
+        registrations.AddSingleton(sp => new ChatOpinionService(sp.GetRequiredService<OrchestratorChatService>(),
+            sp.GetRequiredService<OrchestratorChatTurnService>(), sp.GetRequiredService<ITeamChatDecisionCoordinator>(),
+            sp.GetRequiredService<StudioDecisionStore>(), sp.GetRequiredService<TeamMemberActivationStore>(),
+            sp.GetRequiredService<ProjectRegistry>(), sp.GetRequiredService<ChatActionService>(),
+            sp.GetRequiredService<ITokenPricing>(), sp.GetRequiredService<ILogger<ChatOpinionService>>()));
+        registrations.AddSingleton<ChatLookupEvidence>();
+        registrations.AddSingleton<ChatLookupStore>();
+        registrations.AddSingleton(sp => new ChatLookupService(sp.GetRequiredService<OrchestratorChatService>(),
+            sp.GetRequiredService<OrchestratorChatTurnService>(), sp.GetRequiredService<ChatRecipientResolver>(),
+            sp.GetRequiredService<ChatLookupEvidence>(), sp.GetRequiredService<ChatLookupStore>(),
+            sp.GetRequiredService<ILogger<ChatLookupService>>()));
         registrations.AddSingleton<OrchestratorRunner>(sp => new OrchestratorRunner(
             sp.GetRequiredService<ILogger<OrchestratorRunner>>(),
             sp.GetService<CliUsageParserRegistry>(),
@@ -65,6 +96,7 @@ internal static class RunnerRegistration
         registrations.AddSingleton<ReviewVerifyReceiptStore>();
         registrations.AddSingleton<RemoteDispatchRejectionStore>();
         registrations.AddSingleton<RemoteClaimDecisionLog>();
+        registrations.AddSingleton<HostPreparationPauses>();
         registrations.AddSingleton<RemoteQueueStarvationWatchdog>();
         registrations.AddSingleton<AutoReviewQueueStagnationWatchdog>();
         registrations.AddSingleton<ReviewClaimStallRecovery>();
@@ -113,6 +145,7 @@ internal static class RunnerRegistration
                 OperatingSystem.IsWindows() ? new WindowsPowerRequest() : new NoopPowerRequest();
             return new SystemKeepAwake(request, enabled);
         });
+        registrations.AddSingleton<RunnerBindingReader>();
         registrations.AddSingleton<TaskRunnerService>();
         registrations.AddSingleton<CrashRecoveryDismissalStore>();
         registrations.AddSingleton<CrashRecoveryService>();
@@ -146,6 +179,7 @@ internal static class RunnerRegistration
         // here until the owning runner picks it up on its next lease renewal.
         registrations.AddSingleton<RemoteRunStopRequestStore>();
         registrations.AddSingleton<SteeringFeedbackProjection>();
+        registrations.AddSingleton<OrchestratorFeedReader>();
         registrations.AddSingleton<ProviderRejectionContinuationService>();
         if (!TaskServerPlaneProxy.IsConfigured(hostConfiguration))
             registrations.AddSingleton<TaskServerCpuMonitor>();

@@ -14,8 +14,13 @@
     @if (access.projectsError(); as message) { <p class="access-error access__notice" role="alert" data-testid="access-projects-error">{{ message }}</p> }
 
     @if (overview(); as data) {
+      @if (devices.overview(); as protection) {
+        @if (!protection.devices.length && !protection.hasSecurityKey) {
+          <p class="access-hint access__notice">No confirming device is set. Open Sessions to mark this browser.</p>
+        }
+      }
       @if (singleUser()) {
-        <p class="access-hint access__notice" data-testid="access-single-user">You are the only user and hold Owner on the workspace. Nothing needs to be set up; invite people, create groups, or add service accounts when you need them.</p>
+        <p class="access-hint access__notice" data-testid="access-single-user">You are the only user and hold Owner on the workspace.</p>
       }
       <div class="access__layout" [class.access__layout--wide]="wide()">
         <app-page-outline class="access__outline" testId="access-outline" [items]="outline()" [orientation]="wide() ? 'vertical' : 'horizontal'" />
@@ -44,6 +49,19 @@
             <app-access-service-accounts kind="api-token" />
           </app-page-section>
 
+          @if (showReporterTokens()) {
+            <app-page-section anchor="access-deploy-reporter-tokens" testId="access-deploy-reporter-tokens-section" title="Deploy reporter tokens"
+                              [count]="reporterTokens.tokens().length"
+                              purpose="Each token lets the deploy chain report deploys or lets studio-quick put quick changes live on Master.">
+              <button sectionAction type="button" class="btn btn--primary" data-testid="access-deploy-reporter-token-open" (click)="selection.create('deploy-reporter-token')">New deploy reporter token</button>
+              <app-access-deploy-reporter-tokens />
+            </app-page-section>
+            <app-page-section anchor="access-usage-reader-tokens" testId="access-usage-reader-tokens-section" title="Usage reader tokens"
+                              purpose="Allow a deployed application server to read token usage for its project.">
+              <app-access-usage-reader-tokens />
+            </app-page-section>
+          }
+
           <app-page-section anchor="access-runners" title="Runners"
                             purpose="Approve requests started on a host, or issue a one-time code for manual enrollment.">
             <button sectionAction type="button" class="btn btn--primary" data-testid="access-enrollment-open" (click)="selection.create('enrollment')">New enrollment code</button>
@@ -65,8 +83,11 @@
 
           @if (showApprovals()) {
             <app-page-section anchor="access-approvals" title="Waiting requests" [count]="waitingCount()"
-                              purpose="Operator requests that wait for your click or second factor. Select several to decide them together. Typed batches lapse after 30 minutes; single requests after 15 minutes. Each confirmation is used once.">
-              @defer (on immediate) { <app-access-operator-approvals /><app-operator-batch-sheet /> }
+                              purpose="Confirm each device request within 15 minutes. You can decide operator requests together. Typed batches expire after 30 minutes.">
+              <app-device-requests (enroll)="sessions()?.completeConfirmedEnrollment($event)" />
+              @if (approvals.state() !== 'denied' && (!devices.requests().length || approvals.approvals().length)) {
+                @defer (on immediate) { <app-access-operator-approvals /><app-operator-batch-sheet /> }
+              }
             </app-page-section>
           }
 
@@ -132,6 +153,7 @@
             @case ('group') { <app-access-group-form /> }
             @case ('service-account') { <app-access-account-form /> }
             @case ('api-token') { <app-access-api-token-form /> }
+            @case ('deploy-reporter-token') { <app-access-deploy-reporter-token-form /> }
             @case ('enrollment') { <app-access-enrollment-form /> }
             @case ('binding') { <app-access-binding-form /> }
           }
@@ -147,4 +169,5 @@
       }
     </div>
   </app-detail-layout>
+  <app-step-up-dialog />
 </section>

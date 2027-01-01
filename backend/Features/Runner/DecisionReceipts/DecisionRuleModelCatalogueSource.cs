@@ -14,8 +14,6 @@ public static class DecisionRuleModelCatalogueSource
     private static readonly IReadOnlyList<DecisionModelOptionV1> Options = ModelRoutingKnowledgeBase.Default.Models
         .SelectMany(model => new[] { model.CanonicalId }.Concat(model.Aliases ?? [])
             .Select(id => new DecisionModelOptionV1(id, NormalizeCli(model.CliId), Trusted(model))))
-        .Concat(new[] { CodexCliRelease.Gpt62Sol, CodexCliRelease.Gpt62Astra }
-            .Select(id => new DecisionModelOptionV1(id, CliTypes.Codex, true)))
         .DistinctBy(option => option.Model, StringComparer.OrdinalIgnoreCase)
         .ToArray();
 
@@ -26,7 +24,7 @@ public static class DecisionRuleModelCatalogueSource
 
     private static bool Trusted(ModelRoutingModel model)
         => model.CapabilityTier == CapabilityTier.Frontier
-            && string.Equals(model.RoutingStatus.ToString(), "Selectable", StringComparison.OrdinalIgnoreCase)
+            && model.RoutingStatus == ModelRoutingStatus.Selectable
             && ModelMetadataRegistry.Find(model.CanonicalId)?.Deprecated != true;
 
     private static string NormalizeCli(string? cli)

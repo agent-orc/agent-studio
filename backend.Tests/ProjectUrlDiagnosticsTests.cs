@@ -276,6 +276,7 @@ public sealed class ProjectUrlDiagnosticsTests : IDisposable
     // Wanduhr-Zeitbudget (< 30s) - lastabhaengig.
     [Trait("Category", "MachineBound")]
     [Fact]
+    [Trait("Measurement", "true")]
     public async Task StartAsync_SilentUnreachableProcessFailsAfterIdleWindow()
     {
         // A live-but-silent process whose port never opens must fail once the
@@ -449,6 +450,31 @@ public sealed class ProjectUrlDiagnosticsTests : IDisposable
     }
 
     [Fact]
+    public async Task ProbeAsync_HeadersWithoutBodyRespectTheProbeTimeout()
+    {
+        var pipe = new System.IO.Pipelines.Pipe();
+        using var service = Service(() => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(pipe.Reader.AsStream()),
+        }, TimeSpan.FromMilliseconds(250));
+        using var caller = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        try
+        {
+            var result = await service.ProbeAsync(Project(),
+                new ProjectUrlRecord { Id = "url-1", Url = PublicUrl }, caller.Token);
+
+            Assert.Equal(ProjectUrlDiagnosisClasses.Timeout, result.Classification);
+            Assert.True(result.TimedOut);
+            Assert.True(result.PortReachable);
+            Assert.False(result.ContentReady);
+        }
+        finally
+        {
+            await pipe.Writer.CompleteAsync();
+        }
+    }
+
+    [Fact]
     public async Task ProbeAsync_HttpTimeoutIsNotRunning()
     {
         using var service = Service(() => throw new TaskCanceledException("bounded timeout"));
@@ -520,9 +546,12 @@ public sealed class ProjectUrlDiagnosticsTests : IDisposable
         public HttpClient CreateClient(string name) => throw new InvalidOperationException("HTTP should not be used for invalid cwd.");
     }
 
-    private sealed class StubHttpClientFactory(Func<HttpResponseMessage> response) : IHttpClientFactory
+    private sealed class StubHttpClientFactory(Func<HttpResponseMessage> response, TimeSpan? timeout = null) : IHttpClientFactory
     {
-        public HttpClient CreateClient(string name) => new(new StubHandler(response), disposeHandler: true);
+        public HttpClient CreateClient(string name) => new(new StubHandler(response), disposeHandler: true)
+        {
+            Timeout = timeout ?? TimeSpan.FromSeconds(3),
+        };
     }
 
     private sealed class CheckedHttpClientFactory(ProjectUrlDestinationConnector connector) : IHttpClientFactory
@@ -545,9 +574,9 @@ public sealed class ProjectUrlDiagnosticsTests : IDisposable
         NullLogger<ProjectUrlProcessService>.Instance,
         new UnusedHttpClientFactory());
 
-    private ProjectUrlProcessService Service(Func<HttpResponseMessage> response) => new(
+    private ProjectUrlProcessService Service(Func<HttpResponseMessage> response, TimeSpan? timeout = null) => new(
         NullLogger<ProjectUrlProcessService>.Instance,
-        new StubHttpClientFactory(response),
+        new StubHttpClientFactory(response, timeout),
         new ProjectUrlDestinationConnector((_, _) => Task.FromResult<IPAddress[]>([PublicAddress]),
             (_, _) => Task.FromResult<Stream>(new MemoryStream())));
 

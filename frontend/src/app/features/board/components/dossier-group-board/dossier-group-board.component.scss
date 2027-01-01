@@ -11,3 +11,9 @@ button { border: 0; background: none; color: var(--studio-fg); font: inherit; cu
 button:hover { color: var(--studio-accent-4-strong); }
 button:focus-visible { outline: 2px solid var(--studio-accent-4-strong); }
 .dossier-board__slice { display: block; color: var(--studio-fg-dim); font-size: var(--studio-compat-type-13); font-variant-numeric: tabular-nums; }
+
+li[data-document-highlight='dimmed']:not(:hover, :focus-within) { opacity: 0.45; }
+li[data-document-highlight='match'] {
+  outline: 1px solid var(--studio-accent);
+  outline-offset: -1px;
+}

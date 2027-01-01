@@ -25,7 +25,9 @@ public sealed record AttemptLeaseDto(
     string? ClientId = null,
     string? LeaseInstanceId = null,
     string? AdoptedByInstanceId = null,
-    AgentStudio.TaskServer.Contracts.RunnerReleaseIdentityDto? WorkerRelease = null);
+    AgentStudio.TaskServer.Contracts.RunnerReleaseIdentityDto? WorkerRelease = null,
+    string? SignInPool = null,
+    AgentStudio.TaskServer.Contracts.RunnerWire.RunCapacityWaitDto? CapacityWait = null);
 
 public sealed record ReviewSubjectDto(
     string SubjectId,
@@ -61,7 +63,11 @@ public sealed record RunAttemptDto(
     string? BriefVersion = null,
     bool CompletionPending = false,
     RemoteRunCompletionResponse? CompletionReceipt = null,
-    DateTime? CompletionPendingSince = null);
+    DateTime? CompletionPendingSince = null)
+{
+    // Server-owned admission evidence is internal to the fenced completion path.
+    internal AgentStudio.TaskServer.Contracts.SessionRouteOrigin? RouteOrigin { get; init; }
+}
 
 public sealed record ReviewAttemptDto(
     string AttemptId,
@@ -132,6 +138,8 @@ public enum AttemptWriteStatus
     SubjectMismatch,
     InvalidState,
     ReceiptPersistenceFailed,
+    /// <summary>AGT-5225: the Claude sign-in already carries its limit of heavy attempts.</summary>
+    ClaudeParallelCap,
 }
 
 public sealed record AttemptWriteResult(

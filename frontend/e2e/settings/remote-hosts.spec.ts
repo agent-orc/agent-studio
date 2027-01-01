@@ -1,9 +1,12 @@
+import { checkStudioHint } from '../helpers/studio-hint';
 import type { Locator, Page, Route } from '@playwright/test';
+import { selectWorkspaceSettingsSection } from '../helpers/studio-nav';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { dismissDevErrorDialog, setSettledTheme, setTheme } from '../helpers/theme';
 import { test, expect } from '../fixtures/dev-backend';
+import { chooseFullStudio } from '../helpers/mobile-phone';
 
 /**
  * Execution Hosts settings section (AGT-1921).
@@ -145,7 +148,7 @@ async function stubStandaloneJobsHub(page: Page) {
 
 async function stubGroupedHostApis(page: Page, claimGate = false, oneShotRoute = false,
   postMerge?: { status: string; detail: string },
-  expiredSignIn = false,
+  expiredSignIn = false, sandboxChecks = false,
 ) {
   const now = new Date();
   const observed = now.toISOString();
@@ -251,6 +254,8 @@ async function stubGroupedHostApis(page: Page, claimGate = false, oneShotRoute =
         hostAdmission: admission,
         capabilities: [
           capability('executor:coding'),
+          ...(sandboxChecks ? [{ ...capability('coding:codex-results-write'), category: 'coding', advertisedStatus: 'unavailable',
+            detail: 'bwrap: No permissions to create a new namespace.' }] : []),
           ...(expiredSignIn ? [{
             ...capability('provider-auth:claude'), category: 'provider-auth', advertisedStatus: 'unavailable',
             signal: 'sign-in-expired', healthOutcome: 'credential_invalid', reason: 'Claude sign-in expired.',
@@ -298,7 +303,8 @@ async function stubGroupedHostApis(page: Page, claimGate = false, oneShotRoute =
         registeredAt: observed,
         lastSeenAt: observed,
         hostAdmission: admission,
-        capabilities: [capability('executor:review')],
+        capabilities: [capability('executor:review'),
+          ...(sandboxChecks ? [{ ...capability('review:codex-checkout-read'), category: 'review' }] : [])],
         telemetry: {
           observedAt: observed,
           cpuPercent: 37,
@@ -329,6 +335,59 @@ async function stubGroupedHostApis(page: Page, claimGate = false, oneShotRoute =
   }));
 }
 
+/** AGT-5680: three machines and the 1,640 cards another build graded, most of them accepted long ago. */
+const GRADED_CARDS = 1_640;
+const OPEN_GRADED_CARDS = 43;
+
+async function stubThreeHostsAndGradedCards(page: Page, capabilityDelayMs = 0) {
+  const observed = new Date().toISOString();
+  const capability = (key: string, category: string, extra: Record<string, unknown> = {}) => ({
+    key, category, advertisedStatus: 'ready', healthState: 'healthy', isFresh: true, advertisedAt: observed,
+    freshUntil: new Date(Date.now() + 180_000).toISOString(), consecutiveFailures: 0, affectedClaims: [],
+    recoveryHistory: [], ...extra,
+  });
+  const signIn = (identity: string, credentialHealth: string, signal: string) =>
+    capability(`codex-sign-in:${identity}`, 'codex-sign-in', { identity, credentialHealth, signal });
+  const hosts = [
+    { runnerId: 'agent-runner-01', hostId: 'agent-runner-01', capabilities: [
+      capability('executor:coding', 'executor'), signIn('1', 'valid', 'busy'), signIn('2', 'invalid', 'signed-out')] },
+    { runnerId: 'agent-runner-02', hostId: 'agent-runner-02', capabilities: [capability('executor:coding', 'executor')] },
+    // The client id of this machine differs from its host id; both open it.
+    { runnerId: 'kori-coding-runner', hostId: 'kori-1', capabilities: [
+      capability('executor:coding', 'executor'), signIn('1', 'valid', 'ok')] },
+  ];
+  await page.route('**/api/clients', route => route.fulfill({ json: hosts.map(host => ({
+    id: host.runnerId, displayName: host.runnerId, kind: 'service', registeredAt: observed, lastSeenAt: observed,
+    runnerGitStatus: 'ready', runnerDaemonState: 'running', runnerActiveSlots: 0, runnerAvailableSlots: 4,
+  })) }));
+  await page.route('**/api/v1/management/remote-hosts', async route => {
+    await new Promise(done => setTimeout(done, capabilityDelayMs));
+    await route.fulfill({ json: hosts.map(host => ({
+      ...host, name: host.runnerId, instanceId: `${host.runnerId}:coding`, runnerVersion: '0.9.5', protocolVersion: 3,
+      status: 'active', registeredAt: observed, lastSeenAt: observed, roleMaxParallelism: 4, effectiveMaxParallelism: 4,
+      hostAdmission: { hostId: host.hostId, admissionState: 'open' },
+    })) });
+  });
+  await page.route('**/api/v1/management/credential-view', route => route.fulfill({ json: {
+    role: 'owner', generatedAt: observed, accountNotices: [], rows: [] } }));
+  const openLanes = ['5-human-review', '5e-escalated', '3-progress'];
+  const newest = Date.parse('2026-12-29T07:00:00Z');
+  await page.route('**/api/v1/management/host-releases/off-stable-grades', route => route.fulfill({
+    json: Array.from({ length: GRADED_CARDS }, (_, index) => {
+      // Every fourth of the newest cards still waits; the rest were accepted.
+      const open = index % 4 === 0 && index / 4 < OPEN_GRADED_CARDS;
+      return {
+        taskKey: `AGT-${5_600 - index}`, id: `AGT-${5_600 - index}`, projectName: 'agent-taskboard',
+        title: open ? `Card that still waits for a decision ${index / 4 + 1}` : `Card accepted earlier ${index + 1}`,
+        lane: open ? openLanes[(index / 4) % 3] : '6-completed', attemptId: `review_${index}`,
+        gradedAt: new Date(newest - index * 1_800_000).toISOString(),
+        workerReleaseId: '20261105T1059Z-review-b9a3a90d6895',
+        notice: 'graded by release 20261105T1059Z-review-b9a3a90d6895 (commit b9a3a90), which differs from Stable 0.9.5 (38b28d1)',
+      };
+    }),
+  }));
+}
+
 test.describe('Execution Hosts settings section', () => {
   test.use({ serviceWorkers: 'block' });
   // The dev-backend fixture may compile the API from a cold worktree.
@@ -342,14 +401,6 @@ test.describe('Execution Hosts settings section', () => {
     }
     mkdirSync(SHOT_DIR, { recursive: true });
     await page.setViewportSize({ width: 1600, height: 950 });
-    // Most coverage uses the legacy modal; the scroll ownership regression
-    // exercises the editor tab that owns studio-editor__main.
-    const editorLayout = testInfo.title.includes('host row focus')
-      || testInfo.title.includes('Claude sign-in expired')
-      || testInfo.title.includes('responsive Environment geometry')
-      || testInfo.title === 'keeps settings in one scroll owner and fits actions with real project response fields'
-      || testInfo.title.includes('shows open operational stalls');
-    await page.addInitScript((value) => { try { localStorage.setItem('atp.flag.vsCodeLayout', value); } catch { /* ignore */ } }, editorLayout ? '1' : '0');
     await stubBackgroundApis(page);
     await stubOnlineJobsHub(page);
     if (renewalCase) await page.goto('/', { waitUntil: 'commit', timeout: 60_000 });
@@ -359,6 +410,61 @@ test.describe('Execution Hosts settings section', () => {
     }
     await page.waitForTimeout(400);
     await dismissDevErrorDialog(page);
+  });
+
+  test('shows the Codex sandbox checks on the host', async ({ page }) => {
+    const errors: string[] = [];
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.route('**/api/projects/agent-taskboard/deploy/lanes', route => route.fulfill({ json: [] }));
+    await page.route('**/api/v1/management/credential-view', route => route.fulfill({ json: {
+      role: 'owner', generatedAt: new Date().toISOString(), accountNotices: [], rows: [],
+    } }));
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(message.location().url + ' ' + message.text());
+    });
+    await chooseFullStudio(page);
+    await stubGroupedHostApis(page, false, false, undefined, false, true);
+    await page.goto('/#/workspace/settings/execution-hosts');
+    const panel = page.getByTestId('remote-hosts-panel');
+    await panel.getByRole('button', { name: /^Coding · agent-runner-01 / }).click();
+    const detail = panel.getByTestId('remote-host-detail-row');
+    const toggle = detail.getByTestId('remote-host-detail-toggle-capabilities');
+    await expect(toggle).toContainText('Codex research: Cannot write results');
+    await toggle.click();
+    const section = detail.getByTestId('remote-host-detail-section-capabilities');
+    await expect(section).toContainText('Allow the Codex sandbox on this host');
+    await expect(section).toContainText('bwrap: No permissions to create a new namespace.');
+    await expect(section).toContainText('Codex review: Can read checkout');
+    await expect(section.getByTestId('remote-host-detail-toggle-capabilities')).toBeVisible();
+    for (const width of [1600, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 950 });
+      for (const theme of ['light', 'dark'] as const) {
+        await setSettledTheme(page, theme);
+        const checks = section.locator('app-host-sandbox-checks');
+        await checks.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        const status = await checks.getByText('Codex research: Cannot write results').boundingBox();
+        const error = await checks.getByText('bwrap:', { exact: false }).boundingBox();
+        if (!status || !error) throw new Error('Missing sandbox verdict or diagnostic');
+        if (width === 390) expect(error.y).toBeGreaterThanOrEqual(status.y + status.height);
+        const bounds = await section.evaluate(element => ({
+          section: element.scrollWidth - element.clientWidth,
+          page: document.documentElement.scrollWidth - window.innerWidth,
+          left: element.getBoundingClientRect().left,
+          right: element.getBoundingClientRect().right,
+        }));
+        const cli = await section.getByTestId('remote-host-cli-versions').boundingBox();
+        if (!cli) throw new Error('Missing CLI versions below sandbox checks');
+        const top = await section.evaluate(element => element.getBoundingClientRect().top);
+        const clip = { x: bounds.left, y: top, width: bounds.right - bounds.left, height: cli.y - top };
+        await page.screenshot({ clip, path: join(SHOT_DIR, `host-${EVIDENCE_PHASE}-${width}-${theme}.png`) });
+        expect.soft(bounds.section).toBeLessThanOrEqual(1);
+        expect.soft(bounds.page).toBeLessThanOrEqual(1);
+        expect.soft(bounds.left).toBeGreaterThanOrEqual(-1);
+        expect.soft(bounds.right).toBeLessThanOrEqual(width + 1);
+      }
+    }
+    expect(errors).toEqual([]);
   });
 
   test('shows Claude sign-in expired on the host and in Needs you', async ({ page }) => {
@@ -450,10 +556,22 @@ test.describe('Execution Hosts settings section', () => {
   for (const { status, label, capabilityDetail, reason } of [
     { status: 'unavailable', label: 'Excluded', capabilityDetail: 'Worker resource envelope unavailable.',
       reason: 'Worker resource envelope unavailable.' },
-    { status: 'ready', label: 'Enabled', capabilityDetail: 'test-envelope=worker; PROJ-002 grant renewal (409): Window grant expired.',
+    { status: 'ready', label: 'Enabled', capabilityDetail: 'test-envelope=worker',
+      reason: 'worker envelope' },
+    { status: 'ready', label: 'Enabled', capabilityDetail: 'test-envelope=unavailable; container memory.max=8589934592 bytes, plan requires 17179869184 bytes',
+      reason: 'container memory.max=8589934592 bytes, plan requires 17179869184 bytes' },
+    { status: 'ready', label: 'Enabled', capabilityDetail: 'test-envelope=container; PROJ-002 grant renewal (409): Window grant expired.',
       reason: 'PROJ-002 grant renewal (409): Window grant expired.' },
   ]) {
-    test(`shows after-merge capacity reason when coding status is ${status}`, async ({ page }) => {
+    test(`shows after-merge capacity for ${capabilityDetail}`, async ({ page }) => {
+      await page.route('**/api/v1/management/credential-view', route => route.fulfill({
+        json: { role: 'owner', generatedAt: new Date().toISOString(), accountNotices: [], rows: [] },
+      }));
+      const errors: string[] = [];
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('console', entry => {
+        if (entry.type() === 'error') errors.push(entry.location().url + ' ' + entry.text());
+      });
       await stubGroupedHostApis(page, false, false, { status, detail: capabilityDetail });
       await page.goto('/#/workspace/settings/environment');
       const panel = page.getByTestId('remote-hosts-panel');
@@ -466,20 +584,37 @@ test.describe('Execution Hosts settings section', () => {
       const capacity = detail.getByTestId('remote-host-detail-section-capacity');
       await expect(capacity.getByTestId('remote-host-post-merge-refusal')).toContainText(reason);
       await expect(capacity.getByTestId('remote-host-post-merge-refusal')).not.toContainText('test-envelope=');
+      if (!capabilityDetail.includes('container')) {
+        expect(errors).toEqual([]);
+        return;
+      }
+      const sizing = capabilityDetail.startsWith('test-envelope=unavailable');
+      if (!sizing) await expect(capacity.getByTestId('remote-host-post-merge-refusal')).toContainText('container envelope');
+      const phase = sizing ? 'limit' : 'after';
       const output = process.env.JOB_RESULTS_DIR ?? SHOT_DIR;
       mkdirSync(output, { recursive: true });
-      for (const theme of ['light', 'dark'] as const) {
-        await setTheme(page, theme);
-        await capacity.screenshot({ path: join(output, `after-merge-${status}-${theme}.png`) });
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const theme of ['light', 'dark'] as const) {
+          await setTheme(page, theme);
+          const bounds = await capacity.evaluate((element) => ({
+            overflow: element.scrollWidth - element.clientWidth,
+            pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
+          }));
+          expect(bounds.overflow).toBeLessThanOrEqual(1);
+          expect(bounds.pageOverflow).toBeLessThanOrEqual(1);
+          await capacity.screenshot({ path: join(output, `host-${phase}-${width}-${theme}.png`) });
+        }
       }
+      expect(errors).toEqual([]);
     });
   }
 
   test('hosts, topology, installation and history render at readable sizes in both themes', async ({ page }) => {
     await stubGroupedHostApis(page);
     await page.setViewportSize({ width: 1600, height: 900 });
-    await page.getByTestId('studio-titlebar-settings').click();
-    await page.getByTestId('workspace-settings-rail-remote-hosts').click();
+    await page.getByTestId('studio-nav-settings').click();
+    await selectWorkspaceSettingsSection(page, 'security', 'remote-hosts');
     const panel = page.getByTestId('remote-hosts-panel');
     const output = process.env.JOB_RESULTS_DIR ?? SHOT_DIR;
     mkdirSync(output, { recursive: true });
@@ -556,13 +691,12 @@ test.describe('Execution Hosts settings section', () => {
     expect(new Set(heights).size).toBe(1);
   });
 
-  test('rail + overview expose the Execution Hosts section', async ({ page }) => {
-    await page.getByTestId('studio-titlebar-settings').click();
+  test('Security and T2 exposes the Execution Hosts section', async ({ page }) => {
+    await page.getByTestId('studio-nav-settings').click();
     await expect(settingsHome(page)).toBeVisible();
+    await page.getByTestId('workspace-settings-group-security').click();
     await expect(page.getByTestId('workspace-settings-rail-remote-hosts')).toBeVisible();
     await expect(page.getByTestId('workspace-settings-rail-remote-hosts')).toContainText('Environment');
-    await expect(page.getByTestId('workspace-settings-card-remote-hosts')).toBeVisible();
-    await expect(page.getByTestId('workspace-settings-card-remote-hosts')).toContainText('Environment');
   });
 
   test('responsive Environment geometry, status bar and local credential route at 1280 and 390', async ({ page }) => {
@@ -597,24 +731,28 @@ test.describe('Execution Hosts settings section', () => {
       await expect(panel.getByTestId('remote-host-primary-row').first()).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       const bar = page.getByTestId('status-bar');
-      const usage = bar.getByTestId('footer-usage-cost');
-      await usage.scrollIntoViewIfNeeded();
-      await expect(usage).toBeInViewport();
-      const fits = await usage.evaluate(el => {
-        const item = el.getBoundingClientRect();
-        const bar = el.closest('[data-testid="status-bar"]')!.getBoundingClientRect();
-        return { whiteSpace: getComputedStyle(el).whiteSpace, height: item.height,
-          top: item.top, bottom: item.bottom, barTop: bar.top, barBottom: bar.bottom };
-      });
-      expect(fits.whiteSpace).toBe('nowrap');
-      expect(fits.top).toBeGreaterThanOrEqual(fits.barTop - 1);
-      expect(fits.bottom).toBeLessThanOrEqual(fits.barBottom + 1);
-      for (const id of ['status-bar-running', 'footer-usage-cost']) {
-        const item = bar.getByTestId(id);
-        await expect(item).toHaveCSS('white-space', 'nowrap');
+      // The phone has no status bar (AGT-5489).
+      if (width === 390) await expect(bar).toBeHidden();
+      else {
+        const usage = bar.getByTestId('footer-usage-cost');
+        await usage.scrollIntoViewIfNeeded();
+        await expect(usage).toBeInViewport();
+        const fits = await usage.evaluate(el => {
+          const item = el.getBoundingClientRect();
+          const bar = el.closest('[data-testid="status-bar"]')!.getBoundingClientRect();
+          return { whiteSpace: getComputedStyle(el).whiteSpace, height: item.height,
+            top: item.top, bottom: item.bottom, barTop: bar.top, barBottom: bar.bottom };
+        });
+        expect(fits.whiteSpace).toBe('nowrap');
+        expect(fits.top).toBeGreaterThanOrEqual(fits.barTop - 1);
+        expect(fits.bottom).toBeLessThanOrEqual(fits.barBottom + 1);
+        for (const id of ['status-bar-running', 'footer-usage-cost']) {
+          const item = bar.getByTestId(id);
+          await expect(item).toHaveCSS('white-space', 'nowrap');
+        }
       }
-      await expect(page.getByTestId('studio-titlebar-settings')).toBeVisible();
-      if (width === 390) await expect(bar.getByTestId('status-bar-review')).toBeHidden();
+      if (width === 1280) await expect(page.getByTestId('studio-nav-settings')).toBeVisible();
+      else await expect(page.getByTestId('studio-nav-menu')).toBeVisible();
       await page.screenshot({ path: join(output, `environment-responsive-${width}-light.png`), animations: 'disabled' });
       await setTheme(page, 'dark');
       await page.screenshot({ path: join(output, `environment-responsive-${width}-dark.png`), animations: 'disabled' });
@@ -853,7 +991,7 @@ test.describe('Execution Hosts settings section', () => {
       }
     }
     expect(checkpointRequests).toEqual([]);
-    await page.getByTestId('workspace-settings-close').click();
+    await page.getByTestId('studio-nav-taskboard').click();
     await page.getByTestId('crash-recovery-entry').click();
     await expect(page.getByTestId('crash-recovery-prompt')).toBeVisible();
   });
@@ -900,6 +1038,70 @@ test.describe('Execution Hosts settings section', () => {
           animations: 'disabled' });
       }
     }
+  });
+
+  test('shows a paused host with its reason, end and failed cards, and resumes it', async ({ page }) => {
+    await stubGroupedHostApis(page);
+    // The page opens a few minutes into the pause; the resume action ends it.
+    const now = Date.now();
+    const minutes = (value: number) => new Date(now + value * 60_000).toISOString();
+    const error = "fatal: Unable to create '/srv/agent-studio/worktrees/index.lock': No space left on device";
+    let paused = true;
+    let testCard: string | null = null;
+    const pageErrors: string[] = [];
+    page.on('pageerror', failure => pageErrors.push(failure.message));
+    await page.route('**/api/clients', async route => {
+      const clients = [
+        { id: 'agent-runner-01', displayName: 'agent-runner-01', kind: 'service', registeredAt: minutes(-600),
+          lastSeenAt: minutes(0), runnerGitStatus: 'ready', runnerDaemonState: 'running', runnerActiveSlots: 1,
+          runnerAvailableSlots: 1, codingPause: paused ? { host: 'agent-runner-01', state: testCard ? 'tests-card' : 'paused', testCard,
+            reason: `3 different cards failed in the environment preparation on agent-runner-01 within 30 minutes; last error: ${error}.`,
+            startedAt: minutes(testCard ? -11 : -3), endsAt: minutes(testCard ? -1 : 6.9), durationMinutes: 10,
+            cards: ['AGT-5386', 'AGT-5391', 'AGT-5402'].map((taskKey, index) => ({ taskKey, failedAt: minutes(-12 + index * 4), reason: error })),
+          } : null },
+        { id: 'agent-runner-01-review', displayName: 'agent-runner-01-review', kind: 'service', registeredAt: minutes(-600),
+          lastSeenAt: minutes(0), runnerDaemonState: 'running', runnerActiveSlots: 0, runnerAvailableSlots: 6 },
+      ];
+      await route.fulfill({ json: clients });
+    });
+    await page.route('**/api/clients/agent-runner-01/resume', async route => {
+      expect(route.request().method()).toBe('POST');
+      paused = false;
+      await route.fulfill({ json: { id: 'agent-runner-01' } });
+    });
+    await page.goto('/#/workspace/settings/environment?host=agent-runner-01');
+    await page.reload();
+    const panel = page.getByTestId('remote-hosts-panel');
+    const pause = panel.getByTestId('remote-host-coding-pause');
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await expect(pause.getByTestId('remote-host-coding-pause-state')).toContainText('Paused for new coding work for');
+      await expect(pause).toContainText('3 different cards failed in the environment preparation on agent-runner-01');
+      await expect(pause.getByTestId('remote-host-coding-pause-end')).toHaveAttribute('datetime', minutes(6.9));
+      await expect(pause.getByTestId('remote-host-coding-pause-card')).toHaveCount(3);
+      expect(await pause.evaluate(element => element.scrollWidth <= element.clientWidth), `${width} wide`).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `page ${width} wide`).toBe(true);
+      await pause.scrollIntoViewIfNeeded();
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await page.screenshot({ path: join(SHOT_DIR, `host-coding-pause-${width}x${height}-${theme}--mocked.png`),
+          animations: 'disabled' });
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(panel.getByTestId('environment-attention')).toContainText('agent-runner-01 is paused for new coding work');
+    await expect(panel.getByTestId('remote-host-coding-paused')).toBeVisible();
+    testCard = 'AGT-5410';
+    await panel.getByRole('button', { name: 'Reload' }).click();
+    await expect(pause.getByTestId('remote-host-coding-pause-state')).toContainText('Testing one card: AGT-5410');
+    await expect(pause).toContainText('Ended');
+    await setTheme(page, 'light');
+    await page.screenshot({ path: join(SHOT_DIR, 'host-coding-pause-test-card-1440x900-light--mocked.png'), animations: 'disabled' });
+    await pause.getByTestId('remote-host-action-resume').click();
+    await expect(pause).toHaveCount(0);
+    await expect(panel.getByTestId('remote-host-coding-paused')).toHaveCount(0);
+    await page.screenshot({ path: join(SHOT_DIR, 'host-coding-pause-resumed-1440x900-light--mocked.png'), animations: 'disabled' });
+    expect(pageErrors).toEqual([]);
   });
 
   test('pinned installation checkpoints show observed facts and honest recovery limits in both themes', async ({ page }) => {
@@ -1472,6 +1674,7 @@ test.describe('Execution Hosts settings section', () => {
 
   test.describe('host row focus', () => {
     test.use({ hasTouch: true });
+    test.beforeEach(({ page }) => chooseFullStudio(page));
     for (const mode of ['light', 'dark'] as const) {
       for (const width of [390, 1680]) {
         test(`host row focus at ${width}px in ${mode}`, async ({ page }) => {
@@ -1855,7 +2058,7 @@ test.describe('Execution Hosts settings section', () => {
 
     await page.getByTestId('remote-host-primary-row').filter({ hasText: 'agent-runner-01' }).first().click();
     let card = page.getByTestId('remote-host-card').filter({ hasText: 'agent-runner-01' });
-    await expect(card.getByTestId('remote-host-action-drain')).toHaveAttribute('title', /No new leases|Stop new leases/);
+    await checkStudioHint(card.getByTestId('remote-host-action-drain'), 'Stop new leases. Running work continues until it finishes.', 'remote-hosts');
     await card.getByTestId('remote-host-action-drain').click();
     await expect(card.getByTestId('remote-host-status')).toContainText('Draining');
 
@@ -3069,5 +3272,125 @@ esac`);
     await expect(page.getByTestId('remote-hosts-panel')).toBeVisible();
     await expect(page.getByTestId('remote-hosts-panel').getByRole('heading', { level: 2 }))
       .toHaveText('Environment');
+  });
+
+  test('hosts come before the cards graded by another build, which stay folded (AGT-5680)', async ({ page }) => {
+    await stubThreeHostsAndGradedCards(page);
+    await page.goto('/#/workspace/settings/remote-hosts');
+    await page.reload();
+    const panel = page.getByTestId('remote-hosts-panel');
+    const grades = panel.getByTestId('off-stable-grades');
+    const rows = panel.getByTestId('remote-host-primary-row');
+    // The three runners and the API host of the measured file systems.
+    await expect(rows).toHaveCount(4);
+    await expect(grades).toContainText(String(GRADED_CARDS));
+    for (const [width, height] of [[1400, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await page.screenshot({ path: join(SHOT_DIR, `hosts-${EVIDENCE_PHASE}-${width}-${theme}.png`), animations: 'disabled' });
+      }
+      for (let index = 0; index < 4; index++) await expect(rows.nth(index)).toBeInViewport({ ratio: 1 });
+      const lastHost = (await rows.last().boundingBox())!;
+      expect((await grades.boundingBox())!.y, `${width} wide`).toBeGreaterThan(lastHost.y);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `page ${width} wide`).toBe(true);
+    }
+    const cards = grades.getByTestId('off-stable-grade-row');
+    await expect(cards).toHaveCount(0);
+
+    await grades.getByTestId('off-stable-grades-toggle').click();
+    await expect(cards).toHaveCount(20);
+    await expect(cards.first()).toHaveAttribute('data-task-key', 'AGT-5600');
+    await expect(grades.getByTestId('off-stable-grade-lane').filter({ hasText: 'Accepted' })).toHaveCount(0);
+    await expect(grades.getByTestId('off-stable-grades-settled')).toContainText(String(GRADED_CARDS - OPEN_GRADED_CARDS));
+    for (const [width, height] of [[1400, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await grades.evaluate(element => element.scrollIntoView({ block: 'start' }));
+      expect(await grades.evaluate(element => element.scrollWidth <= element.clientWidth), `${width} wide`).toBe(true);
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await page.screenshot({ path: join(SHOT_DIR, `graded-cards-open-${EVIDENCE_PHASE}-${width}-${theme}.png`), animations: 'disabled' });
+      }
+    }
+    const more = grades.getByTestId('off-stable-grades-more');
+    await more.click();
+    await expect(cards).toHaveCount(40);
+    await expect(more).toHaveText('Show 3 more');
+    await more.click();
+    await expect(cards).toHaveCount(OPEN_GRADED_CARDS);
+    await expect(more).toHaveCount(0);
+    await grades.getByTestId('off-stable-grades-toggle').click();
+    await grades.getByTestId('off-stable-grades-toggle').click();
+    await expect(cards).toHaveCount(20);
+    await more.click();
+    await expect(cards).toHaveCount(40);
+    const refreshed = page.waitForResponse('**/host-releases/off-stable-grades');
+    await panel.getByTestId('remote-hosts-refresh').click();
+    await refreshed;
+    await expect(cards).toHaveCount(20);
+  });
+
+  test('a link opens one host at its credentials, also on a narrow screen (AGT-5680)', async ({ page }) => {
+    // The clients answer first; the host ids and the Codex sign-ins follow with the capabilities.
+    await stubThreeHostsAndGradedCards(page, 1_500);
+    const panel = page.getByTestId('remote-hosts-panel');
+    const card = panel.getByTestId('remote-host-card');
+    const section = card.getByTestId('remote-host-detail-section-credentials');
+    const credentialsToggle = section.getByTestId('remote-host-detail-toggle-credentials');
+    const add = section.getByRole('button', { name: 'Add Codex sign-in' });
+    const settings = '/#/workspace/settings/remote-hosts';
+    const link = (id: string) => `${settings}?host=${id}&section=credentials`;
+    for (const [width, height] of [[1400, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      // Boot directly on the host link, then change only the hash on the mounted panel.
+      await page.goto(link('kori-1'));
+      await page.reload();
+      for (const navigation of ['fresh', 'in-page']) {
+        if (navigation === 'in-page') {
+          await page.goto(`${settings}?host=agent-runner-01&link=tunnel`);
+          await expect(card).toHaveAttribute('data-host', 'agent-runner-01');
+          await expect(card.getByTestId('remote-host-detail-toggle-connection')).toBeInViewport();
+          await page.goto(link('kori-coding-runner'));
+        }
+        await expect(card.getByTestId('remote-host-detail-row')).toContainText('kori-1');
+        await expect(credentialsToggle).toHaveAttribute('aria-expanded', 'true');
+        await expect(add).toBeInViewport({ ratio: 1 });
+        await expect(credentialsToggle).toBeInViewport({ ratio: 1 });
+        await expect(credentialsToggle).toContainText('Codex: 1 of 1 signed in');
+        await expect(section.getByTestId('host-credentials-empty')).toHaveCount(0);
+        if (navigation === 'fresh') {
+          for (const theme of ['light', 'dark'] as const) {
+            await setTheme(page, theme);
+            await page.screenshot({ path: join(SHOT_DIR, `credentials-link-${EVIDENCE_PHASE}-${width}-${theme}.png`), animations: 'disabled' });
+          }
+        }
+      }
+      await expect(panel.getByTestId('remote-hosts-table')).toBeVisible({ visible: width === 1400 });
+    }
+
+    // A second link on the open page moves on to the next host, which reports no Codex sign-in entry.
+    await page.goto('/#/workspace/settings/environment?host=agent-runner-02&section=credentials');
+    await expect(card.getByTestId('remote-host-detail-row')).toContainText('agent-runner-02');
+    await expect(section.getByTestId('host-codex-sign-ins-missing')).toBeInViewport({ ratio: 1 });
+    await expect(section.getByRole('button', { name: 'Add Codex sign-in' })).toHaveCount(0);
+    for (const [width, height] of [[390, 844], [1400, 900]]) {
+      await page.setViewportSize({ width, height });
+      await section.evaluate(element => element.scrollIntoView({ block: 'start' }));
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await page.screenshot({ path: join(SHOT_DIR, `no-codex-sign-in-${width}-${theme}.png`), animations: 'disabled' });
+      }
+    }
+
+    for (const [width, height] of [[1400, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      for (const [query, name] of [['view=telemetry', 'load'], ['link=tunnel', 'connection'],
+        [`capability=${encodeURIComponent('executor:coding')}`, 'capabilities']]) {
+        await page.goto(`/#/workspace/settings/environment?host=agent-runner-01&${query}`);
+        const toggle = card.getByTestId(`remote-host-detail-toggle-${name}`);
+        await expect(toggle, `${query} at ${width}`).toHaveAttribute('aria-expanded', 'true');
+        await expect(toggle, `${query} at ${width}`).toBeInViewport();
+      }
+    }
   });
 });

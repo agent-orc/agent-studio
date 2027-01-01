@@ -16,6 +16,7 @@ public sealed class AppendOnlyLogCacheTests : IDisposable
 {
     private static readonly JsonSerializerOptions WriteOpts = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
+    private static readonly CacheCaller Caller = new("Tests", "Read");
     private readonly string _root = Path.Combine(Path.GetTempPath(), "append-only-log-cache-" + Guid.NewGuid().ToString("N"));
     private readonly string _job;
     private readonly ITestOutputHelper _output;
@@ -142,15 +143,15 @@ public sealed class AppendOnlyLogCacheTests : IDisposable
             var expected = BoundedFileRead.ReadTailLines(path, window, out var truncated)
                 .Where(line => !string.IsNullOrWhiteSpace(line)).ToList();
 
-            var actual = cache.Read(key, [new LogPart(path)], window, line => line);
-            var again = cache.Read(key, [new LogPart(path)], window, line => line);
+            var actual = cache.Read(key, [new LogPart(path)], window, line => line, Caller);
+            var again = cache.Read(key, [new LogPart(path)], window, line => line, Caller);
 
             Assert.Equal(expected, actual.Rows);
             Assert.Equal(truncated, actual.Truncated);
             Assert.Equal(expected, again.Rows);
             // A smaller window is served from the same cached rows.
             Assert.Equal(BoundedFileRead.ReadTailLines(path, window / 2).Where(line => !string.IsNullOrWhiteSpace(line)),
-                cache.Read(key, [new LogPart(path)], window / 2, line => line).Rows);
+                cache.Read(key, [new LogPart(path)], window / 2, line => line, Caller).Rows);
         }
         Assert.True(cache.BytesRead < writes.Sum(w => Encoding.UTF8.GetByteCount(w)) * 3);
     }
@@ -404,7 +405,7 @@ public sealed class AppendOnlyLogCacheTests : IDisposable
     private List<TimelineEvent> FreshTimeline() => Timeline(new AppendOnlyLogCache()).ReadAll(_job);
 
     private static void Read(AppendOnlyLogCache cache, string path) =>
-        cache.Read("test:" + path, [new LogPart(path)], long.MaxValue, line => line);
+        cache.Read("test:" + path, [new LogPart(path)], long.MaxValue, line => line, Caller);
 
     private static long JournalBytes(string directory) =>
         Directory.GetFiles(directory, "*.jsonl").Sum(file => new FileInfo(file).Length);

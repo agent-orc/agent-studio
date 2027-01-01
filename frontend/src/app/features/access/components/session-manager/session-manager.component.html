@@ -1,21 +1,69 @@
 <div class="session-manager" [class.session-manager--access]="!!userId()"
-  [class.session-manager--self-access]="!userId() && !watchNotices()">
-  <button type="button" class="session-manager__toggle" data-testid="session-manager-toggle"
-    [attr.aria-expanded]="open()" [attr.aria-label]="recoveryMode() ? 'Register a new authenticator' : null"
-    [disabled]="verifying()" (click)="toggle()">
-    @if (recoveryMode()) {
-      <span class="session-manager__toggle-wide">Register a new authenticator</span>
-      <span class="session-manager__toggle-narrow">Register</span>
-    } @else { Sessions }
-  </button>
+  [class.session-manager--self-access]="!userId() && !watchNotices()"
+  [class.session-manager--menu]="!showToggle()">
+  @if (showToggle()) {
+    <button type="button" class="session-manager__toggle" data-testid="session-manager-toggle"
+      [attr.aria-expanded]="open()" [attr.aria-label]="recoveryMode() ? 'Register a new authenticator' : null"
+      [disabled]="verifying()" (click)="toggle()">
+      @if (recoveryMode()) {
+        <span class="session-manager__toggle-wide">Register a new authenticator</span>
+        <span class="session-manager__toggle-narrow">Register</span>
+      } @else { Sessions }
+    </button>
+  }
   @if (notice()) {
     <span role="status" data-testid="new-session-notice">New session detected</span>
     <button type="button" (click)="dismissNotice()">Dismiss</button>
   }
   @if (open()) {
     <section class="session-manager__panel" aria-label="Active sessions" data-testid="session-manager-panel">
-      <header><h3>Active sessions</h3><button type="button" (click)="load()" [disabled]="busy() || verifying()">Refresh</button></header>
+      <header>
+        <h3>Active sessions</h3>
+        <button type="button" (click)="load()" [disabled]="busy() || verifying()">Refresh</button>
+        @if (!showToggle() || devices) { <button type="button" data-testid="session-manager-close" (click)="open.set(false)">Close</button> }
+      </header>
       @if (error()) { <p role="alert">{{ error() }}</p> }
+      @if (!userId() && devices && devices.overview(); as protection) {
+        <section class="session-manager__devices" aria-label="Confirming devices">
+          <h3>Confirming devices</h3>
+          @if (devices.current()) {
+            <p>This browser can confirm sensitive changes.</p>
+          } @else {
+            @if (!devices.pending()) {
+              <p>Mark only a browser you control. It can confirm changes to access, credentials and data.</p>
+              <button type="button" class="btn btn--primary" [disabled]="devices.busy()" (click)="devices.mark()">Mark this browser</button>
+            }
+          }
+          @for (device of protection.devices; track device.id) {
+            <div class="session-manager__device">
+              <span>{{ device.current ? 'This browser' : 'Browser' }} · {{ device.markedAt | date:'medium' }}</span>
+              <button type="button" class="btn btn--danger" [disabled]="devices.busy()" (click)="devices.remove(device)">Remove</button>
+            </div>
+          }
+          @if (protection.factors?.length) {
+            <h3>Registered factors</h3>
+            @for (factor of protection.factors; track factor.id) {
+              <div class="session-manager__device">
+                <span>{{ factor.name }}{{ factor.securityKey ? ' · Security key' : '' }}</span>
+                @if (protection.factors!.length > 1) {
+                  <button type="button" class="btn btn--danger" [disabled]="devices.busy()" (click)="devices.removeFactor(factor)">Remove</button>
+                }
+              </div>
+            }
+          }
+          @if (devices.pending(); as target) {
+            @if ((protection.devices.length || protection.hasSecurityKey) && !devices.current()) {
+              <p>Use a security key or a recovery code. A code from your authenticator sends a request to your confirming device.</p>
+            }
+            <app-owner-step-up class="device-setup" [purpose]="target" [disabled]="devices.busy()" codeLabel="Verify and continue" (verified)="devices.verified()">
+              <button type="button" class="btn" [disabled]="devices.busy()" (click)="devices.pending.set(null)">Cancel</button>
+            </app-owner-step-up>
+          }
+          @if (devices.busy()) { <p role="status">Saving changes…</p> }
+          @if (devices.error(); as message) { <p role="alert">{{ message }}</p> }
+          @if (devices.notice(); as message) { <p role="status">{{ message }}</p> }
+        </section>
+      }
       <div class="session-manager__rows">
         @for (session of sessions(); track sessionId(session)) {
           <div class="session-manager__row" data-testid="session-row">
@@ -29,10 +77,10 @@
       <button type="button" (click)="revokeOthers()" [disabled]="busy() || verifying()">Revoke all other sessions</button>
       @if (pendingRevocation()) {
         <section class="session-manager__step-up" aria-label="Verify session action" data-testid="session-step-up">
-          <p>Verify a second factor to revoke these sessions.</p>
-          <app-owner-step-up [disabled]="busy()" codeLabel="Verify and revoke"
-            (pendingChange)="verifying.set($event)" (verified)="confirmStepUp()" />
-          <button type="button" (click)="pendingRevocation.set(null)" [disabled]="busy() || verifying()">Cancel</button>
+          <app-owner-step-up [purpose]="revocation()" [disabled]="busy()" codeLabel="Verify and revoke"
+            (pendingChange)="verifying.set($event)" (verified)="confirmStepUp()">
+            <button type="button" (click)="pendingRevocation.set(null)" [disabled]="busy() || verifying()">Cancel</button>
+          </app-owner-step-up>
         </section>
       }
       @if (!userId()) {
@@ -44,9 +92,10 @@
           @if (pendingEnrollment()) {
             <div data-testid="enrollment-step-up">
               <p>Verify your current factor before registering a new one.</p>
-              <app-owner-step-up [disabled]="busy()" codeLabel="Verify"
-                (pendingChange)="verifying.set($event)" (verified)="confirmEnrollmentStepUp()" />
-              <button type="button" (click)="pendingEnrollment.set(null)" [disabled]="busy() || verifying()">Cancel</button>
+              <app-owner-step-up [purpose]="enrollment()" [disabled]="busy()" codeLabel="Verify"
+                (pendingChange)="verifying.set($event)" (verified)="confirmEnrollmentStepUp()">
+                <button type="button" (click)="pendingEnrollment.set(null)" [disabled]="busy() || verifying()">Cancel</button>
+              </app-owner-step-up>
             </div>
           }
           @if (totpSecret()) {

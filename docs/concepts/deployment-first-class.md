@@ -53,9 +53,9 @@ resolves schema 2 secret variables through the secret provider under its job
 lease, checks health, and reports ordered step results with a bounded evidence
 code. Legacy template jobs still use the host-local secret store. Studio shows
 step logs, history, and pending promotion.
-Every production release needs a person in Studio (BD-1). The declaration value
-`approval: stage-healthy-10m` is still accepted but no longer promotes
-production on its own. An approval expires after 24 hours.
+Production release admission follows the project's Studio deploy class (AGT-5141).
+The legacy declaration value `approval: stage-healthy-10m` is still accepted.
+A class-based approval of a pending Stage promotion expires after 24 hours.
 Failed production health queues the previously healthy artifact for rollback
 and leaves a failure card with the bounded health evidence in Studio.
 An environment with guided failure enabled pauses that rollback until an
@@ -166,7 +166,8 @@ stays the only executor; releases and runs describe and steer it.
   post-merge run on it), Studio packs the tip's committed tree (or the
   declared static artifact `path`) into a `release-package@sha256:` package,
   registers it in the artifact registry with builder `studio-integration`,
-  and creates the release, which queues the automatic Staging run. A
+  and creates the release, which queues Stage for K2 or applies the K1/K3
+  Production admission rule. A
   reconciler checks every project each 15 seconds; a refused attempt for the
   same commit repeats after 5 minutes. The Releases tab reads
   `GET /api/projects/{project}/deploy/integration-release` (state, reason and
@@ -218,8 +219,8 @@ stays the only executor; releases and runs describe and steer it.
   strict ancestor of the newest release's commit is refused with 409 and
   `"reason":"superseded"`, so a gate
   run that finishes after the run of a later commit cannot create an older
-  release after a newer one. Re-posting an existing release starts Staging again
-  only while it is the newest release; an older one answers the same
+  release after a newer one. Re-posting an existing K2 release starts Staging
+  again only while it is the newest release. An older one answers the same
   superseded 409 and moves back
   only through rollback. A rebuild of the newest commit and a commit unrelated in
   history stay allowed. Creation order is therefore commit order for every
@@ -249,14 +250,14 @@ stays the only executor; releases and runs describe and steer it.
   last deployed healthy with, on the currently declared host. A job queued
   before the host moved stays with the
   old host; cancel it and deploy again.
-- **Standard lifecycle.** Staging deploys automatically after integration.
-  Production needs a successful Staging run of the same release and approval by
-  Owner or Maintainer. Owner is the Studio owner role; Maintainer is an account
-  with the project's production approval grant. Approval needs a signed-in
+- **Standard lifecycle.** K2 Staging deploys automatically after integration.
+  Production admission follows the deploy class described below. Owner is the
+  Studio owner role. Other protected lifecycle phases retain the existing
+  Owner or Maintainer roles. Approval needs a signed-in
   Studio session in every profile; on the local profile a mutation counts the
   session only with its CSRF token. Missing session or CSRF proof asks the
   person to sign in again to approve; a signed-in person without approval
-  permission receives the Owner or Maintainer role refusal. A caller without
+  permission receives the appropriate role refusal. A caller without
   a session, such as a coding agent on the local API, is `local-operator` and
   never approves.
 - **Tenant lifecycle.** A project.yml schema 2 tenant has a unique name, optional
@@ -265,14 +266,14 @@ stays the only executor; releases and runs describe and steer it.
   declarations and variables captured in that release. Staging success,
   current release, approval, redeploy and rollback are evaluated for that
   tenant. Runs without a tenant keep the project-level lifecycle, including the
-  automatic Staging run after integration. The host deploy queue remains shared
+  automatic K2 Staging run after integration. The host deploy queue remains shared
   by tenants of an environment, so another queued or running run can block a
   tenant's request or approval.
   The dashboard health for a tenant comes from that tenant's latest succeeded
   or failed run in each environment, including the host's target-specific health
   result; another tenant's run cannot change that health cell.
 - **One environment, one direction.** A request or an approval is refused while
-  another run is queued or running in the environment. The automatic Staging
+  another run is queued or running in the environment. The automatic K2 Staging
   run after integration does not ask the lifecycle: it queues behind the runs
   already queued, and the host runs them one at a time in queue order. Because
   releases never move back in history, that queue only moves forward. A deploy
@@ -286,8 +287,8 @@ stays the only executor; releases and runs describe and steer it.
 - **Staging started by a person.** A Staging deploy or redeploy that a person
   starts opens the same Production promotion as the automatic Staging run,
   unless one is already open for the artifact or Production already runs this
-  release or a newer one. Its success therefore asks for the same Production
-  approval, with the same 24-hour window.
+  release or a newer one. For K2 its success supplies the Stage evidence
+  for Production admission, with the same 24-hour promotion window.
 - **Deploy run.** Each run of a release in an environment has the state
   `queued`, `running`, `succeeded`, `failed`, `cancelled` or `awaiting-approval`,
   and the steps `approval` (when protected), the ordered schema 2
@@ -296,8 +297,8 @@ stays the only executor; releases and runs describe and steer it.
   into the run log and reports ordered per-step results plus a bounded evidence
   code. The health step has one observed instant, at the report. Runs follow
   the queue: jobs started by the gate, the older promotion and rollback routes,
-  and automatic rollback are adopted into runs. Pending promotions become runs
-  that await approval. A
+  and automatic rollback are adopted into runs. Eligible pending promotions
+  become runs that await approval. A
   failed deploy gets no automatic rollback when a newer job already waits for
   the environment, so the rollback cannot replace that newer release.
 - **Redeploy and rollback.** Redeploy runs the environment's current release
@@ -315,14 +316,15 @@ stays the only executor; releases and runs describe and steer it.
   The UI offers the rollback on the environment card, in the run drawer, on an
   open health incident and in deployment tools, always through the lifecycle
   route after a confirmation that names current and target release. For
-  Production the confirmation is the Owner or Maintainer approval
-  (`approve: true`). Both follow the same approval rule. While
+  Production the confirmation requests a class-based deployment. K2 and K3
+  require the Owner to approve the resulting waiting run. While
   `releaseUncertain` is set, the confirmation does not name the lifecycle
   baseline as the current release, and the run drawer offers no rollback. A
   refused rollback shows the server reason and the choice to redeploy a known
   release or fix forward. When the environment's first release has
   no older release to return to, the AGT-3176 rollback route falls back to the
-  artifact history (the artifact deployed before releases existed), only while
+  artifact history (the artifact deployed before releases existed) outside
+  Production, and only while
   the environment is idle and only when the history target belongs to no
   release. Any other route rollback without an older release (for example
   after a lifecycle rollback to the oldest release) answers 409 "no previous
@@ -342,7 +344,208 @@ stays the only executor; releases and runs describe and steer it.
   without report or reclaim for 15 minutes fails as `host-lost`, without an
   automatic rollback to the same host.
 - **Audit.** Every release, request, approval, rejection, cancellation and host
-  transition appends an entry to `audit.jsonl` next to the runs.
+  transition appends an entry to `audit.jsonl` next to the runs. Deploy settings
+  changes are committed with their audit entries in `deploy-settings.json` and
+  appear in the same project audit response.
+
+### Project deploy classes (AGT-5141)
+
+The Owner manages the class and automatic hold in Project settings. Studio stores
+them under the project deploy directory in `deploy-settings.json`. A missing
+settings file resolves to K2 with automatic hold off, quick changes `off`, the
+Beta release by the `owner`, and the goal 95 and the hold line 90 for quick changes.
+
+| Class | Production admission after a green check |
+|---|---|
+| K1 | Automatically queues a production deploy. The Owner's automatic hold blocks queuing; releasing the hold allows the newest eligible release to start. |
+| K2 | Requires a successful Stage deployment of the same commit and a passed production backup after Stage. Then the Release manager's waiting run carries the Owner approval request. |
+| K3 | Requires Owner approval. Studio's own PROD soak and automatic approval rules belong to AGT-5036. |
+
+A red or missing green check refuses production in every class. Green evidence
+comes from signed release artifact provenance or the exact commit's green suite
+verdict. K2 requires a retained production backup receipt for every declared
+hosted volume and a retained verified dump for every declared managed database.
+Studio refuses the request if backup evidence is missing, including external
+databases or tenant backups for which the current storage adapters do not
+provide scoped receipts. Stage itself remains available for preparing evidence.
+K1 and K3 release creation addresses Production directly. K2 release creation
+queues Stage; a successful Stage and backup enable the production request.
+K1 and K3 projects can therefore declare Production alone. A separately
+requested Stage run remains available when the project declares it.
+Automatic rollback remains the existing host recovery path.
+
+#### Quick changes (AGT-5563)
+
+The same settings hold `quickChanges`: how far a small change may go live after a
+short check, while its normal review, integration and all tests follow
+afterwards. Beta is the declared environment of kind Staging, Master the
+environment of kind Production. Only the Owner changes the value.
+
+| Value | In Project settings | Meaning |
+|---|---|---|
+| `off` | Off | Every change waits for the full way. |
+| `beta` | Beta only | A quick change may reach Beta. |
+| `beta-and-master` | Beta and Master | A quick change may reach Beta and Master. |
+
+Studio stores `beta` for every project it creates. A project without a settings
+file, or with a file written before this value existed, reads as `off` until the
+Owner changes it. This includes a project that Studio registers from an existing
+task folder at startup. How a card is marked, checked, put live in Beta and taken
+back is described in [Quick changes](../operations/quick-changes.md). The direct way
+to Master is described in [Live in Master](../operations/quick-changes.md#live-in-master),
+and the way of Agent Studio itself, which has no Beta, in
+[Live in Master of Agent Studio](../operations/quick-changes.md#live-in-master-of-agent-studio).
+
+`quickChangeGoal` and `quickChangeHoldLine` say how sure the live version should be
+while quick changes are open
+([the figure and both settings](../operations/quick-changes.md#how-sure-the-live-version-is)).
+
+`quickScope` defaults to `interface` for both new projects and older files.
+When `isStudio` is true the Owner can also choose `interface-and-server` for
+[small server changes](../operations/quick-changes.md#quick-server-changes).
+The target still depends on `quickChanges`. Studio audits a scope change with
+the other deploy settings.
+
+`quickChangesNote` says why no quick change can go live. For `beta` it speaks about
+the declared Beta, for `beta-and-master` about the declared Master:
+
+| Declared environment | `quickChangesNote` |
+|---|---|
+| Static files | null |
+| None | This application has no Beta. Declare one in the deploy settings. For `beta-and-master` with a declared Beta it names the Master instead. |
+| A container | Quick changes work only for applications with static files. |
+
+In the project the running Studio is built from, the note is about its own Master
+instead. It is null while the program `studio-quick` has asked for work in the last two
+minutes, and otherwise "Quick changes need the program studio-quick on the Studio host."
+It does not depend on the setting, so it also appears for `off`.
+
+A quick change creates a release with `kind` `quick`, except in the Master of Studio
+itself, where no release exists; its field `quick` holds `cardKey`,
+`baseCommit`, `previousReleaseId`, `orderAtUtc` and `target` (`beta` or `master`). Both
+fields are null for every other release. Every environment except the target
+refuses a quick release (409), and the release goes live only through the quick
+change of its card. In Production the short check and the setting
+`beta-and-master` take the place of the full check and the approval; class K3
+refuses it. In the order of
+releases it stands directly after the normal release below it, so the next normal
+release is accepted.
+
+A release that lacks a live quick change does not replace it (AGT-5568). The
+integration release then waits in the state `waiting-for-quick-changes` and is
+created by itself once the cards are integrated. Every other deploy to Staging or
+Production answers 409 with the reason `quick-changes-missing` and the card keys.
+A rollback is never refused for this. `GET /quick-changes/missing` answers the
+same question for one commit. See
+[Large deploys contain the live changes](../operations/quick-changes.md#large-deploys-contain-the-live-changes).
+
+#### Release from Beta to Master (AGT-5572)
+
+The Owner can let the release manager release the Beta to Master. One step
+releases exactly the version that is live in the Beta, and only while every full
+check of its commit is green. The setting is `betaReleaseBy`, shown in Project
+settings as "Beta release by". It is data of the platform; Studio writes no file
+of the project repository.
+
+| Value | Meaning |
+|---|---|
+| `owner` | The Owner releases with the button "Release to Master". |
+| `release-manager` | Studio asks the release manager about each ready version. The button stays available to the Owner. |
+
+Only the Owner changes the value. Each change writes the audit entry
+`deploy-settings-changed` with the old and the new value. Studio stores
+`release-manager` for every project it creates. A project without a stored value
+reads as `owner`. This includes a project that Studio registers from an existing
+task folder at startup. Class K3 stays with the Owner: the value reads as `owner`,
+`release-manager` is refused (400), and a later change of the class does not bring
+an earlier choice back. Class K1 goes to Master by itself after a green check, so
+nobody is asked. The Studio installation uses its own release path and has no
+Beta release.
+
+A Beta version is ready when all of these are true:
+
+- It is the healthy live version of the environment of kind Staging, with no open
+  health-check incident.
+- Its commit is on the integration branch.
+- At least one full check of this commit is green, and none is red, unfinished or
+  unreadable.
+- It is not a release of the kind `quick`.
+- The deploy itself would be accepted: the class evidence exists, no other deploy
+  runs, Master does not run a newer version and has its secrets, and the version
+  contains every quick change that is live in Master.
+
+The release manager is asked only through a grant of the Owner for
+[`deploy.release-beta`](../system/contracts/team-definition.md) in the team
+definition. A worker looks once a minute and asks once per version. The question
+and the answer are one [decision record](../system/contracts/decision-record-versions.md),
+so a restart of Studio asks nothing twice.
+
+| Answer | Effect |
+|---|---|
+| `release` | Studio reads all conditions, the setting, the grant and the hold again. It then approves the Production deploy of the same artifact. While something is missing, nothing is deployed, and the next round looks again. |
+| `wait` | Nothing is deployed. The reason is in the record and in the deploy area. |
+| None | The decision goes to the Owner, who decides it in the record. |
+
+The Owner can release a version after `wait` with the button, or override the
+record. One answer starts one deploy: after a failed deploy, or after the Owner
+rejected the request, only the Owner releases that version again.
+
+`holdAutomatic`, shown as "Hold releases", stops the question and an answered
+release that no deploy host has claimed yet. A deploy that a host already claimed
+goes on; cancel it in its run. While the hold is set, the deploy area shows
+"Releases are on hold" and the step from Beta to Master is refused for everyone.
+The approval of a waiting Production run is not part of this step and stays
+available to the Owner. Without the hold, a `release` answer counts again.
+
+Each decision writes the audit entry `beta-release-decided`. It names the version,
+the decision, the reason, the evidence (the commit and its full checks) and who
+decided.
+
+#### Settings and admission API
+
+The following operations use `/api/projects/{projectName}/deploy` as their base.
+
+- `GET /settings` returns `{deployClass, holdAutomatic, quickChanges, quickScope, isStudio,
+  quickChangesNote, betaReleaseBy, quickChangeGoal, quickChangeHoldLine, canEdit}`. `quickChangesNote` is null for `off` and when the
+  declared Beta, or for `beta-and-master` the declared Master, has static files. In the project of Studio itself it is null only while `studio-quick` asks for work, also for `off`. Unknown projects return 404. `canEdit` reflects the authenticated Owner role.
+- `PUT /settings` accepts `{deployClass?, holdAutomatic?, quickChanges?, quickScope?,
+  betaReleaseBy?, quickChangeGoal?, quickChangeHoldLine?}` and returns
+  `{deployClass, holdAutomatic, quickChanges, quickScope, isStudio, quickChangesNote, betaReleaseBy,
+  quickChangeGoal, quickChangeHoldLine}`. Only K1, K2 and K3, only `off`, `beta` and
+  `beta-and-master`, and only `owner` and `release-manager`, are accepted (400
+  otherwise). An unknown scope or `interface-and-server` for a project other than
+  the running installation returns 400. The goal and the hold line are whole
+  numbers from 50 to 99, and the
+  hold line is lower than the goal (400 otherwise). An omitted value keeps the current one. Only a signed-in Owner may change
+  settings (403 otherwise). A changed value and its actor, timestamp and old
+  and new values are saved atomically.
+- `GET /beta-release` needs project read. It returns `{betaName, masterName,
+  releaseId, version, commit, state, missing: [{code, text}], held, releaseBy,
+  note, decision, canRelease, canHold}`. `state` is `ready`, `not-ready`,
+  `releasing` or `in-master`. `note` says why the release manager is not asked.
+  `decision` is null or `{id, status, reason, decidedBy, atUtc}` with the status
+  `asked`, `release`, `wait` or `owner`. The checks come from the last round of the
+  worker, so the route starts no scan. A project without a Beta and a Master
+  returns 204, an unknown project 404.
+- `POST /beta-release` accepts `{releaseId}` and queues the Production deploy of
+  that version. It needs the right that approves a Production deploy, and the
+  signed-in Owner as every class approval (403, or 401 without a session). It reads
+  all conditions again and returns 409 with the missing ones, during a hold, or
+  when the Beta runs another version. A missing `releaseId` returns 400.
+- Production `POST /releases/{id}/deployments` and environment redeploy/rollback
+  return 409 with the hold or refusal reason when admission fails. K2 and K3
+  create a waiting run even if an older client supplies `approve: true`.
+  `POST /deployments/{id}/approve` rechecks the prerequisites and queues the
+  recorded request only for a signed-in Owner. A missing prerequisite returns
+  409. The legacy promotion approval route resolves the same waiting run.
+  A legacy Production rollback or approval without a release record is refused
+  because it cannot supply commit evidence.
+- Deployment responses add nullable `deployClass`, `approvedAtUtc` and
+  `approvalRequest`, plus boolean `automaticApproval`. The request contains
+  `{commitSha, cardKeys, evidence: {greenCheck, stageRunId, backupIds}}`. The
+  responsible member fields name the Release manager resolved at run creation.
+  Old runs without a recorded class or approval time remain readable. The
+  run drawer displays the available historical facts.
 
 ### Tenant deployment API contract (AGT-3261)
 
@@ -358,9 +561,29 @@ history shown below.
 | `GET /status?tenant={name}` | Returns one `EnvironmentStatus` per environment in which that tenant participates. Each status has `tenant`, `environment`, `currentRelease`, `currentDeployment`, `newerRelease`, `cardsSinceLastDeploy` and `health`. With no tenant query, returns project-level statuses with `tenant: null`. An unknown tenant returns 404. |
 | `GET /deployments?environmentId={id}&tenant={name}` | Returns runs matching both optional filters, newest first. An unknown tenant yields an empty list. `GET /deployments/page` adds optional `state`, `sinceUtc`, `offset` and `limit` filters and returns `{items, offset, limit, total}` for the filtered set. Limit is clamped to 1 through 50. |
 | `GET /deployments/{id}` and `GET /deployments/{id}/log?step={name}` | The deployment has a nullable `tenant` field. The log response has `{deploymentId, tenant, lines}`; `step` filters lines only. A missing deployment returns 404. |
-| `POST /releases/{id}/deployments` | Body `{environmentId, approve, tenant?, guidedFailure?}` selects a tenant for that release. The tenant must participate in the target environment in the release snapshot; invalid participation returns 400. Production needs successful Staging for the same release and tenant, then Owner or Maintainer approval. A queued or waiting response is a `Deployment` with its `tenant`. |
+| `POST /releases/{id}/deployments` | Body `{environmentId, approve, tenant?, guidedFailure?}` selects a tenant for that release. The tenant must participate in the target environment in the release snapshot; invalid participation returns 400. Production follows the project deploy class and uses tenant-specific Stage and backup evidence for K2. A queued or waiting response is a `Deployment` with its `tenant`. |
 | `POST /deployments/{id}/approve`, `/reject`, `/cancel` and `/intervention` | Address the run by id and use its stored tenant. Approval reevaluates that tenant's lifecycle facts and may set `guidedFailure`; intervention resolves a failed guided step. The response carries the run's `tenant`. |
 | `POST /environments/{id}/redeploy` and `POST /environments/{id}/rollback` | Optional body `{approve, tenant?, guidedFailure?}` selects that tenant's current or previous successful release. The resulting run carries the tenant. Approval and shared host occupancy rules still apply. |
+
+### Responsible team member and deploy knowledge (AGT-5140)
+
+Every `Deployment` response carries nullable `responsibleMemberId` and
+`responsibleMemberName`: the instance id and display name of the team member
+responsible for the run, stored on the run when it is created. A run started by
+a Release manager principal names that Release manager. Any other new run,
+including automatic class-based release creation, names the Release
+manager placed in the project, else a Release manager placed at the workspace
+whose scope covers the project. Inactive and retired members are never named.
+Without a Release manager, or when the lookup fails, both fields are `null` and
+the deploy proceeds. Runs written before AGT-5140 load with both fields `null`.
+
+| Route | Contract |
+|---|---|
+| `GET /release-knowledge` | Project read. Returns `{projectId, path, exists, content, digest, missingSections, hint, error, commitSha}` for `.agents/deploy/RELEASE.md` in the project repository. A missing file returns `exists: false`, `content: null` and `hint: "No deploy knowledge yet"`. A file that cannot be read, is a link or exceeds 64 KB sets `error`. `missingSections` lists the required `##` sections the file lacks. Unknown project returns 404. |
+| `PUT /release-knowledge` | Needs `project.docs.write`. Body `{content, expectedDigest?}`. Empty content or content over 64 KB returns 400. The write and its path-scoped commit go through `ManagedRepositoryMutationService`; a failed commit restores the file and returns 400 with `error`. A pre-existing uncommitted change to the file, or an `expectedDigest` that no longer matches, returns 409. Success returns the stored knowledge with `commitSha`. |
+
+The file format and the Release manager role are in the
+[team definition contract](../system/contracts/team-definition.md#release-manager-and-deploy-knowledge).
 
 `GET /releases`, `/releases/page`, `/releases/{id}`, `/environments` and
 `/audit` retain their existing project-level responses. A release detail's
@@ -406,8 +629,8 @@ the deploy of that release or its redeploy where it is current. Each
 `DeployActionOption` has `environmentId`, `action` (`deploy` or `redeploy`),
 `releaseId`, `releaseVersion`, `allowed`, `needsApproval` and `reason`, as the
 lifecycle decides them for the caller: `needsApproval` means the request waits
-for an Owner or Maintainer, and a refused action carries the lifecycle's
-reason. The Deploy overview cards and the release detail render these options
+for the approval role required by the lifecycle. A refused action carries
+the lifecycle's reason. The Deploy overview cards and the release detail render these options
 as Deploy to, Request approval and Redeploy buttons.
 `GET /api/deploy/matrix` returns the workspace dashboard rows, filtered to the
 caller's projects. `GET /api/deploy/cards` returns card environment badges across
@@ -462,7 +685,7 @@ Operations area link there. Read-only routes, under
   folder name. Plans sort by title, and the cards without a plan come last as
   "Without a plan". Each card is `{key, title, note, maintenance, edited}`,
   where `note` is the release note above.
-  `changes` is `{state, reason, documents, instructions, personas}`. `state` is
+  `changes` is `{state, reason, documents, instructions, team members}`. `state` is
   `ready`, `pending` (read again shortly), `unavailable` (with `reason`) or
   `first-release`. Documents and instructions are
   `{group, kind, path, status, oldPath, link, linkTarget}`:
@@ -476,9 +699,9 @@ Operations area link there. Read-only routes, under
     (`*.role.v1.json`).
   - `status` is `added`, `changed`, `removed` or `renamed`.
   - `link` is `wiki` (`linkTarget` is the docs-relative path), `steering`,
-    `prompts`, `persona` or `none`. Skills, rules and charters have no Studio
+    `prompts`, `teamMember` or `none`. Skills, rules and charters have no Studio
     page yet.
-  - `personas` lists each changed `backend/Policies/personas/*.persona.json`
+  - `teamMembers` lists each changed `backend/Policies/team-members/*.team-member.json`
     as `{id, title, fromRevision, toRevision, status}`.
 - `GET release-pages/{version}/changelog`: `{releaseId, version, changesState,
   reason, markdown}`. `markdown` is null while `changesState` is `pending`.
@@ -499,7 +722,7 @@ not computed here.
 The section starts `## [<version>] - <yyyy-MM-dd>` and a
 `<!-- generated-release-section: <version> -->` marker. It has one `###`
 group per plan with `- <note> (<key>)` lines (maintenance notes prefixed
-`Maintenance:`), then `Documents and guides`, `Instructions` and `Personas`.
+`Maintenance:`), then `Documents and guides`, `Instructions` and `Team members`.
 `scripts/release/changelog-section.sh --project <name> --version <version>`
 prints it, `--out <file>` writes it, and `--changelog CHANGELOG.md` inserts it
 above the newest released section, replacing a section it wrote before for the
@@ -523,8 +746,8 @@ previews enter the lifecycle in that order. A kind other than `stage` and
 kind `other`, and lifecycle phases name it by its environment id. Without
 `order` such a declaration stays a direct-deploy target outside releases. A release on the standard lifecycle gains a phase for each such
 environment at its position: automatic without approval, Owner or Maintainer
-when `protected`, and requiring the phase before it. Staging still starts at
-integration; an automatic Dev phase before it starts on its own. Named
+when `protected`, and requiring the phase before it. K2 Staging starts at
+integration. An automatic Dev phase before it starts on its own. Named
 lifecycles, such as a hotfix that skips Staging, keep exactly their phases.
 
 `GET lanes[?releases=N]` is the read model of the board's Delivery section

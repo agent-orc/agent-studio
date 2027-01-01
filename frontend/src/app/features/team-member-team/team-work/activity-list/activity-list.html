@@ -1,0 +1,23 @@
+<section aria-labelledby="work-activity">
+  <header>
+    <h2 id="work-activity">What the team did</h2>
+    <sui-segmented-control [options]="filters" [value]="filter()" ariaLabel="Show" (valueChange)="filter.set($event)" />
+  </header>
+  @if (rows().length) {
+    <ul class="card">
+      @for (row of rows(); track row.id) {
+        <li data-testid="work-activity-row">
+          <time [attr.datetime]="row.at">{{ row.when }}</time>
+          <span class="avatar"><app-member-button class="member-picture" [picture]="true" [id]="row.member" [name]="row.name" [workspaceId]="workspaceId()"><app-member-picture [monogram]="row.initial" [url]="row.portraitUrl" /></app-member-button></span>
+          <div class="text">
+            <p>@if (row.href) { <a class="link" [href]="row.href">{{ row.text }}</a> } @else { {{ row.text }} }</p>
+            <p class="second-line"><app-member-button [id]="row.member" [name]="row.name" [workspaceId]="workspaceId()">{{ row.name }}</app-member-button>{{ row.detail }}</p>
+          </div>
+          <sui-status-indicator [tone]="row.outcome.tone" [label]="row.outcome.label" [compact]="true" testId="work-activity-result" />
+        </li>
+      }
+    </ul>
+  } @else {
+    <p class="card empty" data-testid="work-activity-empty">{{ empty() }}</p>
+  }
+</section>

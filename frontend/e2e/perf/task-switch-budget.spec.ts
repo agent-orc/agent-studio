@@ -329,7 +329,7 @@ test('task switch budget on the designated workstation', async ({ page, baseURL 
         }
         current = null;
         if (plan.cached && sample.outcome === 'ok')
-          await page.getByTestId('studio-tab-board:__all__').click();
+          await page.getByTestId('studio-nav-taskboard').click();
       }
     }
   } catch (error) {

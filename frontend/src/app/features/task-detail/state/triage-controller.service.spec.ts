@@ -1,6 +1,6 @@
 import { aroundEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { TestBed } from '@angular/core/testing';
-import { HttpResponse, provideHttpClient } from '@angular/common/http';
+import { HttpErrorResponse, HttpResponse, provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
@@ -420,6 +420,37 @@ describe('TriageController · optimistic navigation on Accept', () => {
       message: refusal, title: 'Acceptance needs an operator override', position: 'below-toolbar' }));
     expect(refresh).not.toHaveBeenCalled();
     expect(errorDialog).not.toHaveBeenCalled();
+  });
+
+  /**
+   * AGT-5128: the server refuses archiving a started Backlog card whose
+   * delivery is not integrated. The dialog offers the archive override with a
+   * written reason and no longer suggests a delete the server refuses.
+   */
+  it('offers Archive anyway in the dialog for a refused archive of a started card', async () => {
+    const commit = { sha: 'e'.repeat(40), shortSha: 'ed17bc1', message: 'fix', at: '2026-12-01T10:00:00Z' };
+    const card = { ...makeJob('agt-4856', '0-backlog'), key: 'AGT-4856', commit, commits: [commit],
+      integration: { status: 'pending', integrationBranch: 'develop', deliveryRef: null, sha: null, detail: null } } as unknown as TaskInfo;
+    selection.selected.set({ ...makeDetail('agt-4856', '0-backlog'), info: card });
+    vi.spyOn(jobService, 'getDetail').mockReturnValue(of({ ...makeDetail('agt-4856', '0-backlog'), info: card }));
+    vi.spyOn(jobService, 'revertOptimisticMove').mockImplementation(noop);
+    vi.spyOn(jobService, 'applyOptimisticMove').mockReturnValue({} as never);
+    vi.spyOn(jobService, 'moveJob').mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409,
+      error: { error: 'integration-pending: Complete integration before archive. Current status: pending.' } })));
+    const archive = vi.spyOn(jobService, 'archiveWithOverride').mockReturnValue(of({}));
+    vi.spyOn(jobService, 'refresh').mockImplementation(noop);
+    const errorDialog = vi.spyOn(TestBed.inject(ErrorDialogService), 'show').mockImplementation(noop);
+
+    ctrl.move(card, { targetState: '7-archive', actionId: 'archive' });
+
+    expect(errorDialog).toHaveBeenCalledTimes(1);
+    const refusal = errorDialog.mock.calls[0][1]!.refusal!;
+    expect(refusal.nextAction).toBe('Integrate its work first, or archive it anyway with a written reason. '
+      + 'The delivered commits stay on their branch.');
+    expect(refusal.nextAction).not.toContain('delete the card');
+    expect(refusal.override?.actionLabel).toBe('Archive anyway');
+    expect(await refusal.override!.submit('Develop already contains this fix.')).toBeNull();
+    expect(archive).toHaveBeenCalledWith('agt-4856', 'Develop already contains this fix.', wp);
   });
 
   /**

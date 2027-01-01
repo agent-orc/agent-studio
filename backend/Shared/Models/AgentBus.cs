@@ -118,7 +118,9 @@ public sealed record AgentMessageTokens(
     /// (Codex <c>reasoning_output_tokens</c>). Null when the CLI does not
     /// report it; consumers show that as "not reported", never as zero.
     /// </summary>
-    [property: JsonPropertyName("reasoningOutput")] long? ReasoningOutput = null);
+    [property: JsonPropertyName("reasoningOutput")] long? ReasoningOutput = null,
+    [property: JsonPropertyName("firstEventAt")] DateTime? FirstEventAt = null,
+    [property: JsonPropertyName("firstTextAt")] DateTime? FirstTextAt = null);
 
 /// <summary>
 /// Snapshot of the model's context-window state at the moment one turn completed.

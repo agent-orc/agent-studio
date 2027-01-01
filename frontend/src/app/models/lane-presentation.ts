@@ -1,3 +1,4 @@
+import type { IconName } from './icon-name';
 import { TaskState } from './task.model';
 
 /**
@@ -15,13 +16,13 @@ import { TaskState } from './task.model';
  *  - {@link LanePresentation.name}     the one display name, e.g. "Human review";
  *  - {@link LanePresentation.sentence} the prose form for role/help copy;
  *  - {@link LanePresentation.tone}     the tone key feeding `--studio-lane-*`;
- *  - {@link LanePresentation.glyph}    the lane emoji;
+ *  - {@link LanePresentation.icon}     the lane's line icon, drawn by `app-icon`;
  *  - {@link LanePresentation.docTopic} the lane-guide concept doc.
  *
  * Rules for anyone touching lane UI:
  *
  *  1. No component, template, or utility keeps its own lane string. Import
- *     {@link laneName} / {@link laneSentence} / {@link laneGlyph} instead.
+ *     {@link laneName} / {@link laneSentence} / {@link laneIcon} instead.
  *     `npm run lint:structure` fails the build on a hard-coded lane name
  *     outside this module (`scripts/check-lane-strings.mjs`).
  *  2. A lane has exactly ONE tone. Bind `[attr.data-lane-tone]="laneTone(state)"`
@@ -30,12 +31,7 @@ import { TaskState } from './task.model';
  *  3. There is deliberately no second "short name" field. A short name is
  *     exactly what caused the reported defect — "Review" on the chip next to
  *     "Human review lane" on the Result header. One lane, one word.
- *
- * Casing note: the names below keep the wording each lane already shipped
- * with ("In Progress", "Post Processing"), because those strings are asserted
- * by e2e specs and printed in the committed lane-guide docs. Only
- * `5-human-review` changes, which is the defect the operator reported.
- * Normalising the whole set to sentence case is a separate, deliberate pass.
+
  */
 export interface LanePresentation {
   /** Canonical lane key this presentation describes. */
@@ -46,8 +42,8 @@ export interface LanePresentation {
   readonly sentence: string;
   /** Tone key; resolves to the `--studio-lane-<tone>-*` token triplet. */
   readonly tone: LaneTone;
-  /** Lane emoji, shared by board headers and settings lists. */
-  readonly glyph: string;
+  /** Name of the lane's line icon, shared by board headers and settings lists. */
+  readonly icon: IconName;
   /** Concept-doc topic behind the lane-info button, or null when none exists. */
   readonly docTopic: string | null;
 }
@@ -77,10 +73,10 @@ function lane(
   name: string,
   sentence: string,
   tone: LaneTone,
-  glyph: string,
+  icon: IconName,
   docTopic: string | null,
 ): LanePresentation {
-  return { state, name, sentence, tone, glyph, docTopic };
+  return { state, name, sentence, tone, icon, docTopic };
 }
 
 /**
@@ -91,42 +87,42 @@ function lane(
 export const LANE_PRESENTATIONS: readonly LanePresentation[] = [
   lane(TaskState.Backlog, 'Backlog',
     'Captured but not yet scheduled.',
-    'backlog', '🗒️', 'lane-0-backlog'),
+    'backlog', 'inbox', 'lane-0-backlog'),
   lane(TaskState.Preparation, 'Preparation',
     'Intake and preparation before the task is workable.',
-    'preparation', '📋', 'lane-1-preparation'),
+    'preparation', 'clipboard-list', 'lane-1-preparation'),
   lane(TaskState.OrchestratorPrep, 'Orchestrator Prep',
     'The orchestrator is preparing the task before pickup.',
-    'orchestrator-prep', '🛂', 'lane-1a-orchestrator-prep'),
+    'orchestrator-prep', 'clipboard-check', 'lane-1a-orchestrator-prep'),
   lane(TaskState.Ready, 'Ready',
     'Queued and ready for pickup.',
-    'ready', '📦', 'lane-2-ready'),
+    'ready', 'box', 'lane-2-ready'),
   lane(TaskState.Progress, 'In Progress',
     'A run is executing the task (runner-owned).',
-    'progress', '🔵', 'lane-3-progress'),
+    'progress', 'play-circle', 'lane-3-progress'),
   lane(TaskState.FailedPickup, 'Failed pickup',
     'Pickup failed; the runner could not start a run.',
-    'failed-pickup', '🚑', null),
+    'failed-pickup', 'alert-circle', null),
   lane(TaskState.CodeNotComplete, 'Code not complete',
     'The run stopped before it reached review.',
-    'code-not-complete', '🚧', null),
-  lane(TaskState.AutoReview, 'Post Processing',
+    'code-not-complete', 'circle-dashed', null),
+  lane(TaskState.AutoReview, 'Auto review',
     'Automated review gates run here (orchestrator-owned).',
-    'auto-review', '🤖', 'lane-4-auto-review'),
+    'auto-review', 'scan-check', 'lane-4-auto-review'),
   lane(TaskState.Escalated, 'Escalated',
     'Escalated for operator attention.',
-    'escalated', '⚠️', 'lane-5e-escalated'),
+    'escalated', 'alert-triangle', 'lane-5e-escalated'),
   lane(TaskState.HumanReview, 'Human review',
     'Waiting for a human decision.',
-    'human-review', '👁️', 'lane-5-human-review'),
+    'human-review', 'eye', 'lane-5-human-review'),
   // AGT-3276 D10 A: "Delivered" read as "live"; the word Delivery is now
   // reserved for the board's per-environment Delivery section.
   lane(TaskState.Completed, 'Accepted',
     'Integrated and accepted.',
-    'completed', '🟢', 'lane-6-completed'),
+    'completed', 'check-circle', 'lane-6-completed'),
   lane(TaskState.Archive, 'Archive',
     'Archived; out of the active workflow.',
-    'archive', '🗄️', 'lane-7-archive'),
+    'archive', 'archive', 'lane-7-archive'),
 ];
 
 /**
@@ -138,13 +134,13 @@ export const LANE_PRESENTATIONS: readonly LanePresentation[] = [
 const LANE_ALIASES: readonly LanePresentation[] = [
   lane('2-ready-intake', 'Preparation',
     'Orchestrator intake is preparing this card for pickup.',
-    'orchestrator-prep', '🛂', 'lane-2-ready'),
-  lane('4-review', 'Post Processing',
+    'orchestrator-prep', 'clipboard-check', 'lane-2-ready'),
+  lane('4-review', 'Auto review',
     'Automated review gates run here (orchestrator-owned).',
-    'auto-review', '🤖', 'lane-4-auto-review'),
+    'auto-review', 'scan-check', 'lane-4-auto-review'),
   lane('1b-needs-human-review', 'Human review',
     'Waiting for a human decision.',
-    'human-review', '👁️', 'lane-5-human-review'),
+    'human-review', 'eye', 'lane-5-human-review'),
 ];
 
 const BY_STATE: ReadonlyMap<string, LanePresentation> = new Map(
@@ -160,7 +156,7 @@ const BY_STATE: ReadonlyMap<string, LanePresentation> = new Map(
 function unknownLane(state: string): LanePresentation {
   const slug = state.replace(/^\d+[a-z]?-/, '').replace(/-/g, ' ').trim();
   const name = slug ? slug.charAt(0).toUpperCase() + slug.slice(1) : state;
-  return lane(state, name, `The task is in ${name.toLowerCase()}.`, 'unknown', '•', null);
+  return lane(state, name, `The task is in ${name.toLowerCase()}.`, 'unknown', 'circle', null);
 }
 
 /**
@@ -188,9 +184,9 @@ export function laneTone(state: string | null | undefined): LaneTone {
   return lanePresentation(state).tone;
 }
 
-/** The lane's emoji. */
-export function laneGlyph(state: string | null | undefined): string {
-  return lanePresentation(state).glyph;
+/** The name of the lane's line icon. */
+export function laneIcon(state: string | null | undefined): IconName {
+  return lanePresentation(state).icon;
 }
 
 /** Resolve a lane to its concept-doc topic, or `null` when none exists. */

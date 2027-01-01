@@ -10,12 +10,13 @@
                     [style.background]="pill.swatch"
                     aria-hidden="true"></span>
             }
+            @if (pill.icon; as icon) { <app-icon [name]="icon" /> }
             <span class="active-filters__label">{{ pill.label }}</span>
             <button type="button"
                     class="active-filters__remove"
                     data-testid="board-active-filter-remove"
                     [attr.aria-label]="'Remove filter ' + pill.label"
-                    [attr.title]="'Remove filter ' + pill.label"
+                    [appTooltip]="'Remove filter ' + pill.label"
                     (click)="removeFilter(pill)">
               <span aria-hidden="true">×</span>
             </button>

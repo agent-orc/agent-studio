@@ -1,0 +1,14 @@
+<div class="day" [class.day--large]="large()" [appChartPoints]="layout().marks.length">
+  <i class="passed" [style.width.px]="layout().passed"></i>
+  @for (mark of layout().marks; track $index) {
+    <div class="deadline" [class.deadline--later]="$index > 0" [style.left.px]="mark.left" [style.width.px]="mark.width"
+         [appChartPoint]="tips()[$index]" [appChartPointIndex]="$index" [appTooltipDelay]="0">
+      @if (mark.time) { <b data-chart-text>{{ mark.time }}</b> }
+      @if (mark.label) { <span data-chart-text>{{ mark.label }}</span> }
+      <i class="mark" [style.left.px]="mark.mark"></i>
+    </div>
+  }
+  <span class="below" data-chart-text [style.left.px]="layout().nowLeft">Now</span>
+  @if (chart().after && !layout().afterBelow) { <span class="below below--end" data-chart-text>{{ chart().after }}</span> }
+</div>
+@if (chart().after && layout().afterBelow) { <p class="after" data-chart-text>{{ chart().after }}</p> }

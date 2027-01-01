@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { captureDecisionSurface, detailedDecision, releaseDecision, stubDecisionDetail } from '../fixtures/decision-record';
 import { dismissDevErrorDialog, setTheme, type Theme } from '../helpers/theme';
 
 const TASK_ID = 'timeline-density-task';
@@ -204,6 +205,14 @@ async function stubApp(page: Page, activeEvent: () => (typeof EVENTS)[number]): 
     if (pathname === '/api/v1/studio/board') {
       return json(route, EMPTY_GROUPED);
     }
+    if (pathname.endsWith('/focus-graph')) {
+      return json(route, {
+        project: PROJECT, focus: url.searchParams.get('focus'), lineage: [],
+        nodes: [], edges: [], facets: { kinds: [], areas: [], states: [], owners: [] },
+        metric: { name: 'none', fromMs: null, untilMs: null }, budget: 50, budgetExceeded: false, hasRelations: false,
+      });
+    }
+    if (pathname === '/api/decision-records') return json(route, []);
     if (pathname === '/api/tasks/archive') return json(route, { items: [], total: 0 });
     const detailMatch = /^\/api\/v1\/projects\/[^/]+\/tasks\/([^/]+)$/.exec(pathname);
     if (detailMatch && (detailMatch[1] === TASK_KEY || detailMatch[1] === TASK_ID)) {
@@ -234,8 +243,9 @@ async function stubApp(page: Page, activeEvent: () => (typeof EVENTS)[number]): 
     }
     if (pathname === '/api/runner/global') return json(route, { mode: 'paused', activeProjects: [] });
     if (pathname === '/api/runner/links') return json(route, []);
-    if (pathname === '/api/v1/management/links'
-      || pathname === '/api/v1/management/remote-hosts') return json(route, []);
+    if (pathname === '/api/deploy/run-hosts'
+      || (pathname.startsWith('/api/v1/management/') && !pathname.endsWith('/credential-inventory'))) return json(route, []);
+    if (pathname === '/api/usage/cockpit') return json(route, { workspaceId: null, clis: [], cost: null });
     if (pathname === '/api/crash-recovery/pending') return json(route, { pending: [] });
     if (pathname === '/api/cli/quota') return json(route, { snapshots: [], ttlSeconds: 600 });
     if (pathname === '/api/cli/usage') return json(route, { items: [] });
@@ -280,6 +290,7 @@ async function stubApp(page: Page, activeEvent: () => (typeof EVENTS)[number]): 
     }
     if (/\/api\/bus\/[^/]+\/messages$/.test(pathname)) return json(route, []);
     if (pathname.includes('/screenshots')) return json(route, { screenshots: [] });
+    if (pathname === '/api/pipeline/accepted-integration-alert') return json(route, { active: false, items: [] });
     if (pathname.includes('/pipeline')) return json(route, null);
     if (pathname.includes('/session-events')) return json(route, { events: [], sessionChain: [] });
     if (pathname.includes('/claude-session')) return json(route, null);
@@ -387,3 +398,94 @@ for (const eventFixture of fixtures) {
     }
   });
 }
+
+test('shared decision record links from the card timeline in both themes', async ({ page }, testInfo) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await stubApp(page, () => ({
+    ...event('decision_decided', 'human:owner', 'Decided: Keep the existing checklist', { decisionId: releaseDecision.id }),
+    ts: releaseDecision.timeline[0].atUtc,
+  }));
+  await page.route(url => url.pathname === '/api/decision-records', route => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('place')).toBe('card');
+    expect(params.get('key')).toBe(TASK_KEY);
+    return route.fulfill({ json: [releaseDecision] });
+  });
+  await stubDecisionDetail(page, true);
+  await page.goto(`/#/tasks/${TASK_KEY}?view=timeline%3Aprotocol`, { waitUntil: 'commit' });
+  const timeline = page.getByTestId('timeline-tab');
+  const summary = timeline.getByTestId('decision-summary');
+  const link = summary.getByRole('link', { name: releaseDecision.id });
+  await expect(link).toBeVisible();
+  await expect(summary).toContainText('Keep the existing checklist');
+  await expect(summary).toContainText('Studio Owner');
+
+  for (const [size, width] of [['desktop', 1440], ['phone', 390]] as const) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      expect(await summary.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await captureDecisionSurface(timeline, testInfo,
+        `card-timeline-${size}-${theme}.png`);
+    }
+  }
+
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`#/decisions/${releaseDecision.id}$`));
+  await expect(page.getByRole('heading', { name: releaseDecision.question })).toBeVisible();
+  await expect(page.getByText(releaseDecision.reasons!)).toBeVisible();
+  await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
+  const detail = page.locator('app-decision-record-view');
+  const sourceTable = detail.getByRole('table', { name: 'Sources and influence' });
+  await expect(sourceTable.getByRole('row')).toHaveCount(4);
+  await expect(sourceTable).toContainText('Decisive');
+  await expect(sourceTable).toContainText('Cited');
+  await expect(sourceTable.getByText('Read', { exact: true })).toHaveCount(2);
+  await expect(detail.getByRole('heading', { name: 'Making' })).toBeVisible();
+  await expect(detail.getByRole('heading', { name: 'Waiting' })).toBeVisible();
+  await expect(detail.getByRole('heading', { name: 'Consequences' })).toBeVisible();
+  await expect(detail.getByRole('link', { name: 'review-round-2' })).toBeVisible();
+  await expect(detail.getByRole('heading', { name: 'Afterwards' })).toBeVisible();
+  await expect(detail.getByRole('link', { name: 'The frontend release checklist' })).toHaveAttribute('href', '#/magazine/installation/release-decision');
+  await expect(detail.getByLabel('New outcome')).toBeVisible();
+
+  for (const [size, width] of [['desktop', 1440], ['phone', 390]] as const) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      expect(await detail.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      const captureFrom = async (heading: string, suffix: string) => {
+        await detail.getByRole('heading', { name: heading, exact: true })
+          .evaluate(element => element.scrollIntoView({ block: 'start' }));
+        await captureDecisionSurface(page, testInfo, `detail-${size}-${theme}${suffix}.png`);
+      };
+      await detail.locator('header').evaluate(element => element.scrollIntoView({ block: 'start' }));
+      await captureDecisionSurface(page, testInfo, `detail-${size}-${theme}.png`);
+      if (width === 390) await captureFrom('Sources and influence', '-sources');
+      await captureFrom('Cost', '-cost');
+      if (width === 390) await captureFrom('Afterwards', '-afterwards');
+    }
+  }
+
+  const reason = 'Include manual screen-reader testing in the release checklist.';
+  await page.route(`**/api/decision-records/${releaseDecision.id}/override`, async route => {
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().postDataJSON()).toEqual({ expectedSteps: 2, choice: 'accepted', reason });
+    return route.fulfill({ json: {
+      ...detailedDecision, status: 'overridden', choice: 'accepted', reasons: reason,
+      timeline: [...detailedDecision.timeline, { atUtc: '2026-12-10T11:00:00Z',
+        kind: 'owner-override', status: 'overridden', choice: 'accepted', reasons: reason, deciders: [] }],
+    } });
+  });
+  await detail.getByLabel('New outcome').selectOption('accepted');
+  await detail.getByLabel('Reason').fill(reason);
+  await detail.getByRole('button', { name: 'Save override' }).click();
+  await expect(detail.getByText('Override saved.')).toBeVisible();
+  await expect(detail.getByText('Overridden', { exact: true })).toBeVisible();
+  await expect(detail.getByRole('region', { name: 'Decision flow' })).toContainText('Keep the existing checklist');
+  await expect(detail.getByRole('region', { name: 'Decision flow' })).toContainText(reason);
+  expect(errors).toEqual([]);
+});

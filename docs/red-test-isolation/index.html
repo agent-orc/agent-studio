@@ -330,16 +330,16 @@
 <body>
 <main class="article">
   <header class="page">
-    <p class="kicker">Concept · Delivery chain · Persona team</p>
+    <p class="kicker">Concept · Delivery chain · Team</p>
     <h1>Red test isolation</h1>
-    <p class="lede">A red test is a fact about that test and the code it covers, not about the whole integration branch. A small base suite still stops the line. Every other confirmed red test goes into a bounded quarantine, only the cards whose paths reach that test's area wait, and a line guardian in the persona team classifies the red, picks quarantine, revert or fix forward, and lifts the quarantine on evidence. The project-wide fallback after two hours of red goes away.</p>
+    <p class="lede">A red test is a fact about that test and the code it covers, not about the whole integration branch. A small base suite still stops the line. Every other confirmed red test goes into a bounded quarantine, only the cards whose paths reach that test's area wait, and a line guardian in the team classifies the red, picks quarantine, revert or fix forward, and lifts the quarantine on evidence. The project-wide fallback after two hours of red goes away.</p>
     <div class="meta">
       <span><b>Pattern</b> concept</span>
       <span><b>Status</b> decision-pending</span>
       <span><b>Phase</b> decision-ready</span>
       <span><b>Source card</b> AGT-3988</span>
       <span><b>As of</b> 23 November 2026, develop 801cf4ca9</span>
-      <span><b>Builds on</b> <a href="../dispatcher-personas/index.html">Dispatcher personas</a>, <a href="../persona-team/index.html">Persona team</a>, <a href="../operations/delivery-chain/index.html">Delivery chain</a> D4</span>
+      <span><b>Builds on</b> <a href="../dispatcher-personas/index.html">Dispatcher team members</a>, <a href="../persona-team/index.html">Team</a>, <a href="../operations/delivery-chain/index.html">Delivery chain</a> D4</span>
     </div>
   </header>
 <p class="cleanup-note"><strong>Status 6 December 2026:</strong> documented - all nine slices RT-1 to RT-9 are on develop (AGT-4002 to AGT-4010, audit AGT-4060); this Dossier stays the reference for quarantine, holds and the line guardian (AGT-4757).</p>
@@ -377,7 +377,7 @@
 
   <section id="paragraph">
     <h2><span class="number">02</span> In one paragraph</h2>
-    <p>Only build, prepare and the base suite stop the line: they answer whether the product still builds, starts and serves its main paths, and when one of them is confirmed red nothing but the repair integrates. Every other test that fails twice at the same SHA, in the same test environment, and is not explained by a flaky repeat, becomes a <em>held</em> quarantine. The test keeps running and is reported, but it no longer makes develop red. Instead, the cards whose changed paths reach the folders that test covers wait at integration, and so do the paths of the merge it is attributed to. Everything else keeps flowing. Develop shows "green, 1 quarantined". A repair card goes to the front of the project's Ready lane with a model chosen for its class. A held quarantine lasts 24 hours and may be renewed once while a repair is in progress. At most three are held per project. It is lifted when the test passes twice in a row on tips that contain the repair. Flaky and environment failures get a <em>report-only</em> quarantine that holds nothing and expires after seven days. The automatic switch of the whole project to pre-merge after two hours is removed. In its place there is a ladder of narrower steps, and the owner is asked at named points with a recommended answer. A new persona role, the line guardian, carries these decisions as pure rules in the decision library, with one bounded model call for ambiguous classifications, its own log and budget, and criteria the owner reviews it by. Attribution gets a control run at the last green SHA and a double run at each bisect point, because a single run at each point is how a flaky failure ends up blamed on the newest merge. One declared test envelope makes review, gate and post-merge runs see the same world, and every receipt records its fingerprint.</p>
+    <p>Only build, prepare and the base suite stop the line: they answer whether the product still builds, starts and serves its main paths, and when one of them is confirmed red nothing but the repair integrates. Every other test that fails twice at the same SHA, in the same test environment, and is not explained by a flaky repeat, becomes a <em>held</em> quarantine. The test keeps running and is reported, but it no longer makes develop red. Instead, the cards whose changed paths reach the folders that test covers wait at integration, and so do the paths of the merge it is attributed to. Everything else keeps flowing. Develop shows "green, 1 quarantined". A repair card goes to the front of the project's Ready lane with a model chosen for its class. A held quarantine lasts 24 hours and may be renewed once while a repair is in progress. At most three are held per project. It is lifted when the test passes twice in a row on tips that contain the repair. Flaky and environment failures get a <em>report-only</em> quarantine that holds nothing and expires after seven days. The automatic switch of the whole project to pre-merge after two hours is removed. In its place there is a ladder of narrower steps, and the owner is asked at named points with a recommended answer. A new team member role, the line guardian, carries these decisions as pure rules in the decision library, with one bounded model call for ambiguous classifications, its own log and budget, and criteria the owner reviews it by. Attribution gets a control run at the last green SHA and a double run at each bisect point, because a single run at each point is how a flaky failure ends up blamed on the newest merge. One declared test envelope makes review, gate and post-merge runs see the same world, and every receipt records its fingerprint.</p>
   </section>
 
   <section id="exists">
@@ -397,7 +397,7 @@
         <tr><td>Folder to test-project map</td><td>Configured <code>testExecution.folderToTestProjects</code> (<code>TestFolderMapping</code>), the generated map from <code>ProjectReference</code> closures (<code>GeneratedTestProjectMap</code>, AGT-3310) and post-merge's own prefix table <code>PostMergeRunPlan.Areas</code>. Their unit is a test project. <code>backend.Tests</code> is one project with 1,312 files and about 12,000 test methods.</td><td>The fallback scope when a failing test cannot be mapped more finely.</td></tr>
         <tr><td>Conflict record (AGT-3969)</td><td>One record per project, card, delivery SHA and integration tip, with conflicted files, the cards whose commits touched each file in the base-to-tip range and the resolution route. Read API with <code>topFiles</code> and <code>cardPairs</code>.</td><td>Revert independence (does a later merge touch the suspect's files) and the hold list of in-flight cards coupled to a suspect.</td></tr>
         <tr><td>Develop state display</td><td><code>DevelopStateIndicatorComponent</code> in the studio shell header polls <code>/api/develop-states</code> every 30 s and shows "Develop green", "Develop running" or "Develop red". Its row type has no flaky or quarantine field. Red and running render in the neutral text colour, because the two tokens it uses are not defined.</td><td>The surface RT-7 extends with the shared <code>&lt;app-status-indicator&gt;</code> (see <a href="#evidence">Evidence</a>).</td></tr>
-        <tr><td>Dispatcher and persona team</td><td>Dispatcher personas (AGT-3974) propose <code>dispatch.hold</code> with a reason code, at most 24 hours. The persona team has T1 and T2 tiers, <code>PersonaLogEntryV1</code> and the budget ledger. The reliability engineer persona observes red batches and must never retry or requeue anything.</td><td>The role frame, the hold operation and the log format for the line guardian.</td></tr>
+        <tr><td>Dispatcher and team</td><td>Dispatcher team members (AGT-3974) propose <code>dispatch.hold</code> with a reason code, at most 24 hours. The team has T1 and T2 tiers, <code>TeamMemberLogEntryV1</code> and the budget ledger. The reliability engineer team member observes red batches and must never retry or requeue anything.</td><td>The role frame, the hold operation and the log format for the line guardian.</td></tr>
       </tbody>
     </table>
   </section>
@@ -553,7 +553,7 @@
   <section id="guardian">
     <h2><span class="number">09</span> Line guardian</h2>
     <h3>Why a separate role</h3>
-    <p>The dispatcher decides which Ready card starts and what runs alongside what, based on forecasts and the conflict ledger. Triage decides what a red result means, based on run receipts, envelopes and bisect points. The two have different facts, different rights and different criteria. Putting triage into the dispatcher would make one persona responsible both for avoiding conflicts and for judging tests, and the owner could not tell from its numbers which of the two it did well. The two roles meet in one place: the guardian writes typed holds, and every dispatcher persona must honour them as hard constraints.</p>
+    <p>The dispatcher decides which Ready card starts and what runs alongside what, based on forecasts and the conflict ledger. Triage decides what a red result means, based on run receipts, envelopes and bisect points. The two have different facts, different rights and different criteria. Putting triage into the dispatcher would make one team member responsible both for avoiding conflicts and for judging tests, and the owner could not tell from its numbers which of the two it did well. The two roles meet in one place: the guardian writes typed holds, and every dispatcher team member must honour them as hard constraints.</p>
     <h3>Charter</h3>
     <div class="box"><p><b>Line guardian.</b> Keep develop usable. When a test turns red, find out within minutes whether it is flaky, the environment, a real regression or a wrong attribution. Isolate it so that only the cards that can affect it wait. Put the repair first with the right model. Lift the isolation on evidence. Explain every decision. Never change test or product code yourself. Never move a card out of Auto Review, Human Review or Completed. Never reopen a completed card. Never change a project's testing strategy. Never quarantine a base test or exceed the cap without an owner grant.</p></div>
     <h3>How it runs</h3>
@@ -587,7 +587,7 @@
       </tbody>
     </table>
     <h3>Budget and log</h3>
-    <p>The rules cost no tokens. Model work is capped at one classification per incident (about 8,000 tokens) and 60,000 tokens a week per project. Compute for confirmation, control and bisect runs is capped at 90 core-minutes per incident and 600 per week per project, counted from the receipts. When the compute cap is reached, the incident stays held and the owner is asked. Every decision writes one entry with the fields of <code>PersonaLogEntryV1</code>: decision id, rule and revision, facts digest (run id, SHA, test, fingerprint), class and confidence, actions, held cards, lift condition, and a templated reason of at most 280 characters. Every incident gets one feed item when it closes.</p>
+    <p>The rules cost no tokens. Model work is capped at one classification per incident (about 8,000 tokens) and 60,000 tokens a week per project. Compute for confirmation, control and bisect runs is capped at 90 core-minutes per incident and 600 per week per project, counted from the receipts. When the compute cap is reached, the incident stays held and the owner is asked. Every decision writes one entry with the fields of <code>TeamMemberLogEntryV1</code>: decision id, rule and revision, facts digest (run id, SHA, test, fingerprint), class and confidence, actions, held cards, lift condition, and a templated reason of at most 280 characters. Every incident gets one feed item when it closes.</p>
     <h3>How the owner reviews it</h3>
     <table>
       <thead><tr><th>Criterion</th><th>Measured as</th><th>Target</th><th>Weight</th></tr></thead>
@@ -719,7 +719,7 @@
         <tr><td><b>RT-D5</b> Who lifts, on what evidence</td><td>A only the owner; B the guardian on two consecutive passes on tips that contain the repair, the owner at any time; C on expiry</td><td><b>B.</b> The evidence is mechanical; a relapse within 7 days goes to the owner.</td></tr>
         <tr><td><b>RT-D6</b> Scope of the hold</td><td>A the test project; B covering folders plus confirmed suspect paths, test project as fallback; C suspect paths only (today)</td><td><b>B.</b> A median of 15 % against 72 % of last week's integrations, and not wrong when the attribution is wrong.</td></tr>
         <tr><td><b>RT-D7</b> What replaces the two-hour fallback</td><td>A keep it with the AGT-3983 lane fact; B per-incident ladder, owner asked at named points, no automatic project-wide step; C automatic switch to <code>balanced</code></td><td><b>B.</b> The fallback stopped all integration overnight for four non-regressions.</td></tr>
-        <tr><td><b>RT-D8</b> Form of the triage role</td><td>A a dispatcher persona strategy; B a separate line guardian role whose holds the dispatcher honours; C the reliability engineer reports and the owner triages</td><td><b>B.</b> Different facts, rights and criteria; one clean hand-over through typed holds.</td></tr>
+        <tr><td><b>RT-D8</b> Form of the triage role</td><td>A a dispatcher team member strategy; B a separate line guardian role whose holds the dispatcher honours; C the reliability engineer reports and the owner triages</td><td><b>B.</b> Different facts, rights and criteria; one clean hand-over through typed holds.</td></tr>
         <tr><td><b>RT-D9</b> Attribution protocol</td><td>A one run per bisect point (today); B a control run at the last green SHA, two runs per point, stop on mixed results, build only the failing test project; C a linear scan of every candidate</td><td><b>B.</b> It removes the newest-merge bias at a bounded cost.</td></tr>
         <tr><td><b>RT-D10</b> Environment parity</td><td>A fix differences as they appear; B one test envelope (allowlist, worker cgroup, processor count) with a fingerprint on every receipt and a canary; C containers for every test command</td><td><b>B.</b> It removes this week's three differences; C stays possible later.</td></tr>
         <tr><td><b>RT-D11</b> Develop state display</td><td>A red, green, running (today); B green with a quarantined count, red only on a line stop, an isolated-tests panel; C a light per area</td><td><b>B.</b> It says what is true without a new colour system.</td></tr>
@@ -731,7 +731,7 @@
 
   <section id="slices">
     <h2><span class="number">16</span> Slices</h2>
-    <p>Nine slices. Slices in the same area never run at the same time, and the <code>dependsOn</code> edges in <code>workbench.json</code> enforce this. RT-7 (frontend) may run alongside RT-5 and RT-6, and RT-8 (personas) alongside RT-6.</p>
+    <p>Nine slices. Slices in the same area never run at the same time, and the <code>dependsOn</code> edges in <code>workbench.json</code> enforce this. RT-7 (frontend) may run alongside RT-5 and RT-6, and RT-8 (team members) alongside RT-6.</p>
     <table>
       <thead><tr><th>Slice</th><th>Area</th><th>Depends on</th><th>Delivers</th></tr></thead>
       <tbody>
@@ -742,8 +742,8 @@
         <tr><td>RT-5</td><td><code>runner/RemoteIntegrationDaemon.cs</code>, merge path, gate quarantine reading</td><td>RT-3, RT-4</td><td>Hold on covering folders, revert independence by file overlap, one quarantine source for gate and review</td></tr>
         <tr><td>RT-6</td><td>Gate runner, review workspace, post-merge envelope</td><td>RT-5</td><td>One test envelope, fingerprints on review and gate receipts, canary in the base suite</td></tr>
         <tr><td>RT-7</td><td><code>frontend/</code></td><td>RT-4</td><td>Develop state with count and line stop, isolated-tests panel, Needs you items</td></tr>
-        <tr><td>RT-8</td><td><code>backend/Features/Personas/</code>, <code>backend/Policies/personas/</code></td><td>RT-5</td><td>Line guardian role, rights, budget, log, model classification, shadow mode</td></tr>
-        <tr><td>RT-9</td><td>Persona projection and persona page</td><td>RT-7, RT-8</td><td>Criteria, weighted value, weekly report, shadow comparison, switch to live</td></tr>
+        <tr><td>RT-8</td><td><code>backend/Features/TeamMembers/</code>, <code>backend/Policies/team-members/</code></td><td>RT-5</td><td>Line guardian role, rights, budget, log, model classification, shadow mode</td></tr>
+        <tr><td>RT-9</td><td>Team member projection and team member page</td><td>RT-7, RT-8</td><td>Criteria, weighted value, weekly report, shadow comparison, switch to live</td></tr>
       </tbody>
     </table>
   </section>
@@ -757,7 +757,7 @@
       <li>RT-9, AGT-4010: implemented RT-D13 B, six weekly project criteria,
         min-max comparison with the applied baseline, configurable weights
         25/20/20/15/10/10 in table order, guardian-v1 report download and the
-        persona review section. The owner sees shadow disagreements, their
+        team member review section. The owner sees shadow disagreements, their
         later evidenced outcomes and the live authority control. Missing
         receipts and counterfactual outcomes remain explicitly unmeasured.
         Reporting conventions: UTC Monday weeks, interpolated p50/p95,

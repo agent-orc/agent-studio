@@ -203,6 +203,9 @@ public sealed class TaskFailureContinuationService
             failed?.VerdictSummary ?? string.Empty,
             ReadEvidenceExcerpt(job.FolderPath, failed?.EvidenceRef),
         }.Where(value => !string.IsNullOrWhiteSpace(value)));
+        var gateStep = FailedGateStep(steps, failed, subject);
+        var failedStage = IntegrationGateReceipts.ReadFailedStage(job.FolderPath, failed?.EvidenceRef)
+            ?? IntegrationGateReceipts.ReadFailedStage(job.FolderPath, gateStep?.EvidenceRef);
         var prompt = IntegrationContinuationPrompt.Build(
             job.Key ?? job.Id,
             subject?.ResultRef ?? status?.DeliveryRef,
@@ -213,7 +216,8 @@ public sealed class TaskFailureContinuationService
             evidence,
             integrationTip: integrationTip,
             evidenceRef: failed?.EvidenceRef,
-            gateEvidence: GateReasonExcerpt(FailedGateStep(steps, failed, subject)));
+            gateEvidence: GateReasonExcerpt(gateStep),
+            failedStage: failedStage);
         return (stage, reason, DeliveryFailureEvidence.Append(job.FolderPath, prompt));
     }
 

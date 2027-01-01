@@ -60,24 +60,42 @@ public sealed class RunTimeStore
         var firstDay = from is null ? (DateTime?)null : DayOf(from.Value);
         var lastDay = DayOf(to);
         var latest = new Dictionary<string, RunTimeBreakdown>(StringComparer.Ordinal);
-        foreach (var path in Directory.EnumerateFiles(_root, "*.jsonl"))
+        foreach (var (day, file) in StoredDays())
         {
-            if (!DateTime.TryParseExact(Path.GetFileNameWithoutExtension(path), "yyyy-MM-dd", CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var day))
-                continue;
             if (firstDay is not null && day < firstDay.Value || day > lastDay) continue;
-            foreach (var row in ReadFile(path))
-            {
-                if (from is not null && row.StartedAt < from.Value || row.StartedAt >= to) continue;
-                var key = Key(row.Kind, row.AttemptId);
-                if (!latest.TryGetValue(key, out var existing) || row.ComputedAt >= existing.ComputedAt)
-                    latest[key] = row;
-            }
+            Collect(file.FullName, from, to, latest);
         }
         return latest.Values.ToList();
     }
 
-    private IReadOnlyList<RunTimeBreakdown> ReadFile(string path)
+    internal IReadOnlyList<RunTimeBreakdown> ReadDay(DateTime day)
+    {
+        var latest = new Dictionary<string, RunTimeBreakdown>(StringComparer.Ordinal);
+        Collect(PathFor(day), day, day.AddDays(1), latest, cache: false);
+        return latest.Values.ToList();
+    }
+
+    private void Collect(string path, DateTime? from, DateTime to, Dictionary<string, RunTimeBreakdown> latest, bool cache = true)
+    {
+        foreach (var row in ReadFile(path, cache))
+        {
+            if (from is not null && row.StartedAt < from.Value || row.StartedAt >= to) continue;
+            var key = Key(row.Kind, row.AttemptId);
+            if (!latest.TryGetValue(key, out var existing) || row.ComputedAt >= existing.ComputedAt)
+                latest[key] = row;
+        }
+    }
+
+    internal IEnumerable<(DateTime Day, FileInfo File)> StoredDays()
+    {
+        if (!Directory.Exists(_root)) yield break;
+        foreach (var path in Directory.EnumerateFiles(_root, "*.jsonl"))
+            if (DateTime.TryParseExact(Path.GetFileNameWithoutExtension(path), "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var day))
+                yield return (day, new FileInfo(path));
+    }
+
+    private IReadOnlyList<RunTimeBreakdown> ReadFile(string path, bool cache)
     {
         var info = new FileInfo(path);
         var stamp = (info.Length, info.LastWriteTimeUtc.Ticks);
@@ -100,7 +118,7 @@ public sealed class RunTimeStore
                 }
             }
         }
-        _memo[path] = (stamp, rows);
+        if (cache) _memo[path] = (stamp, rows);
         return rows;
     }
 

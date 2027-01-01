@@ -1,3 +1,4 @@
+using AgentRunner.Execution;
 using AgentRunner.WorkContainers;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
@@ -161,6 +162,15 @@ public sealed class RemoteReviewExecutor
         _workspaceNamespace = slot.Claim.Lease!.ResourceNamespace;
         lock (_slotGate) _slot = slot;
     }
+
+    /// <summary>AGT-5038: the review attempt names its executor and capability before the worker starts.</summary>
+    private async Task RecordExecutionChoiceAsync(ReviewLeaseDto lease, CancellationToken ct)
+        => await new AttemptExecutionChoiceRecorder(_options.StateDir, _log).RecordBeforeLaunchAsync(
+            AttemptExecutionRoles.Review, new AttemptExecutionKey(lease.AttemptId, lease.LeaseId, lease.Fence),
+            chosenAt => AttemptExecutionChoices.ForDaemonWorker(AttemptContainmentCapability.Decide(_options), chosenAt),
+            (choice, token) => _client.RecordReviewExecutionChoiceAsync(lease.AttemptId,
+                new AttemptExecutionChoiceRequest(lease.ExecutorId, lease.InstanceId, lease.LeaseId, lease.Fence, choice),
+                token), ct);
 
     /// <summary>
     /// Persists a phase transition together with whatever write authority the
@@ -409,12 +419,17 @@ public sealed class RemoteReviewExecutor
             }
 
             var attached = DurableReviewProcess.Attach(slot);
+            await using var memoryThrottle = WorkerMemoryThrottleWatch.Start(
+                () => WorkerMemorySubject.From(slot.WorkerDirectory, slot.ProcessId, slot.ProcessStartedAtUtc),
+                slot.AttemptId, _options, _log,
+                line => ReviewWorkerMemoryEvidence.Append(slot.WorkerDirectory, line, _clock.GetUtcNow()));
             while (true)
             {
                 ThrowIfAuthorityLost();
                 var result = attached.ReadResult();
                 if (result is not null)
                 {
+                    await memoryThrottle.DisposeAsync();
                     slot = SaveSlot(slot with { Phase = "finalizing" });
                     return await FinalizeResultAsync(slot, workspace, result, shutdown);
                 }
@@ -446,6 +461,7 @@ public sealed class RemoteReviewExecutor
                         attached = DurableReviewProcess.Attach(slot);
                         continue;
                     }
+                    await memoryThrottle.DisposeAsync();
                     return await FinalizeInfrastructureAsync(
                         slot,
                         workspace,
@@ -502,6 +518,7 @@ public sealed class RemoteReviewExecutor
                 DurableReviewProcess? process = null;
                 try
                 {
+                    await RecordExecutionChoiceAsync(_authority.Lease, shutdown);
                     await _authorityOperationGate.WaitAsync(shutdown);
                     try
                     {
@@ -770,10 +787,15 @@ public sealed class RemoteReviewExecutor
         return WorkerCgroup.TryReleaseReviewFor(slot.WorkerDirectory, slot.Claim.PhysicalGrant, _log, out leftovers);
     }
 
-    private bool ReportWorkerEnvelope(PersistedReviewSlot slot)
+    private bool ReportWorkerEnvelope(ref PersistedReviewSlot slot)
     {
         var envelope = WorkerResourceEnvelope.FromOptions(_options);
         var observation = WorkerCgroup.ObserveWorker(slot.WorkerDirectory, slot.ProcessId);
+        // Freeze the optional wire field before cleanup. Reattachment must replay
+        // exactly the same payload even if cleanup stopped halfway through.
+        if (slot.ReportSubmissionAttempts == 0 && slot.WorkerResources is null
+            && observation.Usage?.Measurement is { } resources)
+            slot = SaveSlot(slot with { WorkerResources = resources });
         // AGT-2868: releasing the cgroup kills the test fixtures, dev servers,
         // and watchers a review plan left running, so the count is taken before
         // the line is composed.
@@ -796,7 +818,8 @@ public sealed class RemoteReviewExecutor
         ThrowIfAuthorityLost();
         if (failureClassification == "DiskFull")
             await RunnerDiskAdmission.WaitForRecoveryAsync(_options, _log, ct);
-        if (!ReportWorkerEnvelope(slot)) return 3;
+        if (!ReportWorkerEnvelope(ref slot)) return 3;
+        evidence = ReviewWorkerMemoryEvidence.Attach(evidence, slot.WorkerDirectory, _log);
         if (failureClassification is not null)
         {
             var capabilityLease = _authority.Lease;
@@ -885,6 +908,7 @@ public sealed class RemoteReviewExecutor
                     SkippedAspects: slot.Claim.Subject?.Plan.SkippedAspects,
                     SuiteSelection: SuiteCoverage(slot.Claim.Subject?.Plan.SuiteSelection, evidence.Commands))
                 {
+                    WorkerResources = slot.WorkerResources,
                     TargetMergeConflict = evidence.TargetMergeConflict,
                     VerifyReuse = ReviewVerifyReceiptPolicy.Summarize(evidence.Commands),
                 });
@@ -984,7 +1008,8 @@ public sealed class RemoteReviewExecutor
                             slot,
                             workspace,
                             action,
-                            taskServer);
+                            taskServer,
+                            settle: ReviewReportSubmissionPolicy.SettlesWithInfrastructureReport(action));
                     }
 
                     delay = authorityAdvanced || authorityRecovered || reduce
@@ -1122,10 +1147,14 @@ public sealed class RemoteReviewExecutor
         PersistedReviewSlot slot,
         RemoteReviewWorkspace workspace,
         ReviewReportSubmissionAction action,
-        TaskServerException? exception)
+        TaskServerException? exception,
+        bool settle = false)
     {
         var classification = ReviewReportSubmissionPolicy.TerminalClassification(action);
         var age = DateTime.UtcNow - (slot.ReportPendingSinceUtc ?? slot.UpdatedAtUtc);
+        // AGT-5336: settle the attempt before its workspace goes, so the
+        // host-failure budget decides the retry instead of the lease timer.
+        var settled = settle && await SettleRejectedReportAsync(slot, workspace, action);
         var removed = false;
         try
         {
@@ -1150,7 +1179,9 @@ public sealed class RemoteReviewExecutor
             $"code={exception?.ErrorCode ?? "none"} " +
             $"submissionAttempts={slot.ReportSubmissionAttempts} " +
             $"ageSeconds={Math.Max(0, age.TotalSeconds):0} " +
-            $"cleanup={(removed ? "removed" : "pending")}");
+            $"cleanup={(removed ? "removed" : "pending")} settled={settled.ToString().ToLowerInvariant()}");
+        if (settled && removed)
+            await RecordSettledCleanupAsync(slot.AttemptId);
         if (removed)
         {
             ReapSlot(slot);
@@ -1161,6 +1192,102 @@ public sealed class RemoteReviewExecutor
         else
             SaveSlot(slot with { Phase = "terminal-cleanup-pending" });
         return 3;
+    }
+
+    /// <summary>
+    /// Posts the short ReviewInfra report that settles an attempt whose own
+    /// report the server refused for good or never took. It carries no command
+    /// evidence, only the reason. A refusal of this report leaves the lease
+    /// timer as before. The caller still holds
+    /// <see cref="_authorityOperationGate"/>, so the lease cannot be re-fenced
+    /// between this report and the cleanup; that also pauses the heartbeat,
+    /// which is why transient failures get only a few short retries.
+    /// </summary>
+    private async Task<bool> SettleRejectedReportAsync(
+        PersistedReviewSlot slot,
+        RemoteReviewWorkspace workspace,
+        ReviewReportSubmissionAction action)
+    {
+        var classification = ReviewReportSubmissionPolicy.TerminalClassification(action);
+        var summary = ReviewReportSubmissionPolicy.SettlementSummary(
+            action, slot.LastReportStatusCode, slot.LastReportErrorCode, slot.LastReportError);
+        var subject = slot.Claim.Subject!;
+        for (var failures = 1; ; failures++)
+        {
+            try
+            {
+                var lease = _authority.Lease;
+                var report = await _client.ReportReviewAsync(
+                    slot.AttemptId,
+                    new ReviewReportRequest(
+                        lease.ExecutorId,
+                        lease.InstanceId,
+                        lease.LeaseId,
+                        lease.Fence,
+                        $"review-report-settlement:{slot.AttemptId}:{lease.Fence}",
+                        "ReviewInfra",
+                        classification,
+                        summary,
+                        InfrastructureEvidence(workspace, subject, _workspaceNamespace, classification).Workspace,
+                        workspace.EnvironmentEvidence(lease, DurableReviewProcess.Provenance(slot)),
+                        [],
+                        [],
+                        [],
+                        AuthorityEpoch: lease.AuthorityEpoch,
+                        BriefSha256: subject.Plan.BriefSha256)
+                    {
+                        WorkerResources = slot.WorkerResources,
+                    },
+                    CancellationToken.None);
+                _log(
+                    $"review-report-settled attempt={slot.AttemptId} classification={report.FailureClassification} " +
+                    $"outcome={report.Outcome} retry={report.RetryScheduled} taskState={report.TaskState}");
+                return true;
+            }
+            catch (Exception exception)
+            {
+                var taskServer = exception as TaskServerException;
+                var status = taskServer?.StatusCode;
+                var code = taskServer?.ErrorCode;
+                var transportFailure = exception is HttpRequestException or TaskCanceledException;
+                if (ReviewReportSubmissionPolicy.Decide(status, code, transportFailure)
+                        != ReviewReportSubmissionAction.Retry
+                    || failures >= ReviewReportSubmissionPolicy.MaxSettlementAttempts)
+                {
+                    _log(
+                        $"review-report-settlement-failed attempt={slot.AttemptId} classification={classification} " +
+                        $"status={status?.ToString() ?? "transport"} code={code ?? "none"} failures={failures}: " +
+                        ReviewFailureText.Shorten(exception.Message, 500));
+                    return false;
+                }
+            }
+            await Task.Delay(ReportRetryDelayOverride?.Invoke(failures)
+                             ?? ReviewReportSubmissionPolicy.SettlementRetryDelay);
+        }
+    }
+
+    private async Task RecordSettledCleanupAsync(string attemptId)
+    {
+        try
+        {
+            var lease = _authority.Lease;
+            var cleanup = await _client.CleanupReviewAsync(
+                attemptId,
+                new ReviewCleanupRequest(
+                    lease.ExecutorId,
+                    lease.InstanceId,
+                    lease.LeaseId,
+                    lease.Fence,
+                    $"review-cleanup:{attemptId}:{lease.Fence}",
+                    true,
+                    AuthorityEpoch: lease.AuthorityEpoch),
+                CancellationToken.None);
+            _log($"review cleanup recorded attempt={attemptId} status={cleanup.Status} retry={cleanup.RetryScheduled}");
+        }
+        catch (Exception exception)
+        {
+            _log($"review cleanup report rejected attempt={attemptId}: {exception.Message}");
+        }
     }
 
     private async Task<bool> CleanupWorkspaceAsync(
@@ -1237,6 +1364,7 @@ public sealed class RemoteReviewExecutor
     {
         var lease = _authority.Lease;
         var sequence = Interlocked.Increment(ref _renewSequence);
+        var activity = ReviewCodexActivity.Read(_slot.WorkerDirectory);
         var renewed = await _client.RenewReviewLeaseAsync(
             lease.AttemptId,
             new ReviewLeaseRenewRequest(
@@ -1246,7 +1374,8 @@ public sealed class RemoteReviewExecutor
                 lease.Fence,
                 $"review-renew:{lease.AttemptId}:{lease.Fence}:{_client.RunnerInstanceId}:{sequence}",
                 ttlSeconds,
-                AuthorityEpoch: lease.AuthorityEpoch),
+                AuthorityEpoch: lease.AuthorityEpoch,
+                CodexSteps: activity.Steps, CodexWaitingSteps: activity.Waiting),
             ct);
         if (exactContainerAuthority && (!SameAuthority(lease, renewed) || lease.AttemptId != renewed.AttemptId
             || lease.SubjectId != renewed.SubjectId || lease.HostId != renewed.HostId))

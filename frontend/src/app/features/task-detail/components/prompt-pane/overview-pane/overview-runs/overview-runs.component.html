@@ -86,7 +86,9 @@
             @if (row.tokens; as tokens) {
               <span class="overview-runs__fact overview-runs__fact--numeric overview-runs__tokens">
                 <span class="overview-runs__label">Pipeline usage</span>
-                <span data-testid="overview-run-tokens">{{ tokens }}</span>
+                <span class="overview-runs__inspect" data-testid="overview-run-tokens" tabindex="0"
+                      [attr.aria-label]="'Pipeline usage of run ' + row.record.index + ': ' + tokens"
+                      [appHoverInspector]="row.inspector">{{ tokens }}</span>
               </span>
             }
 

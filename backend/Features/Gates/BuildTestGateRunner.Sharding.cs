@@ -7,16 +7,22 @@ namespace AgentStudio.Gates;
 internal sealed record GateShardContext(
     GateShardPart? Part,
     GateShardTimingSnapshot? Timings,
-    Func<int, CancellationToken, Task<GateShardLanes>> AcquireLanes)
+    Func<int, CancellationToken, Task<GateShardLanes>> AcquireLanes,
+    Func<CancellationToken, Task<GateShardLanes>> AcquireFullGateCapacity)
 {
     /// <summary>A secondary host part runs builds and its own shards; part 0 runs everything else.</summary>
     public bool IsSecondary => Part is { IsPrimary: false };
 }
 
 /// <summary>Parallel lanes for one sharded suite step: the gate's own slot plus borrowed free slots.</summary>
-internal sealed class GateShardLanes(int count, IReadOnlyList<IDisposable> borrowed) : IDisposable
+internal sealed class GateShardLanes(int count, IReadOnlyList<IDisposable> borrowed, int? processors = null,
+    GateFullCheckShare? share = null) : IDisposable
 {
     public int Count { get; } = count;
+    public int? Processors { get; } = processors;
+
+    /// <summary>The full-check share behind <see cref="Processors"/>; null for shard lanes and hermetic runs.</summary>
+    public GateFullCheckShare? Share { get; } = share;
 
     public void Dispose()
     {
@@ -37,7 +43,11 @@ internal static class GateHostCapacity
     {
         try
         {
-            return ParseOnlineCpus(File.ReadAllText("/sys/devices/system/cpu/online"));
+            var online = ParseOnlineCpus(File.ReadAllText("/sys/devices/system/cpu/online"));
+            // A worker can be placed inside a smaller CPU affinity mask.
+            var affinity = File.ReadLines("/proc/self/status").FirstOrDefault(line =>
+                line.StartsWith("Cpus_allowed_list:", StringComparison.Ordinal));
+            return affinity is null ? online : Math.Min(online, ParseOnlineCpus(affinity.Split(':', 2)[1]));
         }
         catch (IOException exception)
         {
@@ -95,7 +105,37 @@ public sealed partial class BuildTestGateRunner
         return new GateShardContext(
             request.Sharding?.Part,
             request.Sharding?.Timings,
-            (runnable, ct) => AcquireShardLanesAsync(slots, runnable, request.DurationClass, ct));
+            (runnable, ct) => AcquireShardLanesAsync(slots, runnable, request.DurationClass, ct),
+            ct => AcquireFullGateCapacityAsync(slots, request, ct));
+    }
+
+    // A gate owns its admission slot for the whole run. Borrow only slots
+    // that are free now, and release them at the next phase boundary. Include
+    // the dedicated integration lane in the host-wide processor partition.
+    // AGT-5342: the share is every processor no other admitted check holds,
+    // counted again at each phase boundary.
+    private async Task<GateShardLanes> AcquireFullGateCapacityAsync(
+        int slots, BuildTestGateRequest request, CancellationToken ct)
+    {
+        if (_machineGateMode == BuildTestMachineGateMode.BypassForHermeticTest)
+            return new GateShardLanes(_hermeticShardLanes, [], null);
+
+        var cores = GateHostCapacity.OnlineCores();
+        var borrowed = await _machineSlots.TryAcquireFreeAsync(slots, slots, ct,
+            request.DurationClass, request.ReserveBatchSlot).ConfigureAwait(false);
+        try
+        {
+            // The probe sees this gate's own share and its borrowed slots as held.
+            var held = await _machineSlots.CountHeldAsync(slots, ct).ConfigureAwait(false);
+            var share = GateFullSuiteSchedule.Share(cores, slots, borrowed.Count,
+                Math.Max(0, held - 1 - borrowed.Count));
+            return new GateShardLanes(1 + borrowed.Count, borrowed, share.Processors, share);
+        }
+        catch
+        {
+            foreach (var lease in borrowed) lease.Dispose();
+            throw;
+        }
     }
 
     private async Task<GateShardLanes> AcquireShardLanesAsync(int slots, int runnable,
@@ -174,7 +214,10 @@ public sealed partial class BuildTestGateRunner
             .ToArray();
         var startedAt = DateTimeOffset.UtcNow;
         var stepClock = Stopwatch.StartNew();
-        using var lanes = await context.AcquireLanes(Math.Max(1, runnable.Length), ct).ConfigureAwait(false);
+        var stageProcessors = ActiveProcessors.Value;
+        using var lanes = stageProcessors is { } cores
+            ? new GateShardLanes(Math.Clamp(runnable.Length, 1, cores), [])
+            : await context.AcquireLanes(Math.Max(1, runnable.Length), ct).ConfigureAwait(false);
         output.AppendLine(
             $"# test shards: suite={planned.Suite.Id} shards={plan.Count} count-source={plan.CountSource} " +
             $"strategy={plan.Strategy} plan={plan.Digest} lanes={lanes.Count} " +
@@ -188,6 +231,8 @@ public sealed partial class BuildTestGateRunner
         {
             async Task LaneAsync(int lane)
             {
+                if (stageProcessors is { } processors)
+                    ActiveProcessors.Value = processors / lanes.Count + (lane < processors % lanes.Count ? 1 : 0);
                 while (true)
                 {
                     var position = Interlocked.Increment(ref next);
@@ -337,7 +382,10 @@ public sealed partial class BuildTestGateRunner
         // A crashed test host or aborted run never passes, whatever its exit code says.
         if (GateShardRunChecks.Abort(report, processOutput) is { } abort)
             return Infrastructure(BuildTestGateFailureKind.Environment, GateShardDetails.TestRunAborted, $"test run aborted ({abort})");
-        if (report is null && (green || parsedFailures.Count == 0))
+        // No later branch can classify a null report: it always falls through to
+        // FailuresConfirmed, which is vacuously false without a TRX. A console line
+        // that happens to match the failure regex must not anchor a Code verdict.
+        if (report is null)
             return Infrastructure(BuildTestGateFailureKind.Environment, GateShardDetails.NoTestReport,
                 "no TRX report proves which tests ran or failed");
         if (report is { Counts.Total: 0 }
@@ -377,7 +425,7 @@ public sealed partial class BuildTestGateRunner
         // suite's own command is the base, so the re-run carries no shard filter.
         var decision = GateFlakyRerunPolicy.Decide(
             command.Kind, kind, command.Command, processOutput,
-            Remaining(budget.Limit, gateClock.Elapsed, allowExhausted: true));
+            budget.Remaining(gateClock.Elapsed));
         shardOutput.AppendLine(
             $"# flaky re-run decision: {decision.Reason} " +
             $"failed={(decision.FailedTests.Count == 0 ? "none" : string.Join(", ", decision.FailedTests))}");

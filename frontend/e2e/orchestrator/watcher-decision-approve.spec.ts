@@ -150,7 +150,8 @@ test('Watcher Decision entry: approve moves the recommendation into a captured d
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   await dismissDevErrorDialog(page);
 
-  await page.getByTestId('studio-ab-activity').click();
+  await page.getByTestId('studio-nav-overview').click();
+  await page.getByTestId('studio-view-tab-feed').click();
   await expect(page).toHaveURL(/#\/feed$/);
 
   const entry = page.getByTestId('orchestrator-feed-entry').first();
@@ -183,7 +184,8 @@ test('Watcher Decision entry: reject requires a reason before it can be submitte
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   await dismissDevErrorDialog(page);
 
-  await page.getByTestId('studio-ab-activity').click();
+  await page.getByTestId('studio-nav-overview').click();
+  await page.getByTestId('studio-view-tab-feed').click();
   await page.getByTestId('orchestrator-feed-entry').first().click();
   await expect(page.getByTestId('watcher-decision-panel')).toBeVisible();
 

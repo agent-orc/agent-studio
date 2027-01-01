@@ -1,0 +1,116 @@
+{
+ "schemaVersion": "team-member-spend/v1",
+ "status": "concept (AGT-5158); proposed central table, would live at backend/Policies/team-member-spend.v1.json",
+ "description": "Spend profiles a team member descriptor names with attributes.spend. Studio resolves the profile to a model set, a thinking ceiling and a token envelope per output kind, and enforces them when it builds the call and when it accepts the completion.",
+ "profiles": [
+  {
+   "id": "frugal",
+   "title": "Frugal",
+   "modelSet": [
+    {
+     "model": "gpt-6-luna",
+     "thinking": "medium"
+    },
+    {
+     "model": "claude-haiku-5-5",
+     "thinking": "low"
+    }
+   ],
+   "selection": "Same selector as team member categories: host acceptance, fresh quota, then release date and list price. Only models of the set are eligible.",
+   "fallback": {
+    "category": "Balanced",
+    "thinking": "low",
+    "keepsEnvelope": true,
+    "recorded": "the report shows the fallback model in its provenance line"
+   },
+   "thinkingCeiling": "medium",
+   "callsPerOutput": 1,
+   "tools": "none; facts are in the prompt (EvidenceOnly lease)",
+   "envelopes": {
+    "deploy-report": {
+     "inputTokens": 8000,
+     "outputTokens": 2500
+    },
+    "short": {
+     "inputTokens": 5000,
+     "outputTokens": 800
+    },
+    "default": {
+     "inputTokens": 6000,
+     "outputTokens": 1000
+    }
+   },
+   "onEnvelopeOverrun": "short: the host drops older releases, unchanged rows and the previous notes from the input, asks for summary and the most severe risk only, and caps output at the short envelope",
+   "onWeeklyLineExhausted": "facts-only: the report renders every fact block without notes and offers the owner one Ask for an assessment action; the deploy click is never blocked"
+  },
+  {
+   "id": "standard",
+   "title": "Standard",
+   "modelSet": "the descriptor's model category (default Balanced)",
+   "thinkingCeiling": "the descriptor's thinking level",
+   "callsPerOutput": "session limits of the role",
+   "envelopes": {},
+   "onWeeklyLineExhausted": "the occurrence waits with team-member-allowance-exhausted, as today"
+  }
+ ],
+ "writesPerCandidate": {
+  "typical": 2,
+  "max": 3
+ },
+ "costModels": [
+  {
+   "id": "luna-medium",
+   "label": "GPT-6 Luna, medium (frugal)",
+   "model": "gpt-6-luna",
+   "thinking": "medium",
+   "reasoningTokens": 1000,
+   "price": {
+    "inputPerMTok": 0.1,
+    "outputPerMTok": 0.5,
+    "source": "TokenEconomy 0.3.9, valid from 2026-10-20"
+   }
+  },
+  {
+   "id": "sol-medium",
+   "label": "GPT-6 Sol, medium (Balanced default)",
+   "model": "gpt-6-sol",
+   "thinking": "medium",
+   "reasoningTokens": 1000,
+   "price": {
+    "inputPerMTok": 2.0,
+    "outputPerMTok": 10.0,
+    "source": "TokenEconomy 0.3.9, valid from 2026-10-20"
+   }
+  },
+  {
+   "id": "haiku-low",
+   "label": "Claude Haiku 5.5, low (frugal, Anthropic)",
+   "model": "claude-haiku-5-5",
+   "thinking": "low",
+   "reasoningTokens": 300,
+   "price": {
+    "inputPerMTok": 0.1,
+    "outputPerMTok": 0.5,
+    "source": "TokenEconomy 0.3.9, valid from its catalogue date; prompts above 100,000 tokens cost more"
+   }
+  },
+  {
+   "id": "sonnet-medium",
+   "label": "Claude Sonnet 5.5, medium (Balanced, Anthropic)",
+   "model": "claude-sonnet-5-5",
+   "thinking": "medium",
+   "reasoningTokens": 1000,
+   "price": {
+    "inputPerMTok": 2.0,
+    "outputPerMTok": 10.0,
+    "source": "TokenEconomy 0.3.9, valid from 2026-09-28"
+   }
+  }
+ ],
+ "estimateAssumptions": {
+  "platformOverheadTokens": 2500,
+  "platformOverheadReason": "Charter, shared team member rules and the CLI's own instructions around the skill text; to be replaced by the metered input of report 1 (M1).",
+  "largeCandidateCards": 40,
+  "largeCandidateReason": "A large Agent Studio release; the sample has 9 cards."
+ }
+}

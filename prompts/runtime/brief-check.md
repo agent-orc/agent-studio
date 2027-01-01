@@ -26,6 +26,10 @@ or
 
 Use "findings" when there is at least one finding, otherwise "pass" with an empty list. Copy each quote verbatim, at most 300 characters. Report at most 10 findings, one per problem.
 
+Include a top-level citations array. Each citation has ref (card, card-writing-guide, or an exact rule block ID),
+weight ("decisive" or "cited"), and quote (a short excerpt). Use "decisive" for a source
+that determined the verdict and "cited" for other supporting sources.
+
 Card:
 
 {{card}}

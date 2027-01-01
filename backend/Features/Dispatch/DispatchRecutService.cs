@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.OrchestrationDecisions;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Registry;
 using AgentStudio.Runner;
 using AgentStudio.Shared;
@@ -12,7 +12,7 @@ namespace AgentStudio.Dispatch;
 
 /// <summary>Collects facts, journals the pure cut, and applies it exclusively through the task API.</summary>
 public sealed class DispatchRecutService(DispatchStore store, TaskScannerService scanner,
-    ProjectSettingsService settings, PersonaActivationStore activations, PersonaItemStore items,
+    ProjectSettingsService settings, TeamMemberActivationStore activations, TeamMemberItemStore items,
     IDispatchRecutDrafting drafting, TimeProvider time, ProjectRegistry? projects = null)
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _gates = new(StringComparer.Ordinal);
@@ -90,7 +90,7 @@ public sealed class DispatchRecutService(DispatchStore store, TaskScannerService
                 receipt = new(id, project, workspace, wave, now, "drafting", facts, plan, originals,
                     new Dictionary<string, DispatchRecutText>(), new Dictionary<string, string>(), [],
                     LeaseFence: facts.LiveAuthority ? store.ReadLease(project)?.Fence : null,
-                    PersonaId: activations.FindInstance(workspace, "packer")?.PersonaId);
+                    TeamMemberId: activations.FindInstance(workspace, "packer")?.TeamMemberId);
                 store.WriteRecut(receipt);
             }
             store.LogRecut(receipt with { State = "planned" });
@@ -170,12 +170,12 @@ public sealed class DispatchRecutService(DispatchStore store, TaskScannerService
         var lease = store.ReadLease(project);
         var registered = projects?.FindByIdOrDisplayName(project);
         var a = activations.FindInstance(workspace, "packer");
-        var inScope = a is { State: PersonaStates.Active } && (a.Scope.Projects.Contains("*")
+        var inScope = a is { State: TeamMemberStates.Active } && (a.Scope.Projects.Contains("*")
             || a.Scope.Projects.Contains(project) || registered is not null && a.Scope.Projects.Contains(registered.Id));
         // Like the DS-6 pickup host, the fenced live lease certifies the standing
         // live grants. Activation alone still carries only shadow grants.
         return settings.Get(project).DispatchMode == "live" && a is not null && inScope
-            && lease is not null && lease.Persona == a.PersonaId && lease.ExpiresAt > time.GetUtcNow() && DispatcherCapabilities.Admits(new("dispatch.recut.apply", "packer",
+            && lease is not null && lease.TeamMember == a.TeamMemberId && lease.ExpiresAt > time.GetUtcNow() && DispatcherCapabilities.Admits(new("dispatch.recut.apply", "packer",
                 false, true, a.Descriptor.Operations.Contains("dispatch.recut.apply"), Packaging: true, Now: time.GetUtcNow()))
             && a.Descriptor.Operations.Contains("dispatch.dependency.add");
     }
@@ -187,13 +187,13 @@ public sealed class DispatchRecutService(DispatchStore store, TaskScannerService
         foreach (var action in receipt.Plan.Actions.Where(a => !a.Apply))
         {
             var text = receipt.Texts[action.Id];
-            var evidence = action.Cards.Select(c => new PersonaEvidenceV1("card:" + c))
+            var evidence = action.Cards.Select(c => new TeamMemberEvidenceV1("card:" + c))
                 .Concat(receipt.Originals.Where(o => action.Cards.Contains(Key(o.Info)))
-                    .SelectMany(o => o.FindingRefs).Distinct().Select(r => new PersonaEvidenceV1(r))).ToArray();
-            var draft = new PersonaItemDraftV1(PersonaItemKinds.Proposal, text.Title,
+                    .SelectMany(o => o.FindingRefs).Distinct().Select(r => new TeamMemberEvidenceV1(r))).ToArray();
+            var draft = new TeamMemberItemDraftV1(TeamMemberItemKinds.Proposal, text.Title,
                 "dispatch.recut.propose\n" + text.Prompt, receipt.Project, evidence, 3, 2, 0.7,
                 "dispatch.recut:" + receipt.Id + ":" + action.Id, DraftTitle: text.Title, DraftPrompt: text.Prompt);
-            ids.Add(items.Upsert(receipt.Workspace, receipt.PersonaId ?? "packer", "dispatcher", receipt.Id, draft, 0,
+            ids.Add(items.Upsert(receipt.Workspace, receipt.TeamMemberId ?? "packer", "dispatcher", receipt.Id, draft, 0,
                 time.GetUtcNow().UtcDateTime).Id);
         }
         receipt = receipt with { ProposalIds = ids };

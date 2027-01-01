@@ -1,3 +1,4 @@
+import { QuickChangeUpdates } from '../core/quick-change-updates';
 import { Injectable, inject, signal } from '@angular/core';
 import {
   HubConnection,
@@ -68,12 +69,16 @@ export interface PlanUpdatedEvent {
 export class JobsHubClient {
   private readonly auth = inject(AuthSessionState);
   private readonly buildUpdateNotice = inject(BuildUpdateNoticeService);
-  /** True while the hub socket is up. The poll cadence does not depend on this — it is exposed for diagnostics / tests. */
-  readonly connected = signal(false);
+  private readonly changes = inject(QuickChangeUpdates);
+  /** True while the shared hub is connected. */
+  readonly connected = this.changes.connected;
+  /** True between {@link start} and {@link stop}. On the phone only pages using live updates start the socket. */
+  readonly started = signal(false);
   /** ISO timestamp of the latest connected/disconnected transition. */
   readonly connectionChangedAtUtc = signal<string | null>(null);
   /** Latest Dossier change on the same shared hub connection. */
   readonly workbenchEvent = signal<WorkbenchHubEvent | null>(null);
+  readonly workbenchCatalogueRevision = signal(0);
   /** Monotonic refresh hint for the central Task Server Chat History view. */
   readonly orchestratorContextsRevision = signal(0);
   /** Latest native agent-plan update, delivered on the shared jobs hub. */
@@ -81,9 +86,12 @@ export class JobsHubClient {
 
   private connection: HubConnection | null = null;
   private readonly structureDeltaHandlers = new Set<(delta: unknown) => void>();
+  private readonly chatTurnEventHandlers = new Set<(event: unknown) => void>();
+  private readonly reconnectHandlers = new Set<() => void>();
   private handlers: JobsHubHandlers | null = null;
   private coldRetryHandle: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
+  private hasConnected = false;
 
   // Matches the task spec's auto-reconnect schedule (0s, 2s, 5s, 10s, 30s).
   private static readonly RECONNECT_DELAYS_MS = [0, 2000, 5000, 10000, 30000];
@@ -107,9 +115,14 @@ export class JobsHubClient {
       .configureLogging(LogLevel.Warning)
       .build();
 
+    const refreshQuick = () => this.changes.refresh();
+    conn.on('quickChangeUpdated', refreshQuick);
+    conn.on('jobCreated', (card: TaskInfo) => { if (card?.quick) refreshQuick(); });
+    conn.on('jobUpdated', (card: TaskInfo) => { if (card?.quick) refreshQuick(); });
     if (handlers.jobCreated) conn.on('jobCreated', handlers.jobCreated);
     if (handlers.jobUpdated) conn.on('jobUpdated', handlers.jobUpdated);
     conn.on('jobMoved', event => {
+      refreshQuick();
       this.publishOrchestratorContextRefresh();
       handlers.jobMoved?.(event);
     });
@@ -120,7 +133,10 @@ export class JobsHubClient {
     if (handlers.runnerStatusChanged) conn.on('runnerStatusChanged', handlers.runnerStatusChanged);
     if (handlers.cliStarted) conn.on('cliStarted', handlers.cliStarted);
     if (handlers.cliFinished) conn.on('cliFinished', handlers.cliFinished);
-    const workbenchEvent = (event: WorkbenchHubEvent) => this.workbenchEvent.set(event);
+    const workbenchEvent = (event: WorkbenchHubEvent) => {
+      this.workbenchEvent.set(event);
+      this.workbenchCatalogueRevision.update(revision => revision + 1);
+    };
     conn.on('workbenchCreated', workbenchEvent);
     conn.on('workbenchUpdated', workbenchEvent);
     conn.on('workbenchDecisionRecorded', workbenchEvent);
@@ -141,6 +157,11 @@ export class JobsHubClient {
     conn.on('structureDelta', (delta: unknown) => {
       for (const handler of this.structureDeltaHandlers) handler(delta);
     });
+    // CH-1 streamed chat turns: every event is delivered in seq order, so a
+    // listener set instead of a signal that would coalesce two events.
+    conn.on('orchestratorChatTurnEvent', (event: unknown) => {
+      for (const handler of this.chatTurnEventHandlers) handler(event);
+    });
 
     conn.onreconnecting(() => this.setConnected(false));
     conn.onreconnected(() => {
@@ -148,6 +169,7 @@ export class JobsHubClient {
       this.buildUpdateNotice.checkAfterReconnect();
       this.publishWorkbenchReconnect();
       this.handlers?.reconnected?.();
+      this.notifyReconnect();
     });
     // Final close (initial-connect failure or back-off exhausted): keep trying
     // cold so a long backend outage still self-heals once it returns.
@@ -157,6 +179,7 @@ export class JobsHubClient {
     });
 
     this.connection = conn;
+    this.started.set(true);
     this.setConnected(false);
     this.connect();
   }
@@ -164,6 +187,7 @@ export class JobsHubClient {
   /** Tears down the connection and cancels any pending cold-retry. */
   stop(): void {
     this.stopped = true;
+    this.started.set(false);
     if (this.coldRetryHandle) {
       clearTimeout(this.coldRetryHandle);
       this.coldRetryHandle = null;
@@ -179,6 +203,22 @@ export class JobsHubClient {
     const listener = handler as (delta: unknown) => void;
     this.structureDeltaHandlers.add(listener);
     return () => this.structureDeltaHandlers.delete(listener);
+  }
+
+  /** Registers a listener for streamed chat turn events (CH-1); returns the function that removes it. */
+  onOrchestratorChatTurnEvent<T>(handler: (event: T) => void): () => void {
+    const listener = handler as (event: unknown) => void;
+    this.chatTurnEventHandlers.add(listener);
+    return () => this.chatTurnEventHandlers.delete(listener);
+  }
+
+  /**
+   * Registers a listener called after every connect and reconnect, so a
+   * consumer can replay what it missed while the socket was down.
+   */
+  onReconnected(handler: () => void): () => void {
+    this.reconnectHandlers.add(handler);
+    return () => this.reconnectHandlers.delete(handler);
   }
 
   /**
@@ -212,6 +252,7 @@ export class JobsHubClient {
         // Initial convergence pull: the board may have changed between the
         // last poll and the socket coming up.
         this.handlers?.reconnected?.();
+        this.notifyReconnect();
       })
       .catch(() => {
         // Backend not reachable yet. withAutomaticReconnect does not cover the
@@ -230,6 +271,10 @@ export class JobsHubClient {
   }
 
   private publishWorkbenchReconnect(): void {
+    // The first connection is part of startup. Later connections may have
+    // missed Dossier changes while the socket was down.
+    if (this.hasConnected) this.workbenchCatalogueRevision.update(revision => revision + 1);
+    this.hasConnected = true;
     this.workbenchEvent.set({
       type: 'reconnected',
       projectName: null,
@@ -238,6 +283,10 @@ export class JobsHubClient {
       previousStatus: null,
       occurredAtUtc: new Date().toISOString(),
     });
+  }
+
+  private notifyReconnect(): void {
+    for (const handler of this.reconnectHandlers) handler();
   }
 
   private publishOrchestratorContextRefresh(): void {

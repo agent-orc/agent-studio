@@ -1,0 +1,44 @@
+{
+  "schemaVersion": "studio-view/v1",
+  "id": "harbor-next-deploy",
+  "project": "harbor",
+  "host": "board.delivery",
+  "question": "What goes live with the next deploy, and what is missing?",
+  "revision": 3,
+  "author": {
+    "teamMember": "release-manager",
+    "title": "Release manager",
+    "skill": "studio/view-authoring@0.1.0"
+  },
+  "createdAt": "2026-12-18T17:10:00Z",
+  "model": { "id": "claude-sonnet-5-5", "capabilityClass": "balanced" },
+  "tokens": { "input": 9400, "output": 1100 },
+  "changeRequest": "Owner, 18 December: show what is missing before the card list, and keep Live short.",
+  "sections": [
+    {
+      "id": "next",
+      "title": "Next deploy",
+      "blocks": [
+        { "id": "candidate", "type": "release", "bind": "candidate", "compareWith": "live" },
+        { "id": "missing", "type": "checklist", "bind": "gate.checks", "order": "open-first" },
+        { "id": "cards", "type": "card-list", "bind": "candidate.cards", "groupBy": "evidence", "emphasis": ["missing-test", "missing-screenshot"] },
+        { "id": "switch", "type": "decision", "bind": "decision" }
+      ]
+    },
+    {
+      "id": "live",
+      "title": "Live",
+      "blocks": [
+        { "id": "live-release", "type": "release", "bind": "live" },
+        { "id": "live-cards", "type": "card-list", "bind": "live.cards", "collapsed": true }
+      ]
+    },
+    {
+      "id": "older",
+      "title": "Older",
+      "blocks": [
+        { "id": "older-releases", "type": "release-list", "bind": "older.releases", "limit": 3 }
+      ]
+    }
+  ]
+}

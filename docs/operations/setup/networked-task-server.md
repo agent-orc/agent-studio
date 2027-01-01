@@ -66,22 +66,79 @@ probe, and filesystem diagnostic endpoints are not mapped.
 
 ## Project checkouts
 
-When an Owner registers a project with a repository URL and no checkout path,
-the networked monolith clones that URL into a server owned checkout beside the
-Task Repository's `projects` directory. It records the checkout as both
-`repositoryPath` and `rootPath` before the project is available to cards. The
-backend service user needs read access to the URL and write access to that
-directory. A failed clone rejects registration with `server-checkout-required`;
-give the service user Git access and retry. Registration does not leave a
-project that can start a card without its checkout.
-Deleting the project removes this managed checkout. Studio leaves manually
-supplied checkout paths untouched.
+When an Owner registers a project with a repository URL, the networked monolith
+clones that URL into `repository-checkouts/<project id>` beside the Task
+Repository's `projects` directory. Nobody chooses a path: neither the dialog nor
+the settings has a field for it. When something else already uses that folder,
+Studio takes the next free one, `<project id>-2`, and leaves the other folder
+untouched. It records the checkout as `repositoryPath`, and as `rootPath`
+together with a chosen subfolder, before the project is available to cards. The
+backend service user needs write access to that directory. Registration does
+not leave a project that can start a card without its checkout.
 
-For a private repository, arrange Git access for the backend service user before
-registration, or have the Owner enter an existing absolute checkout path on the
-Studio server in the project form. The path must name a Git checkout that the
-backend service user can read and write. The project settings page also lets an
-Owner repair the path of a project registered before this checkout step existed.
+The dialog lists the repositories that the connected GitHub App reaches. Only an
+Owner receives that list, from
+[`GET /api/v1/management/github-app/repositories`](github-app.md#repositories-for-a-new-project).
+
+For a private GitHub repository, connect the [GitHub App](github-app.md) and
+let its installation cover the repository; nothing has to be prepared on the
+server. Studio asks the App for a one-hour read token for exactly this
+repository, clones with it, and removes the token file and revokes the token
+when the clone ends. The token never appears in the URL, a command line, a log
+or the checkout's `.git/config`. A repository the App does not cover, and any
+repository outside GitHub, is cloned with the Git access of the backend service
+user.
+
+A failed clone rejects registration with HTTP 400 and
+`code: server-checkout-required`. No project and no checkout folder remain, and
+the dialog keeps the entered values. For a GitHub repository, `error` says what
+to do next and `cause` names the reason:
+
+| `cause` | Meaning | Next action |
+|---|---|---|
+| `app-no-access` | The connected App does not cover the repository. GitHub gives the same answer when the address is wrong. | Check the address, then add the repository at the installation settings link in the message. |
+| `app-not-connected` | No App is connected and the service user's own Git access does not reach the repository. | Connect the App under **Settings > GitHub**, or give the service user Git access. |
+| `repository-not-found` | GitHub confirmed that the repository does not exist. | Correct the address. |
+| `github-unreachable` | GitHub did not answer. | Check the server's network and retry. |
+| `app-token-refused` | GitHub or the secret store refused the App's token request. | Check the connection under **Settings > GitHub**. |
+
+`cause` is absent when Studio cannot name the reason, and for a repository
+outside GitHub.
+
+Two refusals concern the entries under **More options** and leave nothing behind
+either: `integration-branch-invalid` for the integration branch, and
+`repository-subfolder-missing` when the repository has no such folder.
+
+Deleting the project removes this managed checkout. Studio leaves checkout paths
+that were supplied through the API untouched.
+
+**Project settings > Repository** shows the path under **Server checkout** as
+text with a **Copy** button. When the Owner adds or changes the repository URL of a project without a
+checkout, saving it starts the server checkout. Studio uses the same access and
+managed checkout location as registration, and the host's standing App tokens
+are refreshed at once instead of at the next five-minute round. Progress is
+shown until the checkout is registered, and a failure shows the reason and
+**Try again**. A project that already has a checkout keeps it. The integration
+branch setting accepts Git branch names such as
+`main` or `develop`, or a blank value to follow the default branch.
+
+`POST /api/projects` and `PUT /api/projects/{projectId}` still accept
+`repositoryPath` from an Owner, for example to repair a project that was
+registered before the checkout step existed. The path must name a Git checkout
+that the backend service user can read and write.
+
+The Owner-only `GET /api/projects/{projectId}/server-checkout` reports the
+checkout state; `POST` starts the clone, for example as a retry after a
+failure, and returns HTTP 202. Poll GET until
+the state is `ready` (with the registered path) or `failed` (with an error).
+Both routes also work on the local profile.
+
+When this Studio host talks to a separate Task Server, that server holds the
+App's key and issues tokens to runners only. The Studio host then clones with
+the service user's own Git access, reports no `cause`, and does not start a
+checkout when a URL is saved: use `POST`, or send an existing checkout as
+`repositoryPath` through the API.
+
 Use the project's repository URL as its origin and ensure the integration branch
 exists on that remote. A Runner checkout on another host does not replace the
 monolith checkout, which owns integration worktrees and refs.
@@ -183,7 +240,8 @@ sudo -u agent-runner -H /opt/agent-host/current/agent-host \
 ```
 
 The compatibility endpoint is `POST /api/auth/runner-enrollments` in a
-signed-in Owner session with CSRF protection. Omitting `scopes` requests
+signed-in Owner session with CSRF protection and a fresh second factor for
+exactly this request ([rule](../security/overview.md)). Omitting `scopes` requests
 `runner.claim runner.lease runner.logs runner.events runner.artifacts runner.completion`.
 `projects` accepts project IDs or names and `*` for all. The credential
 expires in 30 days by default (`Security:RunnerCredentialLifetimeDays`);
@@ -325,7 +383,9 @@ manual rotation to adopt the finite lifetime.
 
 Send `PUT /api/auth/runners/{id}/renewal` from an authenticated same-origin
 client using the Studio Owner session cookie and its matching `X-CSRF-Token`
-header. Use the runner identity `id` from `GET /api/auth/runners`.
+header. Use the runner identity `id` from `GET /api/auth/runners`. Turning
+renewal on needs a fresh second factor for exactly this request; turning it off
+needs none.
 
 ```http
 PUT /api/auth/runners/{id}/renewal
@@ -364,7 +424,8 @@ The engine container must trust the installation's issuing CA.
 
 After building the backend, run
 `deploy/compose/networked-runner-smoke/run.sh` for an isolated HTTPS Compose
-smoke. It starts a temporary networked monolith and Caddy edge, enrolls a
+smoke. The smoke uses Node.js to allocate its loopback ports. It starts
+a temporary networked monolith and Caddy edge, enrolls a
 fixture runner, and exercises lease acquisition and completion for a fake card.
 
 ## Runner secret rotation rehearsal
@@ -379,7 +440,7 @@ captured run. The fail-closed invariants are additionally pinned by
 
 ```bash
 # Live rotation workflow (owner session required); one-time secrets are never logged.
-STUDIO_COOKIE=... STUDIO_CSRF=... deploy/networked/rehearse-runbooks.sh rotate https://tasks.example.com runner_<id>
+STUDIO_COOKIE=... STUDIO_CSRF=... STUDIO_SECOND_FACTOR=... deploy/networked/rehearse-runbooks.sh rotate https://tasks.example.com runner_<id>
 ```
 
 Rotation is deliberately overlapping and should be rehearsed before the first
@@ -387,7 +448,7 @@ incident. Rotate each runner before its credential's 30-day end: Settings >
 Access marks a credential that ends within 14 days, and the host logs a warning
 once a day in its last 7 days. The new credential starts its own 30 days.
 
-1. Owner creates a credential with `POST
+1. Owner confirms with a second factor and creates a credential with `POST
    /api/auth/runners/{runnerId}/credentials`. Record its id and capture its
    secret once.
 2. Write the new secret to a new protected credential file, atomically replace

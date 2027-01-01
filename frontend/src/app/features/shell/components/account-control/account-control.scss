@@ -27,3 +27,50 @@
     max-width: 10ch;
   }
 }
+
+// Desktop header (AGT-5402): initials always, the name from 1440 px.
+.account-control__trigger--menu {
+  gap: var(--studio-spacing-2);
+  max-width: 24ch;
+  padding-inline: var(--studio-spacing-1) var(--studio-spacing-2);
+  border-color: transparent;
+  background: transparent;
+}
+
+.account-control__trigger--menu:not(:has(.account-control__name)) {
+  justify-content: center;
+  padding-inline: var(--studio-spacing-1);
+  color: var(--studio-fg-dim);
+}
+
+.account-control__initials {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--studio-shell-radius-sm);
+  background: var(--studio-fg-strong);
+  color: var(--studio-bg-surface);
+  font-size: var(--studio-compat-type-1);
+  font-weight: 600;
+}
+
+.account-control__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (width < 1440px) {
+  .account-control__name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .account-control__trigger--menu { padding-inline: var(--studio-spacing-1); }
+}

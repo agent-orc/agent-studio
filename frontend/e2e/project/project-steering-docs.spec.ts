@@ -2,6 +2,7 @@ import { test, expect, Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
 import { api } from '../helpers/api';
+import { openProjectPage } from '../helpers/studio-nav';
 
 interface WatchPath { name: string; path: string; rootPath?: string }
 
@@ -10,17 +11,7 @@ fs.mkdirSync(SCREENSHOTS, { recursive: true });
 
 async function openSteeringRail(page: Page, projectName: string): Promise<void> {
   await page.goto('/');
-  const projectRow = page.getByTestId(`studio-explorer-project-${projectName}`);
-  await expect(projectRow).toBeVisible({ timeout: 10_000 });
-
-  const hubRow = page.getByTestId(`studio-explorer-project-hub-${projectName}`);
-  if (!(await hubRow.isVisible().catch(() => false))) {
-    await projectRow.click();
-  }
-  await expect(hubRow).toBeVisible({ timeout: 10_000 });
-  await hubRow.click();
-
-  await expect(page.getByTestId('project-shell')).toBeVisible({ timeout: 10_000 });
+  await openProjectPage(page, projectName);
   const rail = page.getByTestId('project-shell-rail-steering');
   if (!(await rail.isVisible().catch(() => false))) {
     await page.getByTestId('project-shell-group-context').click();

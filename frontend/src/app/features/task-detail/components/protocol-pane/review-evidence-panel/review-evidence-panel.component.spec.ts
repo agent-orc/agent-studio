@@ -6,7 +6,7 @@ import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ReviewEvidencePanelComponent } from './review-evidence-panel.component';
 import { MediaLightboxService } from '@studio/ui/services/media-lightbox.service';
-import type { ReviewEvidenceEntry, TaskInfo } from '../../../../../models/task.model';
+import type { ReviewAttempt, ReviewEvidenceEntry, TaskInfo } from '../../../../../models/task.model';
 
 function entry(overrides: Partial<ReviewEvidenceEntry> = {}): ReviewEvidenceEntry {
   return {
@@ -28,7 +28,7 @@ function entry(overrides: Partial<ReviewEvidenceEntry> = {}): ReviewEvidenceEntr
 const JOB = { id: 'job-1', watchPath: '/ws' } as TaskInfo;
 
 describe('ReviewEvidencePanelComponent', () => {
-  it('compiles + instantiates without throwing', async () => {
+  beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [ReviewEvidencePanelComponent],
       providers: [
@@ -38,24 +38,54 @@ describe('ReviewEvidencePanelComponent', () => {
         provideRouter([]),
       ],
     }).compileComponents();
+  });
+
+  it('compiles + instantiates without throwing', () => {
     const fixture = TestBed.createComponent(ReviewEvidencePanelComponent);
-    fixture.componentRef.setInput('entries', undefined);
-    fixture.componentRef.setInput('job', undefined);
-    try { fixture.detectChanges(); } catch (e) {
-      console.warn('[smoke] ReviewEvidencePanelComponent initial render skipped:', (e as Error).message);
-    }
+    fixture.componentRef.setInput('entries', [entry()]);
+    fixture.componentRef.setInput('job', JOB);
+    fixture.detectChanges();
     expect(fixture.componentInstance).toBeTruthy();
+  });
+
+  it('keeps unchecked rows by finding ID when a refreshed attempt reorders or resolves them', () => {
+    const fixture = TestBed.createComponent(ReviewEvidencePanelComponent);
+    fixture.componentRef.setInput('entries', []);
+    const panel: HTMLElement = fixture.nativeElement;
+    const refresh = (findingRechecks: ReviewAttempt['findingRechecks']) => {
+      fixture.componentRef.setInput('job', { ...JOB, reviewProjection: { attempts: [{ findingRechecks }] } });
+      fixture.detectChanges();
+    };
+    const summary = () => panel.querySelector('[data-testid="earlier-findings"]');
+    const rows = () => [...panel.querySelectorAll('li')];
+    const missing = { id: 'one', disposition: 'not-rechecked', subject: 'Queue.cs', reason: 'Input limit' } as const;
+    const absent = { ...missing, id: 'two', reason: 'Material missing' };
+
+    refresh(undefined);
+    expect(summary()).toBeNull();
+    expect(panel.querySelector('[data-testid="review-evidence-empty"]')).toBeTruthy();
+    refresh([missing, absent, { id: 'three', disposition: 'withdrawn' }]);
+    const [first, second] = rows();
+    expect(summary()?.textContent).toContain('1 withdrawn, 2 not checked');
+    expect(panel.querySelector('[data-testid="review-evidence-empty"]')).toBeNull();
+
+    refresh([{ ...absent }, { ...missing, reason: 'No model answer' }]);
+    expect(rows()[0]).toBe(second);
+    expect(rows()[1]).toBe(first);
+    expect(first.textContent).toContain('No model answer');
+
+    refresh([{ ...absent, disposition: 'addressed' }, { ...missing, disposition: 'still-present' }]);
+    expect(summary()?.textContent).toContain('1 fixed, 1 still there, 0 not checked');
+    expect(rows()).toHaveLength(0);
+    refresh([]);
+    expect(summary()).toBeNull();
   });
 
   describe('references', () => {
     let component: ReviewEvidencePanelComponent;
     let lightbox: MediaLightboxService;
 
-    beforeEach(async () => {
-      await TestBed.configureTestingModule({
-        imports: [ReviewEvidencePanelComponent],
-        providers: [provideZonelessChangeDetection(), MediaLightboxService],
-      }).compileComponents();
+    beforeEach(() => {
       const fixture = TestBed.createComponent(ReviewEvidencePanelComponent);
       fixture.componentRef.setInput('entries', []);
       fixture.componentRef.setInput('job', JOB);

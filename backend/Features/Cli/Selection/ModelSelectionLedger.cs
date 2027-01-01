@@ -5,7 +5,7 @@ namespace AgentStudio.Cli;
 public interface IModelSelectionLedger
 {
     void Record(SelectionLedgerEntry entry);
-    bool RecordExecution(string id, bool providerFailure = false) => false;
+    bool RecordExecution(string id, string cause) => false;
     void RecordCodingStart(string id, DateTime startedAt) { }
     SelectionLedgerEntry? GetActive(SelectionRequest request) => null;
     IReadOnlyList<SelectionLedgerEntry> Active() => [];
@@ -34,7 +34,7 @@ public sealed class LoggingModelSelectionLedger : IModelSelectionLedger
             && entry.From is not null && entry.To is not null)
         .Select(FromEvent).ToArray();
 
-    public bool RecordExecution(string id, bool providerFailure = false) => _ledger.RecordExecution(id, providerFailure);
+    public bool RecordExecution(string id, string cause) => _ledger.RecordExecution(id, cause);
 
     public void RecordCodingStart(string id, DateTime startedAt) => _ledger.RecordCodingStart(id, startedAt);
 
@@ -62,6 +62,7 @@ public sealed class LoggingModelSelectionLedger : IModelSelectionLedger
                 : new ModelSelectionRoute(entry.To.CliType, entry.To.Model, entry.To.ThinkingLevel),
             Rule = entry.Rule,
             Reason = entry.Reason,
+            Dial = entry.Dial,
             Quota = quota is null ? null : new ModelSelectionQuota(entry.From.CliType,
                 quota.Window ?? projection?.WindowLabel, quota.UsedPct ?? projection?.CurrentUsedPct, projection?.CapPct, projection?.ProjectedUsedPct,
                 projection?.ResetAt is { } reset ? new DateTimeOffset(DateTime.SpecifyKind(reset, DateTimeKind.Utc)) : null, null, quota.WindowPaces)
@@ -71,6 +72,8 @@ public sealed class LoggingModelSelectionLedger : IModelSelectionLedger
             ReturnToPrimaryAt = entry.ReturnToPrimaryAt is { } returnAt
                 ? new DateTimeOffset(DateTime.SpecifyKind(returnAt, DateTimeKind.Utc)) : null,
             ClosesId = entry.ClosesId,
+            EffortDial = entry.EffortDial,
+            DistributionMoveId = entry.DistributionMoveId,
             NearbyResetWait = entry.NearbyResetWait,
             AdmissionOutcome = entry.AdmissionOutcome?.ToString().ToLowerInvariant(),
             AccountQuota = entry.AccountQuota,
@@ -92,7 +95,9 @@ public sealed class LoggingModelSelectionLedger : IModelSelectionLedger
             entry.Equivalence.CatalogueVersion, null, entry.Equivalence.Source),
         null, entry.ReturnToPrimaryAt?.UtcDateTime)
     {
+        Dial = entry.Dial,
         QuotaSubscriptionKey = entry.Quota?.SubscriptionKey,
-        AccountQuota = entry.AccountQuota
+        AccountQuota = entry.AccountQuota,
+        EffortDial = entry.EffortDial
     };
 }

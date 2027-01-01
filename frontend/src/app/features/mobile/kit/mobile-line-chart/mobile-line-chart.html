@@ -1,0 +1,23 @@
+<div class="m-chart" data-testid="line-chart">
+  <p class="m-reading" aria-live="polite" data-testid="line-chart-reading">
+    <b>{{ shown().value }}</b>
+    @if (shown().label; as label) { {{ step() === 'week' ? 'week to ' : '' }}{{ label }} }
+    @if (targetValue(); as target) { <span>Target {{ limit() ? 'under ' : '' }}{{ target }}</span> }
+  </p>
+  @if (shape(); as shape) {
+    <div class="m-plot" role="group" [attr.aria-label]="'The value of each ' + step()">
+      <svg class="m-line-chart" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        @if (shape.goalY !== null) { <path class="goal" data-testid="line-chart-goal" [attr.d]="'M0 ' + shape.goalY + 'H100'" /> }
+        <path data-testid="line-chart-line" [attr.d]="shape.path" />
+      </svg>
+      @if (dot(); as dot) { <i [style.left.%]="dot.x" [style.top.%]="dot.y"></i> }
+      <div>
+        @for (point of points(); track point.index) {
+          <button type="button" data-testid="line-chart-week" [attr.aria-label]="(step() === 'week' ? 'Week to ' : '') + point.label + ': ' + point.value"
+                  [attr.aria-pressed]="point.index === chosen()" (click)="chosen.set(point.index)"></button>
+        }
+      </div>
+    </div>
+    <p class="m-ends" aria-hidden="true"><span>{{ points()[0].label }}</span><span>{{ points()[points().length - 1].label }}</span></p>
+  }
+</div>

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Gates;
 
@@ -74,6 +75,14 @@ public sealed record TestSelectionAudit
     public IReadOnlyList<string> OmittedSuites { get; init; } = [];
     public bool FullSuiteRequired { get; init; }
     public bool FullSuiteRan { get; init; }
+
+    /// <summary>
+    /// AGT-5785: the closest-first .NET file selection behind this review's
+    /// "fast .NET review" reasons, exposed as typed rows instead of prose.
+    /// Null for a level, lane, or review predating this field, or one with no
+    /// matching .NET test file.
+    /// </summary>
+    public ImpactedTestSelectionAudit? ImpactedTests { get; init; }
 }
 
 public sealed record StagedVerifyPlan(
@@ -124,6 +133,12 @@ public static class TestSelectionPlanner
         string? lane,
         string? requiredLevel,
         DotNetReferenceSelection? referenceSelection = null)
+        => HostStartGateCheck.Apply(repositoryPath, verifyPlan,
+            PlanCore(repositoryPath, verifyPlan, changedFiles, policy, lane, requiredLevel, referenceSelection), changedFiles);
+
+    private static StagedVerifyPlan PlanCore(string repositoryPath, VerifyPlan verifyPlan,
+        IReadOnlyList<string>? changedFiles, TestExecutionPolicy? policy, string? lane,
+        string? requiredLevel, DotNetReferenceSelection? referenceSelection)
     {
         var startedAt = referenceSelection?.Time.GetTimestamp();
         var level = ResolveLevel(policy, lane, requiredLevel);
@@ -150,7 +165,7 @@ public static class TestSelectionPlanner
         if (level == TestExecutionLevels.CompileOnly)
         {
             const string compileOnlyReason =
-                "compile-only stage: build commands only, the lint and test commands are covered "
+                "compile-only stage: declared builds, with routine tests and lint covered "
                 + "by the reused remote review verdict";
             var lint = verifyPlan.Commands
                 .Where(command => command.Kind == VerifyCommandKind.Lint)
@@ -179,7 +194,7 @@ public static class TestSelectionPlanner
         if (level == TestExecutionLevels.BuildOnly)
         {
             const string buildOnlyReason =
-                "build-only stage: build commands only, the test suite stays with the auto-review gate";
+                "build-only stage: declared builds, the routine test suite stays with the auto-review gate";
             return new StagedVerifyPlan(nonTests, new TestSelectionAudit
             {
                 Level = level,
@@ -519,7 +534,7 @@ public static class TestSelectionPlanner
                 $"dotnet test \"{relative}\"{DotNetFilterSuffix(verifyPlan, slice?.Classes)}")
                 {
                     // The invocation narrows a declared test command and keeps its resources.
-                    Stage = DeterministicTestScope.DotNetProjectCommand(verifyPlan, relative, null)?.Stage,
+                    Stage = DeterministicTestScope.DotNetProjectStage(verifyPlan, relative),
                 },
                 impacted,
                 slice));

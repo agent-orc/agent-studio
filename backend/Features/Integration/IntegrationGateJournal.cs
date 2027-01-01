@@ -42,6 +42,7 @@ public sealed record IntegrationGateJournalEntry
 
     /// <summary>The merge result under gate, or null while the merge itself had not returned yet.</summary>
     public string? GatedSha { get; init; }
+    public string? DeliverySha { get; init; }
     public string? BackendGuardTree { get; init; }
 
     public DateTimeOffset StartedAt { get; init; }
@@ -94,7 +95,10 @@ public static class IntegrationGateJournal
     /// </summary>
     public static void Open(string jobFolderPath, IntegrationGateJournalEntry entry)
     {
-        lock (Gate) Write(jobFolderPath, entry);
+        lock (Gate) Write(jobFolderPath, entry with
+        {
+            DeliverySha = entry.DeliverySha ?? ReviewSubjectStore.Read(jobFolderPath)?.ResultSha,
+        });
     }
 
     /// <summary>

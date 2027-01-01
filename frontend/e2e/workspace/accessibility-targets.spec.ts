@@ -2,6 +2,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { openProjectsPage } from '../helpers/studio-nav';
 
 const phase = process.env.A11Y_CAPTURE_PHASE ?? 'after';
 const evidence = join(process.env.JOB_RESULTS_DIR ?? 'test-results', 'accessibility');
@@ -105,45 +106,34 @@ async function stubApp(page: Page): Promise<void> {
 
 for (const width of [1280, 390]) {
   for (const theme of ['light', 'dark'] as const) {
-    test(`${width}px ${theme}: Explorer, tabs and CLI models`, async ({ page }) => {
+    test(`${width}px ${theme}: projects page, sidebar and CLI models`, async ({ page }) => {
       await page.setViewportSize({ width, height: 850 });
       await stubApp(page);
       await page.goto('/');
-      await expect(page.getByTestId('studio-sidebar')).toBeAttached();
+      await expect(page.getByTestId('studio-titlebar')).toBeVisible();
       // The fixture stubs unrelated API responses. Keep late error dialogs
       // from covering the audited controls or changing the screenshots.
       await page.addStyleTag({ content: '[data-testid="error-dialog-overlay"] { display: none !important; }' });
-      let railStyle: Awaited<ReturnType<Page['addStyleTag']>> | null = null;
-      if (width === 390) {
-        // The phone shell hides Explorer; reveal its 240px rail for the
-        // requested component-width capture and hit-target inspection.
-        railStyle = await page.addStyleTag({ content: `
-          @media (max-width: 600px) {
-            .studio-sidebar { display: block !important; }
-            .studio-body { grid-template-columns: var(--studio-activitybar-w) 240px minmax(0, 1fr) auto !important; }
-          }
-        ` });
-      }
       await setTheme(page, theme);
-      await shot(page, `${width}-${theme}-explorer`, 'studio-sidebar');
+      // On a phone the sidebar is a drawer; wait for its menu button first.
+      if (width === 390) await expect(page.getByTestId('studio-nav-menu')).toBeVisible();
+      const projects = await openProjectsPage(page);
+      await shot(page, `${width}-${theme}-projects`, 'work-projects');
       if (phase === 'after') {
-        await assertTarget(page, page.getByTestId('studio-explorer-add-workspace'));
-        await assertTarget(page, page.locator('[data-testid^="studio-workspace-"][data-testid$="-add-project"]').first());
-        await assertTarget(page, page.locator('[data-testid^="studio-explorer-ws-group-"]').first());
-        const workspace = page.getByTestId('studio-explorer-ws-group-accessibility');
-        if (await workspace.getAttribute('aria-expanded') === 'false') await workspace.click();
-        const project = page.getByTestId('studio-explorer-project-Example project');
-        await expect(project).toBeVisible();
+        await assertTarget(page, projects.getByTestId('work-projects-open-board'));
+        await expect(projects.getByRole('button', { name: 'Open project Example project', exact: true })).toBeVisible();
         if (width === 1280) {
           await page.getByTestId('studio-project-picker-trigger').click();
           await page.getByTestId('studio-project-picker-item-Example project').click();
           await expect(page.getByTestId('studio-titlebar-auto-toggle')).toBeAttached();
         }
       }
-      if (railStyle) await railStyle.evaluate(element => element.remove());
-      await shot(page, `${width}-${theme}-tabs`, 'studio-tabbar');
+      // The sidebar replaced the editor tab strip; on a phone it is a drawer.
+      if (width === 390) await page.getByTestId('studio-nav-menu').click();
+      await expect(page.getByTestId('studio-sidebar')).toBeVisible();
+      await shot(page, `${width}-${theme}-sidebar`, 'studio-sidebar');
       if (phase === 'after') {
-        await assertTarget(page, page.locator('[data-testid^="studio-tab-close-"]').first());
+        await assertTarget(page, page.getByTestId('studio-nav-taskboard'));
         if (width === 1280) {
           const picker = page.getByTestId('studio-project-picker-trigger');
           const autoToggle = page.getByTestId('studio-titlebar-auto-toggle');
@@ -151,13 +141,14 @@ for (const width of [1280, 390]) {
           await page.keyboard.press('Tab');
           await expect(autoToggle).toBeFocused();
           await expect(autoToggle).toHaveCSS('outline-style', 'solid');
-          const firstTab = page.getByTestId('studio-tab-list').getByRole('tab').first();
-          await firstTab.focus();
+          const projects = page.getByTestId('studio-nav-projects');
+          await projects.focus();
           await page.keyboard.press('Enter');
-          await expect(firstTab).toHaveAttribute('aria-selected', 'true');
+          await expect(projects).toHaveAttribute('aria-current', 'page');
         }
         expect(await page.locator('button button, button [role="button"], [role="tab"] button').count()).toBe(0);
       }
+      if (width === 390) await page.getByTestId('studio-nav-backdrop').click({ position: { x: 370, y: 420 } });
       const shellAxe = phase === 'after' && process.env.A11Y_AXE === '1'
         ? await axeAudit(page) : null;
 

@@ -1,0 +1,138 @@
+{
+ "schemaVersion": "deploy-report-profile/v1",
+ "id": "deploy.report",
+ "status": "concept (AGT-5158)",
+ "description": "Profile of the AGT-5157 view format for a deploy report. A report is one layout (studio-view/v1) per project, one host-read facts snapshot and one assessment (studio-view-assessment/v1) per report revision, tied together by a deploy-report/v1 record per candidate.",
+ "basedOn": [
+  "docs/agent-maintained-views/schema/studio-view.v1.schema.json",
+  "docs/agent-maintained-views/schema/studio-view-assessment.v1.schema.json"
+ ],
+ "layout": {
+  "addHosts": [
+   "deploy.report"
+  ],
+  "addBlockTypes": [
+   "environment"
+  ],
+  "addGroupBy": [
+   "plan"
+  ]
+ },
+ "requiredSections": [
+  "what",
+  "cards",
+  "stage",
+  "risks",
+  "evidence",
+  "questions"
+ ],
+ "blockShapes": {
+  "figure-row": [
+   "figures"
+  ],
+  "release": [
+   "candidate",
+   "live"
+  ],
+  "status-list": [
+   "changes",
+   "risk.signals",
+   "deploy-class"
+  ],
+  "checklist": [
+   "gate.checks",
+   "stage.checks"
+  ],
+  "card-list": [
+   "candidate.cards"
+  ],
+  "environment": [
+   "stage"
+  ],
+  "release-list": [
+   "older.releases"
+  ],
+  "decision": [
+   "approval"
+  ]
+ },
+ "assessment": {
+  "maxNotes": 6,
+  "proposalKinds": [
+   "decision.request"
+  ],
+  "forbidden": [
+   "deployment approve, hold or reject",
+   "decision.answer on a deploy approval",
+   "card.move"
+  ]
+ },
+ "factQueries": [
+  {
+   "id": "candidate",
+   "reads": "GET /api/projects/{p}/deploy/releases/{releaseId}",
+   "fields": "Release: Id, Version, CommitSha, Channel, CreatedAtUtc, CardKeys",
+   "today": "exists"
+  },
+  {
+   "id": "live",
+   "reads": "GET /api/projects/{p}/deploy/environments",
+   "fields": "EnvironmentStatus of kind production: CurrentRelease, CurrentDeployment",
+   "today": "exists"
+  },
+  {
+   "id": "deploy-class",
+   "reads": "GET /api/projects/{p}/deploy/settings",
+   "fields": "DeploySettingsResponse.DeployClass (K1, K2, K3) and the class rule text of DeployClassPolicy",
+   "today": "exists"
+  },
+  {
+   "id": "stage",
+   "reads": "GET /api/projects/{p}/deploy/environments and /deployments",
+   "fields": "EnvironmentStatus of kind staging, its DeploymentUrl, the latest Deployment of the candidate there",
+   "today": "exists; absent when the project declares no staging environment"
+  },
+  {
+   "id": "candidate.cards",
+   "reads": "GET /api/projects/{p}/deploy/release-pages/{version}",
+   "fields": "ReleasePageView.Plans[].Cards (Key, Title, Note) and Release.Quality.Cards (Verdict)",
+   "today": "exists; migration flag is new (see risk.signals)"
+  },
+  {
+   "id": "changes",
+   "reads": "GET /api/projects/{p}/deploy/release-pages/{version}",
+   "fields": "ReleasePageChanges: Documents, Instructions, TeamMembers; stored-data row is new",
+   "today": "partly; stored data needs the migration path pattern"
+  },
+  {
+   "id": "gate.checks",
+   "reads": "GET /api/projects/{p}/deploy/release-gate, deployments, deploy-records, release-knowledge",
+   "fields": "Release.PreDeliveryVerdict, DeployApprovalEvidence (GreenCheck, StageRunId, BackupIds), Release.Quality counts, ReleaseKnowledge.MissingSections, last DeployRecord",
+   "today": "exists in parts; the report reader composes them"
+  },
+  {
+   "id": "stage.checks",
+   "reads": "GET /api/projects/{p}/deploy/release-knowledge",
+   "fields": "List items of the section How to verify of .agents/deploy/RELEASE.md, verbatim",
+   "today": "exists as file content; list extraction is new"
+  },
+  {
+   "id": "risk.signals",
+   "reads": "derived by the report fact reader",
+   "fields": "migration (changed path matches the project's migration pattern), review concerns and missing verdicts (Release.Quality), paths also changed in a rolled-back release (ReleaseChangeIndex against releases with outcome rolled-back)",
+   "today": "new"
+  },
+  {
+   "id": "approval",
+   "reads": "GET /api/projects/{p}/deploy/deployments/{id}",
+   "fields": "Deployment with State awaiting approval, RequestedBy, ApprovalRequest (DeployApprovalDetails)",
+   "today": "exists"
+  },
+  {
+   "id": "older.releases",
+   "reads": "GET /api/projects/{p}/deploy/releases/page",
+   "fields": "last three releases with production outcome",
+   "today": "exists"
+  }
+ ]
+}

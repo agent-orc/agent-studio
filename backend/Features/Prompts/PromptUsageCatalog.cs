@@ -32,6 +32,14 @@ internal static class PromptUsageCatalog
     private static readonly Dictionary<string, IReadOnlyList<PromptUsageRef>> Map =
         new(StringComparer.OrdinalIgnoreCase)
     {
+        ["prod-promotion-verdict.md"] = new[]
+        {
+            new PromptUsageRef("ReleaseVerdictRunner", "ReadAsync", "Requests a read-only verdict on an exact production promotion candidate."),
+        },
+        ["beta-release-verdict.md"] = new[]
+        {
+            new PromptUsageRef("ReleaseVerdictRunner", "ReadAsync", "Asks the release manager whether the ready Beta version of a project goes to Master."),
+        },
         ["runner-fresh-start.md"] = new[]
         {
             new PromptUsageRef("RunPlanner", "PickTemplate", "Selected when a task starts from scratch."),
@@ -61,6 +69,18 @@ internal static class PromptUsageCatalog
         {
             new PromptUsageRef("ProjectRunner", "BuildReissuePlan", "Structured treatment arm for the finding-first reissue prompt experiment."),
         },
+        ["card-short-version.md"] = new[]
+        {
+            new PromptUsageRef("SummaryGenerationService", "GenerateShortVersionAsync", "Writes the plain-language introduction to an open card."),
+        },
+        ["morning-round-voice.md"] = new[]
+        {
+            new PromptUsageRef("VoiceSessionService", "StartAsync", "Instructs the voice conversation of the Owner with one team member."),
+        },
+        ["phone-voice.md"] = new[]
+        {
+            new PromptUsageRef("VoiceSessionService", "StartAsync", "Instructs a voice conversation that starts on a page of the phone view."),
+        },
         ["summary-protocol.md"] = new[]
         {
             new PromptUsageRef("SummaryGenerationService", "Generate", "Produces the run summary and the closing evidence assessment."),
@@ -89,6 +109,10 @@ internal static class PromptUsageCatalog
         {
             new PromptUsageRef("RuntimePromptService", "RenderModeFraming", "Coding-mode verification scope and public contract checklist injected via {{mode_framing}}."),
         },
+        ["mode-framing-picture-pairs.md"] = new[]
+        {
+            new PromptUsageRef("RuntimePromptService", "RenderModeFraming", "Before and after pictures and results/picture-pairs.json of a coding run that changes the interface."),
+        },
         ["documentation-impact-severity.md"] = new[]
         {
             new PromptUsageRef("RuntimePromptService", "RenderModeFraming", "Shared severity rules injected into the author checklist via {{documentation_impact_severity}}."),
@@ -107,6 +131,10 @@ internal static class PromptUsageCatalog
         ["mode-framing-web.md"] = new[]
         {
             new PromptUsageRef("RuntimePromptService", "RenderModeFraming", "Web-access framing injected via {{mode_framing}}."),
+        },
+        ["mode-framing-web-readonly.md"] = new[]
+        {
+            new PromptUsageRef("RuntimePromptService", "RenderModeFraming", "Tool limits of a research run with web access, injected via {{mode_framing}}."),
         },
         ["code-review-step.md"] = new[]
         {
@@ -236,6 +264,46 @@ internal static class PromptUsageCatalog
         ["brief-check.md"] = new[]
         {
             new PromptUsageRef("BriefCheckRunner", "CheckAsync", "Checks a card summary and brief against the card-writing guide checklist before Ready."),
+        },
+        ["card-steward.md"] = new[]
+        {
+            new PromptUsageRef("CardStewardCheck", "RenderPrompt", "Checks a Ready card for conflicts with the owner's decisions or project rules."),
+        },
+        ["card-steward-hold.md"] = new[]
+        {
+            new PromptUsageRef("CardStewardCheck", "RenderPrompt", "Reviews a brief-check hold in Shadow."),
+        },
+        ["chronicler-story.md"] = new[]
+        {
+            new PromptUsageRef("Chronicler", "ProposeAsync", "Writes the story of a milestone proposal from a release, an approved concept or a reached goal."),
+        },
+        ["chronicler-milestone-decision.md"] = new[]
+        {
+            new PromptUsageRef("Chronicler", "VerdictAsync", "Lets the team lead confirm or reject a milestone the Chronicler proposed."),
+        },
+        ["hiring-shadow.md"] = new[]
+        {
+            new PromptUsageRef("HiringShadow", "Prompt", "Limits a hired team member in probation Shadow to proposals and suppressed effects."),
+        },
+        ["hiring-trial.md"] = new[]
+        {
+            new PromptUsageRef("HiringTrials", "RenderPrompt", "Asks a hiring candidate for one sample status report as the optional trial task."),
+        },
+        [AgentStudio.Tasks.AcceptanceVerdictRunner.PromptTemplate] = new[]
+        {
+            new PromptUsageRef("AcceptanceVerdictRunner", "ReadAsync", "Asks a team member for an independent held-card acceptance verdict."),
+        },
+        [AgentStudio.Review.DesignVerdictRunner.PromptTemplate] = new[]
+        {
+            new PromptUsageRef("DesignVerdictRunner", "RenderPrompt", "Asks a team member for a verdict on visual review concerns or design rule changes."),
+        },
+        [AgentStudio.TeamMembers.DesignWalkSession.PromptTemplate] = new[]
+        {
+            new PromptUsageRef("DesignWalkSession", "Prompt", "Asks the Design lead to compare weekly product captures with the design references."),
+        },
+        [AgentStudio.TeamMembers.ChangeComparisonService.JudgeTemplate] = new[]
+        {
+            new PromptUsageRef("ChangeComparisonService", "CompareAsync", "Scores the two results of a change comparison without identifying their versions."),
         },
         ["task-spawner-relevance.md"] = new[]
         {

@@ -39,6 +39,36 @@ public sealed class PostMergeRunStoreTests : IDisposable
         Assert.Equal("Base suite failed twice", skipped.LineStop);
     }
 
+    /// <summary>AGT-5701: leaving a window ends only the runner's own request and replaces only a reason of its host.</summary>
+    [Theory]
+    [InlineData("drained-host", "load/core 1.65, above the limit of 1.50", null, true)]
+    [InlineData(null, "window waits for dedicated host drained-host", null, true)]
+    [InlineData("other-host", "window waits for dedicated host drained-host: run of PROJ-003 active", null, true)]
+    [InlineData("other-host", "window waits for dedicated host drained-host-2", null, false)]
+    [InlineData("other-host", "memory available 10%", null, false)]
+    [InlineData("drained-host", "post-merge run in progress", "live-run", false)]
+    public void LeavingAWindowKeepsOtherHostsAndLiveProgress(string? host, string reason, string? ownerRun, bool replaced)
+    {
+        var store = new PostMergeRunStore(_root);
+        var window = new PostMergeWindowObservation(First, Now.AddHours(-1), Now, 30, reason) { HostId = host, OwnerRunId = ownerRun };
+        store.ObserveWindow(Project, window);
+        store.WriteGrant(Project, new("other", "instance", "other-host", new("grant", Now.AddMinutes(3))));
+        store.WriteDedicatedRequest(Project, new("other", "other-host", Now));
+        store.LeaveWindow(Project, "drained", "drained-host");
+        Assert.Equal("other", store.ReadDedicatedRequest(Project)!.RunnerId);
+
+        store.WriteDedicatedRequest(Project, new("drained", "drained-host", Now));
+        store.LeaveWindow(Project, "drained", "drained-host");
+        store.LeaveWindow(Project, "drained", "drained-host");
+
+        // A restarted Studio reads the same result.
+        var restarted = new PostMergeRunStore(_root);
+        Assert.Null(restarted.ReadDedicatedRequest(Project));
+        Assert.Equal("grant", restarted.ReadGrant(Project)!.Lease.Id);
+        Assert.Equal(replaced ? window with { HostId = null, AdmissionReason = "window waits for an available host" } : window,
+            restarted.Read(Project).PendingWindow);
+    }
+
     [Fact]
     public void GreenAdvancesLastGreenRedKeepsItAndSkippedRunIsRecorded()
     {
@@ -475,7 +505,6 @@ public sealed class PostMergeRunStoreTests : IDisposable
             builder.ConfigureTestServices(services =>
             {
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "state"))));
                 services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock));
             });
         });
@@ -514,7 +543,8 @@ public sealed class PostMergeRunStoreTests : IDisposable
         var state = await settled.Content.ReadFromJsonAsync<PostMergeProjectState>();
         Assert.Null(state!.ActiveRun);
         Assert.Equal("inconclusive", state.DevelopState);
-        Assert.Null(new PostMergeRunStore(Path.Combine(_root, "state")).Read(project.Id).ActiveRun);
+        var runs = factory.Services.GetRequiredService<PostMergeRunStore>();
+        Assert.Null(new PostMergeRunStore(runs.Root).Read(project.Id).ActiveRun);
     }
 
     private static PostMergeRunRecord Run(string id, string tip, string kind) =>

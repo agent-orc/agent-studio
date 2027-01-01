@@ -332,6 +332,53 @@ public sealed class ProviderProbeEvidenceTests
     }
 
     [Fact]
+    public async Task Live_probe_admission_is_asked_only_for_a_real_request_and_a_refusal_skips_it()
+    {
+        // AGT-5031: the DEV cap refuses; the real request is not made and the
+        // status stays as it was. Once admitted, the request runs.
+        var now = At;
+        var calls = 0;
+        var asked = new List<string>();
+        var allowed = false;
+        var probe = new ProviderAuthProbe(
+            (_, _, _) => Task.FromResult(new ProcessResult(0, "Logged in", "")),
+            executableExists: _ => true,
+            clock: () => now,
+            credentialFreshness: _ => new ProviderCredentialFreshness(null, null, "native store",
+                EffectiveSource: "native-cli-store", CredentialGeneration: "g1"));
+        probe.UseRealRequest((_, _, _) =>
+        {
+            Interlocked.Increment(ref calls);
+            return Task.FromResult(new ProcessResult(0, "OK", ""));
+        }, new ProviderStatusIncidentAdapter((_, _) => Task.FromResult("{\"incidents\":[]}"), () => now));
+        probe.UseLiveProbeAdmission((provider, _) =>
+        {
+            asked.Add(provider);
+            return Task.FromResult(allowed
+                ? new LiveProbeAdmissionDto(true, null, LiveProbeAdmissionProtocol.Admitted, "agt-dev")
+                : new LiveProbeAdmissionDto(false, now.UtcDateTime.AddDays(1), LiveProbeAdmissionProtocol.SpendCap, "agt-dev"));
+        });
+
+        var refused = await probe.RefreshAsync("codex", CancellationToken.None);
+        Assert.Equal(0, calls);
+        Assert.Equal(["codex"], asked);
+        Assert.Null(refused.LastRealSuccessAt);
+
+        allowed = true;
+        now = now.AddMinutes(1);
+        var admitted = await probe.RefreshAsync("codex", CancellationToken.None);
+        Assert.Equal(1, calls);
+        Assert.Equal(now, admitted.LastRealSuccessAt);
+        Assert.Equal(2, asked.Count);
+
+        // Within the healthy ceiling no real request is due, so the cap is not asked.
+        now = now.AddMinutes(1);
+        await probe.RefreshAsync("codex", CancellationToken.None);
+        Assert.Equal(1, calls);
+        Assert.Equal(2, asked.Count);
+    }
+
+    [Fact]
     public async Task No_hold_permit_runs_the_initial_real_probe_in_the_daemon_refresh_loop()
     {
         var now = At;

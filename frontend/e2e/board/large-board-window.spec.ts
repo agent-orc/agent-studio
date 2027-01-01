@@ -2,6 +2,7 @@ import { expect, test, type Locator } from '@playwright/test';
 import { join } from 'node:path';
 import { installSyntheticBoard } from './large-board.fixture';
 import { setTheme } from '../helpers/theme';
+import { openSidebarItem } from '../helpers/studio-nav';
 
 const results = process.env.JOB_RESULTS_DIR ?? 'test-results';
 const scrollLaneToEnd = (lane: Locator) => lane.evaluate(element => {
@@ -127,7 +128,7 @@ test('a generated 830-card lane retains totals, scrolling and offscreen reorder'
   const savedScroll = await group.evaluate(element => element.scrollTop);
   expect(savedScroll).toBeGreaterThan(1000);
   await lane.locator('app-job-card').filter({ hasText: 'Window target AGT-S00829' }).click();
-  await page.getByTestId('studio-tab-board:__all__').click();
+  await openSidebarItem(page, 'taskboard');
   await expect.poll(() => group.evaluate(element => element.scrollTop)).toBeGreaterThan(savedScroll * 0.8);
   await expect(lane.locator('app-job-card').filter({ hasText: 'Window target AGT-S00829' })).toBeVisible();
 });

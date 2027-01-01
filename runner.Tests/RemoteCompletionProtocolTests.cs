@@ -168,6 +168,9 @@ public sealed class RemoteCompletionProtocolTests
     public void Daemon_prompt_adds_the_terminal_contract_to_the_task_prompt()
     {
         var prompt = RemoteRunPrompt.Build("Make the requested trivial change.");
+        Assert.Contains(".github/workflows/", prompt);
+        Assert.Contains("## Owner step", prompt);
+        Assert.Contains("JOB_RESULTS_DIR/status.md", prompt);
 
         Assert.StartsWith("Make the requested trivial change.", prompt);
         Assert.DoesNotContain("docs/system/domains/model-routing-policy.md", prompt);

@@ -1,3 +1,4 @@
+using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Orchestrator;
@@ -86,6 +87,42 @@ public static class OrchestratorSessionEndpoints
             return Results.Ok(OrchestratorSessionResponse.From(updated, status));
         });
 
+        // AGT-5166: the model the person switched one conversation to. The
+        // composer shows it when the conversation opens again; a send without
+        // a model in its body runs on it.
+        group.MapGet("/chat-model", (string? contextKey, OrchestratorSessionRegistry registry) =>
+        {
+            if (registry.SessionsRoot == null)
+                return Results.Problem("TaskRepository is not configured.", statusCode: StatusCodes.Status500InternalServerError);
+            if (!OrchestratorContextKey.TryParse(contextKey, out var parsed))
+                return Results.BadRequest(new { error = "Invalid orchestrator context key." });
+            return Results.Ok(new OrchestratorChatModelOverrideResponse(parsed.Value,
+                registry.ReadChatModelOverride(parsed.Value)));
+        });
+
+        group.MapPost("/chat-model", (SetOrchestratorChatModelRequest? request, OrchestratorSessionRegistry registry,
+            IConfiguration config) =>
+        {
+            if (registry.SessionsRoot == null)
+                return Results.Problem("TaskRepository is not configured.", statusCode: StatusCodes.Status500InternalServerError);
+            if (request is null || !OrchestratorContextKey.TryParse(request.ContextKey, out var parsed))
+                return Results.BadRequest(new { error = "Invalid orchestrator context key." });
+
+            // A body without CLI, model and effort clears the switch.
+            var choice = new ChatModelChoice(request.CliType, request.Model, request.ThinkingLevel);
+            ChatModelRoute? route = null;
+            if (!choice.IsEmpty)
+            {
+                var decision = ChatModelPolicy.Resolve(ChatModelAllowList.FromConfiguration(config),
+                    choice.CliType, choice.Model, choice.ThinkingLevel);
+                if (decision.Route is null)
+                    return Results.BadRequest(new { error = "chat-model-not-allowed", message = decision.Refusal });
+                route = decision.Route;
+            }
+            var stored = registry.SetChatModelOverride(parsed.Value, route);
+            return Results.Ok(new OrchestratorChatModelOverrideResponse(stored.ContextKey, stored.ChatModelOverride));
+        });
+
         group.MapGet("/{**contextKey}", (string contextKey, OrchestratorSessionRegistry registry) =>
         {
             if (registry.SessionsRoot == null)
@@ -149,6 +186,17 @@ public static class OrchestratorSessionEndpoints
             Park($"task:{projectId}/{taskKey}", registry, turns));
     }
 }
+
+/// <summary>
+/// Body of <c>POST /api/orchestrator/sessions/chat-model</c> (AGT-5166). A
+/// body without <see cref="CliType"/>, <see cref="Model"/> and
+/// <see cref="ThinkingLevel"/> clears the conversation's switch.
+/// </summary>
+public sealed record SetOrchestratorChatModelRequest(
+    string? ContextKey, string? CliType = null, string? Model = null, string? ThinkingLevel = null);
+
+/// <summary>The conversation's model switch, or a null <see cref="Override"/> when it follows the member.</summary>
+public sealed record OrchestratorChatModelOverrideResponse(string ContextKey, ChatModelRoute? Override);
 
 /// <summary>
 /// One row of <c>GET /api/orchestrator/sessions</c> and the body returned by

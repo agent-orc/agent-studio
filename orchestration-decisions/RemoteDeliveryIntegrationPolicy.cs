@@ -35,7 +35,7 @@ public static class RemoteDeliveryIntegrationPolicy
 
     public static string? ReplayRefusal(RemoteDeliveryReplayAdmissionFacts facts)
     {
-        if (facts.DecisionPending) return "review-admission-pending";
+        if (facts.DecisionPending) return GateEnvironmentRetryReasons.ReviewAdmissionPending;
         if (!facts.CurrentDelivery) return "review-admission-obsolete";
         if (!facts.HasEngineDecision)
             return facts.HasDeliverySettlement && !facts.IntegrationAdmitted ? "review-admission-refused"
@@ -49,7 +49,7 @@ public static class RemoteDeliveryIntegrationPolicy
 
     public static string ExplainReplayRefusal(string code) => code switch
     {
-        "review-admission-pending" => "The review or integration admission decision is still pending.",
+        GateEnvironmentRetryReasons.ReviewAdmissionPending => "The review or integration admission decision is still pending.",
         "review-admission-obsolete" => "The admission receipt no longer matches the current review, delivery or integration branch.",
         "review-admission-settlement-unavailable" => "The recorded decision admitted this delivery, but its settlement could not be recovered. Restore the matching delivery settlement from task evidence, then retry integration.",
         "review-admission-refused" => "The settled decision did not admit this delivery to integration.",
@@ -293,9 +293,12 @@ public static class ReviewMeasurementPolicy
     public static Contract.ReviewReportRequest NormalizeReport(
         Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan, bool replayInfrastructureOutcome = false)
     {
-        // Plan skew stops before preparation and opens the existing merge round.
-        // Replays of accepted infrastructure reports still need their original normalized hash.
-        if (!replayInfrastructureOutcome && Contract.ReviewOutcomeKinds.IsPlanSkewReport(request, plan))
+        // Plan skew stops before preparation and a target merge conflict discards
+        // the measurements (AGT-5044); both open the existing merge round, so no
+        // planned step owes a result. Replays of accepted infrastructure reports
+        // still need their original normalized hash.
+        if (!replayInfrastructureOutcome && (Contract.ReviewOutcomeKinds.IsPlanSkewReport(request, plan)
+            || Contract.ReviewOutcomeKinds.IsTargetMergeConflictReport(request, plan)))
             return request;
         return Contract.ContentVerdictPolicy.RequirePlannedVerdict(NormalizeMeasuredReport(request, plan), plan);
     }
@@ -305,7 +308,8 @@ public static class ReviewMeasurementPolicy
     {
         // Measurements from a stopped attempt cannot replace the host failure
         // that keeps its bounded retry off the same host.
-        if (Contract.ReviewCheckoutReadPolicy.IsFailure(request))
+        if (Contract.ReviewCheckoutReadPolicy.IsFailure(request)
+            || request is { Outcome: "ReviewInfra", FailureClassification: "ProjectPreparationFailed" })
             return request;
 
         var incomplete = plan?.Commands.Where(command => command.RequiredTests is not null)

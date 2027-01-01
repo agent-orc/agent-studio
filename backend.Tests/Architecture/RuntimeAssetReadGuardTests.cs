@@ -16,16 +16,18 @@ public sealed class RuntimeAssetReadGuardTests
         ["ReviewBaseChecks"] = RuntimeAssetContracts.Review,
         ["PostMergeRunPlan"] = RuntimeAssetContracts.MergeWindowChecks,
         ["QualityAnalysisPolicy"] = RuntimeAssetContracts.Quality,
-        ["PersonaCatalogue"] = RuntimeAssetContracts.Persona,
+        ["TeamMemberCatalogue"] = RuntimeAssetContracts.TeamMember,
+        ["BenchKitReader"] = RuntimeAssetContracts.BenchKitManifest,
+        ["BenchProbe"] = RuntimeAssetContracts.BenchReviewedFile,
     };
 
     private static readonly Regex Reads = new(
-        """\b(?:File\.(?:ReadAll(?:Text|Bytes|Lines)|ReadLines|Open(?:Read|Text)?|Copy)(?:Async)?|new\s+(?:FileStream|StreamReader)|(?:Get|Read)FileAtCommit(?:Async)?|(?<=\.)ReadFileDigestsAtRevision|GetManifestResourceStream|Process\.Start)\s*\(|"(?:show|cat-file)"\s*,""");
+        """\b(?:File\.(?:ReadAll(?:Text|Bytes|Lines)|ReadLines|Open(?:Read|Text)?|Copy)(?:Async)?|new\s+(?:FileStream|StreamReader)|(?:Get|Read)FileAtCommit(?:Async)?|(?<=\.)ReadFile(?:Digests|Bytes)AtRevision|GetManifestResourceStream|Process\.Start)\s*\(|"(?:show|cat-file)"\s*,""");
 
     // A new file in either policy directory is visible even before it has a
     // contract. Include split path segments and repository path constants.
     private static readonly Regex PathReference = new(
-        """[":/](?:\.agent-studio|\.quality)(?:/|")|ProjectPreparationPaths\.Definition|ProjectDefinitionReader\.Parse|DefinitionPath\(|QualityAnalysisPolicyFiles\.RelativePath|ReviewBaseChecks\.InventoryPath|RuntimeAssetContracts\.(?:QualityPath|ReviewPath|PromptRuleFolder)|backend/Policies/prompt-rules/|\.persona\.json|deploy/runbooks/|ReadFileDigestsAtRevision|\b(?:ProjectDefinitionPath|scriptRoot)\b""");
+        """[":/](?:\.agent-studio|\.quality)(?:/|")|ProjectPreparationPaths\.Definition|ProjectDefinitionReader\.Parse|DefinitionPath\(|QualityAnalysisPolicyFiles\.RelativePath|ReviewBaseChecks\.InventoryPath|RuntimeAssetContracts\.(?:QualityPath|ReviewPath|PromptRuleFolder)|backend/Policies/prompt-rules/|\.team-member\.json|deploy/runbooks/|ReadFile(?:Digests|Bytes)AtRevision|\b(?:ProjectDefinitionPath|scriptRoot)\b""");
 
     private static readonly Regex StringConstant = new(@"\b(?:const|static\s+readonly)\s+string\s+(?<name>\w+)\s*=(?<value>[^;]+);");
 
@@ -227,9 +229,9 @@ public sealed class RuntimeAssetReadGuardTests
                 }
                 var kind = operation switch
                 {
-                    "new StreamReader" when owner == RuntimeAssetContracts.Persona => RuntimeAssetSource.EmbeddedResource,
+                    "new StreamReader" when owner == RuntimeAssetContracts.TeamMember => RuntimeAssetSource.EmbeddedResource,
                     "GetManifestResourceStream" => RuntimeAssetSource.EmbeddedResource,
-                    "\"show\"" or "\"cat-file\"" or "ReadFileDigestsAtRevision" => RuntimeAssetSource.GitBlob,
+                    "\"show\"" or "\"cat-file\"" or "ReadFileDigestsAtRevision" or "ReadFileBytesAtRevision" => RuntimeAssetSource.GitBlob,
                     _ when operation.Contains("FileAtCommit", StringComparison.Ordinal) => RuntimeAssetSource.GitBlob,
                     _ when type?.Name is "RunbookHostExecutor" or "AuthorCheckPlanResolver"
                         || reference.Contains("ProjectDefinitionPath", StringComparison.Ordinal)
@@ -314,7 +316,7 @@ public sealed class RuntimeAssetReadGuardTests
             || body.Contains("RuntimeAssetContracts.ReviewPath", StringComparison.Ordinal)) return RuntimeAssetContracts.ReviewPath;
         if (body.Contains("agent-studio.json", StringComparison.Ordinal) || body.Contains("QualityAnalysisPolicyFiles.RelativePath", StringComparison.Ordinal)
             || body.Contains("RuntimeAssetContracts.QualityPath", StringComparison.Ordinal)) return RuntimeAssetContracts.QualityPath;
-        if (body.Contains(".persona.json", StringComparison.Ordinal)) return RuntimeAssetContracts.PersonaPattern;
+        if (body.Contains(".team-member.json", StringComparison.Ordinal)) return RuntimeAssetContracts.TeamMemberPattern;
         if (body.Contains("ReadFileDigestsAtRevision", StringComparison.Ordinal)
             || body.Contains("deploy/runbooks/", StringComparison.Ordinal)) return RuntimeAssetContracts.RunbookSource.PathPattern;
         if (body.Contains("scriptRoot", StringComparison.Ordinal)) return RuntimeAssetContracts.Runbook.PathPattern;

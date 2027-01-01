@@ -127,7 +127,8 @@ public sealed class IntakeRunner
         string? styleGuideSnapshotId = null,
         string? repositoryRoot = null,
         bool agentStudioCatalogue = false,
-        IReadOnlyCollection<string>? explicitlyDeclaredBlockIds = null)
+        IReadOnlyCollection<string>? explicitlyDeclaredBlockIds = null,
+        bool roleSkillsEnabled = false)
     {
         var areas = DetectTaskAreas(target, promptMarkdown);
         var areaSet = new HashSet<string>(areas, StringComparer.OrdinalIgnoreCase);
@@ -137,6 +138,8 @@ public sealed class IntakeRunner
 
         foreach (var rule in ConstraintRules.Where(rule => rule.Constraint.Mandatory))
         {
+            if (roleSkillsEnabled && rule.Constraint.Id == "frontend-design-tokens-components"
+                && (agentStudioCatalogue || repositoryRoot is null || IsExplicit(rule))) continue;
             if (rule.Applies(areaSet) || IsExplicit(rule))
                 candidates.Add(CloneConstraint(rule.Constraint));
         }
@@ -148,6 +151,8 @@ public sealed class IntakeRunner
                          .OrderBy(candidate => candidate.Id, StringComparer.Ordinal)
                          .ThenBy(candidate => candidate.RelPath, StringComparer.Ordinal))
             {
+                if (roleSkillsEnabled && guide.Id is "angular-components" or "frontend-styling" or "dotnet-backend")
+                    continue;
                 var areaWildcard = guide.AppliesTo.TaskAreas.Contains("*", StringComparer.OrdinalIgnoreCase);
                 var matchedAreas = areaWildcard
                     ? (areas.Count > 0 ? areas.ToList() : ["general"])
@@ -172,6 +177,8 @@ public sealed class IntakeRunner
 
         foreach (var rule in ConstraintRules.Where(rule => !rule.Constraint.Mandatory))
         {
+            if (roleSkillsEnabled && rule.Constraint.Id == "frontend-design-tokens-components"
+                && (agentStudioCatalogue || repositoryRoot is null || IsExplicit(rule))) continue;
             if (rule.Applies(areaSet) || IsExplicit(rule))
                 candidates.Add(CloneConstraint(rule.Constraint));
         }
@@ -579,7 +586,8 @@ public sealed class IntakeRunner
             styleGuideCatalogue?.Guides,
             styleGuideCatalogue?.Guides.Count > 0 ? styleGuideCatalogue.SnapshotId : null,
             _styleGuides?.GetRepositoryRoot(info.ProjectName) ?? string.Empty,
-            string.Equals(styleGuideCatalogue?.ProjectKey, "PROJ-002", StringComparison.OrdinalIgnoreCase));
+            string.Equals(styleGuideCatalogue?.ProjectKey, "PROJ-002", StringComparison.OrdinalIgnoreCase),
+            roleSkillsEnabled: true);
         WriteEnrichedContextArtifact(info, enrichment);
         // Surface the context-load result in the run log: the manifest already
         // lands in lifecycle.json, but a structured line lets operators watching

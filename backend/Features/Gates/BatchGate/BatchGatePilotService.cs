@@ -83,6 +83,8 @@ public sealed partial class BatchGatePilotService
     internal Action<string>? AfterMemberMoveForTesting { get; set; }
     // AGT-3562: a hold before the reservation that ignores the lease deadline.
     internal Func<BatchGateManifest, Task>? BeforeReservationForTesting { get; set; }
+    /// <summary>Runs once the flight was granted its reservation, before the flight records it.</summary>
+    internal Func<BatchGateManifest, Task>? AfterReservationForTesting { get; set; }
     // AGT-3755: holds a tick after it took the tick lock.
     internal Func<Task>? DuringTickForTesting { get; set; }
 
@@ -485,43 +487,57 @@ public sealed partial class BatchGatePilotService
         return null;
     }
 
+    private readonly BatchGateReadCache _readCache = new();
+
     public object State(string project, int history = 10)
+        => _readCache.Read(_store, Service<GateRunLedger>(), project, history,
+            snapshot => ReadState(project, history, snapshot, triage: false));
+
+    internal (object State, GateQueueStallReport QueueStalls) TriageState(string project, int history)
+        => _readCache.Read(_store, Service<GateRunLedger>(), project, null,
+            snapshot => (ReadState(project, history, snapshot, triage: true), QueueStallReport(project, snapshot)));
+
+    private object ReadState(string project, int history, BatchGateReadSnapshot snapshot, bool triage)
     {
-        var options = _settings.Get(project).BatchGate;
-        var index = Service<TaskIndexCache>();
-        var reviewFixWaits = index is null
+        var now = _time.GetUtcNow();
+        var claim = snapshot.LiveFlight(now);
+        var claimedBatch = claim is null ? null : snapshot.ClaimManifest;
+        var isolationFlights = claimedBatch is null ? null
+            : new HashSet<string>([claimedBatch.ParentBatchId ?? claimedBatch.BatchId], StringComparer.Ordinal);
+        var settings = _settings.Get(project);
+        var options = settings.BatchGate;
+        var postMerge = PostMergeModeService.Effective(_postMergeMode, project, settings) == IntegrationTestModes.PostMerge;
+        var codeBatchEnabled = options.Enabled && !postMerge && options.EffectiveScope == "code";
+        var pushWaits = codeBatchEnabled ? _reservations?.GetWaits(project) : null;
+        var publication = Service<TaskIndexCache>()?.GetSnapshotPublication();
+        var reviewFixWaits = publication is null
             ? ReviewFixWaits(_scanner.ScanAllJobs(), project)
-            : index.GetDerived("batch-review-fix:" + project, 1,
-                publication => ReviewFixWaits(publication.Live, project));
-        var pending = _store.ListPending().Where(item =>
-            string.Equals(item.Subject.Project, project, StringComparison.OrdinalIgnoreCase)).ToArray();
+            : publication.GetOrAddDerived("batch-review-fix:" + project, 1,
+                current => ReviewFixWaits(current.Live, project));
+        var pending = snapshot.ListPending();
         var slotUsage = _gateSlots is null ? null
             : Service<PullGateStore>() is { } pull
                 ? GateCapacityEndpoints.Usage(_gateSlots, pull) : _gateSlots.ReportedOrLocalSnapshot();
         // A read route starts no Git: risk and paths come from the planner tick's cache.
         HashSet<string> activeFallbacks;
         lock (_fallbackFlights) activeFallbacks = _fallbackFlights.Keys.ToHashSet(StringComparer.Ordinal);
-        return BatchGateStateSnapshotReader.Read(_store, project, options, history,
-            _snapshots.Cached(project, pending),
-            CodeBatchEnabled(project) ? _reservations?.GetWait(project) : null,
+        return BatchGateStateSnapshotReader.Read(snapshot, project, options, history,
+            triage ? null : _snapshots.Cached(project, pending, snapshot),
+            pushWaits?.FirstOrDefault(),
             slotUsage,
-            CodeBatchEnabled(project) ? _reservations?.GetWaits(project) : null,
-            _time.GetUtcNow(), Service<GateRunLedger>(), reviewFixWaits,
-            Service<GateCapacitySettings>()?.Current(), DetachedFlights(project),
-            HasLiveFlight, RecoveryStatus, LaneIdle(project),
-            ActiveIsolationFlights(project), LeaseDeadlineDeferred()(project),
-            FallbackWaits(project), activeFallbacks, LastInvariantReport(project),
-            _diskPauseReason, ConfiguredGateSlots(),
-            CodeBatchEnabled(project) ? _reservations?.GetBatchWait(project) : null,
-            Service<BatchLaneAdmission>()?.Snapshot(), UsesPostMerge(project), SettledMembers());
-    }
-
-    private IReadOnlySet<string> ActiveIsolationFlights(string project)
-    {
-        var claim = _store.LiveFlightClaim(project, _time.GetUtcNow());
-        var manifest = claim is null ? null : TryReadManifest(claim.BatchId);
-        return manifest is null ? new HashSet<string>(StringComparer.Ordinal)
-            : new HashSet<string>([manifest.ParentBatchId ?? manifest.BatchId], StringComparer.Ordinal);
+            pushWaits,
+            now, reviewFixWaits: reviewFixWaits,
+            gateCapacity: Service<GateCapacitySettings>()?.Current(), detachedFlights: DetachedFlights(project),
+            liveFlight: id => claim is not null && (claim.BatchId == id || claim.BatchId == snapshot.ReadManifest(id).ParentBatchId),
+            recoveryStatus: RecoveryStatus, laneIdle: snapshot.LaneIdle(_claimOwner, now),
+            activeIsolationFlights: isolationFlights,
+            leaseDeadlineDeferredBatchId: LeaseDeadlineDeferred(snapshot.ReadFlightClaim(project) is { } stored ? [stored] : [])(project),
+            fallbackWaits: FallbackWaits(project, pending), activePerTaskFlights: activeFallbacks, invariants: LastInvariantReport(project),
+            diskPauseReason: _diskPauseReason, configuredGateSlots: ConfiguredGateSlots(),
+            reservationWait: codeBatchEnabled ? _reservations?.GetBatchWait(project) : null,
+            laneAdmission: Service<BatchLaneAdmission>()?.Snapshot(), postMerge: postMerge,
+            settledMember: SettledMembers(snapshot, publication),
+            readLedgerDay: Service<GateRunLedger>() is null ? null : snapshot.LedgerRows, triage: triage);
     }
 
     private static BatchGateReviewFixWait[] ReviewFixWaits(IEnumerable<TaskInfo> tasks, string project)
@@ -779,7 +795,7 @@ public sealed partial class BatchGatePilotService
                     ? []
                     : group.Where(item => BatchGatePolicy.LeavesAsIntegrated(item.Subject,
                             resultSha => _git.IsObservedDeliveryPublished(item.RepositoryPath,
-                                resultSha, baseSha)))
+                                resultSha, baseSha, publicationBranch: scope.IntegrationBranch)))
                         .ToArray();
                 if (contained.Length > 0)
                 {
@@ -909,7 +925,7 @@ public sealed partial class BatchGatePilotService
             var projection = _authority.GetTaskProjection(AuthorityKey(task));
             if (projection.CurrentReviewAttempt is not { } review
                 || projection.CurrentRunAttempt is not { } source
-                || !BatchEnabled(task.ProjectName)
+                || !BatchEnabled(task.ProjectName) && !UsesPostMerge(task.ProjectName)
                 || source.State != AttemptLifecycleState.Completed
                 || review.SourceRunAttemptId != source.AttemptId
                 || review.Subject.Plan?.BuildTestDeferredToBatch != true
@@ -918,7 +934,17 @@ public sealed partial class BatchGatePilotService
                 || !string.Equals(review.TestedResultSha,
                     source.ResultEnvelope?.ResultSha, StringComparison.OrdinalIgnoreCase)
                 || _store.IsQueued(review.AttemptId)) continue;
+            // AGT-5487: the card came back after a move took its delivery out of
+            // the integration queue, or out of this queue before the handoff.
+            var returned = DeliveryLaneRule.LastWithdrawn(task.FolderPath);
+            if (!BatchEnabled(task.ProjectName) && !returned
+                && _store.ReadPendingOutcome(review.AttemptId) != "superseded") continue;
             var ownership = BatchGateOwnershipStore.Read(task.FolderPath);
+            if (returned && ownership?.ReviewAttemptId == review.AttemptId && ownership.BatchId is null)
+            {
+                BatchGateOwnershipStore.ClearIfReviewAttempt(task.FolderPath, review.AttemptId);
+                ownership = null;
+            }
             if (ownership?.ReviewAttemptId == review.AttemptId
                 && (ownership.BatchId is not null || ownership.FallbackGateActive
                     || ownership.FallbackTestedSha is not null || ownership.FallbackIntegrated))
@@ -1783,6 +1809,8 @@ public sealed partial class BatchGatePilotService
             return;
         }
         using var reservation = acquired;
+        if (flight is not null && AfterReservationForTesting is { } granted)
+            await granted(manifest).ConfigureAwait(false);
         HoldReservation(flight, acquired);
         // A flight whose claim expired while it waited must not take the lease.
         if (!AdvanceFlight(flight, BatchFlightStage.Assembling)) return;
@@ -2711,8 +2739,8 @@ public sealed partial class BatchGatePilotService
     private BatchGateRunRecord NewRun(BatchGateManifest manifest, string sha,
         long fence, string repo, BuildProfile? profile)
     {
-        var commands = AtLevel(PlanCandidateCommands(repo, sha, profile, BatchSelectionPaths(manifest, repo, sha)),
-                BatchTestLevel(manifest, repo, sha))
+        var selection = PlanCandidateVerification(repo, manifest.BaseSha, sha, profile, BatchSelectionPaths(manifest, repo, sha));
+        var commands = AtLevel(selection, BatchTestLevel(manifest, repo, sha))
             .Select(command => command.Command).ToArray();
         return new BatchGateRunRecord(
             Guid.NewGuid().ToString("N"), manifest.BatchId,
@@ -2722,11 +2750,7 @@ public sealed partial class BatchGatePilotService
             Path.Combine(_store.BatchDirectory(manifest.BatchId), "gate-evidence.jsonl"));
     }
 
-    private IReadOnlyList<VerifyCommand> PlanCandidateCommands(string repo, string sha, BuildProfile? profile,
-        IReadOnlyList<string>? selectionPaths = null)
-        => PlanCandidateVerification(repo, sha, profile, selectionPaths).Commands;
-
-    private StagedVerifyPlan PlanCandidateVerification(string repo, string sha, BuildProfile? profile,
+    private StagedVerifyPlan PlanCandidateVerification(string repo, string baseSha, string sha, BuildProfile? profile,
         IReadOnlyList<string>? selectionPaths)
     {
         var inspection = Path.Combine(Path.GetTempPath(),
@@ -2737,6 +2761,15 @@ public sealed partial class BatchGatePilotService
         try
         {
             var plan = VerifyCommandPlanner.Plan(inspection, profile);
+            var packages = PackageVersionChanges.Read(repo, baseSha, sha, selectionPaths);
+            if (packages.RequiresVerification)
+            {
+                var selection = DeterministicTestScope.Plan(inspection, plan, selectionPaths, null, null,
+                    "batch-gate", TestExecutionLevels.WorkPackage, packageChanges: packages);
+                var prepare = AgentStudio.TaskServer.Contracts.ProjectDefinitionReader.ReadWorkspace(inspection)
+                    .Definition?.Commands.Prepare;
+                return string.IsNullOrWhiteSpace(prepare) ? selection : selection with { PreparationCommands = [prepare] };
+            }
             return ProjectAffectedVerifyPlanner.TryPlan(inspection, plan,
                 selectionPaths, "batch-gate", TestExecutionLevels.WorkPackage)
                 ?? new StagedVerifyPlan(plan.Commands, new TestSelectionAudit());
@@ -2846,7 +2879,8 @@ public sealed partial class BatchGatePilotService
             try
             {
                 if (Service<GateRunLedger>() is { } ledger)
-                    ledger.Append(GateRunLedger.FromResult(new BuildTestGateRequest(repo, run.CandidateSha, "batch-gate")
+                {
+                    var request = new BuildTestGateRequest(repo, run.CandidateSha, "batch-gate")
                     {
                         Project = project, GateId = "batch-gate", IntegrationRef = run.BaseSha,
                         LedgerRunId = run.BatchRunId + (rerunCause == "infrastructure-red" ? "-retry" : ""),
@@ -2856,8 +2890,12 @@ public sealed partial class BatchGatePilotService
                         LedgerCards = manifest.Members.Select(member => member.TaskKey).ToArray(),
                         LedgerType = rerunCause is null ? null : "clean-diagnostic-rerun",
                         LedgerTriggerEvent = rerunCause ?? "batch-formed:" + run.BatchId,
-                    }, result, requestedAtUtc ?? started, _time.GetUtcNow(), result.GateStartedAtUtc?.AddMilliseconds(result.GateQueueWaitMs),
-                        gateHostLoadAtStart, GateRunLedger.HostLoad()));
+                        RequiredTestLevel = level,
+                    };
+                    ledger.Record(GateRunLedger.FromResult(request, result, requestedAtUtc ?? started, _time.GetUtcNow(),
+                        result.GateStartedAtUtc?.AddMilliseconds(result.GateQueueWaitMs), gateHostLoadAtStart,
+                        GateRunLedger.HostLoad()), request, result);
+                }
             }
             catch (Exception exception)
             {
@@ -2866,6 +2904,7 @@ public sealed partial class BatchGatePilotService
         }
         using var stream = new FileStream(run.EvidencePath,
             FileMode.Append, FileAccess.Write, FileShare.None);
+        result = result.WithoutCaseReports();
         var bytes = JsonSerializer.SerializeToUtf8Bytes(result);
         stream.Write(bytes);
         stream.WriteByte((byte)'\n');
@@ -2892,9 +2931,9 @@ public sealed partial class BatchGatePilotService
         IReadOnlyList<BatchGatePendingRecord>? gated, string level, CancellationToken ct)
     {
         var settings = _settings.Get(project);
-        var selection = PlanCandidateVerification(repo, run.CandidateSha, settings.BuildProfile,
+        var selection = PlanCandidateVerification(repo, run.BaseSha, run.CandidateSha, settings.BuildProfile,
             BatchSelectionPaths(_store.ReadManifest(run.BatchId), repo, run.CandidateSha));
-        var verify = AtLevel(selection.Commands, level);
+        var verify = AtLevel(selection, level);
         if (selection.PreparationCommands is { } preparation)
             verify = preparation.Select(command => new VerifyCommand(VerifyEcosystem.Custom,
                 VerifyCommandKind.Build, "", command)).Concat(verify).ToArray();
@@ -2903,7 +2942,8 @@ public sealed partial class BatchGatePilotService
             Lane(member, "gate-token-acquired", level: level);
         var result = await claimed.RunAsync(_store.ReadManifest(run.BatchId), run, repo, verify,
             TimeSpan.FromMinutes(settings.BatchGate.GateTimeoutMinutes), ct).ConfigureAwait(false);
-        if (selection.Audit.Selector == AgentStudio.TaskServer.Contracts.ProjectTestSelectionPolicy.Selector)
+        if (selection.Audit.Selector is AgentStudio.TaskServer.Contracts.ProjectTestSelectionPolicy.Selector
+            or DeterministicTestScope.PackageImpactSelector)
         {
             var stepCommands = verify.Select((command, index) =>
                 (Id: $"{command.Kind.ToString().ToLowerInvariant()}-{index + 1}", command.Command))
@@ -2913,18 +2953,21 @@ public sealed partial class BatchGatePilotService
                 Processes = result.Processes.Select(process => process with
                 { Command = stepCommands.GetValueOrDefault(process.Command, process.Command) }).ToArray(),
             };
-            var attempted = selection.Audit.SuiteCommands.Where(suite => result.Processes.Any(process =>
-                process.LaunchError is null && process.Command == suite.Value)).Select(suite => suite.Key).ToArray();
+            var attemptedTests = verify.Where(command => command.Kind == VerifyCommandKind.Test && result.Processes.Any(process =>
+                process.LaunchError is null && process.Command == command.Command)).ToArray();
+            var attempted = selection.Audit.SuiteCommands.Where(suite => attemptedTests.Any(command =>
+                command.Command == suite.Value)).Select(suite => suite.Key).ToArray();
+            var attemptedDescriptions = attemptedTests.Select(TestSelectionPlanner.Describe).ToArray();
             var audit = DeterministicTestScope.WithDigest(selection with
             {
                 Audit = selection.Audit with
                 {
                     AttemptedSuites = attempted,
-                    AttemptedTestCommands = attempted.Select(id => selection.Audit.SuiteCommands[id]).ToArray(),
+                    AttemptedTestCommands = attemptedDescriptions,
                     FullSuiteRan = selection.Audit.Level == TestExecutionLevels.Full
-                        && selection.Audit.SelectedSuites.All(attempted.Contains),
+                        && selection.Audit.SelectedCommands.All(attemptedDescriptions.Contains),
                     OmittedTestCommands = selection.Audit.OmittedTestCommands.Concat(
-                        selection.Audit.SelectedSuites.Except(attempted).Select(id => selection.Audit.SuiteCommands[id])).ToArray(),
+                        selection.Audit.SelectedCommands.Except(attemptedDescriptions)).ToArray(),
                 },
             }).Audit;
             result = result with { TestSelection = audit, TestSelectionAuditDigest = audit.Digest };
@@ -3688,10 +3731,10 @@ public sealed partial class BatchGatePilotService
         }
     }
 
-    private static IReadOnlyList<VerifyCommand> AtLevel(IReadOnlyList<VerifyCommand> commands, string level)
-        => level == TestExecutionLevels.BuildOnly
-            ? commands.Where(command => command.Kind != VerifyCommandKind.Test).ToArray()
-            : commands;
+    private static IReadOnlyList<VerifyCommand> AtLevel(StagedVerifyPlan selection, string level)
+        => level == TestExecutionLevels.BuildOnly && selection.Audit.Selector != DeterministicTestScope.PackageImpactSelector
+            ? selection.Commands.Where(command => command.Kind != VerifyCommandKind.Test).ToArray()
+            : selection.Commands;
 
     private static string FallbackReleaseKey(BatchGatePendingRecord pending, string? containedInSha)
         => $"batch-fallback:{pending.ReviewAttemptId}:{containedInSha ?? pending.Subject.ResultSha}";

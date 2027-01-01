@@ -13,7 +13,7 @@
             data-testid="task-server-refresh"
             [disabled]="loading()"
             (click)="reload()">
-      {{ loading() ? '⏳' : '↻' }}
+      @if (loading()) { <app-icon name="hourglass" /> } @else { <span aria-hidden="true">↻</span> }
       <span>Reload</span>
     </button>
   </header>
@@ -199,4 +199,5 @@
       No task-server status available.
     </div>
   }
+  <app-step-up-dialog />
 </div>

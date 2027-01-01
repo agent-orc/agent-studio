@@ -1,3 +1,5 @@
+import { ConfirmingDevicesService } from '../../services/confirming-devices.service';
+import { DeviceRequestsComponent } from '../device-requests/device-requests';
 import { OperatorBatchSheetComponent } from '../operator-batch-sheet/operator-batch-sheet';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, OnInit, afterNextRender, afterRenderEffect, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
@@ -8,6 +10,7 @@ import { EmptyStateComponent } from '@studio/ui/components/empty-state/empty-sta
 import { LocalOwnerSignInComponent } from '../../../../components/local-owner-sign-in/local-owner-sign-in';
 import { PageOutlineComponent, type OutlineItem } from '../../../../components/page-outline/page-outline.component';
 import { PageSectionComponent } from '../../../../components/page-section/page-section.component';
+import { StepUpDialogComponent } from '../../../../components/step-up-dialog/step-up-dialog';
 import { LocalOwnerSessionService } from '../../../../services/local-owner-session.service';
 import { formatAccessTime } from '../../models/access.model';
 import { isApiToken } from '../../models/access-view.model';
@@ -17,6 +20,7 @@ import { ConfirmationLevelsService } from '../../services/confirmation-levels.se
 import { AccessSelectionService, type AccessCreateKind } from '../../services/access-selection.service';
 import { AccessService } from '../../services/access.service';
 import { BackupActivityService } from '../../services/backup-activity.service';
+import { DeployReporterTokensService } from '../../services/deploy-reporter-tokens.service';
 import { OperatorAgentsService } from '../../services/operator-agents.service';
 import { OperatorApprovalsService } from '../../services/operator-approvals.service';
 import { StandingGrantsService } from '../../services/standing-grants.service';
@@ -28,7 +32,10 @@ import { AccessBindingFormComponent } from '../access-binding-form/access-bindin
 import { AccessBindingsComponent } from '../access-bindings/access-bindings.component';
 import { AccessBreakGlassComponent } from '../access-break-glass/access-break-glass';
 import { AccessConfirmationLevelsComponent } from '../access-confirmation-levels/access-confirmation-levels.component';
+import { AccessDeployReporterTokenFormComponent } from '../access-deploy-reporter-token-form/access-deploy-reporter-token-form.component';
+import { AccessDeployReporterTokensComponent } from '../access-deploy-reporter-tokens/access-deploy-reporter-tokens.component';
 import { AccessEnrollmentFormComponent } from '../access-enrollment-form/access-enrollment-form.component';
+import { AccessUsageReaderTokensComponent } from '../access-usage-reader-tokens/access-usage-reader-tokens.component';
 import { AccessGroupDetailComponent } from '../access-group-detail/access-group-detail.component';
 import { AccessGroupFormComponent } from '../access-group-form/access-group-form.component';
 import { AccessGroupsComponent } from '../access-groups/access-groups.component';
@@ -55,6 +62,7 @@ const CREATE: Record<AccessCreateKind, Omit<DetailHead, 'key'>> = {
   group: { eyebrow: 'Groups', title: 'New group', subtitle: null },
   'service-account': { eyebrow: 'Service accounts', title: 'New service account', subtitle: null },
   'api-token': { eyebrow: 'API tokens', title: 'New API token', subtitle: 'For a tool such as studio-op: one token, one role, bound to you.' },
+  'deploy-reporter-token': { eyebrow: 'Deploy reporter tokens', title: 'New deploy reporter token', subtitle: 'Choose one use for this token.' },
   enrollment: { eyebrow: 'Runners', title: 'New enrollment code', subtitle: 'For a runner, a run host, or the orchestration engine.' },
   binding: { eyebrow: 'Role bindings', title: 'Add a role binding', subtitle: null },
 };
@@ -73,20 +81,23 @@ const WIDE_PX = 1180;
 @Component({
   selector: 'app-access-area',
   standalone: true,
-  imports: [OperatorBatchSheetComponent,
+  imports: [DeviceRequestsComponent, StepUpDialogComponent, OperatorBatchSheetComponent,
     AccessElevatedSessionsComponent, AccessSessionLimitsComponent, AccessAccountDetailComponent, AccessAccountFormComponent, AccessApiTokenFormComponent,
-    AccessBackupActivityComponent, AccessBindingFormComponent, AccessBindingsComponent, AccessBreakGlassComponent, AccessConfirmationLevelsComponent, AccessEnrollmentFormComponent, AccessGroupDetailComponent, AccessGroupFormComponent, AccessGroupsComponent,
+    AccessBackupActivityComponent, AccessBindingFormComponent, AccessBindingsComponent, AccessBreakGlassComponent, AccessConfirmationLevelsComponent, AccessDeployReporterTokenFormComponent, AccessDeployReporterTokensComponent, AccessUsageReaderTokensComponent, AccessEnrollmentFormComponent, AccessGroupDetailComponent, AccessGroupFormComponent, AccessGroupsComponent,
     AccessInviteFormComponent, AccessOperatorActivityComponent, AccessOperatorAgentsComponent, AccessOperatorApprovalsComponent,
     AccessOperatorKillSwitchComponent, AccessPeopleComponent, AccessPersonDetailComponent, AccessRunnerDetailComponent, AccessRunnersComponent,
     AccessServiceAccountsComponent, AccessStandingGrantsComponent, DataGridComponent, DetailLayoutComponent, EmptyStateComponent,
     LocalOwnerSignInComponent, PageOutlineComponent, PageSectionComponent, SessionManagerComponent,
   ],
-  providers: [AccessSelectionService],
+  providers: [AccessSelectionService, ConfirmingDevicesService],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '(window:hashchange)': 'followRunnerLink()' },
   templateUrl: './access-area.component.html',
   styleUrl: './access-area.component.scss',
 })
 export class AccessAreaComponent implements OnInit {
+  readonly devices = inject(ConfirmingDevicesService);
+  readonly sessions = viewChild(SessionManagerComponent);
   readonly access = inject(AccessService);
   readonly selection = inject(AccessSelectionService);
   private readonly http = inject(HttpClient);
@@ -101,9 +112,14 @@ export class AccessAreaComponent implements OnInit {
   readonly levels = inject(ConfirmationLevelsService);
   /** The section a link such as `?section=confirmation-levels` opens at; cleared once the page jumped there. */
   private readonly linkedSection = signal(hashRouteParam(window.location.hash, 'section'));
+  /** AGT-5675: the runner whose Projects section a card links to; cleared once the page opened there. */
+  private readonly linkedRunner = signal(hashRouteParam(window.location.hash, 'runner'));
   readonly backupActivity = inject(BackupActivityService);
   /** Shown once the server answered as for the Owner; a refusal or a missing route keeps it hidden. */
   readonly showBackupActivity = computed(() => ['ready', 'error'].includes(this.backupActivity.state()));
+  readonly reporterTokens = inject(DeployReporterTokensService);
+  /** Owner only, like the backup activity: shown once the server answered as for the Owner. */
+  readonly showReporterTokens = computed(() => ['ready', 'error'].includes(this.reporterTokens.state()));
   readonly overview = this.access.overview;
   readonly wide = signal(false);
 
@@ -134,9 +150,10 @@ export class AccessAreaComponent implements OnInit {
     return counts.users === 1 && counts.groups === 0 && counts.serviceAccounts === 0 && counts.apiTokens === 0;
   });
 
-  readonly showApprovals = computed(() => this.approvals.state() !== 'denied' || Object.keys(this.approvals.decisionErrors()).length > 0);
+  readonly showApprovals = computed(() => this.devices.canUseKey() || !!this.devices.result() || this.devices.requests().length > 0 || this.approvals.state() !== 'denied' || Object.keys(this.approvals.decisionErrors()).length > 0);
   readonly showLevels = computed(() => this.levels.state() !== 'denied');
-  readonly waitingCount = computed(() => this.approvals.approvals().filter(approval => approval.state === 'pending').length);
+  readonly waitingCount = computed(() => this.devices.requests().length +
+    this.approvals.approvals().filter(approval => approval.state === 'pending').length);
 
   readonly outline = computed<OutlineItem[]>(() => {
     const counts = this.counts();
@@ -158,6 +175,7 @@ export class AccessAreaComponent implements OnInit {
       { id: 'access-groups', label: 'Groups', count: counts.groups },
       { id: 'access-accounts', label: 'Service accounts', count: counts.serviceAccounts, group: 'Machines' },
       { id: 'access-api-tokens', label: 'API tokens', count: counts.apiTokens },
+      ...(this.showReporterTokens() ? [{ id: 'access-deploy-reporter-tokens', label: 'Deploy reporter tokens', count: this.reporterTokens.tokens().length }, { id: 'access-usage-reader-tokens', label: 'Usage reader tokens' }] : []),
       { id: 'access-runners', label: 'Runners', count: counts.runners },
       { id: 'access-bindings', label: 'Role bindings', count: counts.bindings, group: 'By scope' },
       ...confirmations,
@@ -172,7 +190,10 @@ export class AccessAreaComponent implements OnInit {
     const selected = this.selection.selection();
     const overview = this.overview();
     if (!selected || !overview) return null;
-    if (selected.mode === 'create') return { key: `create:${selected.kind}`, ...CREATE[selected.kind] };
+    if (selected.mode === 'create') {
+      if (selected.kind === 'deploy-reporter-token' && !this.showReporterTokens()) return null;
+      return { key: `create:${selected.kind}`, ...CREATE[selected.kind] };
+    }
     const key = `${selected.kind}:${selected.id}`;
     switch (selected.kind) {
       case 'user': {
@@ -216,6 +237,22 @@ export class AccessAreaComponent implements OnInit {
       outline.jump(anchor);
       this.linkedSection.set(null);
     });
+    afterRenderEffect(() => {
+      const runner = this.linkedRunner();
+      if (!runner || !this.overview() || !this.access.runners().some(candidate => candidate.id === runner)) return;
+      if (this.selection.selectedId('runner') !== runner) {
+        this.selection.open('runner', runner);
+        return;
+      }
+      this.linkedRunner.set(null);
+      // The detail area takes the focus in a microtask when it opens; the section gets it after that.
+      queueMicrotask(() => {
+        const title = this.host.nativeElement.querySelector<HTMLElement>('#access-runner-projects-title');
+        // `nearest` leaves the page behind the detail area where it is.
+        title?.closest('section')?.scrollIntoView({ block: 'nearest' });
+        title?.focus({ preventScroll: true });
+      });
+    });
     // A selection whose row is gone (deleted, or access refused) closes instead of pointing at nothing.
     effect(() => {
       if (this.selection.selection() && !this.detail()) untracked(() => this.selection.close());
@@ -229,6 +266,7 @@ export class AccessAreaComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    void this.devices.load();
     void this.loadFactorEvents();
     void this.access.load();
     void this.operators.load();
@@ -236,10 +274,16 @@ export class AccessAreaComponent implements OnInit {
     void this.approvals.load();
     void this.levels.load();
     void this.backupActivity.load();
+    void this.reporterTokens.load();
+  }
+
+  followRunnerLink(): void {
+    this.linkedRunner.set(hashRouteParam(window.location.hash, 'runner'));
   }
 
   /** Reloads everything, including an open operator activity view. */
   reload(): void {
+    void this.devices.load();
     void this.loadFactorEvents();
     void this.access.load();
     void this.operators.load();
@@ -247,6 +291,7 @@ export class AccessAreaComponent implements OnInit {
     void this.approvals.load();
     void this.levels.load();
     void this.backupActivity.load();
+    void this.reporterTokens.load();
     if (this.operators.killSwitch()) void this.operators.loadKillSwitch();
     const activity = this.operators.activityState();
     if (activity === 'ready' || activity === 'error') void this.operators.loadActivity();

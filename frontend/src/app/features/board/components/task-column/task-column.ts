@@ -18,6 +18,8 @@ import type { Subscription } from 'rxjs';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   ArchivedTaskInfo,
+  BOARD_INITIAL_LIMIT,
+  BOARD_PAGE_SIZE,
   CliType,
   TaskInfo,
   TaskOrderItem,
@@ -29,7 +31,6 @@ import { AuthService } from '../../../../services/auth.service';
 import { TaskCardComponent } from '../task-card/task-card.component';
 import { DecisionBacklogHintComponent } from '../decision-backlog-hint/decision-backlog-hint.component';
 import { projectIdentity } from '../../../../services/project-identity.util';
-import { cliTypeIcon } from '../../../../services/format.util';
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import { groupReviewJobs, type LaneCardGroup } from '../review-grouping.util';
 import { groupEscalatedJobs } from '../escalation-grouping.util';
@@ -48,15 +49,18 @@ import { LaneCardWindow } from './lane-card-window';
 import { LaneCardWindowComponent } from '../lane-card-window/lane-card-window.component';
 import { AcceptanceReadinessStore } from '../../../acceptance-readiness';
 import { AcceptanceReadinessBarComponent } from '../../../acceptance-readiness/lazy';
+import type { IconName } from '../../../../models/icon-name';
+import { IconComponent } from '../../../../components/icon/icon.component';
 /** ASS-1727: Archive pagination and typed-filter debounce. */
-const ARCHIVE_PAGE_SIZE = 50;
 const ARCHIVE_SEARCH_DEBOUNCE_MS = 300;
 
 @Component({
   selector: 'app-task-column, app-job-column',
+  host: { '[attr.title]': 'null' },
   standalone: true,
   imports: [StatusIndicatorComponent,
     TaskCardComponent,
+    IconComponent,
     LaneCardWindowComponent,
     LaneGroupHeadComponent,
     DecisionBacklogHintComponent,
@@ -79,9 +83,12 @@ export class TaskColumnComponent implements OnInit, OnChanges, OnDestroy {
   private readonly stalls = inject(OrchestratorFeedStore);
   private readonly readiness = inject(AcceptanceReadinessStore);
   readonly title = input.required<string>();
-  readonly icon = input<string>('');
+  readonly icon = input<IconName>('circle');
   readonly state = input.required<string>();
   readonly jobs = input.required<TaskInfo[]>();
+  readonly total = input<number>();
+  readonly loadingMore = input(false);
+  readonly showMore = output<void>();
   readonly allBoardJobs = input<readonly TaskInfo[]>([]);
   readonly hasDecisionBacklog = computed(() => this.jobs().some(task => (task.transitiveWaiters?.count ?? 0) > 0));
   readonly reorderDisabled = input<boolean>(false);
@@ -108,6 +115,7 @@ export class TaskColumnComponent implements OnInit, OnChanges, OnDestroy {
     () => this.jobs(), () => this.compact(), () => this.state(),
     () => this.isGrouped(), () => this.laneGroups() ?? [],
     () => this.laneBody()?.nativeElement ?? null, () => this.highlightJobId(),
+    () => (this.total() ?? 0) > this.jobs().length,
   );
   readonly windowed = this.cardWindowState.enabled;
   readonly cardWindow = this.cardWindowState.window;
@@ -325,15 +333,10 @@ export class TaskColumnComponent implements OnInit, OnChanges, OnDestroy {
     return { running, needsInput, error, activeCli };
   });
 
-  cliIconFor(cli: string): string {
-    if (cli === 'claude' || cli === 'codex' || cli === 'gemini') return cliTypeIcon(cli);
-    return '🤖';
-  }
-
   railTooltip(): string {
     const i = this.indicators();
     const lines: string[] = [];
-    lines.push(`${this.title()} (${this.jobs().length} task${this.jobs().length === 1 ? '' : 's'})`);
+    lines.push(`${this.title()} (${this.headerCount()} task${this.headerCount() === 1 ? '' : 's'})`);
     if (i.running) lines.push(`${i.running} running`);
     if (i.needsInput) lines.push(`${i.needsInput} pending follow-up`);
     if (i.error) lines.push(`${i.error} failed/stopped`);
@@ -364,7 +367,7 @@ export class TaskColumnComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   /**
-   * Name, tone, glyph, and help topic for this column's lane, from the one
+   * Name, tone, and help topic for this column's lane, from the one
    * catalogue (AGT-2715), so a board header can never be worded or tinted
    * differently from the detail header chip. Virtual sub-lanes collapse to
    * their parent's entry; a null docTopic hides the info trigger.
@@ -417,9 +420,8 @@ export class TaskColumnComponent implements OnInit, OnChanges, OnDestroy {
   /** Show the empty state only once a fetch has resolved with a genuine zero count. */
   readonly archiveIsEmpty = computed(() => this.archiveLoaded() && this.archiveTotal() === 0);
 
-  /** Count the children currently rendered in the lane, including held Ready cards. */
-  readonly headerCount = computed(() => (this.isArchive() ? this.archiveItems().length
-    : this.laneGroups()?.reduce((sum, group) => sum + group.jobs.length, 0) ?? this.jobs().length));
+  readonly headerCount = computed(() => this.isArchive() ? this.archiveTotal()
+    : this.total() ?? this.laneGroups()?.reduce((sum, group) => sum + group.jobs.length, 0) ?? this.jobs().length);
 
   ngOnInit(): void {
     if (this.isArchive()) {
@@ -457,7 +459,7 @@ export class TaskColumnComponent implements OnInit, OnChanges, OnDestroy {
       .getArchivedTasks({
         project: this.projectScope() ?? undefined,
         offset,
-        limit: ARCHIVE_PAGE_SIZE,
+        limit: reset ? BOARD_INITIAL_LIMIT : BOARD_PAGE_SIZE,
         search: this.archiveSearch(),
       })
       .subscribe({

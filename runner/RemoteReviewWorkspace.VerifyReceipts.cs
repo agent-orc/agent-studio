@@ -19,6 +19,10 @@ public sealed partial class RemoteReviewWorkspace
     private IReadOnlyList<ReviewVerifyReceiptDto>? _offeredReceipts;
     private ReceiptContext? _receiptContext;
 
+    // Receipt reuse tests exercise real trees and commands with a stable SDK
+    // identity, independently of host SDK startup and process-output timing.
+    internal Func<string, CancellationToken, Task<string>>? ReceiptToolVersionReader { get; set; }
+
     /// <summary>What every receipt key of this attempt shares.</summary>
     private sealed record ReceiptContext(string Tree, string DotNetSdk, string Node, string HostClass);
 
@@ -81,7 +85,7 @@ public sealed partial class RemoteReviewWorkspace
         foreach (var stepId in reusable.Keys.Except(kept, StringComparer.Ordinal).ToArray())
         {
             reusable.Remove(stepId);
-            _log($"review verify receipt not reused step={stepId}: a --no-build test that executes needs its output");
+            _log($"review verify receipt not reused step={stepId}: an executing test needs its output");
         }
         return reusable;
     }
@@ -193,8 +197,9 @@ public sealed partial class RemoteReviewWorkspace
     {
         if (_receiptContext is not null) return;
         var tree = (await GitValueAsync("rev-parse", "HEAD^{tree}", ct)).ToLowerInvariant();
-        var dotnet = await ToolVersionAsync("dotnet", ct);
-        var node = await ToolVersionAsync("node", ct);
+        var readVersion = ReceiptToolVersionReader ?? ToolVersionAsync;
+        var dotnet = await readVersion("dotnet", ct);
+        var node = await readVersion("node", ct);
         var os = OperatingSystem.IsLinux() ? "linux"
             : OperatingSystem.IsMacOS() ? "macos"
             : OperatingSystem.IsWindows() ? "windows"
@@ -226,6 +231,9 @@ public sealed partial class RemoteReviewWorkspace
                 _candidateDeclaration
                 ?? ProjectDefinitionReader.ReadWorkspace(RepositoryPath).Definition?.Environment
                 ?? TestEnvelope.EmptyEnvironment));
+        // AGT-4990: only a command whose stage declares variables gets the extra field.
+        if (command.StageEnvironment is { Count: > 0 } stage)
+            text.Append("\0stage-environment=").Append(TestEnvelope.DeclaredDigest(stage));
         foreach (var preparation in plan.Preparation ?? [])
         {
             text.Append("\0prepare:").Append(preparation.StepId).Append('=').Append(preparation.FileName);
@@ -309,12 +317,7 @@ internal static class ReviewVerifyReceiptReuse
         => pendingToolCommands.Count > 0
            && pendingToolCommands.All(command => reusedStepIds.Contains(command.StepId, StringComparer.Ordinal));
 
-    /// <summary>
-    /// A reused command leaves no output in this attempt's fresh workspace. A
-    /// test that runs with <c>--no-build</c> needs the build before it
-    /// (<see cref="ReviewTargetedRerunPolicy.PrecedingBuild"/>), so whenever
-    /// such a test executes, the build it depends on executes too.
-    /// </summary>
+    /// <summary>A receipt supplies a verdict but leaves no files in this checkout.</summary>
     internal static IReadOnlyList<string> WithoutBuildsOfExecutedTests(
         IReadOnlyList<ReviewCommandDto> plannedCommands,
         ReviewPlanDto plan,
@@ -323,11 +326,8 @@ internal static class ReviewVerifyReceiptReuse
         var reusable = reusableStepIds.ToHashSet(StringComparer.Ordinal);
         foreach (var command in plannedCommands)
         {
-            if (reusable.Contains(command.StepId)
-                || ReviewCommandKinds.IsAgent(command.ExecutionKind)
-                || !command.Arguments.Any(argument => argument.Contains("--no-build", StringComparison.Ordinal)))
-                continue;
-            if (ReviewTargetedRerunPolicy.PrecedingBuild(plan, command) is { } build)
+            if (reusable.Contains(command.StepId)) continue;
+            foreach (var build in ReviewToolStepDependencies.PrerequisiteBuilds(plan, command))
                 reusable.Remove(build.StepId);
         }
         return plannedCommands.Select(command => command.StepId).Where(reusable.Contains).ToArray();

@@ -605,6 +605,54 @@ public sealed class TaskIndexCache : IDisposable
         lock (_lock) return _coreFactsByFolder.GetValueOrDefault(folder);
     }
 
+    /// <summary>
+    /// AGT-5691: whether a read of every card answers now with every completed
+    /// write. False while a refresh for a write is due. A change from outside
+    /// the API only starts its refresh, as for any reader during a refresh.
+    /// </summary>
+    internal bool AnswersWithoutWaiting()
+    {
+        lock (_lock)
+        {
+            if (Pinned is not null) return true;
+            if (!_hasSnapshot || _publishedMutationGen < _requiredMutationGen
+                || _publishedInvalidationGen < _requiredMutationScanGen) return false;
+            if (_dirty || _time.GetUtcNow() - _snapshotAt >= _safetyTtl) StartBackgroundRefreshLocked();
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// AGT-5691: the one resident card an identity names, so a caller can read
+    /// that card's own files instead of waiting for a refresh of every card.
+    /// <paramref name="current"/> is true when the published generation already
+    /// answers with every completed write. Null when the identity is unknown or
+    /// names several cards; only the published generation can answer those.
+    /// </summary>
+    internal TaskInfo? LocateCard(string identity, string? watchPath, out bool current)
+    {
+        lock (_lock)
+        {
+            current = Pinned is not null || _hasSnapshot && !_dirty
+                && _publishedMutationGen >= _requiredMutationGen
+                && _publishedInvalidationGen >= _requiredMutationScanGen
+                && _time.GetUtcNow() - _snapshotAt < _safetyTtl;
+            if (string.IsNullOrWhiteSpace(identity)
+                || !_coreFactsByIdentity.TryGetValue(identity, out var matches)) return null;
+            TaskInfo? found = null;
+            foreach (var match in matches)
+            {
+                if (!string.IsNullOrWhiteSpace(watchPath)
+                    && !WatchPathComparison.PathsEqual(match.WatchPath, watchPath)) continue;
+                if (found is not null) return null;
+                found = match;
+            }
+            // The caller does not need the refresh, but the board does.
+            if (found is not null && !current) StartBackgroundRefreshLocked();
+            return found;
+        }
+    }
+
     /// <summary>All resident cards named by an id or key, without waiting for a workspace scan.</summary>
     public IReadOnlyList<TaskInfo> GetMatchingCoreFacts(string identity, string? watchPath = null)
     {
@@ -678,7 +726,7 @@ public sealed class TaskIndexCache : IDisposable
                     try
                     {
                         _scanner.PublishCoreFromFolder(current.FolderPath, current.WatchPath,
-                            current.ProjectName, current.State);
+                            current.ProjectName, current.State, onBoard: false);
                         repaired = true;
                     }
                     catch (Exception ex)
@@ -833,6 +881,41 @@ public sealed class TaskIndexCache : IDisposable
     }
 
     /// <summary>
+    /// AGT-5691: puts a card just read from its folder on the published board,
+    /// in the place of its earlier version or of its earlier folder after a
+    /// move. A reader of the published generation then sees the write before
+    /// the index is refreshed. The reference indexes follow, because the lane
+    /// and the release of a card decide whether other cards wait. A card the
+    /// generation does not show stays with the refresh.
+    /// </summary>
+    private void ReplaceOnBoard(TaskInfo info, string? sourceFolder = null)
+    {
+        lock (_lock) ReplaceOnBoardLocked(info, sourceFolder);
+    }
+
+    private void ReplaceOnBoardLocked(TaskInfo info, string? sourceFolder)
+    {
+        if (!_hasSnapshot) return;
+        var prior = _publication;
+        bool Earlier(TaskInfo task) => PathComparer.Equals(task.FolderPath, info.FolderPath)
+            || sourceFolder is not null && PathComparer.Equals(task.FolderPath, sourceFolder);
+        var archived = info.State == TaskStates.Archive;
+        var (home, away) = archived ? (prior.Archive, prior.Live) : (prior.Live, prior.Archive);
+        var place = home.FindIndex(Earlier);
+        if (place < 0 && away.FindIndex(Earlier) < 0) return;
+        if (place >= 0) home = home.SetItem(place, info);
+        else home = home.Add(info);
+        home = home.RemoveAll(task => !ReferenceEquals(task, info) && Earlier(task));
+        away = away.RemoveAll(Earlier);
+        var (live, archive) = archived ? (away, home) : (home, away);
+        var all = live.Concat(archive).ToArray();
+        _publication = new TaskIndexPublication(live, archive,
+            TaskReferenceIndex.Build(all),
+            TaskReferenceIndex.Build(all.Where(task => !task.Fixture)),
+            prior.Generation + 1);
+    }
+
+    /// <summary>
     /// A routing edit changes one card but neither its identity nor its
     /// reference edges. Replace that card in the published board generation
     /// after publishing the core fact, without a workspace disk walk.
@@ -875,37 +958,86 @@ public sealed class TaskIndexCache : IDisposable
         }
     }
 
-    public void PublishRoutingMutation(TaskInfo info)
+    /// <summary>
+    /// AGT-5691: routing edits of several cards of one write, such as the new
+    /// positions in a lane, in one publication. Each publication copies the
+    /// maps of the whole workspace, so one per card made a write to a long
+    /// lane slow. A card that changed while it was read is published alone.
+    /// </summary>
+    public void PublishRoutingFromFolders(IReadOnlyList<(string Folder, Func<TaskInfo?> Read)> cards)
     {
+        var open = cards.ToList();
+        try
+        {
+            var reads = new List<(string Folder, long Version, TaskInfo? Fact, TaskInfo? Info)>(cards.Count);
+            foreach (var (folder, read) in cards)
+            {
+                (long Version, TaskInfo? Fact) observed;
+                lock (_lock) observed = (_coreFolderVersions.GetValueOrDefault(folder),
+                    _coreFactsByFolder.GetValueOrDefault(folder));
+                reads.Add((folder, observed.Version, observed.Fact, read()));
+            }
+            lock (_corePublicationLock)
+            {
+                List<TaskInfo> settled;
+                lock (_lock)
+                    settled = reads.Where(item => item.Info is not null
+                            && _coreFolderVersions.GetValueOrDefault(item.Folder) == item.Version
+                            && ReferenceEquals(_coreFactsByFolder.GetValueOrDefault(item.Folder), item.Fact))
+                        .Select(item => item.Info!).ToList();
+                PublishRoutingMutations(settled);
+                var published = settled.Select(info => info.FolderPath).ToHashSet(PathComparer);
+                open.RemoveAll(card => published.Contains(card.Folder));
+            }
+            while (open.Count > 0)
+            {
+                var (folder, read) = open[^1];
+                open.RemoveAt(open.Count - 1); // It ends in a publication or an invalidation of its own.
+                PublishRoutingFromFolder(folder, read);
+            }
+        }
+        finally
+        {
+            foreach (var (folder, _) in open)
+                Invalidate(InvalidationSource.Mutation, changedPath: Path.Combine(folder, "task.json"));
+        }
+    }
+
+    public void PublishRoutingMutation(TaskInfo info) => PublishRoutingMutations([info]);
+
+    private void PublishRoutingMutations(IReadOnlyList<TaskInfo> infos)
+    {
+        if (infos.Count == 0) return;
         lock (_corePublicationLock)
         {
-            if (!TryPublishRoutingCore(info)) PublishCore(info);
+            foreach (var unknown in PublishRoutingCore(infos)) PublishCore(unknown);
             lock (_lock)
             {
                 if (!_hasSnapshot) return;
                 var prior = _publication;
-                var tasks = info.State == TaskStates.Archive ? prior.Archive : prior.Live;
-                var index = tasks.FindIndex(task =>
-                    string.Equals(task.FolderPath, info.FolderPath,
-                        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
-                if (index < 0)
+                var open = infos.ToDictionary(info => info.FolderPath, PathComparer);
+                var live = Replace(prior.Live, open, archived: false);
+                var archive = Replace(prior.Archive, open, archived: true);
+                if (open.Count > 0)
                 {
                     // A concurrent move or an incomplete startup publication
                     // needs the ordinary reconciliation path.
                     Invalidate(InvalidationSource.Mutation);
-                    return;
+                    if (open.Count == infos.Count) return;
                 }
-                var updated = tasks.SetItem(index, info);
-                _publication = new TaskIndexPublication(
-                    info.State == TaskStates.Archive ? prior.Live : updated,
-                    info.State == TaskStates.Archive ? updated : prior.Archive,
+                _publication = new TaskIndexPublication(live, archive,
                     prior.References, prior.AutomationReferences,
                     prior.Generation + 1);
                 var mutationGeneration = ++_requiredMutationGen;
-                _publishedMutationGen = mutationGeneration;
-                _apiTaskStamps[info.FolderPath] = SourceStamp(info);
-                if (_incremental)
-                    _pendingFolderPaths.Add(Path.Combine(info.FolderPath, "task.json"));
+                // An invalidation above still owes its refresh.
+                if (open.Count == 0) _publishedMutationGen = mutationGeneration;
+                foreach (var info in infos)
+                {
+                    if (open.ContainsKey(info.FolderPath)) continue;
+                    _apiTaskStamps[info.FolderPath] = SourceStamp(info);
+                    if (_incremental)
+                        _pendingFolderPaths.Add(Path.Combine(info.FolderPath, "task.json"));
+                }
                 // A scan already in flight may contain the old card. Its
                 // generation check keeps it dirty for one reconciliation pass.
                 if (_refreshCompletion is not null) ++_invalidationGen;
@@ -913,60 +1045,81 @@ public sealed class TaskIndexCache : IDisposable
         }
     }
 
-    private bool TryPublishRoutingCore(TaskInfo info)
+    /// <summary>Puts each edited card in its place and takes it from <paramref name="open"/>.</summary>
+    private static ImmutableList<TaskInfo> Replace(ImmutableList<TaskInfo> tasks,
+        Dictionary<string, TaskInfo> open, bool archived)
     {
-        var pendingKeys = BeginCorePublication(info);
+        if (!open.Values.Any(info => info.State == TaskStates.Archive == archived)) return tasks;
+        var updated = tasks;
+        var index = 0;
+        foreach (var task in tasks)
+        {
+            if (open.TryGetValue(task.FolderPath, out var info) && info.State == TaskStates.Archive == archived)
+            {
+                updated = updated.SetItem(index, info);
+                open.Remove(task.FolderPath);
+            }
+            index++;
+        }
+        return updated;
+    }
+
+    /// <summary>Replaces the core facts of the cards; returns the cards that have none yet.</summary>
+    private List<TaskInfo> PublishRoutingCore(IReadOnlyList<TaskInfo> infos)
+    {
+        var pendingKeys = infos.SelectMany(BeginCorePublication).ToArray();
         try
         {
             lock (_lock)
             {
-                if (!_coreFactsByFolder.ContainsKey(info.FolderPath)) return false;
-                var record = TaskCoreRecord.Create(info,
-                    info.References.DependsOn.Count > 0 ? _coreReferences.EvaluateWaitsOn(info) : null,
-                    _coreByFolder.GetValueOrDefault(info.FolderPath));
-                var facts = new Dictionary<string, TaskInfo>(_coreFactsByFolder, _coreFactsByFolder.Comparer)
-                {
-                    [info.FolderPath] = info,
-                };
-                var records = new Dictionary<string, TaskCoreRecord>(_coreByFolder, _coreByFolder.Comparer)
-                {
-                    [info.FolderPath] = record,
-                };
+                var unknown = infos.Where(info => !_coreFactsByFolder.ContainsKey(info.FolderPath)).ToList();
+                if (unknown.Count == infos.Count) return unknown;
+                var facts = new Dictionary<string, TaskInfo>(_coreFactsByFolder, _coreFactsByFolder.Comparer);
+                var records = new Dictionary<string, TaskCoreRecord>(_coreByFolder, _coreByFolder.Comparer);
                 var identities = new Dictionary<string, TaskInfo[]>(_coreFactsByIdentity,
                     StringComparer.OrdinalIgnoreCase);
                 var aliases = new Dictionary<string, TaskCoreRecord>(_core, StringComparer.OrdinalIgnoreCase);
-                foreach (var identity in new[] { info.Id, info.TaskKey, info.Key,
-                             TaskCoreRecord.Limit(info.Id, 128) }
-                             .Where(value => !string.IsNullOrWhiteSpace(value))
-                             .Distinct(StringComparer.OrdinalIgnoreCase))
+                foreach (var info in infos)
                 {
-                    if (identities.TryGetValue(identity!, out var matches))
+                    if (!_coreFactsByFolder.ContainsKey(info.FolderPath)) continue;
+                    var record = TaskCoreRecord.Create(info,
+                        info.References.DependsOn.Count > 0 ? _coreReferences.EvaluateWaitsOn(info) : null,
+                        _coreByFolder.GetValueOrDefault(info.FolderPath));
+                    facts[info.FolderPath] = info;
+                    records[info.FolderPath] = record;
+                    foreach (var identity in new[] { info.Id, info.TaskKey, info.Key,
+                                 TaskCoreRecord.Limit(info.Id, 128) }
+                                 .Where(value => !string.IsNullOrWhiteSpace(value))
+                                 .Distinct(StringComparer.OrdinalIgnoreCase))
                     {
-                        var position = Array.FindIndex(matches, task =>
-                            facts.Comparer.Equals(task.FolderPath, info.FolderPath));
-                        if (position >= 0)
+                        if (identities.TryGetValue(identity!, out var matches))
                         {
-                            var copy = (TaskInfo[])matches.Clone();
-                            copy[position] = info;
-                            identities[identity!] = copy;
+                            var position = Array.FindIndex(matches, task =>
+                                facts.Comparer.Equals(task.FolderPath, info.FolderPath));
+                            if (position >= 0)
+                            {
+                                var copy = (TaskInfo[])matches.Clone();
+                                copy[position] = info;
+                                identities[identity!] = copy;
+                            }
                         }
+                        var key = CoreKey(info.WatchPath, identity!);
+                        if (aliases.TryGetValue(key, out var old)
+                            && facts.Comparer.Equals(old.FolderPath, info.FolderPath))
+                            aliases[key] = record;
                     }
-                    var key = CoreKey(info.WatchPath, identity!);
-                    if (aliases.TryGetValue(key, out var old)
-                        && facts.Comparer.Equals(old.FolderPath, info.FolderPath))
-                        aliases[key] = record;
+                    var revisionKey = CoreKey(info.WatchPath, info.Id);
+                    _coreRevisionByKey[revisionKey] = _coreRevisionByKey.GetValueOrDefault(revisionKey) + 1;
+                    _coreFolderVersions[info.FolderPath] = ++_coreWriteGeneration;
+                    _coreRevisionVersions[revisionKey] = _coreWriteGeneration;
+                    _coreTaskStamps[info.FolderPath] = SourceStamp(info);
+                    _staleCoreFolders.Remove(info.FolderPath);
                 }
                 _coreFactsByFolder = facts;
                 _coreFactsByIdentity = identities;
                 _coreByFolder = records;
                 _core = aliases;
-                var revisionKey = CoreKey(info.WatchPath, info.Id);
-                _coreRevisionByKey[revisionKey] = _coreRevisionByKey.GetValueOrDefault(revisionKey) + 1;
-                _coreFolderVersions[info.FolderPath] = ++_coreWriteGeneration;
-                _coreRevisionVersions[revisionKey] = _coreWriteGeneration;
-                _coreTaskStamps[info.FolderPath] = SourceStamp(info);
-                _staleCoreFolders.Remove(info.FolderPath);
-                return true;
+                return unknown;
             }
         }
         finally { EndCorePublication(pendingKeys); }
@@ -1004,6 +1157,43 @@ public sealed class TaskIndexCache : IDisposable
         }
     }
 
+    /// <summary>
+    /// AGT-5318: publish one lane move of a card that keeps its folder (the
+    /// flat layout) into the published generation without a workspace walk.
+    /// A move used to invalidate the whole index, so the next card lookup of
+    /// the same request waited for a scan of every card. Returns false when
+    /// the card is not in the published generation; the caller then
+    /// invalidates as before.
+    /// </summary>
+    public bool PublishMovedMutation(TaskInfo info)
+    {
+        lock (_corePublicationLock)
+        {
+            lock (_lock)
+            {
+                if (!_hasSnapshot) return false;
+                var prior = _publication;
+                var liveIndex = prior.Live.FindIndex(task => PathComparer.Equals(task.FolderPath, info.FolderPath));
+                var archiveIndex = prior.Archive.FindIndex(task => PathComparer.Equals(task.FolderPath, info.FolderPath));
+                if (liveIndex < 0 && archiveIndex < 0) return false;
+            }
+            PublishCore(info);
+            lock (_lock)
+            {
+                ReplaceOnBoardLocked(info, sourceFolder: null);
+                var mutationGeneration = ++_requiredMutationGen;
+                _publishedMutationGen = mutationGeneration;
+                _apiTaskStamps[info.FolderPath] = SourceStamp(info);
+                if (_incremental)
+                    _pendingFolderPaths.Add(Path.Combine(info.FolderPath, "task.json"));
+                // A scan already in flight may contain the old lane. Its
+                // generation check keeps it dirty for one reconciliation pass.
+                if (_refreshCompletion is not null) ++_invalidationGen;
+            }
+            return true;
+        }
+    }
+
     internal readonly record struct FolderRead(TaskInfo? Info, Action? Repair = null);
 
     // Order the read with publication. A legacy repair takes the folder lock,
@@ -1026,8 +1216,12 @@ public sealed class TaskIndexCache : IDisposable
         lock (_corePublicationLock) publish(read().Info);
     }
 
-    /// <summary>Publish a current folder read, including watcher reads.</summary>
-    internal void PublishCoreFromFolder(string folder, Func<FolderRead> read)
+    /// <summary>
+    /// Publish a current folder read, including watcher reads. A write to many
+    /// cards and the watcher pass <paramref name="onBoard"/> false: a refresh is
+    /// due for them, and it shows such a write at once and never half of it.
+    /// </summary>
+    internal void PublishCoreFromFolder(string folder, Func<FolderRead> read, bool onBoard = true)
     {
         TaskInfo? previous;
         lock (_lock) _coreFactsByFolder.TryGetValue(folder, out previous);
@@ -1037,7 +1231,11 @@ public sealed class TaskIndexCache : IDisposable
             PublishFolderRead(read, info =>
             {
                 if (info is null) RemoveCoreByFolder(folder);
-                else PublishCore(info);
+                else
+                {
+                    PublishCore(info);
+                    if (onBoard) ReplaceOnBoard(info);
+                }
                 // A later incremental refresh must read this folder even when
                 // task.json and the directory stamp have not changed.
                 lock (_lock)
@@ -1067,7 +1265,11 @@ public sealed class TaskIndexCache : IDisposable
             {
                 // PublishCore replaces the old folder for this task in one
                 // facts publication. Removing first exposed a brief 404.
-                if (target is not null) PublishCore(target, sourceFolder);
+                if (target is not null)
+                {
+                    PublishCore(target, sourceFolder);
+                    ReplaceOnBoard(target, sourceFolder);
+                }
                 else
                 {
                     RemoveCoreByFolder(sourceFolder);
@@ -1291,7 +1493,7 @@ public sealed class TaskIndexCache : IDisposable
                         : ResolveUnknownCoreFolder(folder);
                     if (location is { } resolved)
                         _scanner.PublishCoreFromFolder(folder, resolved.WatchPath,
-                            resolved.ProjectName, resolved.State);
+                            resolved.ProjectName, resolved.State, onBoard: false);
                     else QueueCoreHydration();
                     lock (_lock)
                     {
@@ -1714,7 +1916,11 @@ public sealed class TaskIndexCache : IDisposable
             foreach (var task in initial)
             {
                 _folderFacts[task.FolderPath] = task;
-                _folderStamps[task.FolderPath] = _scanner.CaptureFolderStamp(task.FolderPath);
+                // A write can land after the raw scan read this card. Never
+                // mark those older facts as current for the new file version.
+                var stamp = _scanner.CaptureFolderStamp(task.FolderPath);
+                if (stamp is not null && SourceStamp(task) == TaskCoreSourceStamp.Read(Path.Combine(task.FolderPath, "task.json")))
+                    _folderStamps[task.FolderPath] = stamp;
             }
             _folderIndexInitialized = true;
             return initial;
@@ -1729,6 +1935,24 @@ public sealed class TaskIndexCache : IDisposable
             paths = _pendingFolderPaths.ToArray();
             _pendingFolderPaths.Clear();
         }
+        try { return ApplyQueuedFolders(enumerate, paths); }
+        catch
+        {
+            // The taken paths and the enumeration flag are the only record of
+            // the disk changes this scan was meant to apply. Put them back, so
+            // the next refresh applies them instead of waiting for the
+            // periodic reconciliation (AGT-5341).
+            lock (_lock)
+            {
+                _enumerateFolders |= enumerate;
+                _pendingFolderPaths.UnionWith(paths);
+            }
+            throw;
+        }
+    }
+
+    private List<TaskInfo> ApplyQueuedFolders(bool enumerate, string[] paths)
+    {
         var entries = _scanner.GetWatchPaths();
         var candidates = new Dictionary<string, (WatchPathEntry Entry, string State)>(PathComparer);
         var forced = new HashSet<string>(PathComparer);
@@ -1793,14 +2017,17 @@ public sealed class TaskIndexCache : IDisposable
                 _folderStamps.Remove(folder);
                 continue;
             }
-            if (!forced.Contains(folder) && _scanner.FolderStampIsSettled(folder)
+            // Project names are registry facts, independent of task file stamps.
+            var identityChanged = _folderFacts.TryGetValue(folder, out var previous)
+                && previous.ProjectName != source.Entry.Name;
+            if (!identityChanged && !forced.Contains(folder) && _scanner.FolderStampIsSettled(folder)
                 && _folderStamps.TryGetValue(folder, out var prior) && Equals(prior, stamp))
             {
                 RefreshVolatileMarkers(folder);
                 continue;
             }
             var task = _scanner.ScanJobFolder(folder, source.Entry, source.State,
-                bypassMemo: forced.Contains(folder));
+                bypassMemo: identityChanged || forced.Contains(folder));
             Interlocked.Increment(ref FolderReloads);
             if (task is null)
             {
@@ -1817,6 +2044,7 @@ public sealed class TaskIndexCache : IDisposable
         // still needs its in-place marker files read for this publication.
         foreach (var folder in _folderFacts.Keys.ToArray())
             if (!candidates.ContainsKey(folder)) RefreshVolatileMarkers(folder);
+        _scanner.RetainPublicationFacts(_folderFacts.ContainsKey);
         return _folderFacts.Values.ToList();
 
         void RefreshVolatileMarkers(string folder)
@@ -1828,8 +2056,19 @@ public sealed class TaskIndexCache : IDisposable
                 baseFact = _coreFactsByFolder.GetValueOrDefault(folder) ?? _folderFacts[folder];
             // Archive facts have no volatile live markers and retain their
             // slim-hydrated instance across unchanged refreshes.
-            _folderFacts[folder] = baseFact.State == TaskStates.Archive
-                ? baseFact : _scanner.ApplyVolatileMarkers(baseFact, folder);
+            if (baseFact.State == TaskStates.Archive)
+            {
+                _folderFacts[folder] = baseFact;
+                return;
+            }
+            // One unreadable marker must not fail the refresh of every card.
+            // Keep the last known fact; the next refresh reads it again.
+            try { _folderFacts[folder] = _scanner.ApplyVolatileMarkers(baseFact, folder); }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "task-index-volatile-marker-read-failed folder={Folder}", folder);
+                _folderFacts[folder] = baseFact;
+            }
         }
 
         static bool IsWithin(string root, string path)
@@ -1865,6 +2104,8 @@ public sealed class TaskIndexCache : IDisposable
     {
         lock (_lock)
         {
+            // A watcher error can arrive while the host stops (AGT-5341).
+            if (_disposed) return Task.CompletedTask;
             _enumerateFolders = true;
             _invalidationGen++;
             _dirty = true;

@@ -218,11 +218,6 @@ function integrationHold(info: TaskInfo): AcceptanceRefusal | null {
   return { reason, action: 'override', actionLabel: OVERRIDE_LABEL, source: 'hold' };
 }
 
-/** The reason of a refusal that replaces Accept, or null for any other refusal. */
-export function contentRefusalReason(refusal: AcceptanceRefusal | null): string | null {
-  return refusal?.replacesAccept ? refusal.reason : null;
-}
-
 /**
  * AGT-3874: the hold of the latest content verdict (requirement-fit, or
  * concept-fit for a concept card) when it is not `pass`, in its summary, else

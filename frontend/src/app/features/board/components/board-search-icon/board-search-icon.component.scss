@@ -49,11 +49,7 @@
 }
 
 .board-search-icon__btn-glyph {
-  display: inline-block;
-  font-size: var(--studio-font-size-md);
-  line-height: 1;
-  // Slight left-shift so the magnifier optically centers in the square.
-  transform: translateX(-0.5px);
+  font-size: var(--studio-font-size-lg);
 }
 
 // --- expanded input ------------------------------------------------------

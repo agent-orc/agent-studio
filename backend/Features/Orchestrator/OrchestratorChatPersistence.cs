@@ -460,7 +460,42 @@ public sealed class TaskServerOrchestratorChatPersistence(
                     metadata.InputTokens, metadata.CachedInputTokens, metadata.OutputTokens,
                     metadata.ReasoningTokens, metadata.Cost, metadata.Currency,
                     metadata.PriceCatalogueVersion)
-                : null);
+                {
+                    Status = metadata.Status,
+                    FirstEventAt = metadata.FirstEventAt,
+                    FirstTextAt = metadata.FirstTextAt,
+                }
+                : null)
+        {
+            MemberInstanceId = turn.MemberInstanceId,
+            MemberHandle = turn.MemberHandle,
+            MemberName = turn.MemberName,
+            MemberRole = turn.MemberRole,
+            RecipientReason = turn.RecipientReason,
+            RunId = turn.RunId,
+            Handover = turn.Handover,
+            Decisions = turn.Decisions?.Select(item => new OrchestratorChatDecisionDto(
+                item.Id, item.Mode, item.LeadHandle, item.Question)).ToArray(),
+            Noted = turn.Noted is { } noted ? new(noted.WorkspaceId, noted.InstanceId, noted.NoteIds) : null,
+            Question = turn.Question is { } question
+                ? new OrchestratorChatQuestionDto(question.Id, question.Question,
+                    question.Options.Select(option => new OrchestratorChatQuestionOptionDto(
+                        option.Id, option.Label, option.Detail, option.Recommended)).ToArray(),
+                    question.AllowOther)
+                : null,
+            Answer = turn.Answer is { } answer
+                ? new OrchestratorChatQuestionAnswerDto(answer.QuestionId, answer.OptionId, answer.Text)
+                : null,
+            ArtifactTurn = turn.ArtifactTurn,
+            Artifacts = turn.Artifacts?.Select(item => new OrchestratorChatArtifactDto(
+                item.Name, item.Version, item.Kind, item.Rejection)).ToArray(),
+            Verdict = turn.Verdict is { } verdict ? new(verdict.Position, verdict.Stance, verdict.OptionId) : null,
+            Mark = turn.Mark is { } mark
+                ? new(mark.Mark, [.. mark.Sources.Select(source => new OrchestratorChatMarkSourceDto(source.Kind, source.Ref))]) : null,
+            Opinion = turn.Opinion is { } opinion
+                ? new(opinion.Role, opinion.QuestionTurnId, opinion.DecisionId, opinion.Turns) : null,
+            SendContext = turn.SendContext?.Serialize(),
+        };
     }
 
     private static OrchestratorChatTurn FromDto(OrchestratorContextTurnDto turn)
@@ -511,7 +546,37 @@ public sealed class TaskServerOrchestratorChatPersistence(
             Role = turn.Role,
             Text = turn.Body,
             Model = turn.Model,
+            MemberInstanceId = turn.MemberInstanceId,
+            MemberHandle = turn.MemberHandle,
+            MemberName = turn.MemberName,
+            MemberRole = turn.MemberRole,
+            RecipientReason = turn.RecipientReason,
+            RunId = turn.RunId,
+            Handover = turn.Handover,
+            Decisions = turn.Decisions?.Select(item => new ChatDecisionResponse(
+                item.Id, item.Mode, item.LeadHandle, item.Question)).ToArray(),
+            Noted = turn.Noted is { } noted ? new(noted.WorkspaceId, noted.InstanceId, noted.NoteIds) : null,
+            Question = turn.Question is { } question
+                ? new ChatQuestion(question.Id, question.Question,
+                    question.Options.Select(option => new ChatQuestionOption(
+                        option.Id, option.Label, option.Detail, option.Recommended)).ToArray(),
+                    question.AllowOther)
+                : null,
+            Answer = turn.Answer is { } answer
+                ? new ChatQuestionAnswer(answer.QuestionId, answer.OptionId, answer.Text)
+                : null,
+            ArtifactTurn = turn.ArtifactTurn,
+            Artifacts = turn.Artifacts?.Select(item => new StudioData.ChatArtifactOutcome(
+                item.Name, item.Version, item.Kind, item.Rejection)).ToArray(),
+            Verdict = turn.Verdict is { } verdict ? new(verdict.Position, verdict.Stance, verdict.OptionId) : null,
+            Mark = turn.Mark is { } mark
+                ? new(mark.Mark, [.. mark.Sources.Select(source => new MorningRound.RoundSource(source.Kind, source.Ref))]) : null,
+            Opinion = turn.Opinion is { } opinion
+                ? new(opinion.Role, opinion.QuestionTurnId, opinion.DecisionId, opinion.Turns) : null,
+            SendContext = ChatSendContext.Parse(turn.SendContext),
             TokenUsage = usage,
+            FirstEventAt = turn.Metadata?.FirstEventAt,
+            FirstTextAt = turn.Metadata?.FirstTextAt,
             Metadata = turn.Metadata is { } metadata
                 ? new ChatTurnMetadata
                 {
@@ -522,6 +587,8 @@ public sealed class TaskServerOrchestratorChatPersistence(
                     QueuedAt = metadata.QueuedAt,
                     StartedAt = metadata.StartedAt,
                     FinishedAt = metadata.FinishedAt,
+                    FirstEventAt = metadata.FirstEventAt,
+                    FirstTextAt = metadata.FirstTextAt,
                     InputTokens = metadata.InputTokens,
                     CachedInputTokens = metadata.CachedInputTokens,
                     OutputTokens = metadata.OutputTokens,
@@ -529,6 +596,7 @@ public sealed class TaskServerOrchestratorChatPersistence(
                     Cost = metadata.Cost,
                     Currency = metadata.Currency,
                     PriceCatalogueVersion = metadata.PriceCatalogueVersion,
+                    Status = metadata.Status,
                     Capabilities = new ChatTurnMetadataCapabilities(
                         metadata.InputTokens.HasValue, metadata.Cost.HasValue,
                         metadata.ReasoningTokens.HasValue,

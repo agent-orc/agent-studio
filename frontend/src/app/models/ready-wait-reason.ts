@@ -22,8 +22,12 @@ const HOLD_LABELS: Record<string, string> = {
   'claim-load-gate': 'Host load',
   'host-capability-missing': 'Host capability',
   'quota-wait': 'Quota wait',
+  'sign-in-wait': 'Codex sign-in',
+  'claude-parallel-cap': 'Claude slots',
   'brief-check': 'Brief check',
   'operator-park': 'Parked',
+  'goal-paused': 'Goal paused',
+  'runner-project-binding': 'Runner access',
 };
 
 interface RunnerReasonText {
@@ -116,6 +120,13 @@ export function quotaWaitHeadline(reason: string | null | undefined): string {
   const subject = /^(Waiting for [^:]+ quota(?: \([^)]*\))?)/.exec((reason ?? '').trim())?.[1];
   return subject ?? 'Waiting for provider quota';
 }
+
+/** AGT-5225: the shared limit of heavy Claude attempts on this sign-in is reached across all hosts. */
+export const CLAUDE_CAP_HEADLINE = 'Waiting for a free Claude slot';
+
+/** AGT-5481: no connected host has a free, valid Codex sign-in for the card. */
+export const SIGN_IN_WAIT_HEADLINE = 'Waiting for a free place on a Codex sign-in';
+export const QUOTA_RESET_HEADLINE = 'Waiting for quota reset';
 
 const KIND_ORDER: Record<ReadyWaitKind, number> = { hold: 0, runner: 1, queued: 2 };
 
