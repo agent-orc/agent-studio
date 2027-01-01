@@ -1,12 +1,22 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable, catchError, map, of, shareReplay } from 'rxjs';
+import { Observable, ReplaySubject, catchError, map, of, share, tap, timer } from 'rxjs';
 import type { DossierDecisionReference, DossierItemIndex } from './dossier-item-reference.util';
 
 /** New cards for a slice appear within this time without a reload. */
 const INDEX_TTL_MS = 120_000;
 
 interface CachedIndex { at: number; request: Observable<DossierItemIndex | null> }
+
+/** Frequent document mutations share one failure. Only a later scan can start a retry. */
+function shareReferenceRead<T>() {
+  return share<T>({
+    connector: () => new ReplaySubject<T>(1),
+    resetOnComplete: false,
+    resetOnRefCountZero: false,
+    resetOnError: () => timer(5_000),
+  });
+}
 
 /**
  * Loads the Dossier item resolver once per project and the decisions of a
@@ -28,8 +38,8 @@ export class DossierItemReferenceService {
       .get<DossierItemIndex>(`/api/projects/${encodeURIComponent(projectName)}/dossier-item-references`)
       .pipe(
         map(index => index ?? null),
+        shareReferenceRead(),
         catchError(() => of(null)),
-        shareReplay({ bufferSize: 1, refCount: false }),
       );
     this.indexes.set(key, { at: Date.now(), request });
     return request;
@@ -54,12 +64,9 @@ export class DossierItemReferenceService {
           `/api/projects/${encodeURIComponent(projectName)}/workbenches/${encodeURIComponent(dossierId)}/decision-references`)
         .pipe(
           map(items => items ?? []),
-          catchError(() => of([] as DossierDecisionReference[])),
-          map(items => {
-            this.decisionResults.set(key, items);
-            return items;
-          }),
-          shareReplay({ bufferSize: 1, refCount: false }),
+          tap(items => this.decisionResults.set(key, items)),
+          shareReferenceRead(),
+          catchError(() => of([])),
         );
       this.decisionRequests.set(key, request);
     }
