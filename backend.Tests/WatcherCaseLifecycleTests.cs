@@ -15,10 +15,11 @@ public sealed class WatcherCaseLifecycleTests : IDisposable
     private static readonly DateTime T0 = new(2026, 11, 30, 8, 0, 0, DateTimeKind.Utc);
     private readonly string _root = Path.Combine(Path.GetTempPath(), "watcher-case-lifecycle-" + Guid.NewGuid().ToString("N"));
     private readonly WatcherCaseStore _store = new(NullLogger<WatcherCaseStore>.Instance);
+    private readonly WatcherSuppressionStore _suppressions = new(NullLogger<WatcherSuppressionStore>.Instance);
     private readonly WatcherCaseEngine _engine;
 
     public WatcherCaseLifecycleTests()
-        => _engine = new WatcherCaseEngine(_store, new WatcherSuppressionStore(NullLogger<WatcherSuppressionStore>.Instance));
+        => _engine = new WatcherCaseEngine(_store, _suppressions);
 
     public void Dispose()
     {
@@ -99,6 +100,63 @@ public sealed class WatcherCaseLifecycleTests : IDisposable
     }
 
     [Fact]
+    public void Rejected_case_reopens_and_can_be_proposed_again_once_suppression_expires_and_the_fingerprint_recurs()
+    {
+        _engine.Ingest(_root, [Hygiene(T0)], "sweep-1", new(), T0);
+        var drafted = Assert.Single(_store.All(_root)) with
+        {
+            State = WatcherCaseStates.DecisionRequired, ProposalId = "WP-1", ProposalJobId = "FIX-1",
+        };
+        _store.Save(_root, drafted);
+
+        // The operator rejects: WatcherEndpoints.cs suppresses the fingerprint and
+        // moves the case straight to Suppressed, without clearing ProposalId.
+        _suppressions.Suppress(_root, drafted.Fingerprint, "not actionable", TimeSpan.FromDays(14), T0);
+        _store.Save(_root, drafted with { State = WatcherCaseStates.Suppressed });
+
+        // The same signal keeps showing while the suppression is still in force.
+        var stillSuppressed = _engine.Ingest(_root, [Hygiene(T0.AddDays(1))], "sweep-2", new(), T0.AddDays(1));
+        Assert.Empty(stillSuppressed.Reopened);
+        Assert.Equal(WatcherCaseStates.Suppressed, Assert.Single(_store.All(_root)).State);
+
+        // Suppression expires and the rejected problem keeps recurring: it must
+        // reopen as a new episode, clearing the stale rejected proposal id so it
+        // can be proposed again.
+        var recurred = _engine.Ingest(_root, [Hygiene(T0.AddDays(15))], "sweep-3", new(), T0.AddDays(15));
+        var item = Assert.Single(recurred.Reopened);
+        Assert.Equal(WatcherCaseStates.Open, item.State);
+        Assert.Null(item.ProposalId);
+        Assert.Equal("FIX-1", item.ProposalJobId);
+
+        // A second sweep of the recurrence makes it ready for a new draft.
+        var next = _engine.Ingest(_root, [Hygiene(T0.AddDays(15).AddMinutes(5))], "sweep-4", new(), T0.AddDays(15).AddMinutes(5));
+        Assert.Single(next.ReadyForProposal);
+    }
+
+    [Fact]
+    public void A_cause_that_moves_to_a_different_card_closes_the_old_case_and_opens_an_independent_new_one()
+    {
+        _engine.Ingest(_root, [Hygiene(T0, card: "FIX-7")], "sweep-1", new(), T0);
+        var original = Assert.Single(_store.All(_root));
+
+        // The same underlying problem is now reported against a different card
+        // (e.g. the finding moved after a rename or a recut). The new card's
+        // fingerprint is distinct, so this is an independent case; the old
+        // card's fingerprint is no longer observed in this sweep, so it closes.
+        var moved = Hygiene(T0.AddMinutes(5), card: "FIX-8");
+        _engine.Ingest(_root, [moved], "sweep-2", new(), T0.AddMinutes(5));
+        var closed = Assert.Single(_engine.ResolveClearedCases(_root, [moved], T0.AddMinutes(5)));
+        Assert.Equal((original.Fingerprint, WatcherCaseStates.Resolved, WatcherCaseEngine.NoLongerReported),
+            (closed.Fingerprint, closed.State, closed.ClearedReason));
+
+        // The new card's case is open on its own, unrelated id and fingerprint,
+        // and is unaffected by the old card's clearing.
+        var current = _store.All(_root).Single(c => c.Fingerprint != original.Fingerprint);
+        Assert.NotEqual(original.Id, current.Id);
+        Assert.Equal(WatcherCaseStates.Open, current.State);
+    }
+
+    [Fact]
     public void Operational_cases_are_left_to_their_own_clearing()
     {
         _engine.Ingest(_root, [Deploy(T0, T0)], "sweep-1", new(), T0);
@@ -106,12 +164,12 @@ public sealed class WatcherCaseLifecycleTests : IDisposable
         Assert.Equal(WatcherCaseStates.Open, Assert.Single(_store.All(_root)).State);
     }
 
-    private static WatcherSignalObservation Hygiene(DateTime at) => new()
+    private static WatcherSignalObservation Hygiene(DateTime at, string card = "FIX-7") => new()
     {
         DetectorClass = WatcherDetectorClasses.Hygiene,
         Project = "Fixture",
-        FingerprintKey = "descriptor:FIX-7/task.json",
-        Summary = "FIX-7 has an invalid task descriptor.",
+        FingerprintKey = $"descriptor:{card}/task.json",
+        Summary = $"{card} has an invalid task descriptor.",
         ObservedAtUtc = at,
     };
 

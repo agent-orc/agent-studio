@@ -46,8 +46,15 @@ public sealed class WatcherCaseEngine
             // whenever its stall returns, any other case once the Watcher saw
             // its fingerprint go quiet (ClearedReason). A case an operator
             // resolved while the signal still shows stays resolved until then.
-            var reopens = !suppressed && existing?.State == WatcherCaseStates.Resolved
-                && (obs.Subject is not null || existing.ClearedReason is not null);
+            // A case an operator rejected (Suppressed) reopens as soon as the
+            // suppression window has lapsed and the fingerprint is still being
+            // observed here, with no further precondition: the rejection itself
+            // was the clearing event, and a fresh observation after expiry is
+            // by definition a recurrence.
+            var reopens = !suppressed && existing is not null
+                && (existing.State == WatcherCaseStates.Suppressed
+                    || (existing.State == WatcherCaseStates.Resolved
+                        && (obs.Subject is not null || existing.ClearedReason is not null)));
             var sweepCount = existing == null || reopens ? 1 : (isNewSweep ? existing.SweepCount + 1 : existing.SweepCount);
             var state = existing?.State ?? WatcherCaseStates.Open;
             if (suppressed) state = WatcherCaseStates.Suppressed;
