@@ -2143,6 +2143,13 @@ stream that API tokens may read. SignalR stays closed to tokens.
   members as short plain text, and the document answers of the last seven days
   with the step of their cards. It declares `project.read` and applies the same
   project scope; team decisions and requests of members appear only for the Owner. It starts no Git process and publishes nothing.
+- Due sub-app reviews appear in `GET /api/operator/attention/brief` and
+  `POST /api/operator/attention/detail` for the Owner only.
+  `POST /api/operator/attention/sub-app-review` requires a human Owner with
+  `workspace.administer` and checks `project.cards.write` on the Studio source
+  project for either card choice. The demo blocks the write.
+  `GET /api/operator/sub-apps/reviews` requires `project.read` and exposes
+  the effective dates only.
 - `GET /api/operator/projects/brief` returns the stages and numbers of the
   projects the person can read. It declares `project.read`, applies the same
   project scope to the totals, and starts no Git process.

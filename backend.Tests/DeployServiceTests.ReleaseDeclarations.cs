@@ -125,6 +125,50 @@ public sealed partial class DeployServiceTests
         Assert.Equal(b, CreateRelease(deploy, Artifact('c'), b).CommitSha);
     }
 
+    /// <summary>
+    /// Two deploy requests for the same application: the release-gate script
+    /// (or any caller) may repeat the exact same create-release call, such as
+    /// after an HTTP retry. The repeat must not open a second Staging run for
+    /// the same artifact; <see cref="ProjectEnvironmentService.QueueReleaseJob"/>
+    /// refuses while its own promotion is still open.
+    /// </summary>
+    [Fact]
+    public void RepeatingTheSameCreateReleaseCall_NeverQueuesStagingTwice()
+    {
+        var (deploy, environments, store) = Build();
+        var commit = Head();
+        var artifact = Artifact('a');
+        WriteReleaseEvidence(artifact, commit);
+        Assert.True(environments.RegisterGateArtifact("demo", artifact, commit));
+
+        var first = deploy.CreateRelease("demo", artifact, commit, "release-gate");
+        Assert.Equal(DeployOutcomeKind.Ok, first.Kind);
+        var repeat = deploy.CreateRelease("demo", artifact, commit, "release-gate");
+
+        Assert.Equal(first.Value!.Id, store.ReadReleases("demo").Single().Id);
+        Assert.Single(deploy.Deployments("demo", "stage")!);
+        Assert.NotEqual(DeployOutcomeKind.Ok, repeat.Kind);
+    }
+
+    /// <summary>
+    /// Two deploy requests for the same application: a second request for a
+    /// release that is already queued, running or awaiting approval in an
+    /// environment is refused rather than starting a second run alongside it.
+    /// </summary>
+    [Fact]
+    public void ASecondDeployRequestForTheSameReleaseAndEnvironment_IsRefusedWhileTheFirstIsStillActive()
+    {
+        var (deploy, environments, _) = Build();
+        var release = CreateRelease(deploy, Artifact('a'), Head());
+        Assert.Single(deploy.Deployments("demo", "stage")!);
+
+        var second = deploy.RequestDeployment("demo", release.Id, new("stage"), Operator);
+
+        Assert.Equal(DeployOutcomeKind.Conflict, second.Kind);
+        Assert.Contains("already queued, running or awaiting approval", second.Error);
+        Assert.Single(deploy.Deployments("demo", "stage")!);
+    }
+
     [Fact]
     public void RollbackRoute_OnTheFirstRelease_RefusesUnverifiedArtifactFromBeforeReleases()
     {

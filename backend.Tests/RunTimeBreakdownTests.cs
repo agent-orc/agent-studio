@@ -239,6 +239,52 @@ public sealed class RunTimeBreakdownTests
         Assert.Equal(10 * 60, breakdown.Categories[RunTimeCategories.Model]);
     }
 
+    [Fact]
+    public void Worker_costs_include_both_kinds_and_attempts_without_commands_or_counters()
+    {
+        var coding = CodingRunTimeBuilder.Build(Facts() with { Host = "runner-01" },
+        [
+            System(T0, "[runner] worker-envelope attempt=other cpuSeconds=999 memoryPeak=1.0GiB"),
+            System(T0, "[runner] worker-envelope attempt=run_1 accounting=measured method=cgroup cpuSeconds=5.1 memoryPeak=1.5GiB cpuQuota=300%"),
+        ], null, T0);
+        Assert.Equal(5.1, coding.CpuSeconds);
+        Assert.Equal(1610612736L, coding.MemoryPeakBytes);
+        Assert.Equal("cgroup", coding.MeasurementMethod);
+        var old = CodingRunTimeBuilder.Build(Facts() with { Host = "runner-01" }, [], null, T0);
+        Assert.Null(old.MeasurementMethod);
+        Assert.Null(old.MemoryPeakBytes);
+        var report = Report("Pass") with { WorkerResources = new(0.28, 98765432, "process-tree") };
+        var review = ReviewRunTimeBuilder.Build("r", "AGT-1", "/w", report, null, T0);
+        Assert.Equal("process-tree", review.MeasurementMethod);
+        Assert.Equal(98765432, review.MemoryPeakBytes);
+        Assert.Equal(0.28, review.CpuSeconds);
+        var legacy = ReviewRunTimeBuilder.Build("r2", "AGT-1", "/w", Report("Pass"), null, T0);
+        Assert.Null(legacy.CpuSeconds);
+        var memoryOnly = CodingRunTimeBuilder.Build(Facts() with { Host = "KORI" },
+            [System(T0, "[runner] worker-envelope attempt=run_1 method=process-tree cpuSeconds=unknown memoryPeak=1MiB memoryPeakBytes=1048581")],
+            null, T0);
+
+        var rows = RunTimeReport.Build("p", "7d", T0, null, T0.AddDays(1), [coding, old, review, legacy, memoryOnly]).WorkerResources;
+        Assert.Equal(3, rows.Count);
+        var worker = rows.Single(r => r.Host == "runner-01");
+        Assert.Equal(RunTimeAttemptKinds.Coding, worker.Kind);
+        Assert.Equal(2, worker.TotalRuns);
+        Assert.Equal(1, worker.Cpu.Runs);
+        Assert.Equal(1, worker.MemoryRuns);
+        Assert.Equal(1610612736L, worker.P90MemoryPeakBytes);
+        var other = rows.Single(r => r.Host == "KORI");
+        Assert.Equal(0, other.Cpu.Runs);
+        Assert.Null(other.Cpu.P50Seconds);
+        Assert.Equal(1048581, other.P50MemoryPeakBytes);
+        var reviewer = rows.Single(r => r.Kind == RunTimeAttemptKinds.Review);
+        Assert.Equal("kori-docker", reviewer.Host);
+        Assert.Equal(2, reviewer.TotalRuns);
+        Assert.Equal(1, reviewer.Cpu.Runs);
+        Assert.Equal(0.28, reviewer.Cpu.MeanSeconds);
+        Assert.Equal(1, reviewer.MemoryRuns);
+        Assert.Equal(98765432, reviewer.P50MemoryPeakBytes);
+    }
+
     // ---- reviews ----
 
     [Fact]

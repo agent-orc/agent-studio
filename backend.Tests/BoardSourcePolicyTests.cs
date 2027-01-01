@@ -230,15 +230,102 @@ public sealed class BoardSourcePolicyTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Late_answer_cannot_replace_the_newer_archive_generation(bool archiveAnswersFirst)
+    {
+        var handler = new StubHandler();
+        var reader = Reader(handler, new FakeTimeProvider(Start));
+        var delayed = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        handler.Pending = delayed.Task;
+        var first = reader.ReadAsync("P", default);
+        var live = Model(0, ServerCard("A-1", TaskStates.Ready));
+        var archived = Model(archived: 1) with { Generation = 2, ETag = "\"board-v1-g2\"" };
+        handler.Pending = null;
+        handler.Next = _ => Answer(archiveAnswersFirst ? archived : live);
+        var second = await reader.ReadAsync("P", default);
+        delayed.SetResult(Answer(archiveAnswersFirst ? live : archived));
+
+        var result = await first;
+        Assert.Equal(1, result!.ArchivedCount);
+        Assert.Same(result, reader.Cached("P"));
+        if (archiveAnswersFirst) Assert.Same(second, result);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task Overlapping_missing_response_clears_the_live_board_only_if_requested_later(
+        bool missingRequestedLast, bool missingAnswersFirst)
+    {
+        var handler = new StubHandler();
+        var reader = Reader(handler, new FakeTimeProvider(Start));
+        var live = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var missing = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        handler.Pending = missingRequestedLast ? live.Task : missing.Task;
+        var first = reader.ReadAsync("P", default);
+        handler.Pending = missingRequestedLast ? missing.Task : live.Task;
+        var second = reader.ReadAsync("P", default);
+
+        var liveRead = missingRequestedLast ? first : second;
+        var missingRead = missingRequestedLast ? second : first;
+        var notFound = new HttpResponseMessage(System.Net.HttpStatusCode.NotFound);
+        var answer = Answer(Model(0, ServerCard("A-1", TaskStates.Ready)));
+        if (missingAnswersFirst)
+        {
+            missing.SetResult(notFound);
+            Assert.Null(await missingRead);
+            live.SetResult(answer);
+        }
+        else
+        {
+            live.SetResult(answer);
+            Assert.NotNull(await liveRead);
+            missing.SetResult(notFound);
+        }
+
+        var result = await (missingAnswersFirst ? liveRead : missingRead);
+        if (missingRequestedLast) Assert.Null(result);
+        else Assert.Equal(1, result?.LiveCount);
+        Assert.Same(result, reader.Cached("P"));
+    }
+
+    [Theory]
+    [InlineData("{")]
+    [InlineData("{}")]
+    [InlineData("""{"lanes":[{"cards":null}]}""")]
+    public async Task Damaged_board_response_preserves_the_last_model_and_opens_the_retry_window(string body)
+    {
+        var handler = new StubHandler();
+        var reader = Reader(handler, new FakeTimeProvider(Start));
+        handler.Next = _ => Answer(Model(0, ServerCard("A-1", TaskStates.Ready)));
+        var original = await reader.ReadAsync("P", default);
+        handler.Next = _ => new HttpResponseMessage { Content = new StringContent(body) };
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => reader.ReadAsync("P", default));
+        Assert.Same(original, reader.Cached("P"));
+        await Assert.ThrowsAsync<HttpRequestException>(() => reader.ReadAsync("P", default));
+        Assert.Equal(2, handler.Calls);
+    }
+
+    private static HttpResponseMessage Answer(BoardReadModelResponse model)
+        => new() { Content = System.Net.Http.Json.JsonContent.Create(model) };
+
+    private static TaskServerBoardReader Reader(StubHandler handler, TimeProvider clock)
+    {
+        var configuration = new ConfigurationBuilder().Build();
+        return new TaskServerBoardReader(new TaskServerBoardClient(new StubFactory(handler), configuration), clock);
+    }
+
     [Fact]
     public async Task Reader_fails_fast_after_a_failed_read_and_serves_a_304_from_its_cached_model()
     {
         var clock = new FakeTimeProvider(Start);
         var handler = new StubHandler();
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["Board:TaskServer:BaseUrl"] = "http://localhost/" })
-            .Build();
-        var reader = new TaskServerBoardReader(new TaskServerBoardClient(new StubFactory(handler), configuration), clock);
+        var reader = Reader(handler, clock);
 
         handler.Next = _ => throw new HttpRequestException("connection refused");
         await Assert.ThrowsAsync<HttpRequestException>(() => reader.ReadAsync("P", default));
@@ -247,10 +334,7 @@ public sealed class BoardSourcePolicyTests
 
         clock.Advance(TaskServerBoardReader.OpenFor + TimeSpan.FromSeconds(1));
         var model = Model(archived: 0, ServerCard("A-1", TaskStates.Ready));
-        handler.Next = request => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
-        {
-            Content = System.Net.Http.Json.JsonContent.Create(model),
-        };
+        handler.Next = _ => Answer(model);
         Assert.Equal(model.ETag, (await reader.ReadAsync("P", default))!.ETag);
 
         handler.Next = request =>
@@ -268,12 +352,13 @@ public sealed class BoardSourcePolicyTests
     private sealed class StubHandler : HttpMessageHandler
     {
         public Func<HttpRequestMessage, HttpResponseMessage> Next { get; set; } = _ => new HttpResponseMessage();
+        public Task<HttpResponseMessage>? Pending { get; set; }
         public int Calls { get; private set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Calls++;
-            return Task.FromResult(Next(request));
+            return Pending ?? Task.FromResult(Next(request));
         }
     }
 

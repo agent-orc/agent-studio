@@ -52,7 +52,7 @@
           @if (showReporterTokens()) {
             <app-page-section anchor="access-deploy-reporter-tokens" testId="access-deploy-reporter-tokens-section" title="Deploy reporter tokens"
                               [count]="reporterTokens.tokens().length"
-                              purpose="The deploy chain sends one of these tokens to report the start, every step and the end of a Studio deploy. It can do nothing else.">
+                              purpose="Each token lets the deploy chain report deploys or lets studio-quick put quick changes live on Master.">
               <button sectionAction type="button" class="btn btn--primary" data-testid="access-deploy-reporter-token-open" (click)="selection.create('deploy-reporter-token')">New deploy reporter token</button>
               <app-access-deploy-reporter-tokens />
             </app-page-section>

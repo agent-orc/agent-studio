@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import apps from './sub-apps.json';
 import { SUB_APPS, findSubApp } from './sub-app.registry';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -12,6 +13,8 @@ describe('SUB_APPS', () => {
     const ids = SUB_APPS.map(app => app.id);
     expect(ids).toEqual(expect.arrayContaining(['morning-round', 'look-and-voice']));
     expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.sort()).toEqual(Object.keys(apps).sort());
+    for (const app of SUB_APPS) expect(app).toMatchObject(apps[app.id as keyof typeof apps]);
   });
 
   for (const app of SUB_APPS) {

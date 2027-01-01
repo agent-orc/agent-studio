@@ -35,6 +35,7 @@ describe('CycleTimeRunTimeComponent', () => {
     expect(root.querySelector('[data-testid="run-time-coverage"]')?.textContent).toContain('983');
     expect(root.querySelector('[data-metric="coding-model"] strong')?.textContent).toContain('14.3 %');
     expect(root.querySelector('[data-metric="review-median"] strong')?.textContent).toContain('13.3 min');
+    expect(root.querySelectorAll('[data-testid="run-time-resources"] tbody')).toHaveLength(3);
     const codingSegments = Array.from(root.querySelectorAll('[data-kind="coding"] [data-category]')).map(e => e.getAttribute('data-category'));
     expect(codingSegments).toEqual(['build', 'tests', 'lintGuards', 'e2e', 'other', 'model']);
     expect(root.querySelector('[data-testid="run-time-shares-table"] tr[data-category="build"]')?.textContent).toContain('415.3 h');
@@ -48,6 +49,21 @@ describe('CycleTimeRunTimeComponent', () => {
     expect(root.querySelector('[data-testid="run-time-review-outcomes"]')?.textContent).toContain('Pass 395');
     expect(root.querySelector('[data-metric="high-load"] strong')?.textContent).toContain('52.3 %');
     expect(root.querySelector('[data-testid="run-time-load-pressure-table"] tr[data-source="coding"][data-category="build"]')?.textContent).toContain('80.9 %');
+    http.verify();
+  });
+
+  it('hides the resource section for older responses with no host readings field', async () => {
+    const { fixture, http } = await mount();
+    const legacy = runTimeFixture();
+    delete legacy.workerResources;
+    http.expectOne(r => r.url.endsWith('/run-time')).flush(legacy);
+    http.expectOne(r => r.url.endsWith('/cards')).flush(runTimeCardsFixture());
+    http.expectOne(r => r.url.endsWith('/docs-only')).flush(runTimeDocsOnlyFixture());
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.querySelector('[data-testid="run-time-resources"]')).toBeNull();
+    expect(root.querySelector('[data-metric="cpu"] strong')?.textContent).toContain('1,830 s');
     http.verify();
   });
 

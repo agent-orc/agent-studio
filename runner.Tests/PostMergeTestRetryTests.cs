@@ -8,10 +8,22 @@ public sealed class PostMergeTestRetryTests
     [Theory]
     [InlineData("--filter=")]
     [InlineData("--filter ")]
-    public async Task RepeatPreservesLiteralShellCharactersInASingleQuotedFilter(string option)
+    public Task RepeatPreservesLiteralShellCharactersInASingleQuotedFilter(string option)
     {
         const string literal = "DisplayName=Price $5 \"USD\"";
-        var command = $"dotnet test a.csproj {option}'{literal}'";
+        return AssertRetryArguments($"{option}'{literal}'", literal);
+    }
+
+    [Theory]
+    [InlineData("--filter=")]
+    [InlineData("--filter ")]
+    public Task RepeatPreservesEscapedQuotesInADoubleQuotedFilter(string option)
+        => AssertRetryArguments($"{option}\"DisplayName=Price \\\"USD\\\" today\"",
+            "DisplayName=Price \"USD\" today");
+
+    private static async Task AssertRetryArguments(string originalFilter, string literal)
+    {
+        var command = $"dotnet test a.csproj {originalFilter} --no-build";
         var calls = new List<string>();
         await PostMergeTestRetry.RepeatAsync(new(command, 1, false, FailedTests: ["Product.Tests.Fails"]),
             tests => tests, retry => { calls.Add(retry); return Task.FromResult((0, false, "")); });
@@ -19,8 +31,18 @@ public sealed class PostMergeTestRetryTests
         var retry = Assert.Single(calls);
         var args = await ProcessRunner.RunAsync("sh", ["-c", "printf '%s\\n' " + retry], ct: default);
         Assert.True(args.Success, args.StdErr);
-        Assert.Equal(["dotnet", "test", "a.csproj", "--filter", $"({literal})&(FullyQualifiedName~Product.Tests.Fails)"],
+        Assert.Equal(["dotnet", "test", "a.csproj", "--filter", $"({literal})&(FullyQualifiedName~Product.Tests.Fails)", "--no-build"],
             args.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    [Fact]
+    public async Task RepeatUsesWholeCommandWhenFilterCombinesQuotedSegments()
+    {
+        const string command = "dotnet test a.csproj --filter=\"DisplayName=Price \"'$5' --no-build";
+        var calls = new List<string>();
+        await PostMergeTestRetry.RepeatAsync(new(command, 1, false, FailedTests: ["Product.Tests.Fails"]),
+            tests => tests, retry => { calls.Add(retry); return Task.FromResult((0, false, "")); });
+        Assert.Equal(command, Assert.Single(calls));
     }
 
     [Fact]

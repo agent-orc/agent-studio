@@ -1916,7 +1916,11 @@ public sealed class TaskIndexCache : IDisposable
             foreach (var task in initial)
             {
                 _folderFacts[task.FolderPath] = task;
-                _folderStamps[task.FolderPath] = _scanner.CaptureFolderStamp(task.FolderPath);
+                // A write can land after the raw scan read this card. Never
+                // mark those older facts as current for the new file version.
+                var stamp = _scanner.CaptureFolderStamp(task.FolderPath);
+                if (stamp is not null && SourceStamp(task) == TaskCoreSourceStamp.Read(Path.Combine(task.FolderPath, "task.json")))
+                    _folderStamps[task.FolderPath] = stamp;
             }
             _folderIndexInitialized = true;
             return initial;

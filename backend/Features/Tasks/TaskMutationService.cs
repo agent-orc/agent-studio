@@ -2851,6 +2851,9 @@ public partial class TaskMutationService
     internal string? CreatedTaskKey(string jobId, WatchPathEntry destination)
         => _scanner.FindPublishedJob(jobId, destination.Path)?.Key;
 
+    internal string? CreateSubAppCard(CreateTaskRequest request)
+        => CreateJob(request, initialReferences: null, createExact: true);
+
     internal string? CreateTestFindingCard(CreateTaskRequest request)
         => CreateJob(request, initialReferences: null, createExact: true);
 

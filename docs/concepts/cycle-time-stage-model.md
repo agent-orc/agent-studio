@@ -335,8 +335,8 @@ worker) computes one breakdown per attempt and appends it to
 
 | Attempt | Trigger | Input |
 |---|---|---|
-| Coding run | `POST /api/runner/completion` after the session closeout | the attempt's fenced session window from `logs/session-events.jsonl` (start, finish, host, model, thinking) and the lines of `logs/cli-output.log` (and its rotated `.1`) inside that window: `[runner] Started <cli> CLI ...`, `[runner] CLI exited ...; typedOutcome=...`, `project-prepare completed ... durationMs=`, `worker-envelope attempt=... cpuSeconds=... cpuQuota=...%`, Codex `command_execution` items and Claude `Bash` tool calls with their results |
-| Review | every accepted settlement handed to the evidence projection queue (`RunTimeReviewQueue` decorates `IRemoteReviewEvidenceProjectionQueue`) | `report.commands[]` and `report.outcome` |
+| Coding run | `POST /api/runner/completion` after the session closeout | the attempt's fenced session window from `logs/session-events.jsonl` (start, finish, host, model, thinking) and the lines of `logs/cli-output.log` (and its rotated `.1`) inside that window: `[runner] Started <cli> CLI ...`, `[runner] CLI exited ...; typedOutcome=...`, `project-prepare completed ... durationMs=`, `worker-envelope attempt=... method=... cpuSeconds=... memoryPeak=... memoryPeakBytes=... cpuQuota=...%`, Codex `command_execution` items and Claude `Bash` tool calls with their results |
+| Review | every accepted settlement handed to the evidence projection queue (`RunTimeReviewQueue` decorates `IRemoteReviewEvidenceProjectionQueue`) | `report.commands[]`, `report.outcome` and optional `report.workerResources` |
 | Integration check | `PipelineExecutionLog.RecordStep` of a passed or failed `post-merge-into-develop` step (`PipelineStepRecordedRelay`) | the step's `startedAt`, `durationMs`, status and host |
 
 The runner does not report command events in a structured form (it ships CLI
@@ -418,6 +418,18 @@ inside the span is other), the summed duration per category (`categorySums`,
 the parallel view), every aspect with its model and duration, the checks,
 host and outcome.
 
+**Worker resource measurements.** The coding log and the settled review
+report supply `cpuSeconds`, `memoryPeakBytes` and `measurementMethod` for the
+task response. The method is `cgroup` for kernel counters or `process-tree`
+for a Linux sample. CPU includes time spent in children. Memory is the
+kernel peak for the worker and its commands together or the largest sampled
+sum of proportional resident bytes, with resident size for processes whose
+PSS is unavailable. Peaks
+between samples can be missed. The coding reader prefers exact bytes over
+the rounded MiB or GiB in older lines. Each missing value is null. An older
+record can have CPU seconds without a method or a memory value. Resource
+fields are independent of command classification and classifier version.
+
 **Host load.** Each check carries the run host's `load1` and thread count
 while it ran (the mean over the check rather than one sample at its start or
 end, so a check that started on a quiet host and ran into a busy one counts
@@ -438,7 +450,16 @@ share and counts, hours; one row over all hosts, then one per host);
 CPU: per source, over all checks and per check category, the check hours, the
 hours with a recorded host load, the hours at a load of two per thread or
 more, which is exactly the 2x-4x, 4x-8x and above-8x buckets, and that share
-of the measured hours); `cpu` (CPU seconds per coding run); `review` (median wall time, mean and median aspect union, mean summed
+of the measured hours); `cpu` (CPU seconds per coding run);
+`workerResources` (one row per `kind` and `host`, including `unknown` hosts).
+Each row counts all attempts in `totalRuns`, including those without commands.
+`cpu.runs` counts CPU observations with p50, p90, mean seconds and median quota
+percent where known. `memoryRuns` counts memory observations with
+`p50MemoryPeakBytes`, `p90MemoryPeakBytes` and `meanMemoryPeakBytes`. Each
+statistic uses only its own measured runs. The Run time panel shows these
+rows under **CPU and peak memory by host**, with seconds, MiB or GiB and
+a dash for missing readings. Integration checks have their own
+evidence. The response also includes `review` (median wall time, mean and median aspect union, mean summed
 time per category, outcome counts); `integration` (count, median, p90,
 failed); `groups` (wall time and shares per host, CLI and model).
 `GET .../cycle-time/run-time/tasks/{taskKey}` returns one card's stored

@@ -16,15 +16,17 @@ public sealed class TeamMemberCatalogue
 
     private readonly IReadOnlyDictionary<string, TeamMemberCatalogueEntry> _entries;
 
-    public TeamMemberCatalogue() : this(LoadEmbedded()) { }
+    public TeamMemberCatalogue() : this(LoadEmbedded(), fromPolicy: true) { }
 
     /// <summary>Builds a catalogue from descriptors; refuses an invalid descriptor or a duplicate id.</summary>
-    public TeamMemberCatalogue(IEnumerable<TeamMemberDescriptorV1> descriptors)
+    public TeamMemberCatalogue(IEnumerable<TeamMemberDescriptorV1> descriptors) : this(descriptors, fromPolicy: false) { }
+
+    internal TeamMemberCatalogue(IEnumerable<TeamMemberDescriptorV1> descriptors, bool fromPolicy)
     {
         var entries = new Dictionary<string, TeamMemberCatalogueEntry>(StringComparer.Ordinal);
         foreach (var descriptor in descriptors)
         {
-            var errors = TeamMemberDescriptorValidator.Validate(descriptor);
+            var errors = TeamMemberDescriptorValidator.Validate(descriptor, fromPolicy);
             if (errors.Count > 0)
                 throw new InvalidOperationException($"Team member descriptor '{descriptor.Id}' is invalid: {string.Join(" ", errors)}");
             if (!entries.TryAdd(descriptor.Id, new TeamMemberCatalogueEntry(descriptor, TeamMemberDescriptorDigest.Compute(descriptor))))

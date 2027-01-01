@@ -43,14 +43,21 @@ describe('AccessDeployReporterTokenFormComponent', () => {
     input.dispatchEvent(new Event('input'));
     fixture.detectChanges();
   }
-  async function issue(): Promise<void> {
+  function chooseQuick(): void {
+    const use = byTestId<HTMLSelectElement>('access-deploy-reporter-token-use')!;
+    use.value = 'quick';
+    use.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+  }
+
+  async function issue(scope = 'deploy.report'): Promise<void> {
     type('access-deploy-reporter-token-name', '  prod chain  ');
     type('access-deploy-reporter-token-expiry', '2027-06-30');
     byTestId<HTMLButtonElement>('access-deploy-reporter-token-issue')!.click();
     const request = http.expectOne(DEPLOY_REPORTER_TOKENS_PATH);
     expect(request.request.method).toBe('POST');
-    expect(request.request.body).toEqual({ name: 'prod chain', expiresAt: '2027-06-30T23:59:59.000Z' });
-    request.flush({ token: reporterToken({ id: 'rpt_new', name: 'prod chain', expiresAt: '2027-06-30T23:59:59Z' }), secret: REPORTER_SECRET });
+    expect(request.request.body).toEqual({ name: 'prod chain', expiresAt: '2027-06-30T23:59:59.000Z', scopes: [scope] });
+    request.flush({ token: reporterToken({ id: 'rpt_new', scopes: [scope], name: 'prod chain', expiresAt: '2027-06-30T23:59:59Z' }), secret: REPORTER_SECRET });
     await settle();
   }
 
@@ -61,6 +68,25 @@ describe('AccessDeployReporterTokenFormComponent', () => {
     expect(byTestId<HTMLButtonElement>('access-deploy-reporter-token-issue')!.disabled).toBe(true);
     type('access-deploy-reporter-token-name', 'x'.repeat(80));
     expect(byTestId<HTMLButtonElement>('access-deploy-reporter-token-issue')!.disabled).toBe(false);
+  });
+
+  it('defaults to reporting deploys and explains where the scripts send the secret', async () => {
+    expect(byTestId<HTMLSelectElement>('access-deploy-reporter-token-use')!.value).toBe('deploy.report');
+    expect(element.textContent).toContain('reports the steps of a deploy');
+    await issue();
+    expect(element.textContent).toContain('/api/instance/deploy/runs');
+    expect(element.textContent).not.toContain('STUDIO_QUICK_TOKEN');
+  });
+
+  it('issues a quick token and shows the root-only file beside the secret', async () => {
+    chooseQuick();
+    expect(element.textContent).toContain('puts quick changes live on Master');
+    await issue('quick');
+    expect(element.textContent!.split(REPORTER_SECRET)).toHaveLength(2);
+    expect(element.textContent).toContain('/etc/agent-studio/studio-quick.env');
+    expect(element.textContent).toContain('STUDIO_QUICK_TOKEN=<secret>');
+    expect(element.textContent).toContain('Only root');
+    expect(element.textContent).not.toContain('/api/instance/deploy/runs');
   });
 
   it('shows the new secret exactly once with a copy button and lists the token without its secret', async () => {
@@ -90,7 +116,21 @@ describe('AccessDeployReporterTokenFormComponent', () => {
     expect(component.created()).toBeNull();
   });
 
+  it('discards the secret when the Owner leaves while the request is pending', async () => {
+    type('access-deploy-reporter-token-name', 'studio-quick');
+    chooseQuick();
+    const component = fixture.componentInstance;
+    const pending = component.issue();
+    const request = http.expectOne(DEPLOY_REPORTER_TOKENS_PATH);
+    fixture.destroy();
+    request.flush({ token: reporterToken({ scopes: ['quick'] }), secret: REPORTER_SECRET });
+    await pending;
+    expect(component.created()).toBeNull();
+    expect(JSON.stringify(reporters.tokens())).not.toContain(REPORTER_SECRET);
+  });
+
   it('shows the server refusal inline and keeps the input', async () => {
+    chooseQuick();
     type('access-deploy-reporter-token-name', 'prod chain');
     type('access-deploy-reporter-token-expiry', '2027-06-30');
     byTestId<HTMLButtonElement>('access-deploy-reporter-token-issue')!.click();
@@ -100,6 +140,7 @@ describe('AccessDeployReporterTokenFormComponent', () => {
     expect(byTestId('access-deploy-reporter-token-error')?.textContent).toContain('Token expiry must be in the future.');
     expect(byTestId<HTMLInputElement>('access-deploy-reporter-token-name')!.value).toBe('prod chain');
     expect(byTestId<HTMLInputElement>('access-deploy-reporter-token-expiry')!.value).toBe('2027-06-30');
+    expect(byTestId<HTMLSelectElement>('access-deploy-reporter-token-use')!.value).toBe('quick');
     expect(byTestId('access-deploy-reporter-token-issued')).toBeNull();
   });
 });
