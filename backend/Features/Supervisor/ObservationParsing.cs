@@ -45,7 +45,7 @@ public static class ObservationParsing
         int cli = 0, orch = 0, runFail = 0;
         foreach (var line in lines)
         {
-            if (line.Timestamp < cutoff) continue;
+            if (line.Timestamp < cutoff || line.Timestamp > now) continue;
             var text = line.Text ?? string.Empty;
             if (LooksLikeError(text))
             {
