@@ -119,6 +119,7 @@ public sealed class TagRegistryService
     private readonly object _lock = new();
     private List<TagRegistryEntry>? _cache;
     private HashSet<string>? _deletedSeedIds;
+    private readonly HashSet<string> _pendingSeedDeletions = new(StringComparer.OrdinalIgnoreCase);
 
     public TagRegistryService(ILogger<TagRegistryService> logger, IConfiguration config)
     {
@@ -173,10 +174,9 @@ public sealed class TagRegistryService
                 Description = description?.Trim() ?? string.Empty,
                 Kind = TagKinds.Facet
             };
-            var wasDeleted = _deletedSeedIds!.Contains(resolvedId);
             _cache!.Add(entry);
-            _deletedSeedIds.Remove(resolvedId);
-            try { Persist(requireDurable, wasDeleted ? SeedChange.Restore : SeedChange.None); }
+            var wasPending = _pendingSeedDeletions.Remove(resolvedId);
+            try { Persist(requireDurable, restoredId: resolvedId); }
             catch (DirectoryDurabilityException)
             {
                 ReloadAfterUncertainWrite();
@@ -185,7 +185,7 @@ public sealed class TagRegistryService
             catch
             {
                 _cache.Remove(entry);
-                if (wasDeleted) _deletedSeedIds.Add(resolvedId);
+                if (wasPending) _pendingSeedDeletions.Add(resolvedId);
                 throw;
             }
             return Clone(entry);
@@ -210,10 +210,13 @@ public sealed class TagRegistryService
             if (idx < 0) return false;
             var removed = _cache[idx];
             var wasDeleted = _deletedSeedIds!.Contains(removed.Id);
-            var deletingSeed = IsSeedId(removed.Id);
-            if (deletingSeed) _deletedSeedIds.Add(removed.Id);
+            if (IsSeedId(removed.Id))
+            {
+                _deletedSeedIds.Add(removed.Id);
+                _pendingSeedDeletions.Add(removed.Id);
+            }
             _cache.RemoveAt(idx);
-            try { Persist(requireDurable, deletingSeed ? SeedChange.Delete : SeedChange.None); }
+            try { Persist(requireDurable); }
             catch (DirectoryDurabilityException)
             {
                 ReloadAfterUncertainWrite();
@@ -222,6 +225,7 @@ public sealed class TagRegistryService
             catch
             {
                 _cache.Insert(idx, removed);
+                _pendingSeedDeletions.Remove(removed.Id);
                 if (!wasDeleted) _deletedSeedIds.Remove(removed.Id);
                 throw;
             }
@@ -242,6 +246,7 @@ public sealed class TagRegistryService
     private void ReloadAfterUncertainWrite()
     {
         // A directory flush failed after publication. The row may already have changed.
+        _pendingSeedDeletions.Clear();
         _cache = null;
         EnsureLoaded();
     }
@@ -319,17 +324,19 @@ public sealed class TagRegistryService
         return added;
     }
 
-    private enum SeedChange { None, Delete, Restore }
-
-    private void Persist(bool requireDurable = false, SeedChange seedChange = SeedChange.None)
+    private void Persist(bool requireDurable = false, string? restoredId = null)
     {
         var path = ResolveStorePath();
         if (path == null || _cache == null) return;
         try
         {
-            // An explicit row wins over a tombstone on load. Suppress reseeding
-            // before removing the row and keep that protection until a restore lands.
-            if (seedChange == SeedChange.Delete) PersistDeletedSeedIds(path);
+            // A best-effort delete can leave the marker pending. Save it before
+            // any later write can publish the registry without the seed row.
+            if (_pendingSeedDeletions.Count > 0)
+            {
+                PersistDeletedSeedIds(path);
+                _pendingSeedDeletions.Clear();
+            }
             Writer.WriteJson(path, _cache, new JsonSerializerOptions { WriteIndented = true });
         }
         catch (Exception ex)
@@ -339,7 +346,8 @@ public sealed class TagRegistryService
             return;
         }
 
-        if (seedChange != SeedChange.Restore) return;
+        // An explicit row wins on load. Keep its marker until the restore lands.
+        if (restoredId == null || !_deletedSeedIds!.Remove(restoredId)) return;
         try { PersistDeletedSeedIds(path); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
