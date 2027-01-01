@@ -3920,6 +3920,28 @@ comparison before Quality Studio's verdict contract can decide a review.
   replacement. Strict and full review policies retain their existing fallback.
   Verify evidence reuse still requires the same result SHA, command and
   toolchain, and a passing receipt from an eligible attempt.
+- `backend/Features/Review/ImpactedTestsEndpoints.cs` (AGT-5785): the "Impacted
+  tests" tab of the project's Builds & tests panel reads the fast-review .NET
+  selection above back as typed rows instead of prose. The gate now also
+  stores `ImpactedTests` on the test selection audit: for every optional file
+  across every affected .NET test project, its path, 1-based closest-first
+  order (shared by a partial class's parts, 0 for a mandatory or
+  part-of-change file that always runs), estimated seconds, case count, and
+  the changed types it matches with how many test files name each — capped at
+  500 files with the true total kept alongside the cap.
+  `AgentStudio.Gates.DotNetReviewCut.Selected` replays a time limit against
+  these stored rows with the exact greedy cut the review itself used, so the
+  review and a later read of its audit cannot disagree. `GET
+  /api/projects/{project}/impacted-tests/cards` (last 30 cards with a
+  reviewed .NET change, filterable by card key) and `GET
+  /api/projects/{project}/impacted-tests/cards/{cardKey}` (one card's audit,
+  replayed at 2, 5, 10 and 20 minutes, plus its 60-day missed-fault history
+  matched back to audit rows by test class) read only this stored data — no
+  replanning, no git process — under the same `ProjectRead` permission as the
+  review report. A review predating this field, or one with only free-text
+  `fast .NET review` reasons, degrades to a legacy reconstruction (path and
+  estimate only, no order, case or type data); a change that matched no test
+  file reports no match.
 - `backend/Features/Pipeline/PreMainTestGate.cs`: fail-closed release boundary
   that forces the full test level before a configured merge can advance
   `main`, irrespective of lane settings, diff input, or history.

@@ -269,6 +269,8 @@ public static class RoutePermissionCatalog
         Add("GET", IamPermissions.WorkspaceRead, "/api/develop-states");
         Under("R", IamPermissions.ProjectRead, "/api/projects/{}/test-runs",
             "checks", "checks/{}", "tests", "tests/{}/history", "findings", "checks/{}/cards");
+        // AGT-5785: read-only, same role as the review report (ProjectRead).
+        Under("R", IamPermissions.ProjectRead, "/api/projects/{}/impacted-tests", "cards", "cards/{}");
         Add("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/test-runs/findings/{}");
         Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/post-merge-runs");
         // AGT-4760: the Owner's environment-fault lift and the owner or operator run-again request.

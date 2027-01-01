@@ -1,0 +1,152 @@
+<section class="deck-panel deck-panel--flush">
+  <h2>Select change</h2>
+  <div class="inset">
+    @if (selectedCardSummary(); as picked) {
+      <div class="itest__picked" data-testid="impacted-tests-picked">
+        <strong>{{ picked.cardKey }}</strong>
+        @if (picked.title) { <span class="itest__wrap">{{ picked.title }}</span> }
+        <button type="button" class="link" data-testid="impacted-tests-change" (click)="changeCard()">Change</button>
+      </div>
+    } @else {
+      <div class="itest__combo">
+        <app-icon name="search" />
+        <label class="itest__sr" for="impacted-tests-search">Search cards by key</label>
+        <input id="impacted-tests-search" type="search" role="combobox" aria-autocomplete="list"
+               aria-controls="impacted-tests-options" data-testid="impacted-tests-search"
+               [attr.aria-expanded]="pickerOpen()" placeholder="Search cards by key…" [value]="cardSearch()"
+               (input)="search($any($event.target).value)" (focus)="openPicker()" (blur)="closePicker()" />
+        @if (pickerOpen() && cardList.hasValue()) {
+          @if (cardList.value().cards.length) {
+            <ul id="impacted-tests-options" class="itest__combo-list" role="listbox" data-testid="impacted-tests-options">
+              @for (card of cardList.value().cards; track card.cardKey) {
+                <li role="option" tabindex="0" aria-selected="false" [attr.data-testid]="'impacted-tests-option-' + card.cardKey"
+                    (mousedown)="$event.preventDefault()" (click)="chooseCard(card)" (keydown.enter)="chooseCard(card)">
+                  <strong>{{ card.cardKey }}</strong> <span class="itest__wrap">{{ card.title }}</span>
+                </li>
+              }
+            </ul>
+          } @else {
+            <p class="itest__combo-empty">No matching cards with a reviewed .NET change</p>
+          }
+        }
+      </div>
+    }
+  </div>
+</section>
+
+@if (!selectedCard()) {
+  <section class="deck-panel">
+    <app-empty-state title="Choose a card to see its impacted tests"
+      body="Pick a card above that has a reviewed .NET change to see which test files its review ran, why they matched, and which waited for the full check." />
+  </section>
+} @else if (audit.hasValue()) {
+  @let data = audit.value();
+  @if (data.audit; as fileAudit) {
+    @if (data.mode === 'legacy') {
+      <section class="deck-panel deck-panel--flush">
+        <p class="inset" data-testid="impacted-tests-legacy-note">This is a pre-AGT-5785 review: only each file's path
+          and estimated time survived its stored reasons, not its rank, case count or matched types.</p>
+      </section>
+    }
+    <section class="deck-panel deck-panel--flush">
+      <h2>How tests are chosen</h2>
+      <div class="inset itest__stack">
+        <app-segmented-control [options]="modeOptions" [value]="mode()" ariaLabel="How tests are chosen"
+          (valueChange)="mode.set($event)" />
+        @if (mode() === 'limited') {
+          <sui-setting-row label="Time limit" controlId="impacted-tests-slider"
+            [hint]="isReviewLimit() ? 'This is what the review ran.' : 'Calculated — the review used ' + reviewLimit() + ' min.'">
+            <input id="impacted-tests-slider" type="range" min="0" [max]="sliderSteps.length - 1" step="1"
+              data-testid="impacted-tests-slider" [attr.aria-valuetext]="limitMinutes() + ' minutes'"
+              [value]="limitIndex()" (input)="onSlider($event)" />
+            <span class="itest__slider-current">{{ limitMinutes() }} min</span>
+          </sui-setting-row>
+        }
+      </div>
+    </section>
+    @if (outcome(); as stats) {
+      <section class="deck-panel deck-panel--flush">
+        <h2>Budget</h2>
+        <div class="inset studio-metric-grid" data-testid="impacted-tests-tiles">
+          <div class="studio-metric">
+            <span class="studio-metric__value">{{ stats.filesRun }} of {{ stats.filesMatched }}</span>
+            <span class="studio-metric__label">Test files run</span>
+          </div>
+          <div class="studio-metric">
+            <span class="studio-metric__value">{{ formatSeconds(stats.runSeconds) }} of {{ formatSeconds(stats.totalSeconds) }}</span>
+            <span class="studio-metric__label">Test time</span>
+          </div>
+          <div class="studio-metric">
+            <span class="studio-metric__value">{{ stats.filesWaiting }}</span>
+            <span class="studio-metric__label">Files waiting</span>
+          </div>
+          <div class="studio-metric">
+            <span class="studio-metric__value">{{ stats.earlierRedCaught }}</span>
+            <span class="studio-metric__label">Earlier red tests caught</span>
+          </div>
+        </div>
+      </section>
+    }
+    @if (redTestRows().length) {
+      <section class="deck-panel deck-panel--flush">
+        <h2>Tests that later turned red</h2>
+        @for (test of redTestRows(); track test.testName) {
+          <div class="inset itest__red-row">
+            <strong class="itest__wrap">{{ test.testName }}</strong>
+            <app-status-indicator [tone]="test.found ? 'success' : 'warning'"
+              [label]="test.found ? 'The review finds the fault' : 'The review misses the fault'" />
+            @if (test.matchedFileOrder !== null) {
+              <small>Order {{ test.matchedFileOrder }} · {{ formatSeconds(test.matchedFileEstimatedSeconds ?? 0) }}</small>
+            }
+          </div>
+        }
+      </section>
+    }
+    <section class="deck-panel deck-panel--flush">
+      <h2>Test files, closest first <small>{{ rows().length }} files</small></h2>
+      <app-data-grid label="Test files, closest first" [columns]="tableColumns" [rows]="visibleRows()"
+        [rowId]="rowId" [rowMuted]="isWaiting">
+        <ng-template appGridCell="runs" [appGridCellOf]="visibleRows()" let-row>
+          <app-status-indicator [tone]="row.runs ? 'success' : 'neutral'" [compact]="true"
+            [label]="row.runs ? 'Runs' : 'Waiting for the full check'" />
+        </ng-template>
+        <ng-template appGridCell="why" [appGridCellOf]="visibleRows()" let-row>
+          <span class="itest__wrap">{{ describeMatch(row) }}</span>
+        </ng-template>
+        <ng-template appGridCell="time" [appGridCellOf]="visibleRows()" let-row>{{ formatSeconds(row.estimatedSeconds) }}</ng-template>
+        <app-empty-state gridEmpty title="No test files recorded for this review" [compact]="true" />
+      </app-data-grid>
+      @if (rows().length > 20 && !showAll()) {
+        <div class="inset">
+          <button type="button" class="link" data-testid="impacted-tests-show-all" (click)="showAll.set(true)">Show all {{ rows().length }} files</button>
+        </div>
+      }
+    </section>
+    <section class="deck-panel deck-panel--flush">
+      <button type="button" class="itest__disclosure" [attr.aria-expanded]="explainerOpen()" aria-controls="impacted-tests-explainer"
+        data-testid="impacted-tests-explainer-toggle" (click)="explainerOpen.set(!explainerOpen())">
+        <app-disclosure-marker [open]="explainerOpen()" /> How the order is made
+      </button>
+      <div id="impacted-tests-explainer" class="inset" [hidden]="!explainerOpen()">
+        <p>Files are ranked closest-first: a file that names a rarer changed type ranks higher than one that names a
+          type many test files already use. Files a partial class splits across share one rank. A file that is part
+          of the change itself, or follows a naming convention for it, always runs. The rest run in rank order until
+          the chosen time limit runs out — a file too large for the remaining time is skipped, and scanning continues
+          with the next, smaller one.</p>
+      </div>
+    </section>
+  } @else {
+    <section class="deck-panel">
+      <app-empty-state title="This change matched no test file"
+        body="The review found nothing in the test suite that names a type from this change." />
+    </section>
+  }
+} @else if (audit.error()) {
+  <section class="deck-panel">
+    <div class="line inset" role="alert">This result could not be loaded.
+      <button class="link" type="button" (click)="retry()">Try again</button>
+    </div>
+  </section>
+} @else {
+  <section class="deck-panel"><sui-loading-surface kind="rows" label="Loading the impacted tests…" /></section>
+}

@@ -1,5 +1,6 @@
 using AgentStudio.Gates;
 using System.Text;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tests.Architecture;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -165,6 +166,53 @@ public sealed class DotNetReferenceSelectionTests : IDisposable
         Assert.Equal(plan.Commands.Select(command => command.Command), replay.Commands.Select(command => command.Command));
         Assert.Equal(plan.Audit.Reasons, replay.Audit.Reasons);
         Assert.Equal(plan.Audit.Digest, replay.Audit.Digest);
+    }
+
+    [Fact]
+    public void AGT_5785_impacted_tests_audit_replays_the_same_cut_the_planner_used_at_other_time_limits()
+    {
+        BackendRepository();
+        const string path = "backend/DecisionContracts.cs";
+        Write(path, "public class CommonType { }\npublic class RareType { }");
+        Write("backend.Tests/SpecificTests.cs", TheorySource("SpecificTests", "RareType", 1));
+        for (var index = 0; index < 41; index++)
+            Write($"backend.Tests/Caller{index:D2}.cs",
+                TheorySource($"Caller{index:D2}", "CommonType", index == 0 ? 200 : 100));
+
+        var plan = FastScope([path]);
+        var audit = plan.Audit.ImpactedTests;
+        Assert.NotNull(audit);
+        Assert.Equal(42, audit!.TotalMatchedFiles);
+        Assert.Equal(42, audit.Files.Count);
+        Assert.All(audit.Files, file => Assert.False(file.PartOfChange));
+        // No partial classes in this fixture: every rank is unique and 1-based.
+        Assert.Equal(Enumerable.Range(1, 42), audit.Files.Select(file => file.Order).Order());
+        var specific = Assert.Single(audit.Files, file => file.Path == "backend.Tests/SpecificTests.cs");
+        Assert.Equal(1, specific.Order);
+        Assert.Equal(1, specific.Cases);
+        Assert.Contains(specific.MatchedTypes, type => type.Type == "RareType" && type.TestFileCount == 1);
+        Assert.Equal(10, audit.TimeLimitMinutes);
+
+        var declared = BackendVerifyPlan();
+        var reasons = new List<string>();
+        var candidates = PerCardVerifyPlanner.DotNetReviewCandidates(_root, declared, [path],
+            new DotNetReferenceSelection { Time = _clock }, reasons);
+
+        foreach (var limitMinutes in new[] { 2, 5, 10, 20 })
+        {
+            var fromStoredAudit = DotNetReviewCut.Selected(audit.Files, limitMinutes);
+            var fromPlanner = DotNetReviewBudget.Select(candidates, limitMinutes)
+                .Selected.Select(file => file.Path).ToHashSet(StringComparer.Ordinal);
+            Assert.Equal(fromPlanner.Order(StringComparer.Ordinal), fromStoredAudit.Order(StringComparer.Ordinal));
+        }
+
+        // At the limit the review actually used, the replayed cut names exactly
+        // the classes the review selected.
+        var byPath = audit.Files.ToDictionary(file => file.Path, StringComparer.Ordinal);
+        var atReviewLimit = DotNetReviewCut.Selected(audit.Files, audit.TimeLimitMinutes)
+            .Select(selectedPath => byPath[selectedPath].Classes.Single());
+        Assert.Equal(plan.Audit.SelectedTestClasses.Order(StringComparer.Ordinal),
+            atReviewLimit.Order(StringComparer.Ordinal));
     }
 
     [Theory]

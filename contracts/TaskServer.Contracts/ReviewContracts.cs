@@ -255,6 +255,15 @@ public sealed record ReviewSuiteSelectionDto(IReadOnlyList<string> SelectedSuite
     /// <summary>Declared build commands this review leaves out. Null when it keeps them all.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ReviewOmittedBuildDto>? OmittedBuilds { get; init; }
+
+    /// <summary>
+    /// AGT-5785: the closest-first .NET file selection behind this review's
+    /// "fast .NET review" reasons, as typed rows for the Impacted tests tab.
+    /// Null for a review predating this field, a non-.NET change, or one with
+    /// no matching .NET test file.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ImpactedTestSelectionAudit? ImpactedTests { get; init; }
 }
 
 /// <summary>

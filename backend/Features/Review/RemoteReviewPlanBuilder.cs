@@ -687,7 +687,8 @@ public sealed partial class RemoteReviewPlanBuilder
                             projectSettings.BuildProfile, integrationRef, changedPaths,
                             verify with { Commands = selected }, DotNetReviewReasons(selection), snapshotPlan,
                             // The batch gate, not the scoped integration step, follows this review.
-                            buildScope, integrationRunsReleaseCheck: false) with
+                            buildScope, integrationRunsReleaseCheck: false,
+                            dotNetImpactedTests: selection.Audit.ImpactedTests) with
                         {
                             BuildTestDeferredToBatch = true,
                         };
@@ -766,7 +767,8 @@ public sealed partial class RemoteReviewPlanBuilder
                 selection = KeepRoutineTests(repositoryPath, verify, selection);
                 toolPlan = V1ReviewPlaneEndpoints.FallbackPlan(repositoryPath, projectSettings.BuildProfile,
                     integrationRef, changedPaths, verify with { Commands = selection.Commands }, DotNetReviewReasons(selection),
-                    snapshotPlan, buildScope, integrationRunsReleaseCheck) with
+                    snapshotPlan, buildScope, integrationRunsReleaseCheck,
+                    dotNetImpactedTests: selection.Audit.ImpactedTests) with
                 {
                     RequireDifferentHostFailureDomain = projectSettings.RequireDifferentReviewHost == true,
                 };
@@ -793,7 +795,8 @@ public sealed partial class RemoteReviewPlanBuilder
                 selection = KeepRoutineTests(repositoryPath, verify, selection);
                 toolPlan = V1ReviewPlaneEndpoints.FallbackPlan(repositoryPath, projectSettings.BuildProfile,
                     integrationRef, changedPaths, verify with { Commands = selection.Commands }, DotNetReviewReasons(selection),
-                    snapshotPlan, buildScope, integrationRunsReleaseCheck) with
+                    snapshotPlan, buildScope, integrationRunsReleaseCheck,
+                    dotNetImpactedTests: selection.Audit.ImpactedTests) with
                 {
                     RequireDifferentHostFailureDomain = projectSettings.RequireDifferentReviewHost == true,
                 };

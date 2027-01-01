@@ -1,3 +1,5 @@
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentStudio.Gates;
 
 /// <summary>
@@ -135,6 +137,7 @@ public static class PerCardVerifyPlanner
         if (budget is not null) reasons.AddRange(budget.Reasons(planned));
         if (reasons.Count == 0 && !measurement) return selection;
 
+        var impactedTests = measurement ? null : BuildImpactedTestsAudit(candidates, budget);
         var tests = commands.Where(command => command.Kind == VerifyCommandKind.Test).ToArray();
         return DeterministicTestScope.WithDigest(selection with
         {
@@ -149,8 +152,56 @@ public static class PerCardVerifyPlanner
                 SelectedTestClasses = selectedClasses.Order(StringComparer.Ordinal).ToArray(),
                 SelectedCommands = tests.Select(TestSelectionPlanner.Describe).ToArray(),
                 Reasons = [.. selection.Audit.Reasons, .. reasons],
+                ImpactedTests = impactedTests,
             },
         });
+    }
+
+    /// <summary>
+    /// AGT-5785: the structured closest-first file list behind the review's
+    /// "fast .NET review" reasons, for the Impacted tests tab. Every file a
+    /// changed type's test class names, or that is itself part of the change,
+    /// across every affected .NET test project, capped at
+    /// <see cref="ImpactedTestSelectionAudit.FileCap"/> with the true total
+    /// kept alongside the cap.
+    /// </summary>
+    private static ImpactedTestSelectionAudit? BuildImpactedTestsAudit(
+        IReadOnlyList<DotNetFastReviewCandidates> candidates, DotNetReviewBudget? budget)
+    {
+        if (budget is null || candidates.Count == 0) return null;
+        var frequencyByProject = candidates.ToDictionary(
+            project => project.TestProject, project => project.TypeFrequencies, StringComparer.OrdinalIgnoreCase);
+        var partOfChange = candidates.SelectMany(project => project.MandatoryFiles)
+            .Select(file => new ImpactedTestFileAudit
+            {
+                Path = file.Path, Project = file.Project, Order = 0, PartOfChange = true,
+                EstimatedSeconds = file.Milliseconds / 1000m, Cases = file.Cases, Classes = file.Classes,
+            })
+            .ToArray();
+        var ranked = budget.Ranked
+            .Select(file => new ImpactedTestFileAudit
+            {
+                Path = file.Path, Project = file.Project, Order = file.Order, PartOfChange = false,
+                EstimatedSeconds = file.Milliseconds / 1000m, Cases = file.Cases, Classes = file.Classes,
+                MatchedTypes = file.Types.Select(type => new ImpactedTestTypeMatch(type,
+                    frequencyByProject.TryGetValue(file.Project, out var frequency)
+                        ? frequency.GetValueOrDefault(type, 1) : 1)).ToArray(),
+            })
+            .ToArray();
+        // A change that only touches its own mandatory/convention test file, with
+        // nothing for the closest-first ranking to order or cut, has nothing new
+        // for this tab to say: that file runs the same way with or without the
+        // budgeted .NET review path, so surfacing it here would make an otherwise
+        // equivalent plan look selection-specific.
+        if (ranked.Length == 0) return null;
+        var ordered = partOfChange.OrderBy(file => file.Path, StringComparer.Ordinal)
+            .Concat(ranked.OrderBy(file => file.Order)).ToArray();
+        return new ImpactedTestSelectionAudit
+        {
+            Files = ordered.Take(ImpactedTestSelectionAudit.FileCap).ToArray(),
+            TotalMatchedFiles = ordered.Length,
+            TimeLimitMinutes = DotNetReviewBudget.DefaultLimitMinutes,
+        };
     }
 
     internal static IEnumerable<(VerifyCommand? Command, string[] Classes)> ReviewBatches(
