@@ -128,7 +128,8 @@ public sealed class QualityChangeReviewOutbox : BackgroundService
             using var response = await _clients.CreateClient("quality-studio-integration").SendAsync(request, ct);
             return response.IsSuccessStatusCode;
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or SecretNotFoundException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException
+            or SecretNotFoundException or SecretRevokedException)
         {
             _logger.LogWarning("Quality Studio verdict delivery will retry for {Key}: {Reason}", item.Id,
                 ex.GetType().Name);
