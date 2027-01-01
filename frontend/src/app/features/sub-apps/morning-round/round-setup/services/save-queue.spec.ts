@@ -3,6 +3,20 @@ import { describe, expect, it } from 'vitest';
 import { SaveQueue } from './save-queue';
 
 describe('SaveQueue', () => {
+  it('sends the latest choice even when the previous save fails', async () => {
+    const sent: string[] = [];
+    const queue = new SaveQueue<string>(async value => {
+      sent.push(value);
+      if (value === 'first') throw new HttpErrorResponse({ status: 502 });
+    });
+    const done = queue.save('first');
+    void queue.save('second');
+    void queue.save('latest');
+    await done;
+    expect(sent).toEqual(['first', 'latest']);
+    expect([queue.wanted(), queue.failure()]).toEqual([null, null]);
+  });
+
   it('sends one value at a time and only the newest of the waiting ones', async () => {
     const sent: number[] = [];
     const finish: (() => void)[] = [];

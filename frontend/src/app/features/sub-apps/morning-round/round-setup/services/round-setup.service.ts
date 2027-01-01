@@ -50,6 +50,10 @@ export class RoundSetupService {
   private readonly project = this.round.project;
   /** Counts the saved schedules, so that an older answer does not replace a newer one. */
   private saved = 0;
+  /** Runs and budgets can finish in a different order. Keep the newest successful read of each. */
+  private refreshNumber = 0;
+  private runsApplied = 0;
+  private settingsApplied = 0;
   private closed = false;
 
   private readonly settingsRead = this.read('settings', roundSettings);
@@ -171,12 +175,21 @@ export class RoundSetupService {
     const project = untracked(this.project);
     if (!project || document.visibilityState !== 'visible') return;
     const saved = this.saved;
+    const refresh = ++this.refreshNumber;
     const current = () => !this.closed && untracked(this.project) === project;
     this.http.get<RoundRun[]>(`${this.root(project)}/runs?limit=20`).pipe(map(list)).subscribe({
-      next: runs => { if (current()) this.runsRead.set(runs); }, error: () => undefined,
+      next: runs => {
+        if (!current() || refresh < this.runsApplied) return;
+        this.runsApplied = refresh;
+        this.runsRead.set(runs);
+      }, error: () => undefined,
     });
     this.http.get<RoundSettings>(`${this.root(project)}/settings`).pipe(map(roundSettings)).subscribe({
-      next: settings => { if (current() && saved === this.saved) this.settingsRead.set(settings); }, error: () => undefined,
+      next: settings => {
+        if (!current() || saved !== this.saved || refresh < this.settingsApplied) return;
+        this.settingsApplied = refresh;
+        this.settingsRead.set(settings);
+      }, error: () => undefined,
     });
   }
 
