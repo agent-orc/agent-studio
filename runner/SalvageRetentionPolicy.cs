@@ -6,13 +6,13 @@ namespace AgentRunner;
 /// <c>agent-studio/salvage/*</c> Git refs.
 ///
 /// <para>
-/// Tarballs: keep every entry while its card is open or its state is unknown,
-/// and for <see cref="SalvageRetentionSettings.RetentionDays"/> after the card
-/// became completed or archived. Independently of the card state, keep only the
-/// newest <see cref="SalvageRetentionSettings.MaxPerCard"/> tarballs of a card.
+/// Tarballs must be at least one day old at inventory. After that, the card's
+/// completion or archive date starts the <see cref="SalvageRetentionSettings.RetentionDays"/>
+/// window. The <see cref="SalvageRetentionSettings.MaxPerCard"/> limit applies
+/// independently of card state.
 /// </para>
 /// <para>
-/// Git refs follow the same two rules, but only a ref whose card is completed or
+/// Git refs use the card window and count limit. Only a ref whose card is completed or
 /// archived and whose commit is contained in the integration branch is eligible
 /// at all. A ref is otherwise the only copy of that work and is kept.
 /// </para>
@@ -28,10 +28,12 @@ internal static class SalvageRetentionPolicy
         IReadOnlyDictionary<string, SalvageCardFacts> cards,
         IReadOnlySet<string> activeCardKeys,
         SalvageRetentionSettings settings,
-        DateTime utcNow)
+        DateTime utcNow,
+        DateTime? inventoryStartedAt = null)
     {
         var retentionDays = Math.Max(1, settings.RetentionDays);
         var maxPerCard = Math.Max(1, settings.MaxPerCard);
+        var inventoryTime = inventoryStartedAt ?? utcNow;
         var active = activeCardKeys
             .Select(NormalizeCardKey)
             .ToHashSet(StringComparer.Ordinal);
@@ -59,7 +61,7 @@ internal static class SalvageRetentionPolicy
         return entries
             .Select((entry, index) => new SalvageRetentionDecision(
                 entry,
-                Evaluate(entry, cards, active, retentionDays, maxPerCard, utcNow, ranks[index])))
+                Evaluate(entry, cards, active, retentionDays, maxPerCard, utcNow, inventoryTime, ranks[index])))
             .ToArray();
     }
 
@@ -70,6 +72,7 @@ internal static class SalvageRetentionPolicy
         int retentionDays,
         int maxPerCard,
         DateTime utcNow,
+        DateTime inventoryStartedAt,
         int rank)
     {
         if (entry.CardKey is null)
@@ -77,6 +80,10 @@ internal static class SalvageRetentionPolicy
         var card = NormalizeCardKey(entry.CardKey);
         if (active.Contains(card))
             return SalvageRetentionReason.KeepActiveRun;
+
+        // Neither the card completion date nor the count limit bounds the file age.
+        if (entry.Kind == SalvageEntryKind.Tarball && inventoryStartedAt - entry.CreatedAt < TimeSpan.FromDays(1))
+            return SalvageRetentionReason.KeepWithinRetention;
 
         var facts = cards.TryGetValue(card, out var known)
             ? known
@@ -152,7 +159,10 @@ internal sealed record SalvageEntry(
     DateTime CreatedAt,
     long SizeBytes,
     bool? OnIntegrationBranch = null,
-    string? Sha = null);
+    string? Sha = null)
+{
+    internal SalvageTarballIdentity? TarballIdentity { get; init; }
+}
 
 public enum SalvageCardLifecycle { Unknown, Missing, Open, Terminal }
 

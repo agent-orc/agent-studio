@@ -1291,9 +1291,11 @@ full review. A clean merge with no resolution carries every aspect.
 
 Concept cards on the remote plane receive one semantic `concept-fit` aspect.
 For one `docs/<topic>/` Dossier, the delivery may also add table rows in
-`docs/start/README.md` linking only into that directory. Review checks the
-index diff against the delivery merge base. Missing diff evidence for a
-changed index keeps the tool gates. For a contained delivery, `concept-fit`
+`docs/start/README.md` with one link into that directory in the first cell
+and plain text in the second. Review and placement use the same integration
+line and fall back to the recorded run base for an already merged delivery.
+Missing diff evidence for a changed index keeps the tool gates.
+For a contained delivery, `concept-fit`
 is the only planned aspect (AGT-3698): the plan carries no dependency
 preparation and no build, test or lint command, and lists `build-tests` (plus
 any other dropped tool aspect) as skipped with the reason. Installing and
@@ -1442,6 +1444,39 @@ themes and widths. A visual concern or block cites both the screenshot and the
 affected region. If a frontend template or style changed without a readable
 screenshot, or only before screenshots, the executor guarantees a `concerns`
 verdict naming the missing after evidence. Nonvisual changes skip this aspect.
+
+#### Approved design on the card
+
+A brief may include one fenced `design-reference` JSON object with a nonempty
+`source` and an ordered `images` array. The
+[example and field limits](../../design/reference/README.md#approved-pictures-on-a-card)
+apply to both review paths. Ask for `<view>-after-<width>-<theme>.png` under
+`results/` for each entry. The rightmost whole view segment wins, with the
+longer view winning a tie. The screenshot name parser must find the same
+viewport width and theme. Before pictures cannot complete a pair.
+
+Both reviewers take complete pairs in declaration order, then other delivered
+screenshots up to twelve images total. They list every omitted pair and
+screenshot. A malformed block, an unavailable or invalid picture, or a missing
+matching after screenshot produces a `concerns` finding with its cause. The
+reviewer records each visible difference with view, width, theme, region and
+both observations. Ignore sample data and exclusions under “Not in this card”.
+Cite both sources when the brief contradicts the picture.
+
+The optional `plan.designReference` in the review claim carries the parsed
+block and task key, or a parse problem with an empty list. Older plans without
+this field use the existing selection. The review runner reads a picture via
+`GET /api/v1/runner/tasks/{taskKey}/attachments/{fileName}` (networked Studio
+also accepts `/api/tasks/{jobId}/attachments/{fileName}`). The server checks
+the authenticated executor's active, unexpired claim for this task and the
+exact filename in the current brief. It refuses other files, cards, hosts and
+expired claims with HTTP 403. The coding runner retains its lease-based access.
+The review runner checks the two MiB limit, file extension, image header and
+80 million pixel limit. It writes the file in `visual-evidence/` beside the
+checkout and records the pairs in the attempt index for the detached worker.
+Picture bytes stay outside commits and published review artifacts.
+
+#### Cards without an approved picture block
 
 Both the local aspect runner and the remote review add the soft rules of
 `docs/quality/design/studio-design-rules.md` (id and statement, read from its
@@ -2391,9 +2426,10 @@ configuration, the runner or reporter, or added, removed, or renamed a spec. In
 that case the missing report is a product finding that cites the changed setup
 path. A report retry with a missing declared dependency directory settles as
 `ReviewInfra/DependencyDirectoryMissing` and names the review harness defect;
-it does not charge the card. The result parser accepts Vitest's
-`Test Files N passed` summary as well
-as its `Tests N passed` summary. If Angular finished bundling but Vitest did not
+it does not charge the card. Review strips terminal escapes from console text before
+reading test counts, names, and report diagnostics. Captured stdout and stderr
+retain the original formatting. Both Vitest summaries count as evidence
+when `Test Files N passed` or `Tests N passed` reports a positive count. If Angular finished bundling but Vitest did not
 report a run, the infrastructure summary says so and points to the captured
 stdout artifact. The frontend `test:ci` command writes a JSON report to a
 unique temporary file for each run. Its wrapper waits for Angular to exit,

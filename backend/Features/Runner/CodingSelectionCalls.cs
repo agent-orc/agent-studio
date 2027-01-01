@@ -27,11 +27,12 @@ internal static class CodingSelectionCalls
         var pinned = IsPinned(info);
         var pending = PendingRoute(info);
         var request = CodingRoutePolicy.Request(info, project, nowUtc, history.Last, history.AwaitingSession,
-            history.Fresh, history.IsFallback);
+            history.Fresh, history.Fallback == FallbackEvidence.Recorded);
         var continuation = request.Continuation;
         var prompt = new Lazy<string>(() => ProjectRunner.ReadPromptText(Path.Combine(info.FolderPath, "prompt.md")));
         // An automatic route edit fences off older sessions, but supplies no model of its own.
-        var preference = continuation is null && CodingRoutePolicy.HasActivePreference(info, nowUtc, history.AwaitingSession);
+        var activePreference = CodingRoutePolicy.HasActivePreference(info, nowUtc, history.AwaitingSession);
+        var preference = continuation is null && activePreference;
         var freshStart = pending is null && continuation is null && !pinned && !preference
             && (!history.AwaitingSession || info.PinMode == "auto");
         ModelQualificationDecision? decision = null;
@@ -66,23 +67,27 @@ internal static class CodingSelectionCalls
             Preview: preview)
         {
             Qualification = decision,
+            CheckCardRoute = continuation is not null && history.Fallback == FallbackEvidence.Legacy && !activePreference,
         };
     }
 
     internal static SelectionContinuation? ContinuationFor(TaskInfo info)
     {
         var history = ReadHistory(info);
-        return CodingRoutePolicy.Continuation(info, history.Last, history.AwaitingSession, history.Fresh, history.IsFallback);
+        return CodingRoutePolicy.Continuation(info, history.Last, history.AwaitingSession, history.Fresh, history.Fallback == FallbackEvidence.Recorded);
     }
 
-    private static (SelectionContinuation? Last, bool AwaitingSession, bool Fresh, bool IsFallback) ReadHistory(TaskInfo info)
+    // Recorded fallbacks are checked after admission. Older switches use the selector's card-route probe.
+    private enum FallbackEvidence { None, Recorded, Legacy }
+
+    private static (SelectionContinuation? Last, bool AwaitingSession, bool Fresh, FallbackEvidence Fallback) ReadHistory(TaskInfo info)
     {
         if (info.NextRoundRouteSetAt is null &&
             (CodingRoutePolicy.HasHardPin(info) || CodingRoutePolicy.PendingFallback(info) is not null))
-            return (null, false, false, false);
+            return (null, false, false, FallbackEvidence.None);
 
-        var route = LastSessionRoute(info, out var awaitingSession, out var isFallback);
-        return (route, awaitingSession, SessionContinuationLedgerStore.PeekFreshReason(info.FolderPath) is not null, isFallback);
+        var route = LastSessionRoute(info, out var awaitingSession, out var fallback);
+        return (route, awaitingSession, SessionContinuationLedgerStore.PeekFreshReason(info.FolderPath) is not null, fallback);
     }
 
     /// <summary>The route of the card's last session, including one superseded by a route edit.</summary>
@@ -114,12 +119,20 @@ internal static class CodingSelectionCalls
         return session;
     }
 
-    private static SelectionContinuation? LastSessionRoute(TaskInfo info, out bool awaitingSession, out bool isFallback)
+    private static SelectionContinuation? LastSessionRoute(TaskInfo info, out bool awaitingSession, out FallbackEvidence fallback)
     {
+        fallback = FallbackEvidence.None;
         var session = ReadLedger(info, info.FolderPath, out awaitingSession);
-        isFallback = session?.RouteOrigin?.IsFallback == true;
-        if (!awaitingSession && string.IsNullOrWhiteSpace(info.SessionName))
-            return CapturedRoute(session);
+        var captured = CapturedRoute(session);
+        if (!awaitingSession && captured is null && string.IsNullOrWhiteSpace(info.SessionName)) return null;
+        if (!awaitingSession && string.IsNullOrWhiteSpace(info.SessionName) && session?.RouteOrigin is { } origin)
+        {
+            fallback = origin.IsFallback ? FallbackEvidence.Recorded : FallbackEvidence.None;
+            return captured;
+        }
+        if (!awaitingSession && captured is not null && string.IsNullOrWhiteSpace(info.SessionName)
+            && CodingRoutePolicy.MatchesCard(info,
+            captured.SessionCli, captured.SessionModel, captured.SessionThinkingLevel)) return captured;
 
         var events = TaskSessionLog.ReadSessionEventsInFolder(info.FolderPath);
         if (awaitingSession && events.Any(entry => entry.RouteOrigin?.IsFallback != true
@@ -131,11 +144,28 @@ internal static class CodingSelectionCalls
             && !string.IsNullOrWhiteSpace(entry.Cli) && !string.IsNullOrWhiteSpace(entry.Model));
         if (localSession is not null && (session is null || localSession.Ts > session.RecordedAtUtc))
         {
-            isFallback = localSession.RouteOrigin?.IsFallback == true;
-            return new(localSession.Cli, localSession.Model, localSession.ThinkingLevel);
+            var local = new SelectionContinuation(localSession.Cli, localSession.Model, localSession.ThinkingLevel);
+            fallback = Evidence(localSession.RouteOrigin, local, localSession);
+            return local;
         }
-        return CapturedRoute(session) ?? (string.IsNullOrWhiteSpace(info.SessionName)
+        // A remote worker records the route in the ledger and the switch in the
+        // start event of the same fenced attempt. Never borrow another run's reason.
+        if (captured is not null && session is not null && !awaitingSession)
+        {
+            var started = string.IsNullOrWhiteSpace(session.AttemptId) ? null
+                : events.LastOrDefault(entry => entry.RunAttemptId == session.AttemptId && entry.Kind == "start");
+            fallback = Evidence(session.RouteOrigin ?? started?.RouteOrigin, captured, started, session.FallbackReason);
+        }
+        return captured ?? (string.IsNullOrWhiteSpace(info.SessionName)
             ? null : new(info.CliType, info.Model, info.ThinkingLevel));
+
+        FallbackEvidence Evidence(SessionRouteOrigin? origin, SelectionContinuation route,
+            SessionEvent? started, string? reason = null)
+        {
+            if (origin is not null) return origin.IsFallback ? FallbackEvidence.Recorded : FallbackEvidence.None;
+            return CodingRoutePolicy.TemporaryFallback(info, route, started, events, reason)
+                ? FallbackEvidence.Legacy : FallbackEvidence.None;
+        }
 
         static SelectionContinuation? CapturedRoute(SessionContinuationLedgerEntry? entry)
             => entry is { CapturedSessionId.Length: > 0, Model.Length: > 0 }

@@ -109,7 +109,6 @@ export class CliOutputPollService implements OnDestroy {
     this.isRunning.set(false);
     this.startedAt.set(null);
     this.elapsedTime.set('0s');
-    this.pollGeneration += 1;
     this.clearPollTimer();
     this.clearElapsedTimer();
   }
@@ -265,6 +264,8 @@ export class CliOutputPollService implements OnDestroy {
   }
 
   private clearPollTimer(): void {
+    // A read already in flight must not repopulate the buffer or rearm this loop.
+    this.pollGeneration += 1;
     if (this.pollTimeout) {
       clearTimeout(this.pollTimeout);
       this.pollTimeout = null;
@@ -279,9 +280,6 @@ export class CliOutputPollService implements OnDestroy {
   }
 
   ngOnDestroy(): void {
-    this.pollGeneration += 1;
-    this.isRunning.set(false);
-    this.clearPollTimer();
-    this.clearElapsedTimer();
+    this.stop();
   }
 }

@@ -332,6 +332,96 @@ evidence and is never overwritten. Related `task.json.integrationRecords[]`
 rows are append-only and use stable versioned ids, so an interrupted or repeated
 sweep cannot duplicate card bookkeeping.
 
+### Code quality measurement (AGT-5781)
+
+Studio keeps one JSON file per measurement at
+`<local state>/agentstudio/instances/<installation>/code-quality/<project>/<commit>.json`
+beside the full check history, using the same `BatchGateStorageRoot.ForInstance`
+installation key. A sibling `latest.json` pointer file in the same project
+directory names the current commit so `latest`, `files`, `dependencies` and
+`findings` answer without listing the directory or touching Git. Writes go
+through `DurableFile`, the atomic temp-file-and-rename helper used by every
+other durable state writer. A retention sweep runs at most once a day, deletes
+measurement files older than 365 days and never deletes the file the pointer
+names. Posting the same commit a second time keeps the first record; the
+pointer does not move and no second file is written.
+
+The record contains `project`, `recordedAtUtc` and `measurement`. New records
+also store `fileCount` beside the measurement. Summary reads skip the file
+table and use this count. Older records supply the count through their files.
+The [measurement schema](../../app/schemas/code-quality-measurement.schema.json)
+accepts versions 1 and 2. Version 2 adds the current and base feature graphs.
+Version 1 keeps the original rings and cuts. Studio reconstructs current links
+from stored product files and their `uses` lists. The base graph is unavailable
+in version 1. Reading or replaying a record requires no migration.
+
+The sibling `pending` file holds the reserved commit and UTC start time.
+If publication stops after the commit record is written, the next save,
+due check or retention sweep publishes the original record and clears the
+marker. Retention protects both `latest.json` and its target.
+
+The runner measures a commit after a finished full check of develop completes
+on the check's own host, under `nice`, never inside the Studio server process.
+`GET /api/runner/code-quality/projects/{project}/next?tipCommit={sha}` tells
+the runner whether to measure: it answers due only when the tip commit has no
+record yet and the project's latest measurement, if any, is at least 12
+hours old; older trend states and a missing base never count against this
+limit. The base commit is the last successful production deployment, or the
+deployment before it when the measured commit is itself that deployment;
+without any successful deployment the base is null, statuses read unchanged
+and findings have both flags set to false. `POST /api/runner/code-quality/projects/{project}/measurements`
+accepts the measurement body from an enrolled host bound to that project,
+validates commit shapes and file and finding counts and path safety before
+writing. Validation includes linked files, test references and both paths
+of each changed-together pair. The server returns 204 on a new record or
+200 `{"replay":true}` when the commit was already stored. The due check atomically reserves one tip per
+project. An unfinished reservation expires after 12 hours. A conflicting
+upload returns 409 during the reservation or within 12 hours of a save.
+A runner not bound to the named project is
+refused with 403. Both routes require `RunnerService`.
+
+#### Scheduled coverage
+
+The enrolled host uses `/api/runner/code-quality/projects/{project}/coverage`
+with its service credential. Both operations require `RunnerService` and an
+enrolled principal bound to the resolved project. Studio returns 403 for a
+missing or mismatched principal after authentication, 404 for an unknown
+project and 400 for invalid input. The GET requires `runner.claim` and POST
+requires `runner.completion`.
+
+- `GET ?tipCommit={sha}` accepts a full 40-digit Git SHA and returns
+  `baseCommit` and `baseLabel` using the production deployment rule above.
+  Both are null without a deploy. This lookup reserves no measurement.
+- `POST` takes `commit`, `measuredAtUtc`, `baseCommit`, `baseLabel`,
+  `incompleteSuites` (empty for a complete run) and `files`. Each product file
+  supplies its unique repository-relative `path`, `part`, `feature`, 60-day
+  `repairs`, `isNew` and nullable `counts`. Counts give `covered` and `total`
+  for `lines`, `branches`, `methods` and, with a base, `changedLines`.
+  Missing evidence gives null counts. Studio validates paths, counts and
+  commit shapes and returns 204 after publishing the snapshot. The sibling
+  `coverage/<UTC ticks>-<commit>.json` file is written atomically. Replaying a
+  run preserves the first payload. A later attempt has its own timestamp.
+  The daily measurement sweep also removes coverage older than 365 days and
+  keeps the newest run. Existing measurement files need no migration.
+
+#### Code quality reads
+
+Read GET operations use `ProjectRead` under
+`/api/projects/{project}/code-quality`.
+
+| Relative GET path | Result |
+| --- | --- |
+| `/latest` | Returns the schema version, commit, base commit and label, repository state, run info, per-part metrics, changed-together pairs, points-to-trouble scores, commit history summary, trend, file count, `rings` and `baseRings` with `linksToCut`. `findingCount` counts current findings. Each entry of `findingCounts` gives `rule`, `current` (including new), `new` and `fixed`. A supported measurement without a production deploy returns 200 with `measured:true`, null `baseCommit` and `baseLabel`, empty `baseRings` and zero new and fixed counts. A known project with no measurement or no supported code returns 200 with `measured:false` and a `reason`. |
+| `/files` | Column-based and paged: one array per column (`path`, `part`, `feature`, `isTestFile`, `lines`, `branches`, `longestMethodLines`, `mostBranchesInMethod`, `deepestNesting`, `duplicateLines`, `changes`, `repairs`, `status`) instead of one object per file, so repeated part and feature names compress well and a reader only pays for the columns it asks for. |
+| `/coverage` | Returns `measured`, `state` (unmeasured, complete or incomplete), `measurementCommit`, `recordedAtUtc`, `coverageCommit`, `measuredAtUtc`, `baseCommit`, `baseLabel`, `incompleteSuites`, `summary`, `parts`, `changedFiles` with open lines, `openBranchesByFeature` and `files`. Returns 200 with a null summary and empty lists before the first upload. |
+| `/dependencies` | Returns the commit, base commit and label, `rings`, `baseRings`, and the full directed graph in `features` and `links`. Each node has `part` and `feature`. Each link names the source `part` and `fromFeature`, the target `toPart` and `toFeature`, and the number of distinct importing product files in `fileCount`. `baseFeatures` and `baseLinks` use the same format. They are null when no base graph is available. Empty arrays describe a measured graph with no nodes or links. |
+| `/findings?state=new\|fixed\|all` | Paged rule findings (`too-complex`, `file-too-long`, `no-direct-test`). `state` defaults to `all`; `new` and `fixed` compare against the base. |
+
+`/files` and `/findings` use the same `page`/`pageSize` convention as test history
+(`page=1&pageSize=50` default, page 1 to 10,000,000, size 1 to 200). None of
+these reads starts a Git process; a failed or aborted measurement never
+changes the result of the full check it followed.
+
 ### Morning rounds (AGT-5543)
 
 `<TaskRepository>/.metadata/morning-rounds/<workspace id>/<project id>/<yyyy-MM-dd>.json`

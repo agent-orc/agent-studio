@@ -35,6 +35,7 @@
     "src/app/features/team-member-team/agent-role-catalogue/agent-role-catalogue.html",
     "src/app/features/team-member-team/team-manage/team-manage.html",
     "src/app/features/team-member-team/team-overview/team-overview.html",
+    "src/app/features/project-cycle-time/components/daily-use/daily-use.component.html",
     "src/app/features/project-cycle-time/components/cycle-time-task-run-time/cycle-time-task-run-time.component.html",
     "src/app/features/project-cycle-time/components/run-time-cards/run-time-cards.component.html",
     "src/app/features/improvements/components/improvements-page/improvements-page.component.html",
@@ -187,6 +188,10 @@
     "src/app/features/project-detail/components/project-steering-docs-section/project-steering-docs-section.html": {
       "kind": "tree-chevron",
       "reason": "role=\"treeitem\" rows following the navigation tree chevron contract (chapter 08)."
+    },
+    "src/app/features/project-detail/components/project-test-runs-panel/impacted-tests-tab/impacted-tests-tab.html": {
+      "kind": "popup-trigger",
+      "reason": "Mixed file: the Select-change card picker's search field is a combobox whose aria-expanded announces the matching-cards listbox while focused; nothing expands in place there. The 'How the order is made' toggle below it renders the shared <app-disclosure-marker> correctly."
     },
     "src/app/features/project-detail/components/project-url-preview-tab/project-url-preview-tab.component.html": {
       "kind": "popup-trigger",

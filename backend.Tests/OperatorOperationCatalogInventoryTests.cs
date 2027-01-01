@@ -30,6 +30,7 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
     /// <summary>The Dossier's tier table (AGT-3353), seeded into the catalogue.</summary>
     public static TheoryData<string, OperatorTier> Seed => new()
     {
+        { OperatorOperationIds.ToolUseRead, OperatorTier.T0 },
         { OperatorOperationIds.Observe, OperatorTier.T0 },
         { OperatorOperationIds.RouteRequestPreview, OperatorTier.T0 },
         { OperatorOperationIds.RouteRequestApply, OperatorTier.T2 },

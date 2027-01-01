@@ -758,6 +758,7 @@ public static partial class LeaseEndpoints
             OrchestratorDecisionStore decisionReceipts,
             IReadOnlyDictionary<string, WorkloadFederationTarget> federationTargets,
             StableReleaseIdentity release,
+            AgentStudio.Cli.ModelSelectionPolicyStore modelSelectionPolicy,
             CancellationToken ct) =>
         {
             using var work = scanner.BeginIndexWork("coding-claim");
@@ -824,6 +825,10 @@ public static partial class LeaseEndpoints
             if (!RunnerMatches(context, req.RunnerId, req.RunnerName))
                 return Results.Unauthorized();
 
+            // AGT-5789: the host's own override, else the all-hosts value, else null ("no
+            // choice" - the host keeps its own RUNNER_CODEX_RUNS_PER_SIGN_IN or the recommendation).
+            var codexRunsPerSignIn = AgentStudio.Cli.CodexRunsPerSignInSetting.Of(
+                modelSelectionPolicy.Get(), capabilityRegistry.HostIdOf(req.RunnerId.Trim()) ?? req.Hostname);
             var runnerPrincipal = context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] as RunnerPrincipal;
             var clientId = context.Items["ClientId"] as string ?? context.Request.Headers["X-Client-Id"].ToString();
             if (req.Telemetry is not null && !string.IsNullOrWhiteSpace(clientId))
@@ -832,7 +837,7 @@ public static partial class LeaseEndpoints
                 catch (IOException ex) when (HostDiskWriteFailure.IsDiskFull(ex))
                 {
                     logger.LogError(ex, "runner-claim-infrastructure-disk-full host={Host}", req.Hostname);
-                    return Results.Ok(DiskFullClaim(req.Hostname));
+                    return Results.Ok(DiskFullClaim(req.Hostname) with { CodexRunsPerSignIn = codexRunsPerSignIn });
                 }
             }
             var runnerDiskPressure = telemetry.DiskPressure(clientId ?? req.RunnerId,
@@ -858,7 +863,7 @@ public static partial class LeaseEndpoints
                 { logger.LogWarning(error, "disk-pressure-card-inventory-unavailable host={Host}", req.Hostname); }
                 return Results.Ok(new RunnerClaimResponse(RunnerClaimStatus.Empty,
                     Message: $"Claims paused on {req.Hostname}: {diskPressure.Reason}",
-                    AdmissionReason: "infrastructure:disk-pressure"));
+                    AdmissionReason: "infrastructure:disk-pressure", CodexRunsPerSignIn: codexRunsPerSignIn));
             }
             int? activeSlots = req.ActiveSlots is not null
                 ? Math.Max(0, req.ActiveSlots.Value)
@@ -934,6 +939,7 @@ public static partial class LeaseEndpoints
                     RampStrategy = capacityTargets?.RampStrategy,
                     AdmissionReason = admissionReason ?? response.AdmissionReason,
                     ClaimLoadThreshold = client is null ? null : new(client.RunnerClaimMaxLoadPerCore),
+                    CodexRunsPerSignIn = codexRunsPerSignIn,
                 };
             if (securedRunner is not null && !accessSecurity.RunnerAcceptsClaims(securedRunner.Id))
                 return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
@@ -1087,6 +1093,7 @@ public static partial class LeaseEndpoints
                                 claimProject: replayedProject?.Id, claimTask: replayedTask.TaskKey,
                                 claimLease: replay.Lease.LeaseId, claimAcquiredAt: replay.Lease.AcquiredAt);
                         var replayIntent = mutations.ReadStashedPendingIntent(replayedTask.FolderPath);
+                        var replayPlan = ReadPersistedQuotaPlan(replayedTask, replayIntent, replay.Lease.AttemptId);
                         var replayRunSpec = AddStashedFollowUp(
                             AddPersistedPromptEnrichment(
                                 BuildRunSpec(
@@ -1095,8 +1102,7 @@ public static partial class LeaseEndpoints
                                     prompts,
                                     timeline,
                                     dossierMaintenance,
-                                    admittedRoute ?? ResolveRunRoute(replayedTask,
-                                        ReadPersistedQuotaPlan(replayedTask, replayIntent, replay.Lease.AttemptId)),
+                                    admittedRoute ?? ResolveRunRoute(replayedTask, replayPlan),
                                     decisionReceipts, orchestratorDefaults),
                                 replayedTask, replay.Lease.AttemptId),
                             replayIntent,
@@ -1120,7 +1126,8 @@ public static partial class LeaseEndpoints
                             TaskKind: replayedTask.Kind,
                             // A replay must describe the same run as the original
                             // claim, including the persisted enrichment framing.
-                            RunSpec: replayRunSpec)));
+                            RunSpec: replayRunSpec,
+                            FreshRunReason: replayPlan?.ReturnedToCardRoute == true ? CodingRoutePolicy.CardRouteAvailable : null)));
                     }
                 }
 
@@ -1452,10 +1459,21 @@ public static partial class LeaseEndpoints
                         // MS-5 selection remains the admission boundary; health
                         // marks supply host facts and a pending switch supplies the
                         // route for this fresh attempt.
+                        bool SignInAvailable(string provider)
+                        {
+                            if (UsesProviderFederation(task.ProjectName, provider)) return FederationCapable(provider);
+                            if (capabilityRegistry.IsProviderUnauthorized(req.RunnerId.Trim(), provider)) return false;
+                            if (provider == CliTypes.Codex)
+                                return codexSignIns.Refuse(req.RunnerId.Trim(), (id, name) =>
+                                    ProjectExecutionPolicy.IsAssignedRemote(taskProjectSettings, id, name)) is null;
+                            return HostSignInUse(task.ProjectName, provider) is not { } use || leases.ClaudeRefusal(use) is null;
+                        }
+
                         var claim = coding with
                         {
                             ExecutionPath = "remote-coding-claim",
                             Request = coding.Request with { Host = new AgentStudio.TaskServer.Contracts.SelectionHost(req.RunnerName) },
+                            CheckCardRoute = coding.CheckCardRoute && SignInAvailable(CliTypes.Normalize(task.CliType)),
                             HostAdmission = (provider, candidateModel) => UsesProviderFederation(task.ProjectName, provider)
                                 ? (FederationCapable(provider) ? AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted
                                     : AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Unavailable)
@@ -1464,6 +1482,12 @@ public static partial class LeaseEndpoints
                         };
                         var selection = modelSelection.Select(claim);
                         var quotaPlan = selection.Admission;
+                        if (quotaPlan.ReturnedToCardRoute)
+                        {
+                            requestedCli = quotaPlan.CliType;
+                            requestedModel = quotaPlan.Model;
+                            requestedThinking = quotaPlan.ThinkingLevel;
+                        }
                         var unauthorizedOnHost = !UsesProviderFederation(task.ProjectName, CliTypes.Normalize(requestedCli))
                             && capabilityRegistry.IsProviderUnauthorized(
                             req.RunnerId.Trim(), CliTypes.Normalize(requestedCli));
@@ -1985,7 +2009,8 @@ public static partial class LeaseEndpoints
                             $"prompt enrichment blocked dispatch: {ex.Message}");
                         return Results.Ok(new RunnerClaimResponse(
                             RunnerClaimStatus.Empty,
-                            Message: $"Prompt enrichment blocked dispatch: {ex.Message}"));
+                            Message: $"Prompt enrichment blocked dispatch: {ex.Message}",
+                            CodexRunsPerSignIn: codexRunsPerSignIn));
                     }
                     if (enrichmentPreparation?.Skills is { } preparedSkills
                         && AiOperatorDecisionGateway.AdmitSkills(preparedSkills, preparedSkills.Receipt.Candidates) is { } skillFailure)
@@ -2333,15 +2358,17 @@ public static partial class LeaseEndpoints
                         ContinuationBaseRef: continuationBase?.Ref,
                         ContinuationBaseSha: continuationBase?.CommitSha,
                         ContinuationBaseReason: continuationBase?.Reason,
-                        PreviousSession: CodingSelectionCalls.PreviousSession(candidate, claimedFolderPath, runSpec),
+                        PreviousSession: candidateQuotaPlan?.ReturnedToCardRoute == true
+                            ? null : CodingSelectionCalls.PreviousSession(candidate, claimedFolderPath, runSpec),
                         MechanicalDelta: AgentStudio.Runner.SessionContinuationLedgerStore.ConsumeDelta(claimedFolderPath),
-                        FreshRunReason: AgentStudio.Runner.SessionContinuationLedgerStore.ConsumeFreshReason(claimedFolderPath)), admission.ReasonCode));
+                        FreshRunReason: AgentStudio.Runner.SessionContinuationLedgerStore.ConsumeFreshReason(claimedFolderPath)
+                            ?? (candidateQuotaPlan?.ReturnedToCardRoute == true ? CodingRoutePolicy.CardRouteAvailable : null)), admission.ReasonCode));
                 }
             }
             catch (Exception ex) when (HostDiskWriteFailure.IsDiskFull(ex))
             {
                 logger.LogError(ex, "runner-claim-infrastructure-disk-full host={Host}", req.Hostname);
-                return Results.Ok(DiskFullClaim(req.Hostname));
+                return Results.Ok(DiskFullClaim(req.Hostname) with { CodexRunsPerSignIn = codexRunsPerSignIn });
             }
             finally
             {
@@ -4543,7 +4570,10 @@ public static partial class LeaseEndpoints
         if (!string.IsNullOrWhiteSpace(attemptId) && TaskSessionLog.ReadSessionEventsInFolder(task.FolderPath)
             .LastOrDefault(row => row.RunAttemptId == attemptId && row.Kind == "start") is { ExecutionCli.Length: > 0 } started)
             return new QuotaAdmissionPlan(QuotaAdmissionOutcome.LaunchPrimary, started.ExecutionCli,
-                started.Model, started.ThinkingLevel, false, "Replayed the admitted run route.", null, null);
+                started.Model, started.ThinkingLevel, false, "Replayed the admitted run route.", null, null)
+            {
+                ReturnedToCardRoute = CodingRoutePolicy.IsCardRouteReturn(started.RouteChange),
+            };
 
         // A restart can leave the old sidecar beside a newly published intent.
         if (intent?.UseCardRoute == true) return null;

@@ -181,6 +181,7 @@ public static class EndpointMapping
         app.MapStudioRevertProposalEndpoints();
         app.MapStudioVersionEndpoints();
         AgentStudio.Milestones.MilestoneEndpoints.MapMilestoneEndpoints(app);
+        AgentStudio.CodeQuality.CodeQualityEndpoints.MapCodeQualityEndpoints(app);
         AgentStudio.MorningRound.MorningRoundEndpoints.MapMorningRoundEndpoints(app);
         AgentStudio.Speech.GeminiEndpoints.MapGeminiEndpoints(app);
         AgentStudio.MorningRound.RoundSpeechEndpoints.MapRoundSpeechEndpoints(app);
@@ -235,6 +236,7 @@ public static class EndpointMapping
         app.MapImprovementLossEndpoints();
         app.MapProjectBugsEndpoints();
         app.MapTestRunEndpoints();
+        app.MapImpactedTestsEndpoints();
         app.MapProjectGraphEndpoints();
         app.MapPublishEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapFilesystemLayerEndpoints();

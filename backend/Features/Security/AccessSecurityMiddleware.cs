@@ -593,10 +593,11 @@ public sealed class AccessSecurityMiddleware
                 return;
             }
             if ((IsRunnerTaskFileRead(context.Request.Method, path) || IsRunnerTaskAttachmentRead(context.Request.Method, path))
-                && !RunnerOwnsTaskInput(path, runner.RunnerId))
+                && !RunnerOwnsTaskInput(path, runner.RunnerId)
+                && !RunnerReviewsPicture(context, path, runner))
             {
                 await Reject(context, 403, "runner-task-denied",
-                    "A Runner may read prompt.md and the card's attachments only while it holds that task's live lease.");
+                    "A card input requires a live coding lease or a named picture under a live review claim.");
                 return;
             }
             // SM-9: a card is read only by the runner that holds its lease.
@@ -736,9 +737,10 @@ public sealed class AccessSecurityMiddleware
             return;
         }
 
-        var (subject, bindings) = _store.PrincipalBindings(IamPrincipalKind.User, human.User.Id);
-        context.Items[SkipTaskResolutionItem] = WorkspaceBindingsDecide(subject, bindings);
+        // A group can change while the request body supplies the target. Take
+        // the authorization snapshot only once the address is known.
         var target = await TargetAsync(context, path, required, safeMethod);
+        var (subject, bindings) = _store.PrincipalBindings(IamPrincipalKind.User, human.User.Id);
         var decision = PermissionEvaluator.Evaluate(required.Permission, subject, bindings, target, SameProject);
         var projected = PermissionEvaluator.Project(required.Permission, subject, bindings, target, SameProject);
         if (await RejectedByRoleRequirement(context, projected.LegacyRole)) return;
@@ -872,8 +874,8 @@ public sealed class AccessSecurityMiddleware
             await Reject(context, 403, "permission-undeclared", "This route declares no permission.");
             return false;
         }
-        var (subject, bindings) = _store.PrincipalBindings(IamPrincipalKind.User, human.User.Id);
         var target = await TargetAsync(context, path, required, safeMethod: true);
+        var (subject, bindings) = _store.PrincipalBindings(IamPrincipalKind.User, human.User.Id);
         var decision = PermissionEvaluator.Evaluate(required.Permission, subject, bindings, target, SameProject);
         var projected = PermissionEvaluator.Project(required.Permission, subject, bindings, target, SameProject);
         if (await RejectedByRoleRequirement(context, projected.LegacyRole)) return false;
@@ -1631,7 +1633,10 @@ public sealed class AccessSecurityMiddleware
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/orchestrator-decisions/complete", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/team-members/claim", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/model-calls/invocations", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
-        if (HttpMethods.IsPost(method) && path.Equals(AgentStudio.TaskServer.Contracts.TeamMemberHistoryOperation.RunnerPath, StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
+        if (HttpMethods.IsPost(method) &&
+            (path.Equals(AgentStudio.TaskServer.Contracts.TeamMemberHistoryOperation.RunnerPath, StringComparison.OrdinalIgnoreCase) ||
+             path.Equals(AgentStudio.TaskServer.Contracts.TeamMemberToolUseOperation.RunnerPath, StringComparison.OrdinalIgnoreCase)))
+            return RunnerScopes.Claim;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/team-members/complete", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/logs", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Logs;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/events", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
@@ -1655,6 +1660,8 @@ public sealed class AccessSecurityMiddleware
             || path.StartsWith("/api/runner/post-merge/projects/", StringComparison.OrdinalIgnoreCase))
             return HttpMethods.IsGet(method) || path.EndsWith("/claim", StringComparison.OrdinalIgnoreCase) ? RunnerScopes.Claim
                 : path.EndsWith("/grant", StringComparison.OrdinalIgnoreCase) ? RunnerScopes.Lease : RunnerScopes.Completion;
+        if (path.StartsWith("/api/runner/code-quality/projects/", StringComparison.OrdinalIgnoreCase))
+            return HttpMethods.IsGet(method) ? RunnerScopes.Claim : RunnerScopes.Completion;
         return GateRunnerScope(method, path);
     }
 
@@ -1814,6 +1821,34 @@ public sealed class AccessSecurityMiddleware
         return parts.Length == 7 && parts[5].Equals("tasks", StringComparison.OrdinalIgnoreCase)
             ? Uri.UnescapeDataString(parts[6])
             : null;
+    }
+
+    private bool RunnerReviewsPicture(HttpContext context, string path, RunnerPrincipal runner)
+    {
+        if (_scanner is null || !IsRunnerTaskAttachmentRead(context.Request.Method, path)
+            || context.Request.RouteValues["jobId"] is not string key
+            || context.Request.RouteValues["fileName"] is not string name
+            || context.Request.Query.ContainsKey("project") || context.Request.Query.ContainsKey("watchPath"))
+            return false;
+        var authority = context.RequestServices.GetService<AgentStudio.Review.AttemptAuthorityService>();
+        var task = _scanner.FindJob(key);
+        if (task is null || authority is null) return false;
+        var project = _projects?.FindByIdOrDisplayName(task.ProjectName);
+        if (!RunnerProjectBinding.Allows(runner, project?.Id ?? task.ProjectName, _projects)) return false;
+        var active = authority.ListActiveReviewAttempts().Any(review =>
+            review.Lease?.ExecutorId == runner.RunnerId
+            && (review.TaskKey == task.TaskKey || review.TaskKey == task.Id && key == task.Id));
+        if (!active || AgentStudio.Review.LocalVisualScreenshotEvidence.ReadDesign(task.FolderPath)?.Names(name) != true)
+            return false;
+        var (file, _) = _scanner.ResolveAttachment(key, name);
+        try
+        {
+            return file is not null && new FileInfo(file).Length <= VisualReviewEvidence.MaximumImageBytes;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private bool RunnerHoldsLease(string taskKey, string runnerId)
@@ -2022,7 +2057,12 @@ public sealed class AccessSecurityMiddleware
             // scoped account may act only on a task whose project it belongs to. If
             // that project cannot be resolved (unknown id or unavailable
             // scanner), only a workspace binding can reach the handler's 404.
-            if (context.Items[SkipTaskResolutionItem] is true)
+            if (context.Items[HumanPrincipalItem] is HumanPrincipal human)
+            {
+                var (subject, bindings) = _store.PrincipalBindings(IamPrincipalKind.User, human.User.Id);
+                if (WorkspaceBindingsDecide(subject, bindings)) return ProjectRouteAddress.WorkspaceWide;
+            }
+            else if (context.Items[SkipTaskResolutionItem] is true)
                 return ProjectRouteAddress.WorkspaceWide;
             var identity = Uri.UnescapeDataString(taskId);
             if (_taskIndex is null && endpoint is null)

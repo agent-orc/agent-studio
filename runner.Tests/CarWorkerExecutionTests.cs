@@ -148,7 +148,12 @@ public sealed class CarWorkerExecutionTests : IDisposable
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var busy = await pool.AcquireAsync("codex", true, null, deadline.Token);
         var worker = Directory.CreateDirectory(Path.Combine(_root, "review-worker")).FullName;
-        var spawner = new FixtureSpawner(Fixture.Load("p1-happy-done.codex.fixture").Path);
+        var fixture = Fixture.Load("p1-happy-done.codex.fixture").Path;
+        var spawner = new FixtureSpawner(fixture, _ =>
+        {
+            Assert.Equal((1, 0), ReviewCodexActivity.Read(worker));
+            return fixture;
+        });
         var activity = new ReviewCodexActivity(worker, _ => { });
         activity.Start();
         var launch = CarWorkerExecution.RunAsync(new DetachedJobSpec("node", [], worker, "review", worker,
@@ -157,7 +162,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
             cleanContextRoot: Path.Combine(_root, "review-contexts"), cleanContextUserHome: userHome,
             stopToken: deadline.Token, processAdmission: pool, reviewActivity: activity);
 
-        Assert.Equal(1, ReviewCodexActivity.Read(worker));
+        Assert.Equal((1, 1), ReviewCodexActivity.Read(worker));
         clock.Advance(TimeSpan.FromMinutes(11));
         Assert.False(launch.IsCompleted);
         Assert.Null(spawner.Spawned);
@@ -165,7 +170,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
         clock.Advance(TimeSpan.FromMilliseconds(250));
         Assert.True((await launch).Result.Success);
         Assert.NotEmpty(spawner.Environment!["CODEX_HOME"]!);
-        Assert.Equal(0, ReviewCodexActivity.Read(worker));
+        Assert.Equal((0, 0), ReviewCodexActivity.Read(worker));
     }
 
     // AGT-5481: the worker tells its daemon about the wait, ends it after the

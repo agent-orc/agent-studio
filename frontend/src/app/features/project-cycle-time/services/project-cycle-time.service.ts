@@ -1,3 +1,4 @@
+import type { DailyUseResponse, DailyPeriod } from '../models/daily-use.model';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type { Observable } from 'rxjs';
@@ -34,6 +35,10 @@ export class ProjectCycleTimeService {
   }
 
   /** Run-time report: aggregates over stored attempt breakdowns; the backend never parses logs for it. */
+  loadDailyUse(period: DailyPeriod): Observable<DailyUseResponse> {
+    return this.http.get<DailyUseResponse>(`${this.baseUrl}/cycle-time/run-time/daily-use`, { params: { period } });
+  }
+
   loadRunTime(projectName: string, window: CycleTimeWindow): Observable<ProjectRunTimeResponse> {
     return this.http.get<ProjectRunTimeResponse>(
       `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/cycle-time/run-time`,

@@ -43,6 +43,7 @@
     <ProjectReference Include="..\cli-hosting\AgentStudio.CliHosting.csproj" />
     <ProjectReference Include="..\gate-slots\AgentStudio.GateSlots.csproj" />
     <ProjectReference Include="..\retention\AgentStudio.Retention.csproj" />
+    <ProjectReference Include="..\tools\code-quality-metrics\src\CodeQualityMetrics.csproj" />
   </ItemGroup>
 
   <!-- Roslyn analyzer that flags silent (empty / comment-only) catch blocks so

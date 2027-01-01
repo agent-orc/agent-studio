@@ -112,12 +112,14 @@ internal sealed class GateTestTiming
         @"^\s*[✓✔√×❯]\s+(?<name>.+?)\s+(?<value>[\d.,]+)\s*(?<unit>ms|s)\s*$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
+    internal static string StripAnsi(string output) => Ansi.Replace(output, string.Empty);
+
     internal static bool HasFailedTests(string output)
-        => output.Split('\n').Any(line => Red.IsMatch(Ansi.Replace(line.TrimEnd('\r'), "")));
+        => output.Split('\n').Any(line => Red.IsMatch(StripAnsi(line.TrimEnd('\r'))));
 
     internal void Observe(string line)
     {
-        line = Ansi.Replace(line, "");
+        line = StripAnsi(line);
         lock (_sync)
         {
             _failed |= Red.IsMatch(line);

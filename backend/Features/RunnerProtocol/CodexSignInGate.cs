@@ -7,11 +7,12 @@ namespace AgentStudio.RunnerProtocol;
 /// <param name="SignInPool">Null when the lease was written before the pool was recorded.</param>
 internal sealed record HostSignInLease(
     string TaskKey, string ExecutorId, string HostId, DateTime AcquiredAt, string? SignInPool,
-    int ReviewPlaces = 0, bool WaitingForCapacity = false);
+    int ReviewPlaces = 0, bool WaitingForCapacity = false, int WaitingReviewPlaces = 0);
 
 /// <summary>The Codex sign-ins one connected coding runner last reported.</summary>
 internal sealed record CodexSignInReport(
-    string RunnerId, string RunnerName, string HostId, DateTime ReportedAt, IReadOnlyList<CodexSignInEntry> Entries);
+    string RunnerId, string RunnerName, string HostId, DateTime ReportedAt, IReadOnlyList<CodexSignInEntry> Entries,
+    bool SupportsCentralLimit, int HostSlotsInForce);
 
 /// <summary>
 /// AGT-5481: gathers the facts for <see cref="CodexSignInAdmissionPolicy"/> during
@@ -41,7 +42,7 @@ internal sealed class CodexSignInGate(
     {
         var own = _reports.Value.FirstOrDefault(report => report.RunnerId == runnerId);
         if (own is null) return null;
-        var (usage, codingInUse) = Usage(own);
+        var (usage, codingInUse, reviewsInUse) = Usage(own);
         var decision = MonolithTransitionAdapter.CodexSignIn(usage);
         if (decision.Admit) return null;
         var free = _reports.Value.FirstOrDefault(report => !SameHost(report.HostId, own.HostId)
@@ -52,7 +53,7 @@ internal sealed class CodexSignInGate(
             : free is null ? "All places for Codex sign-ins on the connected hosts are in use."
                 : $"All places for Codex sign-ins on {own.HostId} are in use.";
         if (!required)
-            here += " " + Breakdown(own.HostId, codingInUse, usage.ReviewPlaces);
+            here += " " + Breakdown(own.HostId, codingInUse, reviewsInUse);
         if (free is not null)
             return (decision.Reason, $"{here} {free.HostId} has a free place for Codex and can take the card.");
         return (decision.Reason, required ? $"{here} Sign in to Codex on that host." : here);
@@ -63,15 +64,16 @@ internal sealed class CodexSignInGate(
 
     private static string Places(long count) => count == 1 ? "1 place" : $"{count} places";
 
-    private (CodexSignInFacts Facts, int CodingInUse) Usage(CodexSignInReport report)
+    private (CodexSignInFacts Facts, int CodingInUse, long ReviewsInUse) Usage(CodexSignInReport report)
     {
         var local = _codexLeases.Value.Where(lease => SameHost(HostOf(lease), report.HostId)).ToArray();
-        // Waiting runs reserve places for admission but do not use them yet.
+        // Waiting runs and review aspects reserve places for admission only.
         var facts = new CodexSignInFacts(report.Entries, report.ReportedAt,
             local.Where(lease => lease.ReviewPlaces == 0).Select(lease => lease.AcquiredAt).ToArray(),
             local.Where(lease => lease.ReviewPlaces > 0)
                 .Select(lease => new CodexReviewReservation(lease.AcquiredAt, lease.ReviewPlaces)).ToArray());
-        return (facts, local.Count(lease => lease.ReviewPlaces == 0 && !lease.WaitingForCapacity));
+        return (facts, local.Count(lease => lease.ReviewPlaces == 0 && !lease.WaitingForCapacity),
+            facts.ReviewPlaces - local.Sum(lease => (long)lease.WaitingReviewPlaces));
     }
 
     // A lease names the host as the claim did; the registration is the common name of its identities.

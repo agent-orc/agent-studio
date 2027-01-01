@@ -400,11 +400,6 @@ public sealed partial class GitWorkspace
 
     private async Task<string> PrepareWorktreeAsync(CancellationToken ct, bool replaceRetained)
     {
-        if (string.IsNullOrWhiteSpace(_gitRemote))
-            throw MissingRepositoryUrl();
-
-        Directory.CreateDirectory(ProjectCachePath);
-        Directory.CreateDirectory(Path.Combine(ProjectCachePath, "worktrees"));
         await FinishSecuredRemovalAsync(ct);
 
         var gate = await EnterRepositoryAsync(SharedRepoPath, GitDeadlines, ct);
@@ -421,7 +416,7 @@ public sealed partial class GitWorkspace
             if (!existingClone)
             {
                 _log($"git clone origin -> {SharedRepoPath}");
-                await Git(["clone", TransportUrl(_gitRemote), SharedRepoPath], ProjectCachePath, ct);
+                await Git(["clone", TransportUrl(RegisteredRepositoryUrl()), SharedRepoPath], ProjectCachePath, ct);
             }
             await ConfigureOriginAsync(ct);
             if (existingClone)
@@ -1007,11 +1002,9 @@ public sealed partial class GitWorkspace
         var integration = $"refs/remotes/origin/{ToBranchName(_preparedIntegrationBranch ?? _baseBranch)}";
         var head = (await Git(["rev-parse", "HEAD"], RepoPath, ct)).StdOut.Trim();
         var forkPoint = (await Git(["merge-base", "HEAD", integration], RepoPath, ct)).StdOut.Trim();
-        var tracked = (await Git(["diff", "--name-only", "-z", forkPoint], RepoPath, ct)).StdOut;
-        var untracked = (await Git(["ls-files", "--others", "--exclude-standard", "-z"], RepoPath, ct)).StdOut;
-        var files = (tracked + "\0" + untracked).Split('\0')
-            .Select(path => path.Trim('\r', '\n')).Where(path => path.Length > 0)
-            .Distinct(StringComparer.Ordinal).Count();
+        var tracked = await Git(["diff", "--name-only", "-z", forkPoint], RepoPath, ct);
+        var untracked = await Git(["ls-files", "--others", "--exclude-standard", "-z"], RepoPath, ct);
+        var files = SplitPaths(tracked).Union(SplitPaths(untracked), StringComparer.Ordinal).Count();
         return new UndeliveredWork(head, forkPoint, files);
     }
 
@@ -1324,10 +1317,15 @@ public sealed partial class GitWorkspace
                          ['\r', '\n'],
                          StringSplitOptions.RemoveEmptyEntries))
             {
-                var fields = line.TrimStart(' ', '+', '-', 'U')
-                    .Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                if (fields.Length >= 2)
-                    submodules.Add(new ResultDependencyIdentity(fields[1], fields[0]));
+                // Git prints a status character, the object ID and the entire
+                // path. An initialized checkout can also have a ref description.
+                var separator = line.IndexOf(' ', 1);
+                if (separator <= 1) continue;
+                var path = line[(separator + 1)..];
+                var description = path.LastIndexOf(" (", StringComparison.Ordinal);
+                if (line[0] is ' ' or '+' && description >= 0 && path.EndsWith(')'))
+                    path = path[..description];
+                submodules.Add(new ResultDependencyIdentity(path, line[1..separator]));
             }
         }
 

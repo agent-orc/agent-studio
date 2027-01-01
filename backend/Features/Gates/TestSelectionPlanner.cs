@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Gates;
 
@@ -74,6 +75,14 @@ public sealed record TestSelectionAudit
     public IReadOnlyList<string> OmittedSuites { get; init; } = [];
     public bool FullSuiteRequired { get; init; }
     public bool FullSuiteRan { get; init; }
+
+    /// <summary>
+    /// AGT-5785: the closest-first .NET file selection behind this review's
+    /// "fast .NET review" reasons, exposed as typed rows instead of prose.
+    /// Null for a level, lane, or review predating this field, or one with no
+    /// matching .NET test file.
+    /// </summary>
+    public ImpactedTestSelectionAudit? ImpactedTests { get; init; }
 }
 
 public sealed record StagedVerifyPlan(

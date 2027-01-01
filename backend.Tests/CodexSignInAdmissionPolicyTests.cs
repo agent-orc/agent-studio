@@ -55,13 +55,26 @@ public sealed class CodexSignInAdmissionPolicyTests
     [InlineData(null, 3)]
     [InlineData(0, null)]
     [InlineData(0, 7)]
-    [InlineData(4, 3)]
     [InlineData(-1, 3)]
     public void Malformed_stored_counts_fall_back_to_a_single_place(int? used, int? limit)
     {
         var legacy = Free with { PlacesInUse = used, PlaceLimit = limit };
         Expect(true, CodexSignInAdmissionPolicy.FreeReason, [legacy]);
         Expect(false, CodexSignInAdmissionPolicy.BusyReason, [legacy], After);
+    }
+
+    // AGT-5789: a limit lowered on the host can leave more places in use than the new
+    // limit allows for a while. That report is accepted and counted as full capacity,
+    // never as malformed and never with a negative free count.
+    [Fact]
+    public void A_report_with_more_places_in_use_than_its_limit_counts_as_full()
+    {
+        var overLimit = new CodexSignInEntry(true, false, PlacesInUse: 5, PlaceLimit: 3);
+        Expect(false, CodexSignInAdmissionPolicy.BusyReason, [overLimit]);
+        // A second, still-free entry on the host keeps admitting: the over-limit
+        // entry clamps to its own capacity instead of leaving a negative free count
+        // that would wrongly subtract from the other entry's places.
+        Expect(true, CodexSignInAdmissionPolicy.FreeReason, [overLimit, Free]);
     }
 
     [Fact]

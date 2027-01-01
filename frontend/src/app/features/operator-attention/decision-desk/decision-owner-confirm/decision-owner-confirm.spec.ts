@@ -108,6 +108,35 @@ describe('DecisionOwnerConfirmComponent', () => {
     http.verify();
   });
 
+  it('sends one answer when the Owner confirms twice before the response', async () => {
+    await open(['A-1', 'accept-with-reason']);
+    submit();
+    submit();
+    const request = await accept('A-1');
+    request.flush(applied);
+    await answered('applied', 1);
+    expect(settled).toHaveBeenCalledOnce();
+    http.verify();
+  });
+
+  it('drops the second factor for the old reason when the Owner edits the answer', async () => {
+    await open(['A-1', 'accept-with-reason']);
+    submit();
+    (await accept('A-1')).flush({ error: 'step-up-required' }, { status: 403, statusText: 'Forbidden' });
+    await shows(() => expect(find('owner-confirm-factor')).not.toBeNull());
+    const input = document.querySelector<HTMLInputElement>('[data-testid="decision-batch-member"] input')!;
+    input.value = 'Verified the delivery in person.';
+    input.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(find('owner-confirm-factor')).toBeNull();
+    submit();
+    const revised = await accept('A-1');
+    expect(revised.request.body.reason).toBe(input.value);
+    revised.flush(applied);
+    await answered('applied', 1);
+    http.verify();
+  });
+
   it('keeps the open cards for the second factor and sends them after it', async () => {
     await open(['A-1', 'accept-with-reason'], ['A-2', 'accept-with-reason']);
     submit();

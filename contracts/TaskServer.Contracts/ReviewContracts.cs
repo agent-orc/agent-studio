@@ -240,6 +240,9 @@ public sealed record ReviewPlanDto(
     string? PlanCommitSha = null,
     ReviewSuiteSelectionDto? SuiteSelection = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CardDesignReference? DesignReference { get; init; }
+
     public IReadOnlyList<ProjectTestQuarantine> Quarantines { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? PublishedPlanWaitReason { get; init; }
@@ -255,6 +258,15 @@ public sealed record ReviewSuiteSelectionDto(IReadOnlyList<string> SelectedSuite
     /// <summary>Declared build commands this review leaves out. Null when it keeps them all.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ReviewOmittedBuildDto>? OmittedBuilds { get; init; }
+
+    /// <summary>
+    /// AGT-5785: the closest-first .NET file selection behind this review's
+    /// "fast .NET review" reasons, as typed rows for the Impacted tests tab.
+    /// Null for a review predating this field, a non-.NET change, or one with
+    /// no matching .NET test file.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ImpactedTestSelectionAudit? ImpactedTests { get; init; }
 }
 
 /// <summary>
@@ -571,7 +583,13 @@ public sealed record ReviewLeaseRenewRequest(
     int RequestedTtlSeconds = 120,
     long AuthorityEpoch = 0,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    int? CodexSteps = null);
+    int? CodexSteps = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    int? CodexWaitingSteps = null)
+{
+    public bool HasValidCodexCounts() => CodexSteps is not < 0
+        && (CodexWaitingSteps is null || CodexWaitingSteps >= 0 && CodexWaitingSteps <= CodexSteps);
+}
 
 /// <summary>
 /// Takeover of one specific ReviewAttempt by the executor that still owns its

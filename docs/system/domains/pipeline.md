@@ -3319,10 +3319,15 @@ suite-specific results directories); `frontend-coverage` runs
 `agent-host coverage-run` (AGT-3074) runs these suites on a runner host at
 night, one at a time under `nice`, against the integration branch tip in a
 dedicated checkout, skips while the host has claimed work or load, and then
-asks Quality Studio to ingest the reports, which tags them with the measured
-commit. Setup and logs:
+publishes the union of the three Cobertura suites and frontend LCOV to
+Studio. A failed or missing suite marks the run incomplete. The remaining
+reports still contribute. The runner obtains the successful production
+deploy base independently of the full check's measurement window. It computes
+changed executable lines and repair history in the dedicated checkout.
+The optional Quality Studio scan uses the same checkout and reports.
+Setup and logs:
 [Scheduled coverage run](../../operations/setup/linux-runner-host.md#scheduled-coverage-run).
-Register the Quality Studio coverage sensor with
+For an optional second destination, register the Quality Studio coverage sensor with
 `reportPaths = coverage/dotnet/**/*.cobertura.xml;coverage/frontend/lcov.info`.
 The sensor ingests these reports after test execution; it does not run a second
 test suite. `scripts/register-quality-studio-coverage.mjs` updates an existing
@@ -3920,6 +3925,39 @@ comparison before Quality Studio's verdict contract can decide a review.
   replacement. Strict and full review policies retain their existing fallback.
   Verify evidence reuse still requires the same result SHA, command and
   toolchain, and a passing receipt from an eligible attempt.
+- `backend/Features/Review/ImpactedTestsEndpoints.cs` (AGT-5785): the "Impacted
+  tests" tab of the project's Builds & tests panel reads the fast-review .NET
+  selection above back as typed rows instead of prose. The gate now also
+  stores `ImpactedTests` on the test selection audit. Rows include the path,
+  closest-first order (shared by partial classes), estimated seconds, case
+  count, changed types and frequencies. `Selected` records the planned
+  decision including shadow coverage. `ChangedSource` distinguishes a changed
+  mandatory source from one required by convention. The audit prioritises
+  selected files within 500 rows. `TotalMatchedFiles`, `TotalSeconds`,
+  `SelectedFiles` and `SelectedSeconds` cover the whole review before the cap.
+  These additions do not participate in the selection digest.
+  `GET /api/projects/{project}/impacted-tests/cards` lists the last 30 cards
+  with a reviewed .NET change, filterable by card key. `GET
+  /api/projects/{project}/impacted-tests/cards/{cardKey}` reads the audit
+  under the same `ProjectRead` permission. Both reads use stored data only.
+  Missing cards or projects return 404 on detail. Each limit returns
+  `selectedPaths` for the listed rows. At the review limit the recorded
+  decisions and full totals take precedence. At other limits (2, 5, 10 and
+  20 minutes) the counts, times and paths cover the listed rows only, using
+  the planner's `AgentStudio.Gates.DotNetReviewCut.Selected`. Older structured
+  audits recover decisions from file reasons when available, then fall back
+  to replay. Free-text audits report only recorded choices and estimates
+  at the recorded limit (0 if unknown). Missing ranks and reasons prevent
+  other calculations. A review without file rows reports no match.
+  `earlierRedMatched` counts the project's last 60 days of stored faults
+  matched by class to the causing review. `earlierRedCaught` counts those
+  selected at a limit. `redTests` contains only matches on the requested
+  card's displayed review. The review feature owns the responses in
+  `backend/Features/Review/ImpactedTestsResponses.cs`. The client reads
+  `redTests[].incidentId` from the incident fingerprint to distinguish
+  repeat failures of the same test. Existing routes, query parameters and
+  JSON names still work. With incomplete decisions, stored flags take
+  precedence over detail lines and only missing rows use the calculated cut.
 - `backend/Features/Pipeline/PreMainTestGate.cs`: fail-closed release boundary
   that forces the full test level before a configured merge can advance
   `main`, irrespective of lane settings, diff input, or history.
@@ -4963,8 +5001,9 @@ operator changes cause the step to fail before its writer runs.
   - Before the merge, Dossier placement fetches the fenced result and requires
     its diff against the integration line to stay inside one `docs/<slug>/`
     directory. The sole exception is adding table rows to `docs/start/README.md`
-    whose links all point into that directory, for example
-    `| Topic | [Dossier](../<slug>/index.html) |`. Editing or deleting existing
+    with one link into that directory in the first cell and plain text in the
+    second, for example
+    `| [Dossier](../<slug>/index.html) | Topic |`. Editing or deleting existing
     rows, adding prose or linking elsewhere fails placement. The refusal
     names the offending paths. The diff starts at the merge base of the result
     with the whole integration line: the Studio lane, a freshly fetched

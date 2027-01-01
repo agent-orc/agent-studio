@@ -2,7 +2,26 @@ using System.Text.Json;
 
 namespace AgentStudio.TaskServer.Contracts;
 
-public sealed record RunSkillCandidate(string SkillId, string? Version, string? ContentDigest, int? TokenCount, string Reason);
+public sealed record RunSkillCandidate(string SkillId, string? Version, string? ContentDigest, int? TokenCount, string Reason)
+{
+    /// <summary>AGT-5768: true when the role declares this skill as required. Used by session-kind selection.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Required { get; init; }
+}
+
+/// <summary>
+/// AGT-5768: one catalogue package's facts for team member session-kind skill selection. The pure
+/// <c>TeamMemberSkillPolicy</c> in orchestration-decisions decides only from these fields.
+/// </summary>
+public sealed record TeamMemberSkillEntry(string SkillId, IReadOnlyList<string> Roles, IReadOnlyList<string> Sessions,
+    string? Version, string? ContentDigest, int? TokenCount);
+
+/// <summary>
+/// AGT-5768: the subset of a role's <c>RoleSkillDeclaration</c> the pure policy needs. The Runner
+/// layer maps the role declarations it reads into this shape, keeping the policy free of that
+/// feature's types.
+/// </summary>
+public sealed record TeamMemberSkillDeclaration(string SkillId, bool Required);
 
 public sealed record RunSkillReceipt(
     string SelectionId, string TaskKey, string AttemptId, string Mode, string RoleId, string RoleRevision,
@@ -52,6 +71,10 @@ public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<Ru
     public const string OmittedBudget = "omitted-budget";
     public const string OmittedSize = "omitted-size";
     public const string SourceMissing = "source-missing";
+    /// <summary>AGT-5768: a declared skill whose package does not list the session kind in <c>triggers.sessions</c>.</summary>
+    public const string ExcludedSession = "excluded-session";
+    /// <summary>AGT-5768: a declared skill whose package does not list the role in <c>roles</c>.</summary>
+    public const string NotInRole = "not-in-role";
     public const string Overflow = "skill-context-overflow";
     public const string PinMissing = "skill-pin-missing";
     public const string Conflict = "skill-conflict";

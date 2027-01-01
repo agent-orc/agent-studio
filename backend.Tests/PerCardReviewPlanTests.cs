@@ -850,7 +850,19 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         var fast = Build(Settings(TestingStrategies.Fast), resultSha, "backend/FooService.cs");
 
         var balanced = Build(Settings(TestingStrategies.Balanced), resultSha, "backend/FooService.cs");
-        Assert.Equal(Json(fast with { TestSelectionDigest = null }), Json(balanced with { TestSelectionDigest = null }));
+        // The fast plan also records the mandatory companion for the tab, even
+        // when the trial adds no command. Compare every other selection field.
+        var suites = Assert.IsType<Contract.ReviewSuiteSelectionDto>(fast.SuiteSelection);
+        var audit = Assert.IsType<Contract.ImpactedTestSelectionAudit>(suites.ImpactedTests);
+        var companion = Assert.Single(audit.Files);
+        Assert.Equal("backend.Tests/FooServiceTests.cs", companion.Path);
+        Assert.True(companion.Selected);
+        Assert.False(companion.ChangedSource);
+        Assert.Equal(JsonSerializer.Serialize(new Contract.ReviewSuiteSelectionDto([], [], [])),
+            JsonSerializer.Serialize(suites with { ImpactedTests = null }));
+        Assert.Null(balanced.SuiteSelection);
+        Assert.Equal(Json(fast with { TestSelectionDigest = null, SuiteSelection = null }),
+            Json(balanced with { TestSelectionDigest = null }));
         Assert.Equal(Json(fast), Json(Build(new ProjectSettings(), resultSha, "backend/FooService.cs")));
     }
 

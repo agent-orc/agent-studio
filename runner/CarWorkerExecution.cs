@@ -177,6 +177,7 @@ internal static class CarWorkerExecution
             }
             // Hold the same entry across both launches even if another entry becomes idle.
             using var admission = acquired;
+            if (admission is not null) step?.Admitted();
             if (unattendedCoding) ProviderAdmissionState.Write(workerDirectory, new(Wait: null));
             var retry = false;
             var attempt = await StartAsync(() => retry = true);

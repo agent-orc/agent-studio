@@ -515,6 +515,69 @@ reads no log and no Git; it costs what the cards route costs.
 The Run time section shows it below the per-card table as "Documentation-only
 cards", with the page window and a limit of 20.
 
+### Daily use
+
+**Scope and collection.** The **Daily use** section in Run time covers all projects
+on the installation. A machine can serve several projects. On startup and after
+UTC midnight, the background worker reads the stored telemetry for completed
+days, including the available history on first use. The normal retention is
+48 hours of raw samples and 14 days of five-minute averages. Compaction and
+expiry continue on that schedule. Backfill can recover only the resolution
+and peaks still present on disk.
+
+**Storage and replay.** One local state file per UTC day,
+`daily-use/yyyy-MM-dd.json` beside `run-time/`, holds the machine rows and
+the length and UTC write time of that day's run-time input. Each file has
+unlimited retention. Atomic replacement publishes the rows and input revision
+together. A restart retries missing days. Every 15 minutes the worker checks
+completed run-time files for changes, including older days. It reads the
+latest breakdown per kind and attempt, replaces the run totals for the UTC
+start day and keeps the original host measurements. Repeating the pass with
+the same input leaves the file alone. New breakdowns can carry an optional
+`runnerId`. Older breakdowns use the recorded host. Machine identity and the
+public label follow the server brief. Unmatched runners keep their own safe
+name. A runner without any identity is grouped under `unknown`. When the
+inventory identifies a saved runner, the next pass joins its rows under the
+machine id and recomputes run statistics from the day's attempts. It uses
+retained telemetry to rebuild the host reading. After expiry it keeps the
+machine's saved reading or the runner reading with the most coverage.
+
+**Daily records.** Each `days` row has a UTC `day`, a `machine` with `id` and
+`name`, a nullable `host` and a `runs` array. Five-minute UTC intervals with
+readings each count once. For each host metric, the runner with the most
+samples for the interval supplies it, with series id breaking ties. Other
+runners can fill a missing metric. Occupied intervals divided by twelve give
+`hours`. The host records CPU percent as the mean, nearest-rank 95th
+percentile and highest interval mean (`cpuMean`, `cpuP95`, `cpuMax`). It
+also records mean one-minute load (`load1`), mean and highest used memory
+in bytes (`memoryMeanBytes`, `memoryMaxBytes`) and mean and high occupied
+coding slots (`slotsMean`, `slotsMax`). At each coding timestamp, apply all
+updates together and add each coding runner's latest reading up to 30 seconds
+old. The daily mean averages the five-minute means of these totals. The daily
+high is the largest observed total. Missing days stay blank in the charts and have no
+row in storage.
+
+**Per-run measurements.** Each `runs` entry covers one `kind` (`coding` or
+`review`). It includes `total`, `measured` (either resource usable), and
+method counts `cgroup` and `processTree`. The latter uses sampling and can
+miss peaks. Each of `cores` (CPU seconds divided by positive wall seconds)
+and `peakBytes` (peak worker memory) carries its own `count`, `median`,
+nearest-rank `p90` and `max`. Missing measurements remain null. The host
+series also covers days without runs. A day with only runs has a null host.
+
+**Read endpoint.** `GET /api/cycle-time/run-time/daily-use` requires project
+read permission. Optional `period` accepts `30d` (default), `90d`, `1y`
+(one calendar year) and `all`. Optional `machine` matches a returned machine id.
+Omit it for all machines. Optional `kind=coding|review` filters the run
+arrays. Omitting it returns both kinds. Invalid periods or kinds return 400.
+The response includes `since` (inclusive), `until` (exclusive, today at UTC
+midnight), `machines` for the period and `days` in chronological order.
+Unknown machines and empty ranges return an empty `days` array. The report
+reads the retained daily summaries loaded at startup. Requests need no
+telemetry, run-time source files, task folders or logs. The report selects a
+machine locally from the returned rows. Its period is independent of the
+project window.
+
 ## Performance
 
 The service enumerates tasks through the index-cache-backed scanner

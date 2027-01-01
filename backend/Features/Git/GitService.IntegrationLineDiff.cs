@@ -20,25 +20,31 @@ public partial class GitService
         string sourceSha,
         out string? mergeBaseSha,
         IReadOnlyList<string>? extraBases = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? publishedTip = null)
     {
         mergeBaseSha = null;
         if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return null;
         if (!IsLikelyBranchName(branch) || !IsLikelyBranchName(sourceSha)) return null;
 
-        // Best effort: a failed fetch leaves the last known published tip,
-        // which is never newer than origin, so it can only over-report.
-        var fetched = FetchIntegrationBranch(repoRoot, branch, cancellationToken);
-        if (!fetched.Success)
-            _logger.LogWarning(
-                "integration-line diff uses the last known origin/{Branch} at {Path}: {Error}",
-                branch, repoRoot, fetched.Error);
+        // Review already fetched and pinned the published tip for its verification worktree.
+        if (publishedTip is not null && !AgentStudio.Review.ReviewSubjectStore.IsValidResultSha(publishedTip))
+            return null;
+        if (publishedTip is null)
+        {
+            var fetched = FetchIntegrationBranch(repoRoot, branch, cancellationToken);
+            if (!fetched.Success)
+                _logger.LogWarning(
+                    "integration-line diff uses the last known origin/{Branch} at {Path}: {Error}",
+                    branch, repoRoot, fetched.Error);
+            publishedTip = GetBranchTip(repoRoot, PublishedIntegrationRef(repoRoot, branch));
+        }
 
         var lineTips = new List<string>();
         foreach (var candidate in new[]
                  {
                      GetBranchTip(repoRoot, IntegrationLaneRef(branch)),
-                     GetBranchTip(repoRoot, PublishedIntegrationRef(repoRoot, branch)),
+                     publishedTip,
                  })
         {
             if (candidate is not null && !lineTips.Contains(candidate, StringComparer.OrdinalIgnoreCase))

@@ -103,7 +103,8 @@ On a fresh coding selection, preference pins on `gpt-6-sol` or
 is applied to the effective route at qualification and admission, so stored
 card metadata and historical receipts retain the original pin. Hard pins
 retain the model and reasoning level they specify. A resumed session keeps
-its recorded route. Other superseded models remain available for deliberate
+its recorded route, subject to the temporary fallback rule below.
+Other superseded models remain available for deliberate
 selection and are outside this preference upgrade.
 
 `GET /api/cli/codex/models` reads fresh advertisements from coding and
@@ -1000,8 +1001,9 @@ explicit published pairs and unavailable-session switching.
 `QuotaAdmissionPlanner`, `CliQuotaFallbackService.Resolve`,
 `ModelRoutingPolicyRegistry.RouteMeetsFloor`/`ProviderRejectionFallback`,
 `MechanicalFreshRunRoutePolicy` and `QuotaAdmissionService` remain as thin
-adapters until MS-6. A hard pin waits with rule `pin`. As of AGT-4035, a healthy same-session
-continuation stays with its session and switches only when that provider cannot accept work.
+adapters until MS-6. A hard pin waits with rule `pin`. A healthy session normally
+continues on its captured route. The next coding round checks the card route
+again after a temporary fallback, as described below.
 
 `ModelSelectionService` (`IModelSelectionService`) collects the facts, asks
 the planner and writes route decisions, including primary selections, through
@@ -1133,8 +1135,21 @@ attempt after two minutes. Calls for short card versions reach the selection led
 not the circuit, neither as failures nor as successes. Host capacity/authentication marks remain authoritative
 for remote work. Running processes are never interrupted. A healthy same-session
 continuation keeps its provider/model/reasoning, ignores conservation preferences
-and projections, and can use the short-step reserve. It switches only when its
-provider cannot accept work. Provider-native session ids never cross providers.
+and projections, and can use the short-step reserve. If its provider cannot
+accept work, ordinary fallback rules apply. Provider-native session ids never
+cross providers.
+
+**Returning after a temporary fallback.** At the next coding round, including
+a review follow-up, Studio checks the card route when the captured run records
+a quota limit, capacity limit or provider refusal as the reason for the switch.
+The usual admission checks for a fresh launch apply. If the card route can
+launch, Studio starts a fresh session there. Run history shows the selected
+route and explains why the session started fresh. The claim and continuation
+ledger use `card-route-available`. If admission still blocks the route, Studio
+continues the substitute session under the usual continuation rules. A session
+already on the card route or a record without a known switch reason keeps
+ordinary continuation. Hard pins and explicit route edits take precedence.
+
 A hard pin waits and names the pin in its receipt.
 
 Set `TaskServer:ModelRouteAdmissionEnabled` to `true` on the standalone Task

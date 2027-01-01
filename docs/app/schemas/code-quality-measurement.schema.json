@@ -1,0 +1,233 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-taskboard.local/schemas/code-quality-measurement.schema.json",
+  "title": "CodeQualityMeasurement",
+  "description": "One measurement of a project's code at a commit (AGT-5781): size, complexity, changes, repairs and links between parts, plus the commit's rule findings and the long-running trend. Produced by tools/code-quality-metrics (reads the commit through git, never a checkout) and stored one file per measurement under the instance's code-quality root. Prose contract in docs/system/domains/code-quality.md and docs/system/contracts/filesystem.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "commit", "baseCommit", "baseLabel", "state", "run", "parts", "files", "findings", "rings", "baseRings", "changedTogetherPairs", "pointsToTrouble", "history", "trend"],
+  "if": { "properties": { "schemaVersion": { "minimum": 2 } } },
+  "then": { "required": ["features", "links", "baseFeatures", "baseLinks"] },
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Bumped whenever a field is added, removed or reinterpreted."
+    },
+    "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$", "description": "The measured commit." },
+    "baseCommit": {
+      "type": ["string", "null"], "pattern": "^[0-9a-f]{40}$",
+      "description": "The commit of the last successful production deploy, or the deploy before it when commit is itself that deploy. Null without a deploy. Part bases are null, base rings are empty and both finding flags are false."
+    },
+    "baseLabel": {
+      "type": ["string", "null"],
+      "description": "The base's deploy label (e.g. \"Deploy 100\"), carried through unchanged by the measuring tool; resolved from deploy history by the caller."
+    },
+    "state": { "enum": ["measured", "noSupportedCode"], "description": "noSupportedCode: the project has no .cs/.ts file outside the excluded folders; the result includes run metadata and empty metric collections." },
+    "run": { "$ref": "#/$defs/runInfo" },
+    "parts": { "type": "array", "items": { "$ref": "#/$defs/partMetrics" } },
+    "files": { "type": "array", "items": { "$ref": "#/$defs/fileMetrics" }, "description": "Measured product and test files. isTestFile distinguishes them." },
+    "findings": { "type": "array", "items": { "$ref": "#/$defs/ruleFinding" } },
+    "features": { "type": "array", "items": { "$ref": "#/$defs/featureNode" } },
+    "links": { "type": "array", "items": { "$ref": "#/$defs/featureLink" } },
+    "baseFeatures": { "type": ["array", "null"], "items": { "$ref": "#/$defs/featureNode" } },
+    "baseLinks": { "type": ["array", "null"], "items": { "$ref": "#/$defs/featureLink" } },
+    "rings": { "type": "array", "items": { "$ref": "#/$defs/featureRing" }, "description": "One entry per part that has a ring, at the measured commit." },
+    "baseRings": { "type": "array", "items": { "$ref": "#/$defs/featureRing" }, "description": "The same, at the base commit; empty without a base." },
+    "changedTogetherPairs": { "type": "array", "items": { "$ref": "#/$defs/changedTogetherPair" } },
+    "pointsToTrouble": { "type": "array", "items": { "$ref": "#/$defs/pointsToTroubleScore" } },
+    "history": { "$ref": "#/$defs/commitHistorySummary" },
+    "trend": { "type": "array", "items": { "$ref": "#/$defs/trendPoint" }, "description": "One state per 5 days over the last 40 days (up to 8 buckets), self-completing at most 2 missing older states per measurement." }
+  },
+  "$defs": {
+    "runInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "processor", "cores", "elapsedMs", "peakMemoryBytes"],
+      "properties": {
+        "command": { "type": "string" },
+        "processor": { "type": "string" },
+        "cores": { "type": "integer", "minimum": 1 },
+        "elapsedMs": { "type": "integer", "minimum": 0, "description": "Excludes trend backfill." },
+        "peakMemoryBytes": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "fileMetrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "part", "feature", "isTestFile", "lines", "branches", "longestMethodLines",
+        "mostBranchesInMethod", "deepestNesting", "duplicateLines", "uses", "usedBy", "testFilesNamingIt",
+        "changes", "repairs", "status"],
+      "properties": {
+        "path": { "type": "string" },
+        "part": { "type": "string" },
+        "feature": { "type": "string" },
+        "isTestFile": { "type": "boolean" },
+        "lines": { "type": "integer", "minimum": 0, "description": "No comments or blank lines." },
+        "branches": { "type": "integer", "minimum": 0 },
+        "longestMethodLines": { "type": "integer", "minimum": 0 },
+        "mostBranchesInMethod": { "type": "integer", "minimum": 0 },
+        "deepestNesting": { "type": "integer", "minimum": 0 },
+        "duplicateLines": { "type": "integer", "minimum": 0, "description": "Lines in repeated windows of ten consecutive normalized lines, counted once per occurrence." },
+        "uses": { "type": "array", "items": { "type": "string" } },
+        "usedBy": { "type": "array", "items": { "type": "string" } },
+        "testFilesNamingIt": { "type": "array", "items": { "type": "string" } },
+        "changes": { "type": "integer", "minimum": 0, "description": "Non-merge commits in the 60 days before the measured commit, limited to commits of 40 or fewer product files." },
+        "repairs": { "type": "integer", "minimum": 0 },
+        "status": { "enum": ["new", "changed", "unchanged"], "description": "Since the base. Without a base, unchanged denotes an unavailable comparison." }
+      }
+    },
+    "partSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["productFiles", "productLines", "templateAndStyleLines", "medianLinesPerFile", "maxLinesPerFile",
+        "methods", "medianLinesPerMethod", "commentLines", "duplicateLines", "filesOver500Lines", "methodsOver60Lines",
+        "branches", "filesOver80Branches", "methodsOver15Branches", "methodsNestedDeeperThan4", "methodsWithMoreThan7Parameters",
+        "testMethods", "testFiles", "testLines", "skippedTests", "fixedWaits", "testFilesStartingAServer", "testFilesWithoutVisibleCheck",
+        "emptyCatchBlocks", "catchesOfAnyError", "blockingWaits", "sharedStaticState",
+        "suppressedWarnings", "bangOperator", "anyType", "importantDeclarations", "todoFixmeHack"],
+      "properties": {
+        "productFiles": { "type": "integer", "minimum": 0 },
+        "productLines": { "type": "integer", "minimum": 0 },
+        "templateAndStyleLines": { "type": "integer", "minimum": 0, "description": "Lines of .html/.scss." },
+        "medianLinesPerFile": { "type": "integer", "minimum": 0 },
+        "maxLinesPerFile": { "type": "integer", "minimum": 0 },
+        "methods": { "type": "integer", "minimum": 0 },
+        "medianLinesPerMethod": { "type": "integer", "minimum": 0 },
+        "commentLines": { "type": "integer", "minimum": 0 },
+        "duplicateLines": { "type": "integer", "minimum": 0 },
+        "filesOver500Lines": { "type": "integer", "minimum": 0 },
+        "methodsOver60Lines": { "type": "integer", "minimum": 0 },
+        "branches": { "type": "integer", "minimum": 0 },
+        "filesOver80Branches": { "type": "integer", "minimum": 0 },
+        "methodsOver15Branches": { "type": "integer", "minimum": 0 },
+        "methodsNestedDeeperThan4": { "type": "integer", "minimum": 0 },
+        "methodsWithMoreThan7Parameters": { "type": "integer", "minimum": 0 },
+        "testMethods": { "type": "integer", "minimum": 0 },
+        "testFiles": { "type": "integer", "minimum": 0 },
+        "testLines": { "type": "integer", "minimum": 0 },
+        "skippedTests": { "type": "integer", "minimum": 0 },
+        "fixedWaits": { "type": "integer", "minimum": 0, "description": "Thread.Sleep/Task.Delay/waitForTimeout occurrences." },
+        "testFilesStartingAServer": { "type": "integer", "minimum": 0 },
+        "testFilesWithoutVisibleCheck": { "type": "integer", "minimum": 0 },
+        "emptyCatchBlocks": { "type": "integer", "minimum": 0 },
+        "catchesOfAnyError": { "type": "integer", "minimum": 0 },
+        "blockingWaits": { "type": "integer", "minimum": 0 },
+        "sharedStaticState": { "type": "integer", "minimum": 0 },
+        "suppressedWarnings": { "type": "integer", "minimum": 0 },
+        "bangOperator": { "type": "integer", "minimum": 0 },
+        "anyType": { "type": "integer", "minimum": 0 },
+        "importantDeclarations": { "type": "integer", "minimum": 0, "description": "CSS !important." },
+        "todoFixmeHack": { "type": "integer", "minimum": 0, "description": "Matched only in comment text." }
+      }
+    },
+    "partMetrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "commit", "base"],
+      "properties": {
+        "name": { "type": "string", "description": "A capitalized top-level folder name (top 4 by product lines), or \"Other parts\"." },
+        "commit": { "$ref": "#/$defs/partSnapshot" },
+        "base": { "anyOf": [{ "$ref": "#/$defs/partSnapshot" }, { "type": "null" }] }
+      }
+    },
+    "ruleFinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule", "path", "part", "isNew", "isFixed"],
+      "properties": {
+        "rule": { "enum": ["too-complex", "file-too-long", "no-direct-test"] },
+        "path": { "type": "string" },
+        "part": { "type": "string" },
+        "isNew": { "type": "boolean" },
+        "isFixed": { "type": "boolean" }
+      }
+    },
+    "featureNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["part", "feature"],
+      "properties": {
+        "part": { "type": "string" },
+        "feature": { "type": "string" }
+      }
+    },
+    "featureLink": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["part", "fromFeature", "toPart", "toFeature", "fileCount"],
+      "properties": {
+        "part": { "type": "string" },
+        "toPart": { "type": "string" },
+        "fromFeature": { "type": "string" },
+        "toFeature": { "type": "string" },
+        "fileCount": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "linkToCut": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fromFeature", "toFeature", "fileCount", "featuresFreed"],
+      "properties": {
+        "fromFeature": { "type": "string" },
+        "toFeature": { "type": "string" },
+        "fileCount": { "type": "integer", "minimum": 0 },
+        "featuresFreed": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "featureRing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["part", "features", "linksToCut"],
+      "properties": {
+        "part": { "type": "string" },
+        "features": { "type": "array", "items": { "type": "string" }, "description": "The largest set of features of this part that all reach each other." },
+        "linksToCut": { "type": "array", "items": { "$ref": "#/$defs/linkToCut" }, "description": "Up to 10 links of at most 12 files, ranked by features freed." }
+      }
+    },
+    "changedTogetherPair": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fileA", "fileB", "part", "coChangeCount"],
+      "properties": {
+        "fileA": { "type": "string" },
+        "fileB": { "type": "string" },
+        "part": { "type": "string" },
+        "coChangeCount": { "type": "integer", "minimum": 4 }
+      }
+    },
+    "pointsToTroubleScore": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["metric", "score"],
+      "properties": {
+        "metric": { "enum": ["changes", "branches-times-changes", "lines", "branches"] },
+        "score": { "type": "number", "minimum": 0, "maximum": 100, "description": "AUC: the share of (repaired, other) file pairs where the metric is higher for the repaired file. 50 is chance." }
+      }
+    },
+    "commitHistorySummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commits", "repairs", "repairedFiles"],
+      "properties": {
+        "commits": { "type": "integer", "minimum": 0 },
+        "repairs": { "type": "integer", "minimum": 0 },
+        "repairedFiles": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "trendPoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bucketStart", "productLines", "testLines", "productFiles", "branches", "filesTooComplex", "filesTooLong"],
+      "properties": {
+        "bucketStart": { "type": "string", "format": "date" },
+        "productLines": { "type": "integer", "minimum": 0 },
+        "testLines": { "type": "integer", "minimum": 0 },
+        "productFiles": { "type": "integer", "minimum": 0 },
+        "branches": { "type": "integer", "minimum": 0 },
+        "filesTooComplex": { "type": "integer", "minimum": 0 },
+        "filesTooLong": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

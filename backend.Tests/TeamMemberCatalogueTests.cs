@@ -66,6 +66,21 @@ public sealed class TeamMemberCatalogueTests
     }
 
     [Fact]
+    public void Only_the_operations_warden_can_declare_the_scoped_tool_use_read()
+    {
+        var catalogue = new TeamMemberCatalogue();
+        Assert.DoesNotContain(catalogue.Entries, x => x.Descriptor.Operations.Contains(OperatorOperationIds.ToolUseRead));
+        var warden = catalogue.Find("operations-warden")!.Descriptor;
+        var enabled = warden with { Operations = [.. warden.Operations, OperatorOperationIds.ToolUseRead] };
+        Assert.Empty(TeamMemberDescriptorValidator.Validate(enabled, fromPolicy: true));
+        Assert.Contains(OperatorOperationIds.ToolUseRead, TeamMemberAutonomy.Grantable(enabled, TeamMemberAutonomy.Observe));
+        var other = catalogue.Find("deployment-hosting")!.Descriptor;
+        var refused = other with { Operations = [.. other.Operations, OperatorOperationIds.ToolUseRead] };
+        Assert.NotEmpty(TeamMemberDescriptorValidator.Validate(refused, fromPolicy: true));
+        Assert.DoesNotContain(OperatorOperationIds.ToolUseRead, TeamMemberAutonomy.Grantable(refused, TeamMemberAutonomy.Decide));
+    }
+
+    [Fact]
     public void Starter_defaults_follow_the_dossier_catalogue()
     {
         var entries = new TeamMemberCatalogue().Entries.Select(entry => entry.Descriptor).ToList();
@@ -366,6 +381,29 @@ public sealed class TeamMemberCatalogueTests
         Assert.False(Assert.Single(parsed.Skills!).Required);
         Assert.Empty(TeamMemberDescriptorValidator.Validate(parsed));
         Assert.Equal(role.Digest, TeamMemberDescriptorDigest.Compute(parsed));
+    }
+
+    [Fact]
+    [Trait("Category", "Guard")]
+    public void Every_required_skill_of_a_shipped_descriptor_fits_the_session_skill_budget()
+    {
+        // AGT-5768: a required skill reaches every team member session within a 3,000 estimated-token
+        // budget. A shipped required declaration whose installed package exceeds it would starve a
+        // session of its other content, so it must never ship.
+        var installed = AgentStudio.Runner.RunSkillSelector.InstalledPackages();
+        var required = new TeamMemberCatalogue().Entries
+            .SelectMany(entry => (entry.Descriptor.Skills ?? [])
+                .Where(skill => skill.Required).Select(skill => (entry.Descriptor.Id, skill.Id)))
+            .ToArray();
+        foreach (var (roleId, skillId) in required)
+        {
+            var package = Assert.Single(installed, p => p.Sidecar?.Id == skillId);
+            Assert.True(package.Bundle is { Length: > 0 }, $"{roleId}'s required skill {skillId} has no delivered text.");
+            var tokens = AgentStudio.Runner.IntakeRunner.EstimateTokens(package.Bundle!.Length);
+            Assert.True(tokens <= AgentStudio.OrchestrationDecisions.TeamMemberSkillPolicy.Budget,
+                $"{roleId}'s required skill {skillId} is {tokens} estimated tokens, over the " +
+                $"{AgentStudio.OrchestrationDecisions.TeamMemberSkillPolicy.Budget}-token session skill budget.");
+        }
     }
 
     private static void AssertRejectedByDescriptorReaders(RoleSkillDeclaration[] skills, string field)

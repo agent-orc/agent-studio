@@ -408,6 +408,7 @@ builder.Services.AddAnalysis();
 builder.Services.AddBus(registrationOrder);
 builder.Services.AddCli(builder.Environment, underTestHost, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddClients(registrationOrder);
+AgentStudio.CodeQuality.CodeQualityRegistration.AddCodeQuality(builder.Services);
 builder.Services.AddConcept();
 builder.Services.AddConfiguration();
 builder.Services.AddDeploy(builder.Environment, publicDemoExecutionProfile, registrationOrder);

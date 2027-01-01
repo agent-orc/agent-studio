@@ -1,4 +1,4 @@
-import { toSignal } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { BreakpointObserver } from '@angular/cdk/layout';
 import { FocusGraphComponent } from '../focus-graph';
 import { UpdateVersionBadgeComponent } from '../update';
@@ -8,6 +8,7 @@ import { UpdateClientService } from '../../services/update.service';
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   ElementRef,
   HostListener,
   Injector,
@@ -27,7 +28,7 @@ import {
 import { NgComponentOutlet, NgTemplateOutlet } from '@angular/common';
 import { StudioHeaderCockpit } from './studio-shell.header-cockpit';
 import type { TaskInfo, RegistryWorkspaceListItem, RegistryProjectSummary, WatchPathEntry, RegistryProjectUrl } from '../../models/task.model';
-import { forkJoin, map } from 'rxjs';
+import { forkJoin, map, type Subscription } from 'rxjs';
 import { TaskService } from '../../services/task.service';
 import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
 import { laneName } from '../../models/lane-presentation';
@@ -450,13 +451,17 @@ export class StudioShellComponent {
     this.tabState.renameProject(rename.previousName, rename.currentName);
   });
 
+  private readonly destroyRef = inject(DestroyRef);
+  private registryRequest?: Subscription;
+
   reloadRegistryWorkspaces(): void {
+    this.registryRequest?.unsubscribe();
     this.registryWorkspacesLoading.set(true);
     this.registryWorkspacesError.set(null);
-    forkJoin({
+    this.registryRequest = forkJoin({
       workspaces: this.jobService.getRegistryWorkspaces({ includeArchived: true }),
       projects: this.jobService.getRegistryProjects({ includeArchived: true }),
-    }).subscribe({
+    }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: ({ workspaces: ws, projects }) => {
         this.registryWorkspaces.set(activeRegistryWorkspaces(ws ?? []));
         this.registryProjects.set((projects ?? []).filter(project => !project.archived));

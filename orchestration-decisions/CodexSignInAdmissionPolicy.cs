@@ -3,9 +3,13 @@ namespace AgentStudio.OrchestrationDecisions;
 /// <summary>One Codex sign-in entry as the host last reported it.</summary>
 public sealed record CodexSignInEntry(bool Valid, bool Busy, int? PlacesInUse = null, int? PlaceLimit = null)
 {
-    private bool ReportsPlaces => PlaceLimit is >= 1 and <= 6 && PlacesInUse >= 0 && PlacesInUse <= PlaceLimit;
+    private bool ReportsPlaces => PlaceLimit is >= 1 and <= 6 && PlacesInUse >= 0;
     internal int Capacity => ReportsPlaces ? PlaceLimit!.Value : 1;
-    internal int Occupied => Busy ? Capacity : ReportsPlaces ? PlacesInUse!.Value : 0;
+    // AGT-5789: a lowered limit can leave more places in use than the new limit allows for a
+    // while. Such a report is full, never invalid - it is clamped to capacity rather than
+    // rejected or treated as a negative free count.
+    internal int Occupied => Busy || (ReportsPlaces && PlacesInUse!.Value >= Capacity) ? Capacity
+        : ReportsPlaces ? PlacesInUse!.Value : 0;
 }
 
 /// <summary>A review lease can hold several places when its agent aspects overlap.</summary>

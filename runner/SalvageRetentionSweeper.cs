@@ -151,7 +151,7 @@ internal sealed class SalvageRetentionSweeper
         SalvageStoreDto store;
         try
         {
-            store = ToStore(SalvageTarballStore.Inventory(_salvageDir, ct));
+            store = ToStore(SalvageTarballStore.Inventory(_salvageDir, ct, forDeletion: false));
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -167,9 +167,11 @@ internal sealed class SalvageRetentionSweeper
     public async Task<SalvageSweepDto> SweepOnceAsync(CancellationToken ct)
     {
         var startedAt = _utcNow();
-        var inventory = SalvageTarballStore.Inventory(_salvageDir, ct);
+        var apply = _mode == ModeApply;
+        var inventory = SalvageTarballStore.Inventory(_salvageDir, ct, forDeletion: apply);
+        // A restored publication must wait for a fresh retention decision.
+        var failures = apply ? SalvageTarballStore.RestoreInterruptedClaims(_salvageDir, _log, ct) : 0;
         IReadOnlyList<SalvageRefRepository> repositories = _refs is null ? [] : await _refs.CollectAsync(ct);
-        var failures = 0;
         foreach (var failed in repositories.Where(repository => repository.Error is not null))
         {
             failures++;
@@ -191,10 +193,10 @@ internal sealed class SalvageRetentionSweeper
             cards,
             ActiveCardKeys(),
             _settings,
-            _utcNow());
+            _utcNow(),
+            startedAt);
 
         var protectedByActiveRun = decisions.Count(decision => decision.Reason == SalvageRetentionReason.KeepActiveRun);
-        var apply = _mode == ModeApply;
         var tarballsEligible = 0;
         long tarballBytesEligible = 0;
         var tarballsDeleted = 0;
