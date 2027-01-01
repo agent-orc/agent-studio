@@ -3992,7 +3992,10 @@ public static class V1ReviewPlaneEndpoints
                 request.Environment.HostId, request.ExecutorId, request.InstanceId,
                 string.Empty, string.Empty, string.Empty,
                 new Dictionary<string, string>(), new Dictionary<string, string>()),
-            [], [], [], request.AuthorityEpoch);
+            [], [], [], request.AuthorityEpoch)
+        {
+            WorkerResources = request.WorkerResources,
+        };
     }
 
     private static IResult OversizeReviewIdentity()

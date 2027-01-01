@@ -578,7 +578,15 @@ public sealed record ReviewLeaseRenewRequest(
     long Fence,
     string IdempotencyKey,
     int RequestedTtlSeconds = 120,
-    long AuthorityEpoch = 0);
+    long AuthorityEpoch = 0,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    int? CodexSteps = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    int? CodexWaitingSteps = null)
+{
+    public bool HasValidCodexCounts() => CodexSteps is not < 0
+        && (CodexWaitingSteps is null || CodexWaitingSteps >= 0 && CodexWaitingSteps <= CodexSteps);
+}
 
 /// <summary>
 /// Takeover of one specific ReviewAttempt by the executor that still owns its
@@ -1140,6 +1148,8 @@ public static class ReviewToolchainFailurePolicy
         });
 }
 
+public sealed record WorkerResourceMeasurement(double? CpuSeconds, long? MemoryPeakBytes, string Method);
+
 public sealed record ReviewReportRequest(
     string ExecutorId,
     string InstanceId,
@@ -1171,6 +1181,8 @@ public sealed record ReviewReportRequest(
     /// <summary>AGT-4753: commands taken from verification receipts, minutes saved, and receipt conflicts.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReviewVerifyReuseSummaryDto? VerifyReuse { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public WorkerResourceMeasurement? WorkerResources { get; init; }
 }
 
 public sealed record ReviewTargetMergeConflictDto(string IntegrationTipSha, IReadOnlyList<string> Files)

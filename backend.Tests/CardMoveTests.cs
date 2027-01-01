@@ -25,7 +25,8 @@ public sealed class CardMoveTests : IDisposable
     private DateTime Now => _clock.GetUtcNow().UtcDateTime;
 
     private (CardMoveService Moves, ModelSelectionService Selection, ModelSelectionLedger Ledger,
-        TimelineLog Timeline, TaskInfo Card, CardMoveStore Store, AttemptAuthorityService Authority) Fixture(string pin = "preference")
+        TimelineLog Timeline, TaskInfo Card, CardMoveStore Store, AttemptAuthorityService Authority, QuotaService Quota) Fixture(
+        string pin = "preference", bool networked = false, double codexUsedPct = 20)
     {
         foreach (var state in TaskStates.All) Directory.CreateDirectory(Path.Combine(Watch, state));
         Directory.CreateDirectory(Path.GetDirectoryName(TaskPath)!);
@@ -34,13 +35,15 @@ public sealed class CardMoveTests : IDisposable
             id = "sample", key = "TST-1", title = "Backend card", state = TaskStates.Ready,
             cliType = From.CliType, model = From.Model, thinkingLevel = From.ThinkingLevel, pinMode = pin,
         }));
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        var configValues = new Dictionary<string, string?>
         {
             ["TaskRepository"] = _root,
             ["WatchPaths:0:Name"] = "Move Project",
             ["WatchPaths:0:Path"] = Watch,
             ["WatchPaths:0:RootPath"] = Watch,
-        }).Build();
+        };
+        if (networked) configValues["Security:Profile"] = "networked";
+        var config = new ConfigurationBuilder().AddInMemoryCollection(configValues).Build();
         var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
             new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config));
         var card = scanner.FindJob("sample", Watch)!;
@@ -49,7 +52,10 @@ public sealed class CardMoveTests : IDisposable
         var adapter = new LoggingModelSelectionLedger(NullLogger<LoggingModelSelectionLedger>.Instance, config, _clock, ledger);
         var policy = new ModelSelectionPolicyStore(config, projects, adapter);
         var cache = new QuotaCacheStore(config, NullLogger<QuotaCacheStore>.Instance);
-        cache.Write([Snapshot("claude", 90), Snapshot("codex", 20)]);
+        cache.Write(networked
+            ? [Snapshot("claude", 90) with { SubscriptionKey = "claude-account" },
+               Snapshot("codex", codexUsedPct) with { SubscriptionKey = "account-0" }]
+            : [Snapshot("claude", 90), Snapshot("codex", codexUsedPct)]);
         var quota = new QuotaService(NullLogger<QuotaService>.Instance,
             [new Probe("claude"), new Probe("codex")], config, cache, clock: _clock);
         var caps = new CliQuotaCapsService(NullLogger<CliQuotaCapsService>.Instance, config);
@@ -73,7 +79,7 @@ public sealed class CardMoveTests : IDisposable
         var selection = new ModelSelectionService(quota, caps, fallback,
             new CliQuotaWaitPolicyService(NullLogger<CliQuotaWaitPolicyService>.Instance, config), projects,
             timeProvider: _clock, ledger: adapter, policy: policy, cardMoves: () => moves);
-        return (moves, selection, ledger, timeline, card, store, authority);
+        return (moves, selection, ledger, timeline, card, store, authority, quota);
     }
 
     private QuotaSnapshot Snapshot(string cli, double used) => new()
@@ -95,6 +101,26 @@ public sealed class CardMoveTests : IDisposable
         Assert.Equal("hard-pin", response.Reason);
         Assert.Equal(before, File.ReadAllText(TaskPath));
         Assert.Empty(fixture.Store.Read());
+    }
+
+    [Fact]
+    public void CardMove_quota_limit_check_is_not_silently_disabled_by_a_second_fresh_sign_in()
+    {
+        // A move is approved while one codex sign-in is fresh and under the cap.
+        var fixture = Fixture(networked: true, codexUsedPct: 30);
+        var move = Assert.IsType<CardMove>(fixture.Moves.Apply(
+            Request(fixture.Card) with { EndsAtUsedPct = 50 }, "operator").Move);
+        Assert.Single(fixture.Moves.Active());
+
+        // A second, independently fresh sign-in of the same CLI appears and is
+        // already past the cap. GetRoutingEvidence can no longer name one account
+        // (Snapshot is null because it is ambiguous), but the worst known reading
+        // is still known and must still end the move.
+        fixture.Quota.IngestHostReading(new HostQuotaReadingDto("codex", new string('b', 64), "host-b", Now,
+            "codex 0.150", "Plus", [new HostQuotaWindowDto("Weekly", 95, Now.AddDays(2), null)], null));
+
+        Assert.Empty(fixture.Moves.Active());
+        Assert.Equal("quota-limit", fixture.Store.Read().Single(m => m.Id == move.Id).EndReason);
     }
 
     [Fact]

@@ -8,7 +8,8 @@ public sealed record TeamMemberLeaseWire(string Key, string ClaimToken, string W
     string TeamMemberId, string RoleId, string Prompt, string Model, string Thinking,
     int TimeoutSeconds, int MaxInputTokens, int MaxOutputTokens, bool Investigation,
     string? SessionId, IReadOnlyList<string>? RepositoryPaths, bool EvidenceOnly = false, string? UsageGrant = null, string? CliType = null,
-    bool HistorySupported = false, IReadOnlyList<OneShotJobImage>? Images = null, bool CardPlanning = false);
+    bool HistorySupported = false, IReadOnlyList<OneShotJobImage>? Images = null, bool CardPlanning = false,
+    int SessionSkillInputTokens = 0);
 public sealed record TeamMemberLeaseCompletionWire(string RunnerId, string WorkspaceId, string Key,
     string ClaimToken, bool Success, string? Response, long InputTokens, long OutputTokens,
     string? Model, string? Error, long CacheReadTokens = 0, long CacheWriteTokens = 0, bool? UsageMetered = null);
@@ -228,7 +229,8 @@ internal sealed class TeamMemberLeaseRunner(RunnerOptions options, TaskServerCli
     {
         var inputLimit = lease.CardPlanning ? TeamMemberLeaseProtocol.CardPlanningMaxInputTokens : TeamMemberLeaseProtocol.SessionMaxInputTokens;
         var outputLimit = lease.CardPlanning ? TeamMemberLeaseProtocol.CardPlanningMaxOutputTokens : TeamMemberLeaseProtocol.SessionMaxOutputTokens;
-        return lease.MaxInputTokens > inputLimit || lease.MaxOutputTokens > outputLimit ||
+        return lease.SessionSkillInputTokens is < 0 or > TeamMemberLeaseProtocol.MaxSessionSkillInputTokens ||
+            lease.MaxInputTokens > inputLimit + lease.SessionSkillInputTokens || lease.MaxOutputTokens > outputLimit ||
             PromptOverrun(lease.Prompt, lease.MaxInputTokens);
     }
 

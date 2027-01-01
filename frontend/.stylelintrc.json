@@ -192,6 +192,7 @@
         "src/app/features/orchestrator/components/prompt-admin-panel/prompt-admin-panel.component.scss",
         "src/app/features/project-chat/components/project-chat-list/project-chat-list.component.scss",
         "src/app/features/project-chat/components/project-chat-rail/project-chat-rail.component.scss",
+        "src/app/features/shell/components/workspace-overlays/all-projects/**/*.scss",
         "src/app/features/shell/components/workspace-overlays-host/workspace-overlays-host.component.scss",
         "src/app/features/project-detail/components/analysis-report-drilldown/analysis-report-drilldown.scss",
         "src/app/features/project-detail/components/autonomy-slider/autonomy-slider.scss",

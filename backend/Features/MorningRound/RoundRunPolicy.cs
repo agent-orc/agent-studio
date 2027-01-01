@@ -3,8 +3,8 @@ using AgentStudio.TeamMembers;
 
 namespace AgentStudio.MorningRound;
 
-/// <summary>What the rules of the objections read: the setting, the members with a text of the day, and the tokens of the day.</summary>
-internal sealed record RoundObjectionFacts(bool Enabled, IReadOnlyList<string> Authors, long TokensUsed);
+/// <summary>The schedule and the members with a text of the day.</summary>
+internal sealed record RoundObjectionFacts(bool Enabled, IReadOnlyList<string> Authors);
 
 /// <summary>The pure rules of a run: when it starts, who is due, and what a session made of its member.</summary>
 internal static class RoundRunPolicy
@@ -96,7 +96,7 @@ internal static class RoundRunPolicy
             var asked = facts.Authors.Count < 2 || run.Members.All(member => member.RoleId != RoundTeam.ChiefOfStaff) ? []
                 : run.Members.Where(member => member.State == RoundRunMemberStates.Written && facts.Authors.Contains(member.InstanceId)).ToArray();
             if (asked.Length == 0) return run;
-            return Held(asked.Length) is { } reason
+            return Held() is { } reason
                 ? run with { ObjectionSessions = [], Objections = new(RoundObjectionStates.Skipped, reason) }
                 : run with { ObjectionSessions = asked.Select(member => Ask(member, RoundSteps.Objection)).ToArray() };
         }
@@ -104,7 +104,7 @@ internal static class RoundRunPolicy
         if (sessions.Any(session => session.State == RoundRunMemberStates.Objected)) return run with { Objections = new(RoundObjectionStates.Raised) };
         var proof = sessions.FirstOrDefault(session => session.Step == RoundSteps.Proof);
         if (proof is null && sessions.Any(session => session.State == RoundRunMemberStates.None)
-            && sessions.FirstOrDefault(session => session.RoleId == RoundTeam.QualityLead) is { } quality && Held(1) is null)
+            && sessions.FirstOrDefault(session => session.RoleId == RoundTeam.QualityLead) is { } quality && Held() is null)
             return run with { ObjectionSessions = [.. sessions, Ask(quality, RoundSteps.Proof)] };
         var nobody = proof?.State == RoundRunMemberStates.None
             || sessions.Where(session => session.Step == RoundSteps.Objection).All(session => session.State == RoundRunMemberStates.None);
@@ -116,9 +116,8 @@ internal static class RoundRunPolicy
 
         StoredRoundMember Ask(StoredRoundMember member, string step) => new(member.InstanceId, member.RoleId, now) { Step = step };
 
-        string? Held(int count) => !facts.Enabled ? RoundOccurrence.SwitchedOff
+        string? Held() => !facts.Enabled ? RoundOccurrence.SwitchedOff
             : ObjectionsOver(run, now) ? RoundOccurrence.TimeOver
-            : !run.OverLimit && facts.TokensUsed + count * RoundOccurrence.ObjectionTokens > RoundOccurrence.TokensPerDay ? RoundOccurrence.LimitReason
             : null;
     }
 
@@ -161,12 +160,18 @@ internal static class RoundRunPolicy
         => last is null || current.Count != last.Values.Count
             || current.Any(entry => !last.Values.TryGetValue(entry.Key, out var before) || before != entry.Value);
 
-    /// <summary>What a run of so many members is expected to use, by the last sessions of the project; with the chief of staff they may object.</summary>
-    internal static long Estimate(int members, bool withChief, IReadOnlyList<StoredRoundRun> runs)
+    /// <summary>When objections are possible, the quality lead may also need a second look if nobody objects.</summary>
+    internal static RoundRunPlan Plan(IReadOnlyList<RoundMemberBudget> members, bool hasOtherAuthor = false)
     {
-        var used = runs.SelectMany(run => run.Members).Where(member => member is { State: RoundRunMemberStates.Written, Tokens: > 0 })
-            .Take(12).Select(member => member.Tokens).ToArray();
-        return members * ((used.Length == 0 ? RoundOccurrence.SessionTokens : (long)Math.Ceiling(used.Average()))
-            + (withChief ? RoundOccurrence.ObjectionTokens : 0));
+        var objections = (members.Count >= 2 || hasOtherAuthor) && members.Any(member => member.RoleId == RoundTeam.ChiefOfStaff);
+        var budgets = members.Select(member =>
+        {
+            var estimate = RoundOccurrence.SessionTokens;
+            if (objections) estimate += RoundOccurrence.ObjectionTokens;
+            if (objections && member.RoleId == RoundTeam.QualityLead) estimate += RoundOccurrence.ObjectionTokens;
+            return new RoundMemberEstimate(member.InstanceId, member.RoleId, member.TokensLeft, estimate);
+        }).ToArray();
+        return new(budgets.Select(member => member.InstanceId).ToArray(), budgets.Sum(member => member.EstimatedTokens),
+            budgets.Sum(member => member.TokensLeft), budgets, budgets.Any(member => member.TokensLeft < member.EstimatedTokens));
     }
 }

@@ -1,0 +1,132 @@
+<section aria-labelledby="daily-title" data-testid="daily-use">
+  <div class="controls">
+    <h4 id="daily-title">Daily use</h4>
+    @if (machine(); as current) {
+      <app-filter-select label="Machine" [allLabel]="null" [options]="machineOptions()" [value]="current.id"
+                         (valueChange)="selected.set($event)" />
+    }
+    <app-segmented-control [options]="periods" [value]="period()" ariaLabel="Daily use period" (valueChange)="period.set($event)" />
+  </div>
+  @if (failed()) {
+    <p role="alert">Could not load daily use. <button class="btn" type="button" (click)="retry()">Retry</button></p>
+  } @else if (!report()) {
+    <sui-loading-surface kind="rows" label="Loading daily use…" />
+  } @else if (!machine()) {
+    <p>
+      No completed days in this period.
+      @if (period() !== 'all') {
+        Choose a longer period to see earlier readings.
+      } @else {
+        Check again after the first UTC day with readings ends.
+      }
+    </p>
+  } @else {
+    <p>All projects · Completed UTC days · Bars show the mean. Ticks show the high. Gaps mark missing readings. Select a day to compare charts.</p>
+    @if (reading(); as point) {
+      <div class="readout" data-testid="daily-reading" aria-live="polite" aria-atomic="true">
+        <strong>{{ point.label }}</strong>
+        @if (point.h) {
+          <span>{{ point.hours }} covered</span>
+          <span>Mean CPU <strong>{{ point.meanCpu }}</strong></span>
+          <span>Mean memory <strong>{{ point.meanMemory }}</strong></span>
+        } @else {
+          <span>No machine readings</span>
+        }
+      </div>
+    }
+    <div class="charts">
+      @for (chart of charts(); track chart.key) {
+        <figure>
+          <figcaption>{{ chart.title }}</figcaption>
+          @if (chart.available) {
+            <div class="axis"><span>{{ chart.top }}</span><span>0</span></div>
+            <div class="plot" appRovingFocus role="group" [attr.aria-label]="chart.title + ' by day'">
+              @for (bar of chart.bars; track bar.day) {
+                <button type="button" data-roving-item [attr.data-date]="bar.day" [attr.aria-label]="bar.title"
+                        [attr.aria-current]="reading()?.day === bar.day ? 'date' : null" (focus)="inspected.set(bar.day)"
+                        (click)="inspected.set(bar.day)" (pointerenter)="inspected.set(bar.day)">
+                  @if (bar.mean !== null) {
+                    <i [style.height.%]="bar.mean"></i>
+                    <b [style.bottom.%]="bar.peak"></b>
+                  }
+                </button>
+              }
+            </div>
+            <div class="dates"><span>{{ days()[0].label }}</span><span>{{ days().at(-1)?.label }}</span></div>
+          } @else {
+            <p>No {{ chart.title }} readings for this machine.</p>
+          }
+        </figure>
+      }
+    </div>
+    <button class="btn btn--ghost" type="button" [attr.aria-expanded]="expanded()" (click)="toggleReadings()">
+      <app-disclosure-marker [open]="expanded()" [size]="10" /> Machine readings by day
+    </button>
+    @if (expanded()) {
+      <div #readings class="rt-table-wrap" role="region" aria-label="Machine readings" tabindex="0"
+           (keydown)="containScrollKeys($event)">
+        <table class="rt-table">
+          <caption>Daily use in UTC for {{ machine().name }}</caption>
+          <thead><tr>
+            <th scope="col">Day</th><th scope="col">Covered</th>
+            <th scope="col">CPU<br>Mean / P95 / High</th><th scope="col">Memory<br>Mean / High</th>
+            <th scope="col">Load<br>Mean</th><th scope="col">Coding slots<br>Mean / High</th>
+          </tr></thead>
+          <tbody>
+            @for (point of hosts(); track point.day) {
+              <tr [attr.aria-current]="point.day === reading()?.day ? 'date' : null">
+                <th scope="row">{{ point.label }}</th>
+                <td><small class="metric" aria-hidden="true">Covered</small>{{ point.hours }}</td>
+                <td><small class="metric" aria-hidden="true">CPU · Mean / P95 / High</small>{{ point.cpu }}</td>
+                <td><small class="metric" aria-hidden="true">Memory · Mean / High</small>{{ point.memory }}</td>
+                <td><small class="metric" aria-hidden="true">Load · Mean</small>{{ point.load }}</td>
+                <td><small class="metric" aria-hidden="true">Coding slots · Mean / High</small>{{ point.slots }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+    <p>Each row shows the median, 90th percentile and maximum per measured run. Process-tree sampling can miss short peaks.</p>
+    <div class="tables">
+      @for (table of tables(); track table.kind) {
+        <div>
+          <h5>{{ table.label }}</h5>
+          @if (table.rows.length) {
+            <div class="rt-table-wrap" role="region" [attr.aria-label]="table.label + ' readings'" tabindex="0"
+                 (keydown)="containScrollKeys($event)">
+              <table class="rt-table" [attr.aria-label]="table.label + ' runs by day'">
+                <thead><tr>
+                  <th scope="col">Day</th><th scope="col">Measured / runs</th>
+                  <th scope="col">Cores</th><th scope="col">Peak memory</th>
+                </tr></thead>
+                <tbody>
+                  @for (row of table.rows; track row.day) {
+                    <tr>
+                      <th scope="row">{{ row.label }}</th>
+                      <td><small class="metric" aria-hidden="true">Measured / runs</small>{{ row.run.measured }} / {{ row.run.total }}
+                        <small>{{ row.run.cgroup }} cgroup · {{ row.run.processTree }} sampled</small>
+                      </td>
+                      <td><small class="metric" aria-hidden="true">Cores</small>{{ row.cores }}
+                        @if (row.run.cores && row.run.cores.count !== row.run.measured) {
+                          <small>{{ row.run.cores.count }} readings</small>
+                        }
+                      </td>
+                      <td><small class="metric" aria-hidden="true">Peak memory</small>{{ row.memory }}
+                        @if (row.run.peakBytes && row.run.peakBytes.count !== row.run.measured) {
+                          <small>{{ row.run.peakBytes.count }} readings</small>
+                        }
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          } @else {
+            <p>No {{ table.kind }} runs in this period.</p>
+          }
+        </div>
+      }
+    </div>
+  }
+</section>

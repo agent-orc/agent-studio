@@ -3,6 +3,7 @@ import { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service
 import { EmptyStateComponent } from '@studio/ui/components/empty-state/empty-state.component';
 import { DataGridComponent, GridCellDirective, type GridColumn } from '../../../../components/data-grid';
 import { formatAccessTime, principalName } from '../../models/access.model';
+import { REPORTER_TOKEN_USES } from '../../models/deploy-reporter-token.model';
 import { ACCESS_CLOCK } from '../../services/access-clock';
 import { AccessService } from '../../services/access.service';
 import { DeployReporterTokensService } from '../../services/deploy-reporter-tokens.service';
@@ -12,14 +13,15 @@ export interface ReporterTokenRow {
   name: string;
   /** `Created by <name>`, the quieter line under the token name. */
   createdBy: string;
+  scope: string;
+  use: string;
   created: string;
   expires: string;
   expired: boolean;
 }
 
 /**
- * The deploy reporter tokens the Owner issued for the operator's deploy
- * chain, newest first, each revocable after a confirmation. The parent
+ * The deploy reporter tokens the Owner issued, newest first, each revocable after a confirmation. The parent
  * loads them and shows the section only after the server answered as for
  * the Owner.
  */
@@ -42,6 +44,7 @@ export class AccessDeployReporterTokensComponent {
 
   readonly columns: GridColumn[] = [
     { key: 'name', subKey: 'createdBy', header: 'Token', role: 'identity' },
+    { key: 'use', header: 'Use', role: 'meta', width: '13rem' },
     { key: 'created', header: 'Created', role: 'meta', width: '12rem', numeric: true },
     { key: 'expires', header: 'Expires', role: 'meta', width: '12rem', numeric: true },
     { key: 'actions', header: 'Actions', role: 'actions', width: '6rem' },
@@ -53,6 +56,8 @@ export class AccessDeployReporterTokensComponent {
     return this.reporters.tokens().map(token => ({
       id: token.id,
       name: token.name,
+      scope: token.scopes[0],
+      use: REPORTER_TOKEN_USES.find(use => use.scope === token.scopes[0])?.label ?? token.scopes[0],
       createdBy: token.createdBy ? `Created by ${principalName('user', token.createdBy, overview)}` : '',
       created: formatAccessTime(token.createdAt),
       expires: formatAccessTime(token.expiresAt) || 'Never',
@@ -69,7 +74,9 @@ export class AccessDeployReporterTokensComponent {
     if (this.reporters.busy()) return;
     const confirmed = await this.confirmDialog.confirm({
       title: `Revoke ${row.name}?`,
-      message: 'A deploy chain that sends this token can no longer report deploys to Studio. This cannot be undone.',
+      message: row.scope === 'quick'
+        ? 'No new quick change goes to Master through Studio until studio-quick has a new token. A quick change that is already live stays live.'
+        : 'A deploy chain that sends this token can no longer report deploys to Studio. This cannot be undone.',
       confirmLabel: 'Revoke token',
       kind: 'danger',
     });

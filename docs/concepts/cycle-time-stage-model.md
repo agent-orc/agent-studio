@@ -335,8 +335,8 @@ worker) computes one breakdown per attempt and appends it to
 
 | Attempt | Trigger | Input |
 |---|---|---|
-| Coding run | `POST /api/runner/completion` after the session closeout | the attempt's fenced session window from `logs/session-events.jsonl` (start, finish, host, model, thinking) and the lines of `logs/cli-output.log` (and its rotated `.1`) inside that window: `[runner] Started <cli> CLI ...`, `[runner] CLI exited ...; typedOutcome=...`, `project-prepare completed ... durationMs=`, `worker-envelope attempt=... cpuSeconds=... cpuQuota=...%`, Codex `command_execution` items and Claude `Bash` tool calls with their results |
-| Review | every accepted settlement handed to the evidence projection queue (`RunTimeReviewQueue` decorates `IRemoteReviewEvidenceProjectionQueue`) | `report.commands[]` and `report.outcome` |
+| Coding run | `POST /api/runner/completion` after the session closeout | the attempt's fenced session window from `logs/session-events.jsonl` (start, finish, host, model, thinking) and the lines of `logs/cli-output.log` (and its rotated `.1`) inside that window: `[runner] Started <cli> CLI ...`, `[runner] CLI exited ...; typedOutcome=...`, `project-prepare completed ... durationMs=`, `worker-envelope attempt=... method=... cpuSeconds=... memoryPeak=... memoryPeakBytes=... cpuQuota=...%`, Codex `command_execution` items and Claude `Bash` tool calls with their results |
+| Review | every accepted settlement handed to the evidence projection queue (`RunTimeReviewQueue` decorates `IRemoteReviewEvidenceProjectionQueue`) | `report.commands[]`, `report.outcome` and optional `report.workerResources` |
 | Integration check | `PipelineExecutionLog.RecordStep` of a passed or failed `post-merge-into-develop` step (`PipelineStepRecordedRelay`) | the step's `startedAt`, `durationMs`, status and host |
 
 The runner does not report command events in a structured form (it ships CLI
@@ -418,6 +418,18 @@ inside the span is other), the summed duration per category (`categorySums`,
 the parallel view), every aspect with its model and duration, the checks,
 host and outcome.
 
+**Worker resource measurements.** The coding log and the settled review
+report supply `cpuSeconds`, `memoryPeakBytes` and `measurementMethod` for the
+task response. The method is `cgroup` for kernel counters or `process-tree`
+for a Linux sample. CPU includes time spent in children. Memory is the
+kernel peak for the worker and its commands together or the largest sampled
+sum of proportional resident bytes, with resident size for processes whose
+PSS is unavailable. Peaks
+between samples can be missed. The coding reader prefers exact bytes over
+the rounded MiB or GiB in older lines. Each missing value is null. An older
+record can have CPU seconds without a method or a memory value. Resource
+fields are independent of command classification and classifier version.
+
 **Host load.** Each check carries the run host's `load1` and thread count
 while it ran (the mean over the check rather than one sample at its start or
 end, so a check that started on a quiet host and ran into a busy one counts
@@ -438,7 +450,16 @@ share and counts, hours; one row over all hosts, then one per host);
 CPU: per source, over all checks and per check category, the check hours, the
 hours with a recorded host load, the hours at a load of two per thread or
 more, which is exactly the 2x-4x, 4x-8x and above-8x buckets, and that share
-of the measured hours); `cpu` (CPU seconds per coding run); `review` (median wall time, mean and median aspect union, mean summed
+of the measured hours); `cpu` (CPU seconds per coding run);
+`workerResources` (one row per `kind` and `host`, including `unknown` hosts).
+Each row counts all attempts in `totalRuns`, including those without commands.
+`cpu.runs` counts CPU observations with p50, p90, mean seconds and median quota
+percent where known. `memoryRuns` counts memory observations with
+`p50MemoryPeakBytes`, `p90MemoryPeakBytes` and `meanMemoryPeakBytes`. Each
+statistic uses only its own measured runs. The Run time panel shows these
+rows under **CPU and peak memory by host**, with seconds, MiB or GiB and
+a dash for missing readings. Integration checks have their own
+evidence. The response also includes `review` (median wall time, mean and median aspect union, mean summed
 time per category, outcome counts); `integration` (count, median, p90,
 failed); `groups` (wall time and shares per host, CLI and model).
 `GET .../cycle-time/run-time/tasks/{taskKey}` returns one card's stored
@@ -493,6 +514,64 @@ reads no log and no Git; it costs what the cards route costs.
 
 The Run time section shows it below the per-card table as "Documentation-only
 cards", with the page window and a limit of 20.
+
+### Daily use
+
+**Scope and collection.** The **Daily use** section in Run time covers all projects
+on the installation. A machine can serve several projects. On startup and after
+UTC midnight, the background worker reads the stored telemetry for completed
+days, including the available history on first use. The normal retention is
+48 hours of raw samples and 14 days of five-minute averages. Compaction and
+expiry continue on that schedule. Backfill can recover only the resolution
+and peaks still present on disk.
+
+**Storage and replay.** One local state file per UTC day,
+`daily-use/yyyy-MM-dd.json` beside `run-time/`, holds the machine rows and
+the length and UTC write time of that day's run-time input. Each file has
+unlimited retention. Atomic replacement publishes the rows and input revision
+together. A restart retries missing days. Every 15 minutes the worker checks
+completed run-time files for changes, including older days. It reads the
+latest breakdown per kind and attempt, replaces the run totals for the UTC
+start day and keeps the original host measurements. Repeating the pass with
+the same input leaves the file alone. New breakdowns can carry an optional
+`runnerId`. Older breakdowns use the recorded host. Machine identity and the
+public label follow the server brief. Unmatched runners keep their own safe
+name. A runner without any identity is grouped under `unknown`.
+
+**Daily records.** Each `days` row has a UTC `day`, a `machine` with `id` and
+`name`, a nullable `host` and a `runs` array. Five-minute UTC intervals with
+readings each count once. For each host metric, the runner with the most
+samples for the interval supplies it, with series id breaking ties. Other
+runners can fill a missing metric. Occupied intervals divided by twelve give
+`hours`. The host records CPU percent as the mean, nearest-rank 95th
+percentile and highest interval mean (`cpuMean`, `cpuP95`, `cpuMax`). It
+also records mean one-minute load (`load1`), mean and highest used memory
+in bytes (`memoryMeanBytes`, `memoryMaxBytes`) and mean and high occupied
+coding slots (`slotsMean`, `slotsMax`). The interval mean adds the coding
+runners' means. The daily high is the largest sum of coding slots observed
+at the same timestamp. Missing days stay blank in the charts and have no
+row in storage.
+
+**Per-run measurements.** Each `runs` entry covers one `kind` (`coding` or
+`review`). It includes `total`, `measured` (either resource usable), and
+method counts `cgroup` and `processTree`. The latter uses sampling and can
+miss peaks. Each of `cores` (CPU seconds divided by positive wall seconds)
+and `peakBytes` (peak worker memory) carries its own `count`, `median`,
+nearest-rank `p90` and `max`. Missing measurements remain null. The host
+series also covers days without runs. A day with only runs has a null host.
+
+**Read endpoint.** `GET /api/cycle-time/run-time/daily-use` requires project
+read permission. Optional `period` accepts `30d` (default), `90d`, `1y`
+(one calendar year) and `all`. Optional `machine` matches a returned machine id.
+Omit it for all machines. Optional `kind=coding|review` filters the run
+arrays. Omitting it returns both kinds. Invalid periods or kinds return 400.
+The response includes `since` (inclusive), `until` (exclusive, today at UTC
+midnight), `machines` for the period and `days` in chronological order.
+Unknown machines and empty ranges return an empty `days` array. The report
+reads the retained daily summaries loaded at startup. Requests need no
+telemetry, run-time source files, task folders or logs. The report selects a
+machine locally from the returned rows. Its period is independent of the
+project window.
 
 ## Performance
 

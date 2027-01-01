@@ -1,4 +1,5 @@
 using AgentStudio.Gates;
+using AgentStudio.Integration;
 using AgentStudio.Review;
 using AgentStudio.TaskServer.Contracts;
 using Xunit;
@@ -7,6 +8,25 @@ namespace AgentStudio.Tests;
 
 public sealed class ImpactedTestsPolicyTests
 {
+    [Fact]
+    public void Sealed_remote_review_preserves_legacy_shadow_decisions()
+    {
+        var plan = new ReviewPlanDto([new("verify-1", "build-tests", "sh", ["-lc", "dotnet test"])], ["build-tests"])
+        {
+            SuiteSelection = new([], [],
+            [
+                "fast .NET review: time budget selected 1 optional files (estimated 701.0 s), 1 deferred to the post-merge routine suite (estimated 1.0 s), limit 600 s.",
+                "fast .NET review: selected A.cs (estimated 701.0 s)",
+                "fast .NET review: deferred B.cs (estimated 1.0 s)",
+            ]),
+        };
+
+        var audit = Assert.IsType<TestSelectionAudit>(MissedFaultReviewReader.FromPlan(plan));
+        var stored = Assert.IsType<ImpactedTestSelectionAudit>(ImpactedTestsPolicy.StoredAudit(audit));
+        Assert.Equal(10, stored.TimeLimitMinutes);
+        Assert.Equal("A.cs", Assert.Single(new ImpactedTestsPolicy.Selection(stored).Selected[10]));
+    }
+
     [Fact]
     public void Missing_or_malformed_details_cannot_erase_a_recorded_decision()
     {

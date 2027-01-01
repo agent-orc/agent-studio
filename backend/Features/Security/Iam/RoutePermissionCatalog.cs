@@ -271,6 +271,10 @@ public static class RoutePermissionCatalog
             "checks", "checks/{}", "tests", "tests/{}/history", "findings", "checks/{}/cards");
         // AGT-5785: read-only, same role as the review report (ProjectRead).
         Under("R", IamPermissions.ProjectRead, "/api/projects/{}/impacted-tests", "cards", "cards/{}");
+        Under("R", IamPermissions.ProjectRead, "/api/projects/{}/code-quality",
+            "latest", "files", "dependencies", "findings");
+        Add("GET", IamPermissions.RunnerService, "/api/runner/code-quality/projects/{}/next");
+        Add("POST", IamPermissions.RunnerService, "/api/runner/code-quality/projects/{}/measurements");
         Add("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/test-runs/findings/{}");
         Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/post-merge-runs");
         // AGT-4760: the Owner's environment-fault lift and the owner or operator run-again request.
@@ -445,7 +449,7 @@ public static class RoutePermissionCatalog
         // operate runs in at least one project.
         Add("R", IamPermissions.ProjectRead,
             "/api/operator/decisions", "/api/operator/decisions/stream", "/api/operator/attention", "/api/operator/attention/brief",
-            "/api/operator/projects/brief", "/api/operator/servers/brief",
+            "/api/operator/projects/brief", "/api/operator/servers/brief", "/api/cycle-time/run-time/daily-use",
             "/api/operator/watcher/lease",
             "/api/operator/capacity", "/api/operator/now", "/api/operator/backups", "/api/operator/push");
         // AGT-5587: one card on the phone, with the permission of the card detail; the handler checks the card's project.

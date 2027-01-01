@@ -28,13 +28,19 @@ public static class ReviewRunTimeBuilder
             .ToList();
         var host = commands.Select(c => c.Command.HostId).FirstOrDefault(h => !string.IsNullOrWhiteSpace(h))
                    ?? Blank(report.Environment.HostId);
+        var usage = report.WorkerResources;
+        var cpu = usage?.CpuSeconds is > 0 and < double.PositiveInfinity ? usage.CpuSeconds : null;
+        var memory = usage?.MemoryPeakBytes is > 0 ? usage.MemoryPeakBytes : null;
+        var method = (cpu is not null || memory is not null) && usage?.Method is "cgroup" or "process-tree"
+            ? usage.Method : null;
         if (commands.Count == 0)
         {
             return new RunTimeBreakdown
             {
                 Kind = RunTimeAttemptKinds.Review, AttemptId = attemptId, TaskKey = taskKey, WatchPath = watchPath,
-                StartedAt = computedAt, FinishedAt = computedAt, Finished = true, Host = host,
+                StartedAt = computedAt, FinishedAt = computedAt, Finished = true, Host = host, RunnerId = Blank(report.ExecutorId),
                 Outcome = report.Outcome, ComputedAt = computedAt,
+                CpuSeconds = cpu, MemoryPeakBytes = memory, MeasurementMethod = method,
             };
         }
 
@@ -83,6 +89,10 @@ public static class ReviewRunTimeBuilder
             FinishedAt = end,
             Finished = true,
             Host = host,
+            RunnerId = Blank(report.ExecutorId),
+            CpuSeconds = cpu,
+            MemoryPeakBytes = memory,
+            MeasurementMethod = method,
             Model = aspects.Select(a => a.Model).FirstOrDefault(m => m is not null),
             Outcome = report.Outcome,
             WallSeconds = Math.Round((end - start).TotalSeconds, 1),

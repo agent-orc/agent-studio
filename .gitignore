@@ -53,6 +53,11 @@ tools/*
 # build breaks on a fresh checkout.
 !tools/SilentCatchAnalyzer/
 !tools/SilentCatchAnalyzer/**
+# Whitelisted: the code quality measuring library (AGT-5781). Both the
+# backend and the runner csproj reference it as a ProjectReference, so it
+# must be tracked or the build breaks on a fresh checkout.
+!tools/code-quality-metrics/
+!tools/code-quality-metrics/**
 
 .test-output
 # Remote Run harness workspaces, credentials, and exported local evidence.

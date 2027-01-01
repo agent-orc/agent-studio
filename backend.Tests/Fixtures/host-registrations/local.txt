@@ -76,6 +76,8 @@ AgentStudio.Clients.ApiHostDiskService | Singleton | AgentStudio.Clients.ApiHost
 AgentStudio.Clients.ClientIdentityStore | Singleton | AgentStudio.Clients.ClientIdentityStore
 AgentStudio.Clients.HostStartAdmission | Singleton | AgentStudio.Clients.HostStartAdmission
 AgentStudio.Clients.HostTelemetryStore | Singleton | AgentStudio.Clients.HostTelemetryStore
+AgentStudio.CodeQuality.CodeQualityService | Singleton | AgentStudio.CodeQuality.CodeQualityService
+AgentStudio.CodeQuality.CodeQualityStore | Singleton | factory -> AgentStudio.CodeQuality.CodeQualityStore
 AgentStudio.Concept.ConceptDeliveryPostSteps | Singleton | AgentStudio.Concept.ConceptDeliveryPostSteps
 AgentStudio.Concept.ConceptPromotionService | Singleton | AgentStudio.Concept.ConceptPromotionService
 AgentStudio.Configuration.OrchestratorConfigService | Singleton | AgentStudio.Configuration.OrchestratorConfigService
@@ -535,6 +537,7 @@ AgentStudio.Projection.IConversationEventSource | Singleton | AgentStudio.Projec
 AgentStudio.Projection.IConversationEventSource | Singleton | AgentStudio.Projection.RunnerEventSource
 AgentStudio.Projection.IConversationEventSource | Singleton | AgentStudio.Projection.SystemEventSource
 AgentStudio.Projection.SourceWatcher | Singleton | AgentStudio.Projection.SourceWatcher
+AgentStudio.Projects.DailyUseStore | Singleton | factory -> AgentStudio.Projects.DailyUseStore
 AgentStudio.Projects.EnvironmentFlowService | Singleton | AgentStudio.Projects.EnvironmentFlowService
 AgentStudio.Projects.EnvironmentHealthService | Singleton | AgentStudio.Projects.EnvironmentHealthService
 AgentStudio.Projects.HealthAlerts | Singleton | AgentStudio.Projects.HealthAlerts
@@ -569,6 +572,7 @@ AgentStudio.Projects.RunTimeRecorder | Singleton | AgentStudio.Projects.RunTimeR
 AgentStudio.Projects.RunTimeStore | Singleton | factory -> AgentStudio.Projects.RunTimeStore
 AgentStudio.Projects.StepRouteWriter | Singleton | factory -> AgentStudio.Projects.StepRouteWriter
 AgentStudio.Projects.TelemetryAlertReader | Singleton | AgentStudio.Projects.TelemetryAlertReader
+AgentStudio.Projects.ToolUseDigestStore | Singleton | factory -> AgentStudio.Projects.ToolUseDigestStore
 AgentStudio.Prompts.PromptAdminService | Singleton | AgentStudio.Prompts.PromptAdminService
 AgentStudio.Prompts.PromptCallTelemetryService | Singleton | AgentStudio.Prompts.PromptCallTelemetryService
 AgentStudio.Prompts.PromptEnhancementService | Singleton | AgentStudio.Prompts.PromptEnhancementService
@@ -1224,6 +1228,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Integration.PublishedGateEvidenceBackfill
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Gates.AuthorCheckProtectedWorkPublisher
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Projects.RunTimeRecorder
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Projects.DailyUseWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.ProjectChat.ProjectChatStartupService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Orchestrator.OrchestratorChatLegacyMigrationHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Management.StructureSnapshotService

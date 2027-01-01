@@ -41,6 +41,23 @@ and the Task Server validates and records the resulting intent and receipt.
 | `POST /api/v1/review-packages/attempts/{attemptId}/lease/renew` | Extend a package attempt lease. |
 | `POST /api/v1/review-packages/attempts/{attemptId}/report` | Report per-member verdicts and attributed findings of a package attempt. |
 
+AGT-5792: `POST /api/v1/reviews/attempts/{attemptId}/lease/renew` accepts
+optional non-negative integer `codexSteps`. It counts local Codex aspects
+waiting for a sign-in or running under one, including parallel aspects.
+The optional integer `codexWaitingSteps` counts the waiting subset in the
+same observation. It requires `codexSteps` and ranges from zero to that total.
+Admission reserves the total so waiting reviews keep priority over new cards.
+Both card views subtract the waiting count when showing places in use.
+Older servers ignore the extra field. When a host omits it or sends null,
+Studio counts the full total as occupied.
+A `codexSteps` total of zero releases review reservations during tools and other
+provider calls. An absent or null total preserves the plan-based estimate of one
+place on a review with a Codex agent. Invalid counts fail before renewal. The monolith
+records both counts with the fenced lease. A duplicate renewal preserves the
+last accepted counts. A new lease starts with unknown activity. The standalone
+Task Server accepts both fields and has no coding sign-in gate. The response
+remains `ReviewLeaseDto`.
+
 Every attempt write carries `AttemptId`, `Fence`, `AuthorityEpoch`, and `IdempotencyKey`
 (`AttemptWriteReference`). The attempt authority (`AttemptAuthorityService` in
 the monolith; `review_attempts` in the standalone store) is the single writer;
@@ -226,6 +243,17 @@ standalone store keeps the submitted report hash for idempotent replay and
 stores the policy-normalized concept report for orchestration.
 
 ## Two-phase report hand-off (AGT-2762)
+
+**Worker resources.** The single-attempt report accepts an optional
+`workerResources` object with `cpuSeconds` (number), `memoryPeakBytes`
+(integer) and `method` (`cgroup` or `process-tree`). An unavailable counter
+is null. The runner omits the object when both are unknown. Older senders
+can omit it and older receivers ignore the extra property. Task Server
+hashes the serialized request, and the monolith includes the field in its
+canonical submitted-report hash. The runner saves the measurement in the
+review slot before releasing the cgroup and reuses it on submission retries,
+including a reduced artifact report. Omitting a null object preserves the
+serialized form of earlier reports.
 
 `POST .../report` used to settle the attempt authority and project the
 evidence (task-folder grade markdown, aspect files, command logs, workspace

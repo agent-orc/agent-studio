@@ -3,7 +3,8 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../../../models/step-up.model';
 import { refusedStepUp, stepUpMessage } from '../../../../../services/step-up-error';
-import { type Batch, type Plan, type Snapshot, type Standard, type Value, catalogue } from './catalogue';
+import type { Batch, Plan, Snapshot, Standard, Value } from './catalogue';
+import { changeLabel, changeSummary, speechIds } from './standard-rows';
 
 type Patch = Record<string, Value>;
 interface Proposal {
@@ -30,18 +31,35 @@ export class SettingsReview {
   readonly message = signal('');
   readonly verification = signal<StepUpTarget | null>(null);
   readonly byId = computed(() => new Map(this.snapshot()?.settings.map(row => [row.id, row])));
+  readonly changedRows = computed(() => {
+    const ids = new Set(this.edits());
+    if (ids.has(speechIds[1])) {
+      ids.delete(speechIds[1]);
+      ids.add(speechIds[0]);
+    }
+    return ids.size;
+  });
   readonly edits = computed(() => Object.keys(this.draft()));
+  readonly affected = computed(() => new Set(this.plan()?.changes.flatMap(change => change.projects.map(p => p.project))).size);
+  readonly drafts = computed(() => this.edits().map(id => {
+    const row = this.byId().get(id)!;
+    const project = this.project()?.name;
+    const before = this.saved(row);
+    const next = this.draft()[id];
+    return { id, ...changeSummary(id, before, next), before, next,
+      following: project ? 1 : row.following, kept: project ? 0 : row.own.length };
+  }));
   readonly impacts = computed(() => this.plan()?.changes.map(change => {
     const row = this.byId().get(change.id)!;
     const { projectName, changes } = this.proposal()!;
     const impact = change.projects[0];
-    const old = projectName ? row.own.find(item => item.project === projectName)?.value : row.standard;
+    const old = projectName ? row.own.find(item => item.project.toLowerCase() === projectName.toLowerCase())?.value : row.standard;
     const requested = changes[row.id];
     const next = requested === undefined ? impact?.newValue ?? row.standard
       : requested ?? (projectName ? null : row.builtIn);
     const affected = new Set(change.projects.map(item => item.project));
     return {
-      ...change, label: catalogue[row.id].label, old,
+      ...change, label: changeLabel(row.id, old, next), old,
       next,
       kept: projectName ? [] : row.own.filter(item => !affected.has(item.project)),
     };
@@ -102,6 +120,20 @@ export class SettingsReview {
     return this.request(() => this.read(history));
   }
 
+  targets(id: string): Standard[] {
+    const ids = speechIds.includes(id) ? speechIds : [id];
+    return ids.flatMap(key => this.byId().get(key) ?? []);
+  }
+
+  saved(row: Standard): Value {
+    const project = this.project()?.name.toLowerCase();
+    return row.own.find(item => item.project.toLowerCase() === project)?.value ?? row.standard;
+  }
+
+  current(row: Standard): Value {
+    return this.draft()[row.id] ?? this.saved(row);
+  }
+
   edit(row: Standard, value: Value): void {
     const draft = { ...this.draft() };
     const project = this.project()?.name;
@@ -135,6 +167,13 @@ export class SettingsReview {
     return this.request(() => {
       this.previewing.set(batch?.id ?? 'draft');
       return this.inspect(proposal);
+    });
+  }
+
+  suggest(id: string, changes: Patch, projectName?: string): Promise<void> {
+    return this.request(() => {
+      this.previewing.set(id);
+      return this.inspect({ changes, projectName });
     });
   }
 

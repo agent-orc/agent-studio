@@ -40,6 +40,7 @@ internal sealed class RemoteReviewAgentCommandRunner : IReviewAgentCommandRunner
     private readonly string _homePath;
     private readonly Action<string> _log;
     private readonly string? _modelCallProject;
+    private readonly ReviewCodexActivity? _codexActivity;
 
     public RemoteReviewAgentCommandRunner(
         RunnerOptions options,
@@ -48,7 +49,8 @@ internal sealed class RemoteReviewAgentCommandRunner : IReviewAgentCommandRunner
         string artifactPath,
         string homePath,
         Action<string> log,
-        string? modelCallProject = null)
+        string? modelCallProject = null,
+        string? workerDirectory = null)
     {
         _options = options;
         _lease = lease;
@@ -57,6 +59,11 @@ internal sealed class RemoteReviewAgentCommandRunner : IReviewAgentCommandRunner
         _homePath = homePath;
         _log = log;
         _modelCallProject = modelCallProject;
+        if (workerDirectory is not null)
+        {
+            _codexActivity = new ReviewCodexActivity(workerDirectory, log);
+            _codexActivity.Start();
+        }
     }
 
     public string PlannedExecutable(ReviewCommandDto command)
@@ -168,7 +175,7 @@ internal sealed class RemoteReviewAgentCommandRunner : IReviewAgentCommandRunner
                 },
                 cleanContextRoot: _homePath,
                 extraCliArguments: extraArguments,
-                stopToken: ct);
+                stopToken: ct, reviewActivity: _codexActivity);
             ct.ThrowIfCancellationRequested();
             var provider = ProviderOutputEvidenceExtractor.Extract(raw.StdOut);
             var response = string.IsNullOrWhiteSpace(provider.FinalAssistantOutput)

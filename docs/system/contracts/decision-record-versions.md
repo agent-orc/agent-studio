@@ -19,6 +19,7 @@ and the data repository are unchanged.
 | `goal` | `<project>:<goal key>` | goal file revision |
 | `prompt` | template name, or `team-member-occurrence:<instance>` for the assembled team member instructions | effective prompt version, or SHA-256 of the instructions |
 | `skill` | qualified skill ID (for example `studio/design`) | `sha256:<hex>` of the delivered text, including declared delivery files. Legacy instructions catalog IDs retain their commit versions. |
+| `skill-session` | team member run ID (the session's `attemptId`) | `sha256:<hex>` of the kept receipt JSON |
 | `agent-doc`, `charter` | instructions catalog ID | commit the catalog resolves for the file |
 | `document` | document key or source reference | revision of the read source |
 | `model` | model | `<provider>:<model>:<thinking level>` |
@@ -33,6 +34,14 @@ Developer runs capture the selected skill bundle, with the semantic version in
 each skill entry's optional `number` field, and the pinned Developer role
 revision. The selected bundle content and run version set commit together.
 A repeated remote claim retains the first capture for that attempt.
+
+A team member run's session-kind skill selection (AGT-5768,
+[role-skills.md](role-skills.md#session-kind-skills)) keeps its whole receipt
+as the `skill-session` entry's content: `sessionId` (as `attemptId`),
+`sessionKind` (as `mode`), `roleId`, `roleRevision` and one entry per candidate
+with `skillId`, `version`, `contentDigest`, `tokenCount`, `reason` and
+`required`, whatever each candidate's reason. Only a non-empty selection adds
+the entry; a role without declarations keeps the run's version set unchanged.
 Model-backed team member sessions capture their delivered role skills the same
 way in the team member run's set (AGT-5256, see
 [role skills](role-skills.md#team-member-sessions)).

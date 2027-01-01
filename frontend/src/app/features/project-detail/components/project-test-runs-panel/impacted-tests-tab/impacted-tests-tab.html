@@ -8,28 +8,32 @@
         <button type="button" class="link" data-testid="impacted-tests-change" (click)="changeCard()">Change</button>
       </div>
     } @else {
-      <div class="itest__combo" (focusout)="leavePicker($event)">
+      <div #picker class="itest__combo" (focusout)="leavePicker($event)">
         <app-icon name="search" />
         <label class="itest__sr" for="impacted-tests-search">Search cards by key</label>
-        <input id="impacted-tests-search" type="search" role="combobox" aria-autocomplete="list"
+        <input #searchInput id="impacted-tests-search" type="search" role="combobox" aria-autocomplete="list"
                aria-controls="impacted-tests-options" data-testid="impacted-tests-search"
                [attr.aria-expanded]="pickerOpen()" placeholder="Search cards by key…" [value]="cardSearch()"
-               (input)="search($any($event.target).value)" (focus)="openPicker()" />
-        @if (pickerOpen() && cardList.hasValue()) {
-          @if (cardList.value().cards.length) {
-            <ul id="impacted-tests-options" class="itest__combo-list" role="listbox" data-testid="impacted-tests-options">
-              @for (card of cardList.value().cards; track card.cardKey) {
-                <li role="option" tabindex="0" aria-selected="false" [attr.data-testid]="'impacted-tests-option-' + card.cardKey"
-                    (mousedown)="$event.preventDefault()" (click)="chooseCard(card)" (keydown.enter)="chooseCard(card)">
-                  <strong>{{ card.cardKey }}</strong> <span class="itest__wrap">{{ card.title }}</span>
-                </li>
-              }
-            </ul>
-          } @else {
-            <p class="itest__combo-empty">No matching cards with a reviewed .NET change</p>
-          }
+               (input)="search($any($event.target).value)" (focus)="openPicker()" (keydown)="navigatePicker($event, picker)" />
+        @if (pickerOpen() && cardList.hasValue() && cardList.value().cards.length) {
+          <ul id="impacted-tests-options" class="itest__combo-list" role="listbox" data-testid="impacted-tests-options">
+            @for (card of cardList.value().cards; track card.cardKey) {
+              <li role="option" tabindex="0" aria-selected="false" [attr.data-testid]="'impacted-tests-option-' + card.cardKey"
+                  (mousedown)="$event.preventDefault()" (click)="chooseCard(card)" (keydown.enter)="chooseCard(card)"
+                  (keydown)="navigatePicker($event, picker)">
+                <strong>{{ card.cardKey }}</strong> <span class="itest__wrap">{{ card.title }}</span>
+              </li>
+            }
+          </ul>
         }
       </div>
+      @if (cardList.error()) {
+        <div class="line" role="alert">Could not load cards.
+          <button type="button" class="link" (click)="searchInput.focus(); cardList.reload()">Try again</button>
+        </div>
+      } @else if (cardList.hasValue() && !cardList.value().cards.length) {
+        <p role="status">No matching cards with a reviewed .NET change</p>
+      }
     }
   </div>
 </section>
@@ -63,7 +67,7 @@
             (valueChange)="mode.set($event)" />
           @if (mode() === 'limited') {
             <sui-setting-row label="Time limit" controlId="impacted-tests-slider"
-              [hint]="replayed() ? 'Calculated from the stored order.' : isReviewLimit() ? 'This is what the review ran.' : 'Calculated — the review used ' + reviewLimit() + ' min.'">
+              [hint]="replayed() ? 'Calculated from the stored order.' : isReviewLimit() ? 'This is what the review ran.' : 'Calculated using a different limit. The review used ' + reviewLimit() + ' min.'">
               <input id="impacted-tests-slider" type="range" min="0" [max]="sliderSteps().length - 1" step="1"
                 data-testid="impacted-tests-slider" [attr.aria-valuetext]="limitMinutes() + ' minutes'"
                 [value]="limitIndex()" (input)="onSlider($event)" />
@@ -101,11 +105,18 @@
             <span class="studio-metric__label">Files waiting for the full check</span>
           </div>
           <div class="studio-metric">
-            <span class="studio-metric__value">{{ stats.earlierRedCaught }} of {{ data.earlierRedMatched }}</span>
-            <span class="studio-metric__label">Earlier red tests caught in this project over 60 days</span>
+            <span class="studio-metric__value">{{ legacy() ? 'Unknown' : stats.earlierRedCaught + ' of ' + data.earlierRedMatched }}</span>
+            <span class="studio-metric__label">Earlier red tests caught</span>
           </div>
         </div>
-        <p class="inset">A red test counts as caught when this selection includes its file on the card that caused the fault.</p>
+        <p class="inset">
+          @if (legacy()) {
+            Studio did not store the order needed to compare this review with earlier faults.
+          } @else {
+            This figure covers the last 60 days across the project. A red test counts as caught if the chosen rule
+            selects its file on the card that caused the fault.
+          }
+        </p>
       </section>
     }
     @if (redTestRows().length) {

@@ -958,6 +958,8 @@ public class TaskRunnerPromptTests
 
         Assert.Contains("repository Dossier delivery", framing);
         Assert.Contains("docs/<slug>/", framing);
+        Assert.Contains("docs/start/README.md", framing);
+        Assert.Contains("[Dossier](../<slug>/index.html)", framing);
         Assert.Contains("workbench.json", framing);
         Assert.Contains("index.html", framing);
         Assert.Contains("status: \"decision-pending\"", framing);

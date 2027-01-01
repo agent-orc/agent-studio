@@ -90,8 +90,11 @@ brief length is 24,000 characters. The benchmark start schedules an initial
 occurrence through the normal team-member admission and allowance checks.
 Planning requires a runner advertising `executor:card-planning` and sending
 `cardPlanningSupported: true` when claiming an occurrence. Such leases carry
-`cardPlanning: true` and a bounded envelope of up to 48,000 input and 8,000
-output tokens. Older runners continue to receive ordinary occurrences.
+`cardPlanning: true` and a base allowance of up to 48,000 input and 8,000
+output tokens. The input limit also covers the delivered
+[session skill preface](role-skills.md#session-kind-skills) through the
+optional `sessionSkillInputTokens` allowance. Older runners continue to
+receive ordinary occurrences.
 
 The team member returns optional `cardPlan`, an ordered array of zero to 20
 objects with `title` (120 characters maximum), `summary` (1,000 maximum),

@@ -319,7 +319,15 @@ for (const width of [1440, 390]) {
       const option = page.getByTestId('impacted-tests-option-' + cards[index].cardKey);
       if (view === 'matching') {
         await expect(option).toBeVisible();
-        await page.getByTestId('impacted-tests-search').press('Tab');
+        const search = page.getByTestId('impacted-tests-search');
+        await search.press('ArrowDown');
+        await expect(option).toBeFocused();
+        await option.press('Escape');
+        await expect(search).toBeFocused();
+        await expect(option).toBeHidden();
+        await search.press('ArrowDown');
+        await expect(option).toBeVisible();
+        await search.press('Tab');
         await expect(option).toBeFocused();
         await option.press('Enter');
       } else {

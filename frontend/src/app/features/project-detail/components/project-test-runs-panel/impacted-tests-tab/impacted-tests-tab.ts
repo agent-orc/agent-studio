@@ -146,6 +146,30 @@ export class ImpactedTestsTabComponent {
 
   openPicker(): void { this.pickerOpen.set(true); }
 
+  navigatePicker(event: KeyboardEvent, picker: HTMLElement): void {
+    if (event.key === 'Escape') {
+      picker.querySelector('input')?.focus();
+      this.pickerOpen.set(false);
+      return;
+    }
+    if (!this.pickerOpen()) {
+      if (event.key === 'ArrowDown') this.openPicker();
+      return;
+    }
+    const options = Array.from(picker.querySelectorAll<HTMLElement>('[role="option"]'));
+    const index = options.indexOf(event.target as HTMLElement);
+    if (index < 0 && event.key !== 'ArrowDown') return;
+    switch (event.key) {
+      case 'ArrowDown': options[Math.min(index + 1, options.length - 1)]?.focus(); break;
+      case 'ArrowUp': (options[index - 1] ?? picker.querySelector('input'))?.focus(); break;
+      case 'Home': options[0]?.focus(); break;
+      case 'End': options.at(-1)?.focus(); break;
+      default: return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
   leavePicker(event: FocusEvent): void {
     const picker = event.currentTarget as HTMLElement;
     if (!picker.contains(event.relatedTarget as Node | null)) this.pickerOpen.set(false);

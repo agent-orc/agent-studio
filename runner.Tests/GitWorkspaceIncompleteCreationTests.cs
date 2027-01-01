@@ -20,6 +20,31 @@ public sealed class GitWorkspaceIncompleteCreationTests : IDisposable
     private string HoldCheckout => Path.Combine(_root, "hold-checkout");
 
     [SkippableFact]
+    public async Task A_second_preparation_cannot_reap_a_live_checkout_of_the_same_card()
+    {
+        PlatformGate.LinuxOnly("the smudge filter is a shell script");
+        await SeedAsync();
+        var first = Workspace("run_first", 1);
+        File.WriteAllText(HoldCheckout, "");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var preparing = first.PrepareAsync(deadline.Token);
+        try
+        {
+            while (!File.Exists(Path.Combine(Registration(first), "index.lock")))
+                await Task.Delay(25, deadline.Token);
+
+            var second = Workspace("run_second", 2);
+            await Assert.ThrowsAnyAsync<IOException>(() => second.PrepareAsync(deadline.Token));
+        }
+        finally
+        {
+            File.Delete(HoldCheckout);
+            await preparing;
+        }
+        await AssertReadyAsync(first);
+    }
+
+    [SkippableFact]
     public async Task Creation_stopped_by_its_deadline_leaves_nothing_and_the_second_attempt_succeeds()
     {
         PlatformGate.LinuxOnly("the smudge filter is a shell script");

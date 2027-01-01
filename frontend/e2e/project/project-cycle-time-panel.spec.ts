@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { setTheme } from '../helpers/theme';
+import { setSettledTheme, setTheme } from '../helpers/theme';
 import { runTimeCardsFixture, runTimeDocsOnlyFixture, runTimeFixture } from '../../src/app/features/project-cycle-time/components/cycle-time-run-time/run-time-fixtures';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 import { integrationLaneFixture } from '../../src/app/features/project-cycle-time/components/integration-lane/integration-lane-fixtures';
@@ -257,6 +257,9 @@ async function installRoutes(page: Page): Promise<void> {
     const url = new URL(route.request().url());
     return json(route, payload(url.searchParams.get('window') ?? '7d'));
   });
+  await page.route('**/api/cycle-time/run-time/daily-use**', route => json(route, {
+    since: '2026-11-01', until: '2026-12-01', machines: [], days: [],
+  }));
   await page.route(/\/api\/projects\/[^/]+\/cycle-time\/run-time(?:\?|$)/, route => {
     const url = new URL(route.request().url());
     return json(route, { ...runTimeFixture(), window: url.searchParams.get('window') ?? '7d' });
@@ -452,12 +455,32 @@ test('cycle time rail renders aggregates, composition, drill-down, and both them
 });
 
 test('run time section shows shares, hours per day, checks, host load, builds and waits per card in both themes and on a phone', async ({ page }, testInfo) => {
+  const errors: string[] = [];
+  page.on('pageerror', err => errors.push(err.message));
+  page.on('console', message => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  page.on('requestfailed', request => {
+    if (request.failure()?.errorText !== 'net::ERR_ABORTED') errors.push(request.url());
+  });
+  await page.route('**/api/usage/cockpit**', route => json(route, {}));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`/#/projects/${PROJECT_ID}/cycle-time`);
   const section = page.getByTestId('cycle-time-run-time');
   await expect(section).toBeVisible({ timeout: 20_000 });
 
   await expect(page.getByTestId('run-time-coverage')).toContainText('983');
+  const resources = section.getByTestId('run-time-resources');
+  const coding = resources.getByRole('rowgroup').filter({ hasText: 'Coding' });
+  await expect(coding).toContainText('940 / 983');
+  await expect(coding).toContainText('6.4 GiB');
+  const review = resources.getByRole('rowgroup').filter({ hasText: '602 / 975' });
+  await expect(review).toContainText('421 s');
+  await expect(review).toContainText('601 / 975');
+  await expect(review).toContainText('4.0 GiB');
+  const unknown = resources.getByRole('rowgroup').filter({ hasText: '0 / 25' });
+  await expect(unknown.getByRole('cell', { name: 'No readings' })).toHaveCount(2);
   await expect(section.locator('[data-metric="coding-model"] strong')).toHaveText('14.3 %');
   await expect(section.locator('[data-metric="integration-median"] strong')).toHaveText('7.2 min');
   const codingSegments = section.locator('[data-testid="run-time-shares"] [data-kind="coding"] .rts__segment');
@@ -493,21 +516,34 @@ test('run time section shows shares, hours per day, checks, host load, builds an
     const height = await section.evaluate(el => el.scrollHeight);
     await page.setViewportSize({ width, height: Math.min(8000, height + 800) });
     await section.evaluate(el => el.scrollIntoView({ block: 'start' }));
+    const metrics = await resources.evaluate(el => {
+      const area = el.parentElement!;
+      const panel = el.closest<HTMLElement>('[data-testid="cycle-time-run-time"]')!;
+      const widths = [...el.querySelectorAll('th,td')].map(cell => cell.scrollWidth - cell.clientWidth);
+      return {
+        width: area.clientWidth,
+        pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        sectionOverflow: panel.scrollWidth - panel.clientWidth,
+        tableOverflow: area.scrollWidth - area.clientWidth,
+        cellOverflow: Math.max(...widths),
+      };
+    });
+    await testInfo.attach(`${name}--bounds`, { body: JSON.stringify(metrics), contentType: 'application/json' });
+    expect(metrics.sectionOverflow).toBeLessThanOrEqual(1);
+    expect(metrics.tableOverflow).toBeLessThanOrEqual(1);
+    expect(metrics.pageOverflow).toBeLessThanOrEqual(1);
+    expect(metrics.cellOverflow).toBeLessThanOrEqual(1);
     const shot = path.join(RESULTS_DIR, `${name}.png`);
     await section.screenshot({ path: shot });
     await testInfo.attach(name, { path: shot, contentType: 'image/png' });
   };
-  for (const theme of ['light', 'dark'] as const) {
-    await setTheme(page, theme);
-    await shoot(1280, `project-cycle-time--run-time--1280--${theme}--mocked`);
+  for (const width of [1280, 390]) {
+    for (const theme of ['light', 'dark'] as const) {
+      await setSettledTheme(page, theme);
+      await shoot(width, `project-cycle-time--run-time--${width}--${theme}--mocked`);
+    }
   }
-
-  await setTheme(page, 'light');
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(section).toBeVisible();
-  const overflow = await section.evaluate(el => el.scrollWidth - el.clientWidth);
-  expect(overflow).toBeLessThanOrEqual(1);
-  await shoot(390, 'project-cycle-time--run-time--390--light--mocked');
+  expect(errors).toEqual([]);
 });
 
 test('integration lane section splits the time after coding and names what held the longest waits', async ({ page }, testInfo) => {
@@ -564,3 +600,95 @@ function taskRunTime(key: string) {
     attempt('run_7', 'coding', '2026-08-19T08:00:00Z', { build: 900, tests: 600, lintGuards: 300, model: 600 }),
   ];
 }
+
+test('Daily use in the run time report', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  page.on('requestfailed', request => {
+    if (request.failure()?.errorText !== 'net::ERR_ABORTED') errors.push(request.url());
+  });
+  await page.route('**/api/usage/cockpit**', route => json(route, {}));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const machine = { id: 'builder', name: 'Build server' };
+  const gib = 2 ** 30;
+  const cpu = [26, 34, 30, 48, 41, 52, 33, 38, 27, 29, 48, 50, 0, 0, 32, 54, 51, 65, 40, 32, 39, 51, 56, 49, 61, 58, 64, 69, 46, 52];
+  const values = (median: number) => ({ count: 8, median, p90: median * 1.4, max: median * 1.8 });
+  await page.route('**/api/cycle-time/run-time/daily-use**', route => json(route, {
+    since: new URL(route.request().url()).searchParams.get('period') === '90d' ? '2026-09-02' : '2026-11-01',
+    until: '2026-12-01', machines: [machine, { id: 'test', name: 'Test server' }],
+    days: cpu.flatMap((mean, i) => mean ? [{
+      day: '2026-11-' + String(i + 1).padStart(2, '0'), machine,
+      host: {
+        hours: i === 14 ? 6 : 24, cpuMean: mean, cpuP95: mean + 10, cpuMax: mean + 18, load1: 5.2,
+        memoryMeanBytes: (7 + mean / 3) * gib, memoryMaxBytes: (10 + mean / 3) * gib, slotsMean: 2.4, slotsMax: 4,
+      },
+      runs: ['coding', 'review'].map((kind, k) => ({
+        kind, total: 10, measured: 8, cgroup: 6, processTree: 2,
+        cores: values((mean + k) / 30), peakBytes: values((mean + k) * gib / 15),
+      })),
+    }] : []),
+  }));
+  await page.goto(`/#/projects/${PROJECT_ID}/cycle-time`);
+  const anchor = page.getByRole('heading', { name: 'CPU and peak memory by host' });
+  await expect(anchor).toBeVisible({ timeout: 20_000 });
+  const daily = page.getByTestId('daily-use');
+  await expect(daily.getByRole('table')).toHaveCount(2);
+  await expect(daily.locator('[data-date="2026-11-13"] i')).toHaveCount(0);
+  await expect(daily.getByText(/2 sampled/).first()).toBeVisible();
+  const cpuDays = daily.getByRole('group', { name: 'CPU by day' });
+  const button = daily.getByRole('button', { name: 'Machine readings by day' });
+  const readings = daily.getByRole('region', { name: 'Machine readings', exact: true });
+  const reading = daily.getByTestId('daily-reading');
+  const review: Record<string, string | number>[] = [];
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 1100 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setSettledTheme(page, theme);
+      await cpuDays.getByRole('button', { name: /13 Nov 2026/ }).click();
+      await expect(reading).toContainText('No machine readings');
+      await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('ArrowRight');
+      await expect(reading).toContainText('6 h covered');
+      await expect(daily.getByRole('group', { name: 'Used memory by day' })
+        .getByRole('button', { name: /15 Nov 2026/ })).toHaveAttribute('aria-current', 'date');
+      await anchor.evaluate(el => el.scrollIntoView({ block: 'start' }));
+      expect(await daily.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await page.screenshot({ path: path.join(RESULTS_DIR, 'daily-use', `after-${width}-${theme}.png`) });
+      await button.click();
+      await expect(readings).toBeFocused();
+      await expect(readings.getByRole('row', { name: /15 Nov 2026/ })).toBeInViewport();
+      await expect(daily.getByRole('cell', { name: '6 h', exact: true })).toBeVisible();
+      const bounds = await daily.evaluate(el => {
+        const regions = Array.from(el.querySelectorAll<HTMLElement>('[role="region"]'));
+        return {
+          panelOverflow: el.scrollWidth - el.clientWidth,
+          pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          tableOverflow: Math.max(...regions.map(r => r.scrollWidth - r.clientWidth)),
+          textOverflow: Math.max(...Array.from(el.querySelectorAll('td, th, h4, figcaption, p')).map(r => r.scrollWidth - r.clientWidth)),
+        };
+      });
+      review.push({ width, theme, ...bounds });
+      expect(Math.max(...Object.values(bounds))).toBeLessThanOrEqual(1);
+      await button.evaluate(el => el.scrollIntoView({ block: 'start' }));
+      await page.screenshot({ path: path.join(RESULTS_DIR, 'daily-use', `readings-${width}-${theme}.png`) });
+      await readings.press('End');
+      await expect.poll(() => readings.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+      await button.click();
+      await expect(readings).toHaveCount(0);
+    }
+  }
+  await daily.getByRole('combobox').selectOption('test');
+  await expect(daily.getByText('No CPU readings for this machine.')).toBeVisible();
+  await daily.getByRole('button', { name: '90 days' }).click();
+  await expect(daily.getByRole('combobox')).toHaveValue('test');
+  await daily.getByRole('combobox').selectOption('builder');
+  await expect(daily.getByRole('table', { name: 'Review runs by day' })).toBeVisible();
+  await expect(cpuDays.getByRole('button')).toHaveCount(90);
+  fs.writeFileSync(path.join(RESULTS_DIR, 'daily-use', 'capture.json'), JSON.stringify({
+    review, errors, reducedMotion: await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches),
+  }, null, 2));
+  expect(errors).toEqual([]);
+});

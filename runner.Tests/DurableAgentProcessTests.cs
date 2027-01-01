@@ -136,6 +136,9 @@ public sealed class DurableAgentProcessTests
                 await worker.WaitForExitAsync(deadline.Token);
                 Assert.Equal(0, worker.ExitCode);
                 Assert.False(Directory.Exists(temp));
+                var line = WorkerCgroup.ObserveWorker(root.FullName, worker.Id).Describe();
+                Assert.Contains("accounting=measured method=process-tree", line);
+                Assert.DoesNotContain("memoryPeak=unknown", line);
             }
             finally
             {

@@ -277,7 +277,7 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         Assert.Equal("studio/design", Assert.Single(selection.Packages).SkillId);
 
         var broken = entries.Single(entry => entry.Package == "broken");
-        Assert.Equal("schemaVersion must be 1.", broken.Error);
+        Assert.Equal("schemaVersion must be 1 or 2.", broken.Error);
         Assert.Null(broken.Id);
         Assert.Empty(broken.Roles);
         Assert.False(string.IsNullOrWhiteSpace(entries.Single(entry => entry.Package == "unparsable").Error));

@@ -1,8 +1,9 @@
-"""AGT-5779. Run with Python 3.10+ from the repository root on clean develop sources.
+"""AGT-5779. Run with Python 3.10+ from the repository root.
 
 Read tracked sources, never generated build trees. References include tests,
 comments and strings. They are review leads, not proof of dynamic reachability.
 """
+import hashlib
 import json
 import re
 import subprocess
@@ -71,15 +72,18 @@ source = {".cs", ".ts", ".html", ".scss", ".js", ".mjs", ".py", ".sh", ".csproj"
 docs = (".agents/", ".claude/", "docs/", "prompts/", ".github/")
 files = {}
 definitions = defaultdict(set)
-if git("diff", "--name-only", sha, "--", ".", ":(exclude)docs/batch-gate-removal"):
-    raise SystemExit("Run in a checkout matching the requested commit outside the Dossier.")
+# Later checkouts can reproduce the pinned source counts without switching branches.
+changed = set(git("diff", "--name-only", sha, "--", ".", ":(exclude)docs/batch-gate-removal").splitlines())
 for path in names:
     if path.startswith("docs/batch-gate-removal/"):
         continue
     if (Path(path).suffix not in source and not seed.search(path)
             and not path.startswith("deploy/compose/scripts/")):
         continue
-    content = Path(path).read_text(encoding="utf-8", errors="replace")
+    if path in changed:
+        content = git("show", f"{sha}:{path}")
+    else:
+        content = Path(path).read_text(encoding="utf-8", errors="replace")
     if path.startswith(docs) or path.endswith(".md"):
         if seed.search(path) or seed.search(content):
             files[path] = content
@@ -372,14 +376,16 @@ split = {
     "TestingStrategySettingHandoffTests.cs": "Keep transitions, cancellation and integration. Replace batch handoff with per-card strict.",
     "TestingStrategyTests.cs": "Keep testing modes and defaults. Replace strict batch selection with the per-card suite.",
 }
-protected = {"BatchGateProbeClassifierTests.cs", "GateShardVerdictPolicyTests.cs"}
+# Full-file review of the former Keep set. A changed fixture needs a new review.
+review_path = Path(__file__).resolve().parents[1] / "data/test-review.json"
+reviewed = json.loads(review_path.read_text(encoding="utf-8"))
 
 
 def disposition(p):
     name = Path(p).name
     if name in retire:
         return "strict"
-    if (name in split or name in protected or name == "EngineBatchAdmission.cs"
+    if (name in split or p in reviewed or name == "EngineBatchAdmission.cs"
             or "/batch-per-task-gates/" in p or "/batch-lane-admission/" in p):
         return "shared"
     if name in shared or re.search(
@@ -404,10 +410,10 @@ def action(p, k, group):
         return "archive" if group == "strict" else "update"
     if k == "test":
         name = Path(p).name
+        if p in reviewed:
+            return "rewrite" if "retire" in reviewed[p] else "keep"
         if name in retire:
             return "retire"
-        if name in protected:
-            return "keep"
         if (name in split or group != "shared" or dedicated.search(p) or "Batch" in p
                 or re.search(r"BatchGatePilotServiceTests|[Bb]uildTestDeferredToBatch|/batch-gate/|"
                              r"BatchGateStore|[Bb]atchGate[.:]|[Bb]atchGateService|BatchPhase", files[p])):
@@ -523,20 +529,17 @@ def row(p):
                                 if any(disposition(other) != "strict" for other in incoming)
                                 else "Internal references only" if incoming else "Check implicit wiring before retirement")
     if k == "test":
-        if p.startswith("runner.Tests/"):
-            result["scope"] = "BGR-2 and BGR-4 keep shared gate role and reporting coverage. No Batch subject found."
-        if p == "backend.Tests/TagMaintenanceTests.cs":
-            result["scope"] = "Keep the tag slug examples. They format a title and never create gate work."
-        if p == "runner.Tests/RemoteReviewWorkspaceTests.Attribution.cs":
-            result["scope"] = "Keep crash attribution. The historical stack frame is text in a simulated abort."
-        if p == "runner.Tests/DiskProbeBootstrap.cs":
-            result["scope"] = "Keep shared disk admission. Only a comment mentions the pilot."
         if p in gate_checks:
             result["gateKindLines"] = gate_checks[p]
         result["declarations"] = len(re.findall(r"^\s*\[(?:Fact|Theory)\b" if p.endswith(".cs")
                                                 else r"^\s*(?:it|test)\s*\(", body, re.M))
         name = Path(p).name
-        if name in split or name in retire:
+        if p in reviewed:
+            review = reviewed[p]
+            result["scope"] = review["protect"]
+            if "retire" in review:
+                result["scope"] = f"BGR-2: {review['protect']} BGR-4: {review['retire']}"
+        elif name in split or name in retire:
             result["scope"] = split.get(name) or retire[name]
         if result["action"] == "retire" and p.endswith(".cs"):
             facts = body.count("[Fact]")
@@ -553,6 +556,14 @@ def row(p):
 
 
 rows = [row(p) for p in sorted(hits)]
+tests = {r["path"]: r for r in rows if r["kind"] == "test"}
+for path, decision in reviewed.items():
+    if path not in tests or hashlib.sha256(files[path].encode()).hexdigest() != decision["sha256"]:
+        raise SystemExit(f"Review changes and update test-review.json for {path}")
+unreviewed = [p for p, r in tests.items() if r["action"] == "keep" and p not in reviewed]
+if unreviewed:
+    raise SystemExit(f"Read the full files before assigning keep: {unreviewed}")
+
 
 # The broad search covered subject aliases and both legacy dispatch IDs. Mixed files
 # need an explicit split even if all their batch references came from a helper.
@@ -600,6 +611,11 @@ for name, select in (("all", lambda p: True), ("planner", lambda p: planner.sear
     summary["options"][name]["web"] = total([r for r in candidates if r["path"].endswith(".ts")])
 summary["testActions"] = {a: total([r for r in rows if r["action"] == a])
                           for a in ("retire", "rewrite", "keep")}
+summary["keepReview"] = {
+    "read": total([tests[p] for p in reviewed]),
+    "movedToRewrite": total([tests[p] for p in reviewed if tests[p]["action"] == "rewrite"]),
+    "confirmedKeep": total([tests[p] for p in reviewed if tests[p]["action"] == "keep"]),
+}
 summary["gateKindTests"] = total([r for r in rows if r["path"] in gate_checks])
 summary["runnerTests"] = total([r for r in rows if r["path"].startswith("runner.Tests/")])
 summary["areas"] = {a: total([r for r in rows if r["area"] == a and r["kind"] == "product"])

@@ -26,7 +26,11 @@
       <app-live-structure-jump class="lsv__jump" [scene]="scene()" (jump)="jumpTo($event)" (left)="focusCanvas()" />
       <p class="lsv__level" data-testid="live-level" aria-live="polite">
         <span class="lsv__level-steps" aria-hidden="true">@for (step of [1, 2, 3, 4]; track step) { <i [attr.data-on]="step <= level() || null"></i> }</span>
-        Detail level {{ level() }} of 4 · {{ levelName().name }}
+        @if (phone() && sheet() === 'open') {
+          {{ level() }}/4 · {{ levelName().name }}
+        } @else {
+          Detail level {{ level() }} of 4 · {{ levelName().name }}
+        }
       </p>
       <div class="lsv__zoom" role="group" aria-label="Zoom">
         <button type="button" class="lsv__zoom-btn" aria-label="Zoom in" data-testid="live-zoom-in" (click)="zoomBy(1.6)">+</button>
@@ -43,7 +47,8 @@
         }
       </div>
     </div>
-    <aside class="lsv__panel" aria-label="Details" [attr.data-sheet]="phone() ? sheet() : null" data-testid="live-panel">
+    <aside class="lsv__panel" aria-label="Details" [attr.data-sheet]="phone() ? sheet() : null" data-testid="live-panel"
+           [class.lsv__panel--vm-service]="showVmStorage()">
       @if (phone()) {
         <button type="button" class="lsv__handle" data-testid="live-sheet-handle" [attr.aria-expanded]="sheet() === 'open'" (click)="toggleSheet()">
           <app-disclosure-marker [open]="sheet() === 'open'" />

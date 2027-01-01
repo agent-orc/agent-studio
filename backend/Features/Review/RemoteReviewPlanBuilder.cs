@@ -216,7 +216,7 @@ public sealed partial class RemoteReviewPlanBuilder
         + "gate checks the merge (AGT-4771).";
 
     internal static string ConceptDossierSkipReason(string dossierDirectory)
-        => $"Concept delivery changes only the Dossier in {dossierDirectory}/; "
+        => $"Concept delivery covers {dossierDirectory}/ and any permitted index rows; "
            + "the concept-fit aspect judges it, and build, test, lint and dependency "
            + "preparation of the repository do not apply (AGT-3698).";
 
@@ -401,7 +401,7 @@ public sealed partial class RemoteReviewPlanBuilder
         var resultRef = immutableResultRef ?? subject?.ImmutableResultRef;
         var resultSha = expectedResultSha ?? subject?.ResultSha;
         var (changedPaths, deliveryBase, docsOnly, reverify) = ResolveReviewPaths(
-            task, repositoryPath, planRevision, resultSha, resultRef, changedFiles);
+            task, repositoryPath, integrationRef, published, resultSha, subject?.BaseSha, resultRef, changedFiles);
         var plan = WithVerifyDefinition(task, BuildPlan(task, repositoryPath, projectSettings, planRevision,
                 resultSha, resultRef, changedPaths, deliveryBase, docsOnly, reverify, changedFiles,
                 inventory, hold is not null, fixedCheckWarnings) with
@@ -507,17 +507,25 @@ public sealed partial class RemoteReviewPlanBuilder
     }
 
     private (IReadOnlyList<string>? Paths, string? Base, bool DocsOnly, bool Reverify) ResolveReviewPaths(
-        TaskInfo? task, string? repositoryPath, string? integrationRef, string? resultSha,
-        string? resultRef, IReadOnlyList<string>? changedFiles)
+        TaskInfo? task, string? repositoryPath, string? branch, string? published,
+        string? resultSha, string? runBase, string? resultRef, IReadOnlyList<string>? changedFiles)
     {
+        var integrationRef = published ?? branch;
         IReadOnlyList<string>? OrdinaryPaths() =>
             changedFiles ?? (_git is null || repositoryPath is null || integrationRef is null
                 || string.IsNullOrWhiteSpace(resultRef) ? null
                 : _git.ChangedPathsAgainstMergeBase(repositoryPath, integrationRef, resultRef));
-        if (task is null || TaskModes.Normalize(task.Mode) != TaskModes.Coding
-            || _git is null || repositoryPath is null || integrationRef is null
+        if (task is null || TaskModes.Normalize(task.Mode) is not (TaskModes.Coding or TaskModes.Concept)
+            || _git is null || repositoryPath is null || branch is null || integrationRef is null
             || !ReviewSubjectStore.IsValidResultSha(resultSha))
             return (OrdinaryPaths(), null, false, false);
+
+        if (TaskModes.IsConcept(task.Mode))
+        {
+            var (paths, diffBase) = ConceptDeliveryDiff.Read(
+                _git, repositoryPath, branch, resultSha!, runBase, published);
+            return (paths, diffBase, false, false);
+        }
 
         var deliveryBase = _git.GetMergeBase(repositoryPath, integrationRef, resultSha!);
         var fullPaths = deliveryBase is null ? null
@@ -608,7 +616,8 @@ public sealed partial class RemoteReviewPlanBuilder
         // All concept deliveries still use the per-delivery merge so Dossier
         // placement and review run before sight review (AGT-3696).
         var conceptDossier = task is not null && TaskModes.IsConcept(task.Mode)
-            ? ConceptWorkbenchContract.SingleDossierDirectory(changedPaths)
+            ? ConceptWorkbenchContract.SingleDossierDirectory(changedPaths,
+                ConceptIndex.ReadDiff(_git, repositoryPath, deliveryBase ?? integrationRef, resultSha ?? resultRef, changedPaths))
             : null;
         var deferralDisabledReason = conceptDossier is not null
             ? ConceptDossierSkipReason(conceptDossier)

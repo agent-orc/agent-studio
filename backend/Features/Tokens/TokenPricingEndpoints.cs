@@ -207,8 +207,7 @@ public static class TokenPricingEndpoints
             bool priced;
             try
             {
-                priced = pricing.Estimate(usage.Model, usage.InputTokens, usage.OutputTokens,
-                    usage.CacheReadTokens, usage.CacheCreationTokens, at).ModelKnown;
+                priced = pricing.EstimateReceipt(usage, at).ModelKnown;
             }
             catch (Exception) { priced = false; }
             if (priced) continue;

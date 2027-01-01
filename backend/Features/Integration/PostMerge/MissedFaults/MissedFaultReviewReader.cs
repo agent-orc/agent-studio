@@ -64,6 +64,7 @@ internal static class MissedFaultReviewReader
                 .Distinct(StringComparer.Ordinal).ToArray(),
             SelectedSuites = plan.SuiteSelection?.SelectedSuites ?? [],
             OmittedSuites = plan.SuiteSelection?.OmittedSuites ?? [],
+            Reasons = plan.SuiteSelection?.Reasons ?? [],
             ImpactedTests = plan.SuiteSelection?.ImpactedTests,
         };
     }

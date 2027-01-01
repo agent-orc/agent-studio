@@ -50,6 +50,7 @@ public sealed record RunTimeBreakdown
     public DateTime? FinishedAt { get; init; }
     /// <summary>False when the attempt never reached its end marker (killed runner, lost lease, still open at backfill).</summary>
     public bool Finished { get; init; }
+    public string? RunnerId { get; init; }
     public string? Host { get; init; }
     public string? Cli { get; init; }
     public string? Model { get; init; }
@@ -80,7 +81,10 @@ public sealed record RunTimeBreakdown
     public bool? DocsOnly { get; init; }
     /// <summary>Coding only: <c>project-prepare</c> duration before the CLI started.</summary>
     public double? PreparationSeconds { get; init; }
+    /// <summary>Measured CPU for the coding or review worker, including its children.</summary>
     public double? CpuSeconds { get; init; }
+    public long? MemoryPeakBytes { get; init; }
+    public string? MeasurementMethod { get; init; }
     public int? CpuQuotaPercent { get; init; }
     public IReadOnlyList<RunTimeCheck> Checks { get; init; } = [];
     public int ClassifierVersion { get; init; } = RunTimeClassifier.Version;

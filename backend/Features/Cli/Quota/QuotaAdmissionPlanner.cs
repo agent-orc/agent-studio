@@ -50,6 +50,7 @@ public sealed record QuotaAdmissionPlan(
     public ModelQualificationDecision? Qualification { get; init; }
     public SelectionResult? Selection { get; init; }
     internal bool ContinuesSession { get; init; }
+    internal bool ReturnedToCardRoute { get; init; }
 
     /// <summary>Typed reason of a hold that is not a quota decision, for example <c>claude-parallel-cap</c>.</summary>
     public string? ReasonCode { get; init; }

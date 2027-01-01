@@ -361,6 +361,12 @@ public sealed class RoutePermissionInventoryTests(RoutePermissionInventoryTests.
     [InlineData("GET", "/api/projects/{projectName}/impacted-tests/cards/{cardKey}", IamPermissions.ProjectRead)]
     [InlineData("POST", "/api/orchestration/decision-receipts/{receiptId}/operator-intent", IamPermissions.ProjectRunsOperate)]
     [InlineData("GET", "/api/quota/admission/{project}", IamPermissions.RunnerService)]
+    [InlineData("GET", "/api/projects/{projectName}/code-quality/latest", IamPermissions.ProjectRead)]
+    [InlineData("GET", "/api/projects/{projectName}/code-quality/files", IamPermissions.ProjectRead)]
+    [InlineData("GET", "/api/projects/{projectName}/code-quality/dependencies", IamPermissions.ProjectRead)]
+    [InlineData("GET", "/api/projects/{projectName}/code-quality/findings", IamPermissions.ProjectRead)]
+    [InlineData("GET", "/api/runner/code-quality/projects/{project}/next", IamPermissions.RunnerService)]
+    [InlineData("POST", "/api/runner/code-quality/projects/{project}/measurements", IamPermissions.RunnerService)]
     public void Representative_routes_resolve_to_their_permission(string method, string pattern, string permission)
     {
         var resolved = RoutePermissionCatalog.Resolve(method,

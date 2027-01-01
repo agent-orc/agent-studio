@@ -20,8 +20,7 @@ const LAYER_COLOR: Readonly<Record<LiveLayer, keyof LivePalette>> = { perf: 'per
  * Immediate-mode renderer of the live structure canvas. Every node lays out its
  * content for the size it has on screen right now: type and stroke sizes stay
  * constant, and only the number of facts changes with the zoom (semantic zoom).
- * Text is never shrunk or cut: a wording that does not fit is replaced by a
- * shorter one, and a fact with no fitting wording is left out at that level.
+ * Names can end in an ellipsis. A fact with no fitting wording is left out at that level.
  * From the container level on no node is a bare box: it shows facts, and for
  * what the Studio does not know it says what is not observed and why.
  */
@@ -119,7 +118,10 @@ export class LiveRenderer {
     const r = this.rect(node.rect);
     if (!this.visible(r)) return;
     const { ctx, pal } = this.p, p = this.p, k = this.cam.k;
-    const strong = node.kind === 'machine';
+    const strong = node.kind === 'machine', head = node.headH * k;
+    // At miniature scale the outline still lists every child. Introduce a
+    // canvas frame only when its header can hold a name.
+    if (head < 10 || r.w < 32) return;
     const radius = clamp((strong ? 12 : 9) * k, 3, strong ? 12 : 9);
     if (node.kind === 'group') {
       ctx.save(); ctx.setLineDash([5, 4]); ctx.strokeStyle = pal.f2; ctx.lineWidth = 1; p.rrect(r.x, r.y, r.w, r.h, radius); ctx.stroke(); ctx.restore();
@@ -129,9 +131,12 @@ export class LiveRenderer {
       // A virtual machine is drawn with a double line.
       if (node.kind === 'vm' && r.w > 60) { p.rrect(r.x + 3, r.y + 3, r.w - 6, r.h - 6, Math.max(1, radius - 2)); ctx.stroke(); }
     }
-    const head = node.headH * k, level = levelOf(node, r.w, r.h, k);
+    const level = levelOf(node, r.w, r.h, k);
     this.levels.set(node.id, level);
-    if (head < 18 || r.w < 48) return;
+    if (head < 18 || r.w < 84) {
+      this.compactName(node, { ...r, h: head });
+      return;
+    }
     const pad = clamp(r.w * 0.035, 7, 18), x = r.x + pad, right = r.x + r.w - pad;
     const ts = clamp((strong ? 11 : 10.5) + r.w * 0.011, 12, strong ? 17 : 15);
     const two = head >= ts + 26 && r.w >= 170;
@@ -139,9 +144,8 @@ export class LiveRenderer {
     const titleFont = p.font(600, ts), subFont = p.font(400, 11, true);
     const warnings = this.state.layers.warnings ? subtreeWarnings(node).length : 0;
     const badge = warnings ? 34 : 0;
-    const name = p.pick([node.name, node.short], right - x - 18 - badge, titleFont);
+    const [name] = p.title(node.name, right - x - 18 - badge, titleFont);
     p.mark(x + 6, cy, node.health.tone);
-    if (!name) return;
     p.text(name, x + 18, cy, titleFont, pal.ink);
     const nameEnd = x + 18 + p.tw(name, titleFont);
     if (warnings) { p.tri(nameEnd + 14, cy, 5.5, pal.warn); p.text(String(warnings), nameEnd + 23, cy, p.font(600, 11.5, true), pal.warn); }
@@ -209,7 +213,7 @@ export class LiveRenderer {
   /** Container, service, external, backup target or storage strip. */
   private unit(node: LiveNode): void {
     const r = this.rect(node.rect);
-    if (!this.visible(r)) return;
+    if (!this.visible(r) || r.h < 10 || r.w < 32) return;
     const { ctx, pal } = this.p, p = this.p, k = this.cam.k, layers = this.state.layers;
     const chip = !!node.parent && (node.parent.kind === 'container' || node.parent.kind === 'service');
     const level = levelOf(node, r.w, r.h, k);
@@ -231,28 +235,32 @@ export class LiveRenderer {
       if (warned) { ctx.fillStyle = node.warnings.some(w => w.tone === 'danger') ? pal.dangerBg : pal.warnBg; ctx.globalAlpha = 0.45; ctx.fill(); ctx.globalAlpha = 1; }
       ctx.strokeStyle = machine ? pal.f1 : pal.f3; ctx.lineWidth = machine ? 1.5 : 1; ctx.stroke();
     }
-    if (r.w < 16 || r.h < 13) return;
+    if (r.w < 72 || r.h < 20) {
+      this.compactName(node, r);
+      return;
+    }
     const pad = clamp(r.w * 0.06, 6, 16);
     const x = r.x + pad + (node.kind === 'service' && !chip ? clamp(r.w * 0.02, 0, 4) : 0), w = r.x + r.w - pad - x;
     const chips = chip ? 0 : node.children.length ? (r.y + r.h) - this.cam.sy(Math.min(...node.children.map(child => child.rect.y))) + 4 : 0;
     const bottom = r.y + r.h - (chip ? 4 : clamp(pad * 0.6, 4, 12)) - chips;
     const ts = chip ? clamp(10.5 + r.w * 0.012, 11.5, 14) : clamp(10 + r.w * 0.02, 11.5, 17);
     const titleFont = p.font(600, ts), line = ts + 3;
-    // A name that is too long for one line breaks into two; it is never shortened.
     // The corner belongs to the warning pin when the node has one.
     const room = w - 16 - (warned ? 8 : 0);
-    const maxLines = chip || r.h < 2 * line + 4 ? 1 : 2;
-    const name = p.wrap(node.name, room, titleFont, maxLines) ?? p.wrap(node.short, room, titleFont, maxLines);
+    const maxLines = chip || bottom - r.y < 2 * line + 6 ? 1 : 2;
+    const name = p.title(node.name, room, titleFont, maxLines);
     // Performance layer at the far level: a load gauge along the foot of the node, without text.
     const load = node.slots?.total ? node.slots.busy / node.slots.total : node.perf?.cpu ?? null;
     if (level < 2 && !chip && layers.perf && load != null && r.w >= 40 && r.h >= 30 && !chips) this.gauge(r.x + pad, r.y + r.h - 8, r.w - 2 * pad, 3, load);
-    const lines = name?.length ?? 1;
+    const lines = name.length;
     // A service inside a container that has something to say under its name, and room for it, sets the name at the top.
     const below = chip && level >= 3 && r.h >= line + 24
       && (canvasFacts(node, this.scene!, level, this.state.order).some(fact => fact.key !== 'status') || canvasGaps(node, this.scene!, level, this.state.order).length > 0);
     let y = r.y + (chip && !below ? (r.h - lines * line) / 2 : r.h < lines * line + 22 ? Math.max(2, (r.h - lines * line) / 2) : below ? 5 : clamp(pad * 0.8, 5, 14));
-    if (y + line > r.y + r.h + (chip ? 2 : 0)) return;
-    if (!name) { if (r.w >= 18) p.mark(r.x + r.w / 2, r.y + r.h / 2, node.health.tone); return; }
+    if (y + lines * line > r.y + r.h + (chip ? 2 : 0)) {
+      this.compactName(node, r);
+      return;
+    }
     p.mark(x + 5, y + line / 2, node.health.tone);
     name.forEach((text, index) => p.text(text, x + 16, y + line / 2 + index * line, titleFont, pal.ink));
     if (chip && level < 2) return;
@@ -269,7 +277,10 @@ export class LiveRenderer {
       }
     }
     y += lines * line + 2;
-    const role = y + 14 <= bottom && (!chip || r.h >= 88) ? p.pick([node.role, node.role.split(' · ')[0]], w, subFont) : null;
+    // At machine zoom, give the running card the role line and leave room for the slot cells.
+    const activeCards = layers.perf && node.source?.facts?.sample && node.slots?.cards.length;
+    const machineCard = level === 2 && node.parent?.kind === 'vm' && activeCards && y + 56 <= bottom;
+    const role = !machineCard && y + 14 <= bottom && (!chip || r.h >= 88) ? p.pick([node.role, node.role.split(' · ')[0]], w, subFont) : null;
     if (role) { p.text(role, x, y + 7, subFont, node.kind === 'target' && layers.backup && node.health.tone !== 'success' ? pal.backup : pal.ink2); y += 18; }
     if (level < 2) {
       if (node.source?.facts?.sample && y + 14 <= bottom) {
@@ -290,7 +301,7 @@ export class LiveRenderer {
       }
       return;
     }
-    if (level >= 3 && layers.perf && node.slots?.cards.length && node.source?.facts?.sample)
+    if (machineCard || (level >= 3 && activeCards))
       y = this.cardSlots(node, x, y, w, bottom);
     // The first finding spans the node as a band; everything else is a row.
     const band = facts.find(fact => fact.band);
@@ -299,6 +310,12 @@ export class LiveRenderer {
     // the wording that fits the column, and a label stays close to its value.
     shown += this.flow(facts.filter(fact => !fact.band), canvasGaps(node, this.scene!, level, this.state.order), x, y, w, bottom - y, w >= 330 ? 2 : 1, w >= 520 ? 28 : 20);
     this.shown.set(node.id, shown);
+  }
+
+  /** Reserve the small header for its name before there is room for a status mark. */
+  private compactName(node: LiveNode, r: LiveRect): void {
+    const p = this.p, font = p.font(600, 11);
+    p.text(p.title(node.name, r.w - 8, font)[0], r.x + 4, r.y + r.h / 2, font, p.pal.ink);
   }
 
   private cardSlots(node: LiveNode, x: number, y: number, width: number, bottom: number): number {
@@ -395,7 +412,10 @@ export class LiveRenderer {
       ctx.save(); ctx.setLineDash([5, 4]); ctx.strokeStyle = pal.backup; ctx.lineWidth = 1.25;
       p.rrect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, clamp(8 * k, 3, 8) + 3); ctx.stroke(); ctx.restore();
     }
-    if (r.w < 40 || r.h < 12) return;
+    if (r.h < 34 || r.w < 120) {
+      this.compactName(node, r);
+      return;
+    }
     const padY = clamp(r.h * 0.12, 4, 12), padX = clamp(r.w * 0.03, 6, 16);
     const x = r.x + padX, w = r.w - 2 * padX;
     let y = r.y + padY;
@@ -403,19 +423,20 @@ export class LiveRenderer {
     const worst = [...node.disks].sort((a, b) => diskUsed(b) - diskUsed(a))[0];
     const pressure = worst ? diskPressure(worst) : null;
     let shown = 0;
-    if (r.h >= 34 && r.w >= 120) {
-      const titleFont = p.font(600, clamp(11 + r.h * 0.03, 12, 14)), valueFont = p.font(500, 11, true);
-      p.mark(x + 5, y + 8, node.health.tone);
-      p.text(node.name, x + 16, y + 8, titleFont, pal.ink);
-      const nameEnd = x + 16 + p.tw(node.name, titleFont) + 10;
-      const pinned = layers.warnings && node.warnings.length ? 12 : 0;
-      const value = worst ? p.pick([`${percent(diskUsed(worst))} · ${gib(worst.usedBytes)} of ${gib(worst.totalBytes)}`, percent(diskUsed(worst))], x + w - pinned - nameEnd, valueFont)
-        : p.pick([node.source?.facts?.device?.sizeBytes != null ? gib(node.source.facts.device.sizeBytes) : null, 'disk use not observed', 'not observed'], x + w - pinned - nameEnd, valueFont);
-      if (value) { p.text(value, x + w - pinned, y + 8, valueFont, !worst ? pal.ink3 : pressure && layers.warnings ? (pressure === 'danger' ? pal.danger : pal.warn) : pal.ink, 'right'); shown++; }
-      const role = value ? p.pick([node.role], x + w - pinned - p.tw(value, valueFont) - 12 - nameEnd, p.font(400, 11, true)) : null;
-      if (role) p.text(role, nameEnd, y + 8.5, p.font(400, 11, true), pal.ink2);
-      y += 21;
-    }
+    const titleFont = p.font(600, clamp(11 + r.h * 0.03, 12, 14)), valueFont = p.font(500, 11, true);
+    p.mark(x + 5, y + 8, node.health.tone);
+    const pinned = layers.warnings && node.warnings.length ? 12 : 0;
+    const [name] = p.title(node.name, w - pinned - 16, titleFont);
+    p.text(name, x + 16, y + 8, titleFont, pal.ink);
+    const nameEnd = x + 16 + p.tw(name, titleFont) + 10;
+    const usage = worst && node.parent?.kind === 'vm' ? `${size(worst.usedBytes)} used · ${size(worst.freeBytes)} free` : null;
+    const value = worst ? p.pick([usage, usage?.replaceAll('.0 MiB', ' MiB') ?? null,
+      `${percent(diskUsed(worst))} · ${size(worst.usedBytes)} of ${size(worst.totalBytes)}`, percent(diskUsed(worst))], x + w - pinned - nameEnd, valueFont)
+      : p.pick([node.source?.facts?.device?.sizeBytes != null ? size(node.source.facts.device.sizeBytes) : null, 'disk use not observed', 'not observed'], x + w - pinned - nameEnd, valueFont);
+    if (value) { p.text(value, x + w - pinned, y + 8, valueFont, !worst ? pal.ink3 : pressure && layers.warnings ? (pressure === 'danger' ? pal.danger : pal.warn) : pal.ink, 'right'); shown++; }
+    const role = value ? p.pick([node.role], x + w - pinned - p.tw(value, valueFont) - 12 - nameEnd, p.font(400, 11, true)) : null;
+    if (role) p.text(role, nameEnd, y + 8.5, p.font(400, 11, true), pal.ink2);
+    y += 21;
     // Storage layer: the data locations as segments of the disk that holds them (drawn when there is one disk).
     const present = node.locations.filter(item => item.exists);
     const segmented = layers.storage && node.disks.length === 1 && present.length > 0;
@@ -464,7 +485,7 @@ export class LiveRenderer {
     }
     if (segmented && y + 14 <= bottom) {
       // The segments in their order, named with their size. One that does not fit ends the row; none is cut.
-      const disk = node.disks[0], free = `free ${gib(disk.freeBytes)}`;
+      const disk = node.disks[0], free = `free ${size(disk.freeBytes)}`;
       let sx = x;
       const limit = x + w - p.tw(free, font) - 16;
       for (const location of present) {

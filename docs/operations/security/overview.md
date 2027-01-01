@@ -200,6 +200,9 @@ that is already allowed to edit that project's checkout.
   authenticator code, recovery code, or passkey assertion for exactly that
   revocation. Sign-in itself does not grant step-up authority.
   Disabling a person asks for confirmation and revokes open sessions immediately.
+  If the browser session ends while Studio verifies the current password,
+  `POST /api/auth/change-password` returns 401 `authentication-required`.
+  The password and other sessions stay as they were.
   A correct-password sign-in to a disabled account explains its state. A signed-in
   person with no project access sees a single instruction to ask the owner.
 - **A step-up confirms one named action (AGT-5464).** On the networked monolith
@@ -559,6 +562,15 @@ A binding is a principal (user, group, or service account) times a role times
 a scope (the workspace, one project, or one environment of one project). The
 effective permission set is the union of a principal's bindings, direct and
 through its groups. Code: `backend/Features/Security/Iam/`.
+
+Each role grant must supply `scope.kind` as `workspace`, `project`, or
+`environment`. For example, `POST /api/auth/iam/bindings` with
+`{"scope":{"project":"alpha"}}` and an otherwise valid binding returns 400.
+Choose `{"kind":"project","project":"alpha"}` for that project alone.
+Studio reads the person's current groups after resolving the request target.
+While a person is disabled, `GET /api/auth/iam/check` reports `allowed: false`
+for permissions that would require a direct or group binding. Enabling the
+account restores the bindings it still holds.
 
 | Role | Bindable at | Holds |
 |---|---|---|

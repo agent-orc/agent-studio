@@ -44,7 +44,7 @@ interface Description {
 }
 
 // Display metadata only. The installation supplies the current values, types and access rules.
-export const catalogue: Record<string, Description> = {
+export const original: Record<string, Description> = {
   briefCheck: { group: 'Before the start', label: 'Brief check', hint: 'Check that a card has enough detail before work starts.' },
   pickupMode: { label: 'Cards start', hint: 'Choose whether Studio picks up ready cards automatically.', options: ['auto', 'manual', 'paused'] },
   executionLocation: { label: 'Runs on', hint: 'Use local, a platform class or the name of an active runner.' },
@@ -83,7 +83,7 @@ export const catalogue: Record<string, Description> = {
   voiceConversation: { label: 'Voice conversation', hint: 'Allow spoken conversations with Studio.' },
 };
 
-export const columns = ['acceptanceRailMayAccept', 'deployClass', 'pickupMode', 'executionLocation', 'maxParallelism', 'batchGate', 'testing', 'causeBreakerEnabled'];
+export const columnIds = ['acceptanceRailMayAccept', 'deployClass', 'pickupMode', 'executionLocation', 'maxParallelism', 'batchGate', 'testing', 'causeBreakerEnabled'];
 
 function changedFields(value: Record<string, unknown>, other: Record<string, unknown>) {
   const keys = new Set([...Object.keys(value), ...Object.keys(other)]);
@@ -111,6 +111,9 @@ export function display(value: Value | undefined, ...references: (Value | undefi
       }
     }
     options.delete('enabled');
+    for (const key of options) {
+      if (!(key in value)) options.delete(key);
+    }
     const details = Array.from(options, key => fieldLabel(key) + ' ' + formatOption(value[key]));
     return [value['enabled'] ? 'On' : 'Off', ...details].join(' · ');
   }
@@ -126,17 +129,4 @@ export function difference(before: Value | undefined, after: Value | undefined):
     }).join(', ') || display(after);
   }
   return display(before) + ' → ' + display(after);
-}
-
-export function groupStandards(settings: Standard[]) {
-  const groups: { name: string; rows: Standard[] }[] = [];
-  let heading = '';
-  for (const [id, info] of Object.entries(catalogue)) {
-    if (info.group) heading = info.group;
-    const row = settings.find(item => item.id === id);
-    if (!row) continue;
-    if (groups.at(-1)?.name !== heading) groups.push({ name: heading, rows: [] });
-    groups.at(-1)!.rows.push(row);
-  }
-  return groups;
 }

@@ -97,7 +97,8 @@ internal static class CarWorkerExecution
         Action? onLinuxProcessStarted = null,
         Action<RunStopReason>? stopLinuxProcess = null,
         TaskCleanContextLease? borrowedCleanContext = null,
-        StatusCommandGuard? statusGuard = null, ProviderProcessAdmission? processAdmission = null)
+        StatusCommandGuard? statusGuard = null, ProviderProcessAdmission? processAdmission = null,
+        ReviewCodexActivity? reviewActivity = null)
     {
         var cliType = CliSelection.NormalizeCliType(spec.CliType) ?? CliSelection.ClaudeCli;
         var permission = CliPermissionModes.Normalize(spec.PermissionMode);
@@ -157,13 +158,16 @@ internal static class CarWorkerExecution
                 if (unattendedCoding)
                     ProviderAdmissionState.Write(workerDirectory, new(new RunCapacityWaitDto(reason, waitingSince.Value)));
             }
+            using var step = cliType == CliSelection.CodexCli && spec.ProviderFederation is null
+                ? reviewActivity?.Enter() : null;
             ProviderProcessLease? acquired;
             try
             {
                 acquired = (optionsCustomizer is null || processAdmission is not null) && borrowedCleanContext is null
                     && spec.ProviderFederation is null && spec.RunId != ProviderAuthProbe.CleanContextIdentity
                     ? await pool.AcquireAsync(cliType, heavy: true,
-                        Waiting, stopToken, maximumWait: spec.SignInWaitLimitSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null)
+                        Waiting, stopToken, maximumWait: spec.SignInWaitLimitSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null,
+                        reviewAspect: reviewActivity is not null)
                     : null;
             }
             catch (ProviderProcessWaitExpiredException ex)
@@ -173,6 +177,7 @@ internal static class CarWorkerExecution
             }
             // Hold the same entry across both launches even if another entry becomes idle.
             using var admission = acquired;
+            if (admission is not null) step?.Admitted();
             if (unattendedCoding) ProviderAdmissionState.Write(workerDirectory, new(Wait: null));
             var retry = false;
             var attempt = await StartAsync(() => retry = true);

@@ -8,6 +8,65 @@ namespace AgentStudio.Tests;
 
 public sealed class ReviewRoundBudgetTests
 {
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{\"rounds\":null}")]
+    [InlineData("{\"rounds\":[null]}")]
+    [InlineData("{\"rounds\":[{}]}")]
+    [InlineData("{\"rounds\":[{\"attemptId\":\"old\",\"blockingAspects\":null,\"degradedAspects\":[]}]}")]
+    public void Incomplete_budget_can_record_the_next_delivery_once(string contents)
+    {
+        var folder = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, ReviewRoundBudgetStore.FileName), contents);
+            Assert.Equal(0, ReviewRoundBudgetStore.Read(folder).Delivered);
+            var round = new DeliveredReviewRound("next", [], []);
+            ReviewRoundBudgetStore.Record(folder, ReviewRoundBudgetLedger.Empty, round);
+            ReviewRoundBudgetStore.Record(folder, ReviewRoundBudgetLedger.Empty, round);
+            Assert.Equal("next", Assert.Single(ReviewRoundBudgetStore.Read(folder).Rounds).AttemptId);
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("""{"attemptId":" ","blockingAspects":[],"degradedAspects":[]}""")]
+    [InlineData("""{"attemptId":"partial","blockingAspects":[]}""")]
+    [InlineData("""{"attemptId":"partial","degradedAspects":[]}""")]
+    public void Incomplete_round_preserves_delivered_attempts_across_replay(string incomplete)
+    {
+        var folder = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, ReviewRoundBudgetStore.FileName), $$"""
+                {
+                  "rounds": [
+                    {"attemptId":"first","blockingAspects":[],"degradedAspects":[],"followUpTaskKey":"AGT-1"},
+                    {{incomplete}},
+                    {"attemptId":"second","blockingAspects":[],"degradedAspects":[]}
+                  ]
+                }
+                """);
+
+            var history = ReviewRoundBudgetStore.Read(folder);
+            Assert.Equal(2, history.Delivered);
+            Assert.True(ReviewRoundBudgetPolicy.Decide(history, "last", ["code-quality"], 3, 2).Degrade);
+
+            var replay = new DeliveredReviewRound("first", [], []);
+            var last = new DeliveredReviewRound("last", ["code-quality"], ["code-quality"]);
+            ReviewRoundBudgetStore.Record(folder, ReviewRoundBudgetLedger.Empty, replay);
+            ReviewRoundBudgetStore.Record(folder, ReviewRoundBudgetLedger.Empty, last);
+            ReviewRoundBudgetStore.Record(folder, ReviewRoundBudgetLedger.Empty, replay);
+
+            var saved = ReviewRoundBudgetStore.Read(folder);
+            Assert.Equal(["first", "second", "last"], saved.Rounds.Select(round => round.AttemptId));
+            Assert.Equal("AGT-1", saved.Rounds[0].FollowUpTaskKey);
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
     [Fact]
     public void Corrupt_sidecar_is_empty()
     {

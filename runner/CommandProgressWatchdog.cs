@@ -68,35 +68,38 @@ public static class ProcessTreeCpu
     // /proc/<pid>/stat reports utime and stime in USER_HZ. The kernel pins
     // USER_HZ at 100 for the /proc ABI regardless of the configured kernel HZ,
     // so one tick is always 10 ms of CPU time.
-    private const long TicksPerSecond = 100;
+    internal const long TicksPerSecond = 100;
 
     public static TimeSpan? Sample(int rootProcessId)
     {
         if (!OperatingSystem.IsLinux() || !Directory.Exists("/proc")) return null;
         if (rootProcessId <= 0) return null;
 
-        var parents = new Dictionary<int, int>();
-        var cpuTicks = new Dictionary<int, long>();
-        foreach (var directory in Directory.EnumerateDirectories("/proc"))
-        {
-            var name = Path.GetFileName(directory);
-            if (!int.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out var pid))
-                continue;
-            if (!TryReadStat(pid, out var parentPid, out var ticks)) continue;
-            parents[pid] = parentPid;
-            cpuTicks[pid] = ticks;
-        }
-
-        if (!cpuTicks.ContainsKey(rootProcessId)) return null;
+        var processes = Snapshot();
+        if (!processes.ContainsKey(rootProcessId)) return null;
 
         var total = 0L;
-        foreach (var (pid, ticks) in cpuTicks)
-            if (IsInTree(pid, rootProcessId, parents))
-                total += ticks;
+        foreach (var (pid, stat) in processes)
+            if (IsInTree(pid, rootProcessId, processes))
+                total += stat.CpuTicks;
         return TimeSpan.FromSeconds((double)total / TicksPerSecond);
     }
 
-    private static bool IsInTree(int pid, int rootProcessId, IReadOnlyDictionary<int, int> parents)
+    internal readonly record struct Stat(int Parent, long CpuTicks, long StartTicks, long ResidentPages);
+
+    internal static Dictionary<int, Stat> Snapshot()
+    {
+        var processes = new Dictionary<int, Stat>();
+        foreach (var directory in Directory.EnumerateDirectories("/proc"))
+        {
+            if (int.TryParse(Path.GetFileName(directory), NumberStyles.None, CultureInfo.InvariantCulture, out var pid)
+                && TryReadStat(pid, out var stat))
+                processes[pid] = stat;
+        }
+        return processes;
+    }
+
+    private static bool IsInTree(int pid, int rootProcessId, IReadOnlyDictionary<int, Stat> parents)
     {
         // Bounded by the number of sampled processes, so a /proc snapshot that
         // races a re-parent can never spin here.
@@ -104,15 +107,14 @@ public static class ProcessTreeCpu
         {
             if (pid == rootProcessId) return true;
             if (pid <= 1 || !parents.TryGetValue(pid, out var parent)) return false;
-            pid = parent;
+            pid = parent.Parent;
         }
         return false;
     }
 
-    private static bool TryReadStat(int pid, out int parentPid, out long cpuTicks)
+    private static bool TryReadStat(int pid, out Stat reading)
     {
-        parentPid = 0;
-        cpuTicks = 0;
+        reading = default;
         string stat;
         try
         {
@@ -133,8 +135,10 @@ public static class ProcessTreeCpu
             .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         // fields[0] is state (stat field 3), so ppid is fields[1] and
         // utime/stime/cutime/cstime are fields[11..14].
-        if (fields.Length < 15) return false;
-        if (!int.TryParse(fields[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out parentPid))
+        if (fields.Length < 22
+            || !int.TryParse(fields[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var parentPid)
+            || !long.TryParse(fields[19], CultureInfo.InvariantCulture, out var start)
+            || !long.TryParse(fields[21], CultureInfo.InvariantCulture, out var pages))
             return false;
         // Reaped children are charged to their parent's cutime/cstime. Counting
         // those too keeps the total monotone across a fork-heavy build - a shell
@@ -150,7 +154,7 @@ public static class ProcessTreeCpu
                 return false;
             ticks += value;
         }
-        cpuTicks = ticks;
+        reading = new(parentPid, ticks, start, pages);
         return true;
     }
 }

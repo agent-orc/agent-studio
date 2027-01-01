@@ -81,6 +81,32 @@ function byText(host: HTMLElement, selector: string, text: string): HTMLElement 
 }
 
 describe('ImpactedTestsTabComponent', () => {
+  it('retries a failed card search with the same project and key', async () => {
+    const { fixture, http, host } = await setUp(null);
+    const input = host.querySelector<HTMLInputElement>('[data-testid="impacted-tests-search"]')!;
+    input.value = 'AGT-1';
+    input.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    const search = '/api/projects/demo/impacted-tests/cards?search=AGT-1';
+    http.expectOne(search).flush({}, { status: 503, statusText: 'Unavailable' });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not load cards');
+    byText(host, 'button', 'Try again')!.click();
+    fixture.detectChanges();
+    http.expectOne(search).flush(cardList);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(host.querySelector('[role="option"]')?.textContent).toContain('AGT-1');
+    input.focus();
+    fixture.detectChanges();
+    const down = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true });
+    input.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(host.querySelector('[role="option"]'));
+    http.verify();
+  });
+
   it('loads the list only for the picker and keeps the selected key when a read fails', async () => {
     const { fixture, http, host } = await setUp('AGT-1');
     const url = '/api/projects/demo/impacted-tests/cards/AGT-1';
@@ -206,7 +232,7 @@ describe('ImpactedTestsTabComponent', () => {
     fixture.detectChanges();
 
     expect(host.textContent).toContain('1 of 2');
-    expect(host.textContent).toContain('Calculated — the review used 10 min.');
+    expect(host.textContent).toContain('Calculated using a different limit. The review used 10 min.');
     expect(host.textContent).toContain('The review misses the fault');
     http.verify();
   });
@@ -232,6 +258,7 @@ describe('ImpactedTestsTabComponent', () => {
 
     expect(host.textContent).toContain('Studio did not store');
     expect(host.textContent).toContain('From an older review');
+    expect(host.querySelector('[data-testid="impacted-tests-tiles"]')?.textContent).toContain('Unknown');
     http.verify();
   });
 

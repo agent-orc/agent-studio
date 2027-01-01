@@ -4987,15 +4987,20 @@ operator changes cause the step to fail before its writer runs.
   same delivery and brief.
 - The concept pipeline is distinct from the report-only pipeline. It runs on a
   Remote runner (local concept runs are not admitted, see
-  `RemoteExecutionRequirement`) and permits a diff only inside one
-  `docs/<slug>/` directory. Concept delivery integration has one contract
+  `RemoteExecutionRequirement`) and permits one `docs/<slug>/` directory
+  plus its documentation index rows. Concept delivery integration has one contract
   (AGT-3696): the reviewed task-branch merge that every Remote delivery takes
   through `RemoteDeliveryIntegrationCoordinator`. There is no managed
   project-artifact copy of the Dossier. `ConceptDeliveryPostSteps` brackets that
   merge, independent of `ReviewDecisionOrchestrator:Enabled`:
   - Before the merge, Dossier placement fetches the fenced result and requires
-    its diff against the integration line to stay inside exactly one
-    `docs/<slug>/` directory. The diff starts at the merge base of the result
+    its diff against the integration line to stay inside one `docs/<slug>/`
+    directory. The sole exception is adding table rows to `docs/start/README.md`
+    with one link into that directory in the first cell and plain text in the
+    second, for example
+    `| [Dossier](../<slug>/index.html) | Topic |`. Editing or deleting existing
+    rows, adding prose or linking elsewhere fails placement. The refusal
+    names the offending paths. The diff starts at the merge base of the result
     with the whole integration line: the Studio lane, a freshly fetched
     `origin/<branch>`, and the run's recorded base when that line carries it
     (`GitService.ChangedPathsAgainstIntegrationLine`, AGT-3964). The runner
@@ -5071,8 +5076,9 @@ operator changes cause the step to fail before its writer runs.
   section and log markers. Its implementation convention requires one
   `implementationTasks` entry per independently reviewable slice, never one
   open-ended all-recommendations entry. The concept pipeline runs no code
-  aspects. A Remote Review diff confined to one `docs/<slug>/` Dossier runs
-  the read-only `aspect-concept-fit` check and skips repository dependency
+  aspects. A Remote Review diff confined to one `docs/<slug>/` Dossier and
+  any permitted index rows runs the read-only `aspect-concept-fit` check
+  and skips repository dependency
   preparation, build, test, and lint with a recorded reason (AGT-3698).
   Diffs outside that shape retain ordinary verification and are refused by
   Dossier placement before integration. The project pipeline-step setting controls

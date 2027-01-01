@@ -13,6 +13,22 @@ public sealed class TeamDefinitionValidatorTests
     private static readonly TeamScope Scope = new("ws-default", "PROJ-001");
     private static readonly TeamDefinition Team = new(1, ["cost", "lead", "reviewer"], [], []);
 
+    [Fact]
+    public void Owner_templates_and_team_data_reject_required_skill_declarations()
+    {
+        const string skills = """[{"kind":"role-knowledge","id":"studio/example","version":"^1.0.0","required":true}]""";
+        var template = ShippedTeamTemplates.Find(new("shipped-software-product", 1))!;
+        var json = JsonSerializer.SerializeToNode(template, TeamDefinition.Json)!;
+        json["shape"]!["members"]![0]!["settings"]!["skills"] = System.Text.Json.Nodes.JsonNode.Parse(skills);
+        var error = new TeamTemplateValidator().Error(TeamTemplate.PathFor(template.Reference), json.ToJsonString());
+        Assert.Contains("skills", error);
+
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var team = JsonSerializer.SerializeToNode(Team, TeamDefinition.Json)!;
+        team["skills"] = System.Text.Json.Nodes.JsonNode.Parse(skills);
+        Assert.Contains("skills", new TeamDefinitionValidator(services).Error(Scope.Path, team.ToJsonString()));
+    }
+
     [Theory]
     [InlineData(TeamRelation.ReportsTo)]
     [InlineData(TeamRelation.EscalatesTo)]

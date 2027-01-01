@@ -592,6 +592,9 @@ public sealed class RecoveryWorkflow(TaskServerStore store, TaskServerOptions op
     /// <summary>Test seam for a copy interrupted after it has created destination files.</summary>
     internal Action<string>? AfterCopiedFile { get; init; }
 
+    /// <summary>Test seam: runs after the receipt replacement is staged and flushed, before it is committed.</summary>
+    internal Action? AfterReceiptStaged { get; init; }
+
     /// <summary>
     /// Re-enrols a client and delivers the new credential to <paramref name="credentialPath"/>. The credential
     /// copies a prior file to an owner-only backup first, then writes and flushes the new credential to an
@@ -801,9 +804,31 @@ public sealed class RecoveryWorkflow(TaskServerStore store, TaskServerOptions op
            && manifest.ColdEvidence.Payloads.All(item => item is { RelativePath: not null, Sha256: not null }
                                                           && item.RelativePath.StartsWith("cold/", StringComparison.Ordinal));
 
+    // Written through a temp file, flushed, and committed with an atomic rename so a crash between
+    // staging and commit can never leave a truncated receipt on disk: ReadReceiptAsync would otherwise
+    // throw on every call afterward, permanently blocking fence/resume/re-enrol until an operator
+    // repairs the file by hand.
     private async Task WriteReceiptAsync(RecoveryRestoreReceipt receipt, CancellationToken ct)
-        => await File.WriteAllTextAsync(Path.Combine(store.DataDirectory, RecoveryRestoreReceipt.FileName),
-            JsonSerializer.Serialize(receipt, RecoveryJson.Options) + Environment.NewLine, ct);
+    {
+        var path = Path.Combine(store.DataDirectory, RecoveryRestoreReceipt.FileName);
+        var staging = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(receipt, RecoveryJson.Options) + Environment.NewLine);
+            await using (var stream = new FileStream(staging, FileMode.CreateNew, FileAccess.Write,
+                             FileShare.None, 4096, FileOptions.Asynchronous))
+            {
+                await stream.WriteAsync(bytes, ct);
+                stream.Flush(flushToDisk: true);
+            }
+            AfterReceiptStaged?.Invoke();
+            File.Move(staging, path, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(staging);
+        }
+    }
 
     private static RecoveryIdentityComparison Compare(string subject, string expected, string actual)
         => new(subject, expected, actual, string.Equals(expected, actual, StringComparison.Ordinal));

@@ -5,6 +5,7 @@ using AgentStudio.Cli;
 using AgentStudio.Pipeline;
 using AgentStudio.Projects;
 using AgentStudio.Runner;
+using AgentStudio.RunnerProtocol;
 
 namespace AgentStudio.Tasks;
 
@@ -183,7 +184,9 @@ public sealed class TaskLiveStatusProjection(
                 Kind = "runner",
                 State = TaskLiveQueueStates.CapacityWait,
                 ReasonCode = wait.Reason,
-                Reason = CapacityWaitSentence(wait.Reason),
+                Reason = wait.Reason == RunCapacityWaitReasons.CodexSignInBusy
+                    ? CodexWaitSentence(job, authority!, nowUtc)
+                    : CapacityWaitSentence(wait.Reason),
                 Since = wait.SinceUtc,
             };
 
@@ -220,9 +223,25 @@ public sealed class TaskLiveStatusProjection(
             && run.State == AttemptLifecycleState.Leased && run.Lease.ExpiresAt > nowUtc
             ? run.Lease.CapacityWait : null;
 
+    private string CodexWaitSentence(TaskInfo job, BoardAuthoritySnapshot authority, DateTime nowUtc)
+    {
+        var runs = authority.Runs!;
+        var own = runs[TaskIdentity.AuthorityKey(job)].Lease;
+        var host = reviewExecutors.HostIdOf(own.ExecutorId) ?? own.HostId;
+        bool OnHost(string? executor, string? fallback)
+            => string.Equals(executor is null ? fallback : reviewExecutors.HostIdOf(executor) ?? fallback,
+                host, StringComparison.OrdinalIgnoreCase);
+        var coding = runs.Values.Count(run => run.State == AttemptLifecycleState.Leased && run.Lease.ExpiresAt > nowUtc
+            && run.Lease.CapacityWait is null && run.Lease.SignInPool == CliTypes.Codex
+            && OnHost(run.Lease.ExecutorId, run.Lease.HostId));
+        var reviews = authority.Reviews.Values.Where(review => review.State == AttemptLifecycleState.Leased
+            && review.LeaseExpiresAt > nowUtc && review.CodexPlaces > 0 && OnHost(review.ExecutorId, review.HostId))
+            .Sum(review => (long)review.CodexPlaces);
+        return "All places for Codex sign-ins on this host are in use. " + CodexSignInGate.Breakdown(host, coding, reviews);
+    }
+
     private static string CapacityWaitSentence(string reason) => reason switch
     {
-        RunCapacityWaitReasons.CodexSignInBusy => "All places for Codex sign-ins on this host are in use.",
         RunCapacityWaitReasons.CodexSignInRequired => "No Codex sign-in on this host is valid.",
         RunCapacityWaitReasons.ClaudeParallelCap => "The host runs its maximum number of Claude processes.",
         _ => $"The host has no free sign-in ({reason}).",
