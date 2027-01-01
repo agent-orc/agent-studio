@@ -7,7 +7,9 @@ import { describe, expect, it } from 'vitest';
 import { CodexGuideComponent } from './codex-guide';
 
 describe('CodexGuideComponent', () => {
-  async function render(inUse: number | null, used: number | null, rate: number | null, empty = false) {
+  async function render(inUse: number | null, used: number | null, rate: number | null,
+    host: { validSignIns: number | null; hostSlotsInForce: number | null } | null = { validSignIns: 2, hostSlotsInForce: 5 },
+  ) {
     TestBed.configureTestingModule({
       imports: [CodexGuideComponent], providers: [provideHttpClient(), provideHttpClientTesting(),
         { provide: READ_CODING_CAPACITY, useValue: () => of(new Map()) }],
@@ -16,7 +18,7 @@ describe('CodexGuideComponent', () => {
     const http = TestBed.inject(HttpTestingController);
     http.expectOne('/api/cli/quota/codex-runs-per-sign-in').flush({
       recommended: 3, minLimit: 1, maxLimit: 6,
-      hosts: empty ? [] : [{ displayName: 'Maple', hostname: 'maple', validSignIns: 2, placesInUse: inUse, hostSlotsInForce: 5 }],
+      hosts: host ? [{ displayName: 'Maple', hostname: 'maple', placesInUse: inUse, ...host }] : [],
     });
     http.expectOne(req => req.url === '/api/cli/quota/history' && req.params.get('cli') === 'codex').flush({
       windows: [{ kind: 'session' }, { kind: 'weekly', forecast: { ratePctPerHour: rate, currentPct: used } }],
@@ -25,6 +27,16 @@ describe('CodexGuideComponent', () => {
     http.verify();
     return fixture;
   }
+
+  it.each([
+    [1, null, 'Unknown cards Host slots missing'],
+    [null, 5, 'Unknown cards Sign-in count missing'],
+    [null, null, 'Unknown cards'],
+  ] as const)('explains unknown capacity once for %s sign-ins and %s slots', async (validSignIns, hostSlotsInForce, expected) => {
+    const fixture = await render(2, 60, 4, { validSignIns, hostSlotsInForce });
+    const result = fixture.nativeElement.querySelector('.host > div:last-child');
+    expect(result.textContent.trim()).toBe(expected);
+  });
 
   it('scales weekly readings by occupied places, including reviews', async () => {
     const fixture = await render(2, 60, 4);
@@ -46,7 +58,7 @@ describe('CodexGuideComponent', () => {
     });
 
   it('uses a five-slot example when the installation is empty', async () => {
-    const fixture = await render(null, null, null, true);
+    const fixture = await render(null, null, null, null);
     expect(fixture.nativeElement.textContent).toContain('example host');
     expect(fixture.componentInstance.rows()[0]).toMatchObject({ slots: 5, places: 3, runs: 3 });
   });

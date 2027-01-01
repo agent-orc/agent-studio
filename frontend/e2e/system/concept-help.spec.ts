@@ -65,6 +65,7 @@ async function assertConceptHelp(
 ) {
   const trigger = page.getByTestId(`concept-help-trigger-${concept}`);
   await expect(trigger).toBeVisible();
+  await expect(trigger).toHaveCSS('border-radius', '4px');
   await trigger.click();
 
   const popover = page.getByTestId(`concept-help-popover-${concept}`);
