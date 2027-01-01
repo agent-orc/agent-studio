@@ -2,13 +2,14 @@ using AgentStudio.Security;
 
 namespace AgentStudio.Deploy;
 
-public sealed record DeployReporterTokenRequest(string? Name, DateTime? ExpiresAt);
+/// <param name="Scopes">Absent for a token that reports deploys, or <c>["quick"]</c> (AGT-5570).</param>
+public sealed record DeployReporterTokenRequest(string? Name, DateTime? ExpiresAt, IReadOnlyList<string>? Scopes = null);
 
 public sealed record DeployReporterTokenResponse(string Id, string Name, IReadOnlyList<string> Scopes, DateTime CreatedAt,
     string? CreatedBy, DateTime? ExpiresAt, DateTime? LastUsedAt, DateTime? RevokedAt)
 {
     public static DeployReporterTokenResponse From(DeployReporterToken token)
-        => new(token.Id, token.Name, [DeployReporterScopes.Report], token.CreatedAt, token.CreatedBy, token.ExpiresAt,
+        => new(token.Id, token.Name, [DeployReporterScopes.Of(token)], token.CreatedAt, token.CreatedBy, token.ExpiresAt,
             token.LastUsedAt, token.RevokedAt);
 }
 
@@ -39,12 +40,17 @@ public static class InstanceDeployEndpoints
                 ? Respond(instance.ReportStep(runId, stepName, request)) : Unauthorized());
 
         app.MapPost(RunsPath + "/{runId}/finish", (HttpContext context, string runId,
-            InstanceDeployFinishRequest request, InstanceDeployService instance, AccessSecurityStore security) =>
-            Reporter(context, security) is not null
-                ? Respond(instance.Finish(runId, request)) : Unauthorized());
+            InstanceDeployFinishRequest request, InstanceDeployService instance, AccessSecurityStore security,
+            DeployRecordStore records) =>
+        {
+            if (Reporter(context, security) is null) return Unauthorized();
+            var result = instance.Finish(runId, request);
+            if (result.Kind == DeployOutcomeKind.Ok) instance.RecordFinishedRuns(records, runId);
+            return Respond(result);
+        });
 
-        app.MapGet("/api/projects/{projectName}/deploy/instance", (string projectName, InstanceDeployService instance) =>
-            instance.View(projectName) is { } view ? Results.Ok(view)
+        app.MapGet("/api/projects/{projectName}/deploy/instance", (HttpContext context, string projectName, InstanceDeployService instance) =>
+            instance.View(projectName) is { } view ? Results.Ok(view with { Promotion = PromotionView(context, projectName) })
                 : Results.NotFound(new { error = $"'{projectName}' is not the source project of this Studio instance." }));
 
         var tokens = app.MapGroup("/api/instance/deploy/reporter-tokens");
@@ -55,7 +61,7 @@ public static class InstanceDeployEndpoints
             try
             {
                 var actor = (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User.Id;
-                var (token, secret) = security.CreateDeployReporterToken(request?.Name, request?.ExpiresAt, actor);
+                var (token, secret) = security.CreateDeployReporterToken(request?.Name, request?.ExpiresAt, actor, request?.Scopes);
                 return Results.Ok(new DeployReporterTokenCreatedResponse(DeployReporterTokenResponse.From(token), secret));
             }
             catch (SecurityOperationException ex)
@@ -65,6 +71,17 @@ public static class InstanceDeployEndpoints
         });
         tokens.MapDelete("/{tokenId}", (string tokenId, AccessSecurityStore security) =>
             security.RevokeDeployReporterToken(tokenId) ? Results.NoContent() : Results.NotFound());
+    }
+
+    private static ProdPromotionView? PromotionView(HttpContext context, string project)
+    {
+        if (!ProdPromotionEndpoints.Enabled(context)
+            || context.RequestServices.GetService<ProdPromotionService>()?.View(project) is not { } view) return null;
+        return view with
+        {
+            CanManageHold = AgentStudio.DecisionRecords.StudioDecisionContext.Owner(context,
+                context.RequestServices.GetRequiredService<AccessSecurityStore>()) is not null,
+        };
     }
 
     /// <summary>Report routes the access middleware leaves to <see cref="Reporter"/>.</summary>
@@ -82,12 +99,15 @@ public static class InstanceDeployEndpoints
         };
     }
 
-    private static DeployReporterPrincipal? Reporter(HttpContext context, AccessSecurityStore security)
+    /// <summary>The token of the request, or null when it is missing, invalid or made for another use.</summary>
+    internal static DeployReporterPrincipal? Reporter(HttpContext context, AccessSecurityStore security,
+        string scope = DeployReporterScopes.Report)
     {
         var header = context.Request.Headers.Authorization.FirstOrDefault();
         const string scheme = "Bearer ";
         return header is not null && header.StartsWith(scheme, StringComparison.OrdinalIgnoreCase)
-            ? security.AuthenticateDeployReporter(header[scheme.Length..].Trim()) : null;
+            && security.AuthenticateDeployReporter(header[scheme.Length..].Trim()) is { } reporter
+            && reporter.Scope == scope ? reporter : null;
     }
 
     private static IResult Unauthorized()

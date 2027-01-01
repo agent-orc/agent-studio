@@ -129,6 +129,49 @@ public sealed class BranchRetentionPolicyTests
             BranchRetentionPolicy.Evaluate(facts, Now, TimeSpan.FromDays(7)));
     }
 
+    [Theory]
+    [InlineData(0, false, false, null, true, BranchRetentionDecision.Delete)]
+    [InlineData(40, true, true, true, false, BranchRetentionDecision.ResultRefPending)]
+    [InlineData(39, false, true, true, false, BranchRetentionDecision.ResultRefTooYoung)]
+    [InlineData(40, false, true, true, false, BranchRetentionDecision.ResultRefAged)]
+    [InlineData(79, false, false, false, false, BranchRetentionDecision.OrphanResultRefTooYoung)]
+    [InlineData(80, false, false, false, false, BranchRetentionDecision.OrphanResultRefAged)]
+    [InlineData(400, false, false, true, false, BranchRetentionDecision.ResultRefTaskNotTerminal)]
+    public void Evaluate_SweepResultsUseIntegrationOwnershipAndProjectWindows(
+        int age, bool latestPending, bool terminal, bool? resolved, bool inIntegration, BranchRetentionDecision expected)
+    {
+        var facts = EligibleFacts() with
+        {
+            Branch = "agent-studio/results/attempt1/fence-1/abc123",
+            Namespace = BranchNamespace.ResultsRef,
+            TipCommittedAtUtc = Now.AddDays(-age),
+            MergedIntoDevelop = inIntegration,
+            MergedIntoMain = false,
+            MergedIntoIntegrationBranch = inIntegration,
+            IntegrationBranch = "develop",
+            TaskResolved = resolved,
+            IsTaskTerminal = terminal,
+            LatestDeliveryPending = latestPending,
+        };
+
+        var windows = new BranchRetentionWindows(ResultDays: 40, AbandonedDays: 80);
+        Assert.Equal(expected, BranchRetentionPolicy.Evaluate(facts, Now, windows));
+    }
+
+    [Fact]
+    public void Evaluate_AnOldTaskRefInTheOnlyIntegrationLineIsEligible()
+    {
+        var facts = EligibleFacts() with
+        {
+            DevelopAvailable = false,
+            MergedIntoDevelop = false,
+            IntegrationBranch = "main",
+            MergedIntoIntegrationBranch = true,
+        };
+
+        Assert.Equal(BranchRetentionDecision.Delete, BranchRetentionPolicy.Evaluate(facts, Now, TimeSpan.FromDays(7)));
+    }
+
     [Fact]
     public void Evaluate_DeletesSalvageRefWhenTaskTerminalAndTipInMain()
     {

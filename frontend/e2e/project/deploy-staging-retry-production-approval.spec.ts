@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { ownerWithSecondFactor } from '../helpers/step-up';
 import { setTheme } from '../helpers/theme';
 
 /**
@@ -56,9 +57,9 @@ async function signInOwner(page: Page): Promise<void> {
 
 /** A runner credential with the release scope, the identity the gate posts releases with. */
 async function releaseCredential(page: Page): Promise<string> {
-  const enrollment = await page.request.post('/api/auth/runner-enrollments', {
-    headers: { 'X-Client-Id': 'local-default' }, data: { name: 'deploy-e2e-gate', scopes: ['runner.release'] },
-  });
+  const { confirmed } = await ownerWithSecondFactor(page.request, { 'X-Client-Id': 'local-default' });
+  const enrollment = await confirmed('runner-enrollment.create', '/api/auth/runner-enrollments',
+    { name: 'deploy-e2e-gate', scopes: ['runner.release'] });
   expect(enrollment.ok(), `${enrollment.status()}: ${await enrollment.text()}`).toBe(true);
   const { enrollmentCode } = await enrollment.json() as { enrollmentCode: string };
   const issued = await page.request.post('/api/auth/runner-enroll', {

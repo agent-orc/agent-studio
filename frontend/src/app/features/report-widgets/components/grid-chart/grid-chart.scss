@@ -1,0 +1,28 @@
+@use '../chart';
+
+:host { @include chart.host; }
+@include chart.point;
+
+.squares {
+  display: grid;
+  grid-template-columns: repeat(36, minmax(0, 1fr));
+  gap: calc(var(--studio-spacing-1) * 0.375);
+
+  i {
+    aspect-ratio: 1;
+    border-radius: 1px;
+    background: var(--studio-chart-data);
+  }
+
+  .open { background: var(--studio-chart-watch); }
+}
+
+.squares--large {
+  grid-template-columns: repeat(25, minmax(0, 1fr));
+  gap: calc(var(--studio-spacing-1) * 0.75);
+  max-width: 430px;
+
+  i { border-radius: 2px; }
+}
+
+.scale { margin: var(--studio-spacing-1) 0 0; }

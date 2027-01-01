@@ -258,7 +258,7 @@ public sealed partial class AccessSecurityStore
             if (!AllowedSessionLifetimes(next, agent, signIn.BindingKind).Contains(hours))
                 throw new SecurityOperationException(400, "invalid-lifetime", "The lifetime exceeds the current session limits.");
             DateTime? chosenEnd = hours == 0 ? null : now.AddHours(hours);
-            ConsumeStepUpLocked(next, owner, "Verify a second factor before confirming a terminal sign-in.");
+            ConsumeStepUpLocked(next, owner, StepUpActions.OperatorSignInConfirm, "Verify a second factor before confirming a terminal sign-in.");
 
             var devices = agent.Devices ?? [];
             var known = devices.FirstOrDefault(device => device.KeyThumbprint == (signIn.DeviceKeyThumbprint ?? signIn.KeyThumbprint)
@@ -430,7 +430,7 @@ public sealed partial class AccessSecurityStore
 
     // --- Lookup, expiry and limits -------------------------------------------
 
-    private static bool IsOpenSignIn(OperatorSignIn signIn)
+    internal static bool IsOpenSignIn(OperatorSignIn signIn)
         => signIn.State is OperatorSignInStates.Pending or OperatorSignInStates.Confirmed;
 
     /// <summary>

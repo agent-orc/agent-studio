@@ -15,6 +15,9 @@ and the binding lease contract in
 the Runner API surface added by RM-3 (fenced lease) and RM-4 (log + artifact
 upload).
 
+The gate host reverse SSH tunnel to the Studio server is covered in the
+[gate host link setup](gate-host-link.md).
+
 ## Credential inventory and rotation plans (WI-1)
 
 After updating Studio and Task Server, open Settings > Credentials. Check the
@@ -57,16 +60,38 @@ rotation are outside WI-1.
 
 Deploy the updated Task Server and Studio before updating coding and review
 role images on execution hosts. Both adapters in `agent-host` can claim one quota
-probe lease per provider subscription from the Task Server. It reads Claude
-`/usage` and Codex `/status` under its own service account and reports parsed
-windows only. The Task Server keeps the last reading for 600 seconds. Other
-hosts with a healthy sign-in take over when the lease expires or a probe fails.
+probe lease per provider subscription from the Task Server. It reads the usage
+under its own service account and reports parsed windows only. For Claude it sends
+one short request with a configured Claude model (haiku first, then sonnet) and
+reads the `rate_limit_event` line of the answer, so a token from
+`claude setup-token` is enough. This request uses a little of the subscription.
+The host opens the Claude `/usage` window only when a successful answer has no
+usage numbers or no Claude model is configured. If the request fails or takes
+longer than 45 seconds, the host logs and reports
+`The usage request got no answer.` For Codex it reads `/status`.
+A successful reading counts as fresh for admission for 600 seconds
+from its observation by default, and for 2,700 seconds when every window reports
+a percentage below 70. A failed probe leaves that reading valid until its own
+end; `GET /api/v1/quota/readings` reports the failed try in `probeFailedAt`,
+`probeError` and `probeFailedHostId`, and `error` is set only without a good
+reading. The host logs one line per successful reading, for example
+`host quota claude (CLI 2.1.354): week 12 %, five hours 31 %`. Other hosts with a healthy sign-in take over
+when the lease expires or a probe fails.
 Gate, post, and integration role images do not need this change.
 
 The authenticated host channel uses `POST /api/v1/runners/{runnerId}/quota/claim`
 with `instanceId`, `provider`, and a SHA-256 `subscriptionKey`. A granted claim
 returns a `probeId` and the Task Server's canonical `subscriptionKey` for
 [quota grouping](../../system/domains/runner.md#native-provider-account-bindings-agt-4401).
+A healthy host can claim a refresh when the reading reaches 450 seconds of age
+with the default TTL. The 150-second lead allows for the 90-second probe lease,
+one 30-second Studio sync interval, and scheduling slack. Before the refresh window
+opens, the claim returns `granted: false`, `reason: "Subscription reading is fresh."`,
+the cached `reading`, and `nextAt` set to the opening time (observation time plus
+TTL minus 150 seconds). The host uses `nextAt` to shorten its usual 30-second
+poll interval for that provider. Hosts that poll on a fixed cadence can use
+the refresh window with the same claim request.
+
 The same runner submits `PUT /api/v1/runners/{runnerId}/quota/report` with that
 `probeId`, the same `instanceId` and `provider`, and the exact
 `subscriptionKey` from the original claim request. Use the original request key
@@ -75,12 +100,12 @@ mismatched key returns HTTP 409 (`quota-report-rejected`). Task Server stores
 the reading under the canonical key.
 
 The report includes the actual `observedAt` and either the parsed quota
-reading (CLI version, plan, window labels, used percentages and reset times)
+reading (CLI version, plan, window labels, used percentages and reset times; the plan is
+empty when the reading comes from a Claude request)
 or a short error. The route requires the matching runner identity and provider
-capability; read-only keys cannot report. The 90-second probe lease
-prevents concurrent reads, and the 600-second reading TTL prevents a probe per
-host. Studio reads the Task Server's parsed readings through its internal
-`GET /api/v1/quota/readings` sync. No terminal transcript, token or account
+capability; read-only keys cannot report. Each subscription has one active
+probe lease. Studio pulls the Task Server's parsed readings every 30 seconds
+through its internal `GET /api/v1/quota/readings` sync. No terminal transcript, token or account
 secret is part of the wire contract.
 
 An older coding or review host keeps its existing claim and execution behavior.
@@ -784,7 +809,7 @@ Ubuntu LTS. Install the runtime the runner and the agent CLIs need:
 sudo apt-get update && sudo apt-get install -y git curl build-essential
 # dotnet 10 SDK (or runtime) and node 22 via the usual channels, then:
 sudo npm install --global --prefix /usr/local \
-  @anthropic-ai/claude-code@2.1.332 @openai/codex@0.172.0
+  @anthropic-ai/claude-code@2.1.354 @openai/codex@0.177.4
 npx playwright install --with-deps chromium
 ```
 
@@ -829,7 +854,7 @@ target after applying the file.
 ### CLI version policy and managed updates
 
 The Task Server release owns pinned targets for Codex CLI and Claude Code. The
-defaults for this release are Codex CLI `0.172.0` and Claude Code `2.1.332`.
+defaults for this release are Codex CLI `0.177.4` and Claude Code `2.1.354`.
 Each Coding and Review daemon reports the installed version, resolved path, and
 check timestamp through the same capability probe. Execution Hosts shows the
 age of that observation. A yellow **Update due** chip means the installed
@@ -854,7 +879,7 @@ Execution Hosts and verify that Coding and Review both show zero active slots.
 Then, from a root-owned SSH session, run exactly the release-pinned helper:
 
 ```bash
-sudo /usr/local/sbin/agent-runner-deploy update-clis 0.172.0 2.1.332
+sudo /usr/local/sbin/agent-runner-deploy update-clis 0.177.4 2.1.354
 sudo systemctl status agent-runner.service agent-runner-review.service --no-pager
 sudo journalctl -t agent-runner-deploy -n 20 --no-pager
 ```
@@ -865,7 +890,7 @@ assets first. If that is impossible during an incident, the historical root-SSH
 fallback is the following pinned global install:
 
 ```bash
-sudo npm install --global @openai/codex@0.172.0 @anthropic-ai/claude-code@2.1.332
+sudo npm install --global @openai/codex@0.177.4 @anthropic-ai/claude-code@2.1.354
 sudo -u agent-runner codex --version
 sudo -u agent-runner claude --version
 sudo systemctl restart agent-runner.service agent-runner-review.service
@@ -1254,6 +1279,15 @@ counter change, replacement failure, or inactive unit makes the command fail
 and prints the previous release id plus an operator rollback one-liner. The
 failed release remains immutable for investigation.
 
+Two more commands serve [`studio-deploy`](studio-deploy.md#runner-hosts), which
+closes the host in Studio first. Both need the publisher approval of the release
+and skip the completion check, because a closed host gets no work:
+
+| Command | Effect |
+|---|---|
+| `agent-runner-deploy --closed-host <publish-directory>` | Copies the directory to `/var/lib/agent-runner/deploy/closed-host-upload`, drains Review and promotes the copy. The normal incoming directory stays untouched. Fails with `stop-timed-out:<unit>` when the old Coding process needs more than 90 seconds to stop. |
+| `agent-runner-deploy activate <release-id>` | Selects a release that is already installed, for example the last one after a failed promotion, and restarts both services. Also ends a crash loop. It has no busy-slot guard, so close the host and wait until it is idle first. |
+
 ### Release approval migration
 
 Existing hosts need approvals for the active release and each retained rollback
@@ -1351,6 +1385,8 @@ identity values such as `RUNNER_ID=example-runner` are not renamed.
 | `RUNNER_SERVER_URL` | `--server` | `http://localhost:5030` | Task Server base URL (or the tunnelled address). |
 | `RUNNER_POST_MERGE_STATE_URL` | `--post-merge-state-url` | `RUNNER_SERVER_URL` | Studio API URL for T3 containment facts. Set it when the integration host connects directly to the Task Server. |
 | `RUNNER_POST_MERGE_ENABLED` | `--post-merge` | `true` | Set to `false` in a coding role to keep after-merge claims off that role. |
+| `RUNNER_POST_MERGE_MAX_LOAD_PER_CORE` | `--post-merge-max-load-per-core` | `0.5` | Load per core up to which an after-merge check starts on this host, from 0.1 to 4.0. Another value stops the start. The coverage run keeps `COVERAGE_RUN_MAX_LOAD_PER_CORE`. |
+| `RUNNER_POST_MERGE_DEDICATED` | `--post-merge-dedicated` | `false` | Set to `true` to set this coding host aside for after-merge checks. Other hosts leave the windows to it while it asks for them. See [dedicated host](#post-merge-develop-checks). |
 | `RUNNER_ID` | `--runner-id` | `agent-runner-<host>` | Stable lease owner identity. Fencing is per task, not per pid. |
 | `RUNNER_NAME` | `--runner-name` | `example-runner` | Board-facing runner/project name. |
 | `RUNNER_CLIENT_ID` | `--client-id` | (none) | Optional attribution label. It is not authentication and grants no access. |
@@ -1372,12 +1408,12 @@ identity values such as `RUNNER_ID=example-runner` are not renamed.
 | `RUNNER_REVIEW_TOOL_STEP_PARALLELISM` | `--review-tool-step-parallelism` | `3` | Tool steps (build, test, lint) one Remote Review attempt runs at the same time when its plan marks them independent (AGT-4654). Also capped by the test-envelope cores and by four lanes. `1` restores the serial loop. See [Tool steps side by side](../../system/domains/review.md#tool-steps-side-by-side-agt-4654). |
 | `RUNNER_REVIEW_ASPECT_PARALLELISM` | `--review-aspect-parallelism` | `4` | Agent review aspects one Remote Review attempt runs at the same time, after its tool commands have finished (AGT-3424). `1` runs them serially; values above `4` are capped at `4`. The aspects share the attempt's review slot, so this does not admit more attempts. See [Aspect execution within one attempt](../../system/domains/review.md#aspect-execution-within-one-attempt-agt-3424). |
 | `RUNNER_STATE_DIR` | `--state-dir` | `$RUNNER_WORKDIR/.runner-state` | Durable slot, attempt, PID, worker result, and file-backed output state used for planned restart reattachment. Keep it on persistent local storage. The daemon removes this variable and its `AGENT_HOST_STATE_DIR` alias from coding and review child processes. |
-| `AGENT_STUDIO_CLEAN_CONTEXT_ROOT` | none | `$XDG_STATE_HOME/agent-studio/clean-context` or `~/.local/state/agent-studio/clean-context` | Persistent non-temporary root for task-isolated Claude and Codex homes. Keep it on host-local storage. The same task reuses its marker-validated home across attempts and daemon restarts; inactive homes expire after seven days. |
+| `AGENT_STUDIO_CLEAN_CONTEXT_ROOT` | none | `$XDG_STATE_HOME/agent-studio/clean-context` or `~/.local/state/agent-studio/clean-context` | Persistent non-temporary root for task-isolated Claude and Codex homes. Keep it on host-local storage. The same task reuses its marker-validated home across attempts and daemon restarts; inactive homes and their transcripts expire after 90 days, including homes for completed or archived cards. |
 | `RUNNER_CLI_TYPE` | `--cli-type` | `claude` | Default coding provider. Accepted values are `claude` and `codex`; a card-level typed run spec may select either available provider. |
 | `RUNNER_CLAUDE_CLI_BIN` | `--claude-cli` | `claude` | Claude binary used for Claude-pinned cards when the primary CLI is Codex. The native setup flow writes the discovered path. |
 | `RUNNER_CODEX_CLI_BIN` | `--codex-cli` | `codex` | Codex binary used for Codex-pinned cards and the GPT-only project chat path when the primary CLI is Claude. The native setup flow writes the discovered path. |
 | `RUNNER_CODEX_IMAGE_TASKS` | | Empty | Comma-separated task keys or `*` that opt detached Codex coding launches into image generation. [Tool group settings](../../system/domains/cli.md#tool-groups-in-detached-codex-coding-runs). |
-| `RUNNER_CODEX_WEB_TASKS` | | Empty | Comma-separated task keys or `*` that opt detached Codex coding launches into web search. [Tool group settings](../../system/domains/cli.md#tool-groups-in-detached-codex-coding-runs). |
+| `RUNNER_CODEX_WEB_TASKS` | | Empty | Comma-separated task keys or `*` that opt detached Codex coding launches into web search, for claims taken directly from Task Server and for direct starts with `--task`. For Studio claims the card's `allowWebAccess` decides once this host runs a runner that enforces it; an older runner still reads this list too. [What decides the web search of Codex](../../system/domains/cli.md#rollout-of-the-web-access-level). |
 | `RUNNER_REPOSITORY_KEY_FILE` | none | (none) | Owner-only file with this host's key for fetching GitHub App repository tokens in the local profile. See [GitHub App](github-app.md). A networked host needs none. |
 | `RUNNER_AUTH_TOKEN_FILE` | `--auth-token-file` | (none on loopback) | Protected file containing the owner-enrolled Runner service credential. Used for bearer mode and initial certificate issuance. |
 | `RUNNER_HOST_CERTIFICATE_FILE` | `--host-certificate-file` | (unset) | Enable [mutual TLS](networked-task-server.md#host-identity-with-mutual-tls-wi-7) with an absolute owner-only PEM path outside the work and state directories. The runner renews from half-life. |
@@ -1385,6 +1421,8 @@ identity values such as `RUNNER_ID=example-runner` are not renamed.
 | `RUNNER_TTL_SECONDS` | `--ttl` | `900` | Requested lease TTL; the server clamps it. The default grants a bounded 15-minute authority window so an already-claimed run can survive ten minutes of transport loss. |
 | `RUNNER_HEARTBEAT_SECONDS` | | `30` | Renew cadence, kept below the TTL. |
 | `RUNNER_RUN_TIMEOUT_SECONDS` | none | `86400` (24 hours) | Host fallback for a normal coding CLI launch when the claim supplies no run timeout. See [Coding time limits](#coding-time-limits). |
+| `RUNNER_CHAT_SESSIONS` | `--chat-sessions` | on | Project chat turns run in one open Claude Code or Codex session per conversation (AGT-5167); `0` or `false` keeps one CLI process per turn. A turn that gets no session runs one-shot. |
+| `RUNNER_CHAT_MAX_OPEN_SESSIONS` | none | `8` | Chat sessions this host keeps open at most. Each holds one CLI process and one `project-chat-<n>` checkout until it is idle for 15 minutes. |
 | `RUNNER_MODEL_ACCEPTANCE_PROBE_TIMEOUT_SECONDS` | env only | `120` | Deadline for each coding or review model acceptance probe, in seconds. Positive integers are capped at `600`. A timeout stops the probe tree and records an inconclusive result that expires after ten minutes. |
 | `RUNNER_MAX_PARALLELISM` | `--max-parallelism` | `2` | Bootstrap slot ceiling for both roles. Neither role uses it as the live control any more. Coding is bounded by the centrally managed Execution Hosts ceiling; since AGT-2820 Review adopts the review plane's own `RoleMaxParallelism` recommendation from the minutely capability advertisement and falls back to this value only until the first advertisement is answered. Managed hosts accept only values 1 through 6 through the sanctioned role-config command below. |
 | `RUNNER_COMMAND_SILENCE_WATCHDOG_SECONDS` | none | `600` | Review output silence window in seconds. `0` selects the 600-second fallback. The window applies only when it is shorter than the effective command budget. See [Review command watchdogs](#review-command-watchdogs). |
@@ -1392,7 +1430,7 @@ identity values such as `RUNNER_ID=example-runner` are not renamed.
 | `RUNNER_SERVER_REQUEST_TIMEOUT_SECONDS` | `--server-request-timeout-seconds` | `60` | Hard deadline for every Task Server HTTP request, including capability advertisement and worker-loss release. |
 | `RUNNER_GIT_NETWORK_TIMEOUT_SECONDS` | none | `120` | Per-command deadline for runner-owned Git clone, fetch, remote ref lookup, and push. |
 | `RUNNER_GIT_LOCAL_TIMEOUT_SECONDS` | none | `45` | Deadline for each local Git command, stale-lock check, and shared-repository gate wait. |
-| `RUNNER_GIT_CLEANUP_TIMEOUT_SECONDS` | none | `60` | Independent budget for stopped-work salvage and probe cleanup, including their termination allowance. |
+| `RUNNER_GIT_CLEANUP_TIMEOUT_SECONDS` | none | `60` | Independent budget for stopped-work salvage and probe cleanup, including their termination allowance. Deleting the folder after the result is verified has its own fixed budget of 5 minutes. |
 | `RUNNER_GIT_TERMINATION_TIMEOUT_SECONDS` | none | `3` | Maximum wait to kill Git and drain its output, capped at one quarter of the cleanup budget. |
 | `RUNNER_IDLE_WATCHDOG_MINUTES` | `--idle-watchdog-minutes` | `5` | A daemon with no active slots exits after this long without starting a claim poll. The fatal journal line is followed by a service-manager restart. |
 | `RUNNER_PROVIDER_UNKNOWN_LIMIT_MINUTES` | env only | `60` | Coding and review provider-auth caches release a limit with no reset time after this many minutes since the latest limit observation. Positive integers only; invalid values use the default. Recovery advertises `ready` with `unverified` health and logs `provider-auth recovered provider=... after=...`. Known reset times take precedence. |
@@ -1404,7 +1442,7 @@ identity values such as `RUNNER_ID=example-runner` are not renamed.
 | `RUNNER_PARENT_MACHINE` | `--parent-machine` | unset | Enclosing machines of this host as a slash-separated path, outermost first (`home-lab/linux-vm`). The Structure view nests the host under them without a manifest. See [structure-placement.md](./structure-placement.md#machine-kind-and-nesting-from-the-hosts). |
 | `RUNNER_CONTAINER_NAME` | `--container-name` | unset | Name of the container the daemon runs in, for the Structure view. |
 | `RUNNER_SALVAGE_DIR` | `--salvage-dir` | `~/salvage` | Host salvage store owned by the coding daemon's retention sweep. See [Salvage store retention](#salvage-store-retention). |
-| `RUNNER_SALVAGE_RETENTION` | `--salvage-retention` | `apply` | `apply` deletes what the policy selects, `report` only logs `would-delete` lines, `off` only measures the store for the host report. |
+| `RUNNER_SALVAGE_RETENTION` | `--salvage-retention` | `apply` | `apply` deletes what the policy selects, `report` only logs `would-delete` lines, `off` only measures the store for the host report. Worktree retention and [shared repository maintenance](../temp-and-cache-hygiene.md#5-shared-project-repositories-one-pack-no-interrupted-transfers) run only in `apply`. |
 | `RUNNER_SALVAGE_RETENTION_DAYS` | none | `14` | Days a salvage entry survives after its card became completed or archived. |
 | `RUNNER_SALVAGE_MAX_PER_CARD` | none | `3` | Newest tarballs kept per card regardless of card state; for refs, applies only to eligible refs. |
 | `RUNNER_SALVAGE_SWEEP_HOURS` | none | `6` | Hours between retention sweeps. The first sweep runs five minutes after the daemon starts. |
@@ -1582,7 +1620,9 @@ Coding resource refusals travel in the capability heartbeat as
 `telemetry.claimHold`, with `code`, `reason`, `since` and `observedAt` in UTC.
 The runner advertises changes on its next poll and refreshes the observation
 on ordinary heartbeats. Recovery clears the hold. Older runners may omit the
-field. The sustained load gate still reports separately. Ordinary full slots
+field. A coding host that would admit, but holds its slots for a due
+post-merge window, reports `post-merge-reservation` (AGT-5237); see the
+[post-merge contract](../../system/contracts/post-merge-api.md#bounded-coding-execution). The sustained load gate still reports separately. Ordinary full slots
 are reflected in occupied capacity. The coding daemon repeats the admission
 closure line at most once every five minutes during a continuous closure.
 
@@ -1601,6 +1641,24 @@ and in the admission line of the journal:
 ```text
 coding slot admission closed, memory-available: 7.5GiB available is below 9.3GiB (15% of the host's memory), sample age 0.012s, envelope 1.00 cores/slot, occupiedSlots=10
 ```
+
+**Pressure from one worker (AGT-5623).** The kernel counts a worker it slows
+down at its own `memory.high` as memory pressure of the whole host. When
+`some avg10` reaches the 10 % limit, both roles therefore compare it with the
+worker cgroups of every `*.service` unit beside their own. The gate stays open
+when all of these hold:
+
+- exactly one worker is throttled (its `high` counter grew in every sample of
+  60 seconds and its `some avg60` is at or above 40 %);
+- the pressure this worker leaves unexplained and the `some avg10` of every
+  other worker are each below 10 %;
+- `MemAvailable` is known and above the 15 % minimum.
+
+The open gate then carries `reason=worker-throttled` and
+`throttledWorker=<unit>/<cgroup>` next to the memory fields. In all other cases
+the gate closes as described above, also on a host without cgroup v2 or PSI for
+its workers. What the runner does about the throttled worker is in the memory
+paragraph below [the derivation](#per-worker-resource-envelope).
 
 - Check both load gates when free slots and claimable work coexist. Read the
   daemon's effective load-per-core threshold (the environment variable above
@@ -1625,15 +1683,17 @@ that attempt's workspace was deleted, later attempts connected to the same socke
 and blocked - a `dotnet test` tree at a fraction of a percent of CPU holding its
 review slot until the command budget expired (AGT-2831, 2026-09-15).
 
-Since AGT-2831 every review command - candidate, baseline and dependency
-preparation - runs with its own server-free build namespace, applied by
-`runner/ReviewBuildServerIsolation.cs` and always overriding the immutable plan:
+Since AGT-2831 review commands fence host-shared build servers via
+`runner/ReviewBuildServerIsolation.cs`. AGT-5217 gives every Linux test-envelope
+command (review, gate and post-merge) its own Roslyn server. The envelope
+overrides project and plan declarations:
 
 | Variable | Value | Why |
 |---|---|---|
 | `MSBUILDDISABLENODEREUSE` | `1` | Worker nodes exit with the build instead of lingering on a host-global socket for a later attempt to adopt. |
 | `DOTNET_CLI_USE_MSBUILD_SERVER` | `0` | No long-lived `dotnet` MSBuild server outlives the attempt. |
-| `UseSharedCompilation` | `false` | Read by MSBuild as a global property: `CoreCompile` invokes `csc` in-process instead of dispatching to the shared VBCSCompiler socket. |
+| `UseSharedCompilation` | `true` with an owned ID, otherwise `false` | Enables compilation reuse within the Linux command. |
+| `SharedCompilationId` | Random per-command ID | Selects a unique Roslyn pipe. Envelope disposal reaps only the compiler with that pipe name and the current user, even without a delegated cgroup. |
 | `MSBUILDDEBUGPATH` | attempt `tmp` | MSBuild debug and crash files stay attempt-local. |
 
 A second guard covers anything that blocks on a host-shared handle anyway.
@@ -1893,7 +1953,11 @@ of replacing it.
 | `pids.max` | cores per slot x 512, clamped to 1024..4096 (counts threads; a fork bomb fuse, not a throttle) | 1536 |
 | `memory.max` | (`MemTotal` minus a reserve of 10 %, at least 4 GiB) / all declared slots, at least 8 GiB, never more than the host minus its reserve | 14.0 GiB on 62 GiB |
 | `memory.high` | 90 % of `memory.max`: the kernel reclaims and throttles the worker before it kills | 12.6 GiB |
+| `memory.max` of a throttled worker | 150 % of the limit in force, at most twice per worker, while `MemAvailable` minus the same host reserve covers the difference | 21.0 GiB, then 31.5 GiB |
+| `memory.high` of a throttled worker | 90 % of the raised `memory.max` | 18.9 GiB, then 28.4 GiB |
 | `memory.swap.max` | `0`: a worker that outgrows its memory is stopped inside its envelope instead of swapping the host | 0 |
+| Full post-merge suite `memory.max` | 150% of the latest command peak on this host, at least 8 GiB. First measurement uses 16 GiB. Cap either at `MemAvailable` minus the same host reserve and round down to a page. | 18 GiB for a 12 GiB peak with 36 GiB available |
+| Full post-merge suite `memory.high` | 90% of the test leaf maximum, rounded down to a page | 16.2 GiB |
 
 The role aggregate and worker envelope solve different problems. On the
 12-core reference host with 2 coding and 2 review slots, onboarding derives the
@@ -1947,9 +2011,10 @@ a leftover would have to get past them:
    review worker is launched with `MSBUILDDISABLENODEREUSE=1` and
    `DOTNET_CLI_USE_MSBUILD_SERVER=0`, which every build the agent starts
    inherits. This is the only place the runner can fence it: the agent writes
-   its own `dotnet` command lines. Coding workers also set
-   `UseSharedCompilation=false` (AGT-4745), so compiler processes run in the
-   build's own cgroup. They use a private temp directory and run
+   its own `dotnet` command lines. Coding workers on Linux also receive a random attempt-owned
+   `SharedCompilationId` (AGT-5219) and enable shared compilation, so the
+   compiler remains in the worker's own cgroup. Before writing the result
+   they reap that exact compiler by ID and user. They use a private temp directory and run
    `dotnet build-server shutdown --msbuild --razor` before writing their result.
    See [coding worker temp and compiler accounting](../temp-and-cache-hygiene.md#2a-coding-workers-private-temp-and-compiler-cpu-accounting-agt-4745).
    Review workers keep their existing shutdown and plan isolation (see
@@ -1990,18 +2055,78 @@ units carry. Without it the daemon logs at start
 worker keeps its CPU and task ceiling, and the `worker-envelope` line says
 `memoryLimit=not-enforced`.
 
+**A worker throttled at `memory.high` (AGT-5623).** Between `memory.high` and
+`memory.max` the kernel does not kill, it only slows every process of the
+worker down. On 28.12.2026 a build stood there for 45 minutes while the host had
+39 GB available. The daemon now reads `memory.events` and `memory.pressure` of
+each running coding and review worker every 15 seconds. A worker is throttled
+when the `high` counter grew in every sample of 60 seconds and `some avg60` is
+at or above 40 %. Then:
+
+1. *Raise.* The worker gets the raised limits of the table above. A second raise
+   needs another throttled minute. There is no third. The count is kept in
+   `memory-raises.json` in the worker directory, so a daemon restart does not
+   reset it.
+2. *Wait.* When the host has no memory to spare, both raises are used, or the
+   raise failed, the daemon waits 5 minutes. Memory that becomes free in that
+   time is used for a raise that is still allowed.
+3. *Stop.* Then the daemon ends the largest command of the agent with
+   everything below it and the compiler server it left behind. The agent CLI
+   keeps running and sees a failed command (exit code 137). It does not see
+   the reason, which is in the journal and in the run evidence.
+
+The minute and the wait are kept in memory, so a daemon restart begins them
+again. A worker without a memory limit, without cgroup v2 or without PSI is left
+alone. The limits of the full post-merge suite and of the separate cgroup for
+review tool commands do not change.
+
+Each raise and each stop is one line in the journal, with the limits before and
+after and the available memory:
+
+```text
+[runner] worker-memory-throttle action=raised attempt=<id> worker=worker-<id> memoryMaxBefore=8.0GiB memoryMaxAfter=12.0GiB memoryHighBefore=7.2GiB memoryHighAfter=10.8GiB memoryAvailable=36.3GiB pressureAvg60=80.0% raise=1/2 The kernel slowed this worker down at 7.2GiB for a minute and the host had memory to spare, so the limit was raised.
+[runner] worker-memory-throttle action=stopped attempt=<id> worker=worker-<id> memoryMaxBefore=8.0GiB memoryMaxAfter=8.0GiB memoryHighBefore=7.2GiB memoryHighAfter=7.2GiB memoryAvailable=9.0GiB pressureAvg60=80.0% obstacle=host-memory pid=41233 processes=14 rss=6.1GiB The kernel slowed this worker down at 7.2GiB for more than 5 minutes and the host had no memory to spare, so the runner stopped its largest command 'dotnet exec ... csc.dll ...'. The agent keeps running. Run fewer builds side by side or a narrower test selection.
+```
+
+`obstacle` is `host-memory`, `raises-used` or `raise-refused`. The same line is
+in the run log of a coding card, which the run view shows. For a review it is in
+the section "Worker memory limit" of the review report and in the report
+artifact `worker-memory.log`. `action=raise-failed` and `action=stop-failed`
+report an attempt that changed nothing and are in the journal only.
+
 **Reading the report.** Every finished run logs one line, in the journal and in
 the run summary shipped with the delivery:
 
 ```
 [runner] worker-envelope attempt=<id> applied=yes memoryLimit=enforced attachment=verified \
-  accounting=measured cpuSeconds=2000.5 peakTasks=271 memoryMax=14.0GiB memoryPeak=6.2GiB \
-  oomKills=0 cores=12 slots=4 coresPerSlot=3.00 cpuQuota=600% cpuWeight=100 tasksMax=1536 \
+  accounting=measured method=cgroup cpuSeconds=2000.5 peakTasks=271 memoryMax=14.0GiB memoryPeak=6.2GiB \
+  oomKills=0 memoryPeakBytes=6657199309 cores=12 slots=4 coresPerSlot=3.00 cpuQuota=600% cpuWeight=100 tasksMax=1536 \
   memoryMax=14.0GiB memoryHigh=12.6GiB memorySwapMax=0 killedLeftovers=0
 ```
 
-`applied=no` means the host could not carry an envelope; the line then names
-what is missing and the run continues uncapped. `memoryLimit` states memory
+`method=cgroup` reads CPU usage and peak bytes from the worker's kernel
+counters before cleanup. Each review has a parent cgroup with separate leaves
+for the worker and its commands. The parent's `cpu.stat` and `memory.peak`
+include every leaf and capture the highest simultaneous memory use.
+Reviews started with the older sibling layout retain their summed CPU time
+and report an unknown memory peak.
+
+On Linux without a worker cgroup, `method=process-tree` measures the worker
+and its descendants at launch, every five seconds and at completion. The
+runner reads user, system and waited child CPU ticks from `/proc/<pid>/stat`.
+A descendant seen before reparenting stays in the sample while its PID and
+start time match. Memory is the largest sampled sum of `Pss` from
+`smaps_rollup`, with resident bytes as the fallback per process. Short
+memory spikes can fall between samples. A shared, read-only cgroup mount
+and ordinary same-user process access suffice. A daemon restart leaves the
+detached sampler running. The journal and the coding log use `memoryPeak`
+for display and `memoryPeakBytes` for the byte count of the reading.
+Unobserved counters are unknown. Sampling changes neither `applied` nor
+`memoryLimit`. A process-tree run reports `applied=no` and
+`memoryLimit=not-enforced`.
+
+`applied=no` means the runner could not verify the CPU and task ceilings.
+`memoryLimit` states memory
 enforcement the same way, and `memoryPeak` and `oomKills` are what the worker
 reached and how often the kernel killed inside it. `cpuSeconds` is what the card
 actually cost, so a run that needed 2,000 CPU seconds of real work is
@@ -2024,6 +2149,9 @@ cat /sys/fs/cgroup/system.slice/agent-runner.service/strays/cgroup.procs
 
 # What the envelope refused, and what the startup sweep found.
 journalctl -u agent-runner -g 'worker-envelope|worker cgroup attach failed|worker memory limit'
+
+# Raised limits and stopped commands of throttled workers.
+journalctl -u agent-runner -u agent-runner-review -g worker-memory-throttle
 journalctl -u agent-runner -g 'unit cgroup stray|unit cgroup sweep'
 ```
 
@@ -2086,16 +2214,35 @@ operator-owned provisioning path: `agent-runner-deploy config` currently accepts
 only `RUNNER_MAX_PARALLELISM`, not `TEST_ENVELOPE_CORES`. Apply environment changes
 when replacing the affected service process after its active work has drained.
 
-On Linux every command creates a fresh sibling `worker-test-*` leaf under an
-already delegated service subtree. With the default token its `cpu.max` is
-`300000 100000`; changing the token changes the quota to
+On a delegated Linux host every command creates a fresh sibling
+`worker-test-*` leaf under the service subtree. With the default token its
+`cpu.max` is `300000 100000`. Changing the token changes the quota to
 `<cores * 100000> 100000`. The role aggregate and detached coding worker burst
 settings above still serve their existing purposes. Command teardown kills
 remaining residents of the test leaf. Keep `Delegate=cpu pids` and
-`DelegateSubgroup=daemon` on native host units. If the execution host cannot
-delegate, execution continues: the envelope fingerprint records
-`cgroupKind: unavailable` and `cpuMax: null`. Missing delegation does not defer
-the post-merge scheduler or claim that a worker quota was applied.
+`DelegateSubgroup=daemon` on native host units. A dedicated coding container can use its inherited
+limit as described under [Container checks](#container-checks). A coding
+daemon without either boundary reports an unavailable envelope.
+
+**Full post-merge suites (AGT-5385).** The coding host sizes each full
+`worker-test-*` leaf at launch. Routine suites, project test commands and
+unfiltered `dotnet test` commands use the table above. A command matches the
+latest peak by project, execution host and command digest. The 16 GiB initial
+budget leaves 14.4 GiB before reclaim, twice the 7.2 GiB high threshold that
+stalled run `61722ec3`. With 62 GiB total and 36 GiB available the budget can
+grow to 29.8 GiB after the 6.2 GiB reserve. A smaller host can give less than
+8 GiB. With no usable page above the reserve the run ends inconclusively.
+The work slice still bounds all leaves together. Coding, review and physical
+gate reservations keep their existing limits. Focused repeats use the worker
+budget on the coding daemon.
+
+Each command samples its own `memory.events` high count and `memory.pressure`
+full total before and after execution. The 15-second sampler and final read
+emit one `memory throttled` line per leaf once both a high event and ten
+seconds of full stalls accumulate. A nonzero exit or timeout with both signals
+ends the run as `inconclusive` before retries or attribution. Check the
+receipt's `reason` for the limits, peak and stall time. A passing command's
+pressure cannot excuse a later failure. Missing counters stay null.
 
 Review, gate and post-merge receipts carry the envelope fingerprint, including
 the allowlist and declared-environment digests, cgroup kind and measured quota,
@@ -2259,10 +2406,10 @@ images, then look for other residue.
 
 ### Scheduled coverage run
 
-Review and integration gates run the .NET suites without a coverage collector
-(test-acceleration Dossier, lever B11). Coverage for Quality Studio comes from
-`agent-host coverage-run`, started at night by `agent-coverage-run.timer`
-(AGT-3074). One run:
+The operator enables `agent-coverage-run.timer` on an enrolled coding host
+after deployment. The timer starts `agent-host coverage-run` at night. Studio
+receives the merged counts. Quality Studio can also scan the same reports.
+Review and integration gates keep their normal test commands. One run:
 
 1. **Yields to the host.** It skips, and logs `status=skipped-busy`, when any
    coding (`*.slot.json`), review (`reviews/*.review-slot.json`) or gate
@@ -2284,18 +2431,21 @@ Review and integration gates run the .NET suites without a coverage collector
    writes coverage, which is ingested; the unit then ends failed so the red
    tip is visible. A red prepare or build ends the run as `setup-failed`. It
    refuses a checkout with tracked changes.
-4. **Hands the reports to Quality Studio.** It calls
+4. **Sends the run to Studio.** The host reads the deploy base and uploads
+   per-file counts for the measured commit with its enrolled credential.
+   It merges Cobertura under `coverage/dotnet/` and `coverage/frontend/lcov.info`.
+   A failed suite or missing or unreadable report produces `status=incomplete`
+   with the suite IDs. Studio keeps the usable counts. A rejected upload or a
+   failed base lookup produces `upload-failed`. Both states exit 1 and allow
+   another attempt on the same commit.
+5. **Optionally asks Quality Studio to scan.** With `QUALITY_STUDIO_BASE_URL`
+   and a repository mapping, the host calls
    `POST <QUALITY_STUDIO_BASE_URL>/api/repos/<mapped repository id>/sensors/coverage/scan`.
-   Set `QUALITY_STUDIO_SETTINGS_PATH` to Studio's `project-settings.json`
-   and `QUALITY_STUDIO_PROJECT_NAME` to the project's display name. The command
-   reads `qualityStudio.repositoryId` from that file. `QUALITY_STUDIO_REPO_ID`
-   remains a logged fallback for unconnected local installations.
-   The sensor reads `coverage/dotnet/**/*.cobertura.xml` and
-   `coverage/frontend/lcov.info` and records the checkout's HEAD as the
-   measured commit; HEAD is still the commit the suites ran against. The
-   Quality Studio token and client ID are removed from the environment of
-   every step, so test code never sees them.
-5. **Records the run.** The journal gets one summary line, and the same
+   Set `QUALITY_STUDIO_SETTINGS_PATH` to Studio's project settings and
+   `QUALITY_STUDIO_PROJECT_NAME` to its display name. The host reads
+   `qualityStudio.repositoryId`. `QUALITY_STUDIO_REPO_ID` is the legacy fallback.
+   A failed scan leaves the Studio upload available and the commit retryable.
+6. **Records the run.** The journal gets one summary line, and the same
    record is appended to `COVERAGE_RUN_HISTORY` (JSON lines) and written to
    `coverage/coverage-run.json` in the checkout:
 
@@ -2303,21 +2453,33 @@ Review and integration gates run the .NET suites without a coverage collector
    coverage-run status=complete commit=<sha> branch=develop duration=5412s suites=4 failedSuites=0 reports=4 scan=ingested
    ```
 
-One-time setup from the trusted operator checkout. For a new host, create the
-dedicated checkout directory with the coding service as its owner. Register the
-exact path in Quality Studio as `agent-studio-coverage`. Run the registration
-script from a shell that can enter that directory and reach Quality Studio to
-enable the coverage sensor. The timer can initialize an empty checkout using
-`COVERAGE_RUN_REPOSITORY_URL`, or fetch from the configured remote of an existing
-checkout. In the timer environment set the absolute `RUNNER_STATE_DIR` of the
-enrolled coding service on this host. The coverage unit runs as the coding
-service user and reuses the coding Git store. `COVERAGE_RUN_STATE_DIRS` separately
-controls which slots make the host busy.
+Use a dedicated full checkout owned by the coding service user. The timer can
+initialize an empty directory from `COVERAGE_RUN_REPOSITORY_URL`. Set the
+project ID or display name in `COVERAGE_RUN_PROJECT` and use the matching
+repository and integration branch. Set `RUNNER_SERVER_URL` to the Studio
+origin serving the runner code-quality routes. Copy the enrolled coding
+service's `RUNNER_ID`, absolute `RUNNER_STATE_DIR`, and protected
+`RUNNER_AUTH_TOKEN_FILE` or `RUNNER_HOST_CERTIFICATE_FILE` path into the
+timer environment. The identity needs claim and completion scopes and a
+binding for this project. The run uses the host's Git credentials for fetch.
+`COVERAGE_RUN_STATE_DIRS` separately controls which slots make the host busy.
+The unit reads only the coverage environment file and clears the credential
+variables before running prepare, build and test commands.
+
+For optional Quality Studio scans, register the same dedicated checkout
+and enable its [coverage sensor](../../system/domains/pipeline.md#quality-studio-analysis-steps).
+Leave `QUALITY_STUDIO_BASE_URL` unset for Studio alone. To set up the optional
+sensor, use a shell with access to the dedicated checkout and the sensor API:
 
 ```bash
 coverage_registration_script="$PWD/scripts/register-quality-studio-coverage.mjs"
 (cd /var/lib/agent-runner/coverage/agent-studio &&
   node "$coverage_registration_script" http://localhost:5127 agent-studio-coverage)
+```
+
+Install from the operator checkout after deployment:
+
+```bash
 sudo install -m 0640 -o root -g agent-runner deploy/systemd/agent-coverage-run.env.example \
   /etc/agent-runner/coverage-run.env      # then edit the values
 sudo install -m 0644 deploy/systemd/agent-coverage-run.service \
@@ -2326,8 +2488,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now agent-coverage-run.timer
 ```
 
-The unit does not read `runner.env`, so the suites never see runner
-credentials. Check and run it by hand:
+Check the timer and the journal after the first scheduled attempt:
 
 ```bash
 systemctl list-timers agent-coverage-run.timer
@@ -2335,12 +2496,12 @@ journalctl -u agent-coverage-run.service -n 50 | grep 'coverage-run '
 tail -n 5 /var/lib/agent-runner/coverage-runs.jsonl
 sudo -u agent-runner /opt/agent-host/current/agent-host coverage-run --dry-run \
   --checkout /var/lib/agent-runner/coverage/agent-studio     # commands only
-sudo systemctl start agent-coverage-run.service               # one run now
 ```
 
-The Quality Studio project view of the `agent-studio-coverage` registration
-shows the measured commit and time from the coverage snapshot, and marks it
-stale once the checkout's HEAD moves past it.
+A run with `status=complete` and `scan=not-configured` has reached Studio alone.
+The [coverage read operation](../../system/contracts/filesystem.md#code-quality-reads)
+reports the measured commit and time, any incomplete suites and the current
+code-quality measurement's commit and time.
 
 ### Post-merge develop checks
 
@@ -2361,6 +2522,73 @@ restart procedure. Settings → Environment shows **After-merge work** on the
 coding role, with **Excluded** after the new role advertises. The default is
 **Enabled**. During rollout, deploy Studio first and upgrade the participating
 runners to the claim protocol. Older coding daemons cannot claim windows.
+
+To set one machine aside for the check, add both options to its coding role
+environment file and apply them with the same drain and restart procedure:
+
+```bash
+RUNNER_POST_MERGE_DEDICATED=true
+RUNNER_POST_MERGE_MAX_LOAD_PER_CORE=1.5
+```
+
+This host then starts a check up to a load of 1.5 per core. With a delegated
+worker subtree it keeps taking coding cards while the window waits. Other hosts
+and gates leave a project's window to it for five minutes after its last
+dedicated request or until it yields the window. Deploy Studio first: an older Studio
+ignores both options. The [API contract](../../system/contracts/post-merge-api.md#dedicated-host-and-load-limit)
+describes the exact rules.
+
+#### Container checks
+
+Run one coding daemon per dedicated Linux container. Give the container a
+finite hard memory limit through its runtime, private process and cgroup
+namespaces, and a read-only cgroup v2 mount at `/sys/fs/cgroup`. Keep the
+ordinary role permissions. The runner reads its own `0::` path from
+`/proc/self/cgroup`. Its leaf must expose `cgroup.procs` and a numeric
+`memory.max` in bytes. Use the same user for the daemon and the commands so
+the runner can identify and signal surviving children through `/proc`.
+The daemon checks that its own PID appears in the process list and that all
+listed PIDs are visible in the container. A missing or unreadable list, a PID
+outside the namespace or a writable mount prevents the check from starting.
+Keep the container exclusive during a check. The runner compares the process
+list before and after each command and stops detached descendants even when
+they clear their environment.
+
+Set `RUNNER_ROLE=coding`, `RUNNER_POST_MERGE_ENABLED=true` and
+`RUNNER_POST_MERGE_DEDICATED=true` in the role environment. Keep the existing
+load-per-core setting for this machine. Size the container for the largest
+`stages[].memory` in the project's `.agent-studio/project.yml` and leave
+headroom for the daemon, tools and file cache. The runner uses 16 GiB for a
+plan with no memory declarations. A role with a delegated worker subtree
+continues to use `worker`. A shared role or an unlimited container without
+delegation stays unavailable.
+
+After the runner rollout, drain and restart the coding role with these
+settings. Check **Capacity and leases** for **container envelope**. A sizing
+refusal includes both byte counts. Raise the runtime limit to cover the plan
+and let the runner check it again. Keep other roles and unrelated processes
+in their own containers because their memory and events would be counted too.
+
+When a due window needs this container, the daemon pauses new coding claims
+and lets running cards finish. For example, with two cards running it reports
+`container is busy: 2 coding cards running, the check needs an empty container`.
+Once the container is idle and the other admission checks pass, the daemon
+starts the check and keeps coding claims closed through completion.
+
+If a card is still running after 50 minutes, the daemon takes coding work
+again. Its next claim gives up priority for this project so another host can
+take the window immediately after the placement grant is released. The daemon
+keeps polling and can start the check if the container empties. After 50 minutes
+of yielding it can reserve again. The [reservation limits](../../system/contracts/post-merge-api.md#dedicated-host-and-load-limit)
+also cover a wait for load alone.
+
+Check the terminal receipt for `envelope.cgroupKind: container` and
+`commandMemory`. On this mount the runner inherits the kernel limit, reads
+memory and pressure counters, and checks `cgroup.procs` for surviving command
+children. The [command memory evidence](../../system/contracts/post-merge-api.md#command-memory-evidence)
+distinguishes command deltas, the sampled run peak and the container lifetime
+peak. An OOM kill identifies a memory failure. A failed canary makes a red
+measurement inconclusive.
 
 A coding host probes the configured integration branch with its service
 account's Git credentials. Failed access produces one log line per outage for
@@ -2399,19 +2627,26 @@ admission kept a changed branch waiting longer than its window. An admitted
 window clears its pending observation. These facts do not change a test verdict
 or create a repair card.
 
-Nightly routine checks are eligible from 02:15 until 06:15 UTC, retried each
-minute until admitted. A terminal nightly receipt for that UTC date prevents a
-second run, including after host restart. Nightly checks run even if an affected
-window already made the tip green. Release suite policy is separate. Test runs
-remain sequential within the host scheduler; all windows precede nightly work.
+The host polls each minute. Routine nightly checks normally follow windows
+between 02:15 and 06:15 UTC. From 02:15 UTC a green or red nightly result
+whose run started more than 24 hours ago gives that project the next free
+turn, also after 06:15. Admission still requires available slots, memory and
+load within the host limit. While the overdue nightly runs, a due local
+window waits. After two starts without a result the next overdue attempt
+waits until the next UTC date. The host reads stored receipts after restart.
+See [nightly admission and testing status](../../system/contracts/post-merge-api.md#nightly-admission-and-testing-status).
+Nightly checks run even if an affected window already made the tip green.
+Release suite policy is separate. Test runs remain sequential on the host.
 Observation has a two-minute deadline per project; execution retains the legacy
 three-hour window and twelve-hour nightly service limits.
 The server's existing exact-tip run fencing prevents competing executors from
 running the same project concurrently.
 Commands use the [shared test envelope](#shared-test-command-envelope-rt-6),
-including the coding daemon's `TEST_ENVELOPE_CORES` setting. An undelegated host
-records an unavailable cgroup in the receipt and continues execution; it does
-not wait for delegation before admitting a window or nightly run.
+including the coding daemon's `TEST_ENVELOPE_CORES` setting. A delegated host
+uses a separate `worker` leaf for each command. A host without delegation
+can run the check in a [dedicated container](#container-checks). If neither
+envelope is available at startup, the daemon advertises `unavailable` with
+the reason in **Capacity and leases** and skips polling.
 
 #### Retiring hand-installed timers
 
@@ -2471,12 +2706,19 @@ The coding daemon owns the host salvage store and sweeps it on its own timer
   `[<project>-]<card>[-<suffix>]-<HHMM>.tgz` or
   `<card>-<yyyyMMdd>-<HHmmss>.tgz`. They were written by the retired host
   snapshot script `~/salvage/snap.sh`. Do not reinstall that script: durable
-  salvage is the Git ref below. Other files and directories in the store
+  salvage is the Git ref below. For manual salvage, write to a temporary name
+  outside the tarball pattern in this directory, close the file, then rename it
+  to its final name. Publish a replacement the same way. A published tarball
+  is immutable. Other files and directories in the store
   (`snap.sh`, `snap.log`, `*.bundle`, `runner-state-quarantine/`) are measured
   but never deleted.
 - **Salvage refs** `agent-studio/salvage/<runner-id>/<card>/<attempt>/fence-<n>/<sha>`
   on each project origin. The sweep lists only this runner's namespace, so
   another runner's refs are never touched.
+
+On Linux, the runner keeps tarballs whose file system reports no creation time,
+restores any it has already claimed, and reports the count and reason once per
+sweep in the journal and `lastSweep.error`.
 
 Policy, decided per entry by `SalvageRetentionPolicy`:
 
@@ -2484,7 +2726,7 @@ Policy, decided per entry by `SalvageRetentionPolicy`:
 |---|---|---|
 | Any entry of a card with an active run on this host | Always | Never |
 | Name without a recognizable card key | Always | Never |
-| Tarball | While the card is open, missing, or its state is unknown, and for `RUNNER_SALVAGE_RETENTION_DAYS` after the card became completed or archived | After that window, or when it is older than the card's newest `RUNNER_SALVAGE_MAX_PER_CARD` tarballs |
+| Tarball | Always for 24 hours after the last write. Within the per-card limit, also while the card is open, missing, or its state is unknown, and for `RUNNER_SALVAGE_RETENTION_DAYS` after completion or archival | Only if the last write was at least 24 hours before inventory began and either the card's retention window elapsed or the tarball falls outside the newest `RUNNER_SALVAGE_MAX_PER_CARD` tarballs |
 | Salvage ref | While the card is not completed or archived, or its commit is not contained in the integration branch, or containment is unknown | When the card is completed or archived **and** the commit is on the integration branch, after the window or beyond the newest `RUNNER_SALVAGE_MAX_PER_CARD` integrated refs of the card. Refs not on the integration branch do not consume these slots. |
 
 Card state comes from the Task Server (`GET /api/v1/projects/{project}/tasks/{card}`
@@ -2675,6 +2917,26 @@ it can check the remote and enforce the attempt fence.
   worktree path, attempt, and fence. Legacy worktrees omit the project
   directory. The runner retries from the retained checkout and removes the
   marker when it clears the lease after successful teardown.
+- **Unfinished worktree creation.** While `git worktree add` runs,
+  `.leases/<card>.json.creating.json` marks the folder as incomplete. If the
+  command fails or times out, the runner deletes the folder and its Git
+  registration and logs `worktree-create-incomplete-removed task=... reason=...`.
+  After a runner restart, the next run of the card on this host does the same.
+  Do not delete the marker by hand: without it the partial folder is treated as
+  work to salvage. See
+  [Coding repository preparation](../../system/domains/runner.md#coding-repository-preparation-and-host-holds).
+- **Deferred worktree removal.** Once the result is verified on the remote,
+  the runner deletes the folder with a separate budget of 5 minutes, outside
+  the shared repository gate. If the deletion fails or runs out of time, the run
+  still completes with its result. The runner logs
+  `worktree-removal-deferred path=... reason=...`, and the same marker carries
+  `"secured": true`, `resultSha`, and `resultRef`. The next run of the card on
+  this host deletes the folder first. Otherwise the
+  [retention sweep](#salvage-store-retention) deletes the folder, lease, and
+  marker in any lane, once no run of the card is active on this host and
+  `git branch -r --contains <resultSha>` in the project's `repo` clone names a
+  branch. A folder that stays is logged as `runner-worktree-retention kept`
+  with the reason. A marker without `"secured": true` always keeps its folder.
 - **Remote probe refs.** The runner writes a `*.pending` file under
   `.git-probe-cleanup/<scope-hash>/` before pushing each probe ref. Project
   preflight stores these records under `$RUNNER_WORKDIR/<project>/`. The

@@ -4,10 +4,28 @@ Status: implemented (local build, 2026-10-13). Owner surface:
 `backend/Features/Projects/CycleTime/`, frontend feature
 `frontend/src/app/features/project-cycle-time/`.
 
-The Throughput & cycle time rail shows daily delivery counts, the machine cycle
-of each completed card, resource waits, runtime by step, tokens, cost, and the
-older additive lane stages. It is a read model over existing evidence and adds
-no writer, route, or scheduling decision.
+Insights opens Task journeys at `#/projects/<project>/cycle-time`. The shell
+project picker scopes the report. The window selects completed cards and the
+Path control filters them by recorded coding runs and lane changes. One-pass
+requires one coding run and a recorded lane history without a backward move
+or escalation. Loops includes repeated coding runs or backward moves.
+Escalated includes cards with a recorded visit to the escalated lane. A
+selected change date splits the completed-card cohort at midnight UTC for
+filtering or comparison.
+
+The metric control selects lead time, active episode time, resource plus
+human and dependency wait, or active time as a share of the episode. Flow
+metrics use cards with the corresponding evidence. The journey profile shows
+duration distributions for the additive stages that occurred. Its ribbon
+sums the stage medians. Each box spans P25 to P75, with a median line and
+P10/P90 whiskers, using the same duration axis across stages. Wait share is
+available for dedicated wait and execution stages. Mixed stages have no
+attributed wait share. Linear and log scales change the axis only.
+
+The Throughput & cycle time section below shows daily delivery counts,
+machine cycle, resource waits, runtime by step, tokens, cost and lane
+details. The view reads existing evidence and adds no writer, route, or
+scheduling decision.
 
 The evidence it reads is the task timeline ledger. For where that ledger sits
 among the platform's other signal streams, and for the still-open question of a
@@ -74,7 +92,9 @@ extend the machine cycle. Rows without an episode have null flow fields.
 | Claimed review attempt through its last activity | `active: reviewGate`, `reviewAspects`, `reviewOther`, or `reviewFailedAttempt` |
 | Local gate log queue; batch queue or execution queue | `resourceWait: gateHost` |
 | Batch execution, including a run with no verdict | `active: batchGate` or `batchGateNoVerdict` |
-| Review verdict to integration start; integration start to outcome | `resourceWait: integrationLane`; `active: integration` |
+| Lane events: waiting for the lane, with the stored reason | `resourceWait: integrationLane`, kind `otherDelivery`, `quarantine`, `gateHostUnavailable`, `environmentRetry`, `otherHold` or `notRecorded` |
+| Lane events: the card's own gate run; dequeue to its last merge or push event | `active: integrationCheck`; `active: integrationMerge` |
+| Without lane events: review verdict to integration start; integration start to outcome | `resourceWait: integrationLane` kind `notRecorded`; `active: integration` |
 | Infrastructure retry backoff or cause breaker parking | `systemHold: infraRetryBackoff` or `causeBreaker` |
 | LeaseExpired heartbeat to terminal detection | `systemHold: leaseExpiredTail` |
 | Batch paused or abandoned without a verdict, or deferred pass without a pending record | `systemHold: batchDefect` |
@@ -91,6 +111,62 @@ omits their detailed array while retaining per-class totals. Flow statistics
 use `CycleTimeStatistics.Aggregate` over cards with an episode. Steps and
 resources use per-card totals for percentiles. Holds and human kinds are
 excluded from machine time.
+
+### Integration lane (AGT-5393)
+
+The card's `integration-lane-events.jsonl` splits the time after the review
+verdict, read by `IntegrationLaneFlowEvidence` and clipped to the card's Auto
+Review stays. Per lane sequence: `enqueued` (or `agent-round-re-entry`) to
+`dequeued` is the lane wait; a `held` attempt returns the delivery to the wait.
+From `dequeued` to the last merge, gate, publication or push event of the
+attempt is `integrationMerge`; `gate-requested` to `gate-finished` inside it is
+`integrationCheck` (a gate the attempt left without a finish row runs until
+the attempt ends); `gate-token-waiting` to `gate-token-acquired`, and a
+`*-admission-waiting` row to the next row, are lane wait with reason
+`gateHostUnavailable`. The gap from an `ejected` row with outcome
+`GateEnvironmentFailure` to the next sequence is lane wait with reason
+`environmentRetry`. Priorities: lane wait 30 (above the review-slot fallback
+and the older verdict-to-start span at 20), merge 121, check 125, gate host
+wait 126 (above the ledger's integration span at 120).
+
+The lane wait reason comes from `wait-reason` lane events. The coordinator
+(`RemoteDeliveryIntegrationCoordinator`) classifies every queued delivery at
+each board publication with `IntegrationLaneWaitReasons` and appends a row
+only when the reason, the blocking delivery, the quarantined test or the
+repair card changes. The row carries `waitReason`, `blockingJobId`,
+`quarantineTest`, `repairCardId` and the free text in `reason`; its time is the
+start of the reason, and the next reason row, `dequeued` or `ejected` is its
+end. Reasons:
+
+| Reason | Page label | Recorded when |
+|---|---|---|
+| `otherDelivery` | Another delivery is checked | the delivery is admitted and another delivery is integrating (or is ahead of it), or a conflict recovery holds it; `blockingJobId` names that delivery |
+| `quarantine` | Quarantine | an active quarantine hold covers the delivery, or its last attempt was held as `BlockedFailingArea`; test and repair card are parsed from the hold sentence |
+| `gateHostUnavailable` | Gate host not available | derived from the gate token and admission waits of the card's own attempt |
+| `environmentRetry` | Retry after an environment failure | the delivery waits for its retry after a held attempt, or (derived) between a `GateEnvironmentFailure` ejection and the replay |
+| `otherHold` | Other lane hold | a runtime catalog wait, or the delivery is not admitted for another reason |
+| `notRecorded` | Reason not recorded | a wait without a stored reason: every card from before AGT-5393, and the rest of a wait after the history limit |
+
+A failed admission read stores nothing. The history is bounded to 32 reason
+rows per delivery; the 32nd row is `notRecorded` with `wait reason history
+limit reached`. A wait the file never closed (a restart re-enqueued the
+delivery under a new sequence) ends where the next sequence starts. Older
+cards are never given an inferred reason.
+
+The list route carries `integrationLane`, built by `IntegrationLaneAggregates`
+over the per-card segments before they are dropped from the rows:
+
+| Field | Meaning |
+|---|---|
+| `afterCoding[]` | `reviewSlotWait` (Waiting for a review slot: `resourceWait: reviewSlot`), `reviewRuns` (Review runs: `reviewGate`, `reviewAspects`, `reviewOther`, `reviewFailedAttempt`), `laneWait` (Waiting for the integration lane), `ownCheck` (Own integration check), `mergePush` (Merge and push: `integrationMerge`, and the undivided `integration` span of cards without lane events); each with per-card count, median, p90, max, mean and total |
+| `wait` | lane wait per card that waited: count, median, p90, max, mean, total |
+| `reasons[]` | per reason: label, cards, seconds and share of all lane wait seconds in the window |
+| `longestWaits[]` | the five longest lane waits: card, seconds, main reason (most seconds), `blockingCard` (the delivery that held the main reason longest), `quarantineTest` and `repairCard`; a card reference carries key, task id and watch path when the card is known |
+
+The "Throughput & cycle time" page shows this as the **Integration lane**
+section below the flow overview: lane wait median, p90 and total, a
+composition bar and table of the five parts, the reason table, and the
+longest waits with links to the card, the blocking card and the repair card.
 
 Integration uses the same outcome collapsing and start pairing as the lane-stage
 analyzer: a start belongs to the same stay and has no intervening outcome.
@@ -144,6 +220,10 @@ Counts per task:
 | `bounceRounds` | Transitions from a review lane (`4-auto-review`, `5-human-review`, `5e-escalated`, `6-completed`) back to a work lane (`0-backlog` ... `3-progress`): quality-loop reopen, operator requeue, integration recovery rounds |
 | `integrationAttempts` | `integration_succeeded` / `integration_failed` / `integration_overridden` rows, excluding `delivery-gate-failed` (the review failed, no merge was tried). A row that repeats the previous row's kind and outcome within 120 s without an `integration_started` in between is the same attempt (the acceptance backstop and the recovery path both record one failure; a retry loop repeats one outcome every few seconds: AGT-2575 carries 137 such repeats) |
 | `integrationOutcome` | `details.outcome` of the last integration row (`Merged`, `AlreadyMerged`, `MergedAfterRebase`, `AlreadyIntegrated`, `GateFailed`, `Conflict`, `Error`, `delivery-gate-failed`, ...), also when that row lands after the completion move (acceptance moves the card first and records the outcome a second later), plus `integrationStage` (`pre-human-review` for integrate-on-delivery, `acceptance` for the human accept transaction; derived from the lane that held the task when no explicit stage is recorded) |
+
+Each row also names the card's model as `model` (`task.json` `model`, null when
+the card names none; AGT-5116), so the Insights task journeys filter by model.
+Rows of an older backend omit it.
 
 Lane stays are half-open (`[entered, left)`); a row stamped exactly at a lane
 change is attributed to the lane entered at that instant, never to both stays.
@@ -255,8 +335,8 @@ worker) computes one breakdown per attempt and appends it to
 
 | Attempt | Trigger | Input |
 |---|---|---|
-| Coding run | `POST /api/runner/completion` after the session closeout | the attempt's fenced session window from `logs/session-events.jsonl` (start, finish, host, model, thinking) and the lines of `logs/cli-output.log` (and its rotated `.1`) inside that window: `[runner] Started <cli> CLI ...`, `[runner] CLI exited ...; typedOutcome=...`, `project-prepare completed ... durationMs=`, `worker-envelope attempt=... cpuSeconds=... cpuQuota=...%`, Codex `command_execution` items and Claude `Bash` tool calls with their results |
-| Review | every accepted settlement handed to the evidence projection queue (`RunTimeReviewQueue` decorates `IRemoteReviewEvidenceProjectionQueue`) | `report.commands[]` and `report.outcome` |
+| Coding run | `POST /api/runner/completion` after the session closeout | the attempt's fenced session window from `logs/session-events.jsonl` (start, finish, host, model, thinking) and the lines of `logs/cli-output.log` (and its rotated `.1`) inside that window: `[runner] Started <cli> CLI ...`, `[runner] CLI exited ...; typedOutcome=...`, `project-prepare completed ... durationMs=`, `worker-envelope attempt=... method=... cpuSeconds=... memoryPeak=... memoryPeakBytes=... cpuQuota=...%`, Codex `command_execution` items and Claude `Bash` tool calls with their results |
+| Review | every accepted settlement handed to the evidence projection queue (`RunTimeReviewQueue` decorates `IRemoteReviewEvidenceProjectionQueue`) | `report.commands[]`, `report.outcome` and optional `report.workerResources` |
 | Integration check | `PipelineExecutionLog.RecordStep` of a passed or failed `post-merge-into-develop` step (`PipelineStepRecordedRelay`) | the step's `startedAt`, `durationMs`, status and host |
 
 The runner does not report command events in a structured form (it ships CLI
@@ -338,6 +418,18 @@ inside the span is other), the summed duration per category (`categorySums`,
 the parallel view), every aspect with its model and duration, the checks,
 host and outcome.
 
+**Worker resource measurements.** The coding log and the settled review
+report supply `cpuSeconds`, `memoryPeakBytes` and `measurementMethod` for the
+task response. The method is `cgroup` for kernel counters or `process-tree`
+for a Linux sample. CPU includes time spent in children. Memory is the
+kernel peak for the worker and its commands together or the largest sampled
+sum of proportional resident bytes, with resident size for processes whose
+PSS is unavailable. Peaks
+between samples can be missed. The coding reader prefers exact bytes over
+the rounded MiB or GiB in older lines. Each missing value is null. An older
+record can have CPU seconds without a method or a memory value. Resource
+fields are independent of command classification and classifier version.
+
 **Host load.** Each check carries the run host's `load1` and thread count
 while it ran (the mean over the check rather than one sample at its start or
 end, so a check that started on a quiet host and ran into a busy one counts
@@ -358,7 +450,16 @@ share and counts, hours; one row over all hosts, then one per host);
 CPU: per source, over all checks and per check category, the check hours, the
 hours with a recorded host load, the hours at a load of two per thread or
 more, which is exactly the 2x-4x, 4x-8x and above-8x buckets, and that share
-of the measured hours); `cpu` (CPU seconds per coding run); `review` (median wall time, mean and median aspect union, mean summed
+of the measured hours); `cpu` (CPU seconds per coding run);
+`workerResources` (one row per `kind` and `host`, including `unknown` hosts).
+Each row counts all attempts in `totalRuns`, including those without commands.
+`cpu.runs` counts CPU observations with p50, p90, mean seconds and median quota
+percent where known. `memoryRuns` counts memory observations with
+`p50MemoryPeakBytes`, `p90MemoryPeakBytes` and `meanMemoryPeakBytes`. Each
+statistic uses only its own measured runs. The Run time panel shows these
+rows under **CPU and peak memory by host**, with seconds, MiB or GiB and
+a dash for missing readings. Integration checks have their own
+evidence. The response also includes `review` (median wall time, mean and median aspect union, mean summed
 time per category, outcome counts); `integration` (count, median, p90,
 failed); `groups` (wall time and shares per host, CLI and model).
 `GET .../cycle-time/run-time/tasks/{taskKey}` returns one card's stored
@@ -381,7 +482,7 @@ report costs (memoised, warm when the cycle-time page loaded it).
 |---|---|
 | `builds[]` per stage (`coding`, `review`, `integration`) | completed cards, cards with at least one build, builds, median, p90, max and mean per card (over cards with builds), wall hours. Coding: every build-category check of the coding attempts (`agent-check build`, `verify`, `release-build`, `frontend-build`, `dotnet build`, npm and ng builds). Review: one build per review attempt that reached a build check. Integration: one per `post-merge-into-develop` run, its hours the step's wall time. |
 | `reviewsPerCard` | review attempts per completed card (cards with a review): median, p90, mean |
-| `rows[]` per card | task id, key, title, completion; coding runs, reviews, coding builds, review builds, integration checks; `runSeconds` (`build`, `tests`, `lintGuards`, `e2e`, `model`, `other` (other commands and preparation), `integration`), summed over coding and review attempts from their exclusive category split; `waitSeconds` (`codingSlot`, `reviewSlot`, `integration` = integration lane, gate host and batch gate queues, `human` = the cycle-time human wait); check seconds at high load and with a measured load; machine cycle |
+| `rows[]` per card | task id, key, title, completion; coding runs, reviews, coding builds, review builds, integration checks; `runSeconds` (`build`, `tests`, `lintGuards`, `e2e`, `model`, `other` (other commands and preparation), `integration`), summed over coding and review attempts from their exclusive category split; `waitSeconds` (`codingSlot`, `reviewSlot`, `gateQueue` = gate host and batch gate queues, `integrationLane` = the cycle-time lane wait of every reason, `human` = the cycle-time human wait; the same split as the Integration lane section); check seconds at high load and with a measured load; machine cycle |
 | `days[]` | the same run and wait seconds summed per UTC completion day, with the card count |
 
 The Run time section shows the builds table, a stacked bar of run time and
@@ -414,13 +515,79 @@ reads no log and no Git; it costs what the cards route costs.
 The Run time section shows it below the per-card table as "Documentation-only
 cards", with the page window and a limit of 20.
 
+### Daily use
+
+**Scope and collection.** The **Daily use** section in Run time covers all projects
+on the installation. A machine can serve several projects. On startup and after
+UTC midnight, the background worker reads the stored telemetry for completed
+days, including the available history on first use. The normal retention is
+48 hours of raw samples and 14 days of five-minute averages. Compaction and
+expiry continue on that schedule. Backfill can recover only the resolution
+and peaks still present on disk.
+
+**Storage and replay.** One local state file per UTC day,
+`daily-use/yyyy-MM-dd.json` beside `run-time/`, holds the machine rows and
+the length and UTC write time of that day's run-time input. Each file has
+unlimited retention. Atomic replacement publishes the rows and input revision
+together. A restart retries missing days. Every 15 minutes the worker checks
+completed run-time files for changes, including older days. It reads the
+latest breakdown per kind and attempt, replaces the run totals for the UTC
+start day and keeps the original host measurements. Repeating the pass with
+the same input leaves the file alone. New breakdowns can carry an optional
+`runnerId`. Older breakdowns use the recorded host. Machine identity and the
+public label follow the server brief. Unmatched runners keep their own safe
+name. A runner without any identity is grouped under `unknown`. When the
+inventory identifies a saved runner, the next pass joins its rows under the
+machine id and recomputes run statistics from the day's attempts. Studio keeps
+the highest known CPU, memory and slot peaks across saved rows and takes hours,
+means, CPU percentile and load from the row with the most coverage, breaking
+ties in favor of the machine row and then by id in ordinal order. Studio keeps
+this saved summary if replaying retained telemetry covers fewer hours or loses
+any peak.
+
+**Daily records.** Each `days` row has a UTC `day`, a `machine` with `id` and
+`name`, a nullable `host` and a `runs` array. Five-minute UTC intervals with
+readings each count once. For each host metric, the runner with the most
+samples for the interval supplies it, with series id breaking ties. Other
+runners can fill a missing metric. Occupied intervals divided by twelve give
+`hours`. The host records CPU percent as the mean, nearest-rank 95th
+percentile and highest interval mean (`cpuMean`, `cpuP95`, `cpuMax`). It
+also records mean one-minute load (`load1`), mean and highest used memory
+in bytes (`memoryMeanBytes`, `memoryMaxBytes`) and mean and high occupied
+coding slots (`slotsMean`, `slotsMax`). At each coding timestamp, apply all
+updates together and add each coding runner's latest reading up to 30 seconds
+old. The daily mean averages the five-minute means of these totals. The daily
+high is the largest observed total. Missing days stay blank in the charts and have no
+row in storage.
+
+**Per-run measurements.** Each `runs` entry covers one `kind` (`coding` or
+`review`). It includes `total`, `measured` (either resource usable), and
+method counts `cgroup` and `processTree`. The latter uses sampling and can
+miss peaks. Each of `cores` (CPU seconds divided by positive wall seconds)
+and `peakBytes` (peak worker memory) carries its own `count`, `median`,
+nearest-rank `p90` and `max`. Missing measurements remain null. The host
+series also covers days without runs. A day with only runs has a null host.
+
+**Read endpoint.** `GET /api/cycle-time/run-time/daily-use` requires project
+read permission. Optional `period` accepts `30d` (default), `90d`, `1y`
+(one calendar year) and `all`. Optional `machine` matches a returned machine id.
+Omit it for all machines. Optional `kind=coding|review` filters the run
+arrays. Omitting it returns both kinds. Invalid periods or kinds return 400.
+The response includes `since` (inclusive), `until` (exclusive, today at UTC
+midnight), `machines` for the period and `days` in chronological order.
+Unknown machines and empty ranges return an empty `days` array. The report
+reads the retained daily summaries loaded at startup. Requests need no
+telemetry, run-time source files, task folders or logs. The report selects a
+machine locally from the returned rows. Its period is independent of the
+project window.
+
 ## Performance
 
 The service enumerates tasks through the index-cache-backed scanner
 (`ScanAllAutomationJobsWithArchive`, never a cold walk of its own). A bounded
 window skips terminal tasks whose `enteredLaneAt` predates the window. The
 per-task memo key covers the ledger, pipeline, local gate log directory,
-backfill, token summary, dependency targets, lane, and `enteredLaneAt`.
+integration lane events, backfill, token summary, dependency targets, lane, and `enteredLaneAt`.
 Batch authority is read once per uncached project build and memoised by its
 newest file stamp. The project result is cached for 15 seconds per window.
 The earlier 2026-08-23 baseline on 1,668 tasks was about 1.2 s cold for 30d
@@ -488,6 +655,13 @@ AGT-3114 synthetic-store measurement is in that task's `results/` report.
   backward moves over all time).
 
 ## Living knowledge log
+
+- 2026-12-27 (AGT-5393): the page counted almost every minute between the
+  end of coding and the merge as "Review slot". The lane now stores why each
+  delivery waits (`wait-reason` lane events) and the page splits review slot,
+  review runs, lane wait, own check, and merge and push. The run-time cards
+  split `integration` into `gateQueue` and `integrationLane`. See
+  [Integration lane](#integration-lane-agt-5393).
 
 - 2026-12-06 (AGT-4740): run-time report. `testGate` was 0 for every card
   because remote reviews run build and tests inside the attempt and write no

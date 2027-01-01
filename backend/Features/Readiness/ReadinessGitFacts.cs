@@ -65,7 +65,7 @@ public sealed class ReadinessGitFacts(IReadinessGit git, TimeProvider clock)
     private const string ServiceUserKey = "service-user";
 
     private readonly object _gate = new();
-    private readonly Dictionary<string, (DateTimeOffset At, object Value)> _cache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (long At, object Value)> _cache = new(StringComparer.Ordinal);
 
     public (GitIdentityFact Identity, CommitProbeFact Commit) ServiceUser()
         => Cached(ServiceUserKey, ProbeServiceUser);
@@ -80,8 +80,9 @@ public sealed class ReadinessGitFacts(IReadinessGit git, TimeProvider clock)
     {
         lock (_gate)
         {
-            var now = clock.GetUtcNow();
-            if (_cache.TryGetValue(key, out var entry) && now - entry.At < CacheLifetime) return (T)entry.Value;
+            var now = clock.GetTimestamp();
+            if (_cache.TryGetValue(key, out var entry) && clock.GetElapsedTime(entry.At, now) < CacheLifetime)
+                return (T)entry.Value;
             var value = read();
             _cache[key] = (now, value);
             return value;

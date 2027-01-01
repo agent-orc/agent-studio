@@ -54,6 +54,43 @@ public sealed partial class PostMergeIncidentServiceTests
     }
 
     [Fact]
+    public void A_red_nightly_test_beside_a_red_routine_test_gets_its_own_attribution_and_repair()
+    {
+        var (project, _, scanner, _, _, store, service) = Setup();
+        var red = TypedRed();
+        var routine = red.TestVerdicts!.Single();
+        var parent = new string('b', 40);
+        var merge = new string('c', 40);
+        red = red with
+        {
+            Kind = "nightly",
+            Failure = red.Failure! with { SuiteId = routine.SuiteId },
+            FurtherFailures = [new("nightly-fp", ["Demo.Tests.Process"], "process failure", ["runner/A.cs"], [merge], merge, true, false,
+                AttributedTaskId: "AGT-1")
+            {
+                SuiteId = "processes",
+                Attribution = new(parent, ["pass", "pass"],
+                    [new(merge, ["fail", "fail"], "fail") { ParentResults = ["pass", "pass"] }], "regression"),
+            }],
+            TestVerdicts = [routine, routine with { Test = "Demo.Tests.Process", SuiteId = "processes", SuiteCategory = "nightly",
+                Attempts = [.. routine.Attempts, new("control", "pass", 1, parent), new("control", "pass", 1, parent)] }],
+        };
+        Record(store, service, project, red);
+        var incidents = store.Read(project.Id).Incidents!;
+        var first = Assert.Single(incidents, item => item.TestId == routine.Test);
+        var nightly = Assert.Single(incidents, item => item.TestId == "Demo.Tests.Process");
+        Assert.Null(first.AttributedMerge);
+        Assert.Equal((merge, "AGT-1", "nightly", "nightly-fp"),
+            (nightly.AttributedMerge, nightly.OriginalTaskId, nightly.SuiteCategory, nightly.Fingerprint));
+        Assert.NotEqual(first.RepairCardId, nightly.RepairCardId);
+        var card = scanner.FindJob(nightly.RepairCardId, project.StorageLocation)!;
+        Assert.Equal("Repair red test: Demo.Tests.Process", card.Title);
+        var prompt = File.ReadAllText(Path.Combine(card.FolderPath, "prompt.md"));
+        Assert.Contains("Last green: " + parent, prompt);
+        Assert.DoesNotContain(routine.Test, prompt);
+    }
+
+    [Fact]
     public void Refreshing_an_old_queued_repair_recovers_it_from_preparation()
     {
         var (project, _, scanner, mutations, _, store, service) = Setup();
@@ -146,6 +183,26 @@ public sealed partial class PostMergeIncidentServiceTests
         Assert.Empty(source.Collect(Now.AddMinutes(11).UtcDateTime));
         Record(store, service, project, Green("green", Now.AddMinutes(12)) with { SuiteSelection = null });
         Assert.Empty(source.Collect(Now.AddMinutes(13).UtcDateTime));
+    }
+
+    [Fact]
+    public void No_missing_repair_card_attention_before_the_board_is_read_after_a_restart()
+    {
+        var (project, _, scanner, _, states, store, service) = Setup();
+        Record(store, service, project, Red());
+        var id = store.Read(project.Id).Incidents!.Single().RepairCardId;
+        states.MoveJob(id, TaskStates.Progress, project.StorageLocation);
+        var boardRead = false;
+        // As registered: the lane comes from the published board, which is absent until the first scan.
+        var source = new AgentStudio.Operator.OperatorPostMergeRedIncidentFactSource(
+            () => [(project.DisplayName, store.Read(project.Id))],
+            cardState: (_, card) => boardRead ? scanner.FindJob(card, project.StorageLocation)?.State : null,
+            boardReady: () => boardRead);
+
+        Assert.Null(source.Collect(Now.AddMinutes(30).UtcDateTime));
+
+        boardRead = true;
+        Assert.Empty(source.Collect(Now.AddMinutes(31).UtcDateTime)!);
     }
 
     [Theory]

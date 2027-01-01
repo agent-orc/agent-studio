@@ -1,0 +1,18 @@
+<app-menu [items]="items()" [open]="!listening()" [anchorEl]="anchor()" [ariaLabel]="'Menu of ' + member().name" testIdPrefix="member-menu" alignment="start"
+          (itemClick)="choose($event.id)" (closeRequest)="close()" />
+@if (listening()) {
+  <app-dialog [title]="'Listen to ' + member().name" widthTier="md" testid="member-listen" (closeRequest)="closed.emit()" (backdropClick)="closed.emit()">
+    @if (speaker(); as place) {
+      @defer {
+        <app-member-player [project]="place.project.name" [instanceId]="place.id" [name]="place.name" [portrait]="place.portraitUrl" [autostart]="true" />
+      } @loading { <p role="status">Loading the text of today</p> }
+      @error { <p role="alert">The player could not be loaded. Close this window and try again.</p> }
+    } @else {
+      @switch (place()) {
+        @case ('loading') { <p role="status">Loading the text of today</p> }
+        @case ('failed') { <p role="alert" data-testid="member-listen-failed">The team could not be read. Close this window and try again.</p> }
+        @default { <p data-testid="member-listen-none">{{ member().name }} has no text to hear, because only the six members of the morning round speak.</p> }
+      }
+    }
+  </app-dialog>
+}

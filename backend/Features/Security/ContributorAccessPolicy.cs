@@ -95,9 +95,13 @@ public static class ContributorAccessPolicy
             // handler filters its collection by the session's project
             // bindings; sub-resources of these roots stay closed.
             return path.StartsWith("/api/tasks", StringComparison.OrdinalIgnoreCase)
+                // AGT-5587: the phone's page of a card, readable like the card itself.
+                || segments is ["api", "operator", "cards", _, "brief"]
                 || path.Equals("/api/projects", StringComparison.OrdinalIgnoreCase)
                 || path.Equals("/api/workspaces", StringComparison.OrdinalIgnoreCase)
                 || path.Equals("/api/watch-paths", StringComparison.OrdinalIgnoreCase)
+                || AgentStudio.DecisionRecords.StudioDecisionEndpoints.Owns(path)
+                || AgentStudio.DecisionRecords.StudioVersionEndpoints.Owns(path)
                 || (segments.Length >= 4 && segments[0] == "api" && segments[1] == "projects"
                     && segments[3] is "chat" or "docs" or "visual-evidence" or "snapshot"
                         or "throughput" or "cycle-time" or "completed-lane")
@@ -112,6 +116,7 @@ public static class ContributorAccessPolicy
             && segments[4].Equals(AgentStudio.Magazine.MagazineEndpoints.ReadStateSuffix, StringComparison.OrdinalIgnoreCase))
             return true;
         if (HttpMethods.IsPost(method) && path == "/api/tasks/reference-status") return true;
+        if (HttpMethods.IsPost(method) && AgentStudio.TeamMembers.TeamDefinitionEndpoints.IsProjectResolution(path)) return true;
         if (HttpMethods.IsPost(method) && path == "/api/tasks") return true;
         if (HttpMethods.IsPost(method) && path.StartsWith("/api/runner/", StringComparison.OrdinalIgnoreCase))
             return path.Contains("/orchestrator-chat", StringComparison.OrdinalIgnoreCase)
@@ -126,10 +131,14 @@ public static class ContributorAccessPolicy
             return path.EndsWith("/title", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith("/summary", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith("/tags", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith("/improvement", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith("/references", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith("/waits-on", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith("/files/prompt.md", StringComparison.OrdinalIgnoreCase);
         }
+        if (HttpMethods.IsDelete(method) && path.StartsWith("/api/tasks/", StringComparison.OrdinalIgnoreCase))
+            return segments.Length == 4 && segments[3].Equals("improvement", StringComparison.OrdinalIgnoreCase)
+                && cardState is (TaskStates.Backlog or TaskStates.Ready);
         if (HttpMethods.IsPost(method) && path.StartsWith("/api/tasks/", StringComparison.OrdinalIgnoreCase))
             return path.EndsWith("/preview-comments", StringComparison.OrdinalIgnoreCase)
                 || (path.EndsWith("/move", StringComparison.OrdinalIgnoreCase)

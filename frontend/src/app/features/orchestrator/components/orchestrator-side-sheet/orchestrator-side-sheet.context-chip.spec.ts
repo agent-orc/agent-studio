@@ -9,7 +9,7 @@ import { ChatComponent } from 'coding-agent-chat/composer';
 import type { OrchestratorContextSession } from '../../models/orchestrator.model';
 import { OrchestratorSideSheetComponent } from './orchestrator-side-sheet.component';
 import { OrchestratorChatSessionsStore } from '../../state/orchestrator-chat-sessions.store';
-import { StudioPanelStateService } from '../../../studio-shell/services/studio-panel-state.service';
+import { StudioPanelStateService } from '../../../../core/navigation/studio-panel-state.service';
 
 describe('OrchestratorSideSheetComponent context actions and Chats panel bridge', () => {
   beforeEach(() => sessionStorage.removeItem('atp.studio.orchestratorOpen.v1'));

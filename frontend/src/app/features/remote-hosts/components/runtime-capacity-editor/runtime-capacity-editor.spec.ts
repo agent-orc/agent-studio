@@ -44,6 +44,38 @@ const HOST: RemoteHost = {
 };
 
 describe('RuntimeCapacityEditorComponent', () => {
+  it('updates the measured envelope and preserves the refusal when the host refreshes', async () => {
+    await TestBed.configureTestingModule({
+      imports: [RuntimeCapacityEditorComponent],
+      providers: [provideZonelessChangeDetection()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(RuntimeCapacityEditorComponent);
+    const observed = '2026-12-29T10:00:00Z';
+    function refresh(detail: string | null): string | undefined {
+      fixture.componentRef.setInput('host', {
+        ...HOST,
+        capabilityHealth: [{
+          key: 'coding:post-merge', category: 'executor', advertisedStatus: 'ready',
+          healthState: 'healthy', advertisedAt: observed, freshUntil: '2026-12-29T10:05:00Z',
+          isFresh: true, consecutiveFailures: 0, affectedClaims: [], recoveryHistory: [], detail,
+        }],
+      } satisfies RemoteHost);
+      fixture.detectChanges();
+      const element: HTMLElement = fixture.nativeElement;
+      return element.querySelector('[data-testid="remote-host-post-merge-refusal"]')?.textContent?.trim();
+    }
+
+    expect(refresh('test-envelope=worker')).toBe('After-merge work · worker envelope');
+    expect(refresh('test-envelope=container')).toBe('After-merge work · container envelope');
+    expect(refresh('test-envelope=container; grant expired; retry scheduled'))
+      .toBe('After-merge work · container envelope · grant expired; retry scheduled');
+    const sizing = 'container memory.max=8192 bytes, plan requires 16384 bytes';
+    expect(refresh(`test-envelope=unavailable; ${sizing}`)).toBe(`After-merge work · ${sizing}`);
+    expect(refresh('test-envelope=unavailable')).toContain('No reference test envelope');
+    expect(refresh('test-envelope=legacy; retry scheduled')).toBe('After-merge work · retry scheduled');
+    expect(refresh(null)).toBeUndefined();
+  });
+
   it('shows light chat separately and a heavy chat as borrowed coding capacity', async () => {
     await TestBed.configureTestingModule({
       imports: [RuntimeCapacityEditorComponent],

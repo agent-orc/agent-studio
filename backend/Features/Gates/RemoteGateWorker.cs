@@ -22,7 +22,7 @@ public static class RemoteGateWorker
         Action<string>? progress = null, CancellationToken shutdown = default,
         Func<ILogger<BuildTestGateRunner>, BuildTestGateRunner>? runnerFactory = null,
         IHostFilesystemProbe? diskProbe = null, GateHostCacheRoots? cacheRoots = null,
-        FileStream? sourceCacheLease = null)
+        FileStream? sourceCacheLease = null, QuickWarmCopy? quickWarm = null)
     {
         if (!OperatingSystem.IsLinux())
         {
@@ -31,6 +31,11 @@ public static class RemoteGateWorker
         }
         if (requestPath.StartsWith(SourceProbePrefix, StringComparison.Ordinal))
             return await RunSourceProbeAsync(requestPath[SourceProbePrefix.Length..], progress ?? Console.WriteLine, shutdown);
+        if (requestPath == QuickCheckRuns.KindsProbe)
+        {
+            (progress ?? Console.WriteLine)(QuickCheckRuns.KindLine + QuickCheckRuns.Kind);
+            return 0;
+        }
         requestPath = Path.GetFullPath(requestPath);
         var directory = Path.GetDirectoryName(requestPath)!;
         if (Path.GetFileName(requestPath) != "request.json"
@@ -88,6 +93,10 @@ public static class RemoteGateWorker
             Console.WriteLine(line);
             progress?.Invoke(line);
         }
+        // AGT-5317: every phase change of the worker reaches the server log with
+        // the worker's elapsed time, so the time of a run can be read there.
+        void Phase(string phase) => Report(PhaseLine(invocation.RunId, phase, sourceTimer.ElapsedMilliseconds));
+        Phase("source");
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         lifetime.CancelAfter(TimeSpan.FromSeconds(invocation.OverallTimeoutSeconds));
         using var cancelWatcher = new CancellationTokenSource();
@@ -253,16 +262,28 @@ public static class RemoteGateWorker
             GateArtifactOutput.Current = artifactDirectory;
             // AGT-4696: the dispatching backend shows which stage a long gate is in.
             GateStageProgress.Current = stage => Report($"REMOTE_GATE_STAGE {invocation.RunId} {stage}");
+            var previousPhaseReporter = GateRunPhaseProgress.Current;
+            GateRunPhaseProgress.Current = (phase, _) => Phase(phase);
+            Phase(GateRunPhases.Queue);
+            quickWarm ??= QuickWarmCopy.ForThisHost();
+            if (!quickWarm.Enabled) quickWarm.RequestStop();
             try
             {
-                result = await runner.RunAsync(request, invocation.ChangedFiles, invocation.Profile,
-                    invocation.Mode, TimeSpan.FromSeconds(invocation.TimeoutSeconds), lifetime.Token);
+                var limit = TimeSpan.FromSeconds(invocation.TimeoutSeconds);
+                result = request.IsQuickCheck
+                    ? await runner.RunQuickCheckAsync(request, artifactDirectory, limit, lifetime.Token,
+                        quickWarm.ReadyFor(request.ResourceProject))
+                    : await runner.RunAsync(request, invocation.ChangedFiles, invocation.Profile,
+                        invocation.Mode, limit, lifetime.Token);
             }
             finally
             {
                 GateArtifactOutput.Current = previousArtifactDirectory;
                 GateStageProgress.Current = previousStageReporter;
+                GateRunPhaseProgress.Current = previousPhaseReporter;
             }
+            if (request.IsQuickCheck && invocation.CachePath is { } warmSource)
+                await quickWarm.FollowLiveAsync(request.ResourceProject, warmSource, repository, sha, logger, ct);
         }
         catch (OperationCanceledException)
         {
@@ -283,6 +304,7 @@ public static class RemoteGateWorker
             integrationLease?.Dispose();
             if (Volatile.Read(ref slotHeld) != 0 && lifetime.IsCancellationRequested)
                 Report($"REMOTE_GATE_SLOT {invocation.RunId} release");
+            Phase("cleanup");
             cancelWatcher.Cancel();
             sessionLost = await watch;
             try
@@ -333,8 +355,13 @@ public static class RemoteGateWorker
                 ? Convert.ToHexStringLower(SHA256.HashData(invocationBytes)) : null,
         };
         var responsePath = Path.Combine(directory, "response.json");
-        await File.WriteAllTextAsync(responsePath + ".tmp", JsonSerializer.Serialize(response, RemoteBuildTestGateRunner.Json));
+        var serialized = JsonSerializer.SerializeToUtf8Bytes(response, RemoteBuildTestGateRunner.Json);
+        if (serialized.Length > 16 * 1024 * 1024 && result.Processes.Any(process => process.CaseReport is not null))
+            serialized = JsonSerializer.SerializeToUtf8Bytes(response with { Result = result.WithoutCaseReports() },
+                RemoteBuildTestGateRunner.Json);
+        await File.WriteAllBytesAsync(responsePath + ".tmp", serialized);
         File.Move(responsePath + ".tmp", responsePath, overwrite: true);
+        Phase("result-written");
         if (sessionLost)
         {
             try { Directory.Delete(directory, recursive: true); }
@@ -345,6 +372,10 @@ public static class RemoteGateWorker
         }
         return 0;
     }
+
+    /// <summary>AGT-5317: one worker phase change; the transport writes it to the server log.</summary>
+    internal static string PhaseLine(string runId, string phase, long elapsedMs)
+        => FormattableString.Invariant($"REMOTE_GATE_PHASE {runId} {phase} {elapsedMs}");
 
     private static async Task<int> RunSourceProbeAsync(string argument, Action<string> report, CancellationToken ct)
     {
@@ -492,7 +523,9 @@ public static class RemoteGateWorker
 
     internal static void Validate(RemoteGateInvocation invocation, string directoryName)
     {
-        if (invocation.Version != 1 || invocation.RunId != directoryName
+        if (invocation.Version != RemoteGateInvocation.VersionOf(invocation.Request)
+            || invocation.Request?.RunKind is not (null or QuickCheckRuns.Kind)
+            || invocation.RunId != directoryName
             || !Regex.IsMatch(invocation.RunId, "^[0-9a-f]{32}$")
             || (invocation.InstallationId.Length > 0
                 && !Regex.IsMatch(invocation.InstallationId, "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"))

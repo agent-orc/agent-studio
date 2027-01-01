@@ -11,4 +11,10 @@ public sealed record OlderBriefDeliveryOffer(
     string? SalvageCommitSha,
     DateTime OfferedAtUtc,
     string Status = "pending",
-    DateTime? DecidedAtUtc = null);
+    DateTime? DecidedAtUtc = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PendingChoice { get; init; }
+}

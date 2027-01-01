@@ -14,7 +14,7 @@ for (const json of [true, false]) test(`working-set commands have ${json ? 'JSON
   const file = path.join(f.home, 'cards.json');
   fs.writeFileSync(file, JSON.stringify([
     { id: 'first', title: 'First', project: 'Demo', mode: 'coding', type: 'feature', level: 'high', cli: 'codex', model: 'demo-model', prompt: 'Implement one.',
-      summary: '  Adds the parser.  ' },
+      summary: '  Adds the parser.  ', shortVersion: ' Read notes more easily. ' },
     { id: 'second', title: 'Second', project: 'Demo', dependsOn: ['first'] },
   ]));
   const commands = [['snap'], ['card', 'DEMO-1', 'DEMO-3'], ['ready'], ['deps', 'ready'],
@@ -43,6 +43,7 @@ for (const json of [true, false]) test(`working-set commands have ${json ? 'JSON
   assert.equal(create[0].body.mode, 'coding'); assert.equal(create[0].body.thinkingLevel, 'high');
   assert.equal(create[0].body.model, 'demo-model'); assert.equal(create[0].body.promptMarkdown, 'Implement one.');
   // AGT-4782: a bulk card's summary travels with the create; a card without one sends none.
+  assert.equal(create[0].body.shortVersion, 'Read notes more easily.');
   assert.equal(create[0].body.summary, 'Adds the parser.'); assert.equal(create[1].body.summary, undefined);
   const edges = f.requests.find(req => req.route === '/api/tasks/DEMO-7/references');
   assert.deepEqual(edges.body.dependsOn, ['DEMO-6']);
@@ -75,14 +76,44 @@ test('a scoped route request previews one card and redeems the same exact approv
   assert.ok(!f.requests.some(req => req.method === 'PUT' && req.route.endsWith('/route')), 'the preview writes no card route');
 });
 
+for (const json of [false, true]) test(`card, deps, move and accept print resolved Studio links in ${json ? 'JSON' : 'text'}`, async t => {
+  const f = await fixture(t);
+  const link = key => `${f.url}/#/tasks/${key}`;
+  const card = await f.run(['card', 'one', '--project', 'Demo'], { json });
+  const deps = await f.run(['deps', 'ready'], { json });
+  const moved = await f.run(['move', 'humanReview', 'one', 'DEMO-2', '--project', 'Demo'], { json });
+  const accepted = await f.run(['accept', 'three', '--project', 'Demo'], { json });
+  for (const output of [card, deps, moved, accepted]) assert.equal(output.code, 0, output.stderr);
+  if (json) {
+    assert.equal(card.data.cards[0].link, link('DEMO-1'));
+    assert.equal(deps.data.edges.find(edge => edge.key === 'DEMO-1').link, link('DEMO-1'));
+    assert.deepEqual(moved.data.items.map(item => item.answer.link), [link('DEMO-1'), link('DEMO-2')]);
+    assert.equal(accepted.data.link, link('DEMO-3'));
+  } else {
+    assert.ok(card.stdout.trimEnd().endsWith(` link=${link('DEMO-1')}`));
+    assert.ok(deps.stdout.split('\n').includes(`DEMO-1 -> DEMO-2 3-progress ${link('DEMO-1')}`));
+    assert.deepEqual(moved.stdout.trimEnd().split('\n'), [`one done ${link('DEMO-1')}`, `DEMO-2 done ${link('DEMO-2')}`]);
+    assert.ok(accepted.stdout.trimEnd().endsWith(`. ${link('DEMO-3')}`));
+  }
+});
+
 test('snap renders lane counts, running CLI, dated escalation first line, accept verdict, slots, pending work and batches', async t => {
   const f = await fixture(t);
   const value = await f.run(['snap']);
   assert.equal(value.data.counts['2-ready'], 2);
   assert.equal(value.data.counts['7-archive'], 12);
   assert.equal(value.data.progress[0].cli, 'claude');
-  assert.deepEqual(value.data.escalated[0], { key: 'DEMO-4', date: '2026-11-25T10:00:00Z', reason: 'Need clarification.' });
-  assert.equal(value.data.acceptedReview[0].key, 'DEMO-3');
+  assert.equal(value.data.progress[0].link, `${f.url}/#/tasks/DEMO-2`);
+  assert.deepEqual(value.data.escalated[0], { key: 'DEMO-4', date: '2026-11-25T10:00:00Z', reason: 'Need clarification.',
+    link: `${f.url}/#/tasks/DEMO-4` });
+  assert.equal(value.data.acceptedReview[0].link, `${f.url}/#/tasks/DEMO-3`);
+  const plain = await f.run(['snap'], { json: false });
+  assert.equal(plain.code, 0, plain.stderr);
+  assert.deepEqual(plain.stdout.split('\n').slice(1, 4), [
+    `running DEMO-2 claude ${f.url}/#/tasks/DEMO-2`,
+    `escalated DEMO-4 2026-11-25T10:00:00Z ${f.url}/#/tasks/DEMO-4 Need clarification.`,
+    `accept DEMO-3 ${f.url}/#/tasks/DEMO-3`,
+  ]);
   assert.deepEqual(value.data.gates[0].slots, { busy: 1, total: 2 });
   assert.equal(value.data.gates[0].pending.length, 1); assert.equal(value.data.batches[0].batchId, 'batch-1');
   assert.deepEqual((await f.run(['quota'])).data.subscriptions[0], { cliType: 'codex', subscriptionKey: 'subscription-1', window: 'weekly', usedPercent: 64, resetAt: '2026-11-28T00:00:00Z', status: 'fresh' });
@@ -96,7 +127,8 @@ test('snap reads 20 gates and 12 escalations within ten seconds with a shared si
   const date = '2026-12-09T22:25:00Z';
   const fullReason = 'The operator needs the complete explanation. '.repeat(4).trimEnd();
   const gates = projectNames.map((project, index) => ({ project, slots: { busy: index, total: 20 }, pending: [] }));
-  const escalated = keys.map(key => ({ key, date, reason: `${key}: ${fullReason}` }));
+  const configuredOrigin = 'https://studio.example.com';
+  const escalated = keys.map(key => ({ key, date, reason: `${key}: ${fullReason}`, link: `${configuredOrigin}/#/tasks/${key}` }));
   const batch = { batchId: 'batch-1', phase: 'review' };
   const routes = new Map([
     ['/api/tasks/grouped', [2500, { '5e-escalated': keys.map(key => ({
@@ -142,7 +174,7 @@ test('snap reads 20 gates and 12 escalations within ten seconds with a shared si
     },
   };
   const start = performance.now();
-  const value = await COMMANDS.snap.run({ client }, [], {});
+  const value = await COMMANDS.snap.run({ client, configuredOrigin }, [], {});
   const elapsed = performance.now() - start;
   t.diagnostic(`snap fixture: ${elapsed.toFixed(0)} ms, peak ${peak} requests`);
 
@@ -155,7 +187,7 @@ test('snap reads 20 gates and 12 escalations within ten seconds with a shared si
     batches: [{ project: projectNames[0], ...batch }] });
   assert.equal(value.text, [
     Object.entries(counts).map(([lane, count]) => `${lane}=${count}`).join(' '),
-    ...escalated.map(card => `escalated ${card.key} ${card.date} ${card.reason}`),
+    ...escalated.map(card => `escalated ${card.key} ${card.date} ${card.link} ${card.reason}`),
     ...gates.map(gate => `gate ${gate.project} slots=${JSON.stringify(gate.slots)} pending=0`),
     `batch ${projectNames[0]} batch-1 review`,
   ].join('\n'));
@@ -210,6 +242,17 @@ test('why names the review host placement of a card in Auto Review', async t => 
   assert.ok(text.stdout.includes('DEMO-6 review-host: review-host-other-hosts-loaded: Every other review host'));
 });
 
+test('why names the start memory of the machine for a waiting review only, once per machine', async t => {
+  const f = await fixture(t);
+  f.state.startMemoryHold = 'kori-docker: 5 runs started in the last 10 minutes reserve 30.0 GiB; next check at 04:13:05Z';
+  const card = { key: 'DEMO-6', state: '4-auto-review', projectName: 'Demo' };
+  f.cards.set('DEMO-6', card);
+  const held = await f.run(['why', 'DEMO-6'], { json: false });
+  assert.equal(held.stdout, `DEMO-6 admission: host-start-memory: ${f.state.startMemoryHold}\n`);
+  card.liveStatus = { queue: { kind: 'review', state: 'reviewing', executorId: 'kori-review', since: new Date().toISOString() } };
+  assert.doesNotMatch((await f.run(['why', 'DEMO-6'], { json: false })).stdout, /host-start-memory/);
+});
+
 test('why names a running review and flags it after 60 minutes', async t => {
   const f = await fixture(t);
   const since = new Date(Date.now() - 61 * 60_000).toISOString();
@@ -246,6 +289,12 @@ test('why links the conflict owner and reads its current lane', async t => {
   assert.equal(value.code, 0, value.stderr);
   assert.ok(value.stdout.includes(`DEMO-6 integration conflict: DEMO-2 (3-progress) ${f.url}/#/tasks/DEMO-2`));
   assert.ok(value.stdout.includes(queue.reason));
+
+  f.cards.delete('DEMO-2');
+  const missing = await f.run(['why', 'DEMO-6']);
+  const conflict = missing.data.reasons.find(reason => reason.class === 'integration conflict');
+  assert.equal(conflict.owner, 'DEMO-2');
+  assert.equal(conflict.link, null);
 });
 
 test('reoffer clears the published rejection with attention and revision, including cards without a rejection', async t => {
@@ -397,9 +446,12 @@ test('top preserves requested order; bulk acceptance and moves report completed 
   assert.deepEqual(readyKeys(f), ['DEMO-2', 'DEMO-1', 'DEMO-5']);
   const moved = await f.run(['move', 'humanReview', 'DEMO-2', 'MISSING', 'DEMO-1']);
   assert.equal(moved.code, 5); assert.equal(moved.data.answer.completed[0].key, 'DEMO-2');
+  assert.equal(moved.data.answer.completed[0].answer.link, `${f.url}/#/tasks/DEMO-2`);
   f.cards.get('DEMO-2').reviewProjection = reviewProjection();
   const accepted = await f.run(['accept', 'DEMO-2', 'DEMO-3']);
   assert.equal(accepted.code, 0); assert.equal(accepted.data.items.length, 2);
+  assert.deepEqual(accepted.data.items.map(item => item.answer.link),
+    [`${f.url}/#/tasks/DEMO-2`, `${f.url}/#/tasks/DEMO-3`]);
 });
 
 test('accept --batch submits the override batch with or without a card key (AGT-4801)', async t => {
@@ -445,6 +497,26 @@ test('bulk create validates local references and cycles before any writes and re
   assert.equal(f.cards.get('DEMO-6').state, '0-backlog');
 });
 
+// AGT-5319: the summary is stored with the create, so the brief check reads it on the Ready move;
+// a card without one works as before; an unknown field refuses the whole file and names the field.
+test('bulk create stores each summary before the brief check and refuses unknown fields', async t => {
+  const f = await fixture(t);
+  const file = path.join(f.home, 'summary.json');
+  fs.writeFileSync(file, JSON.stringify([{ id: 'a', title: 'A', project: 'Demo', summary: 'Adds the parser.' },
+    { id: 'b', title: 'B', project: 'Demo', summary: 'Adds the reader.', brief: 'x', owner: 'y' }]));
+  const refused = await f.run(['create', file]);
+  assert.equal(refused.code, 2);
+  assert.match(refused.stdout + refused.stderr, /unknown-field/);
+  assert.match(refused.stdout + refused.stderr, /brief, owner/);
+  assert.equal(f.requests.length, 0, 'no card is created');
+  fs.writeFileSync(file, JSON.stringify([{ id: 'a', title: 'A', project: 'Demo', summary: 'Adds the parser.' },
+    { id: 'b', title: 'B', project: 'Demo' }]));
+  const output = await f.run(['create', file]);
+  assert.equal(output.code, 0, output.stdout + output.stderr);
+  assert.deepEqual([...f.state.briefChecks].sort((x, y) => x.key.localeCompare(y.key)), [{ key: 'DEMO-6', summary: 'Adds the parser.' }, { key: 'DEMO-7', summary: undefined }]);
+  assert.equal(f.requests.filter(req => req.route.endsWith('/summary')).length, 0, 'no second summary call');
+});
+
 for (const createAnswer of ['id-only', 'keyed']) test(`bulk create with a ${createAnswer} create answer ends with keyed cards, edges and file order in Ready`, async t => {
   const f = await fixture(t);
   f.state.createAnswer = createAnswer;
@@ -470,6 +542,60 @@ for (const createAnswer of ['id-only', 'keyed']) test(`bulk create with a ${crea
   const single = await f.run(['create', '--project', 'Demo', '--title', 'Single'], { json: false });
   assert.equal(single.code, 0, single.stderr);
   assert.match(single.stdout, /^Created DEMO-8 in 0-backlog of Demo\./);
+});
+
+// A changed or incomplete create answer: neither the key, nor an id to read the card detail by.
+// The card exists (Studio stored it), but studio-op cannot name it, so it refuses cleanly instead
+// of crashing on a missing field.
+test('a create answer with neither key nor id refuses cleanly instead of crashing', async t => {
+  const f = await fixture(t);
+  f.state.createAnswer = 'malformed';
+  const output = await f.run(['create', '--project', 'Demo', '--title', 'Single']);
+  assert.equal(output.code, 1, output.stdout + output.stderr);
+  assert.equal(output.data.error, 'created-key-missing');
+  assert.match(output.data.message, /Single.*stable key could not be read/);
+});
+
+test('bulk create sends each explicit web access choice and leaves the default to Studio', async t => {
+  const f = await fixture(t);
+  const file = path.join(f.home, 'research.json');
+  fs.writeFileSync(file, JSON.stringify([
+    { title: 'Local research', project: 'Demo', mode: 'research', allowWebAccess: false },
+    { title: 'Online research', project: 'Demo', mode: 'research', allowWebAccess: true },
+    { title: 'Default research', project: 'Demo', mode: 'research' },
+  ]));
+  const output = await f.run(['create', file]);
+  assert.equal(output.code, 0, output.stdout + output.stderr);
+  const posts = f.requests.filter(req => req.method === 'POST' && req.route === '/api/tasks/');
+  assert.deepEqual(posts.map(req => req.body.allowWebAccess), [false, true, undefined]);
+});
+
+test('single create sends an explicit web access choice and leaves the default to Studio', async t => {
+  const f = await fixture(t);
+  for (const value of [false, true, undefined]) {
+    const args = ['create', '--project', 'Demo', '--title', 'Research', '--mode', 'research'];
+    if (value !== undefined) args.push('--allow-web-access', String(value));
+    const output = await f.run(args);
+    assert.equal(output.code, 0, output.stdout + output.stderr);
+  }
+  const posts = f.requests.filter(req => req.method === 'POST' && req.route === '/api/tasks/');
+  assert.deepEqual(posts.map(req => req.body.allowWebAccess), [false, true, undefined]);
+});
+
+test('create refuses invalid web access before sending any request', async t => {
+  const f = await fixture(t);
+  const file = path.join(f.home, 'invalid.json');
+  for (const allowWebAccess of ['false', null, 0, [], {}]) {
+    fs.writeFileSync(file, JSON.stringify([{ title: 'First', project: 'Demo' },
+      { id: 'second', title: 'Second', project: 'Demo', allowWebAccess }]));
+    const output = await f.run(['create', file]);
+    assert.equal(output.code, 2);
+    assert.match(output.stdout + output.stderr, /second: allowWebAccess/);
+  }
+  const invalid = await f.run(['create', '--project', 'Demo', '--title', 'Single', '--allow-web-access', 'off']);
+  assert.equal(invalid.code, 2);
+  assert.match(invalid.stdout + invalid.stderr, /--allow-web-access must be true or false/);
+  assert.equal(f.requests.length, 0);
 });
 
 test('bulk create refuses an unknown type or CLI before any write', async t => {

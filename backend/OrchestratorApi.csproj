@@ -43,6 +43,7 @@
     <ProjectReference Include="..\cli-hosting\AgentStudio.CliHosting.csproj" />
     <ProjectReference Include="..\gate-slots\AgentStudio.GateSlots.csproj" />
     <ProjectReference Include="..\retention\AgentStudio.Retention.csproj" />
+    <ProjectReference Include="..\tools\code-quality-metrics\src\CodeQualityMetrics.csproj" />
   </ItemGroup>
 
   <!-- Roslyn analyzer that flags silent (empty / comment-only) catch blocks so
@@ -76,23 +77,30 @@
        deployables must run the same CAR (car-migration-plan.md par.6; T4 adds
        the guard test). -->
   <ItemGroup>
-    <PackageReference Include="CodingAgentRunner" Version="[0.7.0]" />
+    <PackageReference Include="CodingAgentRunner" Version="[0.10.0]" />
+  </ItemGroup>
+
+  <!-- The chat session runtime shared with the Runner (E1, AGT-5167). It needs
+       CodingAgentRunner, which cli-hosting must not reference. -->
+  <ItemGroup>
+    <Compile Include="../cli-hosting/ChatSessions/*.cs" Link="Features/Runner/ChatSessions/Shared/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <!-- TokenEconomy owns the shared historical model-price catalog and cost API.
        Keep the exact pin so pricing changes arrive as explicit dependency updates. -->
   <ItemGroup>
-    <PackageReference Include="TokenEconomy" Version="[0.3.9]" />
+    <PackageReference Include="TokenEconomy" Version="[0.6.0]" />
   </ItemGroup>
 
   <!-- Block 6: adopt the library's types by aliasing them to the names the app
        already uses, so call-sites resolve to the library after the duplicated
        app type is deleted. Each alias = one type now sourced from the package. -->
   <ItemGroup>
-    <Using Include="CodingAgentRunner.Model.CliTypes" Alias="CliTypes" />
+    <!-- CliTypes is Studio-owned since CAR 0.9.0 dropped "gemini" (Antigravity's persisted id). -->
+    <Using Include="AgentStudio.Cli.StudioCliTypes" Alias="CliTypes" />
     <Using Include="CodingAgentRunner.Model.CliPermissionModes" Alias="CliPermissionModes" />
-    <Using Include="CodingAgentRunner.Model.CliPermissionFlags" Alias="CliPermissionFlags" />
-    <Using Include="CodingAgentRunner.Model.CliContextModes" Alias="CliContextModes" />
+    <Using Include="AgentStudio.Cli.StudioCliPermissionFlags" Alias="CliPermissionFlags" />
+    <Using Include="AgentStudio.Cli.StudioCliContextModes" Alias="CliContextModes" />
     <Using Include="CodingAgentRunner.Model.CliThinkingLevels" Alias="CliThinkingLevels" />
     <Using Include="CodingAgentRunner.Model.CliOutputLine" Alias="CliOutputLine" />
     <Using Include="CodingAgentRunner.Model.CliModelInfo" Alias="CliModelInfo" />
@@ -106,7 +114,6 @@
     <Using Include="CodingAgentRunner.Events.PlanItemStatus" Alias="PlanItemStatus" />
     <Using Include="CodingAgentRunner.Adapters.ClaudeEventAdapter" Alias="ClaudeEventAdapter" />
     <Using Include="CodingAgentRunner.Adapters.CodexEventAdapter" Alias="CodexEventAdapter" />
-    <Using Include="CodingAgentRunner.Adapters.GeminiEventAdapter" Alias="GeminiEventAdapter" />
   </ItemGroup>
 
   <ItemGroup>
@@ -164,19 +171,31 @@
   <ItemGroup>
     <Content Include="..\prompts\runtime\*.md" Link="prompts\runtime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\prompts\runtime\*.md.meta.json" Link="prompts\runtime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\prompts\runtime\morning-round\*.md;..\prompts\runtime\morning-round\*.md.meta.json" Link="prompts\runtime\morning-round\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\build-manifest.json" Link="build-manifest.json" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\build-manifest.json')" />
+    <EmbeddedResource Include="../.agents/skills/**/*"
+                      Exclude="../.agents/skills/**/scripts/**;../.agents/skills/**/tests/**"
+                      LogicalName="RoleSkills.%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../frontend/src/app/features/sub-apps/sub-apps.json" LogicalName="Studio.SubApps.json" />
+    <EmbeddedResource Include="../docs/quality/design/studio-design-rules.md" LogicalName="RoleSkills.DesignRules" />
+    <EmbeddedResource Include="../docs/app/templates/work-app/work-app.v1.html" LogicalName="WorkApps.Template.v1" />
     <EmbeddedResource Include="Policies/prompt-rules/*.md"
                       LogicalName="backend/Policies/prompt-rules/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\model-routing-policy.v1.json" />
+    <EmbeddedResource Include="Policies/provider-fit.v1.json" LogicalName="Policies.provider-fit.v1.json" />
+    <!-- AGT-5639: the measured pages and their speed limits. -->
+    <EmbeddedResource Include="Policies/page-speed.v1.json" LogicalName="Policies.page-speed.v1.json" />
     <EmbeddedResource Include="Policies\model-migration-catalog.v1.json" />
     <!-- AGT-4761: the one map of Dossier kinds, states and board columns. -->
     <EmbeddedResource Include="Policies\dossier-kinds.v1.json" LogicalName="Policies.dossier-kinds.v1.json" />
-    <!-- Persona team PT-1: the built-in persona catalogue (backend/Policies/personas/<id>.persona.json). -->
-    <EmbeddedResource Include="Policies\personas\line-guardian.*.v1.json" LogicalName="Policies.personas.%(Filename)%(Extension)" />
-    <EmbeddedResource Include="Policies\personas\steering.*.v1.json" LogicalName="Policies.personas.%(Filename)%(Extension)" />
-    <EmbeddedResource Include="Policies\personas\dispatcher.*.v1.json" LogicalName="Policies.personas.%(Filename)%(Extension)" />
-    <EmbeddedResource Include="Policies\personas\*.persona.json" LogicalName="Policies.personas.%(Filename)%(Extension)" />
-    <!-- Instructions family (AGT-4787): owner personas of skills, agent docs and charters. -->
+    <!-- Team member team PT-1: the built-in team member catalogue (backend/Policies/team-members/<id>.team-member.json). -->
+    <EmbeddedResource Include="Policies\team-members\line-guardian.*.v1.json" LogicalName="Policies.team-members.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Policies\team-members\steering.*.v1.json" LogicalName="Policies.team-members.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Policies\team-members\dispatcher.*.v1.json" LogicalName="Policies.team-members.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Policies\team-members\developer.role.v1.json" LogicalName="Policies.team-members.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Policies\team-members\*.team-member.json" LogicalName="Policies.team-members.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Policies\team-templates\*.json" LogicalName="Policies.team-templates.%(Filename)%(Extension)" />
+    <!-- Instructions family (AGT-4787): owner team members of skills, agent docs and charters. -->
     <EmbeddedResource Include="Policies\instructions\instruction-owners.v1.json" LogicalName="Policies.instructions.instruction-owners.v1.json" />
     <EmbeddedResource Include="..\docs\app\templates\article-document-v3.html"
                       Link="Templates\article-document-v3.html"
@@ -193,4 +212,43 @@
   <ItemGroup>
     <ProjectReference Include="../orchestration-decisions/Orchestration.Decisions.csproj" />
   </ItemGroup>
+  <!-- The generated skill and rule source are shipped together. Record the file commit
+       when the build has Git history, and the source snapshot commit in packaged builds. -->
+  <Target Name="CaptureDesignRuleRevision" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="InitializeSourceControlInformation">
+    <Exec Command="git log -1 --format=%H -- docs/quality/design/studio-design-rules.md"
+          WorkingDirectory="$(MSBuildProjectDirectory)/.." ConsoleToMSBuild="true"
+          IgnoreExitCode="true" StandardOutputImportance="Low" StandardErrorImportance="Low"
+          Condition="Exists('$(MSBuildProjectDirectory)/../.git')">
+      <Output TaskParameter="ConsoleOutput" PropertyName="DesignRuleRevision" />
+      <Output TaskParameter="ExitCode" PropertyName="DesignRuleGitExitCode" />
+    </Exec>
+    <PropertyGroup>
+      <DesignRuleRevision Condition="'$(DesignRuleRevision)' == '' Or '$(DesignRuleGitExitCode)' != '0'">$(SourceRevisionId)</DesignRuleRevision>
+    </PropertyGroup>
+    <ItemGroup>
+      <AssemblyMetadata Include="StudioDesignRuleRevision" Value="$(DesignRuleRevision)" />
+    </ItemGroup>
+  </Target>
+  <!-- AGT-5535: the deploy service compares this digest to find a changed sign-in.
+       sign-in-sources.txt names the files, one repository path per line. A listed
+       file that does not exist fails the build. -->
+  <Target Name="DigestSignInSources" BeforeTargets="GetAssemblyAttributes">
+    <ReadLinesFromFile File="$(MSBuildProjectDirectory)/sign-in-sources.txt">
+      <Output TaskParameter="Lines" ItemName="SignInSourceName" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <SignInSource Include="@(SignInSourceName->'$(MSBuildProjectDirectory)/../%(Identity)')" />
+    </ItemGroup>
+    <GetFileHash Files="@(SignInSource)" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="SignInSourceHash" />
+    </GetFileHash>
+    <PropertyGroup>
+      <SignInSourceNames>@(SignInSourceName)</SignInSourceNames>
+      <SignInSourceHashes>@(SignInSourceHash->'%(FileHash)')</SignInSourceHashes>
+    </PropertyGroup>
+    <ItemGroup>
+      <AssemblyMetadata Include="StudioSignInSources"
+                        Value="$([MSBuild]::StableStringHash('$(SignInSourceNames)|$(SignInSourceHashes)', 'Sha256'))" />
+    </ItemGroup>
+  </Target>
 </Project>

@@ -108,7 +108,7 @@ internal sealed partial class PostMergeTap(string output)
 
     private static IEnumerable<Point> Read(string output)
     {
-        using var reader = new StringReader(output);
+        using var reader = new StringReader(TestConsoleOutput.StripAnsi(output));
         var parents = new List<Subtest>();
         Point? point = null;
         var document = 0;

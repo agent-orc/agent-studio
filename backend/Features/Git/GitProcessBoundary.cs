@@ -17,12 +17,13 @@ namespace AgentStudio.Git;
 ///   links its deadline (a no-op outside an index run);</item>
 ///   <item>runs the process through <see cref="GitNetworkProcessRunner"/>,
 ///   which hardens the configuration and bounds time and cancellation;</item>
-///   <item>records the subcommand and duration in the telemetry scope;</item>
+///   <item>records the subcommand and duration in the telemetry scope, and a
+///   reported missing or corrupt object in <see cref="GitObjectDamageReports"/>;</item>
 ///   <item>after a kill, removes the locks the command left that no other git
 ///   process can hold (AGT-3409).</item>
 /// </list>
 /// A caller that must own the <see cref="Process"/> itself (line streaming)
-/// opens a <see cref="Begin"/> span around its own start instead.
+/// opens a <see cref="BeginIfGit"/> span around its own start instead.
 /// <c>GitProcessBoundaryGuardTests</c> rejects any other Git start.
 /// </summary>
 internal static class GitProcessBoundary
@@ -78,7 +79,8 @@ internal static class GitProcessBoundary
         string? stdin,
         TimeSpan timeout,
         CancellationToken cancellationToken,
-        Func<ProcessStartInfo, Process?>? startProcess = null)
+        Func<ProcessStartInfo, Process?>? startProcess = null,
+        bool lowPriority = false)
     {
         var started = DateTime.UtcNow;
         GitProcessResult result;
@@ -86,7 +88,7 @@ internal static class GitProcessBoundary
         using (await GitProcessBudget.AcquireAsync().ConfigureAwait(false))
         using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, GitProcessBudget.Token))
         {
-            result = await GitNetworkProcessRunner.RunAsync(startInfo, stdin, timeout, linked.Token, startProcess)
+            result = await GitNetworkProcessRunner.RunAsync(startInfo, stdin, timeout, linked.Token, startProcess, lowPriority)
                 .ConfigureAwait(false);
             span.Complete(result.ExitCode, result.FailureKind, result.StandardError);
         }
@@ -141,24 +143,71 @@ internal static class GitProcessBoundary
         }
     }
 
+    /// <summary>Runs a binary, bidirectional Git protocol exchange without buffering packs.</summary>
+    internal static async Task RunStreamingAsync(ProcessStartInfo startInfo, Stream input,
+        Func<Stream, CancellationToken, Task> consumeOutput, CancellationToken cancellationToken)
+    {
+        using var span = BeginIfGit(startInfo);
+        using var budget = await GitProcessBudget.AcquireAsync();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, GitProcessBudget.Token);
+        deadline.CancelAfter(LongOperationTimeout);
+        using var process = Process.Start(startInfo) ?? throw new IOException("Git did not start.");
+        Task inputTask = PumpInputAsync();
+        var errorTask = process.StandardError.ReadToEndAsync(deadline.Token);
+        try
+        {
+            await consumeOutput(process.StandardOutput.BaseStream, deadline.Token);
+            await inputTask;
+            await process.WaitForExitAsync(deadline.Token);
+            span?.Complete(process.ExitCode, GitProcessFailureKind.None, await errorTask);
+            if (process.ExitCode != 0) throw new IOException("Git protocol exchange failed.");
+        }
+        finally
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync(CancellationToken.None);
+            deadline.Cancel();
+            try { await Task.WhenAll(inputTask, errorTask); }
+            catch (Exception exception) when (exception is IOException or OperationCanceledException)
+            {
+                SilentCatch.Note(exception, "Git protocol streams closed");
+            }
+        }
+
+        async Task PumpInputAsync()
+        {
+            try { await input.CopyToAsync(process.StandardInput.BaseStream, deadline.Token); }
+            finally { process.StandardInput.Close(); }
+        }
+    }
+
     /// <summary>
-    /// Opens a span for a Git process the caller starts itself. The span hardens
+    /// Opens a span if the caller is about to start a Git executable. The span hardens
     /// <paramref name="startInfo"/>, applies the read-request guard, registers the
     /// child and records telemetry on <see cref="GitProcessSpan.Complete"/> or
     /// dispose. Start the process only after this returns.
     /// </summary>
-    internal static GitProcessSpan Begin(ProcessStartInfo startInfo)
+    internal static GitProcessSpan? BeginIfGit(ProcessStartInfo startInfo)
     {
+        var executable = Path.GetFileName(startInfo.FileName);
+        if (!string.Equals(executable, "git", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(executable, "git.exe", StringComparison.OrdinalIgnoreCase))
+            return null;
+
         HostGitProcessHardening.Apply(startInfo);
         return Open(startInfo);
     }
+
+    // The test host guards every backend clone here, including background jobs.
+    internal static Action<ProcessStartInfo>? BeforeClone { get; set; }
 
     private static GitProcessSpan Open(ProcessStartInfo startInfo)
     {
         ArgumentNullException.ThrowIfNull(startInfo);
         var command = CommandLabel(startInfo);
+        if (command == "clone") BeforeClone?.Invoke(startInfo);
         GitReadRequestGuard.OnGitProcessStarting(command);
-        return new GitProcessSpan(command, GitChildProcessRegistry.Track(startInfo.WorkingDirectory));
+        return new GitProcessSpan(startInfo, command, GitChildProcessRegistry.Track(startInfo.WorkingDirectory));
     }
 
     /// <summary>
@@ -186,12 +235,14 @@ internal static class GitProcessBoundary
 /// <summary>One Git child between its guarded start and its recorded completion.</summary>
 internal sealed class GitProcessSpan : IDisposable
 {
+    private readonly ProcessStartInfo _startInfo;
     private readonly IDisposable _tracked;
     private readonly long _started = Stopwatch.GetTimestamp();
     private int _completed;
 
-    internal GitProcessSpan(string command, IDisposable tracked)
+    internal GitProcessSpan(ProcessStartInfo startInfo, string command, IDisposable tracked)
     {
+        _startInfo = startInfo;
         Command = command;
         _tracked = tracked;
     }
@@ -199,8 +250,11 @@ internal sealed class GitProcessSpan : IDisposable
     internal string Command { get; }
 
     internal void Complete(int exitCode, GitProcessFailureKind failureKind, string error)
-        => Complete(exitCode, failureKind == GitProcessFailureKind.TimedOut,
+    {
+        GitObjectDamageReports.Observe(_startInfo, Command, error);
+        Complete(exitCode, failureKind == GitProcessFailureKind.TimedOut,
             failureKind == GitProcessFailureKind.None ? null : $"{failureKind} (exit {exitCode}): {error}");
+    }
 
     /// <summary>Records the finished process once; later calls are ignored.</summary>
     internal void Complete(int exitCode, bool timedOut = false, string? processFailure = null)

@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'path';
+import { openPane } from '../helpers/task-panes';
 
 /**
  * Activity-pane slim-down: the RUNS bar moved out of the activity log.
@@ -291,6 +292,8 @@ async function dismissErrorDialog(page: Page): Promise<void> {
 async function openDetail(page: Page): Promise<void> {
   await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
   await dismissErrorDialog(page);
+  // AGT-5021: Activity is the Runs pane's right column.
+  await openPane(page, 'runs');
   await expect(page.getByTestId('activity-runs')).toBeVisible({ timeout: 10_000 });
 }
 

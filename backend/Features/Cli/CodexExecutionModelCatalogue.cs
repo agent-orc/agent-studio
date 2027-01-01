@@ -75,7 +75,9 @@ internal static class CodexExecutionModelCatalogue
             Models = models.Values.Select(model =>
             {
                 var available = advertised.Contains(model.Id) && !model.Deprecated;
+                // GPT-6.3 Astra is newer than the routed GPT-6.2 pair, not superseded by it.
                 var superseded = !CodexRoutingPolicy.IsGpt62(model.Id)
+                    && !string.Equals(model.Id, CodexCliRelease.Gpt63Astra, StringComparison.OrdinalIgnoreCase)
                     && (ModelMetadataRegistry.Find(model.Id) is not null || model.Id == ModelIds.Gpt56Sol);
                 return model with
                 {
@@ -122,13 +124,26 @@ internal static class CodexExecutionModelCatalogue
     internal static bool AcceptsClaudeModel(RunnerCapabilitySnapshotDto host, string model, DateTime now)
         => AcceptsModel(host, CliTypes.Claude, model, now);
 
-    internal static bool AcceptsPersonaModel(RunnerCapabilitySnapshotDto host, string cli, string? model,
+    internal static bool AcceptsTeamMemberModel(RunnerCapabilitySnapshotDto host, string cli, string? model,
         DateTime now, bool providerAware = true)
         => model is not null && host.HostAdmission.AdmissionState == "open"
-            && PersonaLeaseProtocol.Supports(cli, providerAware
-                && host.Capabilities.Any(item => item.Key == PersonaLeaseProtocol.RoutedExecutor && Ready(item, now)))
+            && TeamMemberLeaseProtocol.Supports(cli, providerAware
+                && host.Capabilities.Any(item => item.Key == TeamMemberLeaseProtocol.RoutedExecutor && Ready(item, now)))
             && !(host.ProviderAuthorizationVetoes?.Contains(cli, StringComparer.OrdinalIgnoreCase) ?? false)
             && AcceptsModel(host, cli, model, now);
+
+    internal static bool SupportsCardPlanning(RunnerCapabilitySnapshotDto host, DateTime now) =>
+        host.Capabilities.Any(item => item.Key == TeamMemberLeaseProtocol.CardPlanningExecutor && Ready(item, now));
+
+    internal static Func<string, string?, bool>? OneShotAcceptance(
+        IReadOnlyList<RunnerCapabilitySnapshotDto>? hosts, DateTime now)
+    {
+        if (hosts is null) return null;
+        return (cli, model) => model is not null && hosts.Any(host =>
+            host.HostAdmission.AdmissionState == "open"
+            && !(host.ProviderAuthorizationVetoes?.Contains(cli, StringComparer.OrdinalIgnoreCase) ?? false)
+            && AcceptsModel(host, cli, model, now));
+    }
 
     private static bool AcceptsModel(RunnerCapabilitySnapshotDto host, string cli, string model, DateTime now)
     {

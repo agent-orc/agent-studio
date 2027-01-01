@@ -1,82 +1,61 @@
-<div class="commandbar"
-     [class.commandbar--collapsed]="collapsed()"
-     data-testid="commandbar">
-  @if (collapsed()) {
-    <app-status-indicator tone="running" [label]="'Running · ' + elapsedTime()" [compact]="true" testId="commandbar-running" />
-    <span class="commandbar__compact-meta">
-      <app-cli-model-selector
-        [cliType]="cliTypeDraft()"
-        [model]="modelDraft()"
-        [thinkingLevel]="thinkingLevelDraft()"
-        [betterCandidates]="betterCandidates()"
-        [availableModels]="availableModels()"
-        [disabled]="true"
-        triggerTestid="commandbar-agent"
-        pickerTestidPrefix="commandbar-agent-picker" />
-    </span>
-    <span class="commandbar__spacer"></span>
-    <button type="button"
-            class="commandbar__toggle"
-            data-testid="commandbar-show-setup"
-            (click)="toggleCollapsed.emit()">
-      Show setup
+<section class="td-deck" data-testid="commandbar" [class.td-deck--open]="open()">
+  <div class="td-deck__bar">
+    <button type="button" class="td-deck__toggle" data-testid="deck-toggle"
+            [attr.aria-expanded]="open()" aria-controls="td-deck-body"
+            (click)="toggleOpen.emit()">
+      <app-disclosure-marker [open]="open()" />
+      <span>Model &amp; worktree</span>
     </button>
-    <button class="btn-exec btn-exec--stop commandbar__action" (click)="stopRequest.emit()">⏹ Stop</button>
-  } @else {
-    <!--
-      Compressed Project chip: the text "Project" label is dropped from
-      the visible chrome (the dropdown chevron is enough of a cue) and
-      lives on aria-label/title for screen readers + hover. -->
-    <label class="commandbar__field commandbar__field--chip commandbar__field--project">
-      <span class="commandbar__label commandbar__label--sr" aria-hidden="false">Project</span>
-      <select class="commandbar__select commandbar__select--chip"
-              aria-label="Project"
-              [cacTooltip]="'Project'"
-              data-testid="commandbar-project"
-              [ngModel]="currentWatchPath()"
-              (ngModelChange)="projectChange.emit($event)">
-        @for (wp of watchPaths(); track wp.path) {
-          <option [value]="wp.path">{{ wp.name }}</option>
-        }
-      </select>
-    </label>
-
-    <app-cli-model-selector
-      class="commandbar__agent"
-      [cliType]="cliTypeDraft()"
-      [model]="modelDraft()"
-      [thinkingLevel]="thinkingLevelDraft()"
-      [betterCandidates]="betterCandidates()"
-      [availableModels]="availableModels()"
-      [disabled]="isRunning()"
-      triggerTestid="commandbar-agent"
-      pickerTestidPrefix="commandbar-agent-picker"
-      (cliTypeChange)="cliTypeChange.emit($event)"
-      (modelChange)="modelChange.emit($event)"
-      (thinkingLevelChange)="thinkingLevelChange.emit($event)" />
-
-    @if (isRunning()) {
-      <app-status-indicator tone="running" [label]="elapsedTime()" [compact]="true" testId="commandbar-running" />
-      <button type="button"
-              class="commandbar__toggle"
-              data-testid="commandbar-hide-setup"
-              (click)="toggleCollapsed.emit()">
-        Hide setup
-      </button>
-      <button class="btn-exec btn-exec--stop commandbar__action" (click)="stopRequest.emit()">⏹ Stop</button>
-    } @else if (canStart()) {
-      <button class="btn-exec btn-exec--start commandbar__action"
-              data-testid="command-deck-start"
-              (click)="startRequest.emit()"
-              [disabled]="starting() || !!startDisabledReason()"
-              [cacTooltip]="startDisabledReason()">
-        {{ starting() ? '⏳' : '▶ Start' }}
-      </button>
-      @if (startDisabledReason()) {
-        <span class="commandbar__disabled-reason" data-testid="command-deck-start-disabled-reason">
-          {{ startDisabledReason() }}
-        </span>
-      }
+    @if (!open()) {
+      <span class="td-deck__summary" data-testid="deck-summary">{{ summary() }}</span>
     }
+    <span class="td-deck__spacer"></span>
+    <button type="button" class="td-deck__action" data-testid="open-in-vscode"
+            [cacTooltip]="'Open the project root in VS Code (-r reuses an existing window).'"
+            (click)="openInVsCode.emit()">Open in VS Code</button>
+    <button type="button" class="td-deck__action" data-testid="deck-cli-log"
+            [cacTooltip]="'The full CLI output of the current run'"
+            (click)="openLog.emit()">Full CLI log</button>
+  </div>
+
+  @if (open()) {
+    <div class="td-deck__body" id="td-deck-body" data-testid="deck-body">
+      <label class="td-deck__field">
+        <span class="td-deck__label">Project</span>
+        <select class="td-deck__select" aria-label="Project" data-testid="commandbar-project"
+                [ngModel]="job().watchPath" (ngModelChange)="projectChange.emit($event)">
+          @for (wp of watchPaths(); track wp.path) {
+            <option [value]="wp.path">{{ wp.name }}</option>
+          }
+        </select>
+      </label>
+      <div class="td-deck__field" data-testid="overview-agent">
+        <span class="td-deck__label">Agent</span>
+        <app-cli-model-selector
+          [cliType]="cliTypeDraft()"
+          [model]="modelDraft()"
+          [thinkingLevel]="thinkingLevelDraft()"
+          [availableModels]="availableModels()" [betterCandidates]="job().betterCandidates ?? null"
+          [disabled]="isRunning() || readOnly()"
+          [disabledReason]="readOnly() ? 'Agent configuration is read-only after delivery. Re-open the task to change it.' : null"
+          triggerTestid="chat-compose-model" pickerTestidPrefix="chat-model-picker"
+          (commit)="agentConfigCommit.emit($event)" />
+        <span class="td-deck__cli" data-testid="overview-agent-cli">{{ cliTypeLabel(cliTypeDraft()) }}</span>
+      </div>
+      <app-card-pin-mode class="td-deck__pin" [job]="job()" [model]="modelDraft() || null"
+                         [disabled]="isRunning() || readOnly()" (saved)="pinSaved.emit()" />
+      @if (worktree(); as path) {
+        <div class="td-deck__field">
+          <span class="td-deck__label">Worktree</span>
+          <code class="td-deck__code" data-testid="deck-worktree">{{ path }}</code>
+        </div>
+      }
+      @if (branch(); as name) {
+        <div class="td-deck__field">
+          <span class="td-deck__label">Branch</span>
+          <code class="td-deck__code" data-testid="deck-branch">{{ name }}</code>
+        </div>
+      }
+    </div>
   }
-</div>
+</section>

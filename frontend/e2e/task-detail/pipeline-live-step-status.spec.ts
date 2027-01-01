@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'path';
+import { openPipeline } from '../helpers/task-panes';
 
 /**
  * Live step status: the currently RUNNING pipeline step is unmistakable.
@@ -362,6 +363,7 @@ test.describe('Pipeline live step status', () => {
     );
     await dismissErrorDialog(page);
 
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
     await expandAllPipelineSections(page);
@@ -370,6 +372,7 @@ test.describe('Pipeline live step status', () => {
     // text chip would repeat the same state and consume name space.
     const coreRow = page.locator('[data-step-id="core-agent-run"]');
     await expect(coreRow).toHaveAttribute('data-status', 'running');
+    await openPipeline(page);
     await expect(coreRow.getByTestId('overview-pipeline-step-status')).toHaveAttribute('aria-label', 'Running');
     await expect(coreRow.getByTestId('overview-pipeline-step-status')).toBeVisible();
     await expect(coreRow.getByTestId('overview-pipeline-step-running')).toHaveCount(0);
@@ -426,6 +429,7 @@ test.describe('Pipeline live step status', () => {
     // inspectable for the passed-status assertion below.
     await expandAllPipelineSections(page);
     await expect(coreRow).toHaveAttribute('data-status', 'passed');
+    await openPipeline(page);
     await expect(page.locator('[data-testid="overview-pipeline-step"][data-status="running"]')).toHaveCount(1);
   });
 

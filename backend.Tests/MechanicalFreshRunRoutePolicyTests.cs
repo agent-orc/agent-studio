@@ -41,7 +41,7 @@ public sealed class MechanicalFreshRunRoutePolicyTests
             var routed = MechanicalFreshRunRoutePolicy.Qualify(
                 new RunSpecDto("claude", "claude-haiku-4-5", "medium"),
                 task, "semantic-conflict", new ModelRoutingPolicyRegistry());
-            Assert.Equal(ModelIds.ClaudeOpus55, routed.Model);
+            Assert.Equal(ModelIds.ClaudeOpus56, routed.Model);
             Assert.Equal("high", routed.ThinkingLevel);
         }
         finally { Directory.Delete(folder, recursive: true); }

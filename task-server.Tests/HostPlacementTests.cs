@@ -10,6 +10,7 @@ using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Security;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TestSupport;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
@@ -20,13 +21,12 @@ using Xunit;
 
 namespace TaskServer.Tests;
 
-[CollectionDefinition(nameof(HostPlacementTests), DisableParallelization = true)]
+[CollectionDefinition(nameof(HostPlacementProcessTests), DisableParallelization = true)]
 public sealed class HostPlacementTestCollection { }
 
-[Collection(nameof(HostPlacementTests))]
-public sealed class HostPlacementTests
+[Collection(nameof(HostPlacementProcessTests))]
+public sealed class HostPlacementProcessTests
 {
-    private static readonly DateTime Queued = new(2026, 10, 27, 8, 0, 0, DateTimeKind.Utc);
     private const string PlacementPath = "/api/v1/hosts/host/placement-advertisement";
 
     [Fact]
@@ -41,10 +41,7 @@ public sealed class HostPlacementTests
         await GitAsync(seed, ct, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
             "commit", "--allow-empty", "-m", "Fixture commit");
         await GitAsync(temp.Path, ct, "clone", "--bare", seed, "origin.git");
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
+        var port = BuiltProcessLauncher.FreePort();
         using var git = Process.Start(new ProcessStartInfo("git",
             ["daemon", "--reuseaddr", "--export-all", "--enable=receive-pack",
                 "--listen=127.0.0.1", $"--port={port}", $"--base-path={temp.Path}", temp.Path])
@@ -60,7 +57,7 @@ public sealed class HostPlacementTests
             var origin = $"git://127.0.0.1:{port}/origin.git";
             await using var authority = new PlacementAuthority(Path.Combine(temp.Path, "authority"));
             var store = authority.Services.GetRequiredService<TaskServerStore>();
-            var project = await ReadyProjectAsync(store, count: 0);
+            var project = await HostPlacementTests.ReadyProjectAsync(store, count: 0);
             await store.RegisterProjectRepositoryAsync(new RegisterProjectRepositoryRequest(project.ProjectId,
                 project.WorkspaceId, project.Name, project.TaskKeyPrefix, origin, "develop"), "operator", ct);
             var options = DaemonOptions(temp.Path, "coding");
@@ -169,35 +166,6 @@ public sealed class HostPlacementTests
         }
     }
 
-    [Fact]
-    public async Task Replaying_or_republishing_a_stale_probe_cannot_extend_warmth()
-    {
-        using var temp = new TempDirectory();
-        var clock = new ManualTimeProvider(new DateTimeOffset(Queued));
-        var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }), clock);
-        await store.InitializeAsync();
-        var project = await ReadyProjectAsync(store, count: 0);
-        await RegisterAsync(store);
-        const string origin = "https://github.com/example/repository.git";
-        await store.RegisterProjectRepositoryAsync(new RegisterProjectRepositoryRequest(project.ProjectId,
-            project.WorkspaceId, project.Name, project.TaskKeyPrefix, origin, "develop"), "operator", default);
-        await store.RecordProjectRepositoryProbeAsync(project.ProjectId, "runner",
-            new ProjectRepositoryProbeRequest(origin, origin, true, true, false, InstanceId: "instance"), default);
-        clock.Advance(TimeSpan.FromMinutes(4));
-        var request = new UpsertHostPlacementRequest("runner", "instance", ["coding"], "linux", "x64",
-            ["process"], [], [], [project.ProjectId], [project.ProjectId], 0, RunnerObserved: true);
-        var warm = await store.UpsertHostPlacementAsync("host", request, "runner", default);
-        Assert.Single(warm.WarmRepositoryIds);
-        clock.Advance(TimeSpan.FromMinutes(1));
-        Assert.Empty((await store.GetHostPlacementAsync("host", default))!.WarmRepositoryIds);
-        var replay = await store.UpsertHostPlacementAsync("host", request, "runner", default);
-        Assert.Equal((warm.Version, warm.UpdatedAt), (replay.Version, replay.UpdatedAt));
-        Assert.Empty(replay.WarmRepositoryIds);
-        var stale = await Assert.ThrowsAsync<TaskServerConflictException>(() =>
-            store.UpsertHostPlacementAsync("host", request with { ExpectedVersion = warm.Version }, "runner", default));
-        Assert.Equal("repository-proof-required", stale.Code);
-    }
-
     private static Runner.RunnerOptions DaemonOptions(string root, string role)
         => new()
         {
@@ -287,6 +255,41 @@ public sealed class HostPlacementTests
                     ["ENGINE_AUTH_TOKEN"] = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N"),
                 }));
         }
+    }
+
+}
+
+public sealed class HostPlacementTests
+{
+    private static readonly DateTime Queued = new(2026, 10, 27, 8, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public async Task Replaying_or_republishing_a_stale_probe_cannot_extend_warmth()
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(new DateTimeOffset(Queued));
+        var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }), clock);
+        await store.InitializeAsync();
+        var project = await ReadyProjectAsync(store, count: 0);
+        await RegisterAsync(store);
+        const string origin = "https://github.com/example/repository.git";
+        await store.RegisterProjectRepositoryAsync(new RegisterProjectRepositoryRequest(project.ProjectId,
+            project.WorkspaceId, project.Name, project.TaskKeyPrefix, origin, "develop"), "operator", default);
+        await store.RecordProjectRepositoryProbeAsync(project.ProjectId, "runner",
+            new ProjectRepositoryProbeRequest(origin, origin, true, true, false, InstanceId: "instance"), default);
+        clock.Advance(TimeSpan.FromMinutes(4));
+        var request = new UpsertHostPlacementRequest("runner", "instance", ["coding"], "linux", "x64",
+            ["process"], [], [], [project.ProjectId], [project.ProjectId], 0, RunnerObserved: true);
+        var warm = await store.UpsertHostPlacementAsync("host", request, "runner", default);
+        Assert.Single(warm.WarmRepositoryIds);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Empty((await store.GetHostPlacementAsync("host", default))!.WarmRepositoryIds);
+        var replay = await store.UpsertHostPlacementAsync("host", request, "runner", default);
+        Assert.Equal((warm.Version, warm.UpdatedAt), (replay.Version, replay.UpdatedAt));
+        Assert.Empty(replay.WarmRepositoryIds);
+        var stale = await Assert.ThrowsAsync<TaskServerConflictException>(() =>
+            store.UpsertHostPlacementAsync("host", request with { ExpectedVersion = warm.Version }, "runner", default));
+        Assert.Equal("repository-proof-required", stale.Code);
     }
 
     [Theory]
@@ -682,7 +685,7 @@ public sealed class HostPlacementTests
             { DataDirectory = path, DynamicPlacementMode = mode }),
             new ManualTimeProvider(new DateTimeOffset(Queued)));
 
-    private static async Task<ProjectDto> ReadyProjectAsync(TaskServerStore store, int count = 1)
+    internal static async Task<ProjectDto> ReadyProjectAsync(TaskServerStore store, int count = 1)
     {
         var workspace = await store.CreateWorkspaceAsync(
             new CreateWorkspaceRequest("Workspace"), "test", default);

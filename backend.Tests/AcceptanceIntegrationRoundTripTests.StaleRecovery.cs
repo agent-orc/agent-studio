@@ -216,7 +216,9 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
                 stranding: unavailable, timeline: deps.Timeline, escalation: escalation);
             var verdict = deps.Authority.GetTaskProjection(TaskKey).CurrentReviewAttempt!.AttemptId;
             await failed.RunOnceAsync();
-            await WaitUntilAsync(() => deps.Scanner.FindJob(Slug, _watchPath)!.State == TaskStates.Escalated);
+            // The card changes lane first; its blocker is written right after that.
+            await WaitUntilAsync(() => deps.Scanner.FindJob(Slug, _watchPath)
+                is { State: TaskStates.Escalated, ParkedBlocker: not null });
             var reason = deps.Scanner.FindJob(Slug, _watchPath)!.ParkedBlocker!.Reason;
             Assert.Contains(sha, reason);
             Assert.Contains(verdict, reason);

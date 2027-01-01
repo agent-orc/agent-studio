@@ -1,0 +1,54 @@
+# The Studio package source and its Flux Kustomization for dev. Operator-owned;
+# the release values come from release.env through kustomization.yaml.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: studio-dev
+  namespace: flux-system
+spec:
+  interval: 5m
+  url: https://github.com/agent-orc/agent-studio.git
+  # Read-only clone credential, placed by the operator (k3s-install.md).
+  secretRef:
+    name: studio-source-read
+  ref:
+    commit: replaced-from-release-env
+  # Only the package is needed. Git ignore rules cannot re-include a folder
+  # below an excluded parent, so deploy/ is re-included first.
+  ignore: |
+    /*
+    !/deploy/
+    /deploy/*
+    !/deploy/k8s/
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: studio-dev
+  namespace: flux-system
+  annotations:
+    agent-studio/release: replaced-from-release-env
+spec:
+  interval: 10m
+  retryInterval: 2m
+  timeout: 10m
+  sourceRef:
+    kind: GitRepository
+    name: studio-dev
+  path: ./deploy/k8s/overlays/dev
+  prune: true
+  wait: true
+  # Applies with the namespace-scoped rights of deploy/k8s/cluster/dev, never
+  # with Flux's cluster-wide rights.
+  serviceAccountName: studio-dev-applier
+  images:
+    - name: ghcr.io/agent-orc/agent-studio-api
+      digest: replaced-from-release-env
+    - name: ghcr.io/agent-orc/agent-studio-web
+      digest: replaced-from-release-env
+    - name: ghcr.io/agent-orc/agent-operations-server
+      digest: replaced-from-release-env
+    - name: ghcr.io/agent-orc/agent-operations-agent
+      digest: replaced-from-release-env
+    - name: ghcr.io/agent-orc/agent-host
+      digest: replaced-from-release-env

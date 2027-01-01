@@ -80,8 +80,13 @@ backend. The tool is not part of the solution; its tests run with
   `scripts/agent-check.sh verify --test backend <Class>` finds the project
   that declares the class.
 - `scripts/agent-check.sh guards` runs the guards of the `Guards` project and
-  of the other test projects that hold guard tests (`backend.Isolated.Tests`
-  holds none).
+  of the other test projects.
+- A test that forces a garbage collection (`GC.Collect`,
+  `GC.WaitForPendingFinalizers`) goes to `backend.Isolated.Tests`.
+  `ForcedCollectionGuardTests` rejects it elsewhere. The collection stops every
+  thread of its process, and on the heap of a full run it lasts longer than the
+  30 second waits of the tests beside it, while their child processes keep
+  running (AGT-5706).
 - Directly: `dotnet test backend.Tests/OrchestratorApi.Tests.slnf --no-build
   --filter <filter>` for all backend tests, or one project file.
 
@@ -98,3 +103,29 @@ own process at the same time. What keeps them apart:
   get less quiet time when all projects run at once.
 - MachineBound tests stay excluded from routine runs; some of them change the
   checkout and must not run next to each other.
+
+## When MachineBound tests run
+
+| Tests | Filter | When |
+| --- | --- | --- |
+| MachineBound tests that do not measure durations | `Category=MachineBound&Measurement!=true` | Every night, in the nightly run |
+| MachineBound tests that compare a measured duration; they also carry `Measurement=true` | `Category=MachineBound&Measurement=true` | Only by hand, on a quiet host, because the result depends on the load |
+
+Card checks and merge windows run neither group. The nightly run executes the
+suites with the category `nightly` in `.agent-studio/project.yml` one after
+the other, after the routine suites (see
+[which test suites run when](../gates/batch-gate.md#which-test-suites-run-when-agt-5506)):
+`backend-nightly`, `runner-nightly`, `task-server-nightly` and
+`operations-server-nightly`.
+
+- To repeat a suite by hand, build the solution and run its `command` from
+  `.agent-studio/project.yml` in the repository root.
+- Each command ends with `-- RunConfiguration.TestSessionTimeout=2400000`. The
+  test host stops after these 40 minutes, the command fails, and the output
+  says `Test Run Aborted`.
+- The nightly run gives a nightly suite the same memory reservation as a
+  routine suite. An entry in `stages` is not possible, because it would have
+  to name a command that also runs by day.
+- Every .NET test project with MachineBound tests that do not measure
+  durations needs a nightly suite with exactly the filter above.
+  `NightlySuiteGuardTests` fails when it is missing, also for a new project.

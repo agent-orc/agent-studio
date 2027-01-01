@@ -1,7 +1,7 @@
 import { signal } from '@angular/core';
 import { vi } from 'vitest';
 import type { OperatorApproval } from '../models/operator-approval.model';
-import type { ActiveApprovalDecision } from '../services/operator-approvals.service';
+import { OperatorApprovalsService, type ActiveApprovalDecision } from '../services/operator-approvals.service';
 
 export function operatorApproval(overrides: Partial<OperatorApproval> = {}): OperatorApproval {
   return {
@@ -33,6 +33,12 @@ export function operatorApproval(overrides: Partial<OperatorApproval> = {}): Ope
     resultStatus: null,
     cancelledAt: null,
     cancelReason: null,
+    explanation: {
+      sentence: 'Delete card AGT-12',
+      effect: 'The card and its files are gone from Studio.',
+      undo: 'Can be undone: no.',
+      contentNotice: null,
+    },
     ...overrides,
   };
 }
@@ -46,6 +52,7 @@ export function fakeOperatorApprovalsService(approvals: OperatorApproval[] = [op
     canDecide: signal(true),
     readError: signal<string | null>(null),
     decisionErrors: signal<Readonly<Record<string, string>>>({}),
+    request: OperatorApprovalsService.prototype.request,
     load: vi.fn(() => Promise.resolve()),
     decide: vi.fn(() => Promise.resolve(operatorApproval({ state: 'approved' }))),
     decideMany: vi.fn((items: readonly { id: string; note: string }[]) =>

@@ -88,7 +88,15 @@ export interface BatchMoveJobResponse {
 // own field types reference feature-owned shapes without copying them.
 import type { RemedyAction } from './remedy-action.model';
 import type { TaskCommitInfo, TaskProvenanceRecord, TaskMergeSignal, TaskIntegrationStatus } from '../features/git';
-import type { TaskTokenSummary } from '../features/tokens';
+import type { TaskTokenSummary } from '../domain/tokens/task-token-summary.model';
+import type { ContextUsageMetric, TaskExecutionLocation } from '../domain/tasks/task-primitives';
+
+// Shared task primitives live in domain/tasks (AGT-5001, layering slice F04).
+export type {
+  RemoteDispatchRejection,
+  TaskExecutionLocation,
+  TaskExecutionState,
+} from '../domain/tasks/task-primitives';
 import type { OrchestratorLogEntry, OrchestratorSession } from '../features/orchestrator';
 
 /** One row in `logs/session-events.jsonl` for a job. */
@@ -101,7 +109,7 @@ import type { OrchestratorLogEntry, OrchestratorSession } from '../features/orch
  * lineEnd are 1-based indices into cli-output.log so the drill-down
  * activity-log filter does not have to re-derive the boundaries.
  */
-// (Run timeline / commits / files / diff now in features/run-timeline/models; re-exported below)
+// (Run timeline / commits / files / diff now in domain/tokens/run-timeline.model.ts, re-exported by features/run-timeline)
 
 // (GitProjectSummary, GitHygieneStatus, TaskHygieneContext now in features/git/models/git.model.ts; re-exported above)
 
@@ -307,6 +315,8 @@ export interface DecisionContent {
   dependants?: string[];
   status: DecisionStatus;
   chosenOptionId?: string | null;
+  /** AGT-5592: the rationale is the answer in the decider's own words; no option was chosen. */
+  ownAnswer?: boolean;
   rationale?: string | null;
   decidedBy?: string | null;
   decidedAt?: string | null;
@@ -508,7 +518,8 @@ export interface PickupHoldStatus {
   classification?: 'satisfiable-soon' | 'stalled' | 'unsatisfiable' | string;
   /**
    * `dependency-gate` | `dispatch-rejection` |
-   * `crash-backoff` | `pickup-policy` | `host-capability-missing`.
+   * `crash-backoff` | `pickup-policy` | `host-capability-missing` | `sign-in-wait` |
+   * `runner-project-binding`.
    */
   mechanism: string;
   /** The specific reason, in one operator-facing sentence. */
@@ -588,6 +599,13 @@ export interface ConceptDossierSummary {
   contractSatisfied: boolean;
 }
 
+/** A concept card waiting in Human review for its concept review (backend `ConceptReviewMarker`). */
+interface ConceptReviewMarker {
+  /** The sight-review question; a review with gaps names its findings here. */
+  question: string | null;
+  since: string | null;
+}
+
 /** Informational Token Economy alternative for the task's selected route. */
 export interface BetterCandidate {
   model: string;
@@ -619,6 +637,9 @@ export interface BriefCheckFinding {
   item: string;
   quote: string;
   proposal: string;
+  reason?: string | null;
+  sources?: string[] | null;
+  teamMemberInstanceId?: string | null;
 }
 
 /** The `briefCheck` record of a card (backend `BriefCheckRecord`). */
@@ -641,8 +662,23 @@ export interface BriefCheckRecord {
   costUsd?: number | null;
   durationMs?: number | null;
   actor?: string | null;
+  actorAction?: string | null;
   actorReason?: string | null;
   actorAt?: string | null;
+}
+
+/** AGT-5029: who marked a card to run alone in its project, when and why. Mirrors backend `ExclusiveMark`. */
+export interface ExclusiveMark {
+  reason: string;
+  by: string;
+  at: string;
+}
+
+/** AGT-5565: who marked a card as a quick change, when and for which target. Mirrors backend `QuickMark`. */
+interface QuickMark {
+  target: 'beta' | 'master';
+  at: string;
+  by: string;
 }
 
 export interface TaskInfo {
@@ -682,6 +718,8 @@ export interface TaskInfo {
   displayKey?: string | null;
   title: string;
   summary?: string | null;
+  shortVersion?: string | null;
+  shortVersionGenerated?: boolean;
   state: string;
   remoteClaimFailure?: {
     attempts: number;
@@ -757,6 +795,8 @@ export interface TaskInfo {
   kind?: TaskKind;
   /** One primary Dossier; other Dossiers remain ordinary reference links. */
   dossier?: TaskDossier | null;
+  /** AGT-5274: the goal this card serves; absent when the card has no goal link. */
+  goal?: TaskGoalLink | null;
   /**
    * Execution mode. Mirrors backend `TaskInfo.Mode` (default `coding`).
    * Older payloads may omit it, so callers treat absent as `coding`.
@@ -767,6 +807,14 @@ export interface TaskInfo {
    * other kind. Mirrors backend `TaskInfo.Decision`.
    */
   decision?: DecisionContent | null;
+  designDecisions?: readonly {
+    id: string;
+    kind: string;
+    question: string;
+    choice: string | null;
+    blocksAcceptance: boolean;
+    message: string;
+  }[] | null;
   /** Explicit declaration that this card expects no delivery branch. */
   noBranchExpected?: boolean;
   requiresIntegration?: boolean | null;
@@ -813,7 +861,7 @@ export interface TaskInfo {
    * count - the commit total derives strictly from `commits[]` (SSOT).
    */
   codeActivityDetected?: boolean;
-  /** Saved user intent waiting for the auto-pickup loop. Surfaces in the UI as a ⏳ badge. */
+  /** Saved user intent waiting for the auto-pickup loop. Surfaces in the UI as an hourglass badge. */
   pendingIntent?: PendingIntent | null;
   /** Durable question that caused a NeedsInput completion or queued steer. */
   needsInput?: NeedsInputStatus | null;
@@ -825,6 +873,14 @@ export interface TaskInfo {
    * had parked itself on a question. Mirrors backend `ParkedBlockerStatus`.
    */
   parkedBlocker?: ParkedBlockerStatus | null;
+  /**
+   * AGT-5029: the operator mark "run alone in this project". While the card
+   * runs no other card of its project starts; it starts only when no other
+   * card of its project runs. Null when not marked.
+   */
+  exclusive?: ExclusiveMark | null;
+  /** AGT-5565: the mark of a quick change. Null when the card is not marked. */
+  quick?: QuickMark | null;
   /**
    * Auto-mode "stuck loop" snapshot - populated only while the orchestrator is
    * actively answering NEEDS_INPUT for this job. Mirrors backend
@@ -934,6 +990,8 @@ export interface TaskInfo {
   pickupHold?: PickupHoldStatus | null;
   /** Short reason computed by the server from recorded claim facts. */
   waitingReason?: string | null;
+  /** AGT-5405: the reason line for a person who does not know the code; absent when the stored text is already plain. */
+  plainReason?: string | null;
   dispatchPlanPosition?: number | null;
   /** Active cards that reach this human-review card through dependsOn edges. */
   transitiveWaiters?: TransitiveWaitersStatus | null;
@@ -1063,6 +1121,11 @@ export interface TaskInfo {
   planningSpawn?: PlanningSpawnSummary | null;
   /** Concept dossier link or deliberate no-dossier decision. Null outside concept mode. */
   conceptDossier?: ConceptDossierSummary | null;
+  /**
+   * AGT-5018 (owner decision E3): set on a concept card in Human review that waits
+   * for its concept review. Null in every other lane and mode.
+   */
+  conceptReview?: ConceptReviewMarker | null;
 }
 
 export interface TaskPreview {
@@ -1103,56 +1166,7 @@ export interface TaskRunnerInfo {
   acquiredAt: string;
 }
 
-export type TaskExecutionState =
-  | 'local-running'
-  | 'remote-running'
-  | 'remote-disconnected'
-  /**
-   * No authority covers this remote run any more: its heartbeat is older than
-   * the lease it was renewing, or no lease is held and no activity arrives.
-   * Distinct from `remote-disconnected`, where the lease is still valid.
-   */
-  | 'remote-stale'
-  | 'queued-remote'
-  | 'recovering'
-  | 'no-active-execution';
-
-export interface RemoteDispatchRejection {
-  code: string;
-  runnerId: string;
-  runnerName: string;
-  reason: string;
-  rejectedAtUtc: string;
-  /** AGT-4692: provider a quota-admission wait waits for, e.g. `codex`. */
-  quotaCliType?: string | null;
-  /** AGT-4692: quota window that holds the card, e.g. `Weekly`. */
-  quotaWindow?: string | null;
-}
-
-export interface TaskExecutionLocation {
-  state: TaskExecutionState;
-  executionKind: 'local' | 'remote' | 'none';
-  runnerId?: string | null;
-  clientId?: string | null;
-  hostDisplayName?: string | null;
-  configuredRunnerId?: string | null;
-  startedAt?: string | null;
-  lastHeartbeat?: string | null;
-  lastActivityAt?: string | null;
-  processId?: number | null;
-  sessionId?: string | null;
-  branch?: string | null;
-  worktreePath?: string | null;
-  /** Board cards omit `none`, the trust reason and the detail-only facts above. */
-  connectionState?: string;
-  leaseState?: string;
-  trustReason?: string;
-  historical?: boolean;
-  /** Latest remote Runner refusal during the task's current Ready-lane stay. */
-  lastRejection?: RemoteDispatchRejection | null;
-  /** Last runner event the server can name, shown for a disconnected or stale remote run. */
-  lastRunnerEvent?: string | null;
-}
+// (TaskExecutionState, RemoteDispatchRejection, TaskExecutionLocation now in domain/tasks/task-primitives.ts; re-exported above)
 
 /**
  * Provenance of an out-of-band task completion. Mirrors backend
@@ -1190,6 +1204,23 @@ export interface TaskOutcomeIssue {
 }
 
 /**
+ * AGT-5478: a host gets no new coding work because the environment preparation
+ * of several cards failed there. Mirrors the backend `HostCodingPause` record.
+ */
+export interface HostCodingPause {
+  host: string;
+  /** `awaits-card`: the time is over and the next claim gets one card; `tests-card`: that card is preparing. */
+  state: 'paused' | 'awaits-card' | 'tests-card';
+  /** Why the host is paused, in one sentence. */
+  reason: string;
+  startedAt: string;
+  endsAt: string;
+  durationMinutes: number;
+  cards: readonly { taskKey: string; failedAt: string; reason: string }[];
+  testCard?: string | null;
+}
+
+/**
  * One entry returned by GET /api/clients. Keep in sync with the backend
  * `ClientSummary` record.
  */
@@ -1211,6 +1242,8 @@ export interface ClientSummary {
   runnerGitCheckedAt?: string | null;
   runnerProjectPreflights?: RunnerProjectPreflight[];
   drainRequestedAt?: string | null;
+  /** AGT-5478: the pause after failed environment preparations of several cards. */
+  codingPause?: HostCodingPause | null;
   retireRequestedAt?: string | null;
   runnerDaemonState?: 'running' | 'read-only' | 'stopped' | null;
   runnerLastClaimAt?: string | null;
@@ -1261,7 +1294,7 @@ export interface ClientDefaultsResponse {
  * Surfaced on the kanban card as a colour-tiered "token bubble" with a
  * hover popover that lists per-call rows.
  */
-// (TaskTokenSummary, TaskTokenCall now in features/tokens/models/tokens.model.ts; re-exported below)
+// (TaskTokenSummary, TaskTokenCall now in domain/tokens/task-token-summary.model.ts)
 
 export interface AutoLoopSnapshot {
   iteration: number;
@@ -1679,10 +1712,7 @@ export interface ContextUsageSnapshot {
   rawText: string;
 }
 
-export interface ContextUsageMetric {
-  label: string;
-  value: string;
-}
+// (ContextUsageMetric now in domain/tasks/task-primitives.ts)
 
 export interface ContextUsageSection {
   title: string;
@@ -1810,7 +1840,47 @@ export interface GroupedJobs {
  * Kept separate from {@link GroupedJobs} so `Object.values(grouped)` (used to
  * flatten every lane into one job list) never has to skip non-array fields.
  */
+// ADR-0025: state strings use the new seven-lane order.
+// ADR-0026: 1a-orchestrator-prep joins the catalog. The 1b-needs-human-review
+// bounce lane has been retired (its "Human decision needed" concept was
+// obsoleted; the backend boot-migrates stray 1b folders to 2-ready).
+// ADR-0051 drain-era plumbing: 3a-failed-pickup is retired (no live path
+// populates it, board no longer renders it). The mapping stays so a
+// historical folder still parses into its group while the boot drain empties
+// the lane.
+export const STATE_TO_LANE: Readonly<Record<string, keyof GroupedJobs>> = {
+  [TaskState.Backlog]: 'backlog',
+  [TaskState.Preparation]: 'preparation',
+  [TaskState.OrchestratorPrep]: 'orchestratorPrep',
+  [TaskState.Ready]: 'ready',
+  [TaskState.Progress]: 'progress',
+  [TaskState.FailedPickup]: 'failedPickup',
+  [TaskState.CodeNotComplete]: 'codeNotComplete',
+  [TaskState.AutoReview]: 'autoReview',
+  [TaskState.HumanReview]: 'humanReview',
+  [TaskState.Escalated]: 'escalated',
+  [TaskState.Completed]: 'completed',
+  [TaskState.Archive]: 'archive',
+};
+
+export interface BoardCardReference {
+  projectName: string;
+  key: string;
+  enteredLaneAt: string;
+  phase?: string;
+}
+
+export const BOARD_INITIAL_LIMIT = 20;
+export const BOARD_PAGE_SIZE = 50;
+export const BOARD_OPEN_LANE_THRESHOLD = 100;
+
+export function boardCardReferenceKey(card: BoardCardReference): string {
+  return `${card.projectName}::${card.key}`;
+}
+
 export interface GroupedJobsResponse extends GroupedJobs {
+  laneTotals?: Partial<Record<keyof GroupedJobs, number>>;
+  laneReferences?: Partial<Record<keyof GroupedJobs, BoardCardReference[]>>;
   gitStateAt: string | null;
   stale: boolean;
 }
@@ -1859,6 +1929,7 @@ export interface CreateTaskRequest {
   id?: string;
   title: string;
   summary?: string;
+  shortVersion?: string;
   order?: number;
   agent: string;
   watchPath: string;
@@ -1915,6 +1986,12 @@ export interface PromoteAttachmentRef {
 }
 
 /** The one Dossier that owns a card, and the card's slice position in it. */
+/** Direct goal link of a card (AGT-5274): goal key and optional milestone id such as `M2`. */
+export interface TaskGoalLink {
+  key: string;
+  milestone?: string | null;
+}
+
 export interface TaskDossier {
   path: string;
   section?: string | null;
@@ -2176,6 +2253,10 @@ export interface RegistryProjectSummary {
   storageLocation: string;
   repositoryPath: string | null;
   rootPath: string | null;
+  /** Folder inside the repository where the CLI starts; null for the repository itself. */
+  repositorySubfolder?: string | null;
+  /** Local cards retaining their starting configuration after a settings update. */
+  configurationAppliesAfterJobIds?: string[];
   /** Well-known repository URL (`urls[id=repo]`) projected for project basics editing. */
   repositoryUrl: string | null;
   /** Optional read-only git ref supplying the complete project Wiki. */
@@ -2192,7 +2273,7 @@ export interface CreateRegistryProjectRequest {
     owner: string;
     name: string;
     visibility: 'public' | 'private';
-    template: 'static-web' | 'container-service';
+    template: 'static-web' | 'container-service' | 'web-app';
   };
   workspaceId: string;
   displayName: string;
@@ -2207,7 +2288,11 @@ export interface CreateRegistryProjectRequest {
    */
   rootPath?: string;
   repositoryPath?: string;
+  /** Folder inside the repository, instead of an absolute {@link rootPath}. */
+  repositorySubfolder?: string;
   repositoryUrl?: string;
+  /** Empty follows the default branch of the repository. */
+  integrationBranch?: string;
   executionRunner?: string;
 }
 
@@ -2317,13 +2402,14 @@ export interface TaskLiveQueue {
    * AGT-3094: `reviewing` while a review executor holds the ReviewAttempt lease,
    * `retry-scheduled` while a lost review waits for its automatic retry (AGT-3690),
    * `stalled` when nothing will review the delivery without an operator,
-   * `integration` after review passes, else `queued`.
+   * `integration` after review passes, `capacity-wait` while a claimed run has
+   * no provider sign-in yet (AGT-5481), else `queued`.
    * Absent on payloads from older servers; read it as `queued`.
    */
   state?: TaskLiveQueueState;
   /** Executor holding the review lease; set only while `reviewing`. */
   executorId?: string | null;
-  /** UTC instant the review lease was acquired; set only while `reviewing`. */
+  /** UTC instant the review lease was acquired (`reviewing`) or the sign-in wait began (`capacity-wait`). */
   since?: string | null;
   /** Terminal review outcome token behind a `stalled` or retrying review. */
   outcome?: string | null;
@@ -2355,7 +2441,7 @@ export interface TaskLiveReviewUnclaimable {
  * AGT-3690: `retry-scheduled` is a review attempt that was lost (see `lost`)
  * while its automatic retry is due (see `retry`).
  */
-export type TaskLiveQueueState = 'queued' | 'reviewing' | 'stalled' | 'integration' | 'retry-scheduled';
+export type TaskLiveQueueState = 'queued' | 'reviewing' | 'stalled' | 'integration' | 'retry-scheduled' | 'capacity-wait';
 
 /** AGT-3690: the cause of a lost review attempt, as the card names it. */
 export interface TaskLiveReviewLoss {
@@ -2405,6 +2491,17 @@ export interface CliOutputLine {
    * the marker.
    */
   internalDetail?: string;
+}
+
+/**
+ * The CLI output after a position. With `startOver` the lines are the whole
+ * output and replace the lines the page has. `position` goes into the next
+ * request; it is null when the server knows no positions.
+ */
+export interface CliOutputDelta {
+  startOver: boolean;
+  position: string | null;
+  lines: CliOutputLine[];
 }
 
 export interface ProjectRunnerStatus {
@@ -2588,6 +2685,8 @@ export interface PostMergeCoverage {
   developTipSha: string | null;
   lastReportedTipSha: string | null;
   lastReportedAtUtc: string | null;
+  lastNightlyResultAtUtc?: string | null;
+  nightlyOverdue?: boolean;
   message: string;
   missing: boolean;
 }
@@ -2744,6 +2843,12 @@ export interface ReviewAttempt {
   buildTestsReason: string | null;
   /** Empty for a local attempt; the local grade step carries no per-aspect breakdown. */
   aspects: ReviewAspectVerdict[];
+  findingRechecks?: {
+    id: string;
+    disposition: 'addressed' | 'still-present' | 'withdrawn' | 'not-rechecked';
+    subject?: string | null;
+    reason?: string | null;
+  }[] | null;
   subjectSha: string | null;
   reportRef: string;
   /**
@@ -2899,6 +3004,14 @@ export interface ReviewProjectionView {
   blockingAspects: ReviewProjectionBlockingAspect[];
   delivery: ReviewDeliveryState;
   decisionRequired: ReviewDecisionRequired;
+  /** Whether a Human Review card can be accepted without the Owner; absent on the projection of a board card. */
+  acceptanceHint?: ReviewAcceptanceHint | null;
+}
+
+/** The server's answer of the one acceptance rule for operators. It admits nothing by itself. */
+interface ReviewAcceptanceHint {
+  acceptable: boolean;
+  reasons: { code: string; detail: string; facts: { source: string; detail: string; finding?: string | null }[] }[];
 }
 
 export interface CrashRecoveryPending {

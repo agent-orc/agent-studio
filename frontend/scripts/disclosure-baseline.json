@@ -9,9 +9,42 @@
     "(covered by the rule, not yet migrated). A template in neither list fails the check."
   ],
   "enforced": [
+    "src/app/features/project-detail/components/project-test-runs-panel/coverage-tab/coverage-tab.html",
+    "src/app/features/shell/components/workspace-overlays/all-projects/all-projects.html",
+    "src/app/features/shell/components/workspace-overlays/all-projects/comparison/comparison.html",
+    "src/app/features/shell/components/workspace-overlays/all-projects/standard-editor/standard-editor.html",
+    "src/app/components/more-options/more-options.component.html",
+    "src/app/features/dossier-reader/components/dossier-decision-progress/dossier-decision-progress.html",
+    "src/app/features/dossier-reader/components/dossier-decision-rail/dossier-decision-rail.html",
+    "src/app/features/run-area/components/run-studio-version/run-studio-version.html",
+    "src/app/features/sub-apps/look-and-voice/components/look-voices/look-voices.html",
+    "src/app/features/sub-apps/morning-round/components/round-ask-item/round-ask-item.html",
+    "src/app/features/sub-apps/morning-round/components/round-prepared/round-prepared.html",
+    "src/app/features/sub-apps/morning-round/components/round-question/round-question.html",
+    "src/app/components/technical-details/technical-details.html",
+    "src/app/features/board/components/server-checkout-board-notice/server-checkout-board-notice.component.html",
+    "src/app/features/access/components/approval-explanation/approval-explanation.html",
+    "src/app/features/project-detail/components/code-quality/metrics/metrics.html",
+    "src/app/features/task-detail/task-detail.html",
+    "src/app/features/task-detail/components/concept-preview-workbench/concept-preview-workbench.component.html",
+    "src/app/features/task-detail/components/command-deck/command-deck.component.html",
+    "src/app/features/progress-story/milestone-card/milestone-card.html",
+    "src/app/features/goals/goal-choose/goal-choose.html",
+    "src/app/features/goals/goal-milestones/goal-milestones.html",
+    "src/app/features/goals/goal-pause/goal-pause.html",
+    "src/app/features/team-member-team/departments-view/departments-view.html",
+    "src/app/features/decision-records/decision-versions/decision-versions.component.html",
+    "src/app/features/team-member-team/agent-role-catalogue/agent-role-catalogue.html",
+    "src/app/features/team-member-team/team-manage/team-manage.html",
+    "src/app/features/team-member-team/team-overview/team-overview.html",
+    "src/app/features/project-cycle-time/components/daily-use/daily-use.component.html",
     "src/app/features/project-cycle-time/components/cycle-time-task-run-time/cycle-time-task-run-time.component.html",
     "src/app/features/project-cycle-time/components/run-time-cards/run-time-cards.component.html",
+    "src/app/features/improvements/components/improvements-page/improvements-page.component.html",
+    "src/app/features/project-cycle-time/components/task-journeys/task-journeys.component.html",
+    "src/app/features/operator-attention/decision-commit-files/decision-commit-files.html",
     "src/app/features/operator-attention/decision-desk/decision-desk.html",
+    "src/app/features/operator-attention/decision-desk/decision-owner-reason/decision-owner-reason.html",
     "src/app/features/credentials/credential-inventory/credential-inventory.component.html",
     "src/app/features/tokens/components/model-call-explorer/model-call-explorer.component.html",
     "src/app/features/orchestrator/components/orchestrator-feed-burst/orchestrator-feed-burst.html",
@@ -44,9 +77,36 @@
     "src/app/features/server-readiness/components/server-readiness-panel/server-readiness-panel.component.html",
     "src/app/features/structure/structure-view/structure-view.component.html",
     "src/app/features/structure/live/live-structure-view/live-structure-view.component.html",
-    "src/app/features/usage-cockpit/components/usage-detail-panel/usage-detail-panel.html"
+    "src/app/features/usage-cockpit/components/usage-detail-panel/usage-detail-panel.html",
+    "src/app/features/work-area/work-projects/work-projects.html",
+    "src/app/features/work-area/work-workspaces/work-workspaces.html",
+    "src/app/features/mobile/pages/project/project-measure/project-measure.html"
   ],
   "documented": {
+    "src/app/features/member-menu/components/member-button/member-button.html": {
+      "kind": "popup-trigger",
+      "reason": "The name or picture of a member opens the shared menu over the page; nothing expands in place."
+    },
+    "src/app/features/sub-apps/morning-round/components/round-run/round-run.html": {
+      "kind": "popup-trigger",
+      "reason": "Run again opens a popover with the choices of a run over the tiles; nothing expands in place."
+    },
+    "src/app/features/project-detail/components/project-phone-nav/project-phone-nav.component.html": {
+      "kind": "popup-trigger",
+      "reason": "The project menu button of the phone layout opens the shared bottom sheet; nothing expands in place."
+    },
+    "src/app/features/studio-shell/studio-shell.component.html": {
+      "kind": "popup-trigger",
+      "reason": "The top bar More button opens a controls popover below the header."
+    },
+    "src/app/features/shell/components/status-bar/status-bar.html": {
+      "kind": "popup-trigger",
+      "reason": "The stale usage note opens a details popover above the footer."
+    },
+    "src/app/features/shell/components/onboard-repository-input/onboard-repository-input.component.html": {
+      "kind": "popup-trigger",
+      "reason": "Repository field of the project dialog: a combobox whose aria-expanded announces the listbox of matching repositories while the field has the focus."
+    },
     "src/app/features/structure/live/live-structure-jump/live-structure-jump.component.html": {
       "kind": "popup-trigger",
       "reason": "Jump field of the live structure view: a combobox whose list of matching nodes opens as an anchored overlay under the field; nothing expands in place."
@@ -61,7 +121,15 @@
     },
     "src/app/features/shell/components/account-control/account-control.html": {
       "kind": "popup-trigger",
-      "reason": "The account control opens a text-only overlay menu for sign-out; it does not expand content in the titlebar."
+      "reason": "The account control opens a text-only overlay menu for theme, Sessions and sign-out; it does not expand content in the titlebar."
+    },
+    "src/app/features/sub-apps/components/sub-app-root/sub-app-root.html": {
+      "kind": "popup-trigger",
+      "reason": "The start options button opens the shared text-only overlay menu beside Studio; nothing expands in the frame bar."
+    },
+    "src/app/features/studio-shell/components/live-state-control/live-state-control.html": {
+      "kind": "popup-trigger",
+      "reason": "The live state button opens an anchored panel below the header with version, commit and develop; nothing expands in the titlebar."
     },
     "src/app/components/cli-model-selector/cli-model-selector.component.html": {
       "kind": "popup-trigger",
@@ -123,6 +191,10 @@
       "kind": "tree-chevron",
       "reason": "role=\"treeitem\" rows following the navigation tree chevron contract (chapter 08)."
     },
+    "src/app/features/project-detail/components/project-test-runs-panel/impacted-tests-tab/impacted-tests-tab.html": {
+      "kind": "popup-trigger",
+      "reason": "Mixed file: the Select-change card picker's search field is a combobox whose aria-expanded announces the matching-cards listbox while focused; nothing expands in place there. The 'How the order is made' toggle below it renders the shared <app-disclosure-marker> correctly."
+    },
     "src/app/features/project-detail/components/project-url-preview-tab/project-url-preview-tab.component.html": {
       "kind": "popup-trigger",
       "reason": "Embed-actions menu trigger (aria-haspopup=\"menu\")."
@@ -167,21 +239,17 @@
       "kind": "staged-adoption",
       "reason": "In-place disclosure that ADM-17 covers. AGT-2813 converted the reported surfaces only; adoption stays incremental per the chapter 05 contract. Adopt <app-disclosure-marker> and move this file to \"enforced\" the next time the surface is touched."
     },
-    "src/app/features/studio-shell/components/studio-tab-actions/studio-tab-actions.component.html": {
-      "kind": "popup-trigger",
-      "reason": "Studio tab overflow: aria-haspopup=\"menu\" trigger that opens an overlay menu, not an in-place body. Menu grammar, see chapter 02."
-    },
     "src/app/features/task-detail/components/activity-log-view/activity-log-view.html": {
       "kind": "popup-trigger",
       "reason": "Mixed file: the toolbar trigger is an overlay menu (aria-haspopup). The in-place tool-burst toggle beside it is staged adoption and joins the enforced list when the conversation view is next touched."
     },
-    "src/app/features/task-detail/components/detail-header/detail-header.component.html": {
-      "kind": "popup-trigger",
-      "reason": "Triage overflow menu trigger (aria-haspopup=\"menu\")."
-    },
     "src/app/features/task-detail/components/escalation-summary/escalation-summary.component.html": {
       "kind": "staged-adoption",
       "reason": "In-place disclosure that ADM-17 covers. AGT-2813 converted the reported surfaces only; adoption stays incremental per the chapter 05 contract. Adopt <app-disclosure-marker> and move this file to \"enforced\" the next time the surface is touched."
+    },
+    "src/app/features/task-detail/components/task-header/task-header.component.html": {
+      "kind": "popup-trigger",
+      "reason": "Task header triage overflow: aria-haspopup=\"menu\" trigger that opens an overlay menu, not an in-place body (AGT-5021). Menu grammar, see chapter 02."
     },
     "src/app/features/task-detail/components/git-pane/git-file-tree/git-file-tree.component.html": {
       "kind": "tree-chevron",

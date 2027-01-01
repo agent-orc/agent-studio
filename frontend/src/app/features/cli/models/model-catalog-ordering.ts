@@ -23,9 +23,12 @@ interface RankedModel {
  * - gpt-5-6 > gpt-5-5
  *
  * An available, non-deprecated model establishes the leading generation for
- * its family. Lower generations remain distinct from backend deprecation: the
- * client projects `olderGeneration` plus a calm explanatory note so picker
- * consumers can group them without changing their availability or lifecycle.
+ * its family. An available default caps it: a newer model offered as an
+ * explicit pin (gpt-6.3-astra next to the gpt-6.2-sol default) lists first
+ * without turning the default into an older generation. Lower generations
+ * remain distinct from backend deprecation: the client projects
+ * `olderGeneration` plus a calm explanatory note so picker consumers can group
+ * them without changing their availability or lifecycle.
  */
 export function orderModelCatalog(models: readonly CliModelInfo[]): readonly CliModelInfo[] {
   const ranked: RankedModel[] = models.map((model, index) => ({
@@ -39,6 +42,14 @@ export function orderModelCatalog(models: readonly CliModelInfo[]): readonly Cli
     if (item.model.available === false || item.model.deprecated || item.parsed === null) continue;
     const current = leadingGeneration.get(item.parsed.family);
     if (current === undefined || compareGeneration(item.parsed.age, current) > 0) {
+      leadingGeneration.set(item.parsed.family, item.parsed.age);
+    }
+  }
+  for (const item of ranked) {
+    if (!item.model.isDefault || item.model.available === false || item.model.deprecated
+      || item.parsed === null) continue;
+    const current = leadingGeneration.get(item.parsed.family);
+    if (current !== undefined && compareGeneration(item.parsed.age, current) < 0) {
       leadingGeneration.set(item.parsed.family, item.parsed.age);
     }
   }

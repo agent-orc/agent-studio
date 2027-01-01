@@ -1,13 +1,17 @@
-import { aroundEach, describe, it, expect, beforeEach, vi } from 'vitest';
+import { afterEach, aroundEach, describe, it, expect, beforeEach, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideZonelessChangeDetection } from '@angular/core';
+import { provideZonelessChangeDetection, signal } from '@angular/core';
+import { Subject } from 'rxjs';
 import { withStorageValues } from '../../../../testing/browser-storage';
 import { BoardFiltersService } from './board-filters.service';
 import { TaskService } from '../../../services/task.service';
-import type { GroupedJobs, TaskInfo } from '../../../models/task.model';
+import { JobsHubClient } from '../../../services/jobs-hub-client.service';
+import { ShellAccessService } from '../../../services/shell-access.service';
+import type { GroupedJobs, GroupedJobsResponse, TaskInfo } from '../../../models/task.model';
 import { CardDeploymentService } from '../../deployments/services/card-deployment.service';
+import { WorkspaceScopeService } from '../../../services/workspace-scope.service';
 
 aroundEach(async runTest => {
   const originalUrl = window.location.href;
@@ -655,5 +659,264 @@ describe('BoardFiltersService shared tag selection across routes', () => {
     expect(svc.activeType()).toBeNull();
     expect([...svc.activeTagFilter()]).toEqual([]);
     expect(stored()).toEqual([]);
+  });
+});
+
+/**
+ * AGT-5129: with the header workspace scope active the board kept reading
+ * the full board on every snapshot and toggled "Loading matching cards…",
+ * so the lanes jumped. The full board is now read once per filter change,
+ * kept current from the windowed snapshots, and refreshed at most every 30 s.
+ */
+describe('BoardFiltersService full-board loading', () => {
+  let svc: BoardFiltersService;
+  let jobs: TaskService;
+  let fullBoardReads: Subject<GroupedJobs>[];
+  let getFullBoard: ReturnType<typeof vi.fn>;
+  const workspaceProjects = signal<ReadonlySet<string> | null>(new Set(['Alpha']));
+  const boardWindow = signal<Pick<GroupedJobsResponse, 'laneTotals' | 'laneReferences'>>({});
+
+  const ready = makeJob('ready-1', 'Alpha', '2-ready');
+  const recent = makeJob('done-1', 'Alpha', '6-completed');
+  const hidden = makeJob('done-old', 'Alpha', '6-completed');
+  const windowed = (jobsInWindow: TaskInfo[]) => makeGrouped(jobsInWindow);
+  const fullBoard = () => makeGrouped([ready, recent, hidden]);
+
+  function setCompletedPage(cards: TaskInfo[]): void {
+    boardWindow.set({
+      laneTotals: { completed: cards.length },
+      laneReferences: {
+        completed: cards.map(card => ({
+          projectName: card.projectName, key: card.key ?? card.id, enteredLaneAt: card.createdAt,
+        })),
+      },
+    });
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    workspaceProjects.set(new Set(['Alpha']));
+    setCompletedPage([recent, hidden]);
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: ShellAccessService, useValue: { operator: signal(false) } },
+        { provide: WorkspaceScopeService, useValue: { projectNames: workspaceProjects } },
+      ],
+    });
+    jobs = TestBed.inject(TaskService);
+    Object.defineProperty(jobs, 'boardWindow', { value: boardWindow });
+    fullBoardReads = [];
+    getFullBoard = vi.fn(() => {
+      const read = new Subject<GroupedJobs>();
+      fullBoardReads.push(read);
+      return read.asObservable();
+    });
+    Object.defineProperty(jobs, 'getFullBoard', { value: getFullBoard });
+    jobs.grouped.set(windowed([ready, recent]));
+    svc = TestBed.inject(BoardFiltersService);
+    svc.boardActive.set(true);
+    TestBed.tick();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function answerLastRead(board: GroupedJobs = fullBoard()): void {
+    const read = fullBoardReads.at(-1)!;
+    read.next(board);
+    read.complete();
+    TestBed.tick();
+  }
+
+  it('recovers off-page matches on reconnect after losing the first full read', () => {
+    const hub = TestBed.inject(JobsHubClient);
+    const start = vi.spyOn(hub, 'start').mockImplementation(() => undefined);
+    const http = TestBed.inject(HttpTestingController);
+    jobs.startLiveUpdates();
+    try {
+      const handlers = start.mock.calls[0][0];
+      handlers.reconnected?.();
+      fullBoardReads[0].error(new Error('offline'));
+      TestBed.tick();
+      expect(svc.filterLoadFailed()).toBe(true);
+
+      handlers.reconnected?.();
+      http.expectOne(request => request.url === '/api/v1/studio/board').flush(windowed([ready, recent]));
+      TestBed.tick();
+      expect(getFullBoard).toHaveBeenCalledTimes(2);
+      answerLastRead();
+      expect(svc.filterLoadFailed()).toBe(false);
+      expect(svc.filteredGrouped().completed).toEqual([recent, hidden]);
+    } finally {
+      jobs.stopLiveUpdates();
+      http.verify();
+    }
+  });
+
+  it('ignores a late response from the previous project while the next project loads', () => {
+    svc.setSoleProject('Beta');
+    TestBed.tick();
+    const beta = makeJob('beta', 'Beta', '6-completed');
+    answerLastRead(makeGrouped([hidden, beta]));
+    fullBoardReads[0].next(fullBoard());
+    TestBed.tick();
+    expect(svc.filteredGrouped().completed).toEqual([beta]);
+    expect(svc.loadingFilterMatches()).toBe(false);
+  });
+
+  it('keeps a match pushed off the page while the full board loads', () => {
+    const newest = makeJob('done-new', 'Alpha', '6-completed');
+    setCompletedPage([newest, recent, hidden]);
+    jobs.grouped.set(windowed([ready, newest]));
+    TestBed.tick();
+
+    answerLastRead(makeGrouped([ready, newest, recent, hidden]));
+    expect(svc.filteredGrouped().completed).toEqual([newest, recent, hidden]);
+  });
+
+  it('keeps a deletion after a page refresh while preserving a displaced match from a late full read', () => {
+    const newest = makeJob('done-new', 'Alpha', '6-completed');
+    setCompletedPage([newest, recent, hidden]);
+    jobs.grouped.set(windowed([ready, newest]));
+    TestBed.tick();
+
+    jobs.grouped.set(windowed([ready]));
+    TestBed.tick();
+    answerLastRead(makeGrouped([ready, newest, recent, hidden]));
+    expect(svc.filteredGrouped().completed).toEqual([recent, hidden]);
+  });
+
+  it('honours a live deletion before the refreshed page renders during a full read', () => {
+    const newest = makeJob('done-new', 'Alpha', '6-completed');
+    newest.taskKey = `${newest.watchPath}::${newest.id}`;
+    const hub = TestBed.inject(JobsHubClient);
+    const start = vi.spyOn(hub, 'start').mockImplementation(() => undefined);
+    const http = TestBed.inject(HttpTestingController);
+    jobs.startLiveUpdates();
+    try {
+      jobs.refresh(true);
+      setCompletedPage([newest, recent, hidden]);
+      http.expectOne(request => request.url === '/api/v1/studio/board').flush({
+        ...windowed([ready, newest]), ...boardWindow(),
+      });
+      start.mock.calls[0][0].jobDeleted?.({ id: newest.id, watchPath: newest.watchPath });
+      answerLastRead(makeGrouped([ready, newest, recent, hidden]));
+      expect(svc.filteredGrouped().completed).toEqual([recent, hidden]);
+    } finally {
+      jobs.stopLiveUpdates();
+      http.verify();
+    }
+  });
+
+  it('keeps a removed card out when an older full read answers after a filter change', () => {
+    answerLastRead();
+    svc.setSearchQuery('done');
+    TestBed.tick();
+    expect(getFullBoard).toHaveBeenCalledTimes(2);
+    const replacement = makeJob('done-new', 'Alpha', '6-completed');
+    jobs.grouped.set(windowed([ready, replacement]));
+    TestBed.tick();
+    expect(svc.filteredGrouped().completed).toEqual([replacement, hidden]);
+
+    answerLastRead();
+    expect(svc.filteredGrouped().completed).toEqual([replacement, hidden]);
+  });
+
+  it('(a) reads the full board at most once for ten unchanged snapshots within 30 seconds', () => {
+    answerLastRead();
+    for (let snapshot = 0; snapshot < 10; snapshot += 1) {
+      vi.advanceTimersByTime(2_000);
+      jobs.grouped.set(windowed([{ ...ready }, { ...recent }]));
+      TestBed.tick();
+    }
+
+    expect(getFullBoard).toHaveBeenCalledTimes(1);
+    expect(svc.filteredGrouped().completed.map(job => job.id)).toEqual(['done-1', 'done-old']);
+  });
+
+  it('(b) keeps the loading line hidden while a held full board refreshes', () => {
+    expect(svc.loadingFilterMatches()).toBe(true);
+    answerLastRead();
+    expect(svc.loadingFilterMatches()).toBe(false);
+
+    const observed: boolean[] = [];
+    for (let snapshot = 0; snapshot < 4; snapshot += 1) {
+      vi.advanceTimersByTime(15_000);
+      jobs.grouped.set(windowed([{ ...ready }, { ...recent }]));
+      TestBed.tick();
+      observed.push(svc.loadingFilterMatches());
+      vi.advanceTimersByTime(15_000);
+      TestBed.tick();
+      observed.push(svc.loadingFilterMatches());
+      if (fullBoardReads.length > 1 && !fullBoardReads.at(-1)!.closed) {
+        observed.push(svc.loadingFilterMatches());
+        fullBoardReads.at(-1)!.error(new Error('refresh failed'));
+        TestBed.tick();
+        observed.push(svc.loadingFilterMatches(), svc.filterLoadFailed());
+      }
+    }
+
+    expect(getFullBoard.mock.calls.length).toBeGreaterThan(1);
+    expect(observed).not.toContain(true);
+    expect(svc.filteredGrouped().completed.map(job => job.id)).toEqual(['done-1', 'done-old']);
+  });
+
+  it('(c) starts a new load when a filter input changes', () => {
+    answerLastRead();
+    const changes: (() => void)[] = [
+      () => svc.setSearchQuery('done'),
+      () => svc.toggleTagFilter('tag-1'),
+      () => svc.onSetType('bug'),
+      () => svc.setClientFilter('client-1'),
+      () => svc.setSoleProject('Alpha'),
+      () => { svc.clearProjectScope(); workspaceProjects.set(new Set(['Alpha', 'Beta'])); },
+    ];
+    for (const change of changes) {
+      const reads = getFullBoard.mock.calls.length;
+      change();
+      TestBed.tick();
+      expect(getFullBoard.mock.calls.length).toBe(reads + 1);
+      answerLastRead();
+    }
+  });
+
+  it('holds a first read that brought every card and asks for no second one (AGT-5641)', () => {
+    const whole = signal(true);
+    Object.defineProperty(jobs, 'wholeBoard', { value: whole });
+    boardWindow.set({});
+    jobs.grouped.set(fullBoard());
+    const fresh = TestBed.runInInjectionContext(() => new BoardFiltersService());
+    fresh.boardActive.set(true);
+    getFullBoard.mockClear();
+    TestBed.tick();
+    expect(fresh.filteredGrouped().completed.map(job => job.id)).toEqual(['done-1', 'done-old']);
+
+    // The next read is a page of the lanes: the held card stays.
+    whole.set(false);
+    boardWindow.set({ laneTotals: { completed: 2 } });
+    jobs.grouped.set(windowed([ready, recent]));
+    TestBed.tick();
+    expect(fresh.filteredGrouped().completed.map(job => job.id)).toEqual(['done-1', 'done-old']);
+    expect(fresh.loadingFilterMatches()).toBe(false);
+  });
+
+  it('(d) shows a card moved by a windowed snapshot in its new lane without a full-board read', () => {
+    answerLastRead();
+    getFullBoard.mockClear();
+
+    const moved = { ...ready, state: '6-completed' } as TaskInfo;
+    // The task service's window keeps the unseen Completed card in the lane total.
+    boardWindow.set({ laneTotals: { completed: 3 } });
+    jobs.grouped.set(windowed([moved, recent]));
+    TestBed.tick();
+
+    const filtered = svc.filteredGrouped();
+    expect(filtered.ready.map(job => job.id)).toEqual([]);
+    expect(filtered.completed.map(job => job.id)).toEqual(['ready-1', 'done-1', 'done-old']);
+    expect(getFullBoard).not.toHaveBeenCalled();
   });
 });

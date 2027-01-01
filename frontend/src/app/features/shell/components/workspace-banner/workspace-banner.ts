@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, inject, input, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
+import { catchError, of } from 'rxjs';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import type { NotificationKind } from '@studio/ui/models/app-dialog.model';
 import { RemoteQueueStarvationBannerComponent } from '../remote-queue-starvation-banner/remote-queue-starvation-banner';
@@ -86,17 +87,6 @@ export class WorkspaceBannerComponent implements OnInit, OnDestroy {
     }
   }
 
-  private iconFor(topic: string): string {
-    switch (topic) {
-      case 'reissue':   return '↺';
-      case 'escalate':  return '⚠';
-      case 'decision':  return '✓';
-      case 'giveup':    return '✕';
-      case 'heuristic': return '~';
-      default:          return '🤖';
-    }
-  }
-
   private headlineFor(msg: DisplayDecision): string {
     if (msg.summary && msg.summary.trim().length > 0) return msg.summary;
     const target = msg.jobId || '(unknown task)';
@@ -138,7 +128,7 @@ export class WorkspaceBannerComponent implements OnInit, OnDestroy {
     let pending = projects.length;
     for (const project of projects) {
       const url = `/api/bus/${encodeURIComponent(project)}/messages?kind=decision&tag=orchestrator-chat&limit=5`;
-      this.http.get<BusDecisionMessage[]>(url).subscribe({
+      this.http.get<BusDecisionMessage[]>(url).pipe(catchError(() => of([]))).subscribe({
         next: items => {
           for (const m of items ?? []) {
             const created = Date.parse(m.createdAt);
@@ -165,7 +155,6 @@ export class WorkspaceBannerComponent implements OnInit, OnDestroy {
             }
           }
         },
-        error: () => { pending--; }
       });
     }
   }

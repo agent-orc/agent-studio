@@ -8,7 +8,8 @@ import { EXIT } from './exit-codes.mjs';
 import { acquireLocalLock, keepLease } from './watch.mjs';
 import { isTokenShaped } from './credential.mjs';
 import { claimsText, queueText, readClaims, readQueue } from './queue.mjs';
-import { briefFindingLines, checkedSummary, readAttempts } from './card-ops.mjs';
+import { briefFindingLines, checkedShortVersion, checkedSummary, readAttempts } from './card-ops.mjs';
+import { cardLink } from './card-link.mjs';
 
 const enc = encodeURIComponent;
 const lanes = {
@@ -56,22 +57,33 @@ async function board(ctx) {
   return Object.entries(grouped).flatMap(([lane, cards]) => lane !== 'review' && Array.isArray(cards)
     ? cards.map(card => ({ ...card, state: card.state ?? lanes[lane] ?? lane })) : []);
 }
-function summary(card) {
+function summary(card, origin) {
   return { key: keyOf(card), lane: card.state, cli: card.cliType ?? card.agent ?? null,
     model: card.model ?? null, level: card.thinkingLevel ?? null,
     // AGT-4782: an operator park holds a card in its lane; a lane park waits for a decision.
     parkedReason: card.operatorPark?.reason ?? card.parkedBlocker?.reason ?? null,
+    // AGT-5029: the operator mark "run alone in this project", with who and when.
+    exclusive: card.exclusive ?? null,
     reviewVerdict: card.orchestratorVerdict ?? card.reviewProjection?.latestOutcome ?? null,
-    integration: card.integration ?? null, briefCheck: card.briefCheck ?? null };
+    integration: card.integration ?? null, briefCheck: card.briefCheck ?? null,
+    link: cardLink(origin, card.key || card.id) };
 }
 function cardLine(card) {
   return `${card.key} ${card.lane} cli=${card.cli ?? '-'} model=${card.model ?? '-'} level=${card.level ?? '-'} parked=${firstLine(card.parkedReason) || '-'} review=${card.reviewVerdict ?? '-'} integration=${card.integration?.status ?? '-'}`
-    + ` brief=${card.briefCheck?.status ?? '-'}(${card.briefCheck?.findings?.length ?? 0})`;
+    + ` brief=${card.briefCheck?.status ?? '-'}(${card.briefCheck?.findings?.length ?? 0})`
+    + (card.exclusive ? ` exclusive=${firstLine(card.exclusive.reason) || '-'} (by ${card.exclusive.by ?? '-'} at ${card.exclusive.at ?? '-'})` : '')
+    + ` link=${card.link ?? '-'}`;
 }
 function result(data, text) { return { data, text }; }
 function command(summary, run, spec = {}) { return { summary, run, spec, taskProtocol: true }; }
 
-async function batch(keys, act) {
+const doneLine = ({ key }) => `${key} done`;
+const linkedDoneLine = item => [doneLine(item) + (item.answer.link ? ` ${item.answer.link}` : ''),
+  ...noticeLines(item.answer)].join('\n');
+/** What a successful move could not do, in the Studio's own words. */
+const noticeLines = move => move.notice ? [move.notice] : [];
+
+async function batch(keys, act, line = doneLine) {
   needKeys(keys);
   const items = [];
   // Card mutations are sequential. A failure leaves prior successes visible and stops the batch.
@@ -82,7 +94,7 @@ async function batch(keys, act) {
       throw error;
     }
   }
-  return result({ items }, items.map(item => `${item.key} done`).join('\n'));
+  return result({ items }, items.map(line).join('\n'));
 }
 
 async function observeReadyMove(ctx, move, project) {
@@ -111,14 +123,15 @@ function briefCheckHeld(move) {
 
 function readyMoveLines(move) {
   const lane = `${move.card} is in ${move.lane}.`;
+  const link = move.link ? ` ${move.link}` : '';
   if (move.briefCheckUnresolved) {
     const status = move.briefCheck?.status;
     const detail = status ? ` (${status})` : '';
-    return [`Last known lane for ${move.card} is ${move.lane}. The brief check is unresolved after 15 seconds${detail}.`];
+    return [`Last known lane for ${move.card} is ${move.lane}. The brief check is unresolved after 15 seconds${detail}.${link}`];
   }
   if (briefCheckHeld(move))
-    return [`${lane} The brief check held the card.`, ...briefFindingLines(move.briefCheck)];
-  return [lane];
+    return [`${lane} The brief check held the card.${link}`, ...briefFindingLines(move.briefCheck)];
+  return [lane + link];
 }
 
 async function reoffer(ctx, keys, project) {
@@ -277,7 +290,8 @@ async function snapshot(ctx) {
     .map(item => read(async () => {
       const card = await readCard(ctx, keyOf(item), item.projectName);
       return { key: keyOf(card), date: card.parkedBlocker?.parkedAt ?? card.enteredLaneAt ?? null,
-        reason: firstLine(card.parkedBlocker?.reason ?? card.reviewProjection?.decisionRequired?.reason) };
+        reason: firstLine(card.parkedBlocker?.reason ?? card.reviewProjection?.decisionRequired?.reason),
+        link: cardLink(ctx.configuredOrigin, card.key || card.id) };
     }))));
 
   const [cards, triage, archive, gates, escalated] = await Promise.all([
@@ -285,8 +299,9 @@ async function snapshot(ctx) {
   ]);
   const counts = Object.fromEntries(Object.values(lanes).map(lane => [lane, cards.filter(card => card.state === lane).length]));
   counts[lanes.archive] = archive.total;
-  const progress = cards.filter(card => card.state === lanes.progress).map(summary);
-  const acceptedReview = cards.filter(card => card.state === lanes.humanReview && card.orchestratorVerdict === 'accept').map(summary);
+  const progress = cards.filter(card => card.state === lanes.progress).map(card => summary(card, ctx.configuredOrigin));
+  const acceptedReview = cards.filter(card => card.state === lanes.humanReview && card.orchestratorVerdict === 'accept')
+    .map(card => summary(card, ctx.configuredOrigin));
   return { counts, progress, escalated, acceptedReview, gates,
     batches: (triage.projects ?? []).flatMap(project => (project.flights ?? []).map(flight => ({ project: project.project, ...flight }))) };
 }
@@ -308,6 +323,8 @@ const CLOCK_SKEW_MS = 5 * 60_000;
 const CREATE_RETRIES = 2;
 const CREATION_SOURCE = 'operator-agent';
 const RELATIONS = ['dependsOn', 'relatedTo'];
+// The fields of a card in a create file; any other name is refused before the first card exists.
+const CARD_FIELDS = new Set(['id', 'title', 'project', 'mode', 'allowWebAccess', 'type', 'level', 'cli', 'model', 'prompt', 'summary', 'shortVersion', ...RELATIONS]);
 
 function validateCards(input) {
   const cards = Array.isArray(input) ? input : input?.cards;
@@ -316,6 +333,12 @@ function validateCards(input) {
   for (const [index, card] of cards.entries()) {
     if (!card || typeof card !== 'object' || !['title', 'project'].every(field => typeof card[field] === 'string' && card[field].trim()))
       throw usage('invalid-card', `Card ${index + 1} needs a title and project.`);
+    const unknown = Object.keys(card).filter(field => !CARD_FIELDS.has(field));
+    if (unknown.length) {
+      const error = usage('unknown-field', `Card ${card.id ?? index + 1} has unknown field${unknown.length > 1 ? 's' : ''} ${unknown.join(', ')}; known fields are ${[...CARD_FIELDS].join(', ')}.`);
+      error.body = { card: String(card.id ?? index + 1), fields: unknown };
+      throw error;
+    }
     card.localId = card.id ?? String(index + 1);
     if (typeof card.localId !== 'string' || byId.has(card.localId)) throw usage('invalid-local-id', 'Card local ids must be unique strings.');
     // The server stores an unknown type as chore; refuse it before any card exists.
@@ -323,9 +346,12 @@ function validateCards(input) {
       throw usage('invalid-card', `${card.localId}: type must be bug, feature or chore.`);
     if (card.cli !== undefined && !CLI_TYPES.includes(card.cli))
       throw usage('invalid-card', `${card.localId}: cli must be ${CLI_TYPES.join(', ')}.`);
+    if (card.allowWebAccess !== undefined && typeof card.allowWebAccess !== 'boolean')
+      throw usage('invalid-card', `${card.localId}: allowWebAccess must be true or false.`);
     for (const relation of RELATIONS)
       if (card[relation] !== undefined && (!Array.isArray(card[relation]) || card[relation].some(key => typeof key !== 'string')))
         throw usage('invalid-dependencies', `${card.localId}: ${relation} must be an array of local ids or card keys.`);
+    if (card.shortVersion !== undefined) card.shortVersion = checkedShortVersion(card.shortVersion);
     if (card.summary !== undefined) {
       if (typeof card.summary !== 'string') throw usage('invalid-summary', `${card.localId}: summary must be a string.`);
       card.summary = checkedSummary(card.summary);
@@ -419,7 +445,8 @@ async function postCard(ctx, body, project, taken) {
 function createBody(fields, watchPath, targetState) {
   return {
     id: fields.id, title: fields.title, watchPath, targetState, mode: fields.mode, taskType: fields.type ?? 'chore',
-    thinkingLevel: fields.level, model: fields.model, promptMarkdown: fields.prompt, summary: fields.summary,
+    thinkingLevel: fields.level, model: fields.model, promptMarkdown: fields.prompt, summary: fields.summary, shortVersion: fields.shortVersion,
+    allowWebAccess: fields.allowWebAccess,
     ...(fields.cli ? { agent: fields.cli, cliType: fields.cli } : {}),
     creationSource: CREATION_SOURCE, createdBy: 'studio-op',
   };
@@ -471,6 +498,8 @@ async function createOne(ctx, options) {
   if (options.type && !['bug', 'feature', 'chore'].includes(options.type))
     throw usage('invalid-option', '--type must be bug, feature or chore.');
   if (options.cli && !CLI_TYPES.includes(options.cli)) throw usage('invalid-option', `--cli must be ${CLI_TYPES.join(', ')}.`);
+  if (options.allowWebAccess !== undefined && !['true', 'false'].includes(options.allowWebAccess))
+    throw usage('invalid-option', '--allow-web-access must be true or false.');
   const named = options.dependsOn ?? [];
   if (named.some(key => !CARD_KEY.test(key))) throw usage('invalid-option', '--depends-on takes a card key such as AGT-12.');
   const target = await watchPathFor(ctx, project);
@@ -480,7 +509,9 @@ async function createOne(ctx, options) {
   // card goes to the readable project's resolved watch path. A card with dependencies reaches
   // Ready only after its edges exist.
   const made = await postCard(ctx, createBody({ id: options.id, title, type: options.type, cli: options.cli, mode: options.mode,
-    model: options.model, level: options.thinking, prompt, summary: shortSummary }, target.path, dependsOn.length ? lanes.backlog : lane), target.name, new Set());
+    allowWebAccess: options.allowWebAccess === undefined ? undefined : options.allowWebAccess === 'true',
+    model: options.model, level: options.thinking, prompt, summary: shortSummary,
+    shortVersion: options.shortVersion === undefined ? undefined : checkedShortVersion(options.shortVersion) }, target.path, dependsOn.length ? lanes.backlog : lane), target.name, new Set());
   try {
     if (dependsOn.length) {
       await dependencies(ctx, made.key, dependsOn, target.name);
@@ -546,9 +577,9 @@ async function reviewStatus(ctx, card) {
     catch (error) { if (![403, 404].includes(error.status)) throw error; }
     const key = owner?.key ?? ownerKey;
     const lane = owner?.state ?? null;
-    const link = new URL(`/#/tasks/${enc(key)}`, ctx.client.base).href;
+    const link = cardLink(ctx.configuredOrigin, owner?.key || owner?.id);
     lines.push({ class: 'integration conflict', owner: key, lane, link,
-      reason: `${key} (${lane ?? 'lane unavailable'}) ${link}` });
+      reason: `${key} (${lane ?? 'lane unavailable'})${link ? ` ${link}` : ''}` });
   }
   return lines;
 }
@@ -563,6 +594,12 @@ async function whyReview(ctx, key, card) {
     observedAt: item.observedAt, reason: item.placement.detail,
   }));
   reasons.push(...placements);
+  // AGT-5431: a machine that waits for memory refuses every queued review alike.
+  if (card.phase !== 'integrating' && !['reviewing', 'integration'].includes(card.liveStatus?.queue?.state)) {
+    const holds = (queue.lastEmptyReviewClaims ?? []).filter(item => item.reason === 'host-start-memory' && item.detail)
+      .map(item => ({ class: 'admission', code: item.reason, executorId: item.executorId, observedAt: item.observedAt, reason: item.detail }));
+    reasons.push(...holds.filter((hold, index) => holds.findIndex(other => other.reason === hold.reason) === index));
+  }
   if (queue.unclaimableReason && sameKey(queue.oldestPendingTaskKey, keyOf(card)))
     reasons.push({ class: 'unclaimable', code: queue.unclaimableReason, attemptId: queue.oldestPendingAttemptId,
       reason: (queue.unclaimableMissingCapabilities ?? []).join(', ') || queue.unclaimableReason });
@@ -737,15 +774,15 @@ export function workingSetCommands(existing) {
     snap: command('Lane counts, Progress, escalations, accept verdicts, gates and open batches. Use --timing for request durations.', async (ctx, args, options) => {
       const data = await snapshot(options.timing ? timeSnapshotRequests(ctx) : ctx);
       return result(data, [Object.entries(data.counts).map(([lane, count]) => `${lane}=${count}`).join(' '),
-        ...data.progress.map(card => `running ${card.key} ${card.cli ?? '-'}`),
-        ...data.escalated.map(card => `escalated ${card.key} ${card.date ?? '-'} ${card.reason || '-'}`),
-        ...data.acceptedReview.map(card => `accept ${card.key}`),
+        ...data.progress.map(card => `running ${card.key} ${card.cli ?? '-'} ${card.link ?? '-'}`),
+        ...data.escalated.map(card => `escalated ${card.key} ${card.date ?? '-'} ${card.link ?? '-'} ${card.reason || '-'}`),
+        ...data.acceptedReview.map(card => `accept ${card.key} ${card.link ?? '-'}`),
         ...data.gates.map(gate => `gate ${gate.project} slots=${textOf(gate.slots)} pending=${gate.pending.length}`),
         ...data.batches.map(flight => `batch ${flight.project} ${flight.batchId} ${flight.phase}`)].join('\n'));
     }, { timing: 'boolean' }),
-    card: command('card KEY...: lane, route, parked reason, review, integration and brief check.', async (ctx, keys, options) => {
+    card: command('card KEY...: lane, route, parked reason, review, integration, brief check and the exclusive mark.', async (ctx, keys, options) => {
       const cards = [];
-      for (const key of needKeys(keys)) cards.push(summary(await readCard(ctx, key, options.project)));
+      for (const key of needKeys(keys)) cards.push(summary(await readCard(ctx, key, options.project), ctx.configuredOrigin));
       return result({ cards }, cards.flatMap(card => [cardLine(card), ...briefFindingLines(card.briefCheck)]).join('\n'));
     }, { project: 'string' }),
     ready: command('Ready cards in the order the remote claim scan offers them, with model and level.', async (ctx, args, options) => {
@@ -766,10 +803,11 @@ export function workingSetCommands(existing) {
           let predecessor;
           try { predecessor = await readCard(ctx, key); }
           catch (error) { if (error.status !== 404) throw error; }
-          edges.push({ key: keyOf(card), lane: card.state, predecessor: key, predecessorLane: predecessor?.state ?? 'not-found' });
+          edges.push({ key: keyOf(card), lane: card.state, predecessor: key, predecessorLane: predecessor?.state ?? 'not-found',
+            link: cardLink(ctx.configuredOrigin, card.key || card.id) });
         }
       }
-      return result({ edges }, edges.map(edge => `${edge.key} -> ${edge.predecessor} ${edge.predecessorLane}`).join('\n') || 'No dependency edges.');
+      return result({ edges }, edges.map(edge => `${edge.key} -> ${edge.predecessor} ${edge.predecessorLane} ${edge.link ?? '-'}`).join('\n') || 'No dependency edges.');
     }),
     continue: { ...existing.continue, taskProtocol: true,
       async run(ctx, args, options) {
@@ -790,11 +828,11 @@ export function workingSetCommands(existing) {
         const moved = await batch(keys, async key => {
           const { data } = await existing.move.run(ctx, [key, lane], options);
           return lane === lanes.ready ? observeReadyMove(ctx, data, options.project) : data;
-        });
+        }, linkedDoneLine);
         if (lane !== lanes.ready) return moved;
         const outcomes = moved.data.items.map(item => item.answer);
         const held = outcomes.some(briefCheckHeld);
-        return { data: moved.data, text: outcomes.flatMap(readyMoveLines).join('\n'),
+        return { data: moved.data, text: outcomes.flatMap(move => [...readyMoveLines(move), ...noticeLines(move)]).join('\n'),
           ok: !held, exitCode: held ? EXIT.BRIEF_CHECK_HELD : EXIT.OK };
       } },
     top: command('top KEY... [--force]: put cards first in Ready. Refuses cards outside Backlog or Ready, with a live run lease, or with pending completion unless forced.',
@@ -821,7 +859,7 @@ export function workingSetCommands(existing) {
     accept: { ...existing.accept, taskProtocol: true,
       // --batch carries its own card list, so it never needs a key (AGT-4801).
       run: (ctx, keys, options) => options.batch || keys.length === 1 ? existing.accept.run(ctx, keys, options)
-        : batch(keys, key => existing.accept.run(ctx, [key], options).then(answer => answer.data)) },
+        : batch(keys, key => existing.accept.run(ctx, [key], options).then(answer => answer.data), linkedDoneLine) },
     'accept-with-reason': command('accept-with-reason KEY "reason": request server-authorized completion override.', async (ctx, args, options) => {
       const [key, reason] = args;
       if (args.length !== 2 || !reason.trim()) throw usage('missing-argument', 'accept-with-reason KEY "reason"');
@@ -829,13 +867,13 @@ export function workingSetCommands(existing) {
       const answer = await cardWrite(ctx, key, options.project, 'POST', '/move', { targetState: '6-completed', operatorOverride: true, reason });
       return result({ key, answer }, `Accepted ${key}: ${reason}`);
     }, { project: 'string' }),
-    create: command('Create a card (--project, --title; in Ready with --ready; --summary sets its short summary), or every card of a JSON file: create FILE.',
+    create: command('Create a card (--project, --title; in Ready with --ready; --summary and --short-version set reader text), or every card of a JSON file: create FILE.',
       (ctx, args, options) => {
         if (!args.length) return createOne(ctx, options);
         if (args.length !== 1) throw usage('unexpected-argument', 'create FILE');
         return createCards(ctx, args[0]);
       }, { ready: 'boolean', project: 'string', title: 'string', promptFile: 'string', type: 'string', cli: 'string',
-        id: 'string', mode: 'string', model: 'string', thinking: 'string', dependsOn: 'list', summary: 'string' }),
+        id: 'string', mode: 'string', allowWebAccess: 'string', model: 'string', thinking: 'string', dependsOn: 'list', summary: 'string', shortVersion: 'string' }),
     quota: command('Subscription usage percent and reset times.', async ctx => {
       const { quota = [] } = await ctx.client.request('GET', '/api/operator/capacity');
       const subscriptions = quota.flatMap(item => {

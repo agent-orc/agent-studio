@@ -17,7 +17,6 @@ public sealed class ReviewVerifyReceiptReuseTests : IDisposable
     private readonly string _origin;
     private readonly string _reviewRoot;
     private DateTime _now = new(2026, 12, 6, 21, 0, 0, DateTimeKind.Utc);
-    private int _portBase = 27300;
 
     public ReviewVerifyReceiptReuseTests()
     {
@@ -136,6 +135,44 @@ public sealed class ReviewVerifyReceiptReuseTests : IDisposable
     }
 
     [Fact]
+    public async Task A_test_without_a_receipt_reads_the_build_output_in_the_new_checkout()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var origin = await SeedOriginAsync();
+        ReviewCommandDto[] plan =
+        [
+            Verify("compile", "touch dist") with { VerifyKind = "Build" },
+            Verify("suite", "test -f dist || exit 1; rm dist") with { VerifyKind = "Test" },
+        ];
+        var first = Workspace("attempt-a", origin.Sha, plan);
+        await first.PrepareAsync(null!, default);
+        var source = await first.ExecutePlanAsync(default);
+        await first.CleanupAsync();
+        var receipts = Receipts(ReviewVerifyReceiptPolicy.PublishableResults(source.Commands), "attempt-a", origin.Sha);
+        Assert.Equal(2, receipts.Count);
+
+        var buildReceipt = Assert.Single(receipts, receipt => receipt.Key.StepId == "compile");
+        var retry = Workspace("attempt-b", origin.Sha, plan, offered: [buildReceipt]);
+        await retry.PrepareAsync(null!, default);
+        var evidence = await retry.ExecutePlanAsync(default);
+        Assert.Equal(2, Invocations("compile"));
+        Assert.Equal("Pass", evidence.Outcome);
+        Assert.Equal(["compile", "suite"], ReviewVerifyReceiptPolicy.PublishableResults(evidence.Commands)
+            .Select(result => result.Key.StepId));
+        Assert.All(evidence.Commands, command => Assert.Null(command.VerifyReusedFromAttemptId));
+        await retry.CleanupAsync();
+
+        var complete = Workspace("attempt-c", origin.Sha, plan, offered: receipts);
+        await complete.PrepareAsync(null!, default);
+        var reused = await complete.ExecutePlanAsync(default);
+        Assert.Equal("Pass", reused.Outcome);
+        Assert.Equal(2, reused.Commands.Count);
+        Assert.All(reused.Commands, command => Assert.Equal("attempt-a", command.VerifyReusedFromAttemptId));
+        Assert.Equal(2, Invocations("compile"));
+        Assert.Equal(2, Invocations("suite"));
+    }
+
+    [Fact]
     public async Task Preparation_is_skipped_only_when_every_tool_step_is_reused()
     {
         if (OperatingSystem.IsWindows()) return;
@@ -172,6 +209,68 @@ public sealed class ReviewVerifyReceiptReuseTests : IDisposable
         Assert.Equal(2, Invocations("prepare"));
         Assert.Equal(1, Invocations("verify-1"));
         Assert.Equal(2, Invocations("verify-2"));
+    }
+
+    /// <summary>
+    /// AGT-5474: with every tool step reused the preparation is skipped, so
+    /// <c>node_modules</c> never exists. That is no loss: the review passes,
+    /// its report is valid, and a failing aspect keeps its own cause.
+    /// </summary>
+    [Theory]
+    [InlineData("passes", null)]
+    [InlineData("fails", "ToolUnavailable")]
+    [InlineData("deletes existing", "DependencyDirectoryMissing")]
+    public async Task A_skipped_preparation_is_not_a_lost_dependency_directory(string aspect, string? classification)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var origin = await SeedOriginAsync(lockfile: true);
+        var fakeCodex = Path.Combine(_root, "fake-codex.sh");
+        ExecutableScript.Write(fakeCodex, "#!/bin/sh\n" + aspect switch
+        {
+            "passes" => """
+                printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"[[ASPECT_VERDICT: status=pass; summary=Inspected.]]"}}'
+                """,
+            "fails" => "exit 1\n",
+            _ => "rm -rf frontend/node_modules; exit 1\n",
+        });
+        var preparation = new ReviewPreparationCommandDto("prepare", PosixShell.RequirePath(),
+            ["-c", $"mkdir -p node_modules; printf 'prepare\\n' >> '{InvocationLog}'"], "frontend",
+            DependencyScopes: [new ReviewDependencyScopeDto("frontend", ["package-lock.json"])],
+            CoveredByDependencyScopes: true);
+        ReviewCommandDto[] tools = [Verify("verify-1"), Verify("verify-2")];
+        var first = Workspace("attempt-a", origin.Sha, tools, preparation: [preparation], sealPlan: true);
+        await first.PrepareAsync(null!, default);
+        var source = await first.ExecutePlanAsync(default);
+        await first.CleanupAsync();
+        var receipts = Receipts(ReviewVerifyReceiptPolicy.PublishableResults(source.Commands), "attempt-a", origin.Sha);
+        Assert.Equal(2, receipts.Count);
+
+        var plan = new ReviewPlanDto(
+            [.. tools, new ReviewCommandDto("aspect-code-quality", "code-quality", "codex", [], TimeoutSeconds: 30,
+                ExecutionKind: ReviewCommandKinds.AgentAspect, Prompt: "Review the delivery.", CliType: "codex",
+                Model: "gpt-5.4-mini", ThinkingLevel: "high")],
+            ["build-tests", "code-quality"], Preparation: [preparation], LibraryVersion: ReviewLibraryStepPolicy.Version);
+        var second = Workspace("attempt-b", origin.Sha, plan.Commands, preparation: [preparation], offered: receipts,
+            sealPlan: true, codexCliBin: fakeCodex);
+        await second.PrepareAsync(null!, default);
+        var dependencies = Path.Combine(second.RepositoryPath, "frontend", "node_modules");
+        if (aspect == "deletes existing") Directory.CreateDirectory(dependencies);
+
+        if (classification is null)
+        {
+            var evidence = await second.ExecutePlanAsync(default);
+            Assert.Equal("Pass", evidence.Outcome);
+            Assert.DoesNotContain(evidence.Commands, item => item.Phase == "preparation");
+            Assert.Null(ReviewLibraryStepPolicy.FirstMismatch(
+                ReviewLibraryStepPolicy.Seal(plan, origin.Sha), evidence.Commands, evidence.Outcome));
+        }
+        else
+        {
+            var failure = await Assert.ThrowsAsync<ReviewInfrastructureException>(() => second.ExecutePlanAsync(default));
+            Assert.Equal(classification, failure.Classification);
+        }
+        Assert.False(Directory.Exists(dependencies));
+        Assert.Equal(1, Invocations("prepare"));
     }
 
     [Fact]
@@ -281,9 +380,18 @@ public sealed class ReviewVerifyReceiptReuseTests : IDisposable
         IReadOnlyList<ReviewVerifyReceiptDto>? offered = null,
         IReadOnlyList<ReviewPreparationCommandDto>? preparation = null,
         string? reviewRoot = null,
-        bool receiptsOn = true)
+        bool receiptsOn = true,
+        bool sealPlan = false,
+        string codexCliBin = "codex")
     {
-        var portBase = _portBase += 8;
+        var portBase = BuiltProcessLauncher.FreePort();
+        var plan = new ReviewPlanDto(
+            commands,
+            commands.Select(command => command.Aspect).Distinct().ToArray(),
+            IntegrationRef: "refs/heads/main",
+            Preparation: preparation);
+        if (sealPlan)
+            plan = ReviewLibraryStepPolicy.Seal(plan with { LibraryVersion = ReviewLibraryStepPolicy.Version }, sha);
         var subject = new ReviewSubjectDto(
             "subject-" + attemptId,
             "task-verify-receipts",
@@ -296,12 +404,8 @@ public sealed class ReviewVerifyReceiptReuseTests : IDisposable
             null,
             "coding-host",
             "policy",
-            new ReviewPlanDto(
-                commands,
-                commands.Select(command => command.Aspect).Distinct().ToArray(),
-                IntegrationRef: "refs/heads/main",
-                Preparation: preparation),
-            _now);
+            plan,
+            _now) { DeliveryRange = new(sha) };
         var lease = new ReviewLeaseDto(
             "lease-" + attemptId,
             attemptId,
@@ -329,7 +433,7 @@ public sealed class ReviewVerifyReceiptReuseTests : IDisposable
             ReviewTempBase = Path.Combine(_root, "t"),
             BaseBranch = "main",
             ClaudeCliBin = "unused",
-            CodexCliBin = "codex",
+            CodexCliBin = codexCliBin,
             TtlSeconds = 120,
             HeartbeatSeconds = 30,
         };
@@ -339,7 +443,10 @@ public sealed class ReviewVerifyReceiptReuseTests : IDisposable
             lease,
             _ => { },
             _ => Task.FromResult<FailureFingerprintHistoryDto?>(null),
-            utcNow: () => _now);
+            utcNow: () => _now)
+        {
+            ReceiptToolVersionReader = (tool, _) => Task.FromResult($"{tool}-fixture-version"),
+        };
         // The daemon hands an offer, possibly empty, to every worker it launches;
         // a worker of an older daemon finds none and keeps receipts off.
         if (receiptsOn) workspace.EnableVerifyReceipts(offered ?? []);
@@ -350,14 +457,20 @@ public sealed class ReviewVerifyReceiptReuseTests : IDisposable
     /// main carries the reviewed result; task/same-tree an empty commit on top
     /// of it (another SHA, the same tree); task/next a different tree.
     /// </summary>
-    private async Task<(string Sha, string SameTreeSha, string NextSha)> SeedOriginAsync()
+    private async Task<(string Sha, string SameTreeSha, string NextSha)> SeedOriginAsync(bool lockfile = false)
     {
         Directory.CreateDirectory(_root);
         var seed = Path.Combine(_root, "seed");
         await GitAsync(_root, "init", "--bare", _origin);
         await GitAsync(_root, "init", "-b", "main", seed);
         await File.WriteAllTextAsync(Path.Combine(seed, "product.txt"), "immutable product");
-        await GitAsync(seed, "add", "product.txt");
+        if (lockfile)
+        {
+            Directory.CreateDirectory(Path.Combine(seed, "frontend"));
+            await File.WriteAllTextAsync(Path.Combine(seed, "frontend", "package-lock.json"), "lock-v1");
+            await File.WriteAllTextAsync(Path.Combine(seed, ".gitignore"), "frontend/node_modules/\nfrontend/.nm-state\n");
+        }
+        await GitAsync(seed, "add", ".");
         await GitAsync(seed, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
             "commit", "-m", "result");
         await GitAsync(seed, "remote", "add", "origin", _origin);

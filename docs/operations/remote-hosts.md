@@ -39,7 +39,8 @@ that read only `MaxFileBytes` stay within the request body cap.
 
 | Host route | Limit exposure | Handling |
 |---|---|---|
-| `POST /api/v1/runs/{runId}/artifacts` and legacy `/api/runner/artifacts` | Base64 content expands the request body | Versioned uploads above 4 MiB use `GET /artifact-chunks/{sha256}`, `POST /artifact-chunks`, and `POST /artifact-chunks/complete`. Each chunk is at most 4 MiB raw. The server checks the configured file and total limits before staging and checks the assembled size and SHA-256 before the fenced write. A repeated chunk with different bytes is rejected. Legacy uploads remain per-file and bounded by their advertised request-safe limit. |
+| `POST /api/v1/runs/{runId}/artifacts` and legacy `/api/runner/artifacts` | Base64 content expands the request body | Versioned uploads above 4 MiB use `GET /artifact-chunks/{sha256}`, `POST /artifact-chunks`, and `POST /artifact-chunks/complete`. Each chunk is at most 4 MiB raw. The server checks the configured file and total limits before staging and checks the assembled size and SHA-256 before the fenced write. A repeated chunk with different bytes is rejected. A legacy file above the package limit goes alone, bounded by the advertised request-safe limit. |
+| `POST /api/v1/runs/{runId}/artifacts/package` and legacy `/api/runner/artifacts` with several files | Many files expand one request body | The host packs at most 50 files or 6 MiB of content, and at most half of the advertised request budget. It packs only if the server advertises `maxFilesPerRequest`. A refused file is named in the answer and the other files count. |
 | `POST /api/v1/runs/{runId}/events` and legacy `/api/runner/logs` | A batch of long log lines can exceed 100 MB | The host ships at most one million text characters per log batch. |
 | `POST /api/v1/runners/{runnerId}/claims` and legacy `/api/runner/claim` | Claim preparation can take time | Claims return a lease or a refusal; execution and evidence work continue outside the claim request. The host polls for more work. |
 | `POST /api/v1/reviews/attempts/{attemptId}/report` | Review projection can take time; inline command output can enlarge the body | Command capture retains a bounded tail and inline artifact content has a 16 MiB JSON wire budget. The report retains metadata for omitted bodies and the host logs their count. The report acknowledges the fenced verdict before background evidence projection. The host uses a 10 second acknowledgement timeout and replays by idempotency key after a lost response. |
@@ -356,6 +357,77 @@ replay of the exact candidate. Replay stages take an exclusive memory lease,
 waiting for existing stage leases to clear. A repeated OOM remains an
 environment failure and leaves the gate host eligible for other deliveries.
 
+### Warm copy of the interface for quick checks (AGT-5573)
+
+A gate host can keep one prepared copy of the Agent Studio interface with a
+running build. The [short check](quick-changes.md#the-warm-copy) of a quick
+change then builds in seconds instead of about a minute. Without the copy, or
+when it cannot be used, the check runs the normal build.
+
+**Switch it on.** Set `QUICK_WARM=1` for the user that runs the gate worker. Any
+other value, and no value, means off.
+
+| Way to the host | Where |
+|---|---|
+| Pull worker | The environment of the service that runs `--pull-build-test-gate-worker`. Restart the service |
+| SSH | An environment that a command over SSH receives, for example a line `QUICK_WARM=1` in `/etc/environment` |
+
+The first quick check after that still uses the normal build and starts the copy
+in the background. Preparing takes some minutes. To switch it off, remove the
+setting: the next gate run on the host stops the copy. The stop command below
+does it at once.
+
+**Memory.** The copy reserves 5 GiB in the
+[memory admission](#gate-stage-memory-agt-4698) for as long as it runs. The
+short check reserves 16 GiB for a possible normal build at the same time, so the
+memory limit of the host should be at least 24 GiB. On a smaller host the check
+itself pushes the copy out. While a copy is prepared it can use up to
+5.6 GiB for a short time; a ready copy stays below 5 GiB. It also needs about
+1 GB of disk space.
+
+**When it stops.** There is at most one copy per host. It stops, and the next
+quick check starts it again, when
+
+- the host is drained, or the pull worker ends;
+- a gate stage could start with the memory of the copy, or the host uses more
+  memory than the admission allows. A gate always goes before the copy;
+- its build program fails.
+
+A host that is reached only over SSH does not learn of a drain. Use the stop
+command there. When the live commit has another `package-lock.json` or other
+build settings, the copy stops and a new one starts by itself.
+
+**Commands.** The copy is below `~/.local/share/agentstudio/quick-warm`, or
+below `AGENT_STUDIO_LOCAL_STATE_ROOT` when that is set. Run these as the user of
+the gate worker:
+
+```bash
+export QUICK_WARM_DIR=~/.local/share/agentstudio/quick-warm/copy
+bash "$QUICK_WARM_DIR/bin/quick-warm.sh" status
+bash "$QUICK_WARM_DIR/bin/quick-warm.sh" stop
+tail "$QUICK_WARM_DIR/log" "$QUICK_WARM_DIR/../keeper.log"
+```
+
+`status` prints `stopped`, `preparing`, `ready <commit>` or `busy`. `log` is the
+output of the running build with the time of each request, and `keeper.log` names
+the reason of each stop.
+
+In a checkout the same script works without a gate worker. Then it reserves no
+memory, and `stop` is up to you:
+
+```bash
+export QUICK_WARM_DIR=/tmp/my-warm-copy
+bash scripts/quick-warm.sh start
+bash scripts/quick-warm.sh build HEAD
+bash scripts/quick-warm.sh stop
+```
+
+`start` takes a commit and uses `HEAD` without one. `build <commit> [<folder>]`
+writes the site to a new folder, by default `$QUICK_WARM_DIR/site`. It ends with
+0 when the build passed, 1 for an error in the code, 3 when the copy cannot be
+used now, and 4 when the commit needs another copy. It waits 30 seconds, or the
+number of seconds in `QUICK_WARM_TIMEOUT`.
+
 ### Gate host disk: cache pruning and disk pressure (AGT-3866)
 
 The gate worker prunes the gate host's own caches before a run, at most once an
@@ -416,6 +488,16 @@ and the legacy `POST /api/runner/lease/release` (`RunLeaseReleaseRequest`).
 | `runner-salvage-failed` | The prelaunch worktree salvage failed before an agent process started. |
 | `runner-results-handling-failed` | Preparing or repairing the task results directory failed before launch. |
 
+Before the coding worker starts, the runner requests each distinct attachment
+named by the round. HTTP 404 adds one log entry with the card key and file name
+and one sentence to the CLI prompt per missing file. The runner continues with
+the other files. Any other download error stops launch. For an unexpected
+preparation error the durable runner sends
+`runner-environment-preparation-failed` and a short diagnostic on the fenced
+release. The legacy runner sends `EnvironmentFailure` and the reason on
+completion. Both use the budget above. Stop requests, lost leases, shutdown,
+and typed refusals keep their existing handling.
+
 When the project reader refuses an unsupported field, schema version, or required
 capability during preparation, the runner sends
 `outcome: "project-definition-incompatible"` and includes the parser finding in
@@ -464,9 +546,62 @@ runner sends the error message plus `worktree=<path>` and `host=<runner host>`
 where known. The server replaces line breaks with spaces, trims it, and keeps
 the first 1000 characters. That text is the stored `lastError`, and the failure
 fingerprint is the first 16 hex characters of the SHA-256 of
-`<outcome>:<detail>` in lower case. Without `Detail`, the server uses `Outcome`
-(durable Task Server) or a fixed "failed without a diagnostic" text (legacy
-API) instead. Two failures count as identical only when both values match.
+`<outcome>:<detail>` in lower case, after card keys, run, attempt and lease
+ids, commit SHAs and absolute paths in the detail are replaced by placeholders
+(`PreparationFailureText`, AGT-5478). The same defect therefore has the same
+fingerprint on every card and in every checkout. Without `Detail`, the server
+uses `Outcome` (durable Task Server) or a fixed "failed without a diagnostic"
+text (legacy API) instead. Two failures count as identical only when both
+values match. A count the legacy API stored before this rule continues, because
+its stored reason gives the new fingerprint; on the durable Task Server a card
+with an older fingerprint starts its count again once.
+
+### Pause of a host after failed preparations
+
+When several different cards fail on one host before an agent starts, the host
+is the likely cause. The Studio API then pauses that host for new coding claims
+(AGT-5478). The standalone Task Server has no such pause.
+
+- **Start.** Three different cards failed on the host in the last 30 minutes
+  and no preparation succeeded there in between. The three release codes above
+  and an `EnvironmentFailure` completion count. Failures of one card alone never
+  pause a host; they spend the card's budget as described above. A preparation
+  counts as successful when the runner reports the base commit of the run, just
+  before it starts the agent. If the agent process then does not start, the
+  failure replaces the success.
+- **Pause.** For 10 minutes a coding claim of the host answers `Empty` with
+  `admissionReason: host-preparation-pause` and the reason. Running work and
+  review claims continue, and a drain set by a person stays as it is.
+- **Cards.** A failure that belongs to a pause spends no budget. The card
+  returns to Ready in its old place and another host can take it at once. When a
+  pause starts, the cards that failed since the last success get those attempts
+  back, and a card that was escalated only because of them returns to Ready.
+  A card that a person moved in the meantime stays where it is.
+- **After the pause.** The host gets one card, preferably one that has not
+  failed there. If its preparation succeeds, the pause ends. If it fails, the
+  next pause is twice as long, at most 60 minutes. A card whose run is stopped
+  or lost before a result gives the host another card.
+- **End it early.** Use Resume on Execution Hosts,
+  `studio-op host resume <runner>` or `POST /api/clients/{id}/resume`. This is
+  the action that also lifts a drain. The next pause needs three new failed
+  cards and lasts 10 minutes again.
+- **Where it shows.** Execution Hosts shows the reason, the end and the failed
+  cards. `GET /api/operator/hosts`, `GET /api/clients` and
+  `GET /api/clients/{id}/drain-status` carry the same facts as
+  [`codingPause`](operator-api.md#runner-hosts). The activity log of the project
+  gets one entry when a pause begins (`host-pause-began`, also for a longer
+  repeat) and one when it ends (`host-pause-ended`).
+
+A host is the hostname its runner claims with. The state is in
+`<TaskRepository>/.metadata/host-preparation-pauses.json` and survives a
+restart. The settings are read on every use:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `Runner:HostPreparationPause:FailedCards` | 3 | Different failed cards that start a pause |
+| `Runner:HostPreparationPause:WindowMinutes` | 30 | How far back failures count |
+| `Runner:HostPreparationPause:PauseMinutes` | 10 | Length of the first pause |
+| `Runner:HostPreparationPause:MaxPauseMinutes` | 60 | Longest pause |
 
 Execution Hosts reads `GET /api/v1/management/runner-infrastructure-failures`.
 The response is a JSON array of parked infrastructure failures. Each entry has
@@ -507,15 +642,34 @@ On Ubuntu, install the base tools and the agent host dependencies:
 sudo apt-get update
 sudo apt-get install -y git curl build-essential
 sudo npm install --global --prefix /usr/local \
-  @anthropic-ai/claude-code@2.1.332 @openai/codex@0.172.0
+  @anthropic-ai/claude-code@2.1.354 @openai/codex@0.177.4
 npx playwright install --with-deps chromium
 ```
 
+## Link to one host
+
+`#/workspace/settings/remote-hosts?host=<host id or client id>` opens the
+Execution Hosts page with that host selected. On a narrow screen it opens the
+host detail instead of the list. One more parameter unfolds a section of the
+host and scrolls it into view:
+
+| Parameter | Section |
+|---|---|
+| `section=credentials` | Credentials, with **Add Codex sign-in** for an owner |
+| `view=telemetry` | System load |
+| `link=<kind>` | Connection |
+| `capability=<key>` | Capabilities, at that capability |
+
+**Add Codex sign-in** needs a host that reports at least one
+`codex-sign-in:<entry-number>` capability. The Credentials section says so when
+the host reports none.
+
 ## CLI versions and updates
 
-Execution Hosts lists Codex CLI and Claude Code with their installed version,
-resolved executable path, and the age of the host check. Targets are owned by
-the Task Server release. A host below target shows **Update due**. A model whose
+Execution Hosts lists Codex CLI, Claude Code, and any agy installation
+reported by a managed Linux host. Each row has the installed version, the
+launcher path, and the age of the host check. Targets are owned by the Task
+Server release. A host below target shows **Update due**. A model whose
 minimum is newer than the host CLI stays visible but disabled with an explicit
 message, for example `needs codex-cli ≥ 0.153 (host has 0.144.1)`.
 
@@ -523,17 +677,19 @@ Choose **Update CLIs** on the host. Claim admission closes immediately, active
 runs and reviews drain without interruption, and the row shows active slots and
 elapsed drain time. You can cancel before activation. At zero active slots the
 Coding daemon calls the fixed `agent-runner-deploy update-clis` allowlist entry.
-The helper can install only the pinned Codex and Claude packages, probes version,
-login status, and models in staging, switches atomically, and restores the old
-prefix if activation fails. Success and failure are host events. Drift produces
+The helper stages the pinned Codex and Claude packages and probes their
+versions, login status, and models. For an update with an agy target, it also
+verifies the pinned tarball and probes `agy --version`. It switches the
+launchers after the probes and restores the previous links if activation fails. Success and failure are host events. Drift produces
 one feed alarm after more than one hour.
 
-The rollout targets are Codex CLI `0.172.0` and Claude Code `2.1.332`. Follow the [CLI rollout runbook](cli-rollout.md).
+The rollout targets are Codex CLI `0.177.4`, Claude Code `2.1.354`, and agy
+`1.5.30`. Follow the [CLI rollout runbook](cli-rollout.md).
 
 1. On the central run host, deploy the updated Task Server target and host
    hardening assets, then use **Update CLIs**. The managed action drains both
    `agent-runner.service` and `agent-runner-review.service` before activating
-   both CLIs and restarting the units. Active attempts finish during the drain.
+   the requested CLIs and restarting the units. Active attempts finish during the drain.
 2. Build the pinned review image through the networked deploy for each
    review container. Drain its review claims (`studio-op host drain
    <client-id>`) and wait until `studio-op host status <client-id>` reports
@@ -550,7 +706,8 @@ The rollout targets are Codex CLI `0.172.0` and Claude Code `2.1.332`. Follow th
 
 Both GPT-6.1 models use cached, bounded host probes on credential changes and
 periodic refresh; the probe does not run per card. A CLI below `0.166.0` advertises the models as
-unavailable with a version explanation without sending provider requests.
+unavailable with a version explanation without sending provider requests. GPT-6.3 Astra
+follows the same rule with the floor `0.177.1`.
 
 ## Host release versus the Stable release
 
@@ -629,9 +786,12 @@ AGT-3689 added the `differs` state and the review image identity.
 
 Cards graded off Stable (AGT-3845): when a review role grades a card while it
 does not run the Stable build, the grade report records a `workerReleaseStable`
-sentence. Execution Hosts lists every card whose newest Remote Review grade
-carries one, with a link to the card
-(`GET /api/v1/management/host-releases/off-stable-grades`). On a Human Review
+sentence. Execution Hosts counts every card whose newest Remote Review grade
+carries one, in a folded line below the hosts
+(`GET /api/v1/management/host-releases/off-stable-grades`). Opened, the line
+lists the cards that are not accepted or archived, newest grade first and 20 at
+a time, with a link to each card; accepted and archived cards are only counted.
+On a Human Review
 card the same sentence shows next to the acceptance controls with
 **Review again on the current build**, which reviews every aspect of the same
 delivery again (`POST /api/tasks/{id}/content-review?scope=full`). The card
@@ -642,13 +802,13 @@ settlement moves the card first). The client re-reads in both cases, and review
 facts are never withheld with the card's Git facts after a lane move.
 
 Root SSH with
-`/usr/local/sbin/agent-runner-deploy update-clis 0.172.0 2.1.332` is an emergency
+`/usr/local/sbin/agent-runner-deploy update-clis 0.177.4 2.1.354` is an emergency
 fallback only. Drain first, verify both role rows have zero active slots, and
 retain the `agent-runner-deploy` journal entry as incident evidence. Do not run
 an unpinned global npm update on a managed host. If the helper is unavailable
 during an incident, the 2026-09-12 fallback is a root SSH session followed by
-the exact pinned `npm install --global @openai/codex@0.172.0
-@anthropic-ai/claude-code@2.1.332`, explicit version checks, and both service
+the exact pinned `npm install --global @openai/codex@0.177.4
+@anthropic-ai/claude-code@2.1.354`, explicit version checks, and both service
 restarts. That path has no staged rollback and must be recorded as an incident.
 
 Provision Claude authentication in the wizard, or afterward with **Sign in

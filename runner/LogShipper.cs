@@ -105,27 +105,29 @@ public sealed class LogShipper
     {
         if (_outbox is not null)
         {
-            if (_authority is { ReplayAllowed: false })
+            bool CanReplay() => _authority is not { ReplayAllowed: false };
+            Task<bool> ReplayAsync() => _outbox.ReplayWhileAsync(
+                (item, token) => _client.SendOutboxItemAsync(_outbox.Authority, item, token),
+                CanReplay, ct);
+
+            if (!CanReplay())
                 return false;
             try
             {
-                await _outbox.ReplayAsync(
-                    (item, token) => _client.SendOutboxItemAsync(_outbox.Authority, item, token),
-                    ct);
-                if (Volatile.Read(ref _transportInterrupted) == 1
-                    && _reconnectEvidence is not null)
+                if (!await ReplayAsync()) return false;
+                // The periodic flush and the worker loop flush at the same time.
+                // Only one of them takes the evidence, and once it is in the
+                // outbox a failed replay sends that item again, not a new one.
+                if (Interlocked.Exchange(ref _reconnectEvidence, null) is { } evidence)
                 {
                     _outbox.Enqueue(
                         "log",
                         JsonSerializer.Serialize(
-                            _reconnectEvidence,
+                            evidence,
                             new JsonSerializerOptions(JsonSerializerDefaults.Web)));
-                    await _outbox.ReplayAsync(
-                        (item, token) => _client.SendOutboxItemAsync(_outbox.Authority, item, token),
-                        ct);
-                    Interlocked.Exchange(ref _transportInterrupted, 0);
-                    _reconnectEvidence = null;
+                    if (!await ReplayAsync()) return false;
                 }
+                Interlocked.Exchange(ref _transportInterrupted, 0);
                 return true;
             }
             catch (Exception ex)
@@ -214,7 +216,7 @@ public sealed class LogShipper
         }
     }
 
-    /// <summary>Flush on a fixed cadence until cancelled, then flush once more.</summary>
+    /// <summary>Flush periodically, then drain the buffered batches until empty or a send fails.</summary>
     public async Task RunAsync(TimeSpan interval, CancellationToken ct)
     {
         try
@@ -226,6 +228,15 @@ public sealed class LogShipper
             }
         }
         catch (OperationCanceledException) { /* expected on shutdown */ }
-        await FlushAsync(CancellationToken.None);
+        // A durable flush already replays the journal. For in-memory logs,
+        // continue only while each successful batch reduces the backlog.
+        var pending = PendingCount;
+        do
+        {
+            if (!await FlushAsync(CancellationToken.None)) break;
+            var next = PendingCount;
+            if (next >= pending) break;
+            pending = next;
+        } while (pending > 0);
     }
 }

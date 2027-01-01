@@ -1,7 +1,7 @@
 # AGT-3074: measures .NET and frontend coverage of the integration branch tip
-# outside the review queue and hands the reports to Quality Studio's coverage
-# sensor. Install steps and configuration: docs/operations/setup/linux-runner-host.md,
-# section "Scheduled coverage run".
+# outside the review queue. Studio receives the counts. Quality Studio can
+# also scan the reports. See "Scheduled coverage run" in
+# docs/operations/setup/linux-runner-host.md.
 [Unit]
 Description=Agent Studio scheduled coverage run (release-category test suites)
 After=network-online.target
@@ -12,9 +12,8 @@ Type=oneshot
 User=agent-runner
 Group=agent-runner
 WorkingDirectory=/var/lib/agent-runner
-# RUNNER_STATE_DIR, COVERAGE_RUN_CHECKOUT, COVERAGE_RUN_REPOSITORY_URL,
-# COVERAGE_RUN_STATE_DIRS and the QUALITY_STUDIO_* values.
-# runner.env is deliberately not read: the test processes never see runner credentials.
+# Coverage settings include the enrolled host's credential file path.
+# Keep the timer independent of the coding service's full environment.
 EnvironmentFile=/etc/agent-runner/coverage-run.env
 ExecStart=/opt/agent-host/current/agent-host coverage-run
 # Lowest CPU and I/O priority for the whole tree; every step also runs under nice -n 19.

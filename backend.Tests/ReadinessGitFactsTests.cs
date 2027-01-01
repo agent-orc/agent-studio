@@ -71,6 +71,35 @@ public sealed class ReadinessGitFactsTests : IDisposable
         Assert.Equal(1, git.Calls.Count(call => call.Directory == Path.GetFullPath(bravo)));
     }
 
+    private sealed class CorrectedClock(FakeTimeProvider elapsed) : TimeProvider
+    {
+        public TimeSpan Offset { get; set; }
+        public override DateTimeOffset GetUtcNow() => elapsed.GetUtcNow() + Offset;
+        public override long GetTimestamp() => elapsed.GetTimestamp();
+        public override long TimestampFrequency => elapsed.TimestampFrequency;
+    }
+
+    [Fact]
+    public void Repository_cache_expires_after_one_elapsed_minute_despite_host_clock_corrections()
+    {
+        var git = new CountingGit();
+        var clock = new CorrectedClock(_clock);
+        var facts = new ReadinessGitFacts(git, clock);
+        var checkout = Checkout("alpha");
+        facts.Refs(checkout);
+        _clock.Advance(TimeSpan.FromSeconds(30));
+        clock.Offset = TimeSpan.FromMinutes(-5);
+        facts.Refs(checkout);
+        Assert.Single(git.Calls);
+
+        _clock.Advance(TimeSpan.FromSeconds(30));
+        facts.Refs(checkout);
+        Assert.Equal(2, git.Calls.Count);
+        clock.Offset = TimeSpan.FromMinutes(5);
+        facts.Refs(checkout);
+        Assert.Equal(2, git.Calls.Count);
+    }
+
     [Fact]
     public void The_service_user_probe_runs_once_per_minute()
     {

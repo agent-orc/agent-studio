@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using AgentStudio.Diagnostics;
 using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Pipeline;
+using AgentStudio.Shared;
 using AgentStudio.Tasks;
 using Contract = AgentStudio.TaskServer.Contracts;
 
@@ -27,8 +28,17 @@ public sealed record RemoteReviewSettlementEntry
     public required string TaskKey { get; init; }
     public required string IdempotencyKey { get; init; }
     public required string ReportSha256 { get; init; }
-    /// <summary>Hash of the runner payload before server-side brief and coverage normalization.</summary>
+    /// <summary>
+    /// Hash of the runner payload after verdict and measurement normalization
+    /// but before server-side brief and coverage normalization. It identifies a
+    /// submission only on entries without <see cref="ReceivedReportSha256"/>.
+    /// </summary>
     public string? SubmittedReportSha256 { get; init; }
+    /// <summary>
+    /// Hash of the runner payload as received, before any server-side
+    /// normalization (AGT-5503). Null on entries written before it existed.
+    /// </summary>
+    public string? ReceivedReportSha256 { get; init; }
     /// <summary>Hash of the accepted, unabridged report for replay across format 3 compaction.</summary>
     public string? AcceptedReportSha256 { get; init; }
     public required Contract.ReviewReportRequest Report { get; init; }
@@ -123,6 +133,26 @@ public static class RemoteReviewSettlementJournal
     /// </summary>
     public static string? SubmittedReportHash(RemoteReviewSettlementEntry entry)
         => entry.Version >= CanonicalVersion ? entry.SubmittedReportSha256 : null;
+
+    /// <summary>
+    /// Whether a report under the accepted key is the accepted submission, or
+    /// null when the entry kept no comparable hash. Entries written before
+    /// <see cref="RemoteReviewSettlementEntry.ReceivedReportSha256"/> existed
+    /// compare the normalized hash they hold.
+    /// </summary>
+    public static bool? MatchesSubmission(
+        RemoteReviewSettlementEntry entry, string receivedHash, string submittedHash)
+        => entry.ReceivedReportSha256 is { } received
+            ? string.Equals(received, receivedHash, StringComparison.Ordinal)
+            : SubmittedReportHash(entry) is { } submitted
+                ? string.Equals(submitted, submittedHash, StringComparison.Ordinal)
+                : null;
+
+    /// <summary>Whether both entries carry one report, compared as received when both recorded that hash.</summary>
+    private static bool IsSameReport(RemoteReviewSettlementEntry bound, RemoteReviewSettlementEntry entry)
+        => ReportHash(bound) == entry.ReportSha256
+           && (bound.ReceivedReportSha256 is null || entry.ReceivedReportSha256 is null
+               || bound.ReceivedReportSha256 == entry.ReceivedReportSha256);
 
     private static string HashBoundedReport(Contract.ReviewReportRequest report, string acceptedHash)
         => HashJsonText(JsonSerializer.Serialize(new { report, acceptedReportSha256 = acceptedHash }, HashJson),
@@ -259,6 +289,20 @@ public static class RemoteReviewSettlementJournal
             if (problem is not null)
                 return new(RemoteReviewSettlementReadStatus.Repair,
                     Reason: $"corrupt-review-settlement-journal:{problem}");
+            // Verify the stored representation before expanding the shared path list.
+            var workspace = entry!.Report.Workspace;
+            if (workspace?.ChangedPathsSameAsDelivery == true)
+                entry = entry with
+                {
+                    Report = entry.Report with
+                    {
+                        Workspace = workspace with
+                        {
+                            ChangedPaths = workspace.DeliveryChangedPaths,
+                            ChangedPathsSameAsDelivery = false,
+                        },
+                    },
+                };
             return new(RemoteReviewSettlementReadStatus.Ready, entry);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
@@ -280,6 +324,9 @@ public static class RemoteReviewSettlementJournal
         if (entry.SubmittedReportSha256 is { } submitted
             && (submitted.Length != 64 || !submitted.All(Uri.IsHexDigit)))
             return "submitted-report-sha256-malformed";
+        if (entry.ReceivedReportSha256 is { } received
+            && (received.Length != 64 || !received.All(Uri.IsHexDigit)))
+            return "received-report-sha256-malformed";
         if (entry.Version == CurrentVersion && (entry.AcceptedReportSha256 is not { Length: 64 } accepted
             || !accepted.All(Uri.IsHexDigit)))
             return "accepted-report-sha256-malformed";
@@ -343,11 +390,11 @@ public static class RemoteReviewSettlementJournal
             // A replay that raced past the endpoint's replay check: the authority
             // would answer Duplicate for the key without seeing the payload.
             if (accepted is not null && existing.Entry is { } bound
-                && bound.IdempotencyKey == entry.IdempotencyKey && ReportHash(bound) != entry.ReportSha256)
+                && bound.IdempotencyKey == entry.IdempotencyKey && !IsSameReport(bound, entry))
                 return new AttemptWriteResult(AttemptWriteStatus.InvalidState, entry.AttemptId, IdempotencyConflictMessage);
             var owned = existing.Entry is { } prior
                         && prior.IdempotencyKey == entry.IdempotencyKey
-                        && ReportHash(prior) == entry.ReportSha256;
+                        && IsSameReport(prior, entry);
             if (!owned)
             {
                 // Nothing was acknowledged for an unaccepted or unreadable journal:
@@ -396,13 +443,16 @@ public static class RemoteReviewSettlementJournal
             ? entry.AcceptedReportSha256 ?? entry.ReportSha256
             : ReportHash(entry);
         string? serialized = null;
-        foreach (var (streamBytes, compactText) in new[]
+        foreach (var (streamBytes, compactText, pathLimit) in new[]
                  {
-                     (MaximumStepTailBytes / 2, false), (8 * 1024, false), (0, false),
-                     (8 * 1024, true), (0, true),
+                     (MaximumStepTailBytes / 2, false, int.MaxValue), (8 * 1024, false, int.MaxValue),
+                     (0, false, int.MaxValue), (8 * 1024, true, int.MaxValue), (0, true, int.MaxValue),
+                     (0, true, 128), (0, true, 0),
                  })
         {
             var boundedReport = BoundReport(entry.Report, streamBytes, compactText);
+            if (boundedReport.Workspace is { } workspace)
+                boundedReport = boundedReport with { Workspace = BoundPaths(workspace, pathLimit) };
             var boundedEntry = entry with
             {
                 Version = CurrentVersion,
@@ -425,6 +475,29 @@ public static class RemoteReviewSettlementJournal
         if (serialized is null)
             throw new RemoteReviewSettlementSizeException();
         (writer ?? new AtomicJsonFileWriter()).Write(path, serialized);
+    }
+
+    private static Contract.ReviewWorkspaceProofDto BoundPaths(
+        Contract.ReviewWorkspaceProofDto workspace, int pathLimit)
+    {
+        var changed = workspace.ChangedPaths;
+        var delivery = workspace.DeliveryChangedPaths;
+        // Compare the full lists before shortening, since different lists may
+        // share a prefix. Preserve the count of each scope across rewrites.
+        var shared = changed is not null && delivery is not null && changed.SequenceEqual(delivery, StringComparer.Ordinal);
+        return workspace with
+        {
+            ChangedPathsSameAsDelivery = shared,
+            ChangedPaths = shared ? null : Shorten(changed),
+            DeliveryChangedPaths = Shorten(delivery),
+            OriginalChangedPathCount = workspace.OriginalChangedPathCount
+                ?? (changed?.Count > pathLimit ? changed.Count : null),
+            OriginalDeliveryChangedPathCount = workspace.OriginalDeliveryChangedPathCount
+                ?? (delivery?.Count > pathLimit ? delivery.Count : null),
+        };
+
+        IReadOnlyList<string>? Shorten(IReadOnlyList<string>? paths)
+            => paths is not null && paths.Count > pathLimit ? paths.Take(pathLimit).ToArray() : paths;
     }
 
     private static Contract.ReviewReportRequest BoundReport(
@@ -495,7 +568,7 @@ public static class RemoteReviewSettlementJournal
     private static Contract.DeliveryFailureDiagnosisResult? BoundDiagnosis(Contract.DeliveryFailureDiagnosisResult? diagnosis)
         => diagnosis is null ? null : diagnosis with { Evidence = BoundTextList(diagnosis.Evidence) };
 
-    private static string BoundText(string value)
+    internal static string BoundText(string value)
     {
         if (value.Length <= MaximumEvidenceCharacters) return value;
         var marker = TruncationMarker(value.Length);
@@ -649,6 +722,15 @@ public static class RemoteReviewSettlementPolicy
                review.Subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase)
            && string.Equals(entry.Report.Workspace.ActualHead,
                review.TestedResultSha, StringComparison.OrdinalIgnoreCase);
+
+    internal static bool CurrentReviewPathsShortened(TaskInfo task, AttemptAuthorityService? authority)
+    {
+        var projection = authority?.GetTaskProjection(TaskIdentity.AuthorityKey(task));
+        var review = AutoReviewStrandingWatchdog.ReviewForCurrentDelivery(
+            projection?.CurrentReviewAttempt, projection?.CurrentRunAttempt);
+        return review is not null
+            && ReadAcceptedEntry(task.FolderPath, review)?.Report.Workspace.PathsShortened == true;
+    }
 
     internal static RemoteReviewSettlementEntry? ReadAcceptedEntry(string folder, ReviewAttemptDto review)
         => RemoteReviewSettlementJournal.Read(folder, review.AttemptId) is

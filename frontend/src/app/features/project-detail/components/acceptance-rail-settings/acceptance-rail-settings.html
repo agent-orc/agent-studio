@@ -1,0 +1,21 @@
+@if (settings(); as current) {
+  <sui-setting-group heading="Automatic acceptance" data-testid="acceptance-rail-settings">
+    <sui-setting-row label="Accept finished cards automatically" controlId="acceptance-rail-enabled"
+                     hint="Accepts each card with a passing review and verified integration. Holds and open decisions stay with you.">
+      <input #enabled id="acceptance-rail-enabled" type="checkbox" role="switch" [checked]="draftEnabled()" [disabled]="saving() || !current.canEdit"
+             (change)="draftEnabled.set(enabled.checked)" />
+    </sui-setting-row>
+    <sui-setting-row [hint]="current.canEdit ? '' : 'You need permission to change automatic acceptance.'">
+      @if (message()) { <p settingHint role="status">{{ message() }}</p> }
+      @if (error()) { <p settingHint class="setting-row__error" role="alert">{{ error() }}</p> }
+      @if (current.canEdit) {
+        <button type="button" data-testid="acceptance-rail-save" class="studio-button studio-button--primary" [appPendingButton]="saving()" pendingLabel="Saving acceptance settings…"
+                (click)="save()">Save acceptance settings</button>
+      }
+    </sui-setting-row>
+  </sui-setting-group>
+} @else if (error()) {
+  <sui-setting-group heading="Automatic acceptance">
+    <sui-setting-row><p settingHint class="setting-row__error" role="alert">{{ error() }}</p></sui-setting-row>
+  </sui-setting-group>
+}

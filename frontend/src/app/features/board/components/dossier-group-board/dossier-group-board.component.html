@@ -7,7 +7,7 @@
       </header>
       <ul>
         @for (card of group.cards; track card.taskKey) {
-          <li>
+          <li [appBoardDocumentCard]="card">
             <button type="button" (click)="jobClick.emit(card)" [attr.data-testid]="'dossier-board-card-' + card.id">
               @if (slicePosition(card.dossier); as position) {
                 <span class="dossier-board__slice" data-testid="dossier-board-slice">{{ position }}</span>
@@ -15,6 +15,9 @@
               <strong>{{ card.key ?? card.id }}</strong> {{ card.title }}
             </button>
             <span>{{ laneName(card.state) }}</span>
+            @if (card.dossier; as dossier) {
+              <app-dossier-slice-link [dossier]="dossier" [projectName]="card.projectName" />
+            }
           </li>
         }
       </ul>

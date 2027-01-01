@@ -1,25 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { aroundEach, describe, expect, it } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { WorkspaceScreenshotsComponent } from './workspace-screenshots';
+import { withStorageValues } from '../../../../../testing/browser-storage';
 
-/**
- * Cycle 11c smoke. Compiles + instantiates the standalone component.
- * What this catches: broken templateUrl/styleUrl resolution, broken
- * inject() wiring, broken signal init, decorator metadata regressions.
- *
- * What it does NOT catch: full render-path bugs that require seeded
- * inputs or per-component service stubs — those would need a
- * hand-tuned spec. `detectChanges()` is wrapped in try/catch so a
- * missing-input or missing-provider failure surfaces as a console
- * note instead of a red test, which keeps this generator-driven layer
- * stable across template tweaks.
- */
-describe('WorkspaceScreenshotsComponent (smoke)', () => {
-  it('compiles + instantiates without throwing', async () => {
+describe('WorkspaceScreenshotsComponent', () => {
+  aroundEach(runTest => withStorageValues(localStorage, { 'workspaceScreenshots.windowHours': null }, runTest));
+
+  async function mount() {
     await TestBed.configureTestingModule({
       imports: [WorkspaceScreenshotsComponent],
       providers: [
@@ -30,11 +21,34 @@ describe('WorkspaceScreenshotsComponent (smoke)', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(WorkspaceScreenshotsComponent);
-    try { fixture.detectChanges(); } catch (e) {
-      // Render needs more setup than the generic generator provides.
-      // The instantiation above is still a real smoke check.
-      console.warn('[smoke] WorkspaceScreenshotsComponent initial render skipped:', (e as Error).message);
-    }
-    expect(fixture.componentInstance).toBeTruthy();
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    const read = () => http.expectOne(request => request.url.endsWith('/workspace/screenshots'));
+    return { fixture, read, component: fixture.componentInstance };
+  }
+
+  it('lets the user retry after a failed screenshot read', async () => {
+    const { fixture, read } = await mount();
+    read().flush({}, { status: 503, statusText: 'Unavailable' });
+    fixture.detectChanges();
+    const refresh = fixture.nativeElement.querySelector('[data-testid="wss-refresh"]') as HTMLButtonElement;
+    expect(refresh.disabled).toBe(false);
+    refresh.click();
+    read().flush({ screenshots: [] });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-testid="wss-empty"]')).toBeTruthy();
+  });
+
+  it('keeps the selected window when the original read finishes last', async () => {
+    const { component, read } = await mount();
+    const initial = read();
+    const hours = component.windowHours() === 24 ? 72 : 24;
+    component.setWindow(hours);
+    const latest = read();
+    expect(latest.request.params.get('windowHours')).toBe(String(hours));
+    latest.flush({ screenshots: [] });
+    if (!initial.cancelled) initial.flush({ screenshots: [{ caption: 'Outside the window' }] });
+    expect(component.entries()).toEqual([]);
+    expect(component.loading()).toBe(false);
   });
 });

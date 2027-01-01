@@ -6,12 +6,13 @@ namespace AgentStudio.TaskServer.Contracts;
 public sealed record OneShotJobRequest(string Cli, string Model, string Prompt,
     string? ThinkingLevel, int TimeoutSeconds, int MaxOutputBytes,
     IReadOnlyList<OneShotJobImage>? Images = null, int? ClaudeMaxOutputTokens = null,
-    OneShotLedgerContext? Ledger = null);
+    OneShotLedgerContext? Ledger = null, bool Heavy = false);
 
 public sealed record OneShotJobImage(string Base64, string MediaType);
 
 public sealed record OneShotJobDto(string JobId, string Status, string Capability,
-    string? Text = null, string? Error = null, OneShotJobUsage? Usage = null);
+    string? Text = null, string? Error = null, OneShotJobUsage? Usage = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Cause = null);
 
 public sealed record OneShotJobUsage(long InputTokens, long OutputTokens,
     long CacheReadTokens, long CacheCreationTokens, string? Model, int? ReasoningTokens = null);
@@ -19,8 +20,11 @@ public sealed record OneShotJobUsage(long InputTokens, long OutputTokens,
 public sealed record OneShotJobClaimRequest(string RunnerId, string InstanceId);
 public sealed record OneShotJobWork(string JobId, string ClaimToken, OneShotJobRequest Request,
     bool CaptureUsage = false, string? UsageGrant = null);
+public sealed record OneShotJobCapacityUpdate(string RunnerId, string InstanceId, string JobId, string ClaimToken,
+    string? Reason);
 public sealed record OneShotJobCompletion(string RunnerId, string InstanceId, string JobId, string ClaimToken,
-    bool Success, string? Text, string? Error, OneShotJobUsage? Usage);
+    bool Success, string? Text, string? Error, OneShotJobUsage? Usage,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Cause = null);
 
 public static class OneShotJobErrors
 {
@@ -59,7 +63,8 @@ public sealed record OneShotLedgerAck(string Disposition);
 public sealed record OneShotCallSource(string JobId, string RunnerId, string HostId, string Cli,
     string RequestedModel, string? RequestedThinkingLevel, string Step, string? Consumer, string Actor,
     string PromptHash, string? Template, string? CreationId, string Outcome, string? CardClass = null,
-    string? CardMode = null, ModelInvocationContext? Invocation = null, ModelCallProvenance? CodingProvenance = null, bool Truncated = false);
+    string? CardMode = null, ModelInvocationContext? Invocation = null, ModelCallProvenance? CodingProvenance = null, bool Truncated = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ModelCallTrigger? DecisionTrigger = null);
 
 public sealed record OneShotCoverageRow(string InvocationId, string? TaskId, string? Card, long FinishedAtMs,
     OneShotCallSource Source, string Granularity, OneShotTurnCoverage? TurnUsage, int ObservedResponses, int Quarantined);

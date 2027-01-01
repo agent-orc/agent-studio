@@ -30,13 +30,519 @@ namespace TaskServer.Tests;
 /// SM-9: a runner credential is bound to its host, its role and the projects of
 /// its host. Each test drives one route family with a real authenticated runner.
 /// </summary>
-[Trait("ProcessReference", "AgentRunner")]
-public sealed class RunnerCredentialBindingTests
+public abstract class RunnerCredentialBindingTestBase
 {
-    private static readonly DateTimeOffset Start = new(2026, 11, 2, 9, 0, 0, TimeSpan.Zero);
-    private const string ResultSha = "589c462f589c462f589c462f589c462f589c462f";
-    private const string RepositoryId = "repo_sm9binding0001";
+    private protected static readonly DateTimeOffset Start = new(2026, 11, 2, 9, 0, 0, TimeSpan.Zero);
 
+    private protected const string ResultSha = "589c462f589c462f589c462f589c462f589c462f";
+
+    private protected const string RepositoryId = "repo_sm9binding0001";
+
+    private protected sealed class InterruptRunCompletion(string path, bool commit) : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.RequestUri?.AbsolutePath != path)
+                return await base.SendAsync(request, ct);
+            if (commit)
+            {
+                using var response = await base.SendAsync(request, ct);
+                response.EnsureSuccessStatusCode();
+            }
+            return new HttpResponseMessage(HttpStatusCode.BadGateway)
+            {
+                Content = new StringContent("Completion reply interrupted."),
+            };
+        }
+    }
+
+    private protected static CreateReviewPackageSubjectRequest PackageRequest(string projectId, string suffix)
+    {
+        var commands = ReviewPackageAspects.Agent.Select(aspect => new ReviewCommandDto(
+            "package-" + aspect, aspect, "codex", [], ExecutionKind: ReviewCommandKinds.AgentAspect,
+            Prompt: "Review " + aspect, CliType: "codex", Model: "gpt-6-sol")).ToArray();
+        return new CreateReviewPackageSubjectRequest(projectId, "docs/review/index.html", ReviewPackageModes.Shadow,
+            [new ReviewPackageMemberDto("AGT-" + suffix + "-1", "run-" + suffix + "-1", new string('a', 40), 0),
+             new ReviewPackageMemberDto("AGT-" + suffix + "-2", "run-" + suffix + "-2", new string('b', 40), 1)],
+            new ReviewPackagePlanDto("repo", "https://example.invalid/review.git", "main", commands),
+            "package:" + suffix);
+    }
+
+    private protected static async Task AssertGateClaimDeniedAsync(BoundServer server, HttpClient runner, GateStatus queued, string code)
+    {
+        using var response = await runner.PostAsJsonAsync("/api/v1/gates/claims", new GateClaimRequest("worker", "worker:1"));
+        await AssertRefusedAsync(response, code);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(queued.Subject.SubjectId, body);
+        var error = JsonNode.Parse(body)!.AsObject();
+        Assert.False(error.ContainsKey("subject"));
+        Assert.False(error.ContainsKey("attempt"));
+        Assert.False(error.ContainsKey("lease"));
+        var after = await server.Store.GetGateStatusAsync(queued.Subject.SubjectId, default);
+        Assert.Equal(queued.Attempts, after!.Attempts);
+    }
+
+    private protected static async Task<(string Path, SubmitGateReportRequest Request)> PrepareGateReportAsync(
+        HttpClient runner, GateClaimResponse claim)
+    {
+        var lease = claim.Lease!;
+        var authority = new GateAuthority(lease.ExecutorId, lease.InstanceId, lease.LeaseId, lease.Fence, lease.AuthorityEpoch);
+        var path = $"/api/v1/gates/attempts/{claim.Attempt!.AttemptId}";
+        (await runner.PostAsJsonAsync(path + "/renew", new GateRenewRequest(authority))).EnsureSuccessStatusCode();
+        foreach (var phase in new[] { GateStates.Materializing, GateStates.Running, GateStates.Reporting, GateStates.Cleaning })
+            (await runner.PostAsJsonAsync(path + "/phase", new GatePhaseRequest(authority, phase))).EnsureSuccessStatusCode();
+        var report = new GateReport(GateStates.Passed, null, ResultSha, new string('b', 40), false, false,
+            [new GateCommandEvidence("verify", 0, false, new string('c', 64), "ok", Start.UtcDateTime, Start.UtcDateTime)],
+            "host", "toolchain", [], [], "clean",
+            GateSubjectKinds.IsVerification(claim.Subject!.Kind) ? new(claim.Subject.PlanHash, claim.Subject.PolicyHash, ResultSha) : null);
+        return (path, new SubmitGateReportRequest(authority, report));
+    }
+
+    private protected static async Task RegisterGateAsync(BoundServer server, HttpClient client, string id, string host)
+    {
+        string[] keys = [GateCapabilities.Executor, GateCapabilities.PostMerge, GateCapabilities.GitMaterialization,
+            CapabilityProtocol.GitFetch, CapabilityProtocol.RepositoryAccess,
+            CapabilityProtocol.TaskServerConnectivity, CapabilityProtocol.Disk];
+        await RegisterAsync(client, new(id, host, id + ":1", "1", TaskServerProtocol.Current, keys));
+        var advertisement = await client.PutAsJsonAsync($"/api/v1/runners/{id}/capabilities",
+            new CapabilityAdvertisementRequest(id, id + ":1", CapabilityProtocol.CurrentSchemaVersion,
+                server.Clock.GetUtcNow().UtcDateTime, 300, 1,
+                keys.Select(key => new AdvertisedCapabilityDto(key, key.Split(':')[0])).ToArray()));
+        advertisement.EnsureSuccessStatusCode();
+    }
+
+    private protected static async Task<GateClaimResponse> GateClaimAsync(HttpClient client, string id)
+    {
+        var response = await client.PostAsJsonAsync("/api/v1/gates/claims", new GateClaimRequest(id, id + ":1"));
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        return (await response.Content.ReadFromJsonAsync<GateClaimResponse>())!;
+    }
+
+    private protected static string CardPath(TaskDto task) => $"/api/v1/projects/{task.ProjectId}/tasks/{task.TaskKey}";
+
+    private protected static RegisterRunnerRequest Coding(string id, string host)
+        => new(id, host, id + ":1", "1.0.0", TaskServerProtocol.Current, [ReviewCapabilities.CodingExecutor]);
+
+    private protected static RegisterRunnerRequest Reviewer(string id, string host)
+        => new(id, host, id + ":1", "1.0.0", TaskServerProtocol.Current,
+        [
+            ReviewCapabilities.ReviewExecutor,
+            ReviewCapabilities.GitMaterialization,
+            ReviewCapabilities.SemanticReview,
+            ReviewCapabilities.VisionReview,
+            ReviewCapabilities.BaselineComparison,
+            ReviewCapabilities.DependencyPreparation,
+            ReviewCapabilities.LibraryStepV1,
+            CapabilityProtocol.CliExecution("codex"),
+            CapabilityProtocol.ProviderAuthentication("codex"),
+        ]);
+
+    private protected static async Task RegisterAsync(HttpClient client, RegisterRunnerRequest request)
+    {
+        var response = await client.PutAsJsonAsync($"/api/v1/runners/{request.Name}", request);
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+    }
+
+    private protected static async Task<ClaimResponse> ClaimAsync(HttpClient client, string runnerId)
+    {
+        var response = await client.PostAsJsonAsync($"/api/v1/runners/{runnerId}/claims",
+            new ClaimRequest(runnerId, runnerId + ":1"));
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        return (await response.Content.ReadFromJsonAsync<ClaimResponse>())!;
+    }
+
+    private protected static async Task<ReviewClaimResponse> ReviewClaimAsync(HttpClient client, string runnerId)
+    {
+        var response = await client.PostAsJsonAsync($"/api/v1/runners/{runnerId}/review-claims",
+            new ReviewClaimRequest(runnerId, runnerId + ":1"));
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        return (await response.Content.ReadFromJsonAsync<ReviewClaimResponse>())!;
+    }
+
+    private protected static async Task AssertRefusedAsync(HttpResponseMessage response, string code)
+    {
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.Forbidden,
+            $"{response.RequestMessage!.Method} {response.RequestMessage.RequestUri!.PathAndQuery} answered {(int)response.StatusCode}: {body}");
+        Assert.Equal(code, JsonNode.Parse(body)!["code"]!.GetValue<string>());
+    }
+
+    /// <summary>An authenticated Task Server whose secrets are generated per test.</summary>
+    private protected sealed class BoundServer : IAsyncDisposable
+    {
+        private readonly Factory _factory;
+        private readonly HttpClient _manager;
+        private StudioFactorTestHelper.OwnerStepUp? _owner;
+        private readonly bool _hostCertificatesEnabled;
+        private readonly X509Certificate2? _tls;
+
+        public BoundServer(string dataDirectory, FakeGitHub? github = null, bool useKestrel = false, string? hostCaFile = null, X509Certificate2? tls = null)
+        {
+            _hostCertificatesEnabled = hostCaFile is not null;
+            _tls = tls;
+            StudioToken = "studio-" + RandomNumberGenerator.GetHexString(48).ToLowerInvariant();
+            _factory = new Factory(dataDirectory, StudioToken, "engine-" + RandomNumberGenerator.GetHexString(48).ToLowerInvariant(),
+                useKestrel && tls is null ? null : Clock, github, hostCaFile, tls);
+            if (tls is not null) _factory.UseKestrel();
+            else if (useKestrel) _factory.UseKestrel(0);
+            using (var listener = _factory.CreateClient()) Url = listener.BaseAddress!.AbsoluteUri;
+            _manager = Client(StudioToken);
+            Store = _factory.Services.GetRequiredService<TaskServerStore>();
+        }
+
+        public ManualTimeProvider Clock { get; } = new(Start);
+        public DateTime UtcNow => _factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        public string StudioToken { get; }
+        public string Url { get; }
+        public TaskServerStore Store { get; }
+
+        public HttpClient Client(string? credential, DelegatingHandler? handler = null)
+        {
+            var client = _tls is null
+                ? handler is null ? _factory.CreateClient() : _factory.CreateDefaultClient(handler)
+                : new HttpClient(new HttpClientHandler
+                {
+                    ServerCertificateCustomValidationCallback = (_, certificate, _, _) =>
+                        certificate is not null && certificate.RawData.AsSpan().SequenceEqual(_tls.RawData),
+                }) { BaseAddress = new Uri(Url) };
+            if (_tls is null && _hostCertificatesEnabled)
+                client.BaseAddress = new Uri("https://localhost");
+            client.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
+            if (credential is not null)
+                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credential);
+            return client;
+        }
+
+        public async Task<int> CertificateRequestAsync(X509Certificate2 certificate, string path,
+            string method = "GET", object? body = null)
+        {
+            using var client = new HttpClient(_factory.Server.CreateHandler(context =>
+                context.Connection.ClientCertificate = certificate))
+            {
+                BaseAddress = new Uri("https://localhost"),
+            };
+            using var request = new HttpRequestMessage(new HttpMethod(method), path);
+            request.Headers.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
+            if (body is not null) request.Content = JsonContent.Create(body);
+            using var response = await client.SendAsync(request);
+            return (int)response.StatusCode;
+        }
+
+        public async Task<(IssuedHostJoinToken Issued, ExchangeEnrolmentRequest Exchange)> IssueGateJoinTokenAsync(string host)
+        {
+            using var owner = Client(StudioToken);
+            owner.DefaultRequestHeaders.Add(CredentialViewProtocol.ActingRoleHeader, StudioUserRoles.Owner);
+            using var response = await owner.PostAsJsonAsync("/api/v1/management/host-join-tokens",
+                new CreateHostJoinTokenRequest("https://tasks.example.test", host, "gate"));
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            Assert.True(response.Headers.CacheControl!.NoStore);
+            var issued = (await response.Content.ReadFromJsonAsync<IssuedHostJoinToken>())!;
+            var body = issued.JoinToken.Split('.')[1].Replace('-', '+').Replace('_', '/');
+            using var payload = JsonDocument.Parse(Convert.FromBase64String(
+                body.PadRight(body.Length + (4 - body.Length % 4) % 4, '=')));
+            return (issued, new ExchangeEnrolmentRequest(payload.RootElement.GetProperty("enrolmentCode").GetString()!,
+                payload.RootElement.GetProperty("installationId").GetString()!));
+        }
+
+        public async Task<IssuedPrincipalCredential> ExchangeJoinTokenAsync(ExchangeEnrolmentRequest exchange)
+        {
+            using var anonymous = Client(null);
+            using var response = await anonymous.PostAsJsonAsync("/api/v1/enrolments/exchange", exchange);
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            return (await response.Content.ReadFromJsonAsync<ExchangedEnrolment>())!.Issued;
+        }
+
+        public async Task<IssuedPrincipalCredential> CreateRunnerAsync(string runnerId, string? role, string? hostId = null,
+            IReadOnlyList<string>? scopes = null)
+        {
+            if (role is not null) return await EnrolRunnerAsync(runnerId, role, hostId);
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/management/principals")
+            {
+                Content = JsonContent.Create(new CreatePrincipalRequest(
+                    "runner:" + runnerId, TaskServerPrincipalKinds.Runner, scopes, runnerId, hostId)),
+            };
+            request.Headers.Add("X-Studio-Session-Token", await VerifyOwnerAsync());
+            using var response = await _manager.SendAsync(request);
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<IssuedPrincipalCredential>())!;
+        }
+
+        public async Task<IssuedPrincipalCredential> EnrolRunnerAsync(string runnerId, string role, string? hostId = null)
+        {
+            // The Owner's enrolment route needs a Studio session; the code it returns is the same.
+            var enrolment = await Store.CreateEnrolmentAsync(
+                new CreateEnrolmentRequest("runner:" + runnerId, TaskServerPrincipalKinds.Runner, runnerId,
+                    RepositoryWrite: role == RunnerCredentialRoles.Coding, Role: role, HostId: hostId), "owner", default,
+                role == RunnerCredentialRoles.Coding ? await VerifyOwnerAsync() : null);
+            using var anonymous = Client(null);
+            var exchanged = await anonymous.PostAsJsonAsync("/api/v1/enrolments/exchange",
+                new ExchangeEnrolmentRequest(enrolment.EnrolmentCode, enrolment.InstallationId));
+            exchanged.EnsureSuccessStatusCode();
+            return (await exchanged.Content.ReadFromJsonAsync<ExchangedEnrolment>())!.Issued;
+        }
+
+        private async Task<string> VerifyOwnerAsync()
+        {
+            _owner ??= await StudioFactorTestHelper.RegisterOwnerAsync(Store, UtcNow);
+            return await _owner.VerifyAsync(Store, Clock);
+        }
+
+        public async Task<(ProjectDto Alpha, ProjectDto Beta)> SeedProjectsAsync()
+        {
+            var workspace = await Store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Workspace"), "test", default);
+            var alpha = await Store.CreateProjectAsync(new CreateProjectRequest(workspace.WorkspaceId, "Alpha", "ALP"), "test", default);
+            var beta = await Store.CreateProjectAsync(new CreateProjectRequest(workspace.WorkspaceId, "Beta", "BET"), "test", default);
+            return (alpha, beta);
+        }
+
+        public async Task<string> RegisterRepositoryProjectAsync(
+            string workspaceId, string projectId, string name, string prefix, string repositoryUrl)
+            => (await Store.RegisterProjectRepositoryAsync(new RegisterProjectRepositoryRequest(
+                projectId, workspaceId, name, prefix, repositoryUrl, "main"), "test", default)).Registration.ProjectId;
+
+        public async Task<TaskDto> CreateTaskAsync(string projectId, string title, string state = "2-ready", string body = "Do the work")
+        {
+            var task = await Store.CreateTaskAsync(projectId, new CreateTaskRequest(title, body, state), "test", default);
+            Clock.Advance(TimeSpan.FromSeconds(1));
+            return task;
+        }
+
+        public async Task SetPolicyAsync(string hostId, params string[] projectIds)
+        {
+            var current = await Store.GetHostProjectPolicyAsync(hostId, default);
+            await Store.UpdateHostProjectPolicyAsync(hostId,
+                new UpdateHostProjectPolicyRequest(false, projectIds, current?.Version ?? 0), "owner", default);
+        }
+
+        public async Task<GateStatus> SeedGateSubjectAsync(ProjectDto project, string kind, string name)
+        {
+            var plan = new GatePlan("post-build-test-gate", 1,
+                [new GateCommand("verify", "bash", ["-lc", "true"], 30)], "", 300, [], 4096, "always",
+                SubjectBindingDigest: kind == GateSubjectKinds.Batch ? new string('d', 64) : null,
+                PostMerge: kind == GateSubjectKinds.PostMerge ? new(project.ProjectId, "develop", "window") : null);
+            CreateGateSubjectRequest request;
+            if (kind == GateSubjectKinds.Run)
+            {
+                var source = await SeedReviewSubjectAsync(project.ProjectId, name);
+                request = new(source.TaskId, source.SourceRunId, source.RepositoryId, source.RepositoryUrl,
+                    ResultSha, source.ResultRef, null, null, GateRules.PlanHash(plan), "policy", "1", "audit", plan,
+                    Clock.GetUtcNow().UtcDateTime.AddMinutes(15));
+            }
+            else
+            {
+                await RegisterRepositoryProjectAsync(project.WorkspaceId, project.ProjectId, project.Name,
+                    name == "alpha" ? "ALP" : "BET", $"https://example.invalid/{name}.git");
+                var repository = await Store.GetProjectRepositoryAsync(project.ProjectId, default);
+                // This identity is owned by the monolith and is deliberately not a Task Server card row.
+                request = new(project.ProjectId, kind + ":" + name, repository!.RepositoryId, repository.RepositoryUrl,
+                    ResultSha, ResultSha, null, null, GateRules.PlanHash(plan), "policy", "1", "audit", plan,
+                    Clock.GetUtcNow().UtcDateTime.AddMinutes(15), Kind: kind);
+            }
+            if (kind == GateSubjectKinds.Batch)
+            {
+                var batch = new string(name == "alpha" ? 'a' : 'b', 32);
+                request = request with
+                {
+                    BatchId = batch, MembershipDigest = plan.SubjectBindingDigest, BaseSha = new string('1', 40),
+                    MemberRunIds = [request.SourceRunId],
+                    ResultRef = $"refs/agent-studio/batch-candidates/{batch}/{plan.SubjectBindingDigest}/1",
+                };
+            }
+            var status = await Store.CreateGateSubjectAsync(request, "orchestrator", default);
+            Clock.Advance(TimeSpan.FromSeconds(1));
+            return status;
+        }
+
+        /// <summary>A finished coding run of a new card in <paramref name="projectId"/>, queued for review.</summary>
+        public async Task<ReviewSubjectDto> SeedReviewSubjectAsync(string projectId, string title, string body = "Do the work")
+        {
+            var task = await CreateTaskAsync(projectId, title, body: body);
+            var codingId = "coding-" + task.TaskId;
+            var instance = codingId + ":1";
+            await Store.RegisterRunnerAsync(codingId, Coding(codingId, "coding-host"), "test", default);
+            var coding = await Store.ClaimAsync(new ClaimRequest(codingId, instance), codingId, default);
+            Assert.Equal(task.TaskId, coding.Task!.TaskId);
+            var resultRef = FencedGitRefs.ImmutableResult(coding.Run!.RunId, coding.Lease!.Fence, ResultSha);
+            var envelope = new ImmutableResultEnvelope(RepositoryId, coding.Run.RunId, new string('1', 40), ResultSha,
+                resultRef, null, new string('2', 64), RepositoryUrl: "https://example.invalid/product.git");
+            var digest = ResultEnvelopeDigest.Compute(envelope);
+            await Store.AcknowledgeResultHandoffAsync(coding.Run.RunId,
+                new ResultHandoffRequest(codingId, instance, coding.Lease.LeaseId, coding.Lease.Fence, 1,
+                    $"handoff:{coding.Run.RunId}:{digest}", digest, envelope), codingId, default);
+            await Store.CompleteRunAsync(coding.Run.RunId,
+                new CompleteRunRequest(codingId, instance, coding.Lease.LeaseId, coding.Lease.Fence, "success", "done",
+                    digest, $"completion:{coding.Run.RunId}:{digest}", 2), codingId, default);
+            string[] aspects = ["completion", "build-tests", "requirements", "code-quality", "documentation", "evidence", "artifacts", "visual"];
+            var plan = new ReviewPlanDto(
+                aspects.Select(aspect => new ReviewCommandDto($"step-{aspect}", aspect, "review-tool", [aspect])).ToArray(),
+                aspects, RequiresVisualReview: true, RequireDifferentHostFailureDomain: false);
+            var subject = await Store.CreateReviewSubjectAsync(new CreateReviewSubjectRequest(
+                task.TaskId, coding.Run.RunId, RepositoryId, "https://example.invalid/product.git", ResultSha,
+                resultRef, null, null, "coding-host", "policy-v1", plan, $"subject-{task.TaskId}"), "orchestrator", default);
+            Clock.Advance(TimeSpan.FromSeconds(1));
+            return subject;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _manager.Dispose();
+            await _factory.DisposeAsync();
+        }
+    }
+
+    private protected sealed class Factory(
+        string dataDirectory, string studioToken, string engineToken, TimeProvider? clock, FakeGitHub? github, string? hostCaFile, X509Certificate2? tls)
+        : InitializedTaskServerFactory(dataDirectory)
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            if (tls is not null)
+                builder.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(tls)));
+            builder.ConfigureAppConfiguration((_, configuration) =>
+                configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["TaskServer:DataDirectory"] = DataDirectory,
+                    ["TaskServer:ListenUrl"] = string.Empty,
+                    ["TaskServer:RetentionSchedulerEnabled"] = "false",
+                    ["AUTH"] = "bearer",
+                    ["STUDIO_AUTH_TOKEN"] = studioToken,
+                    ["ENGINE_AUTH_TOKEN"] = engineToken,
+                    ["HostCertificates:AuthorityFile"] = hostCaFile,
+                }));
+            builder.ConfigureServices(services =>
+            {
+                if (clock is not null)
+                {
+                    services.RemoveAll<TimeProvider>();
+                    services.AddSingleton(clock);
+                }
+                if (github is null) return;
+                services.RemoveAll<IGitHubAppVault>();
+                services.AddSingleton<IGitHubAppVault>(github.Vault);
+                services.RemoveAll<GitHubAppBroker>();
+                services.AddSingleton(provider => new GitHubAppBroker(
+                    new GitHubAppClient(new HttpClient(github), provider.GetRequiredService<TimeProvider>()),
+                    github.Vault,
+                    provider.GetRequiredService<IRegisteredRepositoryCatalog>(),
+                    provider.GetRequiredService<TimeProvider>()));
+            });
+        }
+    }
+
+    /// <summary>Just enough of GitHub to mint per-repository installation tokens.</summary>
+    private protected sealed class FakeGitHub : HttpMessageHandler
+    {
+        private const long InstallationId = 11;
+
+        public FakeGitHub()
+        {
+            using var key = RSA.Create(2048);
+            Vault = new MemoryVault(
+                new GitHubAppConnection(7001, "agent-studio-test", "Agent Studio test", "client", "owner",
+                    "https://github.com/apps/agent-studio-test", DateTime.UnixEpoch, "owner", ["contents"],
+                    [new GitHubAppInstallation(InstallationId, "owner", "User", DateTime.UnixEpoch, "owner")]),
+                new GitHubAppSecrets(key.ExportRSAPrivateKeyPem(), "secret-" + RandomNumberGenerator.GetHexString(32)));
+        }
+
+        public MemoryVault Vault { get; }
+        public List<string> TokenRepositories { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Get && path.EndsWith("/installation", StringComparison.Ordinal))
+                return Json(new { id = InstallationId });
+            if (request.Method == HttpMethod.Post && path == $"/app/installations/{InstallationId}/access_tokens")
+            {
+                using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+                var name = body.RootElement.GetProperty("repositories")[0].GetString()!;
+                lock (TokenRepositories) TokenRepositories.Add(name);
+                return Json(new
+                {
+                    token = "fake-" + RandomNumberGenerator.GetHexString(32).ToLowerInvariant(),
+                    expires_at = Start.AddHours(1),
+                    permissions = body.RootElement.GetProperty("permissions"),
+                    repositories = new[] { new { name } },
+                });
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+
+        private static HttpResponseMessage Json(object value)
+            => new(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json"),
+            };
+    }
+
+    private protected sealed class MemoryVault(GitHubAppConnection connection, GitHubAppSecrets secrets) : IGitHubAppVault
+    {
+        public Task<GitHubAppConnection?> LoadConnectionAsync(CancellationToken ct) => Task.FromResult<GitHubAppConnection?>(connection);
+        public Task SaveConnectionAsync(GitHubAppConnection value, CancellationToken ct) => Task.CompletedTask;
+        public Task DeleteConnectionAsync(CancellationToken ct) => Task.CompletedTask;
+        public Task<GitHubAppSecrets?> ReadSecretsAsync(CancellationToken ct) => Task.FromResult<GitHubAppSecrets?>(secrets);
+        public Task WriteSecretsAsync(GitHubAppSecrets value, string actor, CancellationToken ct) => Task.CompletedTask;
+        public Task DeleteSecretsAsync(string actor, CancellationToken ct) => Task.CompletedTask;
+    }
+
+    private protected static async Task AssertGateClaimDisclosesOnlyBoundSubjectsAsync(string kind, bool missingPolicy)
+    {
+        using var temp = new TempDirectory();
+        await using var server = new BoundServer(temp.Path);
+        var (alpha, beta) = await server.SeedProjectsAsync();
+        await server.SetPolicyAsync("coding-host", alpha.ProjectId, beta.ProjectId);
+        var betaSubject = await server.SeedGateSubjectAsync(beta, kind, "beta");
+        var alphaSubject = await server.SeedGateSubjectAsync(alpha, kind, "alpha");
+        if (!missingPolicy) await server.SetPolicyAsync("gate-host", alpha.ProjectId);
+        var credential = await server.EnrolRunnerAsync("gate", RunnerCredentialRoles.Gate);
+        using var runner = server.Client(credential.Credential);
+        await RegisterGateAsync(server, runner, "gate", "gate-host");
+
+        var claim = await GateClaimAsync(runner, "gate");
+        if (missingPolicy)
+        {
+            Assert.Equal("empty", claim.Status);
+            Assert.Null(claim.Subject);
+            Assert.Null(claim.Attempt);
+            Assert.Null(claim.Lease);
+            Assert.Equal(alphaSubject.Attempts,
+                (await server.Store.GetGateStatusAsync(alphaSubject.Subject.SubjectId, default))!.Attempts);
+            await server.SetPolicyAsync("gate-host", alpha.ProjectId);
+            claim = await GateClaimAsync(runner, "gate");
+        }
+        Assert.Equal("claimed", claim.Status);
+        Assert.Equal(alphaSubject.Subject.SubjectId, claim.Subject!.SubjectId);
+        Assert.Equal(alpha.ProjectId, claim.Subject.ProjectId);
+        Assert.Equal(betaSubject.Attempts,
+            (await server.Store.GetGateStatusAsync(betaSubject.Subject.SubjectId, default))!.Attempts);
+        await AssertRefusedAsync(await runner.GetAsync($"/api/v1/gates/subjects/{betaSubject.Subject.SubjectId}"),
+            "runner-not-claimant");
+
+        var (path, request) = await PrepareGateReportAsync(runner, claim);
+        var intruderCredential = await server.CreateRunnerAsync("intruder", role: null);
+        using var intruder = server.Client(intruderCredential.Credential);
+        await AssertRefusedAsync(await intruder.PostAsJsonAsync(path + "/report", request), "runner-identity-mismatch");
+        Assert.Equal(HttpStatusCode.Conflict, (await runner.PostAsJsonAsync(path + "/report",
+            request with { Authority = request.Authority with { Fence = request.Authority.Fence + 1 } })).StatusCode);
+        var otherPath = $"/api/v1/gates/attempts/{betaSubject.Attempts.Single().AttemptId}/report";
+        Assert.Equal(HttpStatusCode.Conflict, (await runner.PostAsJsonAsync(otherPath, request)).StatusCode);
+        var accepted = await runner.PostAsJsonAsync(path + "/report", request);
+        accepted.EnsureSuccessStatusCode();
+        Assert.Equal(GateStates.Passed, (await accepted.Content.ReadFromJsonAsync<GateStatus>())!.Phase);
+        (await runner.PostAsJsonAsync(path + "/report", request)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Conflict, (await runner.PostAsJsonAsync(path + "/report",
+            request with { Report = request.Report with { EnvironmentIdentity = "changed" } })).StatusCode);
+        Assert.Equal("empty", (await GateClaimAsync(runner, "gate")).Status);
+        // Trusted orchestration retains its direct global queue API.
+        var trusted = await server.Store.ClaimGateAsync(new("gate", "gate:1"), "orchestrator", default);
+        Assert.Equal(betaSubject.Subject.SubjectId, trusted.Subject!.SubjectId);
+    }
+}
+
+[Trait("ProcessReference", "AgentRunner")]
+public sealed class RunnerCredentialBindingTests : RunnerCredentialBindingTestBase
+{
     [Fact]
     public async Task Host_certificate_preserves_binding_and_stops_work_at_expiry_or_revocation()
     {
@@ -150,7 +656,11 @@ public sealed class RunnerCredentialBindingTests
         Assert.Equal("certificate", (await server.Store.ListPrincipalsAsync(default))
             .Single(principal => principal.PrincipalId == enrolled.Principal.PrincipalId).AuthenticationMode);
     }
+}
 
+[Trait("ProcessReference", "AgentRunner")]
+public sealed class RunnerGateProvisioningTests : RunnerCredentialBindingTestBase
+{
     [Fact]
     public async Task Provisioning_coverage_is_available_to_Studio_before_registration_and_denied_to_runners()
     {
@@ -339,7 +849,11 @@ public sealed class RunnerCredentialBindingTests
         using var state = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(stateDirectory, "roles.json")));
         Assert.False(state.RootElement.GetProperty("roles").GetProperty("gate").GetProperty("enabled").GetBoolean());
     }
+}
 
+[Trait("ProcessReference", "AgentRunner")]
+public sealed class RunnerCredentialLifetimeTests : RunnerCredentialBindingTestBase
+{
     [Fact]
     public async Task A_new_runner_credential_expires_after_thirty_days_and_names_its_end_on_every_answer()
     {
@@ -405,7 +919,11 @@ public sealed class RunnerCredentialBindingTests
         await restarted.InitializeAsync();
         Assert.Single(await restarted.ListAuditAsync(0, default), record => record.Action == "principal.expiry-migration-notice");
     }
+}
 
+[Trait("ProcessReference", "AgentRunner")]
+public sealed class RunnerCodingClaimBindingTests : RunnerCredentialBindingTestBase
+{
     [Fact]
     public async Task A_host_without_a_project_policy_claims_nothing()
     {
@@ -537,24 +1055,6 @@ public sealed class RunnerCredentialBindingTests
         Assert.Equal("stale-fence", (await refused.Content.ReadFromJsonAsync<ApiError>())?.Code);
     }
 
-    private sealed class InterruptRunCompletion(string path, bool commit) : DelegatingHandler
-    {
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-        {
-            if (request.RequestUri?.AbsolutePath != path)
-                return await base.SendAsync(request, ct);
-            if (commit)
-            {
-                using var response = await base.SendAsync(request, ct);
-                response.EnsureSuccessStatusCode();
-            }
-            return new HttpResponseMessage(HttpStatusCode.BadGateway)
-            {
-                Content = new StringContent("Completion reply interrupted."),
-            };
-        }
-    }
-
     [Fact]
     public async Task A_coding_enrolment_of_a_roleless_runner_without_the_claim_scope_can_claim_coding_work()
     {
@@ -605,7 +1105,11 @@ public sealed class RunnerCredentialBindingTests
         Assert.Contains(audit,
             record => record.Action == "principal.host-refused" && record.DetailJson.Contains("host-b", StringComparison.Ordinal));
     }
+}
 
+[Trait("ProcessReference", "AgentRunner")]
+public sealed class RunnerCardReadBindingTests : RunnerCredentialBindingTestBase
+{
     [Fact]
     public async Task A_runner_reads_a_card_only_while_it_holds_the_lease()
     {
@@ -731,7 +1235,11 @@ public sealed class RunnerCredentialBindingTests
             new { runnerId = "coder", leaseId = claim.Lease.LeaseId, fence = claim.Lease.Fence }), "runner-not-claimant");
         Assert.Equal(HttpStatusCode.OK, (await claimant.GetAsync(run + "/events")).StatusCode);
     }
+}
 
+[Trait("ProcessReference", "AgentRunner")]
+public sealed class RunnerReviewClaimBindingTests : RunnerCredentialBindingTestBase
+{
     [Theory]
     [InlineData(null)]
     [InlineData(RunnerCredentialRoles.Review)]
@@ -741,7 +1249,14 @@ public sealed class RunnerCredentialBindingTests
         await using var server = new BoundServer(temp.Path);
         var (alpha, beta) = await server.SeedProjectsAsync();
         await server.SetPolicyAsync("coding-host", alpha.ProjectId, beta.ProjectId);
-        var alphaSubject = await server.SeedReviewSubjectAsync(alpha.ProjectId, "Alpha review");
+        var alphaSubject = await server.SeedReviewSubjectAsync(alpha.ProjectId, "Alpha review", """
+            ```design-reference
+            {"source":"board","images":[{"view":"board","width":1440,"theme":"light","image":"attachments/board.png"}]}
+            ```
+            """);
+        var card = (await server.Store.GetTaskAsync(alpha.ProjectId, alphaSubject.TaskId, default))!;
+        foreach (var name in new[] { "board.png", "other.png" })
+            await server.Store.SaveTaskAttachmentAsync(alpha.ProjectId, card.TaskKey, name, [1, 2], "image/png", "test", default);
         var betaSubject = await server.SeedReviewSubjectAsync(beta.ProjectId, "Beta review");
         await server.SetPolicyAsync("review-host-b", beta.ProjectId);
         await server.SetPolicyAsync("review-host-a", alpha.ProjectId);
@@ -777,6 +1292,15 @@ public sealed class RunnerCredentialBindingTests
             (await alphaClient.GetAsync($"/api/v1/runs/{alphaSubject.SourceRunId}/artifacts")).StatusCode);
         await AssertRefusedAsync(await alphaClient.GetAsync($"/api/v1/runs/{betaSubject.SourceRunId}/artifacts"),
             "runner-not-claimant");
+        var files = $"/api/v1/runner/tasks/{card.TaskKey}/attachments";
+        Assert.Equal(card.TaskKey, alphaClaim.Subject.Plan.DesignReference!.TaskKey);
+        Assert.True(alphaClaim.Subject.Plan.DesignReference.Names("board.png"));
+        var named = await alphaClient.GetAsync(files + "/board.png");
+        Assert.True(named.IsSuccessStatusCode, await named.Content.ReadAsStringAsync());
+        await AssertRefusedAsync(await alphaClient.GetAsync(files + "/other.png"), "runner-card-not-leased");
+        await AssertRefusedAsync(await betaClient.GetAsync(files + "/board.png"), "runner-card-not-leased");
+        server.Clock.Advance(TimeSpan.FromHours(1));
+        await AssertRefusedAsync(await alphaClient.GetAsync(files + "/board.png"), "runner-card-not-leased");
     }
 
     [Fact]
@@ -849,18 +1373,6 @@ public sealed class RunnerCredentialBindingTests
             "runner-project-not-bound");
     }
 
-    private static CreateReviewPackageSubjectRequest PackageRequest(string projectId, string suffix)
-    {
-        var commands = ReviewPackageAspects.Agent.Select(aspect => new ReviewCommandDto(
-            "package-" + aspect, aspect, "codex", [], ExecutionKind: ReviewCommandKinds.AgentAspect,
-            Prompt: "Review " + aspect, CliType: "codex", Model: "gpt-6-sol")).ToArray();
-        return new CreateReviewPackageSubjectRequest(projectId, "docs/review/index.html", ReviewPackageModes.Shadow,
-            [new ReviewPackageMemberDto("AGT-" + suffix + "-1", "run-" + suffix + "-1", new string('a', 40), 0),
-             new ReviewPackageMemberDto("AGT-" + suffix + "-2", "run-" + suffix + "-2", new string('b', 40), 1)],
-            new ReviewPackagePlanDto("repo", "https://example.invalid/review.git", "main", commands),
-            "package:" + suffix);
-    }
-
     [Fact]
     public async Task Repository_tokens_cover_only_the_repositories_of_the_bound_projects()
     {
@@ -900,7 +1412,11 @@ public sealed class RunnerCredentialBindingTests
             new RepositoryCredentialsRequest(RepositoryAccess.Read));
         Assert.Equal(HttpStatusCode.Forbidden, identityDenied.StatusCode);
     }
+}
 
+[Trait("ProcessReference", "AgentRunner")]
+public sealed class RunnerGateScopeTests : RunnerCredentialBindingTestBase
+{
     [Theory]
     [InlineData(null)]
     [InlineData(RunnerCredentialRoles.Coding)]
@@ -937,85 +1453,37 @@ public sealed class RunnerCredentialBindingTests
 
         await AssertGateClaimDeniedAsync(server, runner, queued, "insufficient-scope");
     }
+}
 
-    private static async Task AssertGateClaimDeniedAsync(BoundServer server, HttpClient runner, GateStatus queued, string code)
-    {
-        using var response = await runner.PostAsJsonAsync("/api/v1/gates/claims", new GateClaimRequest("worker", "worker:1"));
-        await AssertRefusedAsync(response, code);
-        var body = await response.Content.ReadAsStringAsync();
-        Assert.DoesNotContain(queued.Subject.SubjectId, body);
-        var error = JsonNode.Parse(body)!.AsObject();
-        Assert.False(error.ContainsKey("subject"));
-        Assert.False(error.ContainsKey("attempt"));
-        Assert.False(error.ContainsKey("lease"));
-        var after = await server.Store.GetGateStatusAsync(queued.Subject.SubjectId, default);
-        Assert.Equal(queued.Attempts, after!.Attempts);
-    }
-
+[Trait("ProcessReference", "AgentRunner")]
+public sealed class RunnerGateClaimBindingTests : RunnerCredentialBindingTestBase
+{
     [Theory]
     [InlineData(GateSubjectKinds.Run, false)]
     [InlineData(GateSubjectKinds.Batch, false)]
     [InlineData(GateSubjectKinds.Merge, false)]
     [InlineData(GateSubjectKinds.Promotion, false)]
     [InlineData(GateSubjectKinds.PostMerge, false)]
+    public Task A_gate_claim_discloses_only_subjects_in_the_host_project_scope(string kind, bool missingPolicy)
+        => AssertGateClaimDisclosesOnlyBoundSubjectsAsync(kind, missingPolicy);
+}
+
+[Trait("ProcessReference", "AgentRunner")]
+public sealed class RunnerGateClaimMissingPolicyTests : RunnerCredentialBindingTestBase
+{
+    [Theory]
     [InlineData(GateSubjectKinds.Run, true)]
     [InlineData(GateSubjectKinds.Batch, true)]
     [InlineData(GateSubjectKinds.Merge, true)]
     [InlineData(GateSubjectKinds.Promotion, true)]
     [InlineData(GateSubjectKinds.PostMerge, true)]
-    public async Task A_gate_claim_discloses_only_subjects_in_the_host_project_scope(string kind, bool missingPolicy)
-    {
-        using var temp = new TempDirectory();
-        await using var server = new BoundServer(temp.Path);
-        var (alpha, beta) = await server.SeedProjectsAsync();
-        await server.SetPolicyAsync("coding-host", alpha.ProjectId, beta.ProjectId);
-        var betaSubject = await server.SeedGateSubjectAsync(beta, kind, "beta");
-        var alphaSubject = await server.SeedGateSubjectAsync(alpha, kind, "alpha");
-        if (!missingPolicy) await server.SetPolicyAsync("gate-host", alpha.ProjectId);
-        var credential = await server.EnrolRunnerAsync("gate", RunnerCredentialRoles.Gate);
-        using var runner = server.Client(credential.Credential);
-        await RegisterGateAsync(server, runner, "gate", "gate-host");
+    public Task A_gate_claim_discloses_only_subjects_in_the_host_project_scope(string kind, bool missingPolicy)
+        => AssertGateClaimDisclosesOnlyBoundSubjectsAsync(kind, missingPolicy);
+}
 
-        var claim = await GateClaimAsync(runner, "gate");
-        if (missingPolicy)
-        {
-            Assert.Equal("empty", claim.Status);
-            Assert.Null(claim.Subject);
-            Assert.Null(claim.Attempt);
-            Assert.Null(claim.Lease);
-            Assert.Equal(alphaSubject.Attempts,
-                (await server.Store.GetGateStatusAsync(alphaSubject.Subject.SubjectId, default))!.Attempts);
-            await server.SetPolicyAsync("gate-host", alpha.ProjectId);
-            claim = await GateClaimAsync(runner, "gate");
-        }
-        Assert.Equal("claimed", claim.Status);
-        Assert.Equal(alphaSubject.Subject.SubjectId, claim.Subject!.SubjectId);
-        Assert.Equal(alpha.ProjectId, claim.Subject.ProjectId);
-        Assert.Equal(betaSubject.Attempts,
-            (await server.Store.GetGateStatusAsync(betaSubject.Subject.SubjectId, default))!.Attempts);
-        await AssertRefusedAsync(await runner.GetAsync($"/api/v1/gates/subjects/{betaSubject.Subject.SubjectId}"),
-            "runner-not-claimant");
-
-        var (path, request) = await PrepareGateReportAsync(runner, claim);
-        var intruderCredential = await server.CreateRunnerAsync("intruder", role: null);
-        using var intruder = server.Client(intruderCredential.Credential);
-        await AssertRefusedAsync(await intruder.PostAsJsonAsync(path + "/report", request), "runner-identity-mismatch");
-        Assert.Equal(HttpStatusCode.Conflict, (await runner.PostAsJsonAsync(path + "/report",
-            request with { Authority = request.Authority with { Fence = request.Authority.Fence + 1 } })).StatusCode);
-        var otherPath = $"/api/v1/gates/attempts/{betaSubject.Attempts.Single().AttemptId}/report";
-        Assert.Equal(HttpStatusCode.Conflict, (await runner.PostAsJsonAsync(otherPath, request)).StatusCode);
-        var accepted = await runner.PostAsJsonAsync(path + "/report", request);
-        accepted.EnsureSuccessStatusCode();
-        Assert.Equal(GateStates.Passed, (await accepted.Content.ReadFromJsonAsync<GateStatus>())!.Phase);
-        (await runner.PostAsJsonAsync(path + "/report", request)).EnsureSuccessStatusCode();
-        Assert.Equal(HttpStatusCode.Conflict, (await runner.PostAsJsonAsync(path + "/report",
-            request with { Report = request.Report with { EnvironmentIdentity = "changed" } })).StatusCode);
-        Assert.Equal("empty", (await GateClaimAsync(runner, "gate")).Status);
-        // Trusted orchestration retains its direct global queue API.
-        var trusted = await server.Store.ClaimGateAsync(new("gate", "gate:1"), "orchestrator", default);
-        Assert.Equal(betaSubject.Subject.SubjectId, trusted.Subject!.SubjectId);
-    }
-
+[Trait("ProcessReference", "AgentRunner")]
+public sealed class RunnerGateCompletionBindingTests : RunnerCredentialBindingTestBase
+{
     [Fact]
     public async Task A_legacy_gate_worker_finishes_its_fenced_attempt_before_owner_reenrolment()
     {
@@ -1049,22 +1517,6 @@ public sealed class RunnerCredentialBindingTests
         Assert.Equal(queued.Subject.SubjectId, (await GateClaimAsync(gate, id)).Subject!.SubjectId);
     }
 
-    private static async Task<(string Path, SubmitGateReportRequest Request)> PrepareGateReportAsync(
-        HttpClient runner, GateClaimResponse claim)
-    {
-        var lease = claim.Lease!;
-        var authority = new GateAuthority(lease.ExecutorId, lease.InstanceId, lease.LeaseId, lease.Fence, lease.AuthorityEpoch);
-        var path = $"/api/v1/gates/attempts/{claim.Attempt!.AttemptId}";
-        (await runner.PostAsJsonAsync(path + "/renew", new GateRenewRequest(authority))).EnsureSuccessStatusCode();
-        foreach (var phase in new[] { GateStates.Materializing, GateStates.Running, GateStates.Reporting, GateStates.Cleaning })
-            (await runner.PostAsJsonAsync(path + "/phase", new GatePhaseRequest(authority, phase))).EnsureSuccessStatusCode();
-        var report = new GateReport(GateStates.Passed, null, ResultSha, new string('b', 40), false, false,
-            [new GateCommandEvidence("verify", 0, false, new string('c', 64), "ok", Start.UtcDateTime, Start.UtcDateTime)],
-            "host", "toolchain", [], [], "clean",
-            GateSubjectKinds.IsVerification(claim.Subject!.Kind) ? new(claim.Subject.PlanHash, claim.Subject.PolicyHash, ResultSha) : null);
-        return (path, new SubmitGateReportRequest(authority, report));
-    }
-
     [Fact]
     public async Task A_gate_claim_requires_the_runner_credential_to_name_its_executor()
     {
@@ -1076,393 +1528,5 @@ public sealed class RunnerCredentialBindingTests
         using var runner = server.Client(credential);
         await AssertRefusedAsync(await runner.PostAsJsonAsync("/api/v1/gates/claims",
             new GateClaimRequest("another-executor", "instance")), "runner-identity-mismatch");
-    }
-
-    private static async Task RegisterGateAsync(BoundServer server, HttpClient client, string id, string host)
-    {
-        string[] keys = [GateCapabilities.Executor, GateCapabilities.PostMerge, GateCapabilities.GitMaterialization,
-            CapabilityProtocol.GitFetch, CapabilityProtocol.RepositoryAccess,
-            CapabilityProtocol.TaskServerConnectivity, CapabilityProtocol.Disk];
-        await RegisterAsync(client, new(id, host, id + ":1", "1", TaskServerProtocol.Current, keys));
-        var advertisement = await client.PutAsJsonAsync($"/api/v1/runners/{id}/capabilities",
-            new CapabilityAdvertisementRequest(id, id + ":1", CapabilityProtocol.CurrentSchemaVersion,
-                server.Clock.GetUtcNow().UtcDateTime, 300, 1,
-                keys.Select(key => new AdvertisedCapabilityDto(key, key.Split(':')[0])).ToArray()));
-        advertisement.EnsureSuccessStatusCode();
-    }
-
-    private static async Task<GateClaimResponse> GateClaimAsync(HttpClient client, string id)
-    {
-        var response = await client.PostAsJsonAsync("/api/v1/gates/claims", new GateClaimRequest(id, id + ":1"));
-        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
-        return (await response.Content.ReadFromJsonAsync<GateClaimResponse>())!;
-    }
-
-    private static string CardPath(TaskDto task) => $"/api/v1/projects/{task.ProjectId}/tasks/{task.TaskKey}";
-
-    private static RegisterRunnerRequest Coding(string id, string host)
-        => new(id, host, id + ":1", "1.0.0", TaskServerProtocol.Current, [ReviewCapabilities.CodingExecutor]);
-
-    private static RegisterRunnerRequest Reviewer(string id, string host)
-        => new(id, host, id + ":1", "1.0.0", TaskServerProtocol.Current,
-        [
-            ReviewCapabilities.ReviewExecutor,
-            ReviewCapabilities.GitMaterialization,
-            ReviewCapabilities.SemanticReview,
-            ReviewCapabilities.VisionReview,
-            ReviewCapabilities.BaselineComparison,
-            ReviewCapabilities.DependencyPreparation,
-            ReviewCapabilities.LibraryStepV1,
-            CapabilityProtocol.CliExecution("codex"),
-            CapabilityProtocol.ProviderAuthentication("codex"),
-        ]);
-
-    private static async Task RegisterAsync(HttpClient client, RegisterRunnerRequest request)
-    {
-        var response = await client.PutAsJsonAsync($"/api/v1/runners/{request.Name}", request);
-        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
-    }
-
-    private static async Task<ClaimResponse> ClaimAsync(HttpClient client, string runnerId)
-    {
-        var response = await client.PostAsJsonAsync($"/api/v1/runners/{runnerId}/claims",
-            new ClaimRequest(runnerId, runnerId + ":1"));
-        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
-        return (await response.Content.ReadFromJsonAsync<ClaimResponse>())!;
-    }
-
-    private static async Task<ReviewClaimResponse> ReviewClaimAsync(HttpClient client, string runnerId)
-    {
-        var response = await client.PostAsJsonAsync($"/api/v1/runners/{runnerId}/review-claims",
-            new ReviewClaimRequest(runnerId, runnerId + ":1"));
-        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
-        return (await response.Content.ReadFromJsonAsync<ReviewClaimResponse>())!;
-    }
-
-    private static async Task AssertRefusedAsync(HttpResponseMessage response, string code)
-    {
-        var body = await response.Content.ReadAsStringAsync();
-        Assert.True(response.StatusCode == HttpStatusCode.Forbidden,
-            $"{response.RequestMessage!.Method} {response.RequestMessage.RequestUri!.PathAndQuery} answered {(int)response.StatusCode}: {body}");
-        Assert.Equal(code, JsonNode.Parse(body)!["code"]!.GetValue<string>());
-    }
-
-    /// <summary>An authenticated Task Server whose secrets are generated per test.</summary>
-    private sealed class BoundServer : IAsyncDisposable
-    {
-        private readonly Factory _factory;
-        private readonly HttpClient _manager;
-        private StudioFactorTestHelper.OwnerStepUp? _owner;
-        private readonly bool _hostCertificatesEnabled;
-        private readonly X509Certificate2? _tls;
-
-        public BoundServer(string dataDirectory, FakeGitHub? github = null, bool useKestrel = false, string? hostCaFile = null, X509Certificate2? tls = null)
-        {
-            _hostCertificatesEnabled = hostCaFile is not null;
-            _tls = tls;
-            StudioToken = "studio-" + RandomNumberGenerator.GetHexString(48).ToLowerInvariant();
-            _factory = new Factory(dataDirectory, StudioToken, "engine-" + RandomNumberGenerator.GetHexString(48).ToLowerInvariant(),
-                useKestrel && tls is null ? null : Clock, github, hostCaFile, tls);
-            if (tls is not null) _factory.UseKestrel();
-            else if (useKestrel) _factory.UseKestrel(0);
-            using (var listener = _factory.CreateClient()) Url = listener.BaseAddress!.AbsoluteUri;
-            _manager = Client(StudioToken);
-            Store = _factory.Services.GetRequiredService<TaskServerStore>();
-        }
-
-        public ManualTimeProvider Clock { get; } = new(Start);
-        public DateTime UtcNow => _factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
-        public string StudioToken { get; }
-        public string Url { get; }
-        public TaskServerStore Store { get; }
-
-        public HttpClient Client(string? credential, DelegatingHandler? handler = null)
-        {
-            var client = _tls is null
-                ? handler is null ? _factory.CreateClient() : _factory.CreateDefaultClient(handler)
-                : new HttpClient(new HttpClientHandler
-                {
-                    ServerCertificateCustomValidationCallback = (_, certificate, _, _) =>
-                        certificate is not null && certificate.RawData.AsSpan().SequenceEqual(_tls.RawData),
-                }) { BaseAddress = new Uri(Url) };
-            if (_tls is null && _hostCertificatesEnabled)
-                client.BaseAddress = new Uri("https://localhost");
-            client.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
-            if (credential is not null)
-                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credential);
-            return client;
-        }
-
-        public async Task<int> CertificateRequestAsync(X509Certificate2 certificate, string path,
-            string method = "GET", object? body = null)
-        {
-            using var client = new HttpClient(_factory.Server.CreateHandler(context =>
-                context.Connection.ClientCertificate = certificate))
-            {
-                BaseAddress = new Uri("https://localhost"),
-            };
-            using var request = new HttpRequestMessage(new HttpMethod(method), path);
-            request.Headers.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
-            if (body is not null) request.Content = JsonContent.Create(body);
-            using var response = await client.SendAsync(request);
-            return (int)response.StatusCode;
-        }
-
-        public async Task<(IssuedHostJoinToken Issued, ExchangeEnrolmentRequest Exchange)> IssueGateJoinTokenAsync(string host)
-        {
-            using var owner = Client(StudioToken);
-            owner.DefaultRequestHeaders.Add(CredentialViewProtocol.ActingRoleHeader, StudioUserRoles.Owner);
-            using var response = await owner.PostAsJsonAsync("/api/v1/management/host-join-tokens",
-                new CreateHostJoinTokenRequest("https://tasks.example.test", host, "gate"));
-            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-            Assert.True(response.Headers.CacheControl!.NoStore);
-            var issued = (await response.Content.ReadFromJsonAsync<IssuedHostJoinToken>())!;
-            var body = issued.JoinToken.Split('.')[1].Replace('-', '+').Replace('_', '/');
-            using var payload = JsonDocument.Parse(Convert.FromBase64String(
-                body.PadRight(body.Length + (4 - body.Length % 4) % 4, '=')));
-            return (issued, new ExchangeEnrolmentRequest(payload.RootElement.GetProperty("enrolmentCode").GetString()!,
-                payload.RootElement.GetProperty("installationId").GetString()!));
-        }
-
-        public async Task<IssuedPrincipalCredential> ExchangeJoinTokenAsync(ExchangeEnrolmentRequest exchange)
-        {
-            using var anonymous = Client(null);
-            using var response = await anonymous.PostAsJsonAsync("/api/v1/enrolments/exchange", exchange);
-            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-            return (await response.Content.ReadFromJsonAsync<ExchangedEnrolment>())!.Issued;
-        }
-
-        public async Task<IssuedPrincipalCredential> CreateRunnerAsync(string runnerId, string? role, string? hostId = null,
-            IReadOnlyList<string>? scopes = null)
-        {
-            if (role is not null) return await EnrolRunnerAsync(runnerId, role, hostId);
-            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/management/principals")
-            {
-                Content = JsonContent.Create(new CreatePrincipalRequest(
-                    "runner:" + runnerId, TaskServerPrincipalKinds.Runner, scopes, runnerId, hostId)),
-            };
-            request.Headers.Add("X-Studio-Session-Token", await VerifyOwnerAsync());
-            using var response = await _manager.SendAsync(request);
-            response.EnsureSuccessStatusCode();
-            return (await response.Content.ReadFromJsonAsync<IssuedPrincipalCredential>())!;
-        }
-
-        public async Task<IssuedPrincipalCredential> EnrolRunnerAsync(string runnerId, string role, string? hostId = null)
-        {
-            // The Owner's enrolment route needs a Studio session; the code it returns is the same.
-            var enrolment = await Store.CreateEnrolmentAsync(
-                new CreateEnrolmentRequest("runner:" + runnerId, TaskServerPrincipalKinds.Runner, runnerId,
-                    RepositoryWrite: role == RunnerCredentialRoles.Coding, Role: role, HostId: hostId), "owner", default,
-                role == RunnerCredentialRoles.Coding ? await VerifyOwnerAsync() : null);
-            using var anonymous = Client(null);
-            var exchanged = await anonymous.PostAsJsonAsync("/api/v1/enrolments/exchange",
-                new ExchangeEnrolmentRequest(enrolment.EnrolmentCode, enrolment.InstallationId));
-            exchanged.EnsureSuccessStatusCode();
-            return (await exchanged.Content.ReadFromJsonAsync<ExchangedEnrolment>())!.Issued;
-        }
-
-        private async Task<string> VerifyOwnerAsync()
-        {
-            _owner ??= await StudioFactorTestHelper.RegisterOwnerAsync(Store, UtcNow);
-            return await _owner.VerifyAsync(Store, Clock);
-        }
-
-        public async Task<(ProjectDto Alpha, ProjectDto Beta)> SeedProjectsAsync()
-        {
-            var workspace = await Store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Workspace"), "test", default);
-            var alpha = await Store.CreateProjectAsync(new CreateProjectRequest(workspace.WorkspaceId, "Alpha", "ALP"), "test", default);
-            var beta = await Store.CreateProjectAsync(new CreateProjectRequest(workspace.WorkspaceId, "Beta", "BET"), "test", default);
-            return (alpha, beta);
-        }
-
-        public async Task<string> RegisterRepositoryProjectAsync(
-            string workspaceId, string projectId, string name, string prefix, string repositoryUrl)
-            => (await Store.RegisterProjectRepositoryAsync(new RegisterProjectRepositoryRequest(
-                projectId, workspaceId, name, prefix, repositoryUrl, "main"), "test", default)).Registration.ProjectId;
-
-        public async Task<TaskDto> CreateTaskAsync(string projectId, string title, string state = "2-ready", string body = "Do the work")
-        {
-            var task = await Store.CreateTaskAsync(projectId, new CreateTaskRequest(title, body, state), "test", default);
-            Clock.Advance(TimeSpan.FromSeconds(1));
-            return task;
-        }
-
-        public async Task SetPolicyAsync(string hostId, params string[] projectIds)
-        {
-            var current = await Store.GetHostProjectPolicyAsync(hostId, default);
-            await Store.UpdateHostProjectPolicyAsync(hostId,
-                new UpdateHostProjectPolicyRequest(false, projectIds, current?.Version ?? 0), "owner", default);
-        }
-
-        public async Task<GateStatus> SeedGateSubjectAsync(ProjectDto project, string kind, string name)
-        {
-            var plan = new GatePlan("post-build-test-gate", 1,
-                [new GateCommand("verify", "bash", ["-lc", "true"], 30)], "", 300, [], 4096, "always",
-                SubjectBindingDigest: kind == GateSubjectKinds.Batch ? new string('d', 64) : null,
-                PostMerge: kind == GateSubjectKinds.PostMerge ? new(project.ProjectId, "develop", "window") : null);
-            CreateGateSubjectRequest request;
-            if (kind == GateSubjectKinds.Run)
-            {
-                var source = await SeedReviewSubjectAsync(project.ProjectId, name);
-                request = new(source.TaskId, source.SourceRunId, source.RepositoryId, source.RepositoryUrl,
-                    ResultSha, source.ResultRef, null, null, GateRules.PlanHash(plan), "policy", "1", "audit", plan,
-                    Clock.GetUtcNow().UtcDateTime.AddMinutes(15));
-            }
-            else
-            {
-                await RegisterRepositoryProjectAsync(project.WorkspaceId, project.ProjectId, project.Name,
-                    name == "alpha" ? "ALP" : "BET", $"https://example.invalid/{name}.git");
-                var repository = await Store.GetProjectRepositoryAsync(project.ProjectId, default);
-                // This identity is owned by the monolith and is deliberately not a Task Server card row.
-                request = new(project.ProjectId, kind + ":" + name, repository!.RepositoryId, repository.RepositoryUrl,
-                    ResultSha, ResultSha, null, null, GateRules.PlanHash(plan), "policy", "1", "audit", plan,
-                    Clock.GetUtcNow().UtcDateTime.AddMinutes(15), Kind: kind);
-            }
-            if (kind == GateSubjectKinds.Batch)
-            {
-                var batch = new string(name == "alpha" ? 'a' : 'b', 32);
-                request = request with
-                {
-                    BatchId = batch, MembershipDigest = plan.SubjectBindingDigest, BaseSha = new string('1', 40),
-                    MemberRunIds = [request.SourceRunId],
-                    ResultRef = $"refs/agent-studio/batch-candidates/{batch}/{plan.SubjectBindingDigest}/1",
-                };
-            }
-            var status = await Store.CreateGateSubjectAsync(request, "orchestrator", default);
-            Clock.Advance(TimeSpan.FromSeconds(1));
-            return status;
-        }
-
-        /// <summary>A finished coding run of a new card in <paramref name="projectId"/>, queued for review.</summary>
-        public async Task<ReviewSubjectDto> SeedReviewSubjectAsync(string projectId, string title)
-        {
-            var task = await CreateTaskAsync(projectId, title);
-            var codingId = "coding-" + task.TaskId;
-            var instance = codingId + ":1";
-            await Store.RegisterRunnerAsync(codingId, Coding(codingId, "coding-host"), "test", default);
-            var coding = await Store.ClaimAsync(new ClaimRequest(codingId, instance), codingId, default);
-            Assert.Equal(task.TaskId, coding.Task!.TaskId);
-            var resultRef = FencedGitRefs.ImmutableResult(coding.Run!.RunId, coding.Lease!.Fence, ResultSha);
-            var envelope = new ImmutableResultEnvelope(RepositoryId, coding.Run.RunId, new string('1', 40), ResultSha,
-                resultRef, null, new string('2', 64), RepositoryUrl: "https://example.invalid/product.git");
-            var digest = ResultEnvelopeDigest.Compute(envelope);
-            await Store.AcknowledgeResultHandoffAsync(coding.Run.RunId,
-                new ResultHandoffRequest(codingId, instance, coding.Lease.LeaseId, coding.Lease.Fence, 1,
-                    $"handoff:{coding.Run.RunId}:{digest}", digest, envelope), codingId, default);
-            await Store.CompleteRunAsync(coding.Run.RunId,
-                new CompleteRunRequest(codingId, instance, coding.Lease.LeaseId, coding.Lease.Fence, "success", "done",
-                    digest, $"completion:{coding.Run.RunId}:{digest}", 2), codingId, default);
-            string[] aspects = ["completion", "build-tests", "requirements", "code-quality", "documentation", "evidence", "artifacts", "visual"];
-            var plan = new ReviewPlanDto(
-                aspects.Select(aspect => new ReviewCommandDto($"step-{aspect}", aspect, "review-tool", [aspect])).ToArray(),
-                aspects, RequiresVisualReview: true, RequireDifferentHostFailureDomain: false);
-            var subject = await Store.CreateReviewSubjectAsync(new CreateReviewSubjectRequest(
-                task.TaskId, coding.Run.RunId, RepositoryId, "https://example.invalid/product.git", ResultSha,
-                resultRef, null, null, "coding-host", "policy-v1", plan, $"subject-{task.TaskId}"), "orchestrator", default);
-            Clock.Advance(TimeSpan.FromSeconds(1));
-            return subject;
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            _manager.Dispose();
-            await _factory.DisposeAsync();
-        }
-    }
-
-    private sealed class Factory(
-        string dataDirectory, string studioToken, string engineToken, TimeProvider? clock, FakeGitHub? github, string? hostCaFile, X509Certificate2? tls)
-        : WebApplicationFactory<Program>
-    {
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            builder.UseEnvironment("Testing");
-            if (tls is not null)
-                builder.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(tls)));
-            builder.ConfigureAppConfiguration((_, configuration) =>
-                configuration.AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
-                    ["TaskServer:ListenUrl"] = string.Empty,
-                    ["TaskServer:RetentionSchedulerEnabled"] = "false",
-                    ["AUTH"] = "bearer",
-                    ["STUDIO_AUTH_TOKEN"] = studioToken,
-                    ["ENGINE_AUTH_TOKEN"] = engineToken,
-                    ["HostCertificates:AuthorityFile"] = hostCaFile,
-                }));
-            builder.ConfigureServices(services =>
-            {
-                if (clock is not null)
-                {
-                    services.RemoveAll<TimeProvider>();
-                    services.AddSingleton(clock);
-                }
-                if (github is null) return;
-                services.RemoveAll<IGitHubAppVault>();
-                services.AddSingleton<IGitHubAppVault>(github.Vault);
-                services.RemoveAll<GitHubAppBroker>();
-                services.AddSingleton(provider => new GitHubAppBroker(
-                    new GitHubAppClient(new HttpClient(github), provider.GetRequiredService<TimeProvider>()),
-                    github.Vault,
-                    provider.GetRequiredService<IRegisteredRepositoryCatalog>(),
-                    provider.GetRequiredService<TimeProvider>()));
-            });
-        }
-    }
-
-    /// <summary>Just enough of GitHub to mint per-repository installation tokens.</summary>
-    private sealed class FakeGitHub : HttpMessageHandler
-    {
-        private const long InstallationId = 11;
-
-        public FakeGitHub()
-        {
-            using var key = RSA.Create(2048);
-            Vault = new MemoryVault(
-                new GitHubAppConnection(7001, "agent-studio-test", "Agent Studio test", "client", "owner",
-                    "https://github.com/apps/agent-studio-test", DateTime.UnixEpoch, "owner", ["contents"],
-                    [new GitHubAppInstallation(InstallationId, "owner", "User", DateTime.UnixEpoch, "owner")]),
-                new GitHubAppSecrets(key.ExportRSAPrivateKeyPem(), "secret-" + RandomNumberGenerator.GetHexString(32)));
-        }
-
-        public MemoryVault Vault { get; }
-        public List<string> TokenRepositories { get; } = [];
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-        {
-            var path = request.RequestUri!.AbsolutePath;
-            if (request.Method == HttpMethod.Get && path.EndsWith("/installation", StringComparison.Ordinal))
-                return Json(new { id = InstallationId });
-            if (request.Method == HttpMethod.Post && path == $"/app/installations/{InstallationId}/access_tokens")
-            {
-                using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
-                var name = body.RootElement.GetProperty("repositories")[0].GetString()!;
-                lock (TokenRepositories) TokenRepositories.Add(name);
-                return Json(new
-                {
-                    token = "fake-" + RandomNumberGenerator.GetHexString(32).ToLowerInvariant(),
-                    expires_at = Start.AddHours(1),
-                    permissions = body.RootElement.GetProperty("permissions"),
-                    repositories = new[] { new { name } },
-                });
-            }
-            return new HttpResponseMessage(HttpStatusCode.NotFound);
-        }
-
-        private static HttpResponseMessage Json(object value)
-            => new(HttpStatusCode.OK)
-            {
-                Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json"),
-            };
-    }
-
-    private sealed class MemoryVault(GitHubAppConnection connection, GitHubAppSecrets secrets) : IGitHubAppVault
-    {
-        public Task<GitHubAppConnection?> LoadConnectionAsync(CancellationToken ct) => Task.FromResult<GitHubAppConnection?>(connection);
-        public Task SaveConnectionAsync(GitHubAppConnection value, CancellationToken ct) => Task.CompletedTask;
-        public Task DeleteConnectionAsync(CancellationToken ct) => Task.CompletedTask;
-        public Task<GitHubAppSecrets?> ReadSecretsAsync(CancellationToken ct) => Task.FromResult<GitHubAppSecrets?>(secrets);
-        public Task WriteSecretsAsync(GitHubAppSecrets value, string actor, CancellationToken ct) => Task.CompletedTask;
-        public Task DeleteSecretsAsync(string actor, CancellationToken ct) => Task.CompletedTask;
     }
 }

@@ -19,8 +19,7 @@ import { test, expect, Page } from '@playwright/test';
  *
  * F60 refinement: in the studio super-column layout, the scroll surface
  * moved from `.column__body` to `.lane-group__lanes` — one scrollbar
- * per super-column, not per lane. The legacy layout keeps the per-lane
- * `.column__body` scroll. This test probes whichever surface is active.
+ * per super-column, not per lane. This test probes that surface.
  *
  * The spec runs against whatever board state the configured backend
  * exposes — no fixtures. The CSS contract is what F28 cares about; any
@@ -45,28 +44,22 @@ async function dismissTransientErrors(page: Page): Promise<void> {
 
 async function gotoBoard(page: Page): Promise<void> {
   await page.goto('/');
-  // Studio shell lands on Welcome when no tab is open; clicking
-  // "All projects" opens the board tab. Legacy shell exposed
-  // `kanban-dashboard` at root. Accept either.
+  // The Studio shell lands on Welcome when no view is open; clicking
+  // "All projects" opens the board.
   const studio = page.getByTestId('studio-board');
-  const legacy = page.getByTestId('kanban-dashboard');
   const welcome = page.getByTestId('studio-welcome');
   await Promise.race([
     studio.first().waitFor({ state: 'visible', timeout: 8_000 }),
-    legacy.first().waitFor({ state: 'visible', timeout: 8_000 }),
     welcome.first().waitFor({ state: 'visible', timeout: 8_000 }),
   ]).catch(() => { /* fall through to the explicit board open below */ });
 
   if ((await welcome.count()) > 0 && (await welcome.first().isVisible().catch(() => false))) {
     const allProjects = welcome.first().getByRole('button', { name: 'All projects' });
-    await allProjects.click({ timeout: 3_000 }).catch(() => { /* tolerate the legacy shell */ });
+    await allProjects.click({ timeout: 3_000 }).catch(() => { /* already on the board */ });
     await studio.first().waitFor({ state: 'visible', timeout: 5_000 }).catch(() => { /* nothing */ });
   }
 
-  expect(
-    (await studio.count()) + (await legacy.count()),
-    'either studio-board or kanban-dashboard should be visible',
-  ).toBeGreaterThan(0);
+  await expect(studio.first(), 'the Studio board should be visible').toBeVisible();
   await dismissTransientErrors(page);
 }
 
@@ -78,46 +71,33 @@ test.describe('F28 — lane scrollbar redundancy', () => {
     const body = page.locator('.column__body').first();
     await expect(body, 'expected at least one .column__body on the board').toBeVisible({ timeout: 10_000 });
 
-    // Detect layout: studio super-column vs legacy horizontal.
-    // In studio, the scroll surface is .lane-group__lanes; in legacy
-    // it is .column__body.
-    const isStudio = (await page.getByTestId('studio-board').count()) > 0;
+    // The Studio board scrolls each super-column (.lane-group__lanes).
+    const lanes = page.locator('.lane-group__lanes').first();
+    await expect(lanes).toBeVisible({ timeout: 5_000 });
+    const styles = await lanes.evaluate((el) => {
+      const cs = window.getComputedStyle(el);
+      return { scrollbarGutter: cs.scrollbarGutter, overflowY: cs.overflowY };
+    });
 
-    if (isStudio) {
-      const lanes = page.locator('.lane-group__lanes').first();
-      await expect(lanes).toBeVisible({ timeout: 5_000 });
-      const styles = await lanes.evaluate((el) => {
-        const cs = window.getComputedStyle(el);
-        return { scrollbarGutter: cs.scrollbarGutter, overflowY: cs.overflowY };
-      });
+    expect(
+      styles.scrollbarGutter,
+      `lane-group__lanes scrollbar-gutter="${styles.scrollbarGutter}" — F60 moved the gutter ` +
+      `reservation to the super-column scroll surface.`,
+    ).toMatch(/\bstable\b/);
+    expect(styles.overflowY).toMatch(/^(auto|scroll)$/);
 
-      expect(
-        styles.scrollbarGutter,
-        `lane-group__lanes scrollbar-gutter="${styles.scrollbarGutter}" — F60 moved the gutter ` +
-        `reservation to the super-column scroll surface.`,
-      ).toMatch(/\bstable\b/);
-      expect(styles.overflowY).toMatch(/^(auto|scroll)$/);
+    // column__body must NOT scroll on the Studio board.
+    const bodyStyles = await body.evaluate((el) => {
+      const cs = window.getComputedStyle(el);
+      return { overflowY: cs.overflowY };
+    });
+    expect(
+      bodyStyles.overflowY,
+      `column__body overflow-y="${bodyStyles.overflowY}" — F60 delegates scrolling to ` +
+      `lane-group__lanes; the per-lane body must not scroll.`,
+    ).toBe('visible');
 
-      // column__body must NOT scroll in the studio layout.
-      const bodyStyles = await body.evaluate((el) => {
-        const cs = window.getComputedStyle(el);
-        return { overflowY: cs.overflowY };
-      });
-      expect(
-        bodyStyles.overflowY,
-        `column__body overflow-y="${bodyStyles.overflowY}" — F60 delegates scrolling to ` +
-        `lane-group__lanes; the per-lane body must not scroll.`,
-      ).toBe('visible');
-    } else {
-      const styles = await body.evaluate((el) => {
-        const cs = window.getComputedStyle(el);
-        return { scrollbarGutter: cs.scrollbarGutter, overflowY: cs.overflowY };
-      });
-      expect(styles.scrollbarGutter).toMatch(/\bstable\b/);
-      expect(styles.overflowY).toMatch(/^(auto|scroll)$/);
-    }
-
-    // The 4 px right padding hack must be gone in both layouts.
+    // The 4 px right padding hack must stay gone.
     const paddingRight = await body.evaluate((el) =>
       window.getComputedStyle(el).paddingRight,
     );

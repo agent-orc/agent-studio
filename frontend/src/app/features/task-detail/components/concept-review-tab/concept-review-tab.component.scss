@@ -1,0 +1,45 @@
+@use '../../../../../styles/mixins' as m;
+@include m.action-buttons;
+
+:host { display: block; min-width: 0; }
+
+// AGT-5018, UI-1: the concept review on the card; shared `.btn` actions. Flat sections, no tone wash for a calm
+// waiting state (R4), no left bar (R1), tokens only so both themes follow (R5).
+.concept {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--studio-spacing-3);
+  padding: var(--studio-spacing-3);
+  color: var(--studio-fg);
+  font-size: var(--studio-compat-type-13);
+}
+
+.concept__head { display: grid; gap: var(--studio-spacing-1); min-width: 0; }
+.concept__heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-2); }
+.concept__title { margin: var(--studio-spacing-0); color: var(--studio-fg-strong); font-size: var(--studio-compat-type-7); font-weight: 600; }
+.concept__summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-1);
+  margin: var(--studio-spacing-0);
+  color: var(--studio-fg-muted);
+}
+.concept__figure { color: var(--studio-fg-strong); font-variant-numeric: tabular-nums; }
+.concept__question { margin: var(--studio-spacing-0); overflow-wrap: anywhere; }
+.concept__muted { margin: var(--studio-spacing-0); color: var(--studio-fg-muted); overflow-wrap: anywhere; }
+.concept__error { margin: var(--studio-spacing-0); color: var(--studio-error); overflow-wrap: anywhere; }
+.concept__done { margin: var(--studio-spacing-0); color: var(--studio-fg-strong); overflow-wrap: anywhere; }
+
+.concept__approve {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+  border-top: 1px solid var(--studio-border);
+  background: var(--studio-bg-elevated);
+}
+
+.concept__approve-action { justify-self: start; }
+
+@media (max-width: 600px) {
+  .concept { padding: var(--studio-spacing-2); }
+}

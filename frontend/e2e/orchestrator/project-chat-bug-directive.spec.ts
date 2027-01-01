@@ -1,4 +1,5 @@
 import { test, expect, Page, Route } from '@playwright/test';
+import { installStreamedTurnBridge } from '../helpers/streamed-chat-turns';
 
 /**
  * Slice E: chat-input directive `/bug <description>`.
@@ -37,6 +38,7 @@ async function stubOrchestratorChat(page: Page): Promise<void> {
       body: JSON.stringify({ project: 'demo-project', turns: [] })
     });
   });
+  await installStreamedTurnBridge(page);
 }
 
 async function captureCreateJob(

@@ -66,6 +66,7 @@ public static class ReviewProjectionReader
         Grade = null,
         BuildTestsResult = fact.BuildResult,
         BuildTestsReason = fact.BuildReason,
+        FindingRechecks = fact.FindingRechecks,
         Aspects = fact.VerdictRows
             .Select(row => new ReviewAspectVerdict
             {
@@ -216,10 +217,29 @@ public static class ReviewProjectionReader
             };
         }
 
-        var escalation = timeline
-            .Where(evt => evt.Kind == TimelineEventKinds.OrchestratorEscalated)
-            .OrderByDescending(evt => evt.Ts)
-            .FirstOrDefault();
+        TimelineEvent? escalation = null;
+        TimelineEvent? laneChange = null;
+        var reviewEvents = timeline.Where(evt => evt.Kind is TimelineEventKinds.HumanReviewDecided
+            or TimelineEventKinds.OperatorRequeued or TimelineEventKinds.OrchestratorEscalated
+            or TimelineEventKinds.LaneChanged);
+        foreach (var evt in reviewEvents.OrderBy(evt => evt.Ts))
+        {
+            if (evt.Kind is TimelineEventKinds.HumanReviewDecided or TimelineEventKinds.OperatorRequeued)
+            {
+                escalation = null;
+                laneChange = null;
+            }
+            else if (evt.Kind == TimelineEventKinds.OrchestratorEscalated)
+            {
+                escalation = evt;
+            }
+            else if (evt.Kind == TimelineEventKinds.LaneChanged
+                     && string.Equals(evt.Details?.GetValueOrDefault("to"), TaskStates.HumanReview, StringComparison.OrdinalIgnoreCase))
+            {
+                laneChange = evt;
+            }
+        }
+
         if (escalation is not null)
         {
             return new ReviewDecisionRequired
@@ -230,11 +250,6 @@ public static class ReviewProjectionReader
             };
         }
 
-        var laneChange = timeline
-            .Where(evt => evt.Kind == TimelineEventKinds.LaneChanged
-                          && string.Equals(evt.Details?.GetValueOrDefault("to"), TaskStates.HumanReview, StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(evt => evt.Ts)
-            .FirstOrDefault();
         if (laneChange is not null)
         {
             var reason = laneChange.Details?.GetValueOrDefault("reason");

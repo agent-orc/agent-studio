@@ -9,6 +9,7 @@ using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
+using PostMergeAttributor = Runner::AgentRunner.PostMergeAttributor;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -18,6 +19,101 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "post-merge-incidents-" + Guid.NewGuid().ToString("N"));
     private static readonly DateTimeOffset Now = new(2026, 10, 27, 12, 0, 0, TimeSpan.Zero);
     private const string Tip = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    private static string HostingFailure(string firstDuration, string secondDuration) => $$"""
+
+        ..........
+        ----------------------------------------------------------------------
+        Ran 10 tests in {{firstDuration}}s
+
+        OK
+
+        SKIPPED test_nft_accepts_the_filled_in_firewall: nft needs root or a user namespace here
+        s.........E.....................
+        ======================================================================
+        ERROR: test_the_traefik_chart_renders_the_values (__main__.HostingPackageTests.test_the_traefik_chart_renders_the_values)
+        ----------------------------------------------------------------------
+        Traceback (most recent call last):
+          File "/home/agent/runner-work/.runner-state/post-merge/PROJ-002/deploy/k8s/tests/test_k8s_package.py", line 674, in test_the_traefik_chart_renders_the_values
+            charts = [Path(named)] if named else sorted(K3S_CHARTS.glob("traefik-[0-9]*.tgz"))
+                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+          File "/usr/lib/python3.12/pathlib.py", line 1096, in glob
+            for p in selector.select_from(self):
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+          File "/usr/lib/python3.12/pathlib.py", line 168, in select_from
+            if not parent_path.is_dir():
+                   ^^^^^^^^^^^^^^^^^^^^
+          File "/usr/lib/python3.12/pathlib.py", line 877, in is_dir
+            return S_ISDIR(self.stat().st_mode)
+                           ^^^^^^^^^^^
+          File "/usr/lib/python3.12/pathlib.py", line 842, in stat
+            return os.stat(self, follow_symlinks=follow_symlinks)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        PermissionError: [Errno 13] Permission denied: '/var/lib/rancher/k3s/server/static/charts'
+
+        ----------------------------------------------------------------------
+        Ran 32 tests in {{secondDuration}}s
+
+        FAILED (errors=1, skipped=1)
+
+        """;
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void Repeated_hosting_error_updates_one_repair(bool readNames, bool runnerEvidence)
+    {
+        var (project, _, scanner, _, _, store, service) = Setup();
+        const string command = "python deploy/k8s/tests/test_k8s_package.py";
+        const string name = "HostingPackageTests.test_the_traefik_chart_renders_the_values";
+        PostMergeRunRecord Receipt(string tip, string output)
+        {
+            IReadOnlyList<string> tests = readNames ? PostMergeAttributor.FailedTests(output) : [];
+            return Red() with
+            {
+                Id = tip, TipSha = tip, Commands = [command], Verdicts = [new(command, 1, false, output, tests)],
+                Failure = runnerEvidence ? new(PostMergeAttributor.Fingerprint(tests, command, output),
+                    tests, output, [], [], null, false, false) : null,
+            };
+        }
+
+        var first = Receipt("05097a09", HostingFailure("0.739", "4.320"));
+        var second = Receipt("5b0da2a6", HostingFailure("0.748", "4.205"));
+        Record(store, service, project, first);
+        var opened = Assert.Single(store.Read(project.Id).Incidents!);
+        if (runnerEvidence) Assert.Equal(opened.Fingerprint, second.Failure!.Fingerprint);
+        var card = Assert.Single(scanner.ScanAllJobs());
+        if (readNames)
+        {
+            var prompt = File.ReadAllText(Path.Combine(card.FolderPath, "prompt.md"));
+            Assert.Contains("Failing tests:\n- " + name + ":", prompt);
+        }
+        Record(store, service, project, second);
+        service.Apply(project, second);
+        var incident = Assert.Single(store.Read(project.Id).Incidents!);
+        Assert.Equal(second.Id, incident.LatestEvidenceRunId);
+        Assert.Equal(card.Id, Assert.Single(scanner.ScanAllJobs()).Id);
+        Assert.Equal(card.Id, incident.RepairCardId);
+        var updated = File.ReadAllText(Path.Combine(card.FolderPath, "prompt.md"));
+        Assert.Contains("Ran 32 tests in 4.320s", updated);
+        Assert.Single(updated.Split('\n'), line => line == "Ran 32 tests in 4.205s");
+    }
+
+    [Fact]
+    public void Per_test_receipts_without_failure_evidence_ignore_elapsed_time()
+    {
+        var (project, _, _, _, _, store, service) = Setup();
+        var red = TypedRed() with
+        {
+            Failure = null,
+            Verdicts = [new("dotnet test", 1, false, HostingFailure("0.739", "4.320"))],
+        };
+        Record(store, service, project, red);
+        var incident = Assert.Single(store.Read(project.Id).Incidents!);
+        Assert.Equal(PostMergeAttributor.Fingerprint([], red.TestVerdicts!.Single().Test, HostingFailure("0.748", "4.205")),
+            incident.Fingerprint);
+    }
 
     [Theory]
     [InlineData(false)]
@@ -230,7 +326,7 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
     public void Guardian_receipts_are_shadow_by_default_and_owner_live_switch_attributes_mutations(bool live)
     {
         var (project, clock, scanner, mutations, states, store, service) = Setup();
-        var guardian = new AgentStudio.Personas.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
+        var guardian = new AgentStudio.TeamMembers.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
         if (live)
         {
             EnableLiveGuardian(guardian, project.Id, clock.GetUtcNow());
@@ -239,12 +335,12 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
                 Project = project.Id,
                 Title = "Untrusted repair request",
                 CreationSource = HumanReviewEscalationCategories.PostMergeRepairCreationSource,
-                CreatedBy = AgentStudio.Personas.LineGuardianStore.Principal(project.Id),
+                CreatedBy = AgentStudio.TeamMembers.LineGuardianStore.Principal(project.Id),
             }));
         }
         Record(store, service, project, TypedRed());
         var entry = Assert.Single(service.ActiveQuarantines(project));
-        var expected = live ? AgentStudio.Personas.LineGuardianStore.Principal(project.Id) : "system:post-merge";
+        var expected = live ? AgentStudio.TeamMembers.LineGuardianStore.Principal(project.Id) : "system:post-merge";
         Assert.Equal(expected, entry.StartedBy);
         Assert.Equal(expected, scanner.FindJob(entry.Card, project.StorageLocation)!.CreatedBy);
         Assert.Equal(expected, Assert.Single(Quarantines(store).Read(project.Id).Audit).Actor);
@@ -279,7 +375,7 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         var green = Green("green", clock.GetUtcNow());
         service.Apply(project, green with { Status = "running", FinishedAtUtc = null });
         service.Apply(project, green with { Status = terminalStatus });
-        var guardian = new AgentStudio.Personas.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
+        var guardian = new AgentStudio.TeamMembers.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
         Assert.Equal(2, guardian.Read(project.Id).Decisions.Count);
         Assert.Equal(2, guardian.Read(project.Id).Decisions.Select(d => d.Log.DecisionId).Distinct().Count());
     }
@@ -338,7 +434,7 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         var (project, clock, scanner, mutations, states, store, service) = Setup(containsRepair);
         if (live)
         {
-            var guardian = new AgentStudio.Personas.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
+            var guardian = new AgentStudio.TeamMembers.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
             EnableLiveGuardian(guardian, project.Id, clock.GetUtcNow());
         }
         Record(store, service, project, TypedRed());
@@ -366,7 +462,7 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Assert.Empty(incident.OwnerQuestions);
     }
 
-    private static void EnableLiveGuardian(AgentStudio.Personas.LineGuardianStore guardian, string projectId, DateTimeOffset now)
+    private static void EnableLiveGuardian(AgentStudio.TeamMembers.LineGuardianStore guardian, string projectId, DateTimeOffset now)
     {
         guardian.SetLive(projectId, false, "owner", true, now.AddDays(-7));
         guardian.SetLive(projectId, true, "owner", true, now);
@@ -591,9 +687,9 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Record(store, service, project, environment);
         Assert.Equal("environment", store.Read(project.Id).InconclusiveRunId);
         Assert.Null(store.Read(project.Id).LineStop);
-        var guardian = new AgentStudio.Personas.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
+        var guardian = new AgentStudio.TeamMembers.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
         var comparison = Assert.Single(guardian.Read(project.Id).Decisions, item => item.Log.RunId == environment.Id
-            && item.Log.Test == "Environment.Fail");
+            && item.Log.Test == TestEnvelope.CanaryName);
         Assert.Equal(RedTestClassification.Environment, comparison.Applied.Classification);
         Assert.Equal(RedTestClassification.Environment, comparison.Guardian.Classification);
     }

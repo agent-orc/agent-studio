@@ -398,7 +398,7 @@ test.describe('Wiki Pulse landing view (PULSE-2)', () => {
     await page.goto(`/#/projects/${slugFor(projectName)}/wiki`);
     await expect(page.getByTestId('project-wiki-pulse')).toBeVisible({ timeout: 10_000 });
     await expect(page.getByTestId('project-wiki-pulse-feed-empty')).toContainText('No recent edits');
-    // A clear inbox contributes no sub-list to the merged Aufmerksamkeit card;
+    // A clear inbox contributes no sub-list to the merged Attention card;
     // the card itself stays because the fixture's warnings remain active.
     await expect(page.getByTestId('project-wiki-pulse-attention')).toBeVisible();
     await expect(page.getByTestId('project-wiki-pulse-inbox')).toHaveCount(0);

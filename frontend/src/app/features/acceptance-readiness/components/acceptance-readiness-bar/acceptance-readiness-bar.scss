@@ -15,6 +15,12 @@
   font-size: var(--studio-font-size-sm);
 }
 
+.readiness-bar--error {
+  padding: var(--studio-spacing-0);
+  border: 0;
+  background: transparent;
+}
+
 .readiness-bar__summary {
   display: flex;
   align-items: center;

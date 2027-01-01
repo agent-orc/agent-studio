@@ -1,0 +1,15 @@
+<div class="band" [class.band--large]="large()" [appChartPoints]="parts().length">
+  @for (part of parts(); track $index) {
+    <i class="part" [class.part--none]="part.value <= 0" [attr.data-tone]="part.tone" [style.flex-grow]="part.value"
+       [appChartPoint]="tips()[$index]" [appChartPointIndex]="$index" [appTooltipDelay]="0"></i>
+  }
+</div>
+@if (large()) {
+  <ul class="names">
+    @for (part of parts(); track $index) {
+      <li><i class="sample" [attr.data-tone]="part.tone" aria-hidden="true"></i><span>{{ part.label }}</span><b>{{ part.amount }}</b></li>
+    }
+  </ul>
+} @else {
+  <p class="words">{{ words() }}</p>
+}

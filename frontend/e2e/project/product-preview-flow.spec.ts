@@ -2,6 +2,7 @@ import { expect, test } from '../fixtures/dev-backend';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog } from '../helpers/theme';
+import { openProjectPage } from '../helpers/studio-nav';
 
 const projectName = 'Product Fixture';
 const projectId = 'PROJ-996';
@@ -97,11 +98,9 @@ test('creates a confirmed change, marks delivery feedback, and accepts at phone 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/#');
   await dismissDevErrorDialog(page);
-  const projectRow = page.getByTestId(`studio-explorer-project-${projectName}`);
-  await expect(projectRow).toBeVisible();
-  const urlRow = page.getByTestId(`studio-explorer-project-url-${projectName}-stage`);
-  if (!await urlRow.isVisible().catch(() => false)) await projectRow.click();
-  await urlRow.click();
+  await openProjectPage(page, projectName);
+  await page.getByTestId('project-shell-rail-project-urls').click();
+  await page.getByTestId('project-urls-embed-stage').click();
   await expect(page.getByTestId('url-preview-frame')).toBeVisible();
   await page.getByTestId('product-start-change').click();
   await page.getByTestId('product-wish').fill('Make the heading clearer');
@@ -117,7 +116,7 @@ test('creates a confirmed change, marks delivery feedback, and accepts at phone 
   expect(createdPrompt).toContain(stageAddress);
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByTestId('studio-sidebar')).toHaveCount(0);
+  await expect(page.getByTestId('studio-sidebar')).toBeHidden();
   await page.getByTestId('product-card-select').selectOption(taskId);
   await expect(page.getByTestId('product-status')).toContainText('Ready to look at');
   const image = page.getByTestId('product-markup-image');

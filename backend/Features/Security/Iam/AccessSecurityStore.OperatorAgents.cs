@@ -63,8 +63,9 @@ public sealed partial class AccessSecurityStore
                 .OrderBy(account => account.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    public ServiceAccount CreateOperatorAgent(CreateOperatorAgentRequest request, string ownerId)
+    public ServiceAccount CreateOperatorAgent(CreateOperatorAgentRequest request, HumanPrincipal owner)
     {
+        var ownerId = owner.User.Id;
         var name = ValidateName(request.Name, "operator agent");
         var description = ValidateDescription(request.Description);
         var grants = (request.Bindings ?? []).Select(grant => ValidateGrant(IamPrincipalKind.ServiceAccount, grant)).ToList();
@@ -82,6 +83,8 @@ public sealed partial class AccessSecurityStore
             };
             var bindings = grants.Select(grant =>
                 NewBinding(IamPrincipalKind.ServiceAccount, account.Id, grant, IamBindingSources.Manual, ownerId)).ToList();
+            if (bindings.Count > 0)
+                ConsumeStepUpLocked(next, owner, StepUpActions.OperatorAgentCreate, "Verify a second factor before creating an operator agent with a role.");
             next.ServiceAccounts.Add(account);
             next.RoleBindings.AddRange(bindings);
             SaveLocked(next);
@@ -93,8 +96,9 @@ public sealed partial class AccessSecurityStore
 
     /// <summary>Starts a session and returns its bearer once; the store keeps only its hash.</summary>
     public (ServiceAccount Agent, OperatorAgentSession Session, string Secret) StartOperatorSession(
-        string agentId, StartOperatorSessionRequest request, string ownerId)
+        string agentId, StartOperatorSessionRequest request, HumanPrincipal owner)
     {
+        var ownerId = owner.User.Id;
         var name = ValidateTokenName(request.Name);
         var lifetime = OperatorSessionLifetime(request.LifetimeHours);
         RequireNoOperatorKillRequest();
@@ -103,6 +107,7 @@ public sealed partial class AccessSecurityStore
             var next = Copy(StateLocked());
             RequireActiveOwnerLocked(next, ownerId);
             var agent = ActiveOperatorAgentLocked(next, agentId);
+            ConsumeStepUpLocked(next, owner, StepUpActions.OperatorSessionStart, "Verify a second factor before starting an operator session.");
             var now = Now;
             var sessionId = Guid.NewGuid().ToString("N");
             var secret = $"{OperatorSessionTokenPrefix}.{sessionId}.{PasswordSecretHasher.RandomToken()}";
@@ -121,8 +126,9 @@ public sealed partial class AccessSecurityStore
     }
 
     /// <summary>Extends an active session to at most eight hours from now. Only an active Owner may renew.</summary>
-    public OperatorAgentSession RenewOperatorSession(string agentId, string sessionId, RenewOperatorSessionRequest request, string ownerId)
+    public OperatorAgentSession RenewOperatorSession(string agentId, string sessionId, RenewOperatorSessionRequest request, HumanPrincipal owner)
     {
+        var ownerId = owner.User.Id;
         var lifetime = OperatorSessionLifetime(request.LifetimeHours);
         lock (_gate)
         {
@@ -137,6 +143,7 @@ public sealed partial class AccessSecurityStore
                     "This session has ended. Start a new session instead.");
             if (session.Device is not null)
                 throw new SecurityOperationException(409, "bound-session-renewal-required", "Bound sessions rotate their key through studio-op agent. Sign in again to change the lifetime.");
+            ConsumeStepUpLocked(next, owner, StepUpActions.OperatorSessionRenew, "Verify a second factor before renewing an operator session.");
             var renewed = session with { ExpiresAt = now + lifetime, RenewedAt = now, RenewedBy = ownerId };
             next.ServiceAccounts[next.ServiceAccounts.IndexOf(agent)] = agent with
             {
@@ -216,7 +223,7 @@ public sealed partial class AccessSecurityStore
                 || (IsOperatorAgent(agent) ? SessionEnded(state, session, now) : session.ExpiresAt <= now) || !ConfirmingPersonHasFactor(state, session) || string.IsNullOrEmpty(session.SecretHash)
                 || !PasswordSecretHasher.VerifySecret(bearer!, session.SecretHash))
                 return null;
-            if (agent.Origin == ServiceAccountOrigins.Persona && session.OccurrenceId is null) return null;
+            if (agent.Origin == ServiceAccountOrigins.TeamMember && session.OccurrenceId is null) return null;
             if (!ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups).Contains(session.CreatedBy)) return null;
             if (recordUse && (session.LastUsedAt is null || now - session.LastUsedAt >= TimeSpan.FromMinutes(1)))
             {
@@ -228,8 +235,8 @@ public sealed partial class AccessSecurityStore
                 SaveLocked(state);
             }
             return new ServiceAccountPrincipal(agent.Id, agent.Name, session.Id, agent.Origin, agent.CreatedBy,
-                new AgentStudio.Shared.OperatorActor(agent.Id, session.Id, session.CreatedBy, agent.PersonaId),
-                session.OccurrenceId, agent.PersonaWorkspaceId, agent.PersonaId, session.Device?.KeyThumbprint,
+                new AgentStudio.Shared.OperatorActor(agent.Id, session.Id, session.CreatedBy, agent.TeamMemberId),
+                session.OccurrenceId, agent.TeamMemberWorkspaceId, agent.TeamMemberId, session.Device?.KeyThumbprint,
                 session.Device?.PreviousKeyValidUntil > now ? session.Device.PreviousKeyThumbprint : null)
             {
                 ScopedSteering = agent.SteeringActivationRevision is not null,
@@ -282,7 +289,7 @@ public sealed partial class AccessSecurityStore
 
     private static bool IsOperatorAgent(ServiceAccount account) => account.Origin == ServiceAccountOrigins.OperatorAgent;
     private static bool IsOperatorPrincipal(ServiceAccount account)
-        => IsOperatorAgent(account) || account.Origin == ServiceAccountOrigins.Persona;
+        => IsOperatorAgent(account) || account.Origin == ServiceAccountOrigins.TeamMember;
 
     private static ServiceAccount DisabledLocked(ServiceAccount account, DateTime now, string? actingUserId) => account with
     {

@@ -14,7 +14,7 @@
             <tr [attr.data-testid]="'consumer-policy-' + row.id">
               <td><strong>{{ row.id }}</strong>
                 @if (drafts()[row.id]) {
-                  @if (row.id !== 'persona') {
+                  @if (row.id !== 'team-member') {
                     <button type="button" class="btn" (click)="preview(row.id)" aria-label="Preview weekly saving" [disabled]="!draft.primary?.model">Preview saving</button>
                     @if (previews()[row.id]; as cost) {
                       <small>Usage group: {{ row.id === 'coding' ? 'coding' : row.id === 'review-aspect' ? 'review aspect' : 'one-shot and other model calls' }}. This comparison reprices the whole group.</small>
@@ -23,15 +23,15 @@
                     }
                     @if (!draft.primary?.model) { <small>Weekly saving is unknown for inherited or qualified routes. Compare a chosen model above.</small> }
                   }
-                  <button type="button" class="btn btn--primary" (click)="save(row.id)" [disabled]="saving() !== null || (!!draft.primary?.model && !previews()[row.id])">{{ row.id === 'persona' ? 'Save category' : 'Save route' }}</button>
+                  <button type="button" class="btn btn--primary" (click)="save(row.id)" [disabled]="saving() !== null || (!!draft.primary?.model && !previews()[row.id])">{{ row.id === 'team-member' ? 'Save category' : 'Save route' }}</button>
                 }
               </td>
-              @if (row.id === 'persona') {
+              @if (row.id === 'team-member') {
                 <td>
-                  <select aria-label="Default persona category" [ngModel]="draft.category"
-                      [disabled]="saving() !== null || !personaCategories().length"
+                  <select aria-label="Default team member category" [ngModel]="draft.category"
+                      [disabled]="saving() !== null || !teamMemberCategories().length"
                       (ngModelChange)="stage(row.id, { category: $event })">
-                    @for (category of personaCategories(); track category) {
+                    @for (category of teamMemberCategories(); track category) {
                       <option [value]="category">{{ category }}</option>
                     } @empty {
                       <option [value]="draft.category">{{ draft.category }}</option>
@@ -99,7 +99,7 @@
                   } @else {
                     <small>Waiting for a route</small>
                   }
-                  @if (effective.personaRouting) { <small>{{ effective.reason }}</small> }
+                  @if (effective.teamMemberRouting) { <small>{{ effective.reason }}</small> }
                 </div>
               }</td>
             </tr>

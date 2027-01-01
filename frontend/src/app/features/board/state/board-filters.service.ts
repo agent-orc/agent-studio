@@ -1,11 +1,17 @@
-import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
-import { GroupedJobs, TaskInfo, taskDependencyKey } from '../../../models/task.model';
+import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { finalize, type Subscription } from 'rxjs';
+import { GroupedJobsResponse, GroupedJobs, TaskInfo, taskDependencyKey } from '../../../models/task.model';
+import type { IconName } from '../../../models/icon-name';
 import { TaskService } from '../../../services/task.service';
+import { shortModelName } from '../../../services/format.util';
 import { ClientService } from '../../../services/client.service';
 import { TagRegistryStore } from '../../../services/tag-registry.store';
+import { WorkspaceScopeService } from '../../../services/workspace-scope.service';
 import { projectIdentity } from '../../../services/project-identity.util';
-import { kvValueOf, routeSegmentOf, withKvSegment } from '../../../services/url-hash.util';
+import { kvValueOf, routeSegmentOf, withKvSegment } from '../../../core/navigation/url-hash.util';
 import { CardDeploymentService } from '../../deployments/services/card-deployment.service';
+import { BoardWindowChanges, mergeBoardWindow, windowIdentities } from './board-window-merge';
 
 export type EnvironmentCardFilter = 'all' | 'staging-only' | 'production' | 'not-production' | 'rolled-back';
 
@@ -38,6 +44,8 @@ export interface ActiveFilterPill {
   label: string;
   /** Optional CSS colour for the leading swatch (tag colour, project colour). */
   swatch: string | null;
+  /** Optional leading icon. */
+  icon?: IconName;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -48,7 +56,18 @@ export class BoardFiltersService {
   private readonly tagRegistryStore = inject(TagRegistryStore);
   private readonly destroyRef = inject(DestroyRef);
   private readonly deployCards = inject(CardDeploymentService);
+  private readonly workspaceScope = inject(WorkspaceScopeService);
   constructor() {
+    this.destroyRef.onDestroy(() => this.stopFullBoardRead());
+    this.jobService.taskEvents.pipe(takeUntilDestroyed()).subscribe(event => {
+      // A live deletion can follow a page refresh before the window effect runs.
+      if (event.kind === 'snapshot') this.recordWindowChange();
+      // Reconnecting reloads only the page. A failed initial filter read has
+      // no held board to refresh when that page arrives.
+      if (event.kind === 'reconnected' && this.boardActive() && this.filterLoadFailed()) {
+        this.retryFilterMatches();
+      }
+    });
     if (typeof window === 'undefined') return;
     const syncHashFilters = () => this.readFilterHash();
     window.addEventListener('hashchange', syncHashFilters);
@@ -138,8 +157,167 @@ export class BoardFiltersService {
 
   // ---------- filtered grouped feed ----------
 
+  readonly boardActive = signal(false);
+  /**
+   * AGT-5115: without a project scope the board shows the projects of the
+   * header's workspace; null when All workspaces is chosen.
+   */
+  private readonly workspaceProjects = computed(() =>
+    this.activeProjects().size > 0 ? null : this.workspaceScope.projectNames());
+  /** Names of the projects the board shows: the project filter, else the chosen workspace; null without a limit. */
+  readonly shownProjects = computed<ReadonlySet<string> | null>(() =>
+    this.activeProjects().size > 0 ? this.activeProjects() : this.workspaceProjects());
+  readonly hasBoardFilter = computed(() =>
+    this.activeProjects().size > 0 || this.workspaceProjects() !== null || this.hasActiveFiltersOrSearch());
+  /**
+   * AGT-5129: every input that changes which cards the board filter shows.
+   * The full board is read again when this key changes, not on each board
+   * snapshot; a snapshot is merged into the held full board instead.
+   */
+  private readonly filterKey = computed(() => JSON.stringify([
+    this.searchQuery().trim(),
+    this.activeClientFilter(),
+    this.activeDependsOnFilter(),
+    this.activeType(),
+    [...this.activeTagFilter()].sort(),
+    this.stalledIntegrationOnly(),
+    this.waitingForReleaseOnly(),
+    this.environmentFilter(),
+    [...this.activeProjects()].sort(),
+    sortedOrNull(this.workspaceProjects()),
+  ]));
+  private readonly needsFullBoard = computed(() =>
+    this.hasBoardFilter() && this.hasHiddenCards(this.jobService.grouped()));
+  private readonly heldBoard = signal<{ key: string; board: GroupedJobs } | null>(null);
+  private readonly fullBoard = computed(() => this.heldBoard()?.board ?? null);
+  /** True only while no full board is held for the current filter key. */
+  readonly loadingFilterMatches = signal(false);
+  /** True only when the first full read of the current filter key failed. */
+  readonly filterLoadFailed = signal(false);
+  private readonly filterRetry = signal(0);
+  private fullBoardRequest: Subscription | null = null;
+  private fullBoardRefresh: ReturnType<typeof setTimeout> | null = null;
+  private lastFullBoardReadAt = 0;
+  private previousWindow: GroupedJobs | null = null;
+  private pendingChanges: BoardWindowChanges | null = null;
+
+  private recordWindowChange(): void {
+    this.pendingChanges?.observe(this.jobService.grouped(), this.jobService.boardWindow().laneReferences);
+  }
+
+  private readonly loadFilterMatches = effect(() => {
+    this.filterRetry();
+    const key = this.filterKey();
+    const needed = this.needsFullBoard();
+    const active = this.boardActive();
+    const wholeBoard = this.jobService.wholeBoard();
+    untracked(() => {
+      this.stopFullBoardRead();
+      if (!needed) {
+        // The first read already brought every card (AGT-5641): hold it, so the
+        // paged snapshot that follows does not ask for the board again.
+        const whole = this.hasBoardFilter() && wholeBoard;
+        if (whole) this.lastFullBoardReadAt = Date.now();
+        this.heldBoard.set(whole ? { key, board: this.jobService.grouped() } : null);
+        this.loadingFilterMatches.set(false);
+        this.filterLoadFailed.set(false);
+        return;
+      }
+      if (!active) {
+        this.loadingFilterMatches.set(false);
+        return;
+      }
+      if (this.heldBoard()?.key === key) this.scheduleFullBoardRefresh();
+      else this.readFullBoard(key);
+    });
+  });
+
+  private readonly mergeWindowIntoFullBoard = effect(() => {
+    const window = this.jobService.grouped();
+    untracked(() => {
+      const previous = this.previousWindow;
+      const whole = this.jobService.wholeBoard();
+      // A whole board is no page: a card the next page leaves out is not gone.
+      this.previousWindow = whole ? null : window;
+      this.recordWindowChange();
+      const held = this.heldBoard();
+      if (!held) return;
+      if (whole) {
+        this.heldBoard.set({ key: held.key, board: window });
+        return;
+      }
+      const previousIds = previous ? windowIdentities(previous) : new Set<string>();
+      this.heldBoard.set({ key: held.key, board: mergeBoardWindow(held.board, window, previousIds) });
+      if (this.boardActive() && this.needsFullBoard()) this.scheduleFullBoardRefresh();
+    });
+  });
+
+  retryFilterMatches(): void {
+    this.filterRetry.update(value => value + 1);
+  }
+
+  /**
+   * Reads the full board; only a read without a held board for `key` shows
+   * the loading line. A board held for an earlier key stays on screen, since
+   * the filter runs on the client.
+   */
+  private readFullBoard(key: string): void {
+    const first = this.heldBoard()?.key !== key;
+    if (first) this.loadingFilterMatches.set(true);
+    this.filterLoadFailed.set(false);
+    this.lastFullBoardReadAt = Date.now();
+    const changes = new BoardWindowChanges(this.jobService.grouped(), this.jobService.boardWindow().laneReferences);
+    this.pendingChanges = changes;
+    const request = this.jobService.getFullBoard().pipe(
+      finalize(() => { this.pendingChanges = null; }),
+    ).subscribe({
+      next: full => {
+        this.fullBoardRequest = null;
+        this.recordWindowChange();
+        const current = this.jobService.grouped();
+        // A queued effect must not replay the same displacement as a deletion.
+        this.previousWindow = this.jobService.wholeBoard() ? null : current;
+        this.heldBoard.set({ key, board: mergeBoardWindow(full, current, changes.removed) });
+        this.loadingFilterMatches.set(false);
+      },
+      error: () => {
+        this.fullBoardRequest = null;
+        this.loadingFilterMatches.set(false);
+        // A failed refresh keeps the held board and shows nothing.
+        if (first) this.filterLoadFailed.set(true);
+      },
+    });
+    // A read that already finished must not block the next refresh.
+    if (!request.closed) this.fullBoardRequest = request;
+  }
+
+  /** Trailing refresh of the held full board, at most once per FULL_BOARD_REFRESH_MS. */
+  private scheduleFullBoardRefresh(): void {
+    if (this.fullBoardRequest || this.fullBoardRefresh !== null) return;
+    const delay = Math.max(0, this.lastFullBoardReadAt + FULL_BOARD_REFRESH_MS - Date.now());
+    this.fullBoardRefresh = setTimeout(() => {
+      this.fullBoardRefresh = null;
+      const held = this.heldBoard();
+      if (held && held.key === this.filterKey() && this.boardActive() && this.needsFullBoard()) {
+        this.readFullBoard(held.key);
+      }
+    }, delay);
+  }
+
+  private stopFullBoardRead(): void {
+    this.fullBoardRequest?.unsubscribe();
+    this.fullBoardRequest = null;
+    if (this.fullBoardRefresh !== null) clearTimeout(this.fullBoardRefresh);
+    this.fullBoardRefresh = null;
+  }
+
+  private hasHiddenCards(grouped: GroupedJobs): boolean {
+    const totals = this.jobService.boardWindow().laneTotals;
+    return (Object.keys(grouped) as (keyof GroupedJobs)[]).some(lane => (totals?.[lane] ?? 0) > grouped[lane].length);
+  }
+
   readonly filteredGrouped = computed(() =>
-    this.filterGrouped(this.jobService.grouped(), this.activeProjects()),
+    this.filterGrouped((this.hasBoardFilter() ? this.fullBoard() : null) ?? this.jobService.grouped(), this.activeProjects()),
   );
 
   /**
@@ -168,22 +346,29 @@ export class BoardFiltersService {
       ? collectPendingReleaseTargets(grouped)
       : EMPTY_TASK_REFS;
     const query = this.searchQuery().trim().toLowerCase();
-    const noFilters = active.size === 0 && !ownerId && !dependsOnKey && types.size === 0
+    const workspace = active.size === 0 ? this.workspaceScope.projectNames() : null;
+    const noFilters = active.size === 0 && !workspace && !ownerId && !dependsOnKey && types.size === 0
       && tagIds.size === 0 && !stalledIntegrationOnly && !waitingForReleaseOnly
       && environmentFilter === 'all' && !query;
     if (noFilters) return grouped;
     const matchesQuery = (j: TaskInfo) => {
       if (!query) return true;
       const haystack = [
-        j.title, j.id, j.projectName, j.agent,
+        j.title, j.id, j.key, j.displayKey, j.projectName, j.agent,
         j.model ?? '', j.cliType ?? '', j.sessionName ?? '', j.state,
         j.ownerClientId ?? '', j.phase ?? '', j.taskType ?? '',
         ...(j.tags ?? []),
       ].join(' ').toLowerCase();
-      return haystack.includes(query);
+      if (haystack.includes(query)) return true;
+      const models = [j.quotaFallback?.model, j.execution?.model, j.model,
+        this.clientService.resolve(j.ownerClientId)?.defaultModel];
+      return models.some(model => model && (
+        model.toLowerCase().includes(query) || shortModelName(model).toLowerCase().includes(query)
+      ));
     };
     const filterJobs = (jobs: TaskInfo[]) => jobs.filter(j => {
       if (active.size > 0 && !active.has(j.projectName)) return false;
+      if (workspace && !workspace.has(j.projectName)) return false;
       if (ownerId && j.ownerClientId !== ownerId) return false;
       if (dependsOnKey) {
         const refs = j.references;
@@ -223,6 +408,7 @@ export class BoardFiltersService {
       ready: filterJobs(grouped.ready),
       progress: filterJobs(grouped.progress),
       failedPickup: filterJobs(grouped.failedPickup ?? []),
+      codeNotComplete: filterJobs(grouped.codeNotComplete ?? []),
       autoReview: autoReviewFiltered,
       humanReview: filterJobs(grouped.humanReview ?? []),
       escalated: filterJobs(grouped.escalated ?? []),
@@ -232,39 +418,12 @@ export class BoardFiltersService {
     } as GroupedJobs;
   }
 
-  readonly filteredTaskCount = computed(() => {
-    const g = this.filteredGrouped();
-    return (
-      (g.preparation?.length ?? 0)
-      + (g.orchestratorPrep?.length ?? 0)
-      + (g.backlog?.length ?? 0)
-      + (g.ready?.length ?? 0)
-      + (g.progress?.length ?? 0)
-      + (g.failedPickup?.length ?? 0)
-      + (g.autoReview?.length ?? 0)
-      + (g.humanReview?.length ?? 0)
-      + (g.escalated?.length ?? 0)
-      + (g.completed?.length ?? 0)
-      + (g.archive?.length ?? 0)
-    );
-  });
+  readonly filteredTaskCount = computed(() => this.hasBoardFilter()
+    ? countTasks(this.filteredGrouped()) : this.totalTaskCount());
 
-  readonly totalTaskCount = computed(() => {
-    const g = this.jobService.grouped();
-    return (
-      (g.preparation?.length ?? 0)
-      + (g.orchestratorPrep?.length ?? 0)
-      + (g.backlog?.length ?? 0)
-      + (g.ready?.length ?? 0)
-      + (g.progress?.length ?? 0)
-      + (g.failedPickup?.length ?? 0)
-      + (g.autoReview?.length ?? (g.review?.length ?? 0))
-      + (g.humanReview?.length ?? 0)
-      + (g.escalated?.length ?? 0)
-      + (g.completed?.length ?? 0)
-      + (g.archive?.length ?? 0)
-    );
-  });
+  readonly totalTaskCount = computed(() =>
+    countTasks(this.jobService.grouped(), this.jobService.boardWindow().laneTotals),
+  );
 
   // ---------- pill summary for the strip below the header ----------
 
@@ -310,6 +469,7 @@ export class BoardFiltersService {
         kind: 'type', kindLabel: 'Type', value: t,
         label: `Type: ${typeFilterLabel(t)}`,
         swatch: null,
+        icon: TYPE_FILTER_ICONS[t],
       });
     }
     const byId = this.tagRegistryStore.byId();
@@ -763,6 +923,12 @@ export class BoardFiltersService {
 }
 
 const SHARED_TAG_FILTERS_KEY = 'sharedTagFilters';
+/** AGT-5129: a held full board is read again at most this often while snapshots arrive. */
+const FULL_BOARD_REFRESH_MS = 30_000;
+
+function sortedOrNull(values: ReadonlySet<string> | null): string[] | null {
+  return values ? [...values].sort() : null;
+}
 
 function safeParseStringArray(raw: string | null): string[] {
   if (!raw) return [];
@@ -813,11 +979,22 @@ function releaseTargetRef(key: string | null | undefined): string {
   return (key ?? '').trim().toUpperCase();
 }
 
+const TYPE_FILTER_ICONS: Readonly<Record<string, IconName | undefined>> = { bug: 'bug', feature: 'sparkles', chore: 'circle' };
+
 function typeFilterLabel(value: string): string {
   switch (value) {
-    case 'bug': return '🐞 Bugs';
-    case 'feature': return '✨ Features';
-    case 'chore': return '· Chores';
+    case 'bug': return 'Bugs';
+    case 'feature': return 'Features';
+    case 'chore': return 'Chores';
     default: return value;
   }
+}
+
+
+function countTasks(grouped: GroupedJobs, totals?: GroupedJobsResponse['laneTotals']): number {
+  return (Object.keys(grouped) as (keyof GroupedJobs)[])
+    .filter(lane => lane !== 'review')
+    .reduce((sum, lane) => sum + (totals?.[lane]
+      ?? (lane === 'autoReview' ? grouped.autoReview?.length ?? grouped.review?.length : grouped[lane]?.length)
+      ?? 0), 0);
 }

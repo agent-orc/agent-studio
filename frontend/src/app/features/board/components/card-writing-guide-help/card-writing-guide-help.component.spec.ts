@@ -52,6 +52,14 @@ describe('CardWritingGuideHelpComponent', () => {
     await settle(fixture);
     expect(byTestId('create-card-guide-body')?.textContent).toContain('Guide for Alpha.');
     expect(byTestId('create-card-guide-version')?.textContent).toContain('1.0.0+project.Alpha');
+    const citations = http.expectOne(request => request.url === '/api/decision-records/citations');
+    expect(citations.request.params.get('kind')).toBe('rule');
+    expect(citations.request.params.get('project')).toBe('Alpha');
+    expect(citations.request.params.get('key')).toBe(guide('Alpha').projectSourcePath);
+    citations.flush([{ id: 'DEC-ALPHA-1', question: 'Adopt the card-writing guide?' }]);
+    await settle(fixture);
+    expect((fixture.nativeElement as HTMLElement).querySelector('app-source-citations')?.textContent)
+      .toContain('Cited in 1 decision');
 
     fixture.componentRef.setInput('projectName', 'Beta');
     await settle(fixture);

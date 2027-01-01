@@ -61,7 +61,10 @@ public sealed partial class RemoteRunnerEndToEndTests
         const string repositoryUrl = "https://example.invalid/agent-studio.git";
         const string reviewRunnerId = "review-runner-post-acceptance";
         const string reviewInstance = "review-host:5252";
-        SeedTask(TaskStates.AutoReview, TaskKey, "Accepted before review report", "Keep acceptance terminal.");
+        // AGT-2920: the operator can accept a card without an integrated
+        // delivery only when the card needs no integration.
+        SeedTask(TaskStates.AutoReview, TaskKey, "Accepted before review report", "Keep acceptance terminal.",
+            requiresIntegration: false);
 
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
@@ -139,11 +142,13 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.Equal(MoveJobStatus.Success, moved.Status);
 
         var reportRequest = PassingV1ReviewReport(claim, "post-acceptance-report");
-        var report = await reviewClient.ReportReviewAsync(
+        var report = await ReportReviewUntilSettledAsync(
+            http,
             claim.Attempt!.AttemptId,
             reportRequest,
             CancellationToken.None);
-        var replay = await reviewClient.ReportReviewAsync(
+        var replay = await ReportReviewUntilSettledAsync(
+            http,
             claim.Attempt.AttemptId,
             reportRequest,
             CancellationToken.None);
@@ -315,7 +320,10 @@ public sealed partial class RemoteRunnerEndToEndTests
             Assert.Contains("[truncated, original length", Assert.Single(read.Entry.Report.Verdicts).Summary,
                 StringComparison.Ordinal);
         else
+        {
             Assert.Empty(read.Entry.Report.Verdicts);
+            Assert.Contains($"Original outcome: {request.Outcome}", read.Entry.Report.Summary);
+        }
         Assert.InRange(new FileInfo(RemoteReviewSettlementJournal.PathFor(task.FolderPath, attemptId)).Length,
             1, RemoteReviewSettlementJournal.MaximumFileBytes);
 
@@ -513,7 +521,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         task = scanner.FindJob(TaskKey, _watchPath)!;
         var settled = RemoteReviewSettlementJournal.Read(task.FolderPath, next.Attempt.AttemptId).Entry!;
         Assert.Equal(original, Assert.Single(settled.Report.FindingRound!.OpenFindings));
-        Assert.Equal(new Contract.ReviewFindingRecheck(original.Id!, "not-rechecked"),
+        Assert.Equal(new Contract.ReviewFindingRecheck(original.Id!, "not-rechecked") { Reason = "No model answer" },
             Assert.Single(settled.Report.FindingRound.Rechecks));
         Assert.Empty(Assert.Single(settled.Report.Verdicts).FindingClaims!);
         Assert.Null(settled.Continuation);
@@ -709,8 +717,14 @@ public sealed partial class RemoteRunnerEndToEndTests
         return [candidate, candidate with { Phase = "clean-repeat", WorkspaceRole = "clean-repeat", Diagnosis = null }];
     }
 
-    [Fact]
-    public async Task Target_merge_conflict_settles_without_retry_and_queues_the_integration_round()
+    /// <param name="requiredStep">
+    /// AGT-5044: a frozen required test step has no result in a conflict report
+    /// and must not turn the merge round into RequiredTestEvidenceIncomplete.
+    /// </param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Target_merge_conflict_settles_without_retry_and_queues_the_integration_round(bool requiredStep)
     {
         const string reviewRunnerId = "review-runner-target-conflict";
         const string reviewInstance = "review-target-conflict:4243";
@@ -729,7 +743,9 @@ public sealed partial class RemoteRunnerEndToEndTests
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
         var task = scanner.FindJob(TaskKey, _watchPath)!;
         var review = SeedReviewAttempt(factory.Services, includeResultEnvelope: true,
-            plan: new Contract.ReviewPlanDto([], [], IntegrationRef: "refs/heads/" + frozenIntegrationBranch));
+            plan: requiredStep
+                ? new Contract.ReviewPlanDto([RequiredStep()], ["build-tests"], IntegrationRef: "refs/heads/" + frozenIntegrationBranch)
+                : new Contract.ReviewPlanDto([], [], IntegrationRef: "refs/heads/" + frozenIntegrationBranch));
         var envelope = Assert.IsType<Contract.ImmutableResultEnvelope>(authority.GetRun(review.SourceRunAttemptId)?.ResultEnvelope);
         ReviewSubjectStore.Write(task.FolderPath, new ReviewSubjectRecord
         {
@@ -788,6 +804,14 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.Equal(frozenIntegrationBranch, details.GetProperty("integrationBranch").GetString());
         Assert.Equal(string.Join(", ", conflict.Files), details.GetProperty("conflictedFiles").GetString());
         Assert.Contains("src/overlap.cs", queued.GetProperty("summary").GetString());
+    }
+
+    private static Contract.ReviewCommandDto RequiredStep()
+    {
+        const string filter = "FullyQualifiedName~Example.RequiredTests.";
+        return new("verify-required-7be870d99f20f0949bd02007", "build-tests", "sh",
+            ["-lc", $"dotnet test --no-build --filter \"{filter}\""],
+            CompareToBaseline: true, RequiredTests: new(filter, ["Example.RequiredTests"]));
     }
 
     [Fact]

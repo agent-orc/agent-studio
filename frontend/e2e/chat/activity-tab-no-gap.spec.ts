@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { listJobs } from '../helpers/jobs';
 import { api } from '../helpers/api';
+import { openPane } from '../helpers/task-panes';
 
 async function findJobWithOutput(): Promise<{ id: string; watchPath: string } | null> {
   const jobs = await listJobs();
@@ -37,6 +38,7 @@ test.describe('Activity tab — no gap between log and compose', () => {
       `/?job=${encodeURIComponent(target.id)}&watchPath=${encodeURIComponent(target.watchPath)}`
     );
 
+    await openPane(page, 'runs');
     const activityTab = page.getByTestId('inspector-tab-activity');
     await expect(activityTab).toBeVisible({ timeout: 10_000 });
     await activityTab.click();

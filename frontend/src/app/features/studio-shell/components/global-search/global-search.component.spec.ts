@@ -3,7 +3,7 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { laneName } from '../../../../models/lane-presentation';
 import type { TaskInfo } from '../../../../models/task.model';
-import { StudioTabStateService } from '../../services/studio-tab-state.service';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { GlobalSearchComponent } from './global-search.component';
 import { GlobalSearchFrame, GlobalSearchItem, GlobalSearchService } from './global-search.service';
 import {

@@ -46,8 +46,6 @@ public sealed class BatchTriageReader(
     /// <summary>Flights read per project; the state route's own upper bound.</summary>
     public const int FlightHistory = 100;
 
-    private static readonly HashSet<string> OpenStatuses = new(StringComparer.Ordinal) { "pending", "in-batch", "pre-check-red" };
-
     public BatchTriageResponse Read(IEnumerable<string> projects)
     {
         var alertMinutes = reservations.AlertAfter.TotalMinutes;
@@ -58,7 +56,8 @@ public sealed class BatchTriageReader(
 
     private BatchTriageProject ReadProject(string project, double alertMinutes)
     {
-        var state = JsonSerializer.SerializeToElement(pilot.State(project, FlightHistory), json.Value.SerializerOptions);
+        var (projection, queueStalls) = pilot.TriageState(project, FlightHistory);
+        var state = JsonSerializer.SerializeToElement(projection, json.Value.SerializerOptions);
         var plan = state.GetProperty("plan");
         var batches = state.GetProperty("batches").EnumerateArray().ToArray();
         var facts = batches.Select(batch => new BatchTriageFlightFacts(
@@ -91,7 +90,7 @@ public sealed class BatchTriageReader(
             pushes.Length > 0, flights.Length > 0, Text(plan, "decision"));
         var phases = flights.ToDictionary(flight => flight.BatchId, StringComparer.Ordinal);
         var members = state.GetProperty("members").EnumerateObject()
-            .Where(entry => OpenStatuses.Contains(Text(entry.Value, "status") ?? "") || inOpenFlight.Contains(entry.Name))
+            .Where(entry => BatchTriagePolicy.IncludesMember(Text(entry.Value, "status"), inOpenFlight.Contains(entry.Name)))
             .Select(entry =>
             {
                 var status = Text(entry.Value, "status")!;
@@ -113,7 +112,7 @@ public sealed class BatchTriageReader(
         return new BatchTriageProject(project, projectFacts.GateEnabled, plan, flights, members,
             members.Where(member => member.Red).Select(member => member.TaskKey).ToArray(),
             members.Where(member => member.Isolating).Select(member => member.TaskKey).ToArray(),
-            pushes, pilot.QueueStallReport(project));
+            pushes, queueStalls);
     }
 
     private sealed record Finding(string TaskKey, string ParentBatchId, string? ResultSha, string Status, DateTimeOffset At);

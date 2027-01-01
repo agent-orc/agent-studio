@@ -98,6 +98,42 @@ internal static class GitFactPublishPolicy
 }
 
 /// <summary>
+/// What a publish changes: the positions of the published rows to write, the
+/// task keys to delete, and the row hashes stored once both are applied.
+/// </summary>
+internal sealed record GitCardRowPlan(
+    IReadOnlyList<int> Writes,
+    IReadOnlyList<string> Deletes,
+    IReadOnlyDictionary<string, string> Hashes);
+
+/// <summary>Decides which <c>card_git_facts</c> rows a publish writes and deletes (AGT-5697).</summary>
+internal static class GitCardRowPolicy
+{
+    /// <summary>
+    /// The hashes kept from the last commit describe the store only while no
+    /// other publish raised the generation. Otherwise the rows are read again.
+    /// </summary>
+    internal static bool TrustsKeptHashes(long keptGeneration, long storedGeneration)
+        => keptGeneration == storedGeneration;
+
+    /// <summary>Compares row hashes by task key. Of a repeated key the last row wins, as in the store.</summary>
+    internal static GitCardRowPlan Plan(IReadOnlyDictionary<string, string> stored,
+        IReadOnlyList<(string TaskKey, string Hash)> published)
+    {
+        var writes = new List<int>();
+        var hashes = new Dictionary<string, string>(published.Count, StringComparer.Ordinal);
+        for (var index = 0; index < published.Count; index++)
+        {
+            var (key, hash) = published[index];
+            var known = hashes.TryGetValue(key, out var earlier) ? earlier : stored.GetValueOrDefault(key);
+            if (known != hash) writes.Add(index);
+            hashes[key] = hash;
+        }
+        return new GitCardRowPlan(writes, stored.Keys.Where(key => !hashes.ContainsKey(key)).ToArray(), hashes);
+    }
+}
+
+/// <summary>
 /// Repository health state written to <c>fact_producer_health</c> (decision D7:
 /// serve the last good generation with its age, never blank known facts).
 /// </summary>

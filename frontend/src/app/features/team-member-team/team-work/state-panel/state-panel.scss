@@ -1,0 +1,33 @@
+@use '../../../../../styles/mixins' as studio;
+@use '../work';
+
+@include studio.action-buttons;
+
+:host { display: block; min-width: 0; }
+.team-state {
+  @include work.card(20px var(--studio-spacing-5));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--studio-spacing-4) var(--studio-spacing-5);
+}
+.team-state--notice { @include studio.deck-panel-attention(var(--studio-warn)); }
+.state { display: grid; justify-items: start; gap: var(--studio-spacing-2); min-width: 0; }
+.sentence { margin: 0; color: var(--studio-fg-strong); font-size: var(--studio-font-size-xl); font-weight: 600; line-height: 1.35; text-wrap: pretty; }
+.facts { display: flex; gap: var(--studio-spacing-5); margin: 0; }
+.facts > div { position: relative; display: flex; flex-direction: column-reverse; justify-content: flex-end; }
+dt { color: var(--studio-text-muted); font-size: var(--studio-font-size-sm); }
+dd { margin: 0; color: var(--studio-fg-strong); font-size: var(--studio-font-size-2xl); font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.accent { color: var(--studio-accent-strong); }
+.link { color: var(--studio-link-ink); text-underline-offset: .15em; }
+/* The number above the label belongs to the link too. */
+.facts .link::after { position: absolute; inset: 0; content: ''; }
+.below { @include work.muted; display: grid; grid-column: 1 / -1; gap: var(--studio-spacing-2); }
+p.below { display: block; }
+.below p { margin: 0; }
+
+@media (width < 700px) {
+  .team-state { grid-template-columns: minmax(0, 1fr); padding: var(--studio-spacing-4); }
+  .team-state > .btn { justify-self: start; min-height: var(--studio-target-coarse-min); }
+  .facts { justify-content: space-between; gap: var(--studio-spacing-3); }
+}

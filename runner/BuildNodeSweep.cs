@@ -249,20 +249,20 @@ public static class BuildNodeSweep
         return observations;
     }
 
-    private static int? ReadUid(string procDir)
+    internal static int? ReadUid(string procDir)
     {
         try { return StatusField(File.ReadAllLines(Path.Combine(procDir, "status")), "Uid:"); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private static int? StatusField(IEnumerable<string> status, string prefix)
+    internal static int? StatusField(IEnumerable<string> status, string prefix)
     {
         var line = status.FirstOrDefault(entry => entry.StartsWith(prefix, StringComparison.Ordinal));
         var first = line?[prefix.Length..].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
         return int.TryParse(first, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : null;
     }
 
-    private static DateTime? StartTime(int pid)
+    internal static DateTime? StartTime(int pid)
     {
         try
         {

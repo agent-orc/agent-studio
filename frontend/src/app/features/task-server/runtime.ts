@@ -23,6 +23,7 @@ export {
   phaseLabel,
   healthLabel,
   healthTone,
+  indicatorTone,
   evidenceStateLabel,
   evidenceStateTone,
   clientKindLabel,

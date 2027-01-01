@@ -89,7 +89,7 @@ Acceptance and integration are separate facts: a card counts as integrated only 
 | Deploy | `/projects/:p/deploy` (tabs Overview, Releases, Pipeline, Flow health, History, Operations) | Environments, releases, deploy runs, rollback offer |
 | Releases | `/projects/:p/releases` | Release pages with notes and changelog |
 | Studio releases | `/projects/:p/studio-releases` | Running build, pending deliveries, card live state |
-| Develop indicator | Studio header | "Develop green", "Develop running" or "Develop stopped" with quarantine count |
+| Develop indicator | Studio header | "Develop green", "Develop running", "Develop not verified" or "Last full run failed"; green and not verified carry the quarantine count |
 | Batch panel | From Needs you items and the board lane indicator | Batches, flights, isolation, eject, infrastructure retry |
 | Needs you | Header attention entry | Develop-stop items, including "Lift develop stop: environment fault" |
 
@@ -107,7 +107,7 @@ Acceptance and integration are separate facts: a card counts as integrated only 
 | `scripts/record-operator-merge.sh` | Integration record for a merge done outside the pipeline |
 | `deploy/networked/deploy.sh` | Networked server-first deploy |
 | `GET /api/git/integration?project=p` | Integration view data |
-| `GET /api/develop-states` | Develop state, last green SHA, line stop, quarantines per project |
+| `GET /api/develop-states` | Develop state, last green SHA, line stop with the last red run, quarantines per project |
 | `GET /api/projects/{p}/pipeline-health` | Pipeline alerts including result-push incidents |
 | `GET /api/projects/{name}/integration-conflicts` | Recorded integration conflicts |
 | `GET /api/projects/{p}/batch-gate/state` | Batch gate state, lane idle causes, eject requests |

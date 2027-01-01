@@ -23,10 +23,12 @@ public static class ReviewSlotAdmissionPolicy
         WorkerResourceEnvelope? envelope = null,
         double? roleQuotaCores = null,
         AgentStudio.TaskServer.Contracts.HostDiskPressureDecision? diskPressure = null,
-        DateTime? now = null)
+        DateTime? now = null,
+        IReadOnlyList<WorkerMemoryPressure>? workers = null)
     {
         var decision = HostAdmissionPolicy.DecideResources(sample, activeSlots, slotCeiling, maxLoadPerCore,
-            envelope, roleQuotaCores, diskPressure, isReview: true, now ?? DateTime.UtcNow);
+            envelope, roleQuotaCores, diskPressure, isReview: true, now ?? DateTime.UtcNow,
+            workers: workers);
         return new(decision.Admitted, decision.Reason, decision.LoadPerCore, Memory: decision.Memory);
     }
 }

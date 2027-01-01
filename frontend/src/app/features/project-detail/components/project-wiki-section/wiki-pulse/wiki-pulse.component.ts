@@ -14,7 +14,7 @@ export interface WikiPulseOpenRequest {
 
 type WikiPulseTone = 'good' | 'info' | 'warn' | 'bad' | 'muted';
 
-/** The compact feed shows this many rows; the rest sits behind "Alle anzeigen". */
+/** The compact feed shows this many rows; the rest sits behind "Show all". */
 const FEED_COMPACT_COUNT = 8;
 
 /**
@@ -23,10 +23,10 @@ const FEED_COMPACT_COUNT = 8;
  * grid:
  *
  *  - the full-width drift strip (per top-level docs folder, deterministic),
- *  - "Zuletzt geändert" (compact change feed, expandable behind a UI toggle),
- *  - "Aufmerksamkeit" (warnings + unfiled inbox; the card hides when clear),
+ *  - "Recently changed" (compact change feed, expandable behind a UI toggle),
+ *  - "Attention" (warnings + unfiled inbox; the card hides when clear),
  *  - "Dossiers" (catalogue via {@link WorkbenchInboxComponent}),
- *  - "In Arbeit" (docs-touching live runs).
+ *  - "In progress" (docs-touching live runs).
  *
  * Purely presentational: the parent owns fetching and feeds the fully-composed
  * {@link WikiPulse}; this component only formats and emits navigation intent.
@@ -72,7 +72,7 @@ export class WikiPulseComponent {
   }
 
   /**
-   * The "Aufmerksamkeit" card mounts only when something needs a human: at
+   * The "Attention" card mounts only when something needs a human: at
    * least one warning or unfiled page, or a source that degraded to a reason.
    * A clear inbox with no warnings leaves no card in the grid.
    */

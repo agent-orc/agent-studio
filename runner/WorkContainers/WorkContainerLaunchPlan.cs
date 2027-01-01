@@ -158,8 +158,9 @@ public static class WorkContainerLaunchPlanner
         };
         if (credentialRequired)
         {
-            if (GitHubRepositoryName.TryParse(attempt.RepositorySource)?.CloneUrl != attempt.RepositorySource)
-                throw new ArgumentException("Brokered Git credentials require a canonical GitHub HTTPS source.");
+            if (!HostedRepositoryCredentials.IsRepositoryUrl(attempt.RepositorySource)
+                && GitHubRepositoryName.TryParse(attempt.RepositorySource)?.CloneUrl != attempt.RepositorySource)
+                throw new ArgumentException("Brokered Git credentials require a canonical repository source.");
             environment["AGENT_SECRET_REQUIRED"] = "1";
             environment["GIT_TERMINAL_PROMPT"] = "0";
             gitConfig.Add(("credential.helper", "/usr/local/bin/agent-git-credential-helper"));

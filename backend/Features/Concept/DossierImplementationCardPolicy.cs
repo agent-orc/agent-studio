@@ -24,10 +24,17 @@ public static class DossierImplementationCardPolicy
 
     public static TaskAcceptanceScope AcceptanceScopeFor(ConceptImplementationTask item)
     {
+        // AGT-5236: a scope stored in an unsupported shape reads as null, but
+        // it must not fall back to the title/prompt boundary below.
+        if (item.AcceptanceScopeFinding is not null)
+            throw new InvalidDataException(
+                "A Dossier implementation item's acceptanceScope has an unsupported shape; " +
+                ConceptImplementationTaskReader.AcceptanceScopeFixHint + ".");
         var explicitScope = TaskAcceptanceScopes.Normalize(item.AcceptanceScope);
         if (item.AcceptanceScope is not null && explicitScope is null)
             throw new InvalidDataException(
-                "A Dossier implementation item's acceptanceScope is invalid or incomplete.");
+                "A Dossier implementation item's acceptanceScope is invalid or incomplete; " +
+                ConceptImplementationTaskReader.AcceptanceScopeFixHint + ".");
         if (explicitScope is not null)
         {
             if (explicitScope.DeliveryMode != TaskAcceptanceDeliveryModes.BoundedSlice)

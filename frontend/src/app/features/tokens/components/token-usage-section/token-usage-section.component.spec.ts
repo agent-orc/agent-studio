@@ -6,7 +6,7 @@ import { provideRouter } from '@angular/router';
 import { NO_ERRORS_SCHEMA, provideZonelessChangeDetection } from '@angular/core';
 import { TokenUsageSectionComponent } from './token-usage-section.component';
 import { WorkspaceTokenTimelineComponent } from '../workspace-token-timeline/workspace-token-timeline';
-import type { UsageLedgerScope } from '../../../usage-cockpit';
+import type { UsageLedgerScope } from '../../../../core/navigation/usage-ledger-hash';
 
 /**
  * AGT-2035 smoke. Compiles + instantiates the standalone component,
@@ -64,24 +64,17 @@ describe('TokenUsageSectionComponent (smoke)', () => {
     fixture.destroy();
   });
   it('compiles + instantiates without throwing', async () => {
-    try {
-      await TestBed.configureTestingModule({
-        imports: [TokenUsageSectionComponent],
-        providers: [
-          provideZonelessChangeDetection(),
-          provideHttpClient(),
-          provideHttpClientTesting(),
-          provideRouter([]),
-        ],
-      }).compileComponents();
-      const fixture = TestBed.createComponent(TokenUsageSectionComponent);
-      try { fixture.detectChanges(); } catch (e) {
-        console.warn('[smoke] TokenUsageSectionComponent initial render skipped:', (e as Error).message);
-      }
-      expect(fixture.componentInstance).toBeTruthy();
-    } catch (e) {
-      console.warn('[smoke] TokenUsageSectionComponent TestBed setup skipped:', (e as Error).message);
-      expect(TokenUsageSectionComponent).toBeTruthy();
-    }
+    await TestBed.configureTestingModule({
+      imports: [TokenUsageSectionComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(TokenUsageSectionComponent);
+    fixture.detectChanges();
+    expect(fixture.componentInstance).toBeTruthy();
   });
 });

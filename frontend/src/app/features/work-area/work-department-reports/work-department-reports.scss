@@ -1,0 +1,45 @@
+@use '../../../../styles/work-panel' as work;
+
+:host { display: block; min-width: 0; }
+
+.department-reports { @include work.panel; }
+.department-reports__head { @include work.panel-head; }
+.department-reports__title { @include work.panel-title; }
+.department-reports__sub { @include work.panel-sub; }
+.department-reports__link { @include work.link; }
+
+.department-reports__scroll { overflow-x: auto; }
+
+.department-reports__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+
+  th,
+  td {
+    padding: var(--studio-spacing-2);
+    border-bottom: 1px solid var(--studio-border-muted);
+    text-align: left;
+  }
+
+  thead th {
+    background: var(--studio-bg-hover);
+    color: var(--studio-fg-muted);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  thead th:first-child { width: 20%; }
+  tbody th { color: var(--studio-fg-strong); }
+  tbody tr:last-child > * { border-bottom: 0; }
+  :is(th, td):last-child { text-align: right; white-space: nowrap; }
+}
+
+.department-reports__project {
+  display: block;
+  color: var(--studio-fg-muted);
+  font-weight: 400;
+}
+
+.department-reports__figure { display: inline-block; }

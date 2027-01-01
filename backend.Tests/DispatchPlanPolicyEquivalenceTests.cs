@@ -10,7 +10,7 @@ namespace AgentStudio.Tests;
 // clock-independent: lane entry instants are pure policy inputs; the policy receives an explicit now.
 
 /// <summary>
-/// DS-3 acceptance (Dossier docs/dispatcher-personas): the Queue keeper
+/// DS-3 acceptance (Dossier docs/dispatcher-team-members): the Queue keeper
 /// strategy <c>lane-entry-v1</c> reproduces today's pickup exactly. On 200
 /// seeded random queues its plan order equals <see cref="LaneSortApplier.PickupOrder"/>
 /// and its slot decisions equal the pick loop of the local runner, which takes
@@ -23,7 +23,7 @@ public sealed class DispatchPlanPolicyEquivalenceTests
     private static readonly string[] ScopePool =
     [
         "backend/Features/Runner", "backend/Features/Tasks", "backend/Features/Tasks/Acceptance",
-        "frontend/src/app/features/board", "frontend/src/app/features/persona-team", "docs/dispatcher-personas",
+        "frontend/src/app/features/board", "frontend/src/app/features/team-member-team", "docs/dispatcher-personas",
         "orchestration-decisions", "backend/Features", "tools/scripts",
     ];
 

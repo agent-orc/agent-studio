@@ -83,6 +83,13 @@ public static class TimelineEventKinds
     /// <summary>An operator move fenced a remote attempt while retaining its work as reference.</summary>
     public const string RunAttemptRevoked = "run_attempt_revoked";
     /// <summary>
+    /// AGT-5627: the host of a coding run went down and saved the run's unfinished
+    /// files on a branch after its restart. <see cref="TimelineEvent.Details"/>
+    /// carries <c>ref</c>, <c>sha</c>, <c>changedFiles</c> and <c>host</c>. The
+    /// prompt of the card's next runs is derived from this row until one delivers.
+    /// </summary>
+    public const string InterruptedWorkSaved = "interrupted_work_saved";
+    /// <summary>
     /// AGT-4774: an operator moved a card to Ready while its earlier run attempt
     /// still owns a pending completion. The move is allowed; remote dispatch
     /// skips the card until the server acknowledges that completion.
@@ -122,6 +129,11 @@ public static class TimelineEventKinds
     /// advertised limit; this event never reopens the coding run.
     /// </summary>
     public const string ResultArtifactsPartial = "result_artifacts_partial";
+    /// <summary>
+    /// AGT-5597: the delivered <c>results/picture-pairs.json</c> does not match
+    /// its schema and is ignored. The summary names the reasons.
+    /// </summary>
+    public const string PicturePairsIgnored = "picture_pairs_ignored";
     /// <summary>A Progress requeue was replaced by forward recovery of a completed immutable result.</summary>
     public const string SettledRunRecovered = "settled_run_recovered";
     /// <summary>A pipeline pre-step started (ADR-0045).</summary>
@@ -199,6 +211,13 @@ public static class TimelineEventKinds
     /// </summary>
     public const string IntegrationFailed = "integration_failed";
     /// <summary>
+    /// AGT-5487: a person or an operator moved the card out of its lane before
+    /// its delivery was published, so the delivery left the integration queue
+    /// unmerged. This is no failure: <see cref="TimelineEvent.Details"/> names
+    /// the move with <c>from</c>, <c>to</c> and <c>movedBy</c>.
+    /// </summary>
+    public const string IntegrationWithdrawn = "integration_withdrawn";
+    /// <summary>
     /// An operator explicitly completed acceptance without integration. The
     /// event details and status.md retain the one-shot override reason.
     /// </summary>
@@ -218,6 +237,7 @@ public static class TimelineEventKinds
     /// <c>toPinMode</c>).
     /// </summary>
     public const string RouteChanged = "route_changed";
+    public const string DistributionMove = "distribution_move";
     /// <summary>An owner requested a content-only review of the current brief.</summary>
     public const string ContentReviewRequested = "content_review_requested";
     /// <summary>AGT-4727: the brief check found no problem; the card stays in Ready.</summary>
@@ -298,6 +318,28 @@ public static class TimelineEventKinds
     /// the lane and the reason.
     /// </summary>
     public const string OperatorParked = "operator_parked";
+
+    /// <summary>
+    /// AGT-5029: an operator marked the card to run alone in its project, or
+    /// cleared the mark. The event actor is the operator;
+    /// <see cref="TimelineEvent.Details"/> carries <c>exclusive</c>, the lane,
+    /// the reason and the previous reason.
+    /// </summary>
+    public const string ExclusiveMarkChanged = "exclusive_mark_changed";
+
+    /// <summary>
+    /// AGT-5565: the card was marked as a quick change, or the mark was
+    /// removed. The event actor is the person; <see cref="TimelineEvent.Details"/>
+    /// carries <c>target</c>, <c>previousTarget</c> and the lane.
+    /// </summary>
+    public const string QuickMarkChanged = "quick_mark_changed";
+
+    /// <summary>
+    /// AGT-5422: the loss the card names was measured again after its deploy.
+    /// Written once per card. Details carry <c>lossKey</c>, <c>outcome</c>,
+    /// <c>targetReached</c> and <c>reason</c>.
+    /// </summary>
+    public const string ImprovementMeasured = "improvement_measured";
 
     /// <summary>A repository package release containing this card was pushed.</summary>
     public const string PackageReleased = "package_released";
@@ -439,6 +481,14 @@ public static class TimelineEventKinds
     /// </summary>
     public const string AcceptanceRailActed = "acceptance_rail_acted";
 
+    /// <summary>
+    /// AGT-5228: the card was accepted on a named acceptance evidence class
+    /// instead of build and test evidence. <see cref="TimelineEvent.Details"/>
+    /// carries <c>evidenceClass</c> (<c>docs-only</c>), <c>reviewId</c> and
+    /// <c>integrationSha</c>.
+    /// </summary>
+    public const string AcceptanceEvidenceRecorded = "acceptance_evidence_recorded";
+
     /// <summary>A corrective follow-up linked to the original acceptance receipt.</summary>
     public const string AcceptanceCorrectionRecorded = "acceptance_correction_recorded";
 
@@ -463,6 +513,13 @@ public static class TimelineEventKinds
     /// the evidence, and the gate verdict when one ran.
     /// </summary>
     public const string IntegrationVerificationRecorded = "integration_verification_recorded";
+    /// <summary>
+    /// AGT-5338: the accepted-integration backstop stopped retrying a merged
+    /// card because the lane's one gate run on the current branch tip ended
+    /// without a verdict. Written once per tip; <see cref="TimelineEvent.Details"/>
+    /// carries the tip SHA and the gate verdict. The next tip gets one new run.
+    /// </summary>
+    public const string IntegrationRecoveryAwaitingBranchChange = "integration_recovery_awaiting_branch_change";
     /// <summary>
     /// AGT-2853: the integration build/test gate re-ran exactly the tests that
     /// failed in its full run, they passed, and the gate stayed green.

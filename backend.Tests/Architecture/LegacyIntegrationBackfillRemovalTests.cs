@@ -1,7 +1,7 @@
 using Xunit;
 using AgentStudio.TestSupport;
 
-namespace AgentStudio.Tests;
+namespace AgentStudio.Tests.Architecture;
 
 /// <summary>
 /// Prevents the completed 2026-07-28 five-card repair from returning to the
@@ -9,6 +9,7 @@ namespace AgentStudio.Tests;
 /// archive-inclusive; incident-specific task keys must not become runtime
 /// configuration by accident.
 /// </summary>
+[Trait("Category", "Guard")]
 public sealed class LegacyIntegrationBackfillRemovalTests
 {
     [Fact]

@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../../testing/studio-hint';
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { describe, expect, it, vi } from 'vitest';
@@ -154,7 +155,7 @@ describe('IntegrationDeadEndComponent', () => {
       });
       const action = host.querySelector<HTMLButtonElement>('[data-testid="dead-end-continue"]');
       expect(action?.disabled).toBe(true);
-      expect(action?.title).toBe(reason);
+      expect(studioHint(action?.parentElement)).toBe(reason);
       action?.click();
       expect(continueFromFailure).not.toHaveBeenCalled();
     });

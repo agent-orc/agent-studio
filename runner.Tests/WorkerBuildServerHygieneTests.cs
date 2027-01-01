@@ -31,12 +31,18 @@ public sealed class WorkerBuildServerHygieneTests
         var environment = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
             ["UseSharedCompilation"] = "true",
+            ["SharedCompilationId"] = "inherited",
         };
 
         DurableAgentProcess.ApplyWorkerEnvironment(environment, cliType);
 
         Assert.True(WorkerBuildServerHygiene.IsFenced(environment));
         Assert.Equal("false", environment["UseSharedCompilation"]);
+        Assert.False(environment.ContainsKey("SharedCompilationId"));
+        var ownId = Guid.NewGuid().ToString("N");
+        DurableAgentProcess.ApplyWorkerEnvironment(environment, cliType, compilationId: ownId);
+        Assert.Equal(OperatingSystem.IsLinux() ? "true" : "false", environment["UseSharedCompilation"]);
+        if (OperatingSystem.IsLinux()) Assert.Equal(ownId, environment["SharedCompilationId"]);
     }
 
     [Fact]
@@ -99,11 +105,15 @@ public sealed class WorkerBuildServerHygieneTests
                 ["CONNECTOR_SESSION_SECRET"] = "browser-secret",
                 ["RUNNER_AUTH_TOKEN"] = "runner-secret",
                 ["NUGET_PACKAGES"] = "cache-path",
+                ["UseSharedCompilation"] = "true",
+                ["SharedCompilationId"] = "project-id",
             });
 
         Assert.Equal("cache-path", spec.Environment!["NUGET_PACKAGES"]);
         Assert.False(spec.Environment.ContainsKey("CONNECTOR_SESSION_SECRET"));
         Assert.False(spec.Environment.ContainsKey("RUNNER_AUTH_TOKEN"));
+        Assert.False(spec.Environment.ContainsKey("UseSharedCompilation"));
+        Assert.False(spec.Environment.ContainsKey("SharedCompilationId"));
     }
 
     /// <summary>

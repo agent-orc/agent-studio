@@ -61,25 +61,29 @@ public sealed partial class BatchGateStore
         var path = Path.Combine(folder, "intervals.jsonl");
         if (closed.Count > 0)
         {
-            using (var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read))
+            try
             {
-                foreach (var interval in closed)
+                using (var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read))
                 {
-                    JsonSerializer.Serialize(stream, interval, LineJson);
-                    stream.WriteByte((byte)'\n');
+                    foreach (var interval in closed)
+                    {
+                        JsonSerializer.Serialize(stream, interval, LineJson);
+                        stream.WriteByte((byte)'\n');
+                    }
+                    stream.Flush(flushToDisk: true);
                 }
-                stream.Flush(flushToDisk: true);
             }
+            finally { RecordStorageChange(); }
             var lines = File.ReadAllLines(path);
             if (lines.Length > LaneIdleRetainedLines)
             {
                 var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 File.WriteAllLines(temporary, lines[^(LaneIdleRetainedLines / 2)..]);
-                File.Move(temporary, path, overwrite: true);
+                MoveStoredFile(temporary, path, overwrite: true);
             }
         }
         if (clearOpen && File.Exists(Path.Combine(folder, "open.json")))
-            File.Delete(Path.Combine(folder, "open.json"));
+            DeleteStoredFile(Path.Combine(folder, "open.json"));
     }
 
     /// <summary>Closed intervals of the project that ended at or after <paramref name="sinceUtc"/>, oldest first.</summary>

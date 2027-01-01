@@ -34,6 +34,9 @@ public sealed partial class WorkspaceArtifactPushWorker : BackgroundService
     private readonly Func<string, IReadOnlyList<string>, TimeSpan, CancellationToken, Task<PushGitResult>> _runGit;
     private readonly GitService? _git;
     private readonly RefMutationLeaseService? _refLeases;
+    private readonly MergeIntoDevelopRunner? _integration;
+    private readonly ProjectSettingsService? _settings;
+    private readonly ServerCheckoutFollower? _checkoutFollower;
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> RepositoryPushGates =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -44,8 +47,12 @@ public sealed partial class WorkspaceArtifactPushWorker : BackgroundService
         AgentStudio.Bus.AgentMessageBusBridge? bus = null,
         SupervisorAdvisoryStore? advisories = null,
         GitService? git = null,
-        RefMutationLeaseService? refLeases = null)
-        : this(queue, logger, configuration, bus, advisories, TimeProvider.System, null, git, refLeases)
+        RefMutationLeaseService? refLeases = null,
+        MergeIntoDevelopRunner? integration = null,
+        ProjectSettingsService? settings = null,
+        ServerCheckoutFollower? checkoutFollower = null)
+        : this(queue, logger, configuration, bus, advisories, TimeProvider.System, null, git, refLeases,
+            integration, settings, checkoutFollower)
     {
     }
 
@@ -58,7 +65,10 @@ public sealed partial class WorkspaceArtifactPushWorker : BackgroundService
         TimeProvider time,
         Func<string, IReadOnlyList<string>, TimeSpan, CancellationToken, Task<PushGitResult>>? runGit,
         GitService? git = null,
-        RefMutationLeaseService? refLeases = null)
+        RefMutationLeaseService? refLeases = null,
+        MergeIntoDevelopRunner? integration = null,
+        ProjectSettingsService? settings = null,
+        ServerCheckoutFollower? checkoutFollower = null)
     {
         _queue = queue;
         _logger = logger;
@@ -83,6 +93,9 @@ public sealed partial class WorkspaceArtifactPushWorker : BackgroundService
         _runGit = runGit ?? RunGitAsync;
         _git = git;
         _refLeases = refLeases;
+        _integration = integration;
+        _settings = settings;
+        _checkoutFollower = checkoutFollower;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -194,10 +207,15 @@ public sealed partial class WorkspaceArtifactPushWorker : BackgroundService
         try
         {
             request = request with { RepositoryRoot = repository };
-            var pushed = await ProcessSingleFlightAsync(request, ct).ConfigureAwait(false);
+            var dossier = request.Sha is not null && DossierPublicationPolicy.IsDossierWrite(request.JobId);
+            var pushed = dossier
+                ? await PublishDossierAsync(request, ct).ConfigureAwait(false)
+                : await ProcessSingleFlightAsync(request, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
-            if (pushed) _queue.Acknowledge(request);
-            return pushed;
+            if (!pushed) return false;
+            _queue.Acknowledge(request);
+            if (dossier) CleanPublishedDossier(request, ct);
+            return true;
         }
         finally
         {

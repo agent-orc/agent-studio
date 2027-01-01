@@ -3,7 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.Magazine;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Registry;
 using AgentStudio.Tasks;
 using AgentStudio.Tags;
@@ -22,7 +22,7 @@ public static class TaskServerPlaneProxy
     public const string ClientName = "standalone-task-server";
     internal const string ModelCallLedgerClientName = "model-call-ledger";
     internal const string ModelRoutingVerificationClientName = "task-server-model-routing-verification";
-    private const string ModelCallLedgerUrlKey = "InstallationPersonas:ModelCallLedgerUrl";
+    private const string ModelCallLedgerUrlKey = "InstallationTeamMembers:ModelCallLedgerUrl";
 
     // ForwardAsync always chooses explicitly. Requests made by backend services
     // with this named client have no option and retain their own edge identity.
@@ -517,7 +517,7 @@ public static class TaskServerPlaneProxy
             }
             return (null, null, route, rewriteBody ? JsonContent.Create(createBody) : null);
         }
-        var catalogue = services.GetRequiredService<PersonaCatalogue>();
+        var catalogue = services.GetRequiredService<TeamMemberCatalogue>();
         if (MagazineDeliverableContract.Validate(magazine, id => catalogue.Find(id) is not null) is { } error)
             return (Results.BadRequest(new { error }), null, null, null);
 

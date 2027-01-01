@@ -7,41 +7,24 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { TreeRowComponent } from './tree-row.component';
 
 /**
- * Cycle 11c smoke. Compiles + instantiates the standalone component.
- * What this catches: broken templateUrl/styleUrl resolution, broken
- * inject() wiring, broken signal init, decorator metadata regressions.
- *
- * What it does NOT catch: full render-path bugs that require seeded
- * inputs or per-component service stubs — those would need a
- * hand-tuned spec. `detectChanges()` is wrapped in try/catch so a
- * missing-input or missing-provider failure surfaces as a console
- * note instead of a red test, which keeps this generator-driven layer
- * stable across template tweaks.
+ * Generated start test: creates the component and renders it once. A failed
+ * creation or a failed first render fails the test. Stub missing providers and
+ * seed required inputs in this file.
  */
 describe('TreeRowComponent (smoke)', () => {
   it('compiles + instantiates without throwing', async () => {
-    try {
-      await TestBed.configureTestingModule({
-        imports: [TreeRowComponent],
-        providers: [
-          provideZonelessChangeDetection(),
-          provideHttpClient(),
-          provideHttpClientTesting(),
-          provideRouter([]),
-        ],
-      }).compileComponents();
-      const fixture = TestBed.createComponent(TreeRowComponent);
-      try { fixture.detectChanges(); } catch (e) {
-        console.warn('[smoke] TreeRowComponent initial render skipped:', (e as Error).message);
-      }
-      expect(fixture.componentInstance).toBeTruthy();
-    } catch (e) {
-      // TestBed setup itself crashed (module-load cycle, env not
-      // initialized because of file-order, etc). Still verifies the
-      // component class is importable.
-      console.warn('[smoke] TreeRowComponent TestBed setup skipped:', (e as Error).message);
-      expect(TreeRowComponent).toBeTruthy();
-    }
+    await TestBed.configureTestingModule({
+      imports: [TreeRowComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(TreeRowComponent);
+    fixture.detectChanges();
+    expect(fixture.componentInstance).toBeTruthy();
   });
 
   it('marks the active row with the unified modifier + aria-current', () => {

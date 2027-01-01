@@ -46,8 +46,11 @@ export class AcceptanceNextStepsComponent {
       .find(commit => commit && !commit.supersededByAttempt && !commit.supersededBySha);
     return { run: commit?.runAttemptId, ref: commit?.branch ?? job.integration?.deliveryRef };
   });
+  // The outcome can change while the lane, run and delivery ref stay the same.
+  private readonly designChoices = computed(() =>
+    this.job().designDecisions?.map(entry => entry.id + '=' + entry.choice).join(',') ?? '');
   private readonly checkKey = computed(() => this.inReview()
-    ? `${this.job().taskKey}|${this.job().lastActivity ?? ''}|${this.delivery().run ?? ''}|${this.delivery().ref ?? ''}` : null);
+    ? `${this.job().taskKey}|${this.job().lastActivity ?? ''}|${this.delivery().run ?? ''}|${this.delivery().ref ?? ''}|${this.designChoices()}` : null);
   private readonly read = signal<{ pending: boolean; before: unknown }>({ pending: true, before: null });
   private readonly check = effect(onCleanup => {
     if (this.checkKey() === null) return;

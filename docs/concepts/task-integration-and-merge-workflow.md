@@ -80,16 +80,47 @@ Card reports use the task job's `results/` folder. Repositories opt in to legacy
 
 ### Append-only documentation and registry contention
 
-The individual mechanical stage reads one JSON registration per feature under
-`.agent-studio/append-only-registries/`. Each names a repository `path`,
-`startMarker` and `endMarker`. Add a complete paragraph, section or case row
-between the existing markers. The resolver keeps the integration block before
-the delivery block only when every conflict hunk has an empty merge-base block.
-Conflicts outside the bounds, missing or conflicting markers, replacements,
-deletions, binary files and unregistered files retain ordinary recovery. It
-validates every file before writing any resolution. Both original delivery
-parents survive, and the existing integration gate still verifies the result.
-Batch integration retains its existing general add/add resolver.
+The individual mechanical stage reads the JSON registrations under
+`.agent-studio/append-only-registries/`. Each names one repository `path` and
+has exactly one of two forms.
+
+**Marked section.** `startMarker` and `endMarker` bound the additions. Add a
+complete paragraph, section or case row between the existing markers. The
+resolver keeps the integration block before the delivery block only when every
+conflict hunk has an empty merge-base block. A conflict outside the bounds and
+missing or duplicate markers in the file are refused.
+
+**Whole file.** `wholeFile` names the rule for the complete file:
+
+```json
+{ "path": "CHANGELOG.md", "wholeFile": "additions" }
+{ "path": "docs/list.md", "wholeFile": "rows", "sorted": "ignore-case" }
+```
+
+- `additions` applies the same add/add rule to every hunk of the file.
+- `rows` combines each hunk row by row. Every line in the hunk must be a row:
+  it contains a tab or ` | `, or it is a Markdown table row. The first column is
+  the key and must not be empty. Lines with the same key form one entry. If one
+  side changed, added or removed an entry, that side wins; the same change on
+  both sides counts once; different changes to one entry are refused with
+  `both sides changed "<key>"`.
+- Without `sorted`, the integration entries keep their order and the entries
+  only the delivery has follow. `"sorted": "ordinal"` orders the entries by key.
+  `"sorted": "ignore-case"` ignores case, HTML tags and backticks in the key.
+  Each version of the hunk must already be in that order, otherwise the file is
+  refused.
+
+A registration with both forms, with neither, or with an unknown `wholeFile` or
+`sorted` value counts as not registered. So does a path that two registrations
+name. `sorted` is valid only with `rows`. An invalid registration does not
+affect the registrations of other files.
+
+A combined `.json` file must parse. Refused conflicts, binary files and
+unregistered files retain ordinary recovery. The stage validates every file
+before writing any resolution. Both original delivery parents survive, and the
+existing integration gate still verifies the result. The queued-delivery
+precheck and the conflict reservations read the same registrations. Batch
+integration retains its existing general add/add resolver.
 
 Measure contention with the standard-library script:
 
@@ -112,7 +143,14 @@ explicit card attribution, the report lists its SHA in
 `unattributedIntegrations` and continues measuring the available history.
 These receipts do not contribute to distinct-card counts.
 
+Report mode writes `registry-hotspots.json` and `registry-hotspots.md` to the
+`--output` directory. It defaults to `JOB_RESULTS_DIR` when set and `results/`
+otherwise.
+
 `RegistryHotspotGuardTests` runs `python3 scripts/registry-hotspots.py --guard`.
+The guard prints warnings and card drafts and writes both reports only with
+an explicit `--output` directory, even when Studio sets `JOB_RESULTS_DIR`.
+The test fails on a script error. A hot file produces a warning.
 The guard counts distinct cards per UTC calendar week within the seven days
 ending at the checked revision. Candidates include document tables and section
 collections, TSV inventories, registration calls, policy type lists and
@@ -125,18 +163,23 @@ keeps its net changes in scope. The `Agent-Studio-Task` trailer identifies
 repeat work on the same card. A result without that trailer counts as one
 pending card. If the target is unavailable, fetch it with
 `git fetch origin develop` (substitute the configured target when needed)
-and rerun the review. The guard exits 1 when the card touches
-an unhandled candidate with more than eight distinct cards in the card's week.
-Record the file's strategy, line count and byte count in
-`scripts/registry-hotspots.json`. A `measured-backlog` row describes a planned
-split or generator. The `bounded-union` and `existing-generator` rows describe
-implemented handling.
+and rerun the review.
 
-On integration, new hotspots print warnings and card drafts and the guard
-exits 0. The JSON report also includes the warnings and drafts. This covers
-two cards that each passed review as the eighth contributor. An unrelated
-review also reports the hotspot as a warning. Use `--guard review` or
-`--guard integration` to select the mode explicitly.
+In both modes, an unhandled candidate with more than eight distinct cards in a
+week prints a warning and a card draft, and the guard exits 0. The JSON report
+contains them in `warnings` and `cardDrafts`. If the reviewed card itself
+changes the file, the warning says so and the draft has
+`changedByReviewedCard: true`. The finding does not block that card, and the
+card does not need a new row in `scripts/registry-hotspots.json`. No card is
+created from a draft automatically. The guard exits 1 only for errors of the
+script itself, such as an unavailable target ref or an unreadable
+`scripts/registry-hotspots.json`. Use `--guard review` or `--guard integration`
+to select the mode explicitly.
+
+A row in `scripts/registry-hotspots.json` records a file's strategy, line count
+and byte count and stops its warnings. A `measured-backlog` row describes a
+planned split or generator. The `bounded-union` and `existing-generator` rows
+describe implemented handling.
 
 If all three stages fail, the merge step persists one structured conflict report with every stage outcome, the capped file list and total count, the integration tip, and the delivery SHA. The card renders that record in three lines beginning `Merge into develop conflicted (direct merge, mechanical merge and rebase fallback all failed)`. Raw Git hint text is never card copy.
 
@@ -250,6 +293,43 @@ is rolled back with failure code `rebase-attribution-failed`.
   repair is required`, and Retry integration refuses with
   `not-a-gate-environment-failure`.
 
+### Runtime catalog wait (AGT-4940)
+
+When publication reports `runtime-compatibility-unavailable` or
+`runtime-compatibility-changed`, Studio rolls back the unpublished merge and
+keeps the reviewed delivery in the integration queue. Integration status is
+`pending` with `failure.code: runtime-catalog-waiting`, the catalog reason,
+and `failure.replayAvailable: true`. The lane checks the catalog for the
+running readers on its planning tick. When it resolves, the lane replays the
+same delivery and checks compatibility again at publication. After six hours
+of unresolved evidence, the card enters Escalated once
+(`runtime-catalog-timeout`) and waits for the operator.
+
+**Retry integration** (`POST /api/tasks/{id}/integration/retry`) accepts the
+current catalog wait, its timeout, and older publication failures with either
+catalog status. It reuses the current delivery SHA and the recorded admission
+for that review. It joins any queued replay of that delivery. The response is
+HTTP `200` with the usual delivery SHA, integration branch, `rung: 0`, and
+`reviewReused: true`. It returns `status: integrated` after publication,
+`status: failed` if the replay ends without publication, or `status: queued`
+with `replayState: queued` if the replay is still pending when the request
+returns. Current-review and in-flight acceptance checks still apply.
+
+### Runtime asset fixture limit (AGT-5045)
+
+The runtime asset check writes a fixture from the candidate commit and runs
+each deployed reader over it. Only the files the readers read by content count
+against the 2 MiB input limit: the project definition, the review and quality
+policies, and the scripts the verifier scans for references. Every other
+referenced file, such as data a check script names or a `global.json` named in
+`toolVersions`, is only checked for existence. Its receipt digest is the Git
+blob id and the fixture holds it as an empty file. A fixture above the input
+count or size limit can never pass, so publication is refused at once with
+`runtime-asset-fixture-limit`. The message names the limit, the measured
+total and the three largest files. The card escalates with failure code
+`runtime-asset-fixture-limit`; it does not start or extend a runtime catalog
+wait.
+
 ### Gate environment retry (AGT-2824)
 
 On 15.09.2026 three cards passed Remote Review and then lost their merge gate to
@@ -288,6 +368,8 @@ The one contention allowance and slow-test evidence are documented in
   current completed failure (or its retry receipt if later). An unfinished review
   prevents replay. Configure with `GateEnvironmentRetry:BackoffMinutes`,
   `GateEnvironmentRetry:SweepIntervalSeconds`, and `GateEnvironmentRetry:Enabled`.
+  Disabled retries replay nothing, but the sweep still ends
+  [waits for the gate host](../system/domains/review.md) with an escalation.
 - **No new review.** A rung replays `MergeIntoDevelopRunner` against the
   unchanged delivery SHA and nothing else. It never creates a review attempt, so
   a broken gate host costs zero review slots.
@@ -313,7 +395,10 @@ The one contention allowance and slow-test evidence are documented in
   replay with the same semantics: same delivery SHA, reused passed review, no new
   review round. It ignores the remaining backoff and restarts the delivery's
   bounded ladder subject to the host's quarantine and replay budget. An operator
-  replay is outside the automatic ladder and reports `rung: 0`.
+  replay is outside the automatic ladder and reports `rung: 0`. The
+  [Operator API](../system/contracts/operator-api.md#retry-integration) returns
+  `202` with the replay ID after admission. The card timeline records the
+  result after Studio finishes the replay in the background.
   It overrides the ladder's *timing* only: eligibility is decided by the same
   `GateEnvironmentRetryPolicy` evaluation the sweep runs, so a card the policy
   ignores is refused with `409` carrying the policy's reason slug in `code`
@@ -364,6 +449,9 @@ review tested:
   delivery ancestry, and no replay or conflict resolution. Merge-base equality
   is not evidence that the integration tip stayed unchanged: an unrelated commit
   can advance the branch without changing its merge base.
+- **Deferred builds.** A `fast` review can leave the Release check to the
+  integration step. The record names it in `deferredBuildCommands`, and the
+  policy then never reuses the verdict.
 - **Compile still runs.** The `compile-only` level keeps build commands and
   omits test and lint commands. `TestSelectionPlanner` records both omitted
   inventories in its audit.
@@ -796,7 +884,11 @@ branch. The projection checks that exact-tree record before the file.
 An unverified card goes back through
 the merge runner, which applies the rule above; once a gate has failed on that
 tree, the backstop returns the card to Human Review instead of running it
-again. A no-op integration that is still unverified also returns to Human
+again. A gate that stopped without a verdict on the current tip (timeout,
+host, budget) spends that tip's one run (AGT-5338): the backstop leaves the
+card in its lane, writes `integration_recovery_awaiting_branch_change` to the
+card timeline once per tip, and lists it in the accepted-integration alert.
+A new tip gets one new run. A no-op integration that is still unverified also returns to Human
 Review (`IntegrationUnverified`); it never runs a gate from the backstop. Archived cards are left alone: the archive guard runs before every
 recovery action, so a failed gate never reopens one. A card whose delivery is
 not merged and that carries a historical verification row is not replayed
@@ -1019,8 +1111,8 @@ The event-driven reclamation above stops new growth. It cannot reach the refs th
 already exist: cards archived without integration, refs from crashed runs, refs whose
 card no longer exists, and every ref created before the policy did. The stale-branch
 sweep is the periodic, all-namespace pass that closes that gap. It uses the **same**
-`BranchRetentionPolicy` - `BranchSweepPolicy` only derives the class and the task key
-from the ref name and hands the facts over; there is no second policy.
+`BranchRetentionPolicy`. `BranchSweepService` collects Git and ownership facts, and
+`BranchSweepPolicy` maps them to the shared policy and the report.
 
 ### What one run does
 
@@ -1028,12 +1120,15 @@ from the ref name and hands the facts over; there is no second policy.
 repository, in this order:
 
 1. `git fetch --prune`, so ancestry is answered against current tips.
-2. Classify **every** ref under `refs/remotes/origin`: class, task key when the name
-   carries one, tip age, containment in `main` and `develop`, the lane state of the
-   owning card, and whether an open card still references the ref. Containment comes
-   from two `git for-each-ref --merged` calls, not one ancestry spawn per ref.
+2. Read facts for **every** ref under `refs/remotes/origin`. These include class, tip
+   age, containment in `main`, `develop`, and the project's integration branch,
+   owning card, lane state, and ref protections. The sweep resolves the configured
+   `integrationBranch`, defaults to `develop`, and falls back to `main` when the
+   selected branch is absent and the repository has no `develop`. Containment
+   uses one `git for-each-ref --merged` call per distinct target tip.
 3. Decide keep/delete per ref through `BranchRetentionPolicy.Evaluate`.
-4. Write the report, then - only in `reclaim` mode - delete what the policy allowed.
+4. In `reclaim` mode, delete eligible refs after rechecking them. Write the report
+   with the classification and deletion outcomes.
 
 `GitBranchRetentionHostedService` runs the sweep after the existing retention pass and
 the archived-result prune, gated on `GitRetention:Sweep:Enabled` (default on).
@@ -1045,34 +1140,102 @@ the archived-result prune, gated on `GitRetention:Sweep:Enabled` (default on).
 | `report-only` | Default, including for every project that existed before this card. The run classifies and reports; no delete primitive is reached. |
 | `reclaim` | The scheduled run deletes what the policy allows. Operator-confirmed deletion from the UI works in either mode. |
 
-A project may also override the per-class retention windows. Defaults come from the
-policy above: task/runner/delivery 7 days, salvage 14, quarantine 30, results 0 (bound
-to main containment, never to age). Both live in `project-settings.json` under
-`branchSweep` and are read and written through `/api/git/branch-sweep/settings`.
+The default windows are 7 days for task, runner and delivery refs, 14 for salvage, 30
+for quarantine, 30 for unintegrated results of completed or archived cards, and 90
+for abandoned refs. Mode and overrides persist per project under `branchSweep` in
+`project-settings.json`. `GET /api/git/branch-sweep/settings?project=<name>` returns
+`windows.resultDays` and `defaults.resultDays`. The latter is 30. A
+`PUT` to the same route accepts `resultDays` as a top-level integer alongside
+`mode`, clamps it to 1 through 3,650, and returns both windows after persistence.
+Omitting `resultDays` or passing null preserves the current value for mode-only
+clients. Set it to 30 to restore the default. Older settings and stored reports
+without this field read as 30.
 
-### The one rule that drops unmerged work
+### Task, runner, and delivery refs
 
-Every rule in the table above only ever deletes refs that are contained in the
-integration line. That leaves the backlog untouched, so the sweep adds exactly one
-rule, `AbandonedRefAged`, for `task/*`, `runner/*`, and `delivery/*`:
+The merged retention rule for `task/*`, `runner/*`, and `delivery/*` requires
+containment in both `develop` and `main` when `develop` exists. With no
+`develop`, containment in the resolved integration branch is sufficient.
+Unmerged refs can qualify as `AbandonedRefAged`:
 
 > An unmerged ref may be reclaimed when its owning card is archived **or** no longer
 > exists, no open card references it, and the tip is older than the abandoned window
 > (default 90 days, per-project overridable).
 
-Refs of a live card are never abandoned, however old. A result ref carries no task key
-at all, so "orphan" cannot apply to it: it stays bound to main containment and is never
-dropped on age alone. Protected refs (`main`, `develop`, `release/*`, `v*`) and refs
-outside every managed namespace are reported for completeness but are never candidates,
-and neither is a ref checked out in a live worktree.
+### Result refs
+
+A result ref is eligible immediately if its tip is contained in the integration
+branch or `main` and no protection applies. The run ID in
+`agent-studio/results/<runId>/...` resolves through live and archived attempt
+records. The plan and report include the mapped `taskKey` and the owning card's
+`taskState` when available.
+
+Completed cards protect their continuation ref, or their newest indexed delivery
+ref if there is no continuation, while its tip is outside the integration branch
+and the integration status still requires integration. The sweep keeps that ref
+as `ResultRefPending`. Completed cards' saved review subjects no longer protect
+their refs. Pending and leased reviews and reviews awaiting infrastructure retry
+still protect their subjects. Other non-archive lanes keep their existing ref
+protections.
+
+Unintegrated results of completed or archived cards follow `resultDays` once they
+have no protection. The report uses `ResultRefTooYoung` and `ResultRefAged`.
+Results with no resolvable owning card follow `abandonedDays`, with
+`OrphanResultRefTooYoung` and `OrphanResultRefAged`. Unintegrated results of cards
+in any other lane are kept as `ResultRefTaskNotTerminal` unless another protection
+already explains the decision.
+
+Protected branches, unmanaged refs, live worktrees, leased coding attempts, and
+active review subjects remain outside reclamation. Managed refs are kept when
+current task or attempt authority cannot be read. Before a managed ref is deleted,
+the sweep refreshes ownership and checks the expected tip.
 
 ### Reports
 
-Each run writes `reports/branch-sweep/<project>/<timestamp>.json` plus a short
+`POST /api/git/branch-sweep/run` and `POST /api/git/branch-sweep/execute` return
+their existing synchronous report and execution result respectively. Once either
+operation starts, a disconnected client or cancelled HTTP request does not stop
+it. Host shutdown can cancel the operation. The same per-project exclusion
+applies to automatic sweeps and both operator endpoints. A competing request
+returns HTTP 400 with an `error` message that the sweep is already running and
+leaves the running sweep's report alone. An execute selection with a missing or
+blank ref returns HTTP 400 before the origin refresh. An omitted or empty items
+list selects no refs, and an omitted tip SHA continues to use the current tip.
+`GET /api/git/branch-sweep/latest` reads
+the latest persisted report, including after a client disconnects. The read-only
+`plan` endpoint still follows request cancellation. An origin refresh blocked by
+`packed-refs.new` identifies the file and its observed age in the error.
+
+Each run or confirmed execution writes `reports/branch-sweep/<project>/<timestamp>.json` plus a short
 `<timestamp>.md` summary under the workspace root (`TaskRepository`). The JSON carries
-the windows used, ref counts before and after, totals by class x decision, the full
-candidate list with its reason, and the deletions performed; the markdown carries the
-totals, the tip-age histogram, the decision distribution, and the deletions. One
+the windows used, including `windows.resultDays`, ref counts before and after,
+totals by class and decision, each candidate with its reason, and any deletions.
+Confirmed executions use `reclaim` in the report and include the per-ref outcomes
+of the submitted selection, even on a project configured for `report-only`.
+When reports share a UTC timestamp to the second, later reports append an
+eight-digit numeric suffix to both filenames. The `history` endpoint returns
+the resulting filename stems, newest first. The summary is published before
+the atomic JSON record, which makes the run visible to `latest` and `history`.
+With a configured workspace, a report publication failure returns HTTP 400
+with an `error` naming the failure and the number of refs already deleted.
+For `execute`, this response carries the execution result including the
+per-ref outcomes. The completion log also records `reportPersisted=false` and
+the error. Without a configured workspace, the synchronous result remains
+available and the completion log records that the report was not persisted.
+The `authorityUnavailableReason` field in the JSON report and in the response
+from `GET /api/git/branch-sweep/plan` identifies the first failed ownership check
+(card folder, pending review subject, archive index, card index or board change).
+Archive completeness is checked against the indexed and on-disk shard paths.
+The reason identifies a missing, unindexed (including unreadable) or quarantined
+shard by path. Boot maintenance removes expired shards from the attempt authority
+index and read caches as it deletes them.
+A reclaim report also records an unavailable authority found during deletion
+rechecks. The field is null when authority is available, and older stored reports
+without it remain readable. The `branch-sweep-complete` log carries the same reason.
+Ordinary lease renewals and log receipts leave the retention authority version
+unchanged when history stays unchanged and persistence is healthy. New ownership
+facts, compaction, archive expiry and recovery advance the version.
+The markdown carries the totals, tip-age histogram, decision distribution, and deletions. One
 Activity-feed line per run (`topic: branch-sweep`) carries the same totals. The report
 is the artifact the operator reads before switching a project to `reclaim`.
 
@@ -1095,9 +1258,9 @@ Only refs the policy marked eligible can be ticked, and nothing is pre-selected.
 
 Per repository the operator runs report-only once, reads the report, then switches the
 project to `reclaim` (or uses "Reclaim all allowed" for a one-off). The first pass
-clears refs already contained in `main`; the second clears by age and card state once
-the abandoned window applies. The before/after ref counts of each pass are in its own
-report (`refsBefore` / `refsAfter`).
+clears eligible refs based on containment, ownership, and the applicable age
+windows. Later passes can reclaim refs as they age out. Each pass reports its own
+before and after ref counts (`refsBefore` / `refsAfter`).
 
 ### Out of scope
 

@@ -3,6 +3,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { openPane, openPaneTab } from '../helpers/task-panes';
 
 const WATCH_PATH = 'C:/fixtures/task-detail-navigation';
 const TASK_ID = 'agt-2577-heavy';
@@ -111,6 +113,7 @@ async function mockApplication(page: Page, includePeer = false, benchmark = fals
     v: 1, tabs: [{ kind: 'board', projectName: '__all__' }], activeKey: 'board:__all__',
   })));
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', route => json(route, {
     profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   }));
@@ -171,8 +174,7 @@ async function mockApplication(page: Page, includePeer = false, benchmark = fals
 }
 
 async function clickCard(page: Page): Promise<void> {
-  const boardTab = page.getByRole('tab', { name: /All projects.*Board/ });
-  if (await boardTab.count()) await boardTab.click({ force: true });
+  if (!(await page.getByTestId('studio-board').isVisible())) await page.getByTestId('studio-nav-taskboard').click({ force: true });
   const card = page.locator('[data-testid="task-card"], [data-testid="job-card"]')
     .filter({ hasText: 'Heavy task with many runs and artifacts' });
   await expect(card).toBeVisible();
@@ -285,7 +287,7 @@ test('loads hidden tab data on selection, reuses it, and shows tab failures', as
   expect(seen.filter(url => /\/timeline\?|\/details\/history|\/files\/review.md|\/artifacts|\/screenshots/.test(url))).toEqual([]);
   expect(seen.some(url => url.includes('/details/review') && url.includes('evidence=true'))).toBe(false);
 
-  await page.getByTestId('prompt-tab-timeline').click();
+  await openPaneTab(page, 'timeline');
   await expect(page.getByTestId('timeline-load-error')).toBeVisible();
   await expect(page.getByTestId('timeline-history-error')).toBeVisible();
   if (process.env.JOB_RESULTS_DIR) {
@@ -300,12 +302,12 @@ test('loads hidden tab data on selection, reuses it, and shows tab failures', as
   await expect(page.getByTestId('timeline-history-error')).toHaveCount(0);
   const timelineReads = seen.filter(url => url.includes('/timeline?')).length;
   const historyReads = seen.filter(url => url.includes('/details/history')).length;
-  await page.getByTestId('prompt-tab-overview').click();
-  await page.getByTestId('prompt-tab-timeline').click();
+  await openPaneTab(page, 'overview');
+  await openPaneTab(page, 'timeline');
   expect(seen.filter(url => url.includes('/timeline?')).length).toBe(timelineReads);
   expect(seen.filter(url => url.includes('/details/history')).length).toBe(historyReads);
 
-  await page.getByTestId('prompt-tab-evidence').click();
+  await openPaneTab(page, 'evidence');
   await expect.poll(() => seen.filter(url => url.includes('/screenshots')).length).toBe(1);
   await expect(page.getByTestId('evidence-screenshots-error')).toBeVisible();
   if (process.env.JOB_RESULTS_DIR) {
@@ -330,8 +332,8 @@ test('loads hidden tab data on selection, reuses it, and shows tab failures', as
   await expect(page.getByTestId('quality-load-error')).toHaveCount(0);
   const evidenceReads = seen.filter(url => url.includes('/details/review') && url.includes('evidence=true')).length;
   const qualityReads = seen.filter(url => url.includes('/quality-studio')).length;
-  await page.getByTestId('prompt-tab-overview').click();
-  await page.getByTestId('prompt-tab-evidence').click();
+  await openPaneTab(page, 'overview');
+  await openPaneTab(page, 'evidence');
   expect(seen.filter(url => url.includes('/details/review') && url.includes('evidence=true')).length).toBe(evidenceReads);
   expect(seen.filter(url => url.includes('/quality-studio')).length).toBe(qualityReads);
   expect(seen.filter(url => url.includes('/screenshots')).length).toBe(2);
@@ -341,7 +343,7 @@ test('loads hidden tab data on selection, reuses it, and shows tab failures', as
   await page.getByTestId('code-review-retry').click();
   await expect(page.getByTestId('code-review-error')).toHaveCount(0);
   const codeReviewReads = seen.filter(url => url.includes('/code-review/list')).length;
-  await page.getByTestId('prompt-tab-overview').click();
+  await openPaneTab(page, 'overview');
   await selectPromptTab(page, 'prompt-tab-code-review', 'Code Review');
   expect(seen.filter(url => url.includes('/code-review/list')).length).toBe(codeReviewReads);
 
@@ -365,7 +367,7 @@ test('loads hidden tab data on selection, reuses it, and shows tab failures', as
   await expect(page.getByTestId('file-card-notes.txt')).toContainText('Notes ready');
   const fileReads = seen.filter(url => url.includes('/files/review.md')).length;
   const notesReads = seen.filter(url => url.includes('/files/notes.txt')).length;
-  await page.getByTestId('prompt-tab-overview').click();
+  await openPaneTab(page, 'overview');
   await selectPromptTab(page, 'prompt-tab-description', 'Docs');
   expect(seen.filter(url => url.includes('/files/review.md')).length).toBe(fileReads);
   expect(seen.filter(url => url.includes('/files/notes.txt')).length).toBe(notesReads);
@@ -492,7 +494,7 @@ test('card and chat link the ready delivery preview with its screenshot', async 
   await expect(detailPreview).toContainText(preview.deliverySha.substring(0, 12));
   await expect(detailPreview.getByRole('link')).toHaveAttribute('href', preview.address);
   await expect(detailPreview.getByRole('img')).toBeVisible();
-  await page.getByTestId('inspector-tab-activity').click();
+  await openPane(page, 'runs');
   await expect(page.getByTestId('activity-chat-preview').getByRole('link')).toHaveAttribute('href', preview.address);
   await dismissDevErrorDialog(page);
   const resultsDir = process.env.JOB_RESULTS_DIR;
@@ -714,14 +716,14 @@ test('waits for the Git pane and keeps the task usable when Git times out', asyn
     await gotoApp(page, '/');
     await dismissDevErrorDialog(page);
     await clickCard(page);
-    await expect(page.getByTestId('studio-pane-toggle-git')).toBeVisible();
+    await expect(page.getByTestId('task-pane-tab-changes')).toBeVisible();
     expect(gitRequested).toBe(0);
-    await page.getByTestId('studio-pane-toggle-git').click();
+    await openPane(page, 'changes');
     await expect.poll(() => gitRequested).toBe(1);
     await expect(page.getByTestId('studio-task')).toBeVisible();
     releaseGit();
     await expect(page.getByTestId('task-resource-status')).toContainText('Git information unavailable');
-    await expect(page.getByTestId('studio-pane-toggle-git')).toBeVisible();
+    await expect(page.getByTestId('task-pane-tab-changes')).toBeVisible();
     await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
   } finally {
     releaseGit();

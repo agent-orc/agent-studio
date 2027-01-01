@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import {
@@ -29,7 +30,7 @@ function ago(age: string | null): string | null {
 @Component({
   selector: 'app-deploy-environment-card',
   standalone: true,
-  imports: [DatePipe, StatusIndicatorComponent, RollbackOfferComponent, PendingButtonDirective, DeployActionsComponent,
+  imports: [AppTooltipDirective, DatePipe, StatusIndicatorComponent, RollbackOfferComponent, PendingButtonDirective, DeployActionsComponent,
     DeploySecretGapsComponent],
   templateUrl: './deploy-environment-card.html',
   styleUrl: './deploy-environment-card.scss',

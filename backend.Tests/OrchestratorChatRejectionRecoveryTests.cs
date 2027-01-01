@@ -77,7 +77,7 @@ public class OrchestratorChatRejectionRecoveryTests : IDisposable
                 ["WatchPaths:0:Path"] = _watchPath,
                 ["WatchPaths:0:RootPath"] = _watchPath
             })
-            .Build();
+            .AddInMemoryCollection(ChatModelTestSettings.GptOnly).Build();
 
         var sessionStore = new GlobalOrchestratorSessionStore(
             config, NullLogger<GlobalOrchestratorSessionStore>.Instance);

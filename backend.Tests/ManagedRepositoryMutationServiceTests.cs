@@ -38,6 +38,22 @@ public sealed class ManagedRepositoryMutationServiceTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
+    public void Execute_ProtectsUncommittedChangesInAQuotedPath()
+    {
+        const string path = "docs/tracked/Über uns.json";
+        RunGit("config", "core.quotePath", "true");
+        File.WriteAllText(Path.Combine(_root, path), "draft");
+        var wrote = false;
+
+        var result = Service().Execute("Project", _root, "quoted", "test: write", [path], () => wrote = true);
+
+        Assert.False(wrote);
+        Assert.False(result.Success);
+        Assert.Contains(path, result.Error);
+    }
+
+    [Fact]
     public void Execute_RefusesATargetInsideAnUntrackedFolder()
     {
         var folder = Path.Combine(_root, "docs", "omgai-dev");

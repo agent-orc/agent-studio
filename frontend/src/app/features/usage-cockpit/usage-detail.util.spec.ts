@@ -11,10 +11,10 @@ import {
   groupRunsByModel,
   instantView,
   ledgerHref,
-  ledgerScopeFromHash,
   roundingRemainder,
 } from './usage-detail.util';
 import { formatUsedPct } from './usage-chip.util';
+import { ledgerScopeFromHash } from '../../core/navigation/usage-ledger-hash';
 import { usageTriggerKey } from './components/usage-detail-surface/usage-detail-surface';
 
 const NOW = Date.parse('2026-09-25T14:58:00Z');
@@ -80,6 +80,16 @@ describe('instants and countdowns', () => {
     expect(instantView('nonsense', ZONE)).toBeNull();
   });
 
+  it('updates reset and freshness on the open detail even when the next reading is hours late', () => {
+    const data = snapshot();
+    const account = data.clis[1];
+    account.windows[1].resetAtUtc = new Date(NOW + 60_000).toISOString();
+    const detail = (time: number) => buildUsageDetailView(data, time).clis[0];
+    expect(detail(NOW).windows[1].countdown).toBe('in 1 min');
+    expect(detail(NOW + 60_000).windows[1].countdown).toBe('due');
+    expect(detail(NOW + 3 * 3_600_000).state).toBe('stale');
+  });
+
   it('counts down to the reset and never goes negative', () => {
     expect(formatCountdown('2026-09-25T16:30:00Z', NOW)).toBe('in 1 h 32 min');
     expect(formatCountdown('2026-09-29T07:00:00Z', NOW)).toBe('in 3 d 16 h');
@@ -123,6 +133,18 @@ describe('reconciliation', () => {
     expect(roundingRemainder(10, [4, 6])).toBeNull();
     expect(roundingRemainder(10, [4, null])).toBeNull();
     expect(roundingRemainder(null, [4])).toBeNull();
+  });
+
+  it('reconciles half-cent costs with the amounts shown in the project table', () => {
+    const data = snapshot();
+    data.cost.todayUsd = 1.01;
+    data.cost.projects[0].todayUsd = 0;
+    data.cost.projects[1].todayUsd = 1.005;
+    data.cost.projects[2].todayUsd = 0.005;
+    const cost = buildUsageDetailView(data, NOW).cost;
+    expect(cost.projects.map(row => row.today)).toEqual(['$1.01', '$0.01', '$0.00']);
+    expect(cost.today).toBe('$1.01');
+    expect(cost.reconcile.todayRemainder).toBe('-$0.01');
   });
 
   it('uses admission-week spend for workspace and project budget remaining', () => {
@@ -195,6 +217,16 @@ describe('live runs and models', () => {
     expect(codex.windows.map(w => [w.label, w.value, w.remaining, w.reset?.utc ?? null])).toEqual([
       ['Weekly', '15% used', '85% left', 'Tue 29 Sept, 07:00 UTC'],
       ['5-hour', 'N/A', 'N/A', null],
+    ]);
+  });
+
+  it('keeps a missing middle reading separate from the values on either side', () => {
+    const data = snapshot();
+    const [weekly, session] = data.clis[1].windows;
+    data.clis[1].windows.push({ ...session, id: 'codex/daily', label: 'Daily', usedPct: 0 });
+    const detail = buildUsageDetailView(data, NOW).clis[0];
+    expect(detail.windows.map(window => [window.id, window.value])).toEqual([
+      [weekly.id, '15% used'], [session.id, 'N/A'], ['codex/daily', '0% used'],
     ]);
   });
 

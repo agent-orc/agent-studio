@@ -19,7 +19,7 @@ public static class DeployHostCommand
     private sealed class ImageUnavailableException(string image, Exception cause) :
         Exception($"Release image unavailable: {image}. Check registry identity and digest replication.", cause);
     private sealed record Claim(string HostId, string? RunbookCapability, HostBinaryIdentity HostBinary,
-        string SshCredentialCapability, string FederatedDeployCapability);
+        string SshCredentialCapability, string FederatedDeployCapability, bool PreviewOnly = false);
     private sealed record Job(string Id, string Project, string EnvironmentId, string HostId,
         string Artifact, string Template, string Destination, string? HealthUrl,
         string[] SecretRefs, int ContainerPort, string? PreviousArtifact, string Status, string LeaseToken,
@@ -76,15 +76,26 @@ public static class DeployHostCommand
         using var client = transport ?? new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false });
         client.BaseAddress ??= new Uri(args[0].TrimEnd('/') + "/");
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return await PollAsync(client, args[1], args[3], args.Length == 5 ? args[4] : "/etc/agent-host/secrets",
+            cancellationToken, sshExecutor, checkHealth, clock, previewZone, runbookRoot, runCommand, targetTransport);
+    }
+
+    internal static async Task<int> PollAsync(HttpClient client, string hostId, string artifactStore, string secretRoot,
+        CancellationToken cancellationToken, SshDeployExecutor? sshExecutor = null,
+        Func<string, CancellationToken, Task<bool>>? checkHealth = null, TimeProvider? clock = null,
+        IPreviewRunZone? previewZone = null, string? runbookRoot = null,
+        Func<string, IReadOnlyList<string>, CancellationToken, Task>? runCommand = null,
+        HttpClient? targetTransport = null, bool previewOnly = false)
+    {
         using var claimed = await client.PostAsJsonAsync("api/deploy/jobs/claim",
-            new Claim(args[1], OperatingSystem.IsLinux() ? PortableScriptCapabilities.BoundRunbook : null,
+            new Claim(hostId, OperatingSystem.IsLinux() ? PortableScriptCapabilities.BoundRunbook : null,
                 RunnerReleaseIdentity.CurrentBinary, SshDeployCredentials.CertificateCapability,
-                FederatedDeployCredentials.Capability), cancellationToken);
+                FederatedDeployCredentials.Capability, previewOnly), cancellationToken);
         if (claimed.StatusCode == System.Net.HttpStatusCode.Forbidden)
         {
             // F6: the refusal names the job's host and the credential's host; no step has run.
             var refusal = await claimed.Content.ReadAsStringAsync(cancellationToken);
-            Console.Error.WriteLine($"Deploy claim for host '{args[1]}' refused: "
+            Console.Error.WriteLine($"Deploy claim for host '{hostId}' refused: "
                 + new string(refusal.Where(ch => !char.IsControl(ch)).Take(600).ToArray()));
             return 1;
         }
@@ -92,9 +103,11 @@ public static class DeployHostCommand
         var job = await claimed.Content.ReadFromJsonAsync<Job>(cancellationToken);
         if (job is null)
         {
-            await DeployHostContainerObserver.ObserveAsync(client, args[1], cancellationToken);
+            if (!previewOnly) await DeployHostContainerObserver.ObserveAsync(client, hostId, cancellationToken);
             return 0;
         }
+        if (previewOnly && job.Kind is not ("preview" or "preview-remove"))
+            throw new InvalidDataException("Preview-only claim returned a standard job.");
         using var lease = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var leaseLost = false;
         var renewal = RenewWhileRunning(client, job, clock ?? TimeProvider.System, () =>
@@ -104,7 +117,7 @@ public static class DeployHostCommand
         }, lease.Token);
         var federated = job.CredentialMode == FederatedDeployCredentials.Federated;
         var federatedStep = federated && job.SshSteps is [var onlyStep] ? onlyStep : null;
-        if (job.IsStop && !federated)
+        if (job.IsStop && !federated && job.Kind is not ("preview" or "preview-remove"))
         {
             var stopped = await StopEnvironment(client, job, lease.Token);
             lease.Cancel();
@@ -118,6 +131,10 @@ public static class DeployHostCommand
         string? screenshotBase64 = null;
         try
         {
+            if (job.Kind is "preview" or "preview-remove" && (job.IsStop || job.RunbookName is not null
+                || job.SshSteps.Length != 0 || job.SecretRefs.Length != 0 || job.SecretVariableRefs.Count != 0
+                || job.ResolvedVariables.Count != 0 || job.SecretBindings is { Count: > 0 } || job.Telemetry is not null))
+                throw new InvalidDataException("Preview jobs cannot receive secret references, workload variables, or standard deploy steps.");
             if (job.CredentialMode is not (null or FederatedDeployCredentials.StoredSecret or FederatedDeployCredentials.Federated)
                 || (job.FederationTarget is not null) != federated)
                 throw new FederationFailure("federation-target-invalid");
@@ -147,11 +164,10 @@ public static class DeployHostCommand
                     {
                         if (job.SshSteps.Length == 0 && job.SecretRefs.Length > 0)
                             throw new InvalidOperationException("Static deployment cannot receive secrets.");
-                        await DownloadArtifact(client, job, provenance, args[3], cancellationToken);
+                        await DownloadArtifact(client, job, provenance, artifactStore, cancellationToken);
                     }
                 }
             }
-            var secretRoot = args.Length == 5 ? args[4] : "/etc/agent-host/secrets";
             if (job.RunbookName is not null)
             {
                 var result = await RunbookHostExecutor.ExecuteAsync(job.Project, job.EnvironmentId,
@@ -181,10 +197,13 @@ public static class DeployHostCommand
                 else
                 {
                     var result = await previewZone.DeployAsync(preview, lease.Token);
-                    healthy = result.Healthy && result.ScreenshotPng is { Length: > 0 };
-                    screenshotBase64 = healthy ? Convert.ToBase64String(result.ScreenshotPng!) : null;
+                    healthy = result.Healthy;
+                    screenshotBase64 = healthy && result.ScreenshotPng is { Length: > 0 } png
+                        ? Convert.ToBase64String(png) : null;
                 }
-                evidence = healthy ? "health-ok" : "deploy-step-failed";
+                evidence = healthy
+                    ? job.Kind == "preview" && screenshotBase64 is null ? "screenshot-unavailable" : "health-ok"
+                    : "health-http-failed";
             }
             else
             {
@@ -214,7 +233,7 @@ public static class DeployHostCommand
                                 ? job.Artifacts.FirstOrDefault(item => item.Name == step.Artifact && item.Type == "static")?.Path
                                     ?? throw new InvalidDataException("Static artifact is missing from the release snapshot.")
                                 : null;
-                            await executor.ExecuteAsync(job.HostId, step, job.Artifact, args[3], variables,
+                            await executor.ExecuteAsync(job.HostId, step, job.Artifact, artifactStore, variables,
                                 message => AppendLog(client, job, name, message, lease.Token), lease.Token,
                                 bundlePath, job.Tenant is null ? null : "tenant-" + Convert.ToHexString(
                                     SHA256.HashData(Encoding.UTF8.GetBytes(job.Project + "|" + job.EnvironmentId + "|" + job.Tenant)))[..16]
@@ -258,7 +277,7 @@ public static class DeployHostCommand
                 {
                     if (job.ResolvedVariables.Count > 0 || job.SecretVariableRefs.Count > 0)
                         throw new InvalidOperationException("Static deployments cannot bind workload variables.");
-                    await DeployStatic(job, args[3], lease.Token);
+                    await DeployStatic(job, artifactStore, lease.Token);
                 }
                 else if (job.RetryStep is not "health") throw new InvalidOperationException("Unknown template or retry step.");
                 evidence = "health-http-failed";

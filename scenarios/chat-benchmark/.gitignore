@@ -1,0 +1,4 @@
+runs/*/trace*.zip
+runs/*/*.png
+runs/*/*.html
+runs/*/*.jsonl

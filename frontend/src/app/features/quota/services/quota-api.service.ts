@@ -1,3 +1,4 @@
+import type { CodexChoice, CodexSettings } from '../models/codex-runs';
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type { QuotaReport, QuotaSnapshot } from '../models/quota.model';
@@ -69,9 +70,9 @@ export interface EffectiveModelSelection {
   stepId: string | null;
   configured: { cliType: string; model: string | null; thinkingLevel: string | null };
   effective: { cliType: string; model: string | null; thinkingLevel: string | null } | null;
-  rule: 'consumer-default' | 'operator-switch' | 'quota-cap' | 'pin' | 'persona-category';
+  rule: 'consumer-default' | 'operator-switch' | 'quota-cap' | 'pin' | 'team-member-category';
   reason: string | null;
-  personaRouting?: { category: string; releaseDate: string | null; pricePerMillion: number | null; reason: string };
+  teamMemberRouting?: { category: string; releaseDate: string | null; pricePerMillion: number | null; reason: string };
 }
 
 export interface SelectionRoute { cliType: string; model: string | null; thinkingLevel: string | null }
@@ -122,6 +123,16 @@ export interface ModelSelectionPolicy {
 export interface CliQuotaWaitPolicy {
   enabled: boolean;
   thresholdMinutes: number;
+}
+
+/** The shared limit of heavy Claude attempts over all hosts (AGT-5482); a null limit means no shared limit. */
+export interface ClaudeParallelLimit {
+  limit: number | null;
+  activeAttempts: number;
+  defaultLimit: number;
+  minLimit: number;
+  maxLimit: number;
+  canChange: boolean;
 }
 
 export interface ProjectCliQuotaWaitPolicy extends CliQuotaWaitPolicy {
@@ -233,6 +244,23 @@ export class QuotaApiService {
     }>(`${this.baseUrl}/cli/quota/caps`, { cliType, windowLabel, capPct });
   }
 
+  getCodexRuns() {
+    return this.http.get<CodexSettings>(`${this.baseUrl}/cli/quota/codex-runs-per-sign-in`);
+  }
+
+  setCodexRuns(choice: CodexChoice, version: number) {
+    return this.http.put<CodexSettings>(`${this.baseUrl}/cli/quota/codex-runs-per-sign-in`, { ...choice, version });
+  }
+
+  getClaudeParallelLimit() {
+    return this.http.get<ClaudeParallelLimit>(`${this.baseUrl}/cli/quota/claude-parallel-limit`);
+  }
+
+  /** The next claim uses the new value; running attempts are never ended. */
+  setClaudeParallelLimit(limit: number | null) {
+    return this.http.put<ClaudeParallelLimit>(`${this.baseUrl}/cli/quota/claude-parallel-limit`, { limit });
+  }
+
   getQuotaWaitPolicy() {
     return this.http.get<CliQuotaWaitPolicy>(`${this.baseUrl}/cli/quota/wait-policy`);
   }
@@ -268,7 +296,7 @@ export class QuotaApiService {
     const params: Record<string, string> = {};
     if (scope.project) params['project'] = scope.project;
     if (scope.pipelineType) params['pipelineType'] = scope.pipelineType;
-    return this.http.get<{ routes: EffectiveModelSelection[]; personaCategories?: string[] }>(
+    return this.http.get<{ routes: EffectiveModelSelection[]; teamMemberCategories?: string[] }>(
       `${this.baseUrl}/model-selection/effective`, { params },
     );
   }
@@ -286,6 +314,11 @@ export class QuotaApiService {
   }
 
   setConsumerPolicy(consumer: string, setting: ConsumerModelPolicy) {
+    // The editor merges a primary edit into the last policy response. Send only the active choice.
+    if (consumer === 'one-shot') {
+      const explicit = setting.primary !== null || Array.isArray(setting.fallbacks);
+      setting = { ...setting, route: explicit ? null : 'token-economy' };
+    }
     return this.http.put<ModelSelectionPolicy>(
       `${this.baseUrl}/model-selection/policy/consumers/${encodeURIComponent(consumer)}`, setting);
   }

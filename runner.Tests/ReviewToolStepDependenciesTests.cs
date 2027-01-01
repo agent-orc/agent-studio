@@ -45,7 +45,7 @@ public sealed class ReviewToolStepDependenciesTests
         Shell("verify-6", "build-tests", Test("runner.Tests/AgentRunner.Tests.csproj",
             "(Category!=MachineBound)&(FullyQualifiedName~.Architecture.|Category=Guard)")),
         Shell("verify-7", "build-tests", Test("backend.Tests/OrchestratorApi.Tests.csproj",
-            "((Category!=MachineBound)&(FullyQualifiedName~PersonaEndpointsTests))&(Category!=Guard&FullyQualifiedName!~.Architecture.&Category!=ReviewBase)")),
+            "((Category!=MachineBound)&(FullyQualifiedName~TeamMemberEndpointsTests))&(Category!=Guard&FullyQualifiedName!~.Architecture.&Category!=ReviewBase)")),
         Shell("verify-8", "build-tests", "bash scripts/npm-frontend.sh run test:ci -- --include src/app/app.spec.ts"),
         new ReviewCommandDto("code-quality", "code-quality", "claude", ["-p"], ExecutionKind: ReviewCommandKinds.AgentAspect,
             Prompt: "review"),
@@ -59,10 +59,39 @@ public sealed class ReviewToolStepDependenciesTests
            "--logger \"trx;LogFilePrefix=review-timing\" --blame-hang-timeout 10m --blame-hang-dump-type none " +
            $"{project} --no-build --filter \"{filter}\"";
 
-    [Fact]
-    public void Repository_plan_runs_frontend_and_lint_beside_the_dotnet_build_and_tests_after_it()
+    [Theory]
+    [InlineData("verify-5", "verify-1", "verify-2")]
+    [InlineData("verify-8", "verify-3")]
+    public void Studio_replays_only_the_builds_of_the_pending_suite(string stepId, params string[] expected)
     {
-        var marked = ReviewToolStepDependencies.Mark(RepositoryPlan(), Scripts.GetValueOrDefault);
+        var tools = RepositoryPlan().Where(command => !ReviewCommandKinds.IsAgent(command.ExecutionKind))
+            .Select(command => command with
+            {
+                VerifyKind = command.StepId switch
+                {
+                    "verify-1" or "verify-2" or "verify-3" => "Build",
+                    "verify-4" => "Lint",
+                    _ => "Test",
+                },
+            }).ToArray();
+        var plan = new ReviewPlanDto(ReviewToolStepDependencies.Mark(tools, Scripts.GetValueOrDefault), ["build-tests"]);
+        var hits = tools.Where(command => command.StepId != stepId)
+            .Select(command => command.StepId).ToArray();
+
+        var kept = ReviewVerifyReceiptReuse.WithoutBuildsOfExecutedTests(plan.Commands, plan, hits);
+        Assert.Equal(expected, hits.Except(kept));
+        Assert.Equal(expected, ReviewToolStepDependencies.PrerequisiteBuilds(plan, stepId).Select(build => build.StepId));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Repository_plan_runs_frontend_and_lint_beside_the_dotnet_build_and_tests_after_it(bool legacy)
+    {
+        var marked = ReviewToolStepDependencies.Mark(RepositoryPlan(), name =>
+            !legacy && name == "scripts/check-release-build.sh"
+                ? ReleaseScript.Replace(" -p:UseSharedCompilation=false", "")
+                : Scripts.GetValueOrDefault(name));
         var dependsOn = marked.Where(command => command.DependsOn is not null)
             .ToDictionary(command => command.StepId, command => command.DependsOn!);
 

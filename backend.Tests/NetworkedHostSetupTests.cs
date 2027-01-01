@@ -193,15 +193,13 @@ public sealed class NetworkedHostSetupTests : IDisposable
         {
             var root = Path.Combine(_workspace, "clean-context");
             var now = new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero);
-            string home;
-            using (var context = TaskCleanContextStore.Acquire("codex", "CTX-1",
-                userHome: Path.Combine(_workspace, "user"), rootOverride: root, nowUtc: now, runnerManaged: true))
-                home = context.HomePath;
-            Assert.True(Directory.Exists(home));
-            var sweep = new Runner::AgentRunner.RunnerCleanContexts(root, () => [],
-                runner.GetTerminalCleanContextHashesAsync, _ => { });
-            await sweep.SweepAsync(now, timeout.Token);
-            Assert.False(Directory.Exists(home));
+            using var context = TaskCleanContextStore.Acquire("codex", "CTX-1",
+                userHome: Path.Combine(_workspace, "user"), rootOverride: root, nowUtc: now, runnerManaged: false);
+            var sweep = new Runner::AgentRunner.RunnerCleanContexts(root, () => [], _ => { });
+            sweep.Sweep(now.AddDays(89), timeout.Token);
+            Assert.True(Directory.Exists(context.HomePath));
+            sweep.Sweep(now.AddDays(91), timeout.Token);
+            Assert.False(Directory.Exists(context.HomePath));
         }
 
         var path = $"/api/v1/runners/{host.Runner.Id}/clean-context/terminal";

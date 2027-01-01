@@ -14,7 +14,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed class ArtifactIngestionEndpointsTests : IDisposable
+public sealed partial class ArtifactIngestionEndpointsTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "artifact-ingest-" + Guid.NewGuid().ToString("N"));
 
@@ -357,10 +357,13 @@ public sealed class ArtifactIngestionEndpointsTests : IDisposable
         }
 
         public HttpClient Http { get; }
+        public RunLeaseService Leases => _app.Services.GetRequiredService<RunLeaseService>();
+        public HttpMessageHandler Handler() => _app.GetTestServer().CreateHandler();
         public CapturingLoggerProvider Logs { get; }
         public RecordingSettlementAlarm Alarm { get; }
 
-        public static async Task<ArtifactHost> StartAsync(string root, DateTimeOffset now, string? principalRunnerId = null)
+        public static async Task<ArtifactHost> StartAsync(string root, DateTimeOffset now,
+            string? principalRunnerId = null, long maxRequestBodyBytes = 25L * 1024 * 1024)
         {
             var watchPath = Path.Combine(root, "projects", "demo");
             foreach (var key in new[] { "AGT-1", "AGT-2", "AGT-3", "AGT-4" })
@@ -407,7 +410,7 @@ public sealed class ArtifactIngestionEndpointsTests : IDisposable
                 summaries, scanner, timeline, configuration, NullLogger<RemoteResultFinalizationService>.Instance));
             builder.Services.AddSingleton(new AgentStudio.Projects.ProjectSettingsService(
                 NullLogger<AgentStudio.Projects.ProjectSettingsService>.Instance, configuration));
-            builder.Services.AddSingleton(new ArtifactRequestLimits(25L * 1024 * 1024));
+            builder.Services.AddSingleton(new ArtifactRequestLimits(maxRequestBodyBytes));
             builder.Services.AddSingleton(new ArtifactUploadAfterSettlementSensor(clock, alarm));
             var app = builder.Build();
             if (principalRunnerId is not null)

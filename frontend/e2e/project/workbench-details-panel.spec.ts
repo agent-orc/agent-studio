@@ -5,6 +5,8 @@ import { resolve } from 'node:path';
 import { contrastRatio } from '../helpers/contrast';
 import { setTheme } from '../helpers/theme';
 import { test } from '../fixtures/dev-backend';
+import { openDocumentsList } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT = 'Naming Evidence';
 const WATCH_PATH = 'C:/evidence/naming';
@@ -185,6 +187,7 @@ async function installMocks(
       || descriptor.lifecycleState === 'review-requested' ? 1 : 0;
 
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', route => json(route, {
     profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   }));
@@ -526,6 +529,17 @@ async function installMocks(
   return captured;
 }
 
+/** The Dossier sections of the Documents list (Proposed, In delivery). */
+async function openDossierGroups(page: Page): Promise<void> {
+  await openDocumentsList(page);
+}
+
+/** Back to the seeded Dossier viewer: a route-less load restores the stored view. */
+async function returnToSeededDossier(page: Page): Promise<void> {
+  await page.goto('/');
+  await expect(page.getByTestId('workbench-viewer')).toBeVisible({ timeout: 30_000 });
+}
+
 async function seedWorkbench(
   page: Page, theme: 'light' | 'dark' = 'light', storedModel = true,
 ) {
@@ -585,8 +599,7 @@ for (const scenario of [
     });
 
     if (scenario.name === 'light') {
-      await page.getByTestId(`studio-tab-close-workbench:${PROJECT}:${WORKBENCH_ID}`).click();
-      await page.getByTestId('studio-ab-workbenches').click();
+      await openDocumentsList(page);
       await page.getByRole('button', { name: 'Open full view' }).click();
       await expect(page.getByTestId('workbench-viewer')).toBeVisible();
       await expect(page.getByTestId('workbench-inline-decision-action')
@@ -615,8 +628,9 @@ test('inline Dossier decision starts a Ready task with the selected agent', asyn
   await page.goto('/');
   await expect(page.getByTestId('workbench-viewer')).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId('workbench-viewer-open-decisions')).toHaveText('1 open');
-  await expect(page.getByTestId(`studio-explorer-workbench-group-${PROJECT}-needs-decision`))
-    .toContainText('1');
+  await openDossierGroups(page);
+  await expect(page.getByTestId('workbench-overview-decision-count')).toHaveText('1');
+  await returnToSeededDossier(page);
 
   const cardList = page.getByTestId('dossier-card-list');
   await cardList.getByTestId('dossier-cards-toggle').click();
@@ -731,10 +745,10 @@ test('inline Dossier decision starts a Ready task with the selected agent', asyn
   await page.reload();
   await expect(page.getByTestId('workbench-viewer')).toBeVisible();
   await expect(page.getByTestId('workbench-viewer-open-decisions')).toHaveText('0 open');
-  await expect(page.getByTestId(`studio-explorer-workbench-group-${PROJECT}-needs-decision`))
-    .not.toContainText('1');
-  await expect(page.getByTestId(`studio-explorer-workbench-group-${PROJECT}-in-implementation`))
-    .toContainText('1');
+  await openDossierGroups(page);
+  await expect(page.getByTestId('workbench-overview-decision-pending')).toHaveCount(0);
+  await expect(page.getByTestId('workbench-overview-active-count')).toHaveText('1');
+  await returnToSeededDossier(page);
   const reloadedCards = page.getByTestId('dossier-card-list');
   await reloadedCards.getByTestId('dossier-cards-toggle').click();
   await reloadedCards.getByTestId('dossier-card-AGT-2611').click();
@@ -767,7 +781,7 @@ test('inline Dossier decision starts a Ready task with the selected agent', asyn
   await page.goto(`/?job=naming-feature-1&watchPath=${encodeURIComponent(WATCH_PATH)}`);
   const overview = page.getByTestId('overview-status');
   await expect(overview).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId('overview-title'))
+  await expect(page.getByTestId('task-header-title'))
     .toContainText('Implement the stable naming contract');
   await page.waitForTimeout(1000);
   const runtimeError = page.getByRole('alertdialog');

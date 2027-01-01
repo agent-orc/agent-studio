@@ -20,6 +20,40 @@ same-candidate infrastructure retry or bounded isolation retry applies, and
 the hang alone does not prove a member red. The operator can inspect the gate
 evidence for the full process output and shard records.
 
+## Which test suites run when (AGT-5506)
+
+The `category` of a `testSuites` entry in `.agent-studio/project.yml` decides
+which runs execute it. `commands.test` stays the full inventory for cards,
+batches and full runs.
+
+| Category | Card, batch and release checks | Merge window | Nightly run |
+|---|---|---|---|
+| `routine` | When its command is in `commands.test` and the check selects it | Affected areas, or all with the full selection | Always |
+| `base` | No | Only with the full selection | No |
+| `merge-window` | No | Only through a matching `merge-window-checks.json` rule | No |
+| `nightly` | No | Never, also with the full selection | Always, after the routine suites and `commands.test` |
+| `release` | Coverage runs only | No | No |
+| `machine-bound`, `guard`, `unit`, `e2e` | Not selected by category | No | No |
+
+Any other category makes the definition invalid (`suite-category-unknown`).
+The command of a `nightly` suite must not appear in `commands` or in another
+suite (`nightly-command-shared`), because it would then also run by day.
+
+Nightly suites run one after the other. A suite stays in one process unless
+it declares `shards`, because its tests may start real processes.
+
+- A red routine suite does not prevent them. The remaining routine suites are
+  still skipped after the first red one. A failed prepare, build or lint
+  command prevents every nightly suite.
+- A red nightly suite does not prevent the next nightly suite.
+- The run stays red and names the failing tests of every red suite. Each red
+  suite has its own attribution and repair card. The last green tip of a
+  nightly suite is the last green run that executed it, not the last green
+  merge window. Until such a run exists, attribution has no control and stays
+  inconclusive.
+- Memory throttling or a command time limit in a nightly suite makes the
+  whole run inconclusive, as for every other command.
+
 ## Batch phase record and invariants (AGT-3563)
 
 Step 01 of the AGT-3552 split. Each closed manifest has one versioned phase
@@ -389,7 +423,13 @@ batch verification is re-enabled, and its gate is retried.
     lane". Per-task fallbacks still never start while a batch is formed or
     running; the new rule holds the other gate kinds (merge, review and other
     projects' gates). Claimed batch gates run at the Task Server and are not
-    counted.
+    counted. AGT-5337: a held request with a queue limit
+    (`QueueWaitTimeout`, set on every integration check that holds the
+    project reservation or the merge lock, 2 minutes) waits at most that
+    long. It then returns a `machine-gate-queue` overrun in phase `queue`
+    whose reason starts with "No free gate slot", the same result as a full
+    machine slot queue, and the gate never starts. The admission wait counts
+    against that limit, so admission and slot together stay within it.
   - A per-card green suite is not started for a card a batch gates anyway
     (`BatchGateLookAheadPlanner.PerTaskSuiteRefusal`). The check runs right
     before a per-task fallback gate starts, after its slot and batch waits,
@@ -714,12 +754,9 @@ batch verification is re-enabled, and its gate is retried.
   `/proc/pressure/io` when testing on the shared run host. Contention makes
   timeouts ambiguous (measured 27.11.2026: two full suites beside ten coding
   cards exhausted RAM and swap).
-- Run integration retries serially with a client timeout longer than the
-  merge gate, using the authorized direct server route if the edge timeout
-  is shorter. `POST /api/tasks/{key}/integration/retry` runs the gate inside
-  the request, so disconnecting can cancel the retry. An example budget from
-  06.12.2026 was about 90 minutes, with a 100-second edge timeout. A move to
-  Completed does not integrate a delivery (AGT-4699).
+- Submit integration retries through the [Operator API](../../system/contracts/operator-api.md#retry-integration).
+  Studio returns `202` with a replay ID and continues after the client disconnects.
+  Follow publication in the card timeline before moving the card to Completed.
 
 ## Open
 

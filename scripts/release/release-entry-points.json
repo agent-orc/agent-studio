@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "source": "AGT-5002 naming baseline; inventory in docs/naming-glossary/contract-baseline.md",
+  "entryPoints": [
+    {
+      "id": "studio-api",
+      "project": "backend/OrchestratorApi.csproj",
+      "assemblyName": "OrchestratorApi",
+      "apphost": "OrchestratorApi",
+      "windowsApphost": "OrchestratorApi.exe",
+      "dll": "OrchestratorApi.dll",
+      "deps": "OrchestratorApi.deps.json",
+      "runtimeconfig": "OrchestratorApi.runtimeconfig.json",
+      "consumers": [
+        { "path": "agent-taskboard.sln", "name": "backend\\OrchestratorApi.csproj" },
+        { "path": "Directory.Build.props", "name": "'$(MSBuildProjectName)' == 'OrchestratorApi'" },
+        { "path": "api.sh", "name": "OrchestratorApi.runtimeconfig.json" },
+        { "path": "api.sh", "name": "OrchestratorApi.dll" },
+        { "path": "backend/Dockerfile", "name": "OrchestratorApi.dll" },
+        { "path": ".github/workflows/release.yml", "name": "backend/OrchestratorApi.csproj" },
+        { "path": ".github/workflows/release.yml", "name": "OrchestratorApi.exe" },
+        { "path": "scripts/release/package-release.sh", "name": "api/OrchestratorApi" },
+        { "path": "scripts/release/promote-develop-to-main.sh", "name": "OrchestratorApi.deps.json" },
+        { "path": "setup/NativeInstaller.cs", "name": "\"api\", \"OrchestratorApi\"" },
+        { "path": "setup/WindowsServiceSetup.cs", "name": "OrchestratorApi.exe" },
+        { "path": "frontend/scripts/run-prebuilt-e2e.sh", "name": "OrchestratorApi.dll" },
+        { "path": "scripts/product-start-fixture-check.sh", "name": "OrchestratorApi.dll" }
+      ]
+    },
+    {
+      "id": "studio-setup",
+      "project": "setup/AgentOrchestratorSetup.csproj",
+      "assemblyName": "agent-studio-setup",
+      "apphost": "agent-studio-setup",
+      "windowsApphost": "agent-studio-setup.exe",
+      "dll": "agent-studio-setup.dll",
+      "deps": "agent-studio-setup.deps.json",
+      "runtimeconfig": "agent-studio-setup.runtimeconfig.json",
+      "consumers": [
+        { "path": "agent-taskboard.sln", "name": "setup\\AgentOrchestratorSetup.csproj" },
+        { "path": ".github/workflows/release.yml", "name": "setup/AgentOrchestratorSetup.csproj" },
+        { "path": ".github/workflows/release.yml", "name": "agent-studio-setup.exe" },
+        { "path": "scripts/release/package-release.sh", "name": "agent-studio-setup" },
+        { "path": "install.sh", "name": "agent-studio-setup" },
+        { "path": "setup/NativeInstaller.cs", "name": "\"agent-studio-setup\"" }
+      ]
+    },
+    {
+      "id": "agent-host",
+      "project": "runner/AgentRunner.csproj",
+      "assemblyName": "agent-host",
+      "apphost": "agent-host",
+      "windowsApphost": "agent-host.exe",
+      "dll": "agent-host.dll",
+      "deps": "agent-host.deps.json",
+      "runtimeconfig": "agent-host.runtimeconfig.json",
+      "consumers": [
+        { "path": "agent-taskboard.sln", "name": "runner\\AgentRunner.csproj" },
+        { "path": "Directory.Build.props", "name": "'$(MSBuildProjectName)' == 'AgentRunner'" },
+        { "path": "runner/Dockerfile", "name": "agent-host.dll" },
+        { "path": ".github/workflows/release.yml", "name": "runner/AgentRunner.csproj" },
+        { "path": ".github/workflows/release.yml", "name": "agent-host.exe" },
+        { "path": "scripts/release/package-release.sh", "name": "agent-host" },
+        { "path": "setup/WindowsServiceSetup.cs", "name": "agent-host.exe" },
+        { "path": "deploy/systemd/agent-host.service", "name": "current/agent-host" },
+        { "path": "deploy/agent-host/agent-runner-deploy", "name": "agent-host.runtimeconfig.json" },
+        { "path": "deploy/agent-host/agent-runner-deploy", "name": "agent-host.deps.json" },
+        { "path": "runner/RunnerReleaseIdentity.cs", "name": "\"agent-host\"" }
+      ]
+    }
+  ]
+}

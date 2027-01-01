@@ -1,0 +1,16 @@
+# One volume for the Studio state, laid out like STUDIO_DATA_DIR of the Compose
+# stack: workspace/, projects/, home/, api-tmp/, host-certificates/, backups/,
+# runtime-compatibility/, operations/ and operations-recovery/. The API, the
+# Operations Server and the Operations Agent share it, as they share the host
+# directory under Compose (the API reads the Operations client token and
+# backs up operations/). The volume is ReadWriteOnce, so these pods carry a
+# required affinity to one node. The overlays set the storage class and size.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: studio-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 100Gi

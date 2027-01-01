@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Xunit;
 
-namespace AgentStudio.Tests;
+namespace AgentStudio.Tests.Architecture;
 
 /// <summary>
 /// Keeps runtime token-usage consumers on the canonical bus-backed surface.
@@ -17,6 +17,7 @@ public sealed class TokenAggregationCanonicalDependencyTest
         RegexOptions.Compiled);
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RuntimeServices_DoNotInjectLegacyTokenAggregators()
     {
         var repoRoot = ResolveRepoRoot();

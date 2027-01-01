@@ -19,7 +19,7 @@ latest run outcome. Historical escalation, reissue, abort, and transient error
 events stay in the task timeline. Never render `merged` with `Integration
 error`, or Review with `Escalated`. This is the AGT-2410 Living Style Guide
 contract and the task-card application of
-[R4](../../design/style-guide-hard-rules.md#r4---acute-signals-only-for-acute-states).
+[DR-15](../../design/studio-design-rules.md#dr-15-acute-signals-only-for-acute-states).
 
 ## Pill — accent-tinted (canonical: `m.chip` mixin)
 

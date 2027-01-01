@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Text.Json;
 using System.Collections.Concurrent;
 using AgentStudio.OrchestrationDecisions;
@@ -84,11 +85,12 @@ public sealed class MonolithOrchestrationApplier(
         var decision = plan.Deserialize<AgentStudio.TaskServer.Contracts.BatchGate.BatchPlanDecision>(Json)
             ?? throw new InvalidDataException("The engine batch plan is empty.");
         // An older engine names no considered cards; the occurrence carries the snapshot it planned on.
-        if (decision.Considered is null
-            && JsonSerializer.Deserialize<BatchPlanOccurrencePayload>(occurrence.Run.PayloadJson, Json)
-                is { Facts.Snapshot.Waiting: { } waiting })
+        var payload = JsonSerializer.Deserialize<BatchPlanOccurrencePayload>(occurrence.Run.PayloadJson, Json);
+        if (decision.Considered is null && payload is { Facts.Snapshot.Waiting: { } waiting })
             decision = decision with { Considered = waiting.Select(card => card.TaskKey).ToArray() };
         batches.AcceptEngineBatchPlan(occurrence.Run.RunId, occurrence.Run.TaskId, decision);
+        services.GetService<BatchGateAdvisorService>()?.RecordDecision(payload?.Advisor?.DecisionId, decision,
+            "orchestrator-engine");
     }
 
     private async Task ApplyTransitionAsync(MonolithOrchestrationOccurrence occurrence,
@@ -135,6 +137,8 @@ public sealed class MonolithOrchestrationApplier(
             decision = transition.Deserialize<TransitionDecision>(Json);
         var target = MonolithTransitionAdapter.TransitionDecisionPolicyTargetLane(decision?.Action,
             TargetFromPayload(occurrence.Run.PayloadJson), completion.Action);
+        if (target is not null)
+            target = RemoteDeliveryParkReason.ReviewLane(deliverySettlement?.IntegrationOutcome, target);
         var key = $"engine-decision:{occurrence.Run.RunId}:{completion.IdempotencyKey}";
         var priorEngineMove = target is not null && task.State == target
             && timeline.ReadAll(task.FolderPath).Any(entry => entry.Kind == TimelineEventKinds.LaneChanged
@@ -323,10 +327,16 @@ public sealed class MonolithOrchestrationApplier(
                 // and its folder with it; read the card it left.
                 scanner.InvalidateCache();
                 task = scanner.FindJob(task.Id, task.WatchPath) ?? task;
+                // AGT-5487: a person took the card out before the publication.
+                // The settlement stays pending, so the next lane visit asks the
+                // engine again and integrates without a new review.
+                if (result.FailureCode == AcceptedIntegrationFailureCodes.CardLeftLane)
+                    throw new OrchestrationSourceStateMismatchException(task.State);
                 deliverySettlement = RemoteDeliverySettlementStore.RecordIntegration(task.FolderPath,
                     settlement, result.Outcome.ToString(), RemoteDeliveryParkReason.For(result));
                 if (deliverySettlement is null)
                     throw new OrchestrationApplicationRefusedException("The delivery settlement changed during integration.");
+                target = RemoteDeliveryParkReason.ReviewLane(deliverySettlement.IntegrationOutcome, target);
                 var reviewInputs = services.GetRequiredService<ReviewInputDecisionGateway>();
                 if (reviewInputs.EngineDecides
                     && result.AutomaticRecoveryBudgetUsed is { } used
@@ -370,14 +380,15 @@ public sealed class MonolithOrchestrationApplier(
             scanner.PublishCoreFromKnownFolder(task.FolderPath);
             return;
         }
+        ReviewedRoundBase? reviewedBase = null;
         if (decision?.ContinuationBase is { } continuation
             && decision.Action is TransitionAction.FindingRound or TransitionAction.ConcernRound)
         {
             var baseRecord = ReviewFixRoundBase.Decide(
                 continuation.AttemptId, continuation.ResultRef, continuation.ResultSha,
                 DateTime.UtcNow);
-            if (baseRecord is not null && !ContinuationBaseStore.Save(task.FolderPath, baseRecord))
-                throw new IOException("The reviewed continuation base could not be saved.");
+            if (baseRecord is not null)
+                reviewedBase = transitions.PrepareReviewedRoundBase(task, baseRecord);
         }
         var diagnosisRound = decision?.Action == TransitionAction.FindingRound
             && occurrence.Profile == "ReviewReport"
@@ -422,15 +433,19 @@ public sealed class MonolithOrchestrationApplier(
                     .FirstOrDefault(category => gateReason.StartsWith(
                         HumanReviewEscalation.FormatReason(category, ""), StringComparison.Ordinal))
                 : null;
+            if (reviewedBase is not null && !reviewedBase.TrySave(task.FolderPath))
+                throw new IOException("The reviewed continuation base could not be saved.");
             var move = await transitions.MoveAsync(task.Id, target, task.WatchPath, ct,
                 cause: "engine-decision",
-                reason: batchParkCategory is not null ? gateReason
+                reason: deliverySettlement?.IntegrationOutcome == nameof(MergeIntoIntegrationOutcome.RuntimeCatalogTimedOut)
+                    ? deliverySettlement.IntegrationDetail
+                    : batchParkCategory is not null ? gateReason
                     : decision?.Reason ?? "Engine stage completed.",
                 authorityWrite: new AttemptWriteReference(occurrence.AuthorityAttemptId,
                     occurrence.AuthorityFence, occurrence.AuthorityEpoch, key),
                 suppressProductExecution: true,
                 expectedSourceState: occurrence.ExpectedSourceState,
-                transitionCause: batchParkCategory is not null ? LaneChangeCauses.Escalated
+                transitionCause: target == TaskStates.Escalated ? LaneChangeCauses.Escalated
                     : decision?.Action is TransitionAction.FindingRound or TransitionAction.ConcernRound
                         ? LaneChangeCauses.QualityLoop : LaneChangeCauses.Delivered,
                 transitionDetail: batchParkCategory ?? decision?.Action.ToString() ?? completion.Action.ToString(),
@@ -443,6 +458,8 @@ public sealed class MonolithOrchestrationApplier(
                     && HasPayloadProperty(occurrence.Run.PayloadJson, "reviewOutcome"));
             if (move.Status != MoveJobStatus.Success)
             {
+                if (reviewedBase is not null && !reviewedBase.Restore(task.FolderPath))
+                    throw new IOException($"Engine lane move failed and the previous base could not be restored: {move.Message}");
                 var reason = $"Engine lane move failed: {move.Status} {move.Message}";
                 if (move.Status == MoveJobStatus.IntegrationFailed)
                     throw new OrchestrationApplicationRefusedException(reason);
@@ -456,6 +473,7 @@ public sealed class MonolithOrchestrationApplier(
         else if (task.State != target)
             throw new OrchestrationSourceStateMismatchException(task.State);
 
+        reviewedBase?.RecordIfKept(timeline, task.FolderPath, ReviewFixRoundBase.SourceReviewPlane);
         if (deliverySettlement is not null && task.State != TaskStates.AutoReview)
             RemoteDeliverySettlementStore.Advance(task.FolderPath,
                 deliverySettlement, RemoteDeliverySettlementStage.LaneSettled);
@@ -732,6 +750,7 @@ public sealed class MonolithOrchestrationApplier(
             };
             if (!result.Started) throw new InvalidOperationException(result.Detail);
             var moved = scanner.FindJob(task.Id, task.WatchPath) ?? task;
+            result.ReviewedBase?.RecordIfKept(timeline, moved.FolderPath, ReviewFixRoundBase.SourceOperatorSweep);
             var workspace = configuration["TaskRepository"]
                 ?? throw new InvalidOperationException("TaskRepository is unavailable.");
             if (!ReviewDecisionLog.ReadAll(workspace, task.ProjectName).Any(record =>
@@ -746,7 +765,7 @@ public sealed class MonolithOrchestrationApplier(
                 {
                     AttemptEpoch = OperatorReviewRequeueService.ReadEpoch(moved.FolderPath),
                     FailureKind = $"operator-sweep:{payload.Sweep}",
-                });
+                }, services.GetService<StudioDecisionStore>());
             if (!timeline.ReadAll(moved.FolderPath).Any(entry => entry.Kind == TimelineEventKinds.OperatorSweepRoundStarted
                 && entry.Details?.GetValueOrDefault(OperatorSweepTriggers.ReceiptSubjectKey) == trigger.SubjectKey
                 && entry.Details?.GetValueOrDefault(OperatorSweepTriggers.ReceiptSweepKey) == payload.Sweep))
@@ -887,6 +906,7 @@ public sealed class MonolithOrchestrationApplier(
                     Topic = topic,
                     JobId = task.Id,
                     Summary = receipt.Reasoning ?? "The engine observed the bounded review state.",
+                    DecisionId = receipt.DecisionId,
                     Reasoning = receipt.Uncertainty,
                 });
             EngineDecisionWaitMarker.Clear(task.FolderPath, occurrence.Run.RunId);
@@ -924,14 +944,19 @@ public sealed class MonolithOrchestrationApplier(
         if (task is null) return;
         var topic = "ai-operator:" + occurrence.Run.RunId;
         if (operatorLog.Read(task.WatchPath).Any(entry => entry.Topic == topic)) return;
+        var at = DateTime.UtcNow;
+        var facts = StudioDecisionSource.Capture("typed-fact", decision.SubjectKey, occurrence.Run.PayloadJson);
+        var decider = new StudioDecisionDecider("engine", decision.Decider, decision.Effect, at)
+            .WithSources([facts], [new(facts.Ref, DecisionCitationV1.Decisive, decision.ReasonCode)]);
         operatorLog.Append(task.WatchPath, new OrchestratorLogEntry
         {
             Kind = OrchestratorLogKinds.Decision,
             Topic = topic,
+            Ts = at,
             JobId = task.Id,
             Summary = $"{summary}: {decision.Decider} {decision.Effect} on {task.Key ?? task.Id} ({decision.Autonomy}).",
             Reasoning = decision.Detail,
-        });
+        }, null, decider);
     }
 
     private static string? TargetFromPayload(string payloadJson)

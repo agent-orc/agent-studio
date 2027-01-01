@@ -1,5 +1,5 @@
 using AgentStudio.Tasks;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 
 namespace AgentStudio.Watcher;
 
@@ -27,8 +27,9 @@ public sealed record WatcherRunSnapshot
 /// <see cref="WatcherOptions.PersistenceSweepsBeforeProposal"/> sweeps, drafts
 /// a ticket proposal (§10.3) subject to the contingent (§10.4). Shadow mode
 /// by construction: the only mutation authority this service ever exercises
-/// is <see cref="WatcherProposalDraftingService"/> creating a proposal card
-/// or appending a comment - never a lane move, a merge, or a Git operation.
+/// is <see cref="WatcherProposalDraftingService"/> creating a proposal card,
+/// appending a comment, or archiving its own untouched draft once the finding
+/// no longer applies - never another lane move, a merge, or a Git operation.
 /// Kill switch: <c>Watcher:Enabled</c>, re-read every tick like
 /// <c>AcceptanceRail:Enabled</c>.
 /// </summary>
@@ -46,8 +47,8 @@ public sealed class WatcherHostedService : BackgroundService
     private readonly IConfiguration _configuration;
     private readonly ILogger<WatcherHostedService> _logger;
     private readonly TimeProvider _time;
-    private readonly PersonaSweepCoordinator? _personas;
-    private readonly PersonaOccurrenceService? _occurrences;
+    private readonly TeamMemberSweepCoordinator? _teamMembers;
+    private readonly TeamMemberOccurrenceService? _occurrences;
     private readonly InstallationModelWatch? _modelWatch;
     private readonly InstallationChiefOfStaff? _chiefOfStaff;
     private readonly InstallationDuties? _installationDuties;
@@ -69,7 +70,7 @@ public sealed class WatcherHostedService : BackgroundService
         IConfiguration configuration,
         ILogger<WatcherHostedService> logger,
         TimeProvider? time = null,
-        PersonaSweepCoordinator? personas = null, PersonaOccurrenceService? occurrences = null,
+        TeamMemberSweepCoordinator? teamMembers = null, TeamMemberOccurrenceService? occurrences = null,
         AgentStudio.Magazine.WeeklyIssueService? weeklyIssues = null,
         AgentStudio.Magazine.PresenterDeckService? presenterDecks = null, InstallationModelWatch? modelWatch = null,
         InstallationDuties? installationDuties = null, InstallationChiefOfStaff? chiefOfStaff = null)
@@ -86,7 +87,7 @@ public sealed class WatcherHostedService : BackgroundService
         _configuration = configuration;
         _logger = logger;
         _time = time ?? TimeProvider.System;
-        _personas = personas;
+        _teamMembers = teamMembers;
         _modelWatch = modelWatch;
         _installationDuties = installationDuties;
         _chiefOfStaff = chiefOfStaff;
@@ -140,6 +141,8 @@ public sealed class WatcherHostedService : BackgroundService
 
         var observations = new List<WatcherSignalObservation>();
         var operationalProbeSucceeded = false;
+        var everyProbeSucceeded = options.Enabled;
+        var contradictionProbeSucceeded = false;
         foreach (var probe in _probes.Where(p => options.Enabled
             || options.OperationalMonitoringEnabled && p is OperationalStallProbe))
         {
@@ -147,19 +150,21 @@ public sealed class WatcherHostedService : BackgroundService
             {
                 observations.AddRange(probe.Collect(workspaceRoot, nowUtc));
                 if (probe is OperationalStallProbe) operationalProbeSucceeded = true;
+                if (probe.Name == TaskLaneIntegrationContradictionProbe.ProbeName) contradictionProbeSucceeded = true;
             }
             catch (Exception ex)
             {
+                everyProbeSucceeded = false;
                 _logger.LogWarning(ex, "watcher-probe-failed probe={Probe}", probe.Name);
             }
         }
 
-        // Persona admission is part of the same Watcher sweep. It only writes
+        // Team member admission is part of the same Watcher sweep. It only writes
         // occurrence receipts; PT-4 owns the model call and publication.
-        if (_personas is not null)
+        if (_teamMembers is not null)
             try
             {
-                var receipts = await _personas.SweepAsync(nowUtc, observations, ct);
+                var receipts = await _teamMembers.SweepAsync(nowUtc, observations, ct);
                 if (_occurrences is not null)
                 {
                     await _occurrences.PublishRefusalsAsync(receipts, nowUtc, ct);
@@ -169,7 +174,7 @@ public sealed class WatcherHostedService : BackgroundService
                 }
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
-            { _logger.LogWarning(ex, "Persona admission sweep failed"); }
+            { _logger.LogWarning(ex, "Team member admission sweep failed"); }
 
         if (_modelWatch is not null)
             try { await _modelWatch.SweepAsync(nowUtc, ct); }
@@ -193,20 +198,41 @@ public sealed class WatcherHostedService : BackgroundService
             try { await _presenterDecks.ComposeDueAllAsync(nowUtc, ct); }
             catch (Exception ex) { _logger.LogWarning(ex, "Presenter deck composition failed"); }
 
-        var previouslyResolved = observations.Where(x => x.Subject is not null)
-            .Where(x => _caseStore.Find(workspaceRoot, WatcherFingerprint.Compute(x))?.State == WatcherCaseStates.Resolved)
-            .Select(WatcherFingerprint.Compute).ToHashSet(StringComparer.Ordinal);
         var ingest = _engine.Ingest(workspaceRoot, observations, sweepId, options, nowUtc);
 
-        // Noise rule (§4): a brand-new fingerprint raises one Problem entry.
-        // A recurring one only updates the durable case counters.
-        foreach (var freshCase in ingest.UpdatedCases.Where(c => c.OccurrenceCount == 1
-            || previouslyResolved.Contains(c.Fingerprint)))
+        // Noise rule (§4): a brand-new fingerprint raises one Problem entry,
+        // and so does a closed case that comes back. A recurring one only
+        // updates the durable case counters.
+        var reopened = ingest.Reopened.Select(c => c.Fingerprint).ToHashSet(StringComparer.Ordinal);
+        foreach (var freshCase in ingest.UpdatedCases.Where(c => c.OccurrenceCount == 1 || reopened.Remove(c.Fingerprint)))
             _activity.ProjectFindingRaised(freshCase, _packs.Build(freshCase));
 
         if (operationalProbeSucceeded)
             foreach (var cleared in _engine.ResolveClearedOperationalCases(workspaceRoot, observations, nowUtc))
                 _activity.ProjectResolved(cleared);
+        // Only a sweep in which every detector probe ran proves a finding gone.
+        if (everyProbeSucceeded)
+            foreach (var cleared in _engine.ResolveClearedCases(workspaceRoot, observations, nowUtc))
+                _activity.ProjectResolved(cleared);
+
+        if (contradictionProbeSucceeded)
+        {
+            foreach (var cleared in _engine.ResolveClearedContradictionCases(workspaceRoot, observations, nowUtc))
+                _activity.ProjectResolved(cleared);
+            // Every sweep retries the withdrawal, so a draft whose archive move
+            // failed or was interrupted by a restart is withdrawn later.
+            foreach (var cleared in _caseStore.All(workspaceRoot).Where(x => x.State == WatcherCaseStates.Resolved
+                && x.ClearedReason is not null && x.ProposalId is not null))
+            {
+                try
+                {
+                    var withdrawn = await _drafting.WithdrawUntouchedDraftAsync(workspaceRoot, cleared, nowUtc, ct);
+                    if (!ReferenceEquals(withdrawn, cleared)) _caseStore.Save(workspaceRoot, withdrawn);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                { _logger.LogWarning(ex, "Withdrawing the draft of Watcher case {CaseId} failed", cleared.Id); }
+            }
+        }
 
         var proposalsCreated = 0;
         var commentsAppended = 0;
@@ -215,6 +241,15 @@ public sealed class WatcherHostedService : BackgroundService
 
         foreach (var readyCase in ingest.ReadyForProposal.Where(_ => options.Enabled))
         {
+            // Every draft needs the proposal budget. Without it the analysis
+            // would only be repeated on every sweep and thrown away; the case
+            // stays open and is analysed once the budget allows a draft.
+            if (!_contingent.CanCreateProposal(workspaceRoot, budgets, nowUtc))
+            {
+                contingentBlocked++;
+                continue;
+            }
+
             var pack = _packs.Build(readyCase);
             WatcherAnalysisReceipt? analysis = null;
 

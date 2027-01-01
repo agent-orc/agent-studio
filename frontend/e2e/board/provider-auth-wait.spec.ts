@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 const WATCH_PATH = 'C:/fixtures/provider-auth-wait';
 const PROJECT = 'Provider auth wait';
 
@@ -83,6 +84,7 @@ async function installRoutes(page: Page, provider: 'claude' | 'codex' = 'claude'
     if (url.includes('/api/cli/usage')) return json(route, { at: now.toISOString(), sessions: [] });
     return json(route, []);
   });
+  await stubMockedStudioSession(page);
 }
 
 test('Ready card shows the provider sign-in wait reason in both themes', async ({ page }) => {
@@ -90,7 +92,6 @@ test('Ready card shows the provider sign-in wait reason in both themes', async (
   mkdirSync(resultsDir, { recursive: true });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '0');
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
       v: 1, tabs: [{ kind: 'board', projectName: '__all__' }], activeKey: 'board:__all__',
     }));
@@ -120,7 +121,6 @@ test('Ready card shows incident retry without a sign-in action in both themes', 
   mkdirSync(resultsDir, { recursive: true });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '0');
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
       v: 1, tabs: [{ kind: 'board', projectName: '__all__' }], activeKey: 'board:__all__',
     }));
@@ -183,7 +183,6 @@ test('Codex Ready-card wait chip opens the host-owned device sign-in dialog', as
   const code = `${'A'.repeat(4)}-${'B'.repeat(4)}`;
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '0');
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
       v: 1, tabs: [{ kind: 'board', projectName: '__all__' }], activeKey: 'board:__all__',
     }));

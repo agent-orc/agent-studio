@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../../testing/studio-hint';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -38,8 +39,8 @@ describe('AccessOperatorActivityComponent', () => {
     expect(cells.slice(2)).toEqual([
       'iam', 'operator-agent:opa_ops/session:ses_live', 'ses_live', 'usr_owner', 'task.move', 'PROJ-001/AGT-1', 'succeeded', 'sha256-a1b2c',
     ]);
-    const digest = entry.querySelector('code[title]')!;
-    expect(digest.getAttribute('title')).toBe(`sha256-${'a1b2c3d4'.repeat(8)}`);
+    const digest = entry.querySelector('td:last-child code')!;
+    expect(studioHint(digest)).toBe(`sha256-${'a1b2c3d4'.repeat(8)}`);
     expect(byTestId('access-audit-entry-41')?.textContent).toContain('–');
     expect(byTestId('access-audit-entries-caption')?.textContent).toContain('Newest 2 entries');
   });

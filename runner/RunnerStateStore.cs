@@ -59,7 +59,10 @@ public sealed record PersistedRunnerSlot(
     AgentStudio.TaskServer.Contracts.PhysicalHostGrant? PhysicalGrant = null,
     RemoteRunCompletionRequest? PendingCompletion = null,
     bool CompletionAcknowledged = false,
-    string? ProjectDefinitionRefusal = null);
+    string? ProjectDefinitionRefusal = null,
+    IReadOnlyList<AgentStudio.TaskServer.Contracts.RunSkillCandidate>? SkillExtension = null,
+    bool WorkflowFeedbackIssued = false,
+    string? WorkflowDeliveryBlocker = null);
 
 /// <summary>Atomic JSON persistence under RUNNER_STATE_DIR.</summary>
 public sealed class RunnerStateStore
@@ -171,6 +174,7 @@ public sealed class RunnerStateStore
 
     public void Delete(PersistedRunnerSlot slot)
     {
+        DurableAgentProcess.StopCompiler(DurableAgentProcess.TryReadSpec(slot.WorkerDirectory));
         lock (_gate)
         {
             var path = StatePath(slot.TaskKey);

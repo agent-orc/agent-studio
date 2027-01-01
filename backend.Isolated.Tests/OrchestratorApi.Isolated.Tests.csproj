@@ -3,7 +3,11 @@
   <!-- AGT-4641: tests that deliberately drive an unobserved task exception to the
        finalizer, or otherwise may take the test host down, live in this assembly
        so `dotnet test` runs them in a process of their own. A crash here can no
-       longer abort the ~19,000 tests of backend.Tests. Do not move them back. -->
+       longer abort the ~19,000 tests of backend.Tests. Do not move them back.
+       AGT-5706: tests that force a garbage collection live here too. A forced
+       collection stops every thread of its process for as long as it marks the
+       heap, and the heap of a full backend.Tests run is more than 10 GB.
+       ForcedCollectionGuardTests keeps them out of backend.Tests. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>

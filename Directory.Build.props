@@ -19,6 +19,11 @@
     <Compile Include="$(MSBuildThisFileDirectory)UnusedPrivateMemberSuppressions.cs" Link="UnusedPrivateMemberSuppressions.cs" />
   </ItemGroup>
 
+  <!-- Backend test builders live in testsupport/Backend and compile into each
+       backend test assembly (AGT-4993). -->
+  <Import Project="$(MSBuildThisFileDirectory)testsupport/Backend/BackendTestSupport.props"
+          Condition="$(MSBuildProjectName.StartsWith('OrchestratorApi.')) And $(MSBuildProjectName.EndsWith('Tests'))" />
+
   <Target Name="ValidateAgentStudioVersion" BeforeTargets="PrepareForBuild">
     <Error
       Condition="'$(Version)' != '$(AgentStudioVersion)'"

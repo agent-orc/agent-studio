@@ -9,6 +9,28 @@ namespace AgentStudio.Projects;
 // an owner deletes it and the host confirms the deletion.
 public sealed partial class ProjectEnvironmentService
 {
+    internal IReadOnlyList<string> ReadVerifiedDeployDatabaseBackups(string project, string environmentId,
+        IReadOnlyList<string> databases, DateTime sinceUtc)
+    {
+        if (databases.Count == 0) return [];
+        lock (_gate)
+        {
+            if (TryLoad(project) is not { } state) return [];
+            var ids = new List<string>(databases.Count);
+            foreach (var name in databases)
+            {
+                var database = state.Databases.LastOrDefault(item => item.EnvironmentId == environmentId
+                    && item.Name == name && item.Declared && item.DeletedAt is null);
+                if (database is null) return [];
+                var verified = database.Backups.Where(backup => backup.TakenAt >= sinceUtc
+                    && backup.VerifiedAt >= backup.TakenAt).MaxBy(backup => backup.TakenAt);
+                if (verified is null) return [];
+                ids.Add(verified.Id);
+            }
+            return ids;
+        }
+    }
+
     /// <summary>The databases of one environment for the Bereitstellung area; null when the environment is not declared.</summary>
     public IReadOnlyList<ManagedDatabaseView>? ManagedDatabases(string project, string environmentId)
     {
@@ -53,6 +75,35 @@ public sealed partial class ProjectEnvironmentService
             if (decision.Operation is { } operation) state.DatabaseOperations.Add(operation);
             if (changed || decision.Operation is not null) Save(project, state);
             return decision;
+        }
+    }
+
+    // Only the benchmark harness calls this with verified kit SQL and a stable run operation ID.
+    internal string? QueueBenchmarkDatabaseOperation(string project, string environmentId, string operationId, string kind, string? sql = null)
+    {
+        var declaration = Declarations(project)?.SingleOrDefault(item => item.Id == environmentId && item.Kind == "stage");
+        if (declaration is null || !Guid.TryParseExact(operationId, "N", out _)
+            || kind is not ("backup" or "benchmark-seed" or "benchmark-incident")
+            || (kind == "backup" ? sql is not null : sql is not { Length: > 0 and <= 32000 }))
+            throw new InvalidOperationException("Invalid benchmark database operation.");
+        lock (_gate)
+        {
+            if (TryLoad(project) is not { } state) return null;
+            if (state.DatabaseOperations.FirstOrDefault(item => item.Id == operationId) is { } existing)
+            {
+                if (existing.Kind != kind || existing.EnvironmentId != environmentId || existing.BenchmarkSql != sql)
+                    throw new InvalidOperationException("The benchmark database operation ID belongs to another request.");
+                return existing.State;
+            }
+            var databases = state.Databases.Where(item => item.EnvironmentId == environmentId && item.Declared
+                && item.DeletedAt is null && item.State == "running").ToArray();
+            if (databases.Length != 1 || DeployOpen(state, environmentId)
+                || state.DatabaseOperations.Any(item => item.EnvironmentId == environmentId && item.IsOpen)) return null;
+            var db = databases[0];
+            state.DatabaseOperations.Add(new(operationId, environmentId, db.HostId, kind, db.Name, db.Name,
+                null, "queued", "benchmark-harness", _clock.GetUtcNow().UtcDateTime) { BenchmarkSql = sql });
+            Save(project, state);
+            return "queued";
         }
     }
 

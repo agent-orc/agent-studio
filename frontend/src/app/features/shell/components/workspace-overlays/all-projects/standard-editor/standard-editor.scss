@@ -1,0 +1,119 @@
+@use '../../../../../../../styles/mixins' as m;
+:host { display: contents; }
+// Not named .panel: the light theme paints every .panel in the page colour (styles.scss).
+.settings-card { @include m.deck-panel(0); overflow: clip; }
+h3, .settings-card > .disclosure, header {
+  margin: 0;
+  padding: var(--studio-spacing-4) var(--studio-spacing-5);
+  font-size: var(--studio-font-size-lg);
+  font-weight: 600;
+}
+header h3 { padding: 0; }
+header p, small, p {
+  color: var(--studio-fg);
+  margin: 0;
+  display: block;
+  line-height: 1.55;
+  font-weight: 400;
+  font-size: var(--studio-font-size-md);
+}
+header p, small { margin-top: var(--studio-spacing-1); }
+header + button, .rule, .project-grid { border-top: 1px solid var(--studio-border); }
+.disclosure { @include m.disclosure-control; font: inherit; text-align: start; color: var(--studio-fg-strong); }
+.rule-name { display: flex; align-items: center; cursor: pointer; color: var(--studio-fg-strong); }
+.rule .disclosure, .rule-name { min-height: var(--studio-action-height-sm); text-decoration: underline dotted; text-underline-offset: .26em; font-weight: 600; }
+.settings-card > .disclosure { width: 100%; }
+.summary span:last-child { margin-left: auto; font-size: var(--studio-font-size-md); font-weight: 400; flex: none; }
+.rule { display: grid; align-items: center; }
+// The shared row sets hint text small and grey. Here the hint slot holds the name.
+.rule sui-setting-row :is(.rule-name, .disclosure:not(.count)) { padding-inline: 0; color: var(--studio-fg-strong); font-size: var(--studio-font-size-lg); }
+.rule.open { background: var(--studio-nav-active-bg); }
+.rule sui-setting-row { grid-template-columns: minmax(0, 1fr) minmax(0, max(46%, 430px)); padding-inline: var(--studio-spacing-5); }
+.controls {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 145px;
+  gap: var(--studio-spacing-3);
+  align-items: center;
+}
+.rule .count { padding-inline-end: 0; width: auto; justify-self: end; font-weight: 400; text-align: end; white-space: nowrap; }
+.controls .field, .field label {
+  display: flex;
+  flex-flow: row nowrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--studio-spacing-2);
+  width: 100%;
+  min-width: 0;
+  white-space: nowrap;
+  margin: 0;
+}
+.field select, .field input:not([type='checkbox']) { @include m.form-control('md'); width: 100%; color: var(--studio-fg-strong); }
+.field input[type='number'] { max-width: 86px; text-align: end; }
+.field :is(select, input:not([type='checkbox'])):disabled { opacity: 1; background: var(--studio-surface-muted); color: var(--studio-fg); }
+.field label { font-size: var(--studio-font-size-md); font-weight: 400; }
+.field input[type='checkbox'] {
+  appearance: none;
+  cursor: pointer;
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 23px;
+  margin: 0;
+  background: var(--studio-fg-muted);
+  border-radius: var(--studio-radius-pill);
+  &::after {
+    content: '';
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 17px;
+    height: 17px;
+    border-radius: 50%;
+    background: var(--studio-bg-surface);
+  }
+  &:checked { background: var(--studio-success); }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+  &:checked::after { left: 20px; }
+  &:indeterminate::after { left: 11px; }
+  &:disabled {
+    cursor: not-allowed;
+    background: var(--studio-surface-muted);
+    outline: 1px dashed var(--studio-fg-muted);
+    &::after { background: var(--studio-fg-muted); }
+  }
+}
+.details { padding: 0 var(--studio-spacing-5) var(--studio-spacing-4); }
+h4 { font-size: inherit; margin: var(--studio-spacing-4) 0 var(--studio-spacing-2); }
+a { color: var(--studio-fg-strong); text-underline-offset: .2em; }
+.own, .project-grid, .followers {
+  display: grid;
+  gap: var(--studio-spacing-2) var(--studio-spacing-4);
+  grid-template-columns: minmax(0, 200px) minmax(0, 1fr);
+}
+.followers { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.project-grid { grid-template-columns: 1fr 1fr 2fr; padding: var(--studio-spacing-4); }
+@container (max-width: 760px) {
+  .rule sui-setting-row { grid-template-columns: minmax(0, 1fr); gap: var(--studio-spacing-2); padding-inline: var(--studio-spacing-4); }
+  .field input[type='number'] { max-width: 72px; }
+  .field select { font-size: var(--studio-font-size-sm); }
+  .field span { flex: none; }
+  .summary span:nth-child(2) { flex: 1 1 180px; }
+  .summary span:last-child { margin-inline-start: var(--studio-spacing-5); }
+  .controls { grid-template-columns: minmax(0, 1fr) max-content; gap: var(--studio-spacing-1); }
+  .summary { flex-wrap: wrap; }
+  .followers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .own { grid-template-columns: 2fr 3fr; }
+  .rule .count {
+    min-height: var(--studio-target-coarse-min);
+    font-size: var(--studio-font-size-sm);
+    padding-inline-start: var(--studio-spacing-1);
+  }
+  .settings-card > .disclosure, h3, header { padding: var(--studio-spacing-4); }
+  header h3 { padding: 0; }
+  .details { padding-inline: var(--studio-spacing-4); }
+}
+
+@container (max-width: 460px) {
+  .controls:has(select) { grid-template-columns: minmax(0, 1fr); }
+}

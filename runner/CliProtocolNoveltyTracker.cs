@@ -25,6 +25,9 @@ internal sealed class CliProtocolNoveltyTracker(string cliType)
         // is ignorable rather than unknown: it must not inflate
         // totalUnknownFrames or reach the activity stream.
         "tool_progress",
+        // Claude Code 2.1.333 adds keep-alive lines to stream-json output for
+        // SDK hosts. They carry no run content.
+        "keep_alive",
     };
 
     private static readonly HashSet<string> CodexFrameTypes = new(StringComparer.Ordinal)
@@ -53,6 +56,8 @@ internal sealed class CliProtocolNoveltyTracker(string cliType)
         "update_plan",
         "todo",
         "todo_list",
+        // codex-cli 0.176 emits a spawn_agent pair for every subagent it starts.
+        "collab_tool_call",
     };
 
     private readonly Dictionary<string, long> _byFrameType = new(StringComparer.Ordinal);

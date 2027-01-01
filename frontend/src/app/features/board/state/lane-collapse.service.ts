@@ -31,6 +31,14 @@ export class LaneCollapseService {
    */
   readonly singleGroupChoice = signal<string | null>(null);
 
+  /** AGT-5020: the Taskboard shows lanes ('board') or one table ('list'); remembered in this browser. */
+  readonly boardView = signal<BoardView>(readBoardView());
+
+  setBoardView(view: BoardView): void {
+    this.boardView.set(view);
+    try { localStorage.setItem(BOARD_VIEW_KEY, view); } catch { /* storage blocked: the choice lasts for this page */ }
+  }
+
   constructor() {
     const media = typeof matchMedia === 'function' ? matchMedia(BOARD_SINGLE_GROUP_QUERY) : null;
     if (!media) return;
@@ -115,6 +123,13 @@ export class LaneCollapseService {
   selectSingleGroup(id: string): void {
     this.singleGroupChoice.set(id);
   }
+}
+
+export type BoardView = 'board' | 'list';
+const BOARD_VIEW_KEY = 'boardView';
+
+function readBoardView(): BoardView {
+  try { return localStorage.getItem(BOARD_VIEW_KEY) === 'list' ? 'list' : 'board'; } catch { return 'board'; }
 }
 
 function safeParseStringArray(raw: string | null): string[] {

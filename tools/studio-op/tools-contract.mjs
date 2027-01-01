@@ -22,6 +22,7 @@ const files = [
   'tools/studio-op/test/working-set.test.mjs',
   'tools/studio-op/test/routing.test.mjs',
   'tools/studio-op/test/roles.test.mjs',
+  'tools/studio-op/test/team-members.test.mjs',
   'tools/studio-op/test/json-output.test.mjs',
   'tools/studio-op/test/queue.test.mjs',
   'tools/studio-op/test/hosts.test.mjs',
@@ -33,8 +34,11 @@ const files = [
   'tools/studio-op/test/login.test.mjs',
   'tools/studio-op/test/qr.test.mjs',
   'tools/studio-op/test/studio.test.mjs',
+  'tools/studio-op/test/profiles.test.mjs',
 ];
-const options = ['--test', '--test-concurrency=1', '--test-timeout=60000'];
+// Node applies this limit to each file as well as its individual tests.
+// Allow the sequential CLI cases and the 120-second JSON contract to finish.
+const options = ['--test', '--test-concurrency=1', '--test-timeout=120000'];
 const testPaths = files.map(file => '../' + file);
 const command = ['node', ...options, ...testPaths];
 const cache = process.env.STUDIO_OP_RECEIPT_DIR && path.resolve(process.env.STUDIO_OP_RECEIPT_DIR);
@@ -60,7 +64,9 @@ function inputDigest() {
     .filter(entry => !entry.isDirectory())
     .map(entry => path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'));
   sources.push('.nvmrc', 'frontend/package.json', 'frontend/package-lock.json',
-    'contracts/TaskServer.Contracts/TaskStates.cs');
+    'contracts/TaskServer.Contracts/TaskStates.cs',
+    // profiles.test.mjs reads the checked-in AGT-DEV and AGT-PROD profiles (AGT-5031).
+    'deploy/identities/studio-op/agt-dev.studio-op.json', 'deploy/identities/studio-op/agt-prod.studio-op.json');
   return hash(JSON.stringify(sources.sort().map(file => [file, hash(fs.readFileSync(path.join(root, file)))])));
 }
 

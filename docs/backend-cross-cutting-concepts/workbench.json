@@ -249,5 +249,12 @@
       }
     }
   ],
-  "key": "AGT-W3493"
+  "key": "AGT-W3493",
+  "tags": [
+    "dossiers-and-documentation",
+    "architecture",
+    "decision",
+    "migration"
+  ],
+  "taggingStatus": "tagged"
 }

@@ -24,6 +24,7 @@ public sealed partial class BoardEndpointBenchmarks(ITestOutputHelper output)
 {
     [SkippableTheory]
     [InlineData(1_000)]
+    [InlineData(2_000)]
     [InlineData(5_000)]
     public async Task Board_and_detail_reads(int count)
     {

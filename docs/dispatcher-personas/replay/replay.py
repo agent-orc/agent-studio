@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Replay of dispatcher strategies on one recorded wave (Dossier docs/dispatcher-personas).
+"""Replay of dispatcher strategies on one recorded wave (Dossier docs/dispatcher-team-members).
 
-Every starter persona plans the same wave with the information it would have had
+Every starter teamMember plans the same wave with the information it would have had
 before the start (forecast files, modules or keyword areas). The replay then counts,
 with the files each card really changed, which overlapping cards it would have run
 at the same time.

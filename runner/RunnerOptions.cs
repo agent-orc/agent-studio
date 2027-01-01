@@ -1,6 +1,8 @@
 namespace AgentRunner;
 
 using System.Globalization;
+using AgentStudio.CliHosting;
+using AgentStudio.TaskServer.Contracts;
 
 /// <summary>
 /// Resolved runner configuration for a single remote task run. Every value comes
@@ -21,6 +23,13 @@ public sealed class RunnerOptions
     /// <summary>Studio API URL for red-develop containment facts when integration claims use a direct Task Server URL.</summary>
     public string? PostMergeStateUrl { get; init; }
     public bool PostMergeEnabled { get; init; } = true;
+
+    /// <summary>AGT-5583: a post-merge check starts on this host up to this load per core.</summary>
+    public double PostMergeMaxLoadPerCore { get; init; } = PostMergeClaimProtocol.MaxLoadPerCore;
+
+    /// <summary>AGT-5583: this host is set aside for the post-merge check. Other hosts leave the windows to it.</summary>
+    public bool PostMergeDedicated { get; init; }
+    internal PostMergeContainer? CheckContainer { get; set; }
 
     /// <summary>Stable per-runner identity used as the lease owner (fencing is per task, not per pid).</summary>
     public required string RunnerId { get; init; }
@@ -299,6 +308,15 @@ public sealed class RunnerOptions
 
     /// <summary>Hard cap on a single CLI run before the runner gives up and reports a blocked completion.</summary>
     public int RunTimeoutSeconds { get; init; }
+
+    /// <summary>
+    /// Project chat turns run in one open CLI session per conversation (E1,
+    /// AGT-5167). <c>RUNNER_CHAT_SESSIONS=0</c> keeps one process per turn.
+    /// </summary>
+    public bool ChatSessions { get; init; } = true;
+
+    /// <summary>Chat sessions this host keeps open at most (<c>RUNNER_CHAT_MAX_OPEN_SESSIONS</c>).</summary>
+    public int ChatMaxOpenSessions { get; init; } = 8;
     public int ModelAcceptanceProbeTimeoutSeconds { get; init; } = RunnerModelAcceptanceProbe.DefaultTimeoutSeconds;
 
     /// <summary>
@@ -487,6 +505,15 @@ public sealed class RunnerOptions
         => value.Trim() is not { Length: > 0 } flag
            || !(flag == "0" || string.Equals(flag, "false", StringComparison.OrdinalIgnoreCase));
 
+    private static double PostMergeLoadLimit(string value)
+    {
+        if (value.Trim().Length == 0) return PostMergeClaimProtocol.MaxLoadPerCore;
+        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var limit)
+            && PostMergeClaimProtocol.IsValidLoadLimit(limit)) return limit;
+        throw new ArgumentException(string.Create(CultureInfo.InvariantCulture,
+            $"RUNNER_POST_MERGE_MAX_LOAD_PER_CORE must be a number from {PostMergeClaimProtocol.LowestLoadLimit:0.0} to {PostMergeClaimProtocol.HighestLoadLimit:0.0}."));
+    }
+
     public static double EnvDouble(string name, double fallback)
         => double.TryParse(
                Variable(name),
@@ -523,6 +550,7 @@ public sealed class RunnerOptions
     /// </summary>
     public static (RunnerOptions Options, string? TaskKey, bool Once, bool Help) Parse(string[] args)
     {
+        ProviderProcessAdmission.ParseCodexLimit(Variable(ProviderProcessAdmission.CodexLimitSetting));
         var overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         string? positional = null;
         var once = true;
@@ -547,6 +575,12 @@ public sealed class RunnerOptions
             if (a == "--restart-guard") { restartGuard = true; continue; }
             if (a == "--force") { force = true; continue; }
             if (a == "--hold-admission") { holdAdmission = true; continue; }
+            // Also valid without a value, so it must not take the next option as one.
+            if (a == "--post-merge-dedicated" && (i + 1 >= args.Length || args[i + 1] is not ("1" or "0" or "true" or "false")))
+            {
+                overrides["post-merge-dedicated"] = "1";
+                continue;
+            }
             if (a.StartsWith("--", StringComparison.Ordinal))
             {
                 var key = a[2..];
@@ -601,6 +635,8 @@ public sealed class RunnerOptions
             BackendName = Val("backend-name", "RUNNER_BACKEND_NAME", "remote-runner"),
             Role = Val("role", "RUNNER_ROLE", "coding").Trim().ToLowerInvariant(),
             PostMergeEnabled = OptOut(Val("post-merge", "RUNNER_POST_MERGE_ENABLED")),
+            PostMergeMaxLoadPerCore = PostMergeLoadLimit(Val("post-merge-max-load-per-core", "RUNNER_POST_MERGE_MAX_LOAD_PER_CORE")),
+            PostMergeDedicated = OptIn(Val("post-merge-dedicated", "RUNNER_POST_MERGE_DEDICATED")),
             HostAdapter = OptIn(Val("host-adapter", "RUNNER_HOST_ADAPTER")),
             AuthToken = authToken.Length > 0 ? authToken : null,
             AuthTokenFile = authTokenFile.Length > 0 ? authTokenFile : null,
@@ -687,6 +723,8 @@ public sealed class RunnerOptions
                 ? drainTimeoutValue
                 : EnvInt("RUNNER_DRAIN_TIMEOUT_SECONDS", 3600),
             RunTimeoutSeconds = EnvInt("RUNNER_RUN_TIMEOUT_SECONDS", AgentStudio.TaskServer.Contracts.CodingEmergencyLimit.DefaultSeconds),
+            ChatSessions = OptOut(Val("chat-sessions", "RUNNER_CHAT_SESSIONS")),
+            ChatMaxOpenSessions = EnvInt("RUNNER_CHAT_MAX_OPEN_SESSIONS", 8),
             ModelAcceptanceProbeTimeoutSeconds = Math.Min(600, EnvInt("RUNNER_MODEL_ACCEPTANCE_PROBE_TIMEOUT_SECONDS",
                 RunnerModelAcceptanceProbe.DefaultTimeoutSeconds)),
             HostMaxParallelism = hostMaxParallelism,
@@ -783,7 +821,7 @@ public sealed class RunnerOptions
                 Path.GetFullPath(options.ReviewWorkDir),
                 StringComparison.Ordinal))
             throw new ArgumentException("Review and coding workspace roots must be different.");
-        if (CliSelection.NormalizeCliType(options.CliType) is null)
+        if (CliSelection.NormalizeCliType(options.CliType) is not (CliSelection.ClaudeCli or CliSelection.CodexCli))
             throw new ArgumentException("RUNNER_CLI_TYPE must be 'claude' or 'codex'.");
         foreach (var removed in new[] { "RUNNER_EXEC_ENGINE", "RUNNER_CLI_BIN", "RUNNER_CLI_ARGS", "RUNNER_CLI_RESUME_ARGS" })
         {
@@ -826,4 +864,6 @@ public sealed class RunnerOptions
         if (token.Length == 0) throw new ArgumentException($"{variable} is empty.");
         return token;
     }
+
+    internal string AgyCliBin { get; init; } = "agy";
 }

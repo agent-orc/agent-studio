@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { api } from '../helpers/api';
 import { createJob } from '../helpers/jobs';
+import { openPaneTab } from '../helpers/task-panes';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 
 const receipt = {
@@ -72,8 +73,7 @@ test('model selection view and timeline link work in light and dark', async ({ p
     }
     await page.goto(`/?job=${encodeURIComponent(id)}&watchPath=${encodeURIComponent(watchPath)}`);
     await dismissDevErrorDialog(page);
-    await expect(page.getByTestId('prompt-tab-timeline')).toBeVisible({ timeout: 45_000 });
-    await page.getByTestId('prompt-tab-timeline').click({ force: true, timeout: 30_000 });
+    await openPaneTab(page, 'timeline', 45_000);
     await page.getByTestId('timeline-selection-link').click();
     await expect(view).toBeVisible();
     await expect.poll(() => new URL(page.url()).searchParams.get('msCard')).toBe(id);

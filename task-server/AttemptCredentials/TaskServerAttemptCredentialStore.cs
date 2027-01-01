@@ -82,11 +82,12 @@ public sealed partial class TaskServerStore
         // Older manual clients omit RepositorySource and still receive only
         // the registered repository's token. Current clients bind the checkout too.
         if (identity.RepositorySource is { } source
+            && !(HostedRepositoryCredentials.IsRepositoryUrl(repositoryUrl) && source == repositoryUrl)
             && (GitHubRepositoryName.TryParse(repositoryUrl) is not { } registered
                 || !string.Equals(source, registered.CloneUrl, StringComparison.OrdinalIgnoreCase)
                 || GitHubRepositoryName.TryParse(source)?.CloneUrl != source))
             throw new TaskServerConflictException("credential-repository-mismatch",
-                "The checkout source must match the claimed project's registered GitHub repository.");
+                "The checkout source must match the claimed project's registered repository.");
         return (reader.GetString(0), repositoryUrl);
     }
 
@@ -99,7 +100,7 @@ public sealed partial class TaskServerStore
         var expires = UtcNow.AddMinutes(2);
         await InWriteTransactionAsync(async (connection, transaction) =>
         {
-            var (repositoryId, _) = await ValidateCredentialIdentityAsync(connection, transaction, identity, ct);
+            var (repositoryId, repositoryUrl) = await ValidateCredentialIdentityAsync(connection, transaction, identity, ct);
             if (await ScalarAsync(connection, """
                 SELECT 1 FROM attempt_credential_issuances
                  WHERE run_id = $run AND lease_id = $lease AND fence = $fence
@@ -113,13 +114,14 @@ public sealed partial class TaskServerStore
                     issuance_id, run_id, lease_id, fence, epoch, host_id, role, subject_id,
                     repository_id, capability_hash, capability_expires_at, storage_mode, issuer)
                 VALUES ($id, $run, $lease, $fence, $epoch, $host, $role, $subject,
-                    $repository, $hash, $expires, $storage, 'github-app');
+                    $repository, $hash, $expires, $storage, $issuer);
                 """, ct, transaction,
                 ("$id", issuanceId), ("$run", identity.AttemptId), ("$lease", identity.LeaseId),
                 ("$fence", identity.Fence), ("$epoch", identity.Epoch), ("$host", identity.HostId),
                 ("$role", identity.Role), ("$subject", identity.SubjectId), ("$repository", repositoryId),
                 ("$hash", HashCapability(capability)), ("$expires", Iso(expires)),
-                ("$storage", identity.StorageMode));
+                ("$storage", identity.StorageMode),
+                ("$issuer", HostedRepositoryCredentials.IsRepositoryUrl(repositoryUrl) ? "studio-hosted" : "github-app"));
         }, ct);
         return new AttemptCredentialCapability(issuanceId, capability, expires);
     }

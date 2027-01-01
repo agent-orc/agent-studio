@@ -1,12 +1,14 @@
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
-import { HttpErrorResponse } from '@angular/common/http';
+import { delay, of, throwError, type Observable } from 'rxjs';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BatchMoveJobResponse, TaskInfo } from '../../../models/task.model';
 import { TaskState } from '../../../models/task.model';
 import { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service';
 import { ErrorDialogService } from '../../../services/error-dialog.service';
+import { JobsHubClient, type JobsHubHandlers } from '../../../services/jobs-hub-client.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { TaskService } from '../../../services/task.service';
 import { UndoController } from '../../../services/undo.service';
@@ -96,6 +98,21 @@ describe('BoardMutationsService archive job', () => {
     vi.useRealTimers();
   });
 
+  it('finishes archiving when each progress read takes longer than the poll interval', async () => {
+    const finished = batch('completed', [
+      { index: 0, jobId: 'alpha', status: 'moved', message: null, durationMs: 10 },
+    ]);
+    const slowRead = of({ ...finished, total: 1 }).pipe(delay(400));
+    taskService.getBatchMove.mockReset().mockReturnValue(slowRead);
+    service.archiveAllCompleted([{ id: 'alpha', watchPath: '/workspace' } as TaskInfo]);
+
+    await vi.advanceTimersByTimeAsync(800);
+    expect(service.archiving()).toBe(false);
+    expect(taskService.getBatchMove).toHaveBeenCalledOnce();
+    expect(taskService.applyOptimisticMove).toHaveBeenCalledWith('alpha', '/workspace', '7-archive');
+    expect(taskService.refresh).toHaveBeenCalledWith(true);
+  });
+
   it('submits once, paints progress incrementally, and reports each partial failure', async () => {
     const tasks = [
       { id: 'alpha', title: 'Alpha', watchPath: '/workspace' },
@@ -133,10 +150,10 @@ describe('BoardMutationsService bulk move (AGT-3585)', () => {
     { id: 'beta', taskKey: 'w::beta', displayKey: 'DEMO-2', title: 'Beta', state: '5e-escalated', watchPath: '/workspace' },
   ] as TaskInfo[];
 
-  function setup(confirmed: boolean) {
+  function setup(confirmed: boolean, notices: [string | null, string | null] = [null, null]) {
     const done = { ...batch('completed', [
-      { index: 0, jobId: 'alpha', status: 'moved', message: null, durationMs: 1 },
-      { index: 1, jobId: 'beta', status: 'moved', message: null, durationMs: 1 },
+      { index: 0, jobId: 'alpha', status: 'moved', message: notices[0], durationMs: 1 },
+      { index: 1, jobId: 'beta', status: 'moved', message: notices[1], durationMs: 1 },
     ]), total: 2 };
     const taskService = {
       startBatchMove: vi.fn(() => of(done)),
@@ -192,6 +209,29 @@ describe('BoardMutationsService bulk move (AGT-3585)', () => {
       expect(service.bulkMoving()).toBe(false);
       expect(service.archiving()).toBe(false);
       expect(notifications.notifications()[0].message).toBe('Moved 2 cards to Ready.');
+      expect(notifications.notifications()).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('names every card whose merge has started in one notice (AGT-5487)', async () => {
+    vi.useFakeTimers();
+    try {
+      const sentence = 'This delivery is already being merged into develop. Moving the card does not stop it.';
+      for (const [notices, title, details] of [
+        [[sentence, null], 'DEMO-1', undefined],
+        [[sentence, sentence], 'Applies to 2 cards', ['DEMO-1, DEMO-2']],
+      ] as const) {
+        TestBed.resetTestingModule();
+        const { service, notifications } = setup(true, [notices[0], notices[1]]);
+        await service.bulkMove(tasks, '2-ready', 'Continue (reissue)');
+        await vi.advanceTimersByTimeAsync(1);
+        const warnings = notifications.notifications().filter(item => item.kind === 'warning');
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toMatchObject({ title, message: sentence });
+        expect(warnings[0].details).toEqual(details);
+      }
     } finally {
       vi.useRealTimers();
     }
@@ -306,6 +346,61 @@ describe('BoardMutationsService detail lane move', () => {
   });
 });
 
+describe('BoardMutationsService pending move', () => {
+  const card = { id: 'alpha', watchPath: '/workspace', state: TaskState.Ready, title: 'Alpha' } as TaskInfo;
+  const sibling = { ...card, id: 'beta', title: 'Beta' };
+  let handlers: JobsHubHandlers;
+  let tasks: TaskService;
+  let http: HttpTestingController;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({ providers: [
+      provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(),
+      { provide: JobsHubClient, useValue: { connected: signal(true), stop: vi.fn(),
+        start: (callbacks: JobsHubHandlers) => { handlers = callbacks; } } },
+      { provide: ErrorDialogService, useValue: { show: vi.fn() } },
+      { provide: TaskSelectionService, useValue: { selected: signal(null) } },
+      { provide: UndoController, useValue: { offerLaneRevert: vi.fn(), cancelActive: vi.fn() } },
+    ] });
+    tasks = TestBed.inject(TaskService);
+    http = TestBed.inject(HttpTestingController);
+    tasks.startLiveUpdates();
+    http.expectOne('/api/projects/settings?view=board').flush({});
+    handlers.jobCreated?.({ ...card });
+    handlers.jobCreated?.({ ...sibling });
+  });
+
+  afterEach(() => {
+    tasks.stopLiveUpdates();
+    http.verify();
+  });
+
+  function move(job: TaskInfo) {
+    TestBed.inject(BoardMutationsService).moveJob({
+      jobId: job.id, watchPath: job.watchPath, targetState: TaskState.Preparation,
+    });
+    return http.expectOne(request => request.url.endsWith('/' + job.id + '/move'));
+  }
+
+  it('keeps the live lane when a claim beats a refused move of the same card', () => {
+    const pending = move(card);
+    expect(tasks.grouped().preparation.map(job => job.id)).toEqual(['alpha']);
+    handlers.jobUpdated?.({ ...card, state: TaskState.Progress });
+    pending.flush({ error: 'lane-changed' }, { status: 409, statusText: 'Conflict' });
+    expect(tasks.grouped().progress.map(job => job.id)).toEqual(['alpha']);
+    expect(tasks.grouped().ready.map(job => job.id)).toEqual(['beta']);
+    expect(tasks.grouped().preparation).toEqual([]);
+  });
+
+  it('rolls back only the refused move when a sibling move succeeds', () => {
+    const pending = move(card);
+    move(sibling).flush({});
+    pending.flush({ error: 'locked' }, { status: 423, statusText: 'Locked' });
+    expect(tasks.grouped().ready.map(job => job.id)).toEqual(['alpha']);
+    expect(tasks.grouped().preparation.map(job => job.id)).toEqual(['beta']);
+  });
+});
+
 describe('BoardMutationsService active batch move', () => {
   it('shows the refusal and retries only after explicit withdrawal confirmation', async () => {
     const job = { id: 'AGT-3609', taskKey: 'AGT-3609', title: 'Batch member',
@@ -341,7 +436,36 @@ describe('BoardMutationsService active batch move', () => {
     await Promise.resolve();
     expect(moveJob).toHaveBeenCalledTimes(2);
     expect(moveJob).toHaveBeenLastCalledWith(job.id, '0-backlog', job.watchPath, undefined,
-      expect.stringContaining('withdrew'), false, 'revoke', true);
+      expect.stringContaining('withdrew'), false, 'revoke', true, undefined, '4-auto-review');
+  });
+
+  it('sends the lane the board showed so a claim in between refuses the drag (AGT-5331)', () => {
+    const job = { id: 'AGT-5310', taskKey: 'AGT-5310', title: 'Just claimed',
+      watchPath: '/project', state: '2-ready' } as TaskInfo;
+    const refusal = new HttpErrorResponse({ status: 409,
+      error: { error: 'lane-changed', message: 'The card left 2-ready.', state: '3-progress' } });
+    const moveJob = vi.fn(() => throwError(() => refusal));
+    const errorDialog = { show: vi.fn() };
+    const tasks = { jobs: signal([job]), moveJob, error: signal(''),
+      applyOptimisticMove: vi.fn(() => ({ fromLane: [], toLane: [] })),
+      revertOptimisticMove: vi.fn(), beginOptimisticPersist: vi.fn(),
+      endOptimisticPersist: vi.fn() };
+    TestBed.configureTestingModule({ providers: [
+      provideZonelessChangeDetection(), BoardMutationsService, NotificationService,
+      { provide: TaskService, useValue: tasks },
+      { provide: ErrorDialogService, useValue: errorDialog },
+      { provide: ConfirmDialogService, useValue: { confirm: vi.fn() } },
+      { provide: TaskSelectionService, useValue: { selected: signal(null) } },
+      { provide: UndoController, useValue: { offerLaneRevert: vi.fn(), cancelActive: vi.fn() } },
+    ] });
+    TestBed.inject(BoardMutationsService).moveJob({ jobId: job.id,
+      watchPath: job.watchPath, targetState: '0-backlog' });
+    expect(moveJob).toHaveBeenCalledWith(job.id, '0-backlog', job.watchPath, undefined,
+      undefined, false, 'revoke', false, undefined, '2-ready');
+    expect(tasks.revertOptimisticMove).toHaveBeenCalled();
+    expect(errorDialog.show).toHaveBeenCalledWith(refusal, expect.objectContaining({
+      refusal: expect.objectContaining({ sentence: 'The card moved to In Progress since the board last refreshed.' }),
+    }));
   });
 });
 
@@ -407,5 +531,80 @@ describe('BoardMutationsService refused Accept (AGT-3873)', () => {
     const { service, acceptRefusedOnBoard } = setup(refusal, true);
     service.changeStateFromDetail(job, '7-archive', false);
     expect(acceptRefusedOnBoard).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * AGT-5128: a started Backlog card whose single commit is not integrated
+ * reaches the move-refused dialog from the card menu, and the dialog archives
+ * it with a written reason through the existing archive override.
+ */
+describe('BoardMutationsService archive anyway (AGT-5128)', () => {
+  const commit = { sha: 'e'.repeat(40), shortSha: 'ed17bc1', message: 'fix: documents', at: '2026-12-01T10:00:00Z' };
+  const job = { id: 'agt-4856', key: 'AGT-4856', taskKey: 'wp::agt-4856', title: 'Workbench documents',
+    watchPath: '/project', state: TaskState.Backlog, commit, commits: [commit],
+    integration: { status: 'pending', integrationBranch: 'develop', deliveryRef: null, sha: null, detail: null },
+  } as unknown as TaskInfo;
+
+  function setup(archive: () => Observable<unknown> = () => of({})) {
+    const errorDialog = { show: vi.fn() };
+    const tasks = { jobs: signal([job]), moveJob: vi.fn(), archiveWithOverride: vi.fn(archive), refresh: vi.fn(),
+      applyOptimisticMove: vi.fn(), error: signal('') };
+    TestBed.configureTestingModule({ providers: [
+      provideZonelessChangeDetection(), BoardMutationsService, NotificationService,
+      { provide: TaskService, useValue: tasks },
+      { provide: ErrorDialogService, useValue: errorDialog },
+      { provide: ConfirmDialogService, useValue: { confirm: vi.fn() } },
+      { provide: TaskSelectionService, useValue: { selected: signal(null) } },
+      { provide: UndoController, useValue: { offerLaneRevert: vi.fn(), cancelActive: vi.fn() } },
+      { provide: AcceptanceRefusalActions, useValue: { acceptRefusedOnBoard: vi.fn(() => false) } },
+    ] });
+    const notifications = TestBed.inject(NotificationService);
+    vi.spyOn(notifications, 'success');
+    return { service: TestBed.inject(BoardMutationsService), errorDialog, tasks, notifications };
+  }
+
+  function shownRefusal(errorDialog: { show: ReturnType<typeof vi.fn> }) {
+    expect(errorDialog.show).toHaveBeenCalledTimes(1);
+    return errorDialog.show.mock.calls[0][1].refusal;
+  }
+
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('opens the move-refused dialog with Archive anyway and no delete hint', () => {
+    const { service, errorDialog, tasks } = setup();
+    service.changeStateFromDetail(job, TaskState.Archive, false);
+    expect(tasks.moveJob).not.toHaveBeenCalled();
+    const refusal = shownRefusal(errorDialog);
+    expect(errorDialog.show.mock.calls[0][1].title).toBe('Cannot move to Archive');
+    expect(refusal.nextAction).not.toContain('delete the card');
+    expect(refusal.override).toEqual(expect.objectContaining({ actionLabel: 'Archive anyway', minReasonLength: 8 }));
+  });
+
+  it('archives with the written reason, announces it and refreshes the board', async () => {
+    const { service, errorDialog, tasks, notifications } = setup();
+    service.moveJob({ jobId: job.id, watchPath: job.watchPath!, targetState: TaskState.Archive });
+    const result = await shownRefusal(errorDialog).override.submit('Develop already contains this fix.');
+    expect(result).toBeNull();
+    expect(tasks.archiveWithOverride).toHaveBeenCalledWith('agt-4856', 'Develop already contains this fix.', '/project');
+    expect(notifications.success).toHaveBeenCalledWith('AGT-4856 was archived.');
+    expect(tasks.refresh).toHaveBeenCalled();
+  });
+
+  it('sends nothing for a reason below the server minimum', async () => {
+    const { service, errorDialog, tasks } = setup();
+    service.changeStateFromDetail(job, TaskState.Archive, false);
+    expect(await shownRefusal(errorDialog).override.submit('short')).toMatch(/at least 8 characters/);
+    expect(tasks.archiveWithOverride).not.toHaveBeenCalled();
+  });
+
+  it('answers a missing override permission in plain words', async () => {
+    const forbidden = new HttpErrorResponse({ status: 403, error: { error: 'operator-authority-required',
+      message: 'Archiving undelivered work requires project.cards.override.', permission: 'project.cards.override' } });
+    const { service, errorDialog, tasks } = setup(() => throwError(() => forbidden));
+    service.changeStateFromDetail(job, TaskState.Archive, false);
+    expect(await shownRefusal(errorDialog).override.submit('Develop already contains this fix.'))
+      .toBe('Only the Owner or an Admin can archive a card with undelivered work.');
+    expect(tasks.refresh).not.toHaveBeenCalled();
   });
 });

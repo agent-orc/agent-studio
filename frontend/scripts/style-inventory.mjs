@@ -100,7 +100,9 @@ export function controlFamilies(tag, attrs) {
   }).filter(([, matches]) => matches).map(([family]) => family);
 }
 
-export function componentStyleFindings(file, text) {
+// Stylesheet texts embedded in an Angular component: `styles` entries, and
+// `<style>` blocks and `style` attributes of an inline template.
+export function componentStyleTexts(file, text) {
   if (!/\b(?:styles|template)\s*:/.test(text)) return [];
   const out = [];
   const ast = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
@@ -115,10 +117,9 @@ export function componentStyleFindings(file, text) {
           const value = property.initializer;
           if (name === 'styles') {
             const values = ts.isArrayLiteralExpression(value) ? value.elements : [value];
-            for (const style of values.filter(literal)) out.push(...stylesheetFindings(file, style.text));
+            out.push(...values.filter(literal).map(style => style.text));
           } else if (name === 'template' && literal(value)) {
-            for (const match of value.text.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) out.push(...stylesheetFindings(file, match[1]));
-            for (const match of value.text.matchAll(/\bstyle="([^"]*)"/g)) out.push(...stylesheetFindings(file, `inline { ${match[1]} }`));
+            out.push(...templateStyleTexts(value.text));
           }
         }
       }
@@ -126,6 +127,33 @@ export function componentStyleFindings(file, text) {
     ts.forEachChild(node, visit);
   }
   visit(ast);
+  return out;
+}
+
+export function templateStyleTexts(html) {
+  return [
+    ...[...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map(match => match[1]),
+    ...[...html.matchAll(/\bstyle="([^"]*)"/g)].map(match => `inline { ${match[1]} }`),
+  ];
+}
+
+export function componentStyleFindings(file, text) {
+  return componentStyleTexts(file, text).flatMap(style => stylesheetFindings(file, style));
+}
+
+// Every authored stylesheet text with its repository-relative file: stylesheets
+// (token sources excluded), component inline styles and template style blocks.
+export function styleSources() {
+  const out = [];
+  for (const path of sourceFiles()) {
+    const file = relative(root, path).replaceAll('\\', '/');
+    if (!/\.(?:scss|css|html|ts)$/.test(file) || /\.spec\./.test(file)) continue;
+    if (/\.(?:scss|css)$/.test(file) && isToken(file)) continue;
+    const text = readFileSync(path, 'utf8');
+    if (/\.(?:scss|css)$/.test(file)) out.push({ file, text, sheet: true });
+    else if (/\.ts$/.test(file)) out.push(...componentStyleTexts(file, text).map(style => ({ file, text: style, sheet: false })));
+    else out.push(...templateStyleTexts(text).map(style => ({ file, text: style, sheet: false })));
+  }
   return out;
 }
 
@@ -151,9 +179,7 @@ export function inventory() {
       });
     }
     if (/\.html$/.test(file)) {
-      for (const match of text.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) {
-        inline.push(...stylesheetFindings(file, match[1]));
-      }
+      for (const style of templateStyleTexts(text)) inline.push(...stylesheetFindings(file, style));
       for (const match of text.matchAll(/<([\w-]+)\b([^<>]*)>/g)) {
         const [, tag, attrs] = match;
         for (const family of controlFamilies(tag, attrs)) {
@@ -162,10 +188,6 @@ export function inventory() {
           implementations[family][recipe] ??= {};
           implementations[family][recipe][file] = (implementations[family][recipe][file] ?? 0) + 1;
         }
-      }
-      for (const match of text.matchAll(/\bstyle="([^"]*)"/g)) {
-        const rows = stylesheetFindings(file, `inline { ${match[1]} }`);
-        inline.push(...rows);
       }
     }
   }

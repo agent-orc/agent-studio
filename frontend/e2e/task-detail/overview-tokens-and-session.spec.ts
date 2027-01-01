@@ -3,6 +3,7 @@ import { writeFile, readFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { api } from '../helpers/api';
 import { createJob, getJob, waitForJob } from '../helpers/jobs';
+import { openPipeline } from '../helpers/task-panes';
 
 interface WatchPath { path: string; name?: string }
 
@@ -221,6 +222,7 @@ test.describe('Overview tab — tokens fallback + session row removed', () => {
       // The Agent Work section renders with the call count + tool tally.
       // The poll service syncs on detail mount; bound the wait so the
       // first poll has time to land.
+      await openPipeline(page);
       const agentWork = page.getByTestId('overview-agent-work');
       await expect(agentWork).toBeVisible({ timeout: 15_000 });
       await expect(page.getByTestId('agent-work-calls')).toContainText('1');

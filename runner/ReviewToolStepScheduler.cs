@@ -60,8 +60,9 @@ internal sealed class ReviewToolStepLanes
 
     /// <summary>
     /// Takes a lane for the first of <paramref name="startable"/> steps that
-    /// may start now. It leaves one core for each of the others, so the
-    /// earliest step in plan order (usually the .NET build) gets the most.
+    /// may start now. The first step gets at least two cores when starting
+    /// with the full envelope. It leaves one core for each of the others
+    /// where possible, so the earliest step (usually the .NET build) gets the most.
     /// Null when no lane or core is free.
     /// </summary>
     public ReviewToolStepLane? TryAcquire(int startable)
@@ -69,7 +70,8 @@ internal sealed class ReviewToolStepLanes
         var index = Array.IndexOf(_busy, false);
         if (index < 0 || _freeCores < 1) return null;
         var others = Math.Max(0, Math.Min(startable, FreeLanes) - 1);
-        var cores = Math.Max(1, _freeCores - others);
+        var minimum = _freeCores == Cores ? Math.Min(2, _freeCores) : 1;
+        var cores = Math.Max(minimum, _freeCores - others);
         _busy[index] = true;
         _freeCores -= cores;
         return new ReviewToolStepLane(index, _tempPath(index), _portBase + index * PortCount, PortCount, cores);

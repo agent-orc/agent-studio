@@ -135,17 +135,17 @@ internal sealed class PostMergeLoadSampler : IAsyncDisposable
     {
         _peak = start;
         _probe = probe;
-        _loop = Loop(interval ?? Interval);
+        _loop = Loop(interval ?? Interval, _stop.Token);
     }
 
     internal double? Peak { get { lock (_gate) return _peak; } }
 
-    private async Task Loop(TimeSpan interval)
+    private async Task Loop(TimeSpan interval, CancellationToken ct)
     {
         try
         {
             using var timer = new PeriodicTimer(interval);
-            while (await timer.WaitForNextTickAsync(_stop.Token))
+            while (await timer.WaitForNextTickAsync(ct))
             {
                 double? sample;
                 try { sample = _probe(); }
@@ -160,7 +160,14 @@ internal sealed class PostMergeLoadSampler : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _stop.CancelAsync();
-        await _loop;
+        try { await _loop.WaitAsync(TimeSpan.FromSeconds(5)); }
+        catch (TimeoutException)
+        {
+            // Sampling is read-only. A stalled probe must not retain checkout custody.
+            _ = _loop.ContinueWith(task => { _ = task.Exception; _stop.Dispose(); },
+                CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            return;
+        }
         _stop.Dispose();
     }
 }

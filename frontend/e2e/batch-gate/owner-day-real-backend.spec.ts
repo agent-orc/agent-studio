@@ -2,13 +2,14 @@ import { expect, test } from '@playwright/test';
 import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { setTheme } from '../helpers/theme';
+import { openSidebarItem } from '../helpers/studio-nav';
 
 test('owner-day batch is inspectable through the real panel in light, phone and dark', async ({ page }) => {
   test.skip(process.env.PW_E2E_PROFILE !== 'owner-day', 'Requires the isolated owner-day backend.');
   test.setTimeout(180_000);
   const shots = process.env.JOB_RESULTS_DIR;
   await page.goto('/');
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
+  await openSidebarItem(page, 'taskboard');
   for (const [width, theme] of [[1280, 'light'], [390, 'light'], [1280, 'dark']] as const) {
     await page.setViewportSize({ width, height: 850 });
     await setTheme(page, theme);
@@ -52,7 +53,7 @@ test.describe('batch evidence links with the service worker enabled', () => {
     await page.evaluate(() => navigator.serviceWorker.ready);
     await page.reload();
     await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null), { timeout: 30_000 }).toBe(true);
-    await page.getByRole('tab', { name: 'All projects · Board' }).click();
+    await openSidebarItem(page, 'taskboard');
     await page.getByTestId('batch-lane-indicator').filter({ hasText: 'Demo App' }).first().click();
     const panel = page.getByTestId('batch-panel');
     await expect(panel).toBeVisible();

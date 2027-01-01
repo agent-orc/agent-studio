@@ -47,6 +47,28 @@ public sealed class DeployRecordEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task Server_only_deploy_keeps_its_kind_and_the_unchanged_versions_in_history()
+    {
+        await using var host = Factory();
+        using var client = LocalClient(host);
+        // The shape that studio-deploy --server-only sends.
+        var report = new
+        {
+            id = "server-only", startedAtUtc = Open.StartedAtUtc, endedAtUtc = Open.StartedAtUtc.AddMinutes(10),
+            fromCommit = new string('a', 40), toCommit = Open.ToCommit, outcome = "succeeded", kind = "server-only",
+            unchangedVersions = new Dictionary<string, string> { ["frontend"] = new('a', 40), ["review-host"] = "unknown" },
+        };
+        using var saved = await client.PostAsJsonAsync(Route, report);
+        saved.EnsureSuccessStatusCode();
+        using var unknown = await client.PostAsJsonAsync(Route, Open with { Id = "other", Kind = "engine-only" });
+        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+
+        var row = Assert.Single((await Page(client)).Items);
+        Assert.Equal((DeployKinds.ServerOnly, report.fromCommit, report.toCommit), (row.Kind, row.FromCommit, row.ToCommit));
+        Assert.Equal(report.unchangedVersions, row.UnchangedVersions);
+    }
+
+    [Fact]
     public async Task Only_workspace_operator_token_can_report_and_its_other_installation_writes_stay_forbidden()
     {
         await using var host = Factory(networked: true);
@@ -356,19 +378,144 @@ public sealed class DeployRecordEndpointTests : IDisposable
         Commit("Integrate DEMO-2: first delivery mentioning DEMO-8");
         Commit("docs: refer to DEMO-7");
         Commit("merge-recut(DEMO-2): retried delivery");
-        var to = Commit("merge(DEMO-3): other delivery");
+        Commit("merge(DEMO-3): other delivery");
+        Commit("Integrate DEMO-5: third delivery");
+        var to = Commit("Integrate DEMO-6: fourth delivery");
         Commit("Integrate DEMO-4: after target");
         await using var host = Factory(repository: repo.Root);
         using var client = LocalClient(host);
         var report = Open with { FromCommit = from, ToCommit = to, EndedAtUtc = _clock.GetUtcNow(), Outcome = "succeeded" };
-        using var post = await client.PostAsJsonAsync(Route, report);
+        var projectRoute = "/api/projects/demo/deploy/records";
+        report = report with { EnvironmentId = "stage" };
+        using var post = await client.PostAsJsonAsync(projectRoute, report);
         post.EnsureSuccessStatusCode();
         var shipped = Assert.Single((await Page(client)).Items).CardsShipped;
         Assert.NotNull(shipped);
-        Assert.Equal(["DEMO-2", "DEMO-3"], shipped);
-        using var unknown = await client.PostAsJsonAsync(Route, report with { FromCommit = new string('e', 40) });
+        Assert.Equal(["DEMO-2", "DEMO-3", "DEMO-5", "DEMO-6"], shipped);
+        using var correction = await client.PostAsJsonAsync(projectRoute, report with { Note = "Corrected" });
+        correction.EnsureSuccessStatusCode();
+        var corrected = Assert.Single((await Page(client)).Items);
+        Assert.Equal("Corrected", corrected.Note);
+        Assert.Equal(shipped, corrected.CardsInRange);
+        using var unknown = await client.PostAsJsonAsync(projectRoute, report with { FromCommit = new string('e', 40) });
         unknown.EnsureSuccessStatusCode();
         Assert.Null(Assert.Single((await Page(client)).Items).CardsShipped);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [Trait("Category", "MachineBound")]
+    public async Task Net_change_cards_are_resolved_in_range_order(bool trailer, bool mergeTip)
+    {
+        using var repo = new CheckoutFileFixture("deploy-net-change");
+        string Git(params string[] args) => CheckoutFileFixture.Git(repo.Root, args);
+        string Commit(string message)
+        {
+            Git("commit", "--allow-empty", "-qm", message);
+            return Git("rev-parse", "HEAD").Trim();
+        }
+
+        // A task trailer on develop must not be attributed to the delivery.
+        var from = Commit("base\n\nAgent-Studio-Task: DEMO-1");
+        Git("checkout", "-qb", "delivery");
+        Commit("own work\n\nAgent-Studio-Task: DEMO-3");
+        Git("checkout", "-q", "main");
+        Commit("Integrate DEMO-2: normal delivery");
+        Commit("develop work\n\nAgent-Studio-Task: DEMO-99");
+        Git("checkout", "-q", "delivery");
+        if (mergeTip) Git("merge", "--no-ff", "-m", "Merge develop", "main");
+        var source = Git("rev-parse", "HEAD").Trim();
+        Git("checkout", "-q", "main");
+        var message = $"Integrate net change from {source[..8]}";
+        if (trailer) message += $"\n\nAgent-Studio-Net-Change-Of: {source}";
+        var to = Commit(message);
+
+        await using var host = Factory(repository: repo.Root);
+        using var client = LocalClient(host);
+        var report = Open with { FromCommit = from, ToCommit = to, EndedAtUtc = _clock.GetUtcNow(), Outcome = "succeeded" };
+        // Seed the exact legacy format, with the original incomplete card list.
+        Directory.CreateDirectory(Path.GetDirectoryName(HistoryPath)!);
+        await File.WriteAllTextAsync(HistoryPath, JsonSerializer.Serialize(new[]
+        {
+            new { report.Id, report.StartedAtUtc, report.EndedAtUtc, report.FromCommit, report.ToCommit, report.Outcome, CardsInRange = new[] { "DEMO-2" } },
+        }, JsonSerializerOptions.Web));
+        using var response = await client.PostAsJsonAsync(Route, report);
+        response.EnsureSuccessStatusCode();
+        var row = Assert.Single((await Page(client)).Items);
+        Assert.Equal(["DEMO-2", "DEMO-3"], row.CardsInRange);
+        Assert.Equal(row.CardsInRange, row.CardsShipped);
+        Assert.Null(row.CardRangeDetail);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Unresolvable_net_changes_keep_other_cards_and_retry_when_source_arrives()
+    {
+        using var repo = new CheckoutFileFixture("deploy-net-missing");
+        using var sourceRepo = new CheckoutFileFixture("deploy-source");
+        string Git(params string[] args) => CheckoutFileFixture.Git(repo.Root, args);
+        string Commit(string message)
+        {
+            Git("commit", "--allow-empty", "-qm", message);
+            return Git("rev-parse", "HEAD").Trim();
+        }
+        var from = Commit("base\n\nAgent-Studio-Task: DEMO-1");
+        Git("checkout", "-qb", "unlabelled");
+        var unlabelled = Commit("work without a card");
+        Git("checkout", "-q", "main");
+        Commit("Integrate DEMO-2: normal delivery");
+        CheckoutFileFixture.Git(sourceRepo.Root, "fetch", repo.Root, from);
+        CheckoutFileFixture.Git(sourceRepo.Root, "checkout", "-qb", "delivery", "FETCH_HEAD");
+        CheckoutFileFixture.Git(sourceRepo.Root, "commit", "--allow-empty", "-qm", "work\n\nAgent-Studio-Task: DEMO-3");
+        var source = CheckoutFileFixture.Git(sourceRepo.Root, "rev-parse", "HEAD").Trim();
+        var missing = Commit($"Integrate net change from {source[..8]}\n\nAgent-Studio-Net-Change-Of: {source}");
+        var noKey = Commit($"Integrate net change from {unlabelled[..8]}");
+        var to = Commit("Integrate DEMO-4: later delivery");
+
+        await using var host = Factory(repository: repo.Root);
+        using var client = LocalClient(host);
+        var report = Open with { FromCommit = from, ToCommit = to, EndedAtUtc = _clock.GetUtcNow(), Outcome = "succeeded" };
+        using var response = await client.PostAsJsonAsync(Route, report);
+        response.EnsureSuccessStatusCode();
+        var row = Assert.Single((await Page(client)).Items);
+        Assert.Equal(["DEMO-2", "DEMO-4"], row.CardsInRange);
+        Assert.Contains("2 net change", row.CardRangeDetail);
+        Assert.Contains(missing[..8], row.CardRangeDetail);
+        Assert.Contains(noKey[..8], row.CardRangeDetail);
+
+        Git("fetch", sourceRepo.Root, source);
+        using var replay = await client.PostAsJsonAsync(Route, report);
+        replay.EnsureSuccessStatusCode();
+        row = Assert.Single((await Page(client)).Items);
+        Assert.Equal(["DEMO-2", "DEMO-3", "DEMO-4"], row.CardsInRange);
+        Assert.Contains("1 net change", row.CardRangeDetail);
+        Assert.Contains(noKey[..8], row.CardRangeDetail);
+        Assert.DoesNotContain(missing[..8], row.CardRangeDetail);
+    }
+
+    [Fact]
+    public async Task Missing_running_version_warning_appears_after_thirty_minutes_and_clears()
+    {
+        var artifact = new AgentStudio.Runtime.ReleaseArtifactIdentity("fixture", "1.2", "fixture", Open.ToCommit, "fixture");
+        var identity = new AgentStudio.Runtime.BuildIdentity(1, "Studio", "fixture", "1.2", Open.ToCommit,
+            false, _clock.GetUtcNow(), "fixture", artifact, artifact);
+        await using var host = Factory().WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<AgentStudio.Runtime.BuildIdentity>();
+            services.AddSingleton(identity);
+        }));
+        using var client = LocalClient(host);
+        Assert.Null((await Page(client)).MissingRecordVersion);
+        _clock.Advance(TimeSpan.FromMinutes(30));
+        Assert.Equal(identity.Version, (await Page(client)).MissingRecordVersion);
+        using var response = await client.PostAsJsonAsync(Route, Open with
+        {
+            Version = identity.Version, Outcome = "succeeded", EndedAtUtc = _clock.GetUtcNow(),
+        });
+        response.EnsureSuccessStatusCode();
+        Assert.Null((await Page(client)).MissingRecordVersion);
     }
 
     private static HttpClient LocalClient(WebApplicationFactory<Program> host)
@@ -385,7 +532,7 @@ public sealed class DeployRecordEndpointTests : IDisposable
     {
         var watch = Path.Combine(_root, "projects", "demo");
         Directory.CreateDirectory(watch);
-        return new TestHostFactory().WithWebHostBuilder(builder =>
+        return new TestHostFactory { SharedStateRoot = Path.Combine(_root, "state") }.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>

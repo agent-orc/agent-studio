@@ -1,25 +1,24 @@
-import { describe, expect, it } from 'vitest';
+import { READ_CODING_CAPACITY } from '../../../../models/coding-host-capacity';
+import { of } from 'rxjs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { CliAdminPanelComponent } from './cli-admin-panel';
 
 /**
- * Cycle 11c smoke. Compiles + instantiates the standalone component.
- * What this catches: broken templateUrl/styleUrl resolution, broken
- * inject() wiring, broken signal init, decorator metadata regressions.
- *
- * What it does NOT catch: full render-path bugs that require seeded
- * inputs or per-component service stubs — those would need a
- * hand-tuned spec. `detectChanges()` is wrapped in try/catch so a
- * missing-input or missing-provider failure surfaces as a console
- * note instead of a red test, which keeps this generator-driven layer
- * stable across template tweaks.
+ * Generated start test: creates the component and renders it once. A failed
+ * creation or a failed first render fails the test. Stub missing providers and
+ * seed required inputs in this file.
  */
 describe('CliAdminPanelComponent (smoke)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it('compiles + instantiates without throwing', async () => {
+    // jsdom has no IntersectionObserver; the viewport-deferred blocks need one.
+    vi.stubGlobal('IntersectionObserver', class { observe = vi.fn(); unobserve = vi.fn(); disconnect = vi.fn(); });
     await TestBed.configureTestingModule({
       imports: [CliAdminPanelComponent],
       providers: [
@@ -27,14 +26,11 @@ describe('CliAdminPanelComponent (smoke)', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideRouter([]),
+        { provide: READ_CODING_CAPACITY, useValue: () => of(new Map()) },
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(CliAdminPanelComponent);
-    try { fixture.detectChanges(); } catch (e) {
-      // Render needs more setup than the generic generator provides.
-      // The instantiation above is still a real smoke check.
-      console.warn('[smoke] CliAdminPanelComponent initial render skipped:', (e as Error).message);
-    }
+    fixture.detectChanges();
     expect(fixture.componentInstance).toBeTruthy();
   });
 });
@@ -50,9 +46,16 @@ describe('CliAdminPanelComponent usage caps empty state', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideRouter([]),
+        { provide: READ_CODING_CAPACITY, useValue: () => of(new Map()) },
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(CliAdminPanelComponent);
+    fixture.detectChanges();
+
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/cli/quota/caps').flush({ defaultCapPct: 95, caps: {} });
+    for (const request of http.match('/api/cli/quota')) request.flush({ snapshots: [] });
+    http.expectOne('/api/cli/quota/wait-policy').flush({ enabled: false, thresholdMinutes: 30 });
     fixture.detectChanges();
 
     const empty = fixture.nativeElement.querySelector('[data-testid="cli-admin-caps-empty"]');

@@ -32,13 +32,13 @@ const VIEW_MODE_STORAGE_KEY = 'atp.projectWikiSearchView.v1';
 /**
  * Synthetic group path for root-level hits (relPath without a folder). Only
  * materialises when at least one real folder group exists — root hits then
- * gather under a "(Wurzel)" group instead of floating beside the folders.
+ * gather under a "(root)" group instead of floating beside the folders.
  * With exclusively root-level hits the tree stays flat (no pseudo group).
  */
 export const WIKI_SEARCH_ROOT_GROUP_PATH = '(root)';
 
 /** Display label of the synthetic root group. */
-export const WIKI_SEARCH_ROOT_GROUP_LABEL = '(Wurzel)';
+export const WIKI_SEARCH_ROOT_GROUP_LABEL = '(root)';
 
 /** Folder node of the tree view; `label` may compress a single-child chain. */
 export interface WikiSearchTreeGroup {
@@ -116,8 +116,8 @@ export class WikiSearchResultsComponent {
   readonly expandedTerms = computed(() => this.response()?.expandedTerms ?? []);
 
   readonly viewOptions: readonly SegmentedOption<WikiSearchViewMode>[] = [
-    { value: 'tree', label: 'Baum', icon: 'folder', testid: 'wiki-search-view-tree' },
-    { value: 'list', label: 'Liste', icon: 'list', testid: 'wiki-search-view-list' },
+    { value: 'tree', label: 'Tree', icon: 'folder', testid: 'wiki-search-view-tree' },
+    { value: 'list', label: 'List', icon: 'list', testid: 'wiki-search-view-list' },
   ];
 
   readonly viewMode = signal<WikiSearchViewMode>(readStoredViewMode());
@@ -226,7 +226,7 @@ interface DraftFolder {
  * hits missing from that tree follow behind in their original score order.
  *
  * Root-level hits (relPath without a folder): as soon as at least one folder
- * group exists they gather under a synthetic "(Wurzel)" group — otherwise they
+ * group exists they gather under a synthetic "(root)" group — otherwise they
  * would float beside the folders and the tree would read like the flat list.
  * With only root-level hits the tree stays flat (a lone pseudo group would be
  * noise, not structure).
@@ -262,7 +262,7 @@ export function buildWikiSearchTree(
   return groupRootHits(finishChildren(root));
 }
 
-/** Wraps top-level hits into the "(Wurzel)" group when folder groups exist. */
+/** Wraps top-level hits into the "(root)" group when folder groups exist. */
 function groupRootHits(nodes: WikiSearchTreeNode[]): WikiSearchTreeNode[] {
   const rootHits = nodes.filter(n => n.kind === 'hit');
   if (rootHits.length === 0 || rootHits.length === nodes.length) return nodes;

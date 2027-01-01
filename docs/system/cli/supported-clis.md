@@ -17,7 +17,7 @@ Whenever a CLI integration is added, changed, or audited, this file is updated *
 
 ## 1. What "supported" means
 
-A "supported CLI" is a coding-agent CLI that Agent Studio can drive end-to-end. The current integrations are Claude Code, Codex, and Antigravity through its `agentapi` command. The persisted CLI type for Antigravity remains `gemini` for compatibility.
+A "supported CLI" is a coding-agent CLI that Agent Studio can drive end-to-end. The current integrations are Claude Code, Codex, and Antigravity through `agy` print mode. The persisted CLI type for Antigravity remains `gemini` for compatibility.
 
 - The task processor can spawn a process for it from a job folder.
 - It surfaces live output in the Activity Log.
@@ -77,7 +77,7 @@ The frontend's model dropdown reads `/api/cli/{cliType}/models`. No CLI-specific
 The [Codex catalogue API](../contracts/model-selection-api.md#execution-host-model-catalogue)
 defines availability and refresh for models advertised by execution hosts.
 
-**Selected model.** Studio first qualifies the chosen model against its live catalog. Studio then passes the qualified model and thinking level to CAR, which applies its common normalization and descriptor flags. For Antigravity, CAR maps the model to the `agentapi` tiers `flash`, `pro`, and `flash_lite`.
+**Selected model.** Studio first qualifies the chosen model against its live catalog. Studio then passes the qualified model and thinking level to CAR, which applies its common normalization and descriptor flags. For Antigravity, CAR passes an explicit model ID to `agy --model`. An empty selection uses the CLI default.
 
 ### 2.4 Quota probe
 
@@ -119,7 +119,7 @@ change the launch model. There was no quota-triggered model or CLI router.
 - **Free of ANSI escapes** in the persisted form (the base class strips them on write).
 - **UTF-8 safe** so output is not corrupted by the host's legacy code page.
 
-**Implementation.** Add or update an [`ICliOutputRenderer`](../../../backend/Features/Cli/Execution/Rendering/ICliOutputRenderer.cs) and wire it through the CLI behavior's `TransformReadLine` delegate. Claude and Codex render their native streams into `● Read /path`, `● Edit /path`, `● Run <cmd>`, and related marker lines. Antigravity currently retains an inline renderer for its `agentapi` JSON.
+**Implementation.** Add or update an [`ICliOutputRenderer`](../../../backend/Features/Cli/Execution/Rendering/ICliOutputRenderer.cs) and wire it through the CLI behavior's `TransformReadLine` delegate. Claude and Codex render their native streams into `● Read /path`, `● Edit /path`, `● Run <cmd>`, and related marker lines. Antigravity renders its print-mode stream through `AgyOutputRenderer`.
 
 If the CLI emits plain text already in a parser-friendly shape, `TransformReadLine` can be the default identity transform.
 
@@ -239,16 +239,20 @@ Clean context is implemented with a relocated config home, not a CLI flag. The h
 | CLI | Support | Host environment | Seed policy |
 |---|---|---|---|
 | Claude | clean or shared | `CLAUDE_CONFIG_DIR` | Managed clean homes use the daemon credential and omit `.credentials.json`. Studio-local clean homes link `.credentials.json`. Both copy `settings.json` and exclude user memory and project history. |
-| Codex | clean or shared | `CODEX_HOME` | Link `auth.json`; copy `config.toml`; exclude history and prior rollouts. |
-| Antigravity, persisted as `gemini` | shared only | none documented for `agentapi` | No isolated-home claim is made. |
+| Codex | clean or shared | `CODEX_HOME` | Create a symbolic link to the selected entry’s `auth.json`; copy `config.toml`; exclude history and prior rollouts. |
+| Antigravity, persisted as `gemini` | shared only | none documented for `agy` | No isolated-home claim is made. |
 
 **Storage and resume boundary.** [`TaskCleanContextStore`](../../../cli-hosting/TaskCleanContextStore.cs) is the one path and seed implementation used by the local backend and standalone Agent Host. Windows homes live under `%USERPROFILE%\.atp\clean-context\`; Linux homes live under `$XDG_STATE_HOME/agent-studio/clean-context/`, falling back to `~/.local/state/agent-studio/clean-context/`. `AGENT_STUDIO_CLEAN_CONTEXT_ROOT` or backend `CleanContext:Root` may select another persistent, non-temporary root. Each CLI/task pair receives a SHA-256-keyed directory with an ownership marker. The task id is not exposed in the path, and another task cannot adopt a home whose marker does not match.
 
-The home survives attempt teardown and backend or Agent Host restart. A continue pickup resolves the marker-validated home before Codex resume viability is planned, so the rollout written by the prior attempt is visible to `codex resume`. A seven-day inactivity retention window owns normal deletion. The backend sweeps at startup and every six hours; both hosts also sweep opportunistically during acquisition. Fresh homes from failed pre-adoption starts are removed immediately, and stale incomplete homes are covered by the same retention pass.
+The home survives attempt teardown and backend or Agent Host restart. A continue pickup resolves the marker-validated home before Codex resume viability is planned, so the rollout written by the prior attempt is visible to `codex resume`. The default inactivity window for task homes and their model-call transcripts is 90 days. The local backend sweeps at startup, every six hours, and on acquisition. The hosted backend sweep accepts an explicit `CleanContext:RetentionDays` setting from 1 to 90 days. The Linux coding runner sweeps at startup and every five minutes using the 90-day window. Completing or archiving a card does not shorten that window. Fresh homes from failed pre-adoption starts are removed immediately, and stale incomplete homes are covered by the same retention pass.
 
-**CAR bridge.** CAR 0.7.0 owns a clean home for one process, while Studio needs the task boundary above. Both local and remote CAR consumers therefore acquire the shared host lease, ask CAR to run in `shared` mode, and pass `CLAUDE_CONFIG_DIR` or `CODEX_HOME` in `CliRunRequest.ExtraEnvironment`. CAR still owns the launch but does not create a second process-scoped home. The upstream public lease seam remains tracked in PROJ-011 as `public-clean-context-lease`; hosts must not duplicate the path composition while that package boundary remains.
+**CAR bridge.** CAR owns a clean home for one process, while Studio needs the task boundary above. Both local and remote CAR consumers therefore acquire the shared host lease, ask CAR to run in `shared` mode, and pass `CLAUDE_CONFIG_DIR` or `CODEX_HOME` in `CliRunRequest.ExtraEnvironment`. CAR still owns the launch but does not create a second process-scoped home. The upstream public lease seam remains tracked in PROJ-011 as `public-clean-context-lease`; hosts must not duplicate the path composition while that package boundary remains.
 
-Where the seed policy links credentials, link creation falls back to copying when the filesystem cannot support the link, with a warning that concurrent refresh protection is reduced for that run. Managed Claude clean homes remove old native credentials on reuse. Claude rotates its refresh token and can replace the credential file, so managed coding requires an environment credential even in shared mode.
+Studio binds Codex task, probe and review homes to the absolute path of the selected entry’s `auth.json`. On reuse it replaces old hard links and copies. After a native sign-out it removes stale task credentials. The device login verification probe uses a temporary linked home while the sign-in reservation is held. CodingAgentRunner 0.10.0 can seed a hard link in a process home. Studio replaces that seed before launch. A failed symbolic link stops startup with the name of the link. Atomic replacement of the target is visible from every home.
+
+Codex code from 0.170.0 on refuses to save an `auth.json` with more than one hard link. This also affects hosts with an older pinned CLI: the helper `packages/app-server-daemon` in the sign-in home updates itself independently of the pinned CLI version. At runner start and before a process takes a place, [`ProviderProcessAdmission`](../../../cli-hosting/ProviderProcessAdmission.cs) checks the number of links of the entry. If there is more than one, it writes the same content to a private file in the same directory and renames it over `auth.json`. It holds all places meanwhile and leaves the file for the next process start if one is in use. Unused task homes keep the old file. Studio never reads a credential from a task home back into the entry.
+
+The Claude seed policy can still copy credentials when linking fails. Managed Claude clean homes remove old native credentials on reuse. Claude rotates its refresh token and can replace the credential file, so managed coding requires an environment credential even in shared mode.
 
 Context mode resolution remains task override, then project setting, then the `clean` default, narrowed to `shared` for Antigravity. Disposing an attempt lease refreshes the task home's last-use marker without deleting rollout state. Retention deletion is bounded, ownership-checked, best-effort per directory, and idempotent.
 
@@ -256,7 +260,9 @@ Context mode resolution remains task override, then project setting, then the `c
 
 ### 2.10 CAR callback and launch seams
 
-CAR 0.7.0 raises typed events before the matching raw-output callback. Studio must parse raw usage and session metadata before subscribers handle `TurnCompleted`, so [`CarCallbackBridge`](../../../backend/Features/Cli/Execution/BackendCarExecution.cs) buffers each typed batch, handles the raw line, and then publishes its events. This ordering is part of the token and cost ledger contract.
+CAR raises typed events before the matching raw-output callback. Studio must parse raw usage and session metadata before subscribers handle `TurnCompleted`, so [`CarCallbackBridge`](../../../backend/Features/Cli/Execution/BackendCarExecution.cs) buffers each typed batch, handles the raw line, and then publishes its events. This ordering is part of the token and cost ledger contract.
+
+Studio does not enable CAR's `WaitOnQuota` policy; its own quota admission holds a card instead. If a host enables it, CAR stops the CLI before the wait, so the run has no live process while CAR reports it as `waiting`. `CliExecutionServiceBase.Stop` forwards a Stop to CAR in that state. Since CodingAgentRunner 0.10.0 this ends the run as stopped, does not start the CLI again, and frees the job key. CAR 0.10.0 also refuses a second start with a run id that is still starting, running or waiting. Studio builds one `CliRunner` per start, so that refusal applies only within one attempt.
 
 The old Studio-local `WindowsHandleScrubSpawner` no longer exists. CAR owns npm-shim healing for agent launches. Studio's `NpmShimHealer` remains only for the bounded non-card `ClaudeOneShot` utility. Studio uses the public `ICliProcessSpawner` seam only to attach host bookkeeping and the Claude rules-file overlay. The remaining public API gaps are tracked in PROJ-011 as `public-clean-context-lease`, `public-hardened-spawner-composition`, `public-cli-launch-overlay`, and `public-pre-spawn-health`. Do not solve CAR's internal Windows process helpers by copying them back into this repository.
 
@@ -268,7 +274,7 @@ The old Studio-local `WindowsHandleScrubSpawner` no longer exists. CAR owns npm-
 
 | Aspect | Status |
 |--------|--------|
-| Execution engine | CAR 0.7.0 only |
+| Execution engine | CAR 0.10.0 only |
 | Process lifecycle | CAR Claude descriptor through `ICliDriver`; stream-json output; permission mode supplied from Studio's resolved local run configuration |
 | Session model | UUIDs only; resume through the CAR request; the CLI assigns the fresh session id |
 | Model selection | Studio catalog and qualification, then CAR model and thinking normalization |
@@ -280,16 +286,17 @@ The old Studio-local `WindowsHandleScrubSpawner` no longer exists. CAR owns npm-
 
 **Quirks.**
 - CAR uses the CAR-A one-shot stdin prompt transport and closes stdin immediately after the full prompt is flushed. This keeps prompts of at least 200 KiB out of argv and process listings without leaving an interactive pipe open.
-- CAR performs its built-in npm-shim healing before a Claude agent launch. The non-card one-shot path retains the pre-existing Studio healer because CAR 0.7.0 exposes no public repair API.
+- CAR performs its built-in npm-shim healing before a Claude agent launch. The non-card one-shot path retains the pre-existing Studio healer because CAR exposes no public repair API.
 - Studio adds its centrally managed rules file through the narrow launch decorator until PROJ-011 `public-cli-launch-overlay` is available.
 - Claude Code 2.1.202 renders `/usage` as a tabbed `Settings / Status / Config / Usage / Stats` view. API-billed accounts can show only session cost and token counts there, with no subscription utilization percentage. The probe recognizes that exact PTY shape and returns `Quota: Unknown` instead of an empty/error snapshot. Older `Current session` and `Current week` text remains supported.
-- Rate-limit frames accept both the original camelCase keys and forgiving snake_case aliases. Unknown fields and optional fields with unexpected types are ignored so telemetry drift cannot break the CLI output loop.
+- CAR's `ClaudeEventAdapter` maps rate-limit frames to `RateLimitObserved`. It accepts the original camelCase keys and snake_case aliases, ignores unknown fields and unexpected types, and since CodingAgentRunner 0.10.0 reads a reset time in milliseconds or fractional seconds as the same moment. Studio keeps `ClaudeRateLimitEventParser` only for the Activity Log marker.
+- `cache_creation_input_tokens` is the run's cache-write dimension in its token usage and cost.
 
 ### 3.2 Codex CLI (`codex`)
 
 | Aspect | Status |
 |--------|--------|
-| Execution engine | CAR 0.7.0 only |
+| Execution engine | CAR 0.10.0 only |
 | Process lifecycle | CAR Codex descriptor through `ICliDriver`; JSON event stream with prompt on stdin |
 | Session model | UUIDs only; captured from `thread.started`, with legacy `session_meta` accepted; resume through the CAR request |
 | Model selection | Live `CodexModelDiscovery`, Studio qualification, then CAR model and thinking normalization |
@@ -303,26 +310,27 @@ The old Studio-local `WindowsHandleScrubSpawner` no longer exists. CAR owns npm-
 - Codex's trust prompt has "1. Yes, continue" pre-selected and accepts a bare Enter. Sending `1<Enter>` leaves a stray `1` that prefixes the next slash command, so use `<Enter>` alone.
 - Trust, welcome, and `/status` form a fragile multi-step probe. See [`CodexQuotaProbe`](../../../backend/Features/Cli/Quota/CodexQuotaProbe.cs).
 - The CAR callback bridge must capture raw usage before publishing the matching `TurnCompleted` event.
+- `turn.completed` carries the sum over all model requests of the turn; Studio counts that frame once and ignores per-request `token_count` frames. `input_tokens` includes `cached_input_tokens` and `cache_write_input_tokens`. Studio stores fresh input as `input - cached - written`, cache reads as `cached_input_tokens` and cache writes as `cache_write_input_tokens`, so each token is priced once.
 
-### 3.3 Antigravity (`agentapi`, persisted as `gemini`)
+### 3.3 Antigravity (`agy`, persisted as `gemini`)
 
 | Aspect | Status |
 |--------|--------|
-| Execution engine | CAR 0.7.0 only |
-| Process lifecycle | CAR `antigravity` descriptor through `ICliDriver`: `agentapi new-conversation [--model=<tier>] <prompt>` |
-| Session model | UUID conversation id captured from `agentapi` JSON; CAR resumes with `agentapi send-message <uuid> <prompt>` |
-| Model selection | Static `flash`, `pro`, and `flash_lite` mapping in the CAR descriptor |
-| Quota probe | No local numeric surface; reports that quota is managed by the IDE session |
-| Logging | `agentapi` JSON rendered to the shared marker-line vocabulary; CAR decodes typed events with `GeminiEventAdapter` |
-| Cancellation | CAR process-tree stop plus Studio terminal classification |
-| Availability | `agentapi --version`, accepting its usage response when that flag is not implemented |
+| Execution engine | CodingAgentRunner 0.10.0: the `agy` print-mode descriptor for card runs and one-shot calls; workstation chat sessions (AGT-5167) use the `antigravity` descriptor over `agy acp` |
+| Process lifecycle | `agy -p= --input-format stream-json --output-format stream-json`. CAR writes the prompt as a user event on stdin and adds the permission flags for the run mode. |
+| Session model | Studio captures the conversation UUID from CAR's `SessionStarted` event. CAR resumes with `--conversation <uuid>`. |
+| Model selection | agy default or an explicit agy model ID. Studio model discovery is pending. |
+| Quota probe | Studio reports quota as unavailable. |
+| Logging | `AgyOutputRenderer` renders stream-json to Activity Log lines. CAR's `AgyEventAdapter` maps `conversation_id` to `SessionStarted`, `result.status=SUCCESS` to completion with `result.usage`, and `ERROR` or `INVALID` to failure. |
+| Cancellation | CAR signals the CLI and can stop its process tree. Studio classifies the terminal outcome. |
+| Availability | Studio runs `agy --version` and reports the parsed version. The local CLI usage report returns `available: false`, a null version, and `error: "agy not found"` when the probe fails. |
 | Context mode | Shared only |
 
-**Quirks.**
-- The public CLI type is still `gemini`; changing the persisted value is a separate compatibility migration.
-- CAR 0.7.0 registers `agentapi` as its `antigravity` descriptor and keeps `gemini` for the deprecated Gemini CLI. [`BackendCarExecution.CarCliTypeFor`](../../../backend/Features/Cli/Execution/BackendCarExecution.cs) maps the persisted `gemini` type to `antigravity` and passes the configured `agentapi` path, so a card run never reaches CAR's Gemini descriptor. The descriptor builds the same argv, adds no permission flags, and decodes stdout with the same `GeminiEventAdapter` as the removed Studio adapter. [`AntigravityCarLaunchTests`](../../../backend.Tests/AntigravityCarLaunchTests.cs) pins the executable, argv, and model tiers. See ADR-0077.
-- `agentapi` exposes no documented config-home override, so Studio reports shared context honestly.
-- `AntigravityCarLaunchTests` covers new and resumed argv, model tiers, and the absence of Gemini CLI permission flags; `GeminiEventAdapterTests` covers event mapping. Quota reporting remains a Studio host probe because `agentapi` has no local numeric quota surface.
+Put `agy` on PATH or set `AntigravityCli:Path` to its executable. The default executable name is `agy`. `agentapi` is no longer supported since CodingAgentRunner 0.8.0. Replace any configured path to the old executable. Studio ignores the retired `GeminiCli:Path` setting and logs one warning at startup when it is configured.
+
+The stored CLI type remains `gemini`. CodingAgentRunner 0.9.0 removed its `gemini` id, so Studio keeps the id and the 0.8.0 selection and normalization rules in [`StudioCliTypes`](../../../backend/Features/Cli/StudioCliTypes.cs) behind the project-wide `CliTypes` alias. Existing UUIDs remain valid resume inputs. The normal session-loss recovery applies if agy cannot open an old conversation. Replace any stored model tier such as `flash`, `pro`, or `flash_lite` with an agy model ID, or clear the setting to use the agy default.
+
+CodingAgentRunner 0.9.0 removed `gemini` from its `CliTypes` and reads it as `claude`. Studio therefore owns its CLI type vocabulary in [`StudioCliTypes`](../../../backend/Features/Cli/StudioCliTypes.cs), aliased as `CliTypes`, with the 0.8.0 values and rules. [`CarCliTypeFor`](../../../backend/Features/Cli/Execution/BackendCarExecution.cs) selects the descriptor for local card runs. Pass that descriptor id, never `gemini`, to CAR's per-CLI helpers such as `CliPermissionFlags.For` and `CliContextModes.SupportsClean`. [`AntigravityCarLaunchTests`](../../../backend.Tests/AntigravityCarLaunchTests.cs) covers new and resumed argv, stdin transport, session capture, and availability reporting. Remote execution host support is tracked by AGT-5064.
 
 ---
 
@@ -345,3 +353,109 @@ Use this as a PR template. Tick each box; missing items must be justified in sec
 - [ ] Update [README.md](../../../README.md) and [AGENTS.md](../../../AGENTS.md) if the new CLI changes user-visible product scope.
 
 The order matters: establish the CAR protocol contract and deterministic fixtures before enabling a production rollout.
+
+## Subscription process admission
+
+Each host owns its Codex sign-ins in `<CODEX_HOME>-sign-ins/<entry-number>`.
+Entry 1 preserves the native login path for chat. Additional entries have their own
+`auth.json` and may inherit only `config.toml`. A new entry appears in the
+inventory after its configuration is ready. A heavy coding or review process
+takes one of three places by default. The operator can set
+`RUNNER_CODEX_RUNS_PER_SIGN_IN` from 1 to 6. The least occupied valid entry wins,
+with ties going to the lowest entry number. Host slots still limit total work.
+A status probe takes one place. Adding or renewing a sign-in reserves all six
+physical places of that entry, regardless of the limit in force, and a renewal
+fails while any one of them is occupied.
+
+How many heavy Codex runs may share one sign-in is resolved in this order: a
+Studio value for that named host, else a Studio value for all hosts, else the
+host's own `RUNNER_CODEX_RUNS_PER_SIGN_IN`, else the recommendation (3,
+`ProviderProcessAdmission.RecommendedCodexRunsPerSignIn`). A Studio choice is
+stored centrally (next to the shared Claude limit) and the server always
+updates before runners: a runner adopts a changed value from its next poll,
+with no restart, by writing it into the `<CODEX_HOME>-sign-ins` pool folder so
+every process sharing that sign-in - coding runner, review runner,
+backend-hosted runs, and a worker already running - reads the same value on
+its next admission decision. Removing the Studio choice deletes that file and
+returns the host to its own variable or the recommendation. Lowering the
+limit ends no running work; it only blocks a new start until usage drops
+below the new limit, since all six physical places are always counted.
+
+The runner reports `codex-sign-in:<entry-number>` with `placesInUse` and
+`placeLimit`. Both counts must be present together on a Codex sign-in entry.
+`placeLimit` ranges from 1 through 6. The runner reports `busy` exactly when
+`placesInUse >= placeLimit`. Usage can exceed the limit while runs finish
+after a reduction. The server counts that entry as full.
+The server otherwise rejects malformed or
+contradictory counts before replacing the last report. Execution Hosts shows
+the count and enables renewal only at zero.
+`credentialHealth` reports `valid` or `invalid`. The `signal` is `busy` when
+full, `ok` when usable and `signed-out` when login is required. Older runners
+report one place implicitly. The host compares the selected credential before
+launch and after an authentication failure. If it changed, the worker retries
+once on the same entry. An unchanged credential is excluded until it changes.
+The runner logs the entry number and outcome.
+
+The backend sums places on valid entries. It counts active Codex coding and
+review leases and adds claims since the last report to reported occupancy.
+When all places are in use, the host can take the next eligible card. The
+waiting card keeps its position in Ready. A runner that advertises no
+`codex-sign-in:<entry-number>` capability keeps claiming as before. Workspace
+provider accounts use no subscription places. The rule is
+`CodexSignInAdmissionPolicy`.
+
+A claimed run can still find no free process slot (`codex-sign-in-busy`,
+`codex-sign-in-required` or `claude-parallel-cap`). Its lease heartbeat then
+carries `capacityWait` with the reason and the start time, and the card shows
+"Waiting for a free sign-in since ..." instead of a running state. A run whose
+first worker has waited for ten minutes ends without an agent process and
+releases its lease with outcome `provider-capacity-wait-expired`. The backend
+returns the card to its old position in Ready without using an attempt. The
+limit is the code constant `RunCapacityWaitReasons.MaximumWait`. Reviews and
+later workers of the same run wait without this limit.
+
+Claude heavy work has two limits, both with the reason `claude-parallel-cap`:
+
+1. The claim in Studio applies first (AGT-5225). A coding run or a review with
+   a Claude step is claimed only while fewer such leases than the shared limit
+   are live for the same Claude sign-in, over all hosts. The shared limit is six
+   until the Owner sets another value (see below). Studio reads the CLI from the
+   resolved route, after any fallback, and counts in the step that books the
+   lease, so two hosts cannot both take the last place. A refused card stays in
+   its lane and queue position. The scan continues, so a Codex card behind it is
+   still claimed. A coding card can be claimed at the next poll after a lease
+   ends or expires. The same review executor retries a refused review after one minute.
+2. The host applies second, when the claimed work starts a process (AGT-5130):
+   six slots per local sign-in home. This limit is fixed and applies with every
+   value of the shared limit, also with "No shared limit".
+
+The Owner sets the shared limit in the workspace settings under Quota and
+Guardrails, "Shared Claude limit", or with
+`PUT /api/cli/quota/claude-parallel-limit` (AGT-5482): a whole number from 1 to
+40, or no shared limit, which skips the count across hosts. It is stored as
+`claudeParallel.limit` in the model selection policy; a policy without the entry
+means six, and a stored `null` means no shared limit. The next claim uses a new
+value without a restart. Lowering it ends no run: new claims wait until the
+count is below the new value. The waiting reason names the value in force.
+See the [route reference](../../operations/operator-api.md#shared-claude-limit).
+
+The sign-in is the subscription digest the runner names in its quota claim. A
+host whose sign-in names no account counts together with every other Claude
+sign-in. This applies to a managed host with an environment token, to the
+backend's own local runs, and to every runner until its first quota claim after
+a backend restart. Only two different identified accounts are counted apart. A
+project with federated provider authentication uses its own credential and is
+not counted by the claim.
+
+The claim counts leases, not processes. One review lease counts once, although
+its Claude steps can run side by side, so review processes on several hosts can
+still exceed the shared limit together while each host stays within its own six. Batch gate
+claims run commands without a model CLI and take no place. Chat turns and
+one-shot model calls hold no such lease and are not counted by the claim. A lease taken
+before this rule was installed records no CLI and is not counted until it ends.
+The claims of the standalone Task Server do not apply the first limit.
+
+The independent chat safety brake is twenty turns. A chat turn that becomes
+heavy reserves an additional heavy-process count on its host while keeping its
+chat slot, so it never waits behind heavy work. The limits per host are code constants in
+`ProviderProcessAdmission`; `ClaudeParallelCap` applies the shared limit.

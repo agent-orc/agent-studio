@@ -1,0 +1,36 @@
+<section class="choice" aria-labelledby="round-setup-widgets" [attr.data-testid]="'round-setup-widgets-' + person().role.id">
+  <header class="head">
+    <h3 id="round-setup-widgets">{{ heading() }}</h3>
+    <button type="button" class="ask" data-testid="round-setup-ask-widget" (click)="ask()">Ask for a new widget</button>
+  </header>
+  @if (setup.board().state !== 'ready') {
+    <app-setup-part-note [state]="setup.board().state" (retry)="setup.retry('board')" />
+  } @else if (options().length) {
+    <p class="quiet">The skill picks from these, and Studio fills in the figures. You decide what may appear where: one widget on the overview, one to four in the report.</p>
+    <ul class="options">
+      @for (option of options(); track option.widget.id) {
+        <li class="option" [attr.data-testid]="'round-setup-widget-' + option.widget.id">
+          <h4>{{ option.widget.name }}</h4>
+          <p class="quiet">{{ option.widget.sentence }}</p>
+          <app-report-widget-tile class="preview" [widget]="option.widget" />
+          <div class="switches">
+            <label class="switch">
+              <input type="radio" [name]="'overview-' + person().role.id" [checked]="option.onOverview" [attr.data-testid]="'round-setup-overview-' + option.widget.id"
+                     [attr.aria-label]="'Overview: ' + option.widget.name" (change)="showOnOverview(option.widget.id)" />Overview</label>
+            <label class="switch" [class.switch--fixed]="option.fixed">
+              <input type="checkbox" [checked]="option.inReport" [disabled]="option.fixed" [attr.data-testid]="'round-setup-report-' + option.widget.id"
+                     [attr.aria-label]="'Report: ' + option.widget.name" (change)="toggleReport(option.widget.id)" />Report</label>
+          </div>
+        </li>
+      }
+    </ul>
+    @if (rule(); as words) { <p class="quiet" data-testid="round-setup-report-rule">{{ words }}</p> }
+    @if (failure(); as sentence) { <p class="problem" role="alert" data-testid="round-setup-choice-error">{{ sentence }}</p> }
+  } @else {
+    <p class="quiet">This role has no widgets yet.</p>
+  }
+  <p class="links">
+    <a class="btn" data-testid="round-setup-report-link" [href]="reportHref()">Open the report of {{ who() }}</a>
+    @if (lookHref(); as href) { <a class="link" data-testid="round-setup-look-link" [href]="href">Look and voice</a> }
+  </p>
+</section>

@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 using Xunit;
 using AgentStudio.TestSupport;
 
-namespace AgentStudio.Tests;
+namespace AgentStudio.Tests.Architecture;
 
 /// <summary>
 /// Enforces docs/system/architecture/backend-structure/styleguide.md §1+§2 so the structure migration
@@ -21,6 +21,7 @@ namespace AgentStudio.Tests;
 ///   start/stop/watchdog scripts match the process name).</item>
 /// </list>
 /// </summary>
+[Trait("Category", "Guard")]
 public class FeatureFolderBoundaryTests
 {
     /// <summary>Technical-role folder names forbidden below Features/ (any depth).</summary>

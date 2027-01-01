@@ -1,0 +1,43 @@
+@use '../../../../../../styles/mixins' as m;
+@use '../../../../../../styles/large-buttons' as large;
+
+@include m.action-buttons;
+@include large.large-buttons;
+
+:host { display: block; }
+
+.opening {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--studio-spacing-5);
+  margin-block-end: var(--studio-spacing-5);
+
+  .btn { flex: none; }
+}
+
+.opening__title {
+  margin: 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-mobile-title);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.opening__text {
+  margin: var(--studio-spacing-1) 0 0;
+  color: var(--studio-fg-muted);
+}
+
+// Below the tiles, like the question on the page of a member.
+.ask { margin-block-start: var(--studio-spacing-5); }
+
+@media (width < 768px) {
+  .opening {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--studio-spacing-4);
+  }
+}

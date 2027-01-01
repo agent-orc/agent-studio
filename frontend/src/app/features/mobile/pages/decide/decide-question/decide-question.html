@@ -1,0 +1,80 @@
+<div class="m-page" data-testid="decide-question">
+  <div class="m-top">
+    <button type="button" class="m-icon-button" aria-label="Back" data-testid="mobile-page-back" (click)="back()">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
+    </button>
+    <span data-testid="decide-place">{{ place() }}</span>
+    <app-mobile-header-actions />
+  </div>
+  @if (steps().length > 0) {
+    <div class="m-steps" aria-hidden="true">@for (step of steps(); track step.id) { <i [class.done]="step.done"></i> }</div>
+  }
+
+  @if (unsent(); as entry) {
+    <app-mobile-not-sent [message]="entry.message" [repeatable]="entry.repeatable" [busy]="locked()"
+                         [reasonId]="state() === 'ready' && !undo() ? 'decide-offline' : null" (retry)="retry(entry)" />
+  }
+  @switch (state()) {
+    @case ('ready') {
+      @if (question(); as question) {
+        @if (notice(); as notice) { <p class="m-card m-card--warning" role="alert" data-testid="decide-notice">{{ notice }}</p> }
+        <h1 #heading class="m-question" tabindex="-1" data-testid="decide-title">{{ question.title }}</h1>
+        @if (question.text) { <p data-testid="decide-text">{{ question.text }}</p> }
+        @if (question.undo) { <p class="decide-undo" data-testid="decide-can-undo">{{ question.undo }}</p> }
+        @if (question.agentWords; as words) {
+          <div class="decide-agent" data-testid="decide-agent-words">
+            <p>Reason in the words of {{ words.agent }}, not checked by Studio</p>
+            <blockquote>{{ words.reason }}</blockquote>
+            @if (words.warning) { <p>{{ words.warning }}</p> }
+          </div>
+        }
+        <app-mobile-decide-context [question]="question" [locked]="locked()" />
+        @if (question.kind === 'delivery' || question.item.ownerReason) { <app-mobile-decide-delivery [checks]="question.checks" [pictures]="question.pictures" /> }
+        @if (blocked(); as blocked) { <p class="m-card m-card--warning" data-testid="decide-blocked">{{ blocked }}</p> }
+        @if (question.kind !== 'elsewhere') { <app-mobile-decide-options [question]="question" [locked]="locked()" [(draft)]="draft" /> }
+        <app-mobile-decide-details [question]="question" />
+      }
+    }
+    @case ('done') { @if (done(); as sent) { <app-mobile-decide-done [answer]="sent" (changed)="change($event)" /> } }
+    @case ('gone') { <app-mobile-state kind="empty" message="This question is already answered." /> }
+    @default {
+      @if (state() === 'offline' && preview(); as item) {
+        <h1 class="m-question" data-testid="decide-title">{{ item.title }}</h1>
+        @if (item.shortText !== item.title) { <p data-testid="decide-text">{{ item.shortText }}</p> }
+      }
+      <app-mobile-state [kind]="$any(state())" (retry)="reload()" />
+    }
+  }
+</div>
+
+@if (undo(); as undo) {
+  <app-mobile-undo [message]="undo.message" [send]="undo.send" (undone)="this.undo.set(null)" />
+} @else if (state() === 'ready') {
+  <div class="m-actions">
+    @if (question()?.notice; as notice) { <p class="m-card m-card--warning decide-unseen" data-testid="decide-unseen">{{ notice }}</p> }
+    @if (question()?.kind === 'elsewhere') {
+      <a class="btn btn--primary" [href]="page().href" data-testid="decide-full-studio">{{ page().name }}</a>
+    } @else {
+      <button type="button" class="btn btn--primary" data-testid="decide-answer" [disabled]="!canAnswer()"
+              [attr.aria-describedby]="offline() ? 'decide-offline' : null"
+              [appPendingButton]="busy()" pendingLabel="Sending…" (click)="answer()">{{ action() }}</button>
+      @if (offline()) { <p class="m-meta" id="decide-offline" data-testid="decide-offline">{{ offlineReason }}</p> }
+    }
+    <button type="button" class="btn btn--ghost" data-testid="decide-later" [disabled]="busy()" (click)="later()">Later</button>
+  </div>
+} @else if (state() === 'done') {
+  <div class="m-actions">
+    <button type="button" class="btn btn--primary" data-testid="decide-next" (click)="later()">{{ next() ? 'Next question' : 'Done' }}</button>
+    @if (next()) { <button type="button" class="btn btn--ghost" data-testid="decide-stop" (click)="back()">Stop here</button> }
+  </div>
+} @else if (state() === 'gone') {
+  <div class="m-actions"><button type="button" class="btn btn--primary" data-testid="decide-next" (click)="later()">Next</button></div>
+}
+
+<app-mobile-sheet #factorSheet label="Second factor" [open]="!!factor()" (openChange)="factorClosed($event)">
+  @if (factor(); as waiting) {
+    <h2 class="m-question">Confirm it is you</h2>
+    <p>This answer needs your second factor. It is sent right after that.</p>
+    <app-owner-step-up class="decide-factor" [purpose]="waiting.target" codeLabel="Confirm" inputTestId="decide-factor-code" (verified)="verified()" />
+  }
+</app-mobile-sheet>

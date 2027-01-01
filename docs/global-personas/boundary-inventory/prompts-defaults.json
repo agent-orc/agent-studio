@@ -910,7 +910,7 @@
     {
       "id": "PRO-56",
       "files": [
-        "backend/Policies/personas/steering.persona.json:26-36"
+        "backend/Policies/team-members/steering.team-member.json:26-36"
       ],
       "decision": "Steering carries a fixed shipped cadence and weekly work budget.",
       "assumes": "tuned number",
@@ -925,7 +925,7 @@
     {
       "id": "PRO-57",
       "files": [
-        "backend/Policies/personas/line-guardian.role.v1.json:8-17"
+        "backend/Policies/team-members/line-guardian.role.v1.json:8-17"
       ],
       "decision": "The Line Guardian ships in shadow mode with a fixed observation period and incident budget.",
       "assumes": "tuned number",
@@ -940,7 +940,7 @@
     {
       "id": "PRO-58",
       "files": [
-        "backend/Policies/personas/dispatcher.role.v1.json:5-23"
+        "backend/Policies/team-members/dispatcher.role.v1.json:5-23"
       ],
       "decision": "The Dispatcher ships with a fixed attributed-conflict floor and selection brief.",
       "assumes": "tuned number",
@@ -955,7 +955,7 @@
     {
       "id": "PRO-59",
       "files": [
-        "backend/Policies/personas/quality-lead.persona.json:19-66"
+        "backend/Policies/team-members/quality-lead.team-member.json:19-66"
       ],
       "decision": "The Quality lead descriptor prescribes review signal weights, triggers, cadence and spend.",
       "assumes": "tuned number",
@@ -970,7 +970,7 @@
     {
       "id": "PRO-60",
       "files": [
-        "backend/Policies/personas/documentation-editor.persona.json:8-64"
+        "backend/Policies/team-members/documentation-editor.team-member.json:8-64"
       ],
       "decision": "The documentation role assumes Studio index rows and designated topics, with fixed audit and spend defaults.",
       "assumes": "tuned number",
@@ -985,7 +985,7 @@
     {
       "id": "PRO-61",
       "files": [
-        "backend/Policies/personas/improvement-scout.persona.json:8-26"
+        "backend/Policies/team-members/improvement-scout.team-member.json:8-26"
       ],
       "decision": "Improvement Scout prescribes Studio evidence areas, trigger events and recurring investigation limits.",
       "assumes": "tuned number",
@@ -1456,9 +1456,9 @@
     {
       "id": "PRO-89",
       "files": [
-        "backend/Policies/personas/steering.persona.json:8-27",
-        "backend/Policies/personas/steering.role.v1.json:5-8",
-        "backend/Features/Personas/SteeringPolicy.cs:122-139"
+        "backend/Policies/team-members/steering.team-member.json:8-27",
+        "backend/Policies/team-members/steering.role.v1.json:5-8",
+        "backend/Features/TeamMembers/SteeringPolicy.cs:122-139"
       ],
       "decision": "The shipped Steering role prescribes project scope, evidence sources and a model route.",
       "assumes": "team habit",
@@ -2086,7 +2086,7 @@
     {
       "id": "PRO-128",
       "files": [
-        "backend/Policies/personas/design-lead.persona.json:8-21"
+        "backend/Policies/team-members/design-lead.team-member.json:8-21"
       ],
       "decision": "The design lead role assumes a two-theme Studio design policy and frontend review sources.",
       "assumes": "team habit",
@@ -2101,7 +2101,7 @@
     {
       "id": "PRO-129",
       "files": [
-        "backend/Policies/personas/product-manager.persona.json:8-19"
+        "backend/Policies/team-members/product-manager.team-member.json:8-19"
       ],
       "decision": "The product manager role assumes a Studio roadmap and Dossier decisions process.",
       "assumes": "team habit",

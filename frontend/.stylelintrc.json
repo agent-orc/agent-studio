@@ -82,12 +82,30 @@
     },
     {
       "comment": "These views use central colour and spacing tokens.",
-      "files": ["src/app/features/project-detail/components/isolated-tests/*.scss",
+      "files": ["src/app/features/project-detail/components/isolated-tests/**/*.scss",
                 "src/app/features/project-detail/components/workload-trust-settings/*.scss",
+                "src/app/features/project-detail/components/acceptance-rail-settings/*.scss",
                 "src/app/features/operator-attention/decision-*/*.scss",
-                "src/app/features/persona-team/goals-view/*.scss",
-                "src/app/features/persona-team/goal-card/*.scss",
-                "src/app/features/project-detail/components/dossier-goal-links/*.scss"],
+                "src/app/features/team-member-team/goals-view/*.scss",
+                "src/app/features/team-member-team/goal-card/*.scss",
+                "src/app/features/team-member-team/_team-editor-controls.scss",
+                "src/app/features/team-member-team/team-editor*/*.scss",
+                "src/app/features/team-member-team/team-manage/*.scss",
+                "src/app/features/project-detail/components/dossier-goal-links/*.scss",
+                "src/app/features/mobile/pages/team/team-archive/*.scss",
+                "src/app/features/work-area/**/*.scss",
+                "src/app/features/run-area/**/*.scss",
+                "src/app/features/progress-story/**/*.scss",
+                "src/app/features/bench-board/**/*.scss",
+                "src/app/features/journal/**/*.scss",
+                "src/app/features/operator-attention/decisions-area/*.scss",
+                "src/app/features/board/components/board-headline/*.scss",
+                "src/app/features/board/components/board-task-list/*.scss",
+                "src/app/features/board/components/task-card-lane-facts/*.scss",
+                "src/app/features/board/components/_card-link.scss",
+                "src/app/features/board/components/release-wait-link/*.scss",
+                "src/app/features/board/components/runner-access-link/*.scss",
+                "src/styles/_work-panel.scss"],
       "rules": {
         "color-no-hex": true,
         "color-named": "never",
@@ -150,6 +168,7 @@
         "src/app/features/board/components/task-card/task-card.component.scss",
         "src/app/components/card-waiting-line/card-waiting-line.scss",
         "src/app/features/board/components/task-column/task-column.scss",
+        "src/app/features/shell/components/collector-telemetry/collector-telemetry.scss",
         "src/app/features/project-detail/components/integration-conflicts/integration-conflicts.scss",
         "src/app/features/project-detail/components/project-proposals-panel/project-proposals-panel.component.scss",
         "src/app/features/cli/components/cli-admin-panel/cli-admin-panel.scss",
@@ -173,6 +192,7 @@
         "src/app/features/orchestrator/components/prompt-admin-panel/prompt-admin-panel.component.scss",
         "src/app/features/project-chat/components/project-chat-list/project-chat-list.component.scss",
         "src/app/features/project-chat/components/project-chat-rail/project-chat-rail.component.scss",
+        "src/app/features/shell/components/workspace-overlays/all-projects/**/*.scss",
         "src/app/features/shell/components/workspace-overlays-host/workspace-overlays-host.component.scss",
         "src/app/features/project-detail/components/analysis-report-drilldown/analysis-report-drilldown.scss",
         "src/app/features/project-detail/components/autonomy-slider/autonomy-slider.scss",
@@ -217,6 +237,7 @@
     {
       "comment": "Scoped spacing-token enforcement for the lane rail and new components. Padding/margin/gap must source --studio-spacing-* tokens. If a raw value is structurally necessary, use a targeted disable with rationale.",
       "files": [
+        "src/app/features/project-detail/components/deploy-class-settings/deploy-class-settings.scss",
         "src/app/features/cli/components/routing-cost-preview/routing-cost-preview.component.scss",
         "src/app/features/cli/components/economy-routing-preview/economy-routing-preview.component.scss",
         "src/app/features/task-detail/components/prompt-pane/overview-pane/card-pin-mode/card-pin-mode.component.scss",
@@ -325,6 +346,8 @@
         "src/app/features/project-detail/components/project-style-guides-panel/project-style-guides-panel.scss",
         "src/app/features/project-detail/components/project-pipeline-panel/pipeline-step-execution/pipeline-step-execution.component.scss",
         "src/app/features/project-detail/components/project-graph/project-graph.component.scss",
+        "src/app/features/project-detail/components/project-test-runs-panel/coverage-tab/coverage-tab.scss",
+        "src/app/features/project-detail/components/project-test-runs-panel/finding-row/finding-row.scss",
         "src/app/features/project-detail/components/project-test-runs-panel/project-test-runs-panel.scss",
         "src/app/features/orchestrator/components/prompt-admin-landing/prompt-admin-landing.component.scss",
         "src/app/features/orchestrator/components/prompt-call-telemetry/prompt-call-telemetry.component.scss",
@@ -370,6 +393,7 @@
         "src/app/features/task-detail/components/watchdog-receipt/watchdog-receipt.component.scss",
         "src/app/features/task-detail/components/concept-dossier-notice/concept-dossier-notice.component.scss",
         "src/app/features/task-detail/components/decision-card-panel/decision-card-panel.component.scss",
+        "src/app/features/decision-records/decision-override-form/decision-override-form.component.scss",
         "src/app/features/task-detail/components/decision-blocked-notice/decision-blocked-notice.component.scss",
         "src/app/features/board/components/task-card-decision-chips/task-card-decision-chips.component.scss",
         "src/app/features/quota/components/task-card-quota-notice/task-card-quota-notice.scss",
@@ -384,6 +408,7 @@
         "src/app/features/task-detail/components/prompt-pane/pipeline-step-toggle/pipeline-step-toggle.component.scss",
         "src/app/features/task-detail/components/protocol-pane/run-timeline/review-attempt-history/review-attempt-history.component.scss",
         "src/app/features/task-detail/components/protocol-pane/previous-results-control/previous-results-control.component.scss",
+        "src/app/features/project-detail/components/code-quality/**/*.scss",
         "src/app/features/test-evidence/components/test-evidence-status/test-evidence-status.component.scss",
         "src/app/features/deployments/components/card-environment-badges/card-environment-badges.scss",
         "src/app/features/structure/structure-view/structure-view.component.scss",
@@ -401,7 +426,7 @@
         "src/app/features/board/components/task-column/_task-column-drop-zone.scss",
         "src/app/features/board/components/board-group-switcher/board-group-switcher.scss",
         "src/app/features/project-detail/components/rollback-offer/rollback-offer.scss",
-        "src/app/features/persona-team/persona-report-card/persona-report-card.scss"
+        "src/app/features/team-member-team/team-member-report-card/team-member-report-card.scss"
       ],
       "rules": {
         "color-no-hex": null,
@@ -433,8 +458,12 @@
       }
     },
     {
-      "comment": "Environment surfaces enforce spacing and type tokens.",
-      "files": ["src/app/features/remote-hosts/**/*.scss"],
+      "comment": "Environment and Departments surfaces enforce spacing and type tokens.",
+      "files": [
+        "src/app/features/remote-hosts/**/*.scss",
+        "src/app/features/team-member-team/departments-view/departments-view.scss",
+        "src/app/features/team-member-team/department-series/department-series.scss"
+      ],
       "rules": {
         "declaration-property-value-allowed-list": {
           "font-size": ["/^var\\(--studio-font-size-(sm|md|lg|xl|2xl)\\)$/"]
@@ -477,6 +506,7 @@
       "files": [
         "src/app/components/chip/*.scss",
         "src/app/features/project-detail/components/document-state-menu/*.scss",
+        "src/app/features/orchestrator/components/chat-view/*.scss",
         "src/app/components/data-grid/*.scss",
         "src/app/components/detail-layout/*.scss",
         "src/app/components/inline-confirm/*.scss",
@@ -515,8 +545,8 @@
       }
     },
     {
-      "comment": "Task move refusal and Studio releases use semantic theme and spacing tokens.",
-      "files": ["src/app/_move-refusal.scss", "src/app/features/studio-releases/studio-releases.component.scss"],
+      "comment": "Task move refusal, Studio releases and the team member profile use semantic theme and spacing tokens.",
+      "files": ["src/app/_move-refusal.scss", "src/app/features/studio-releases/studio-releases.component.scss", "src/app/features/team-member-team/team-member-profile/team-member-profile.scss"],
       "rules": {
         "color-no-hex": true,
         "scale-unlimited/declaration-strict-value": [

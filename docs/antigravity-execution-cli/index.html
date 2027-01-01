@@ -1,0 +1,1072 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Antigravity CLI agy as third execution CLI | Dossier</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+  <style>
+    /* Page-specific: label column of the cost chart. */
+    .stack-label { font-size: 0.82rem; }
+  </style>
+</head>
+<body>
+<header class="doc-band" id="top">
+  <h1>agy can run on every Linux host type as a third execution CLI, and the Studio should sign it in through a Google Cloud project rather than per-host Google accounts</h1>
+  <p class="lede">Proposal: pin one agy release from Google's versioned Linux tarball with self-update off. Launch it through a new CodingAgentRunner descriptor in print mode with stream-json. Sign hosts in with Application Default Credentials of a Studio-owned Google Cloud project, price its token usage with the TokenEconomy catalog the Studio already uses, and open it in stages: one-shots and non-blocking review aspects first, coding after a measured cohort, chat last. The stored CLI type stays <code>gemini</code>. Fifteen cards of one to three hours each deliver it; the first needs no decision.</p>
+  <p class="meta"><span><b>Updated</b> <time datetime="2026-12-13">13 December 2026</time></span><span><b>Sources</b> Antigravity docs, terms and changelog read 13 Dec 2026; TokenEconomy 0.3.9 source snapshots of 16 Oct 2026; Studio code at 413e7b44e3; owner probe of 13 Dec 2026</span><span><b>Card</b> AGT-5013</span><span><b>Status</b> decision-pending</span><span><b>Phase</b> decision-ready</span></p>
+  <ul class="figures" aria-label="Key figures">
+    <li class="figure"><b>0 of 4</b><span>Linux host images install agy today; the API image still installs the unused npm Gemini CLI 0.39.1</span></li>
+    <li class="figure"><b>1.5.30</b><span>current agy release (12 Dec 2026); the owner's Windows machine runs 1.4.0 (16 Oct)</span></li>
+    <li class="figure"><b>7,739</b><span>input tokens for a one-word print-mode answer in the owner's probe</span></li>
+    <li class="figure"><b>10</b><span>places in backend, Task Server and runner that accept only Claude or Codex</span></li>
+    <li class="figure"><b>7</b><span>open decisions, each with a recommended option</span></li>
+  </ul>
+  <nav class="jump" aria-label="Sections">
+    <a href="#hosts">Hosts</a>
+    <a href="#sign-in">Sign-in</a>
+    <a href="#launcher">Launcher</a>
+    <a href="#models">Models and price</a>
+    <a href="#steps">Steps</a>
+    <a href="#alternatives">Alternatives</a>
+    <a href="#recommendation">Recommendation</a>
+    <a href="#evidence">Evidence</a>
+    <a href="#open-decisions">Open decisions</a>
+    <a href="#implementation">Implementation</a>
+  </nav>
+</header>
+<main>
+  <section id="hosts">
+    <h2>Hosts and installation</h2>
+    <p class="section-lede">Google ships agy for 64-bit Linux in glibc and musl builds. It documents no version pin, no minimum glibc and no container guidance. A versioned tarball with a checksum gives a reproducible pin.</p>
+    <p>Today <code>CliTypes.Gemini</code> runs only on the local Windows installation, through CodingAgentRunner's <code>antigravity</code> descriptor, which calls <code>agentapi</code>. Every remote path refuses it: <code>runner/CliSelection.cs</code> accepts only Claude and Codex, <code>HostCliSpawnGuard</code> blocks CLI spawns in the networked API, and <code>QuotaService</code> returns "Gemini subscription quota is not available from execution hosts".</p>
+
+    <figure data-ref="T1 Host types and the agy plan">
+      <table>
+        <caption>Host types, how CLIs reach them today, and how agy would arrive. Versions as of 13 December 2026.</caption>
+        <thead><tr><th class="id">ID</th><th>Host type</th><th>CLIs today</th><th>agy today</th><th>Plan</th><th>Card</th></tr></thead>
+        <tbody>
+          <tr><td class="id">H1</td><th scope="row">runner-01 Coding and Review</th><td><span>Host-owned <code>agent-runner-deploy update-clis 0.172.0 2.1.332</code></span></td><td><span><span class="badge bad">absent</span></span></td><td><span>Optional <code>agy=&lt;version&gt;</code> argument; units set <code>AGY_CLI_DISABLE_AUTO_UPDATE=true</code></span></td><td><span><code>agy-linux-hosts</code></span></td></tr>
+          <tr><td class="id">H2</td><th scope="row">KORI review containers <code>kori-review</code>, <code>-2</code>, <code>-3</code></th><td><span>Dockerfile generated by <code>deploy/networked/remote_host.py</code></span></td><td><span><span class="badge bad">absent</span></span></td><td><span>Pinned tarball and checksum in the generated recipe</span></td><td><span><code>agy-images</code></span></td></tr>
+          <tr><td class="id">H3</td><th scope="row">Work containers</th><td><span><code>deploy/work-container/Dockerfile</code>, digest in <code>RoleImageManifest.cs</code></span></td><td><span><span class="badge bad">absent</span></span></td><td><span>Pinned tarball, self-update off</span></td><td><span><code>agy-images</code></span></td></tr>
+          <tr><td class="id">H4</td><th scope="row">Distributed runner image</th><td><span><code>runner/Dockerfile</code></span></td><td><span><span class="badge bad">absent</span></span></td><td><span>Pinned tarball, self-update off</span></td><td><span><code>agy-images</code></span></td></tr>
+          <tr><td class="id">H5</td><th scope="row">API container</th><td><span><code>backend/Dockerfile</code> installs Codex, Claude and <code>@google/gemini-cli</code> 0.39.1</span></td><td><span><span class="badge bad">absent</span></span></td><td><span>Remove the npm Gemini CLI; no agy, because the networked API spawns no CLI</span></td><td><span><code>retire-gemini-cli</code></span></td></tr>
+          <tr><td class="id">H6</td><th scope="row">Local Windows installation</th><td><span><code>agentapi</code> through the CAR <code>antigravity</code> descriptor</span></td><td><span><span class="badge warn">1.4.0</span> installed, not used by the Studio</span></td><td><span>Keep agentapi until the launcher switch, then agy through <code>install.ps1</code> or winget</span></td><td><span><code>agy-car-adoption</code></span></td></tr>
+        </tbody>
+      </table>
+    </figure>
+
+    <h3>What Google documents</h3>
+    <figure data-ref="T2 Linux installation facts">
+      <table>
+        <caption>Installation, pinning and update facts with their documentation status. Green: documented by Google. Amber: third-party or inferred. Red: not documented.</caption>
+        <thead><tr><th class="id">ID</th><th>Question</th><th>Finding</th><th>Status</th><th>Source</th></tr></thead>
+        <tbody>
+          <tr><td class="id">L1</td><th scope="row">Linux x64, glibc</th><td><span>Build <code>cli_linux_x64.tar.gz</code>; manifest <code>linux_amd64</code> names 1.5.30</span></td><td><span><span class="badge good">Documented</span></span></td><td><span><a href="https://antigravity.google/cli/install.sh">install.sh</a>, update manifest</span></td></tr>
+          <tr><td class="id">L2</td><th scope="row">Linux x64, musl</th><td><span>Build <code>cli_linux_x64_musl.tar.gz</code>; the script selects it when it detects musl</span></td><td><span><span class="badge good">Documented</span></span></td><td><span>install.sh, manifest <code>linux_amd64_musl</code></span></td></tr>
+          <tr><td class="id">L3</td><th scope="row">arm64</th><td><span>The script accepts <code>arm64|aarch64</code>; "supports 64-bit Windows, macOS, and Linux"</span></td><td><span><span class="badge good">Documented</span></span></td><td><span>install.sh</span></td></tr>
+          <tr><td class="id">L4</td><th scope="row">Minimum glibc, distributions, Docker</th><td><span>No statement for the CLI; the glibc requirement on the docs site is for the IDE</span></td><td><span><span class="badge bad">Not documented</span></span></td><td><span><a href="https://antigravity.google/docs/cli/overview">CLI overview</a></span></td></tr>
+          <tr><td class="id">L5</td><th scope="row">Install method</th><td><span><code>curl -fsSL https://antigravity.google/cli/install.sh | bash</code> to <code>~/.local/bin/agy</code>; options only <code>--dir</code>; SHA-512 check; then <code>agy install</code></span></td><td><span><span class="badge good">Documented</span></span></td><td><span><a href="https://antigravity.google/docs/getting-started?tab=cli">Get started</a></span></td></tr>
+          <tr><td class="id">L6</td><th scope="row">Version pin</th><td><span>None. Versioned tarballs live at <code>antigravity-public/antigravity-cli/&lt;version&gt;-&lt;buildid&gt;/linux-x64/</code>; the build id is only in the manifest</span></td><td><span><span class="badge warn">Inferred</span></span></td><td><span>install.sh and manifest</span></td></tr>
+          <tr><td class="id">L7</td><th scope="row">npm, apt, deb</th><td><span>No package found; winget <code>Google.AntigravityCLI</code> and Chocolatey <code>antigravity-cli</code> carry versions on Windows</span></td><td><span><span class="badge warn">Third-party</span></span></td><td><span>wingetly.io, community.chocolatey.org</span></td></tr>
+          <tr><td class="id">L8</td><th scope="row">Self-update</th><td><span>"automatically self-updates in the background during regular runs"; off with <code>AGY_CLI_DISABLE_AUTO_UPDATE=true</code>; lock <code>~/.gemini/antigravity-cli/updater/update.lock</code>, 15-minute debounce</span></td><td><span><span class="badge good">Documented</span></span></td><td><span><a href="https://antigravity.google/docs/cli/troubleshooting/">Troubleshooting</a></span></td></tr>
+          <tr><td class="id">L9</td><th scope="row"><code>agy update</code></th><td><span>"updates the CLI"; no channel or version argument described</span></td><td><span><span class="badge bad">Not documented</span></span></td><td><span><a href="https://antigravity.google/docs/cli/reference/">CLI reference</a></span></td></tr>
+          <tr><td class="id">L10</td><th scope="row">Sandbox in containers</th><td><span>Unavailable on "Linux hosts and some containers that block unprivileged user namespaces"; since 1.4.4 the flag then has no effect</span></td><td><span><span class="badge good">Documented</span></span></td><td><span><a href="https://antigravity.google/docs/cli/sandbox/">Sandbox</a></span></td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <p>Pinning works the way the Studio already pins Codex and Claude. Card <code>agy-release-pin</code> resolves the build id from the manifest once and commits version, URL and SHA-512 to <code>deploy/agy/agy-release.json</code>. Images and the <code>update-clis</code> helper install exactly that tarball and set <code>AGY_CLI_DISABLE_AUTO_UPDATE=true</code>. Upgrades then go through the operator's <strong>Update CLIs</strong> action like every other CLI. The owner's Windows machine still reports 1.4.0 while 1.5.30 is current. That suggests its self-update is not running, but this is not verified.</p>
+  </section>
+
+  <section id="sign-in">
+    <h2>Host sign-in</h2>
+    <p class="section-lede">A personal Google sign-in lives in the OS keyring and needs a paste-back code on each host. Application Default Credentials are a file and fall under the Google Cloud terms. Only ADC offers Claude models.</p>
+
+    <figure data-ref="T3 Sign-in options compared">
+      <table>
+        <caption>Sign-in options for execution hosts. Prices in USD; per-token prices per million tokens, input and output.</caption>
+        <thead><tr><th class="id">ID</th><th>Option</th><th>Headless flow</th><th>Where the credential lives</th><th>Containers</th><th>Terms</th><th>Cost</th><th>Quota view</th></tr></thead>
+        <tbody>
+          <tr><td class="id">S1</td><th scope="row">Per-host Google account (AI Pro or Ultra)</th><td><span><code>agy login --no-browser</code> prints a URL; the operator signs in elsewhere and pastes a code back. No device code.</span></td><td><span>OS keyring; headless Linux needs a D-Bus session and a keyring daemon; no file fallback documented</span></td><td><span><span class="badge bad">keyring daemon per container</span></span></td><td><span>Antigravity consumer terms, see T4</span></td><td><span>AI Pro 19.99 per month; Ultra 100 (5x) or 200 (20x) per account</span></td><td><span>Five-hour and weekly windows, numbers unpublished; <code>agy usage --json</code> since 1.5.22</span></td></tr>
+          <tr><td class="id">S2</td><th scope="row">ADC with a service account of a Studio-owned Google Cloud project</th><td><span>None needed; <code>AGY_ADC_AUTH=true</code> plus a mounted key</span></td><td><span>Key file mounted as a host secret</span></td><td><span><span class="badge good">secret mount</span></span></td><td><span>Google Cloud terms "accepted or signed by your administrator"</span></td><td><span>Metered: Gemini 3.8 Flash 0.75 and 3.75 until 31 Dec 2026; Claude Sonnet 5.5 2 and 10</span></td><td><span>Cloud project quotas and billing; no subscription window</span></td></tr>
+          <tr><td class="id">S3</td><th scope="row">ADC with user credentials</th><td><span><code>gcloud auth application-default login --project &lt;id&gt;</code> once per host, browser on another machine</span></td><td><span><code>~/.config/gcloud/application_default_credentials.json</code></span></td><td><span><span class="badge warn">file, tied to a person</span></span></td><td><span>Google Cloud terms</span></td><td><span>Metered, as S2</span></td><td><span>As S2</span></td></tr>
+          <tr><td class="id">S4</td><th scope="row">Gemini API key</th><td><span><code>modelProvider: "gemini"</code> in settings plus <code>GEMINI_API_KEY</code>; the variable alone "has no effect"</span></td><td><span>Environment or settings file</span></td><td><span><span class="badge good">secret mount</span></span></td><td><span>Gemini API terms</span></td><td><span>Metered Gemini API prices</span></td><td><span>No <code>agy usage</code> with an API key</span></td></tr>
+        </tbody>
+      </table>
+    </figure>
+
+    <h3>What the provider terms say</h3>
+    <p>The Studio runs agy unmodified as a child process in a worktree. That is the case the current terms permit. The Studio's one-shots, though, send a bounded prompt and read one answer, which comes close to the prohibited "raw model proxy". The terms also changed between the October snapshot and today.</p>
+    <figure data-ref="T4 Terms quotes by date">
+      <table>
+        <caption>Quotes on running agy from an own orchestrator. The 16 October rows are the verbatim excerpts TokenEconomy 0.3.9 stores with a page hash. The 13 December rows were read through a fetch tool that summarises and caps quotes at 125 characters; verify them verbatim before going live.</caption>
+        <thead><tr><th class="id">ID</th><th>Read on</th><th>Source</th><th>Quote</th><th>Effect for the Studio</th></tr></thead>
+        <tbody>
+          <tr><td class="id">Q1</td><td><span>16 Oct 2026</span></td><td><span><a href="https://antigravity.google/docs/faq/">Antigravity FAQ</a></span></td><td><span>"Antigravity CLI headless mode (<code>agy -p</code>) is intended for direct scripting and CI workflows."</span></td><td><span><span class="badge good">permits</span> print mode in automation</span></td></tr>
+          <tr><td class="id">Q2</td><td><span>16 Oct 2026</span></td><td><span>Antigravity FAQ</span></td><td><span>"Wrapping <code>agy</code> inside third-party coding agents or applications, or automating account rotation, is not supported under consumer plans."</span></td><td><span><span class="badge bad">excludes</span> S1 for the Studio at that date</span></td></tr>
+          <tr><td class="id">Q3</td><td><span>16 Oct 2026</span></td><td><span><a href="https://antigravity.google/terms/">Antigravity Additional Terms</a></span></td><td><span>"Using third party software, tools, or services to access the Service (e.g. using OpenClaw with Antigravity OAuth) is a breach of this Agreement."</span></td><td><span><span class="badge bad">excludes</span> using the OAuth token outside agy</span></td></tr>
+          <tr><td class="id">Q4</td><td><span>13 Dec 2026</span></td><td><span>Antigravity Additional Terms, section 6</span></td><td><span>Permitted: "running the unmodified Antigravity harness through its supported interfaces", "calling it as a tool or subagent from another harness", "using the Antigravity CLI in headless mode".</span></td><td><span><span class="badge good">permits</span> coding and review runs</span></td></tr>
+          <tr><td class="id">Q5</td><td><span>13 Dec 2026</span></td><td><span>Antigravity Additional Terms, section 6</span></td><td><span>Prohibited: "repurposing the Antigravity harness to act as a raw model proxy for an external agent loop or inference backend"; "sharing, pooling, or reselling individual entitlements across multiple users".</span></td><td><span><span class="badge warn">risk</span> for one-shots and team members under S1</span></td></tr>
+          <tr><td class="id">Q6</td><td><span>13 Dec 2026</span></td><td><span>Antigravity Additional Terms</span></td><td><span>Violations lead to "suspension of your Antigravity access with an appeal path for re-enablement".</span></td><td><span>Loss of the owner's personal access under S1</span></td></tr>
+          <tr><td class="id">Q7</td><td><span>13 Dec 2026</span></td><td><span>Antigravity Additional Terms</span></td><td><span>Cloud users are "subject to the terms of use accepted or signed by your administrator".</span></td><td><span>S2 and S3 follow the Google Cloud agreement</span></td></tr>
+          <tr><td class="id">Q8</td><td><span>13 Dec 2026</span></td><td><span>Antigravity FAQ</span></td><td><span>For non-Ultra users the FAQ points to "a Gemini API key from Google AI Studio or Gemini Enterprise Agent Platform".</span></td><td><span>Google itself points automation to metered access</span></td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <p>The Codex sign-in on Execution Hosts (<code>docs/operations/setup/cli-relogin-runbook.md</code>, section 2) is a device-code flow. The runner starts <code>codex login --device-auth</code>, the owner enters the code, and the credential stays on the host. agy has no device code. Its <code>--no-browser</code> flow wants the code pasted back into the running process, and the result lands in a keyring that containers do not have. A Studio dialog for S1 would therefore need a stdin relay and a keyring daemon in every image. ADC needs neither. The host reads a mounted key, and <code>agy login --status</code> (exit 0 or 1, since 1.5.28) gives the probe.</p>
+  </section>
+
+  <section id="launcher">
+    <h2>Launcher and events</h2>
+    <p class="section-lede">Print mode with stream-json is Google's documented headless contract. It carries effort, model, permission mode and resume. The agentapi path carries none of these and reports no token usage.</p>
+
+    <figure data-ref="F1 Launch path with the proposed agy descriptor">
+      <div class="diagram-wrap">
+        <svg class="diagram" viewBox="0 0 1000 310" role="img" aria-labelledby="launch-title launch-desc">
+          <title id="launch-title">Launch path with the proposed agy descriptor</title>
+          <desc id="launch-desc">Studio step routing sends a gemini job to the runner, which calls the CodingAgentRunner agy descriptor. The descriptor starts agy in print mode with the prompt on stdin; agy writes stream-json events that the AgyEventAdapter maps to run events, which return to the runner. The agentapi descriptor stays for the local Windows installation.</desc>
+          <defs>
+            <marker id="launch-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker>
+          </defs>
+          <g class="edge" data-edge="routing runner"><path d="M170,72 L248,72" marker-end="url(#launch-arrow)"/><text x="209" y="60" text-anchor="middle">job</text></g>
+          <g class="edge" data-edge="runner descriptor"><path d="M410,72 L488,72" marker-end="url(#launch-arrow)"/><text x="449" y="60" text-anchor="middle">options</text></g>
+          <g class="edge" data-edge="descriptor agy"><path d="M660,72 L738,72" marker-end="url(#launch-arrow)"/><text x="699" y="60" text-anchor="middle">stdin</text></g>
+          <g class="edge" data-edge="agy adapter"><path d="M840,104 L840,198" marker-end="url(#launch-arrow)"/><text x="850" y="156">stream-json</text></g>
+          <g class="edge" data-edge="adapter runner"><path d="M840,262 L840,290 L330,290 L330,106" marker-end="url(#launch-arrow)"/><text x="585" y="284" text-anchor="middle">CliRunEvent</text></g>
+          <g class="edge" data-edge="descriptor agentapi"><path d="M575,104 L575,198" marker-end="url(#launch-arrow)"/><text x="585" y="156">local Windows only</text></g>
+          <g class="node c1" data-node="routing" tabindex="0"><rect x="10" y="40" width="160" height="64" rx="10"/><text x="24" y="68">Step routing</text><text class="sub" x="24" y="88">CLI type gemini</text></g>
+          <g class="node c1" data-node="runner" tabindex="0"><rect x="250" y="40" width="160" height="64" rx="10"/><text x="264" y="68">Runner</text><text class="sub" x="264" y="88">mode, effort, model</text></g>
+          <g class="node c7" data-node="descriptor" tabindex="0"><rect x="490" y="40" width="170" height="64" rx="10"/><text x="504" y="68">CAR agy descriptor</text><text class="sub" x="504" y="88">argv, stop, resume</text></g>
+          <g class="node c3" data-node="agy" tabindex="0"><rect x="740" y="40" width="200" height="64" rx="10"/><text x="754" y="68">agy -p</text><text class="sub" x="754" y="88">ADC, Gemini model</text></g>
+          <g class="node c7" data-node="adapter" tabindex="0"><rect x="740" y="200" width="200" height="62" rx="10"/><text x="754" y="226">AgyEventAdapter</text><text class="sub" x="754" y="246">init, step_update, result</text></g>
+          <g class="node c8" data-node="agentapi" tabindex="0"><rect x="490" y="200" width="170" height="62" rx="10"/><text x="504" y="226">CAR antigravity</text><text class="sub" x="504" y="246">agentapi, kept</text></g>
+        </svg>
+      </div>
+      <figcaption><b>F1 &middot; Launch path with the proposed agy descriptor.</b> Blue: Studio-owned. Violet: CodingAgentRunner library, new in card <code>car-agy-descriptor</code>. Green: Google's agy process. Grey: the existing agentapi descriptor, kept for the local Windows installation. Hover or focus a box to highlight its connections.</figcaption>
+    </figure>
+
+    <figure data-ref="T5 agentapi and agy print mode compared">
+      <table>
+        <caption>The two launchers against what a Studio run needs.</caption>
+        <thead><tr><th class="id">ID</th><th>Need</th><th>agentapi (today, CAR <code>antigravity</code>)</th><th>agy print mode (proposed, CAR <code>agy</code>)</th></tr></thead>
+        <tbody>
+          <tr><td class="id">K1</td><th scope="row">New run</th><td><span><code>agentapi new-conversation --model=&lt;tier&gt; "&lt;prompt&gt;"</code>, prompt in argv</span></td><td><span><code>agy -p --input-format stream-json --output-format stream-json</code>, prompt as one stdin event, stdin closed</span></td></tr>
+          <tr><td class="id">K2</td><th scope="row">Resume</th><td><span><code>send-message &lt;uuid&gt;</code></span></td><td><span><code>--conversation &lt;id&gt;</code> or <code>--continue</code></span></td></tr>
+          <tr><td class="id">K3</td><th scope="row">Model</th><td><span>Static tiers <code>flash</code>, <code>pro</code>, <code>flash_lite</code></span></td><td><span><code>--model &lt;id&gt;</code> from <code>agy models</code></span></td></tr>
+          <tr><td class="id">K4</td><th scope="row">Effort</th><td><span>None</span></td><td><span><code>--effort low|medium|high|xhigh|max</code></span></td></tr>
+          <tr><td class="id">K5</td><th scope="row">Permission and sandbox</th><td><span>None; CAR adds no flags</span></td><td><span><code>--mode accept-edits|auto|plan</code>, <code>--sandbox</code>, <code>--dangerously-skip-permissions</code></span></td></tr>
+          <tr><td class="id">K6</td><th scope="row">Token usage</th><td><span>Not reported</span></td><td><span><code>result.usage</code>: input, output, thinking, cache read, total</span></td></tr>
+          <tr><td class="id">K7</td><th scope="row">Version probe</th><td><span>Hard-coded 1.0.0 after "Usage: agentapi"</span></td><td><span><code>agy --version</code></span></td></tr>
+          <tr><td class="id">K8</td><th scope="row">Timeout</th><td><span>Not documented</span></td><td><span>No limit since 1.2.6; <code>--print-timeout</code> available</span></td></tr>
+        </tbody>
+      </table>
+    </figure>
+
+    <h3>Event mapping</h3>
+    <figure data-ref="T6 stream-json events mapped to run events">
+      <table>
+        <caption>agy stream-json events (Antigravity headless docs, 13 December 2026) and the CodingAgentRunner <code>CliRunEvent</code> each one becomes.</caption>
+        <thead><tr><th class="id">ID</th><th>agy event</th><th>Fields</th><th>CliRunEvent</th><th>Note</th></tr></thead>
+        <tbody>
+          <tr><td class="id">V1</td><th scope="row"><code>init</code></th><td><span>cwd, tools, permission_mode, model</span></td><td><span><code>SessionInitializing</code></span></td><td><span>Carries no conversation id in the docs</span></td></tr>
+          <tr><td class="id">V2</td><th scope="row">first event with a conversation id</th><td><span>conversation_id</span></td><td><span><code>SessionStarted</code></span></td><td><span>Docs show the id only in <code>result</code>; a crash before it cannot resume</span></td></tr>
+          <tr><td class="id">V3</td><th scope="row"><code>step_update</code>, agent_response</th><td><span>step_index, state, text_delta</span></td><td><span><code>OutputDelta</code></span></td><td><span>Text deltas in step order</span></td></tr>
+          <tr><td class="id">V4</td><th scope="row"><code>step_update</code>, tool</th><td><span>tool_info, state ACTIVE or DONE</span></td><td><span><code>ToolStarted</code>, <code>ToolCompleted</code></span></td><td><span>Pair by step_index</span></td></tr>
+          <tr><td class="id">V5</td><th scope="row"><code>step_update</code>, checkpoint or subagent</th><td><span>subagent_info</span></td><td><span><code>PlanUpdated</code> or <code>Diagnostic</code></span></td><td><span>Plan only when the step carries one</span></td></tr>
+          <tr><td class="id">V6</td><th scope="row"><code>result</code>, SUCCESS</th><td><span>response, usage, duration_seconds, num_turns</span></td><td><span><code>TurnCompleted</code></span></td><td><span>Usage goes to the token record</span></td></tr>
+          <tr><td class="id">V7</td><th scope="row"><code>result</code>, ERROR or INVALID</th><td><span>error</span></td><td><span><code>TurnFailed</code></span></td><td><span>Unknown model exits 1</span></td></tr>
+          <tr><td class="id">V8</td><th scope="row"><code>result</code>, CANCELED or INTERRUPTED</th><td><span>status</span></td><td><span><code>Interrupt</code></span></td><td><span>SIGINT gives INTERRUPTED; exit code not documented</span></td></tr>
+          <tr><td class="id">V9</td><th scope="row">soft-denied tool</th><td><span>stderr notice, run exits 0</span></td><td><span><code>Diagnostic</code>, reason <code>permission-soft-denied</code></span></td><td><span>Avoided by passing an explicit mode, see T7</span></td></tr>
+        </tbody>
+      </table>
+    </figure>
+
+    <h3>Isolation, effort and cancellation</h3>
+    <figure data-ref="T7 Studio modes mapped to agy flags">
+      <table>
+        <caption>Studio permission modes (<code>CliPermissionModes</code>) and the agy flags the descriptor passes. agy has no documented read-only mode, and its sandbox needs unprivileged user namespaces.</caption>
+        <thead><tr><th class="id">ID</th><th>Studio mode</th><th>Used by</th><th>agy flags</th><th>Boundary</th></tr></thead>
+        <tbody>
+          <tr><td class="id">M1</td><th scope="row"><code>Yolo</code> (default)</th><td><span>Coding runs</span></td><td><span><code>--dangerously-skip-permissions</code> ("approves all tool calls")</span></td><td><span>Work container, as for Codex</span></td></tr>
+          <tr><td class="id">M2</td><th scope="row"><code>WorkspaceWrite</code></th><td><span>Projects that select it</span></td><td><span><code>--mode auto --sandbox</code></span></td><td><span>agy sandbox; the runner holds the job where a sandbox probe fails, because the flag is otherwise silently ignored</span></td></tr>
+          <tr><td class="id">M3</td><th scope="row"><code>ReadOnly</code></th><td><span>Review aspects, one-shots, model acceptance probes</span></td><td><span><code>--mode plan</code></span></td><td><span>Container plus a clean-tree check after the run; a changed checkout fails with <code>read-only-violation</code></span></td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <p>Effort maps one to one for <code>low</code>, <code>medium</code>, <code>high</code>, <code>xhigh</code> and <code>max</code>. The Studio's <code>Minimal</code> becomes <code>low</code> and <code>Ultra</code> becomes <code>max</code>. Model docs confirm only low, medium and high for Gemini 3.8 Flash and Gemini 4 Argon, so the catalog clamps per model. Cancellation sends SIGINT and waits a grace period for the <code>result</code> event with status <code>INTERRUPTED</code>. It then stops the process tree the way CAR already does for Claude and Codex. Each run sets <code>AGY_CLI_DISABLE_AUTO_UPDATE=true</code>. Settings live under <code>~/.gemini/antigravity-cli/</code>, and agy has no documented config-home override, so context stays shared, as for agentapi today.</p>
+  </section>
+
+  <section id="models">
+    <h2>Models, price and quota</h2>
+    <p class="section-lede">The Studio's TokenEconomy 0.3.9 catalog already lists the agy models and their prices, marked test-only. ADC turns quota into metered billing on a Google Cloud project.</p>
+    <p><code>agy models</code> lists "every model identifier available to your account". Without credentials it answered "Please sign in to view available models" on 13 December 2026. On 16 October agy 1.4.0 listed effort-suffixed ids such as <code>gemini-3.8-flash-low</code> and <code>gemini-4-argon-high</code>, which TokenEconomy stores as aliases of <code>gemini-3.8-flash</code> and <code>gemini-4-argon</code>. The model docs also name Gemini 4 Neon, Carbon and Hydrogen, Gemini 3.7 and 3.6 Flash, Gemini 3.1 Pro and, with ADC, Claude Opus 5.5 and Sonnet 5.5. The output format of <code>agy models</code> is not documented, so card <code>agy-model-catalog</code> records a fixture first. Each discovered model then goes through the existing model acceptance probe and is published as <code>model-acceptance:google:&lt;model&gt;</code>. The host advertises <code>cli-execution:gemini</code> and <code>provider-auth:google</code> beside it.</p>
+
+    <figure class="chart" data-ref="F2 Cost of 1,000 probe calls by model">
+      <ul class="legend" aria-label="Cost parts">
+        <li class="c1">Input tokens (7,739 per call)</li>
+        <li class="c2">Output and thinking tokens (40 per call)</li>
+      </ul>
+      <div class="stack-rows">
+        <div class="stack-row"><span class="stack-label">Gemini 3.8 Flash, until 31 Dec 2026</span><div class="stack" role="img" aria-label="Gemini 3.8 Flash 2026: 5.80 USD input, 0.15 USD output"><span class="seg c1" style="--n:580" title="Input: 5.80 USD">5.80</span><span class="seg c2" style="--n:15" title="Output: 0.15 USD"></span></div><span class="stack-total">5.95</span></div>
+        <div class="stack-row"><span class="stack-label">Gemini 3.8 Flash, from 1 Jan 2027</span><div class="stack" role="img" aria-label="Gemini 3.8 Flash 2027: 11.61 USD input, 0.30 USD output"><span class="seg c1" style="--n:1161" title="Input: 11.61 USD">11.61</span><span class="seg c2" style="--n:30" title="Output: 0.30 USD"></span></div><span class="stack-total">11.91</span></div>
+        <div class="stack-row"><span class="stack-label">Claude Sonnet 5.5 (Vertex, global)</span><div class="stack" role="img" aria-label="Claude Sonnet 5.5: 15.48 USD input, 0.40 USD output"><span class="seg c1" style="--n:1548" title="Input: 15.48 USD">15.48</span><span class="seg c2" style="--n:40" title="Output: 0.40 USD"></span></div><span class="stack-total">15.88</span></div>
+        <div class="stack-row"><span class="stack-label">Gemini 4 Argon, since 1 Dec 2026</span><div class="stack" role="img" aria-label="Gemini 4 Argon: 30.96 USD input, 0.80 USD output"><span class="seg c1" style="--n:3096" title="Input: 30.96 USD">30.96</span><span class="seg c2" style="--n:80" title="Output: 0.80 USD"></span></div><span class="stack-total">31.76</span></div>
+        <div class="stack-row"><span class="stack-label">Claude Opus 5.5 (Vertex, global)</span><div class="stack" role="img" aria-label="Claude Opus 5.5: 30.96 USD input, 0.80 USD output"><span class="seg c1" style="--n:3096" title="Input: 30.96 USD">30.96</span><span class="seg c2" style="--n:80" title="Output: 0.80 USD"></span></div><span class="stack-total">31.76</span></div>
+      </div>
+      <figcaption><b>F2 &middot; Cost in USD of 1,000 calls of the owner's probe, by model.</b> Each call used 7,739 input tokens and 21 output plus 19 thinking tokens. Thinking tokens are priced as output. Rates come from TokenEconomy 0.3.9 and the Vertex partner-model price page. The probe did not report which model answered, so each bar is the same call priced at that model's rate. Nearly all of the cost is the fixed input that agy adds to every call, which matters for short one-shots.</figcaption>
+    </figure>
+
+    <figure data-ref="T8 Prices per million tokens">
+      <table>
+        <caption>Per-million-token prices in USD for the models agy offers under ADC. Vertex regional endpoints are about 10 % higher than global.</caption>
+        <thead><tr><th class="id">ID</th><th>Model</th><th class="num">Input</th><th class="num">Output</th><th class="num">Cache read</th><th>Valid</th><th>TokenEconomy 0.3.9</th></tr></thead>
+        <tbody>
+          <tr><td class="id">P1</td><th scope="row">Gemini 3.8 Flash</th><td class="num"><span>0.75</span></td><td class="num"><span>3.75</span></td><td class="num"><span>0.075</span></td><td><span>2 Sep to 31 Dec 2026</span></td><td><span><span class="badge warn">test-only</span></span></td></tr>
+          <tr><td class="id">P2</td><th scope="row">Gemini 3.8 Flash</th><td class="num"><span>1.50</span></td><td class="num"><span>7.50</span></td><td class="num"><span>0.15</span></td><td><span>from 1 Jan 2027</span></td><td><span><span class="badge warn">test-only</span></span></td></tr>
+          <tr><td class="id">P3</td><th scope="row">Gemini 4 Argon</th><td class="num"><span>4.00</span></td><td class="num"><span>20.00</span></td><td class="num"><span>0.20</span></td><td><span>from 1 Dec 2026 (2 and 10 before)</span></td><td><span><span class="badge warn">test-only</span></span></td></tr>
+          <tr><td class="id">P4</td><th scope="row">Gemini 4 Carbon</th><td class="num"><span>n/a</span></td><td class="num"><span>n/a</span></td><td class="num"><span>n/a</span></td><td><span>no public tariff</span></td><td><span><span class="badge bad">restricted</span></span></td></tr>
+          <tr><td class="id">P5</td><th scope="row">Claude Sonnet 5.5 on Vertex</th><td class="num"><span>2.00</span></td><td class="num"><span>10.00</span></td><td class="num"><span>0.10</span></td><td><span>13 Dec 2026, equals Anthropic list</span></td><td><span><span class="badge good">priced</span></span></td></tr>
+          <tr><td class="id">P6</td><th scope="row">Claude Opus 5.5 on Vertex</th><td class="num"><span>4.00</span></td><td class="num"><span>20.00</span></td><td class="num"><span>0.20</span></td><td><span>13 Dec 2026, equals Anthropic list</span></td><td><span><span class="badge good">priced</span></span></td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <p><strong>Price.</strong> <code>TokenEconomyPriceProvider</code> already prices <code>gemini-3.8-flash</code> and <code>gemini-4-argon</code> with dated history, so agy needs no Studio-local seed. Its notes say "API rates are not Antigravity subscription charges". Under ADC, though, the API rate is the charge. The Gemini 4 Argon rate is the Gemini API rate, and a separate Vertex rate for it was not found.</p>
+    <p><strong>Quota.</strong> Consumer plans have a five-hour and a weekly window per model group, and Google publishes no numbers for them. <code>agy usage --json</code> (since 1.5.22, schema undocumented) and <code>agy -p "/usage"</code> (since 1.1.11) report them, but not for API keys. ADC has no subscription window. The quota view should say "Metered (Google Cloud project)" instead of today's "not available" message, and spend alerts belong to a Cloud billing budget.</p>
+    <p><strong>Host capability.</strong> A host qualifies when it advertises <code>cli-execution:gemini</code> (agy present, version known), <code>provider-auth:google</code> (<code>agy login --status</code> is 0 and one probe call answered) and a model acceptance for the chosen model. Placement uses the existing capability-aware routing with a typed hold, the decision CO-D2 B of the Codex-only installation Dossier.</p>
+  </section>
+
+  <section id="steps">
+    <h2>Pipeline steps</h2>
+    <p class="section-lede">Each step type opens for agy only when the previous stage has run cleanly. Orchestrator decisions stay on Claude and Codex.</p>
+    <figure data-ref="T9 Steps that may run on agy">
+      <table class="matrix" style="--matrix-hue: var(--cat-3)">
+        <caption>Step types, the code that blocks <code>gemini</code> today, and the proposed stage. Cell colour grows with how early the step opens. Green intensity: stage 1 darkest, stage 4 lightest, never white.</caption>
+        <thead><tr><th class="id">ID</th><th>Step type</th><th>Blocked today in</th><th>Mode</th><th class="num">Stage</th><th>Card</th></tr></thead>
+        <tbody>
+          <tr><td class="id">G1</td><th scope="row">Model acceptance probe</th><td><span><code>runner/ProviderAuthProbeContexts.cs:17</code></span></td><td><span><code>ReadOnly</code></span></td><td class="num heat" style="--v:100%"><span>1</span></td><td><span><code>agy-model-catalog</code></span></td></tr>
+          <tr><td class="id">G2</td><th scope="row">One-shots (classification, summaries, brief checks)</th><td><span><code>TaskServerOneShotJobs.cs:32</code>, <code>ModelCallOneShotStore.cs:80</code>, <code>CliRegistration.cs:70-101</code></span></td><td><span><code>ReadOnly</code></span></td><td class="num heat" style="--v:100%"><span>1</span></td><td><span><code>agy-one-shots</code></span></td></tr>
+          <tr><td class="id">G3</td><th scope="row">Non-blocking review aspects</th><td><span><code>ProjectSettingsEndpoints.cs:731</code></span></td><td><span><code>ReadOnly</code></span></td><td class="num heat" style="--v:75%"><span>2</span></td><td><span><code>agy-review-aspects</code></span></td></tr>
+          <tr><td class="id">G4</td><th scope="row">Blocking review aspects</th><td><span>Pipeline step settings, <code>ProjectSettingsEndpoints.cs</code></span></td><td><span><code>ReadOnly</code></span></td><td class="num heat" style="--v:50%"><span>3</span></td><td><span><code>agy-coding-cohort</code></span></td></tr>
+          <tr><td class="id">G5</td><th scope="row">Coding</th><td><span><code>WorkspaceEndpoints.cs:35</code>, <code>runner/CliSelection.cs:44-49</code></span></td><td><span><code>Yolo</code></span></td><td class="num heat" style="--v:50%"><span>3</span></td><td><span><code>agy-coding-cohort</code></span></td></tr>
+          <tr><td class="id">G6</td><th scope="row">Project chat</th><td><span><code>RemoteProjectChatRunner.cs:84-94</code></span></td><td><span><code>Yolo</code></span></td><td class="num heat" style="--v:25%"><span>4</span></td><td><span><code>agy-chat</code></span></td></tr>
+          <tr><td class="id">G7</td><th scope="row">Orchestrator decisions</th><td><span><code>OrchestratorDecisionJobRunner.cs:84</code></span></td><td><span>n/a</span></td><td class="num"><span>stays closed</span></td><td><span>none</span></td></tr>
+          <tr><td class="id">G8</td><th scope="row">Team members</th><td><span>Team-member area, another operator</span></td><td><span>n/a</span></td><td class="num"><span>after stage 1</span></td><td><span>card to be created</span></td></tr>
+        </tbody>
+      </table>
+      <figcaption><span class="ramp" style="--matrix-hue: var(--cat-3)"><span>late</span><i></i><span>first</span></span><b>T9 &middot; Steps that may run on agy.</b> Line numbers are on develop at 413e7b44e3. The review family check (<code>ReviewModelConfigurationPolicy.FamilyMismatch</code>) already rejects a <code>claude-</code> model on the <code>gemini</code> CLI, which matches decision D6.</figcaption>
+    </figure>
+    <p>Team members are outside this Dossier. The other operator's cards AGT-4982 (decision flow) and AGT-4986 (stored names) are changing that area. A card still to be created, "Route team members to the Antigravity CLI", would add the agy release feed to <code>ModelWatchSources.cs</code>. It would also resolve <code>gemini</code> in <code>ModelWatchInventory.cs</code> and <code>InstallationModelWatch.cs</code>, and replace the hard-coded <code>codex</code> in <code>InstallationAssignments.cs</code>, <code>InstallationResearch.cs</code>, <code>InstallationAssignmentModel.cs</code> and <code>TeamMemberSweepCoordinator.cs</code> with capability-aware selection. <code>workbench.json</code> lists it under <code>followUpCards</code>, not as a slice, so promotion does not place it in that area.</p>
+  </section>
+
+  <section id="alternatives" data-document-section="alternatives" data-concept-section="alternatives">
+    <h2>Alternatives</h2>
+    <p>Three whole approaches, which differ mainly in sign-in and launcher. The installation and step staging are the same in all three.</p>
+    <div class="variant-grid">
+      <article class="variant"><h3>A &middot; Cloud project, print mode <span class="badge accent">Recommended</span></h3><p>ADC with a Studio-owned service account on every host. New CAR <code>agy</code> descriptor with stream-json. Metered per token at TokenEconomy prices. Works in containers without a keyring, and Gemini and Claude models are available.</p></article>
+      <article class="variant"><h3>B &middot; Owner's Google account, print mode</h3><p>Per-host <code>agy login --no-browser</code> with a pasted code, keyring daemon in every image, AI Pro or Ultra subscription. The October FAQ excluded wrapping under consumer plans, and the December terms forbid a raw model proxy, so one-shots would stay off.</p></article>
+      <article class="variant"><h3>C &middot; Keep agentapi, local only</h3><p>No change beyond removing the npm Gemini CLI. Gemini stays a local Windows feature without effort, permission flags or token usage, and remote hosts keep refusing <code>gemini</code>.</p></article>
+    </div>
+    <figure data-ref="T10 Alternatives compared">
+      <table>
+        <caption>The three approaches against the owner's requirements.</caption>
+        <thead><tr><th class="id">ID</th><th>Criterion</th><th>A &middot; Cloud project</th><th>B &middot; Owner's account</th><th>C &middot; agentapi</th></tr></thead>
+        <tbody>
+          <tr><td class="id">C1</td><th scope="row">Runs on all host types</th><td><span><span class="badge good">yes</span></span></td><td><span><span class="badge warn">needs keyring in images</span></span></td><td><span><span class="badge bad">Windows only</span></span></td></tr>
+          <tr><td class="id">C2</td><th scope="row">Terms fit an own orchestrator</th><td><span><span class="badge good">Cloud agreement</span></span></td><td><span><span class="badge warn">coding yes, one-shots no</span></span></td><td><span><span class="badge warn">as B</span></span></td></tr>
+          <tr><td class="id">C3</td><th scope="row">Cost model</th><td><span>Metered per token</span></td><td><span>19.99 to 200 per month, caps unpublished</span></td><td><span>Owner's plan</span></td></tr>
+          <tr><td class="id">C4</td><th scope="row">Token usage and price in the Studio</th><td><span><span class="badge good">yes</span></span></td><td><span><span class="badge good">yes</span></span></td><td><span><span class="badge bad">no</span></span></td></tr>
+          <tr><td class="id">C5</td><th scope="row">Effort, mode, resume</th><td><span><span class="badge good">yes</span></span></td><td><span><span class="badge good">yes</span></span></td><td><span><span class="badge bad">resume only</span></span></td></tr>
+          <tr><td class="id">C6</td><th scope="row">Cards</th><td class="num"><span>15</span></td><td><span>15 plus a sign-in dialog and keyring images</span></td><td class="num"><span>1</span></td></tr>
+        </tbody>
+      </table>
+    </figure>
+  </section>
+
+  <section id="recommendation" data-document-section="recommendation" data-concept-section="recommendation">
+    <h2>Recommendation</h2>
+    <div class="callout" data-tone="accent" data-ref="R1 Recommendation">
+      <h3>Adopt A: a Studio-owned Google Cloud project and agy print mode through CodingAgentRunner</h3>
+      <p>It is the only option that runs on every host type without a keyring and fits the terms for every step type, including one-shots. It also reports token usage that the Studio can already price.</p>
+    </div>
+    <ol>
+      <li><strong>Install.</strong> Pin agy 1.5.30 or later from Google's versioned tarball with SHA-512 in <code>deploy/agy/agy-release.json</code>. Install it in the runner, work and KORI review images and through <code>update-clis</code> on runner-01. Set <code>AGY_CLI_DISABLE_AUTO_UPDATE=true</code> everywhere. Remove <code>@google/gemini-cli</code> 0.39.1 from the API image.</li>
+      <li><strong>Sign-in.</strong> Create one service account per installation in a Studio-owned Google Cloud project with <code>roles/aiplatform.user</code> and a billing budget. Mount its key as a host secret and start agy with <code>AGY_ADC_AUTH=true</code>. Probe with <code>agy login --status</code> and one print-mode call. If the key does not work, fall back to <code>gcloud auth application-default login</code> user credentials.</li>
+      <li><strong>Launcher.</strong> Add a CodingAgentRunner <code>agy</code> descriptor: print mode, prompt on stdin, stream-json out, mapped as in T6 and T7. Keep the <code>agentapi</code> descriptor for Windows until agy is installed there. Keep the stored CLI type <code>gemini</code>.</li>
+      <li><strong>Models, price, quota.</strong> Discover models with <code>agy models</code> and accept them per host. Offer only Gemini models for <code>gemini</code>, price through TokenEconomy, and show quota as metered.</li>
+      <li><strong>Steps.</strong> Open model acceptance probes and one-shots first, then non-blocking review aspects. Blocking review and coding come after a cohort of at least ten cards behind a project switch, and chat last.</li>
+    </ol>
+  </section>
+
+  <section id="evidence" data-document-section="evidence" data-concept-section="evidence">
+    <h2>Evidence</h2>
+    <p>Observed facts come from Google's pages, the owner's probe and the Studio code. Inferences are marked. The page makes no claim about the current look of a Studio screen, so it carries no screenshot. Card <code>agy-auth-status-ui</code> attaches light and dark captures of the new badge.</p>
+    <div class="evidence-list">
+      <a class="evidence" href="#e1"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e1">E1 &middot; Owner probe, 13 Dec 2026, Windows, agy 1.4.0</b><small><code>agy -p "Reply with exactly: ok" --output-format json</code> returned status SUCCESS, 2.2 s, 1 turn, 7,739 input, 21 output, 19 thinking, 7,760 total tokens. <code>agy models</code> asked for a sign-in.</small></span></a>
+      <a class="evidence" href="#e2"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e2">E2 &middot; Antigravity documentation, read 13 Dec 2026</b><small>Install script, update manifests, headless, modes, sandbox, troubleshooting, install and authentication, models, usage, terms, FAQ and the CLI releases on github.com/google-antigravity/antigravity-cli (1.5.30 on 12 Dec). Read through a fetch tool that summarises; quotes are capped at 125 characters.</small></span></a>
+      <a class="evidence" href="#e3"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e3">E3 &middot; TokenEconomy 0.3.9 source snapshots, 16 Oct 2026</b><small>Verbatim excerpts with SHA-256 page hashes for the FAQ (Q1, Q2), the terms (Q3), the plans page and the changelog entries 1.1.10 (ADC), 1.1.11 (<code>-p "/usage"</code>), 1.1.13 (<code>GEMINI_API_KEY</code>), 1.2.6 (no headless timeout) and 1.3.6 (Claude through <code>AGY_ADC_AUTH</code>). It also holds the Gemini prices and the test-only model entries.</small></span></a>
+      <a class="evidence" href="#e4"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e4">E4 &middot; Studio code at 413e7b44e3</b><small><code>BuiltInCliBehaviors.Antigravity()</code>, <code>BackendCarExecution.CarCliTypeFor</code>, <code>AntigravityQuotaProbe</code>, <code>QuotaService</code> lines 114-118, <code>backend/Dockerfile</code> lines 17 and 34, the ten places that accept only <code>claude</code> or <code>codex</code> (<code>ProjectSettingsEndpoints.cs:731</code>, <code>WorkspaceEndpoints.cs:35</code>, <code>TokenAnalysisEndpoints.cs:27</code>, <code>TaskServerOneShotJobs.cs:32</code>, <code>ModelCallOneShotStore.cs:80</code>, <code>OrchestratorDecisionJobRunner.cs:84</code>, <code>ProviderAuthProbeContexts.cs:17</code>, <code>runner/CliSelection.cs</code>, <code>RunnerOptions.cs:786</code>, <code>CarWorkerExecution.BuildCliOptions</code>), the CAR pin <code>[0.7.0]</code> in both projects, and <code>docs/system/cli/supported-clis.md</code> section 3.3.</small></span></a>
+      <a class="evidence" href="#e5"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e5">E5 &middot; This task host, 13 Dec 2026</b><small>x86_64, Ubuntu glibc 2.39, <code>claude</code> and <code>codex</code> in <code>/usr/local/bin</code>, no <code>agy</code> and no <code>gemini</code>.</small></span></a>
+      <a class="evidence" href="#e6"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e6">E6 &middot; Google developers blog, 19 May 2026</b><small>"On June 18, 2026, Gemini CLI and Gemini Code Assist IDE extensions will stop serving requests for Google AI Pro and Ultra"; Gemini CLI stays available with paid API keys.</small></span></a>
+      <a class="evidence" href="#e7"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b id="e7">E7 &middot; Pinning through versioned tarballs</b><small>The URL pattern and build id come from the manifest and the install script; Google promises neither retention nor stability of old tarballs.</small></span></a>
+      <a class="evidence" href="#e8"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b id="e8">E8 &middot; Service-account key through ADC</b><small>Standard ADC behaviour; the agy docs name only <code>gcloud auth application-default login</code>. Card <code>agy-adc-credentials</code> proves it on a test host.</small></span></a>
+      <a class="evidence" href="#e9"><span class="evidence-class" data-evidence-class="proposed">Proposed</span><span><b id="e9">E9 &middot; Clean-tree check for read-only runs</b><small>Compare <code>git status --porcelain</code> before and after a <code>ReadOnly</code> run and fail it on a difference, because agy has no read-only mode.</small></span></a>
+    </div>
+
+    <h3>Open points</h3>
+    <figure data-ref="T11 Open points">
+      <table>
+        <caption>Points the sources leave open, and where each is closed.</caption>
+        <thead><tr><th class="id">ID</th><th>Open point</th><th>Closed by</th></tr></thead>
+        <tbody>
+          <tr><td class="id">O1</td><th scope="row">Minimum glibc, supported distributions and Docker support of agy are not documented</th><td><span>Probe on each base image, card <code>agy-release-pin</code></span></td></tr>
+          <tr><td class="id">O2</td><th scope="row">No official version pin; retention of old tarballs unknown</th><td><span>Pin file now; Studio-owned artifact copy (D4 option C) if a tarball disappears</span></td></tr>
+          <tr><td class="id">O3</td><th scope="row">Service-account key through <code>GOOGLE_APPLICATION_CREDENTIALS</code> not named in the agy docs</th><td><span>Card <code>agy-adc-credentials</code>, with the user-credential fallback</span></td></tr>
+          <tr><td class="id">O4</td><th scope="row">Terms text changed between 16 Oct and 13 Dec 2026; December quotes come from a summarising tool; Google Cloud terms for automated agent use not reviewed in detail</th><td><span>Owner reads T4 sources verbatim before card <code>agy-one-shots</code> goes live</span></td></tr>
+          <tr><td class="id">O5</td><th scope="row">Output format of <code>agy models</code> and schema of <code>agy usage --json</code> undocumented</th><td><span>Recorded fixtures, card <code>agy-model-catalog</code></span></td></tr>
+          <tr><td class="id">O6</td><th scope="row">Exit code after SIGINT undocumented; soft-denied tools exit 0</th><td><span>CAR fixtures, card <code>car-agy-descriptor</code></span></td></tr>
+          <tr><td class="id">O7</td><th scope="row">The docs show <code>conversation_id</code> only in <code>result</code>, so a crashed run cannot resume</th><td><span>CAR fixtures; if confirmed, crashed agy runs restart instead of resuming</span></td></tr>
+          <tr><td class="id">O8</td><th scope="row">agy sandbox under the gVisor or Kata review runtime unknown</th><td><span>Sandbox probe in card <code>agy-runner-execution</code>; review does not depend on it (D7)</span></td></tr>
+          <tr><td class="id">O9</td><th scope="row">Vertex rate for Gemini 4 Argon not found; TokenEconomy uses the Gemini API rate</th><td><span>TokenEconomy update outside this repository if Google publishes one</span></td></tr>
+          <tr><td class="id">O10</td><th scope="row">Which model answered the owner's probe; the result JSON names none</th><td><span><code>init</code> event in stream-json carries <code>model</code></span></td></tr>
+          <tr><td class="id">O11</td><th scope="row">The <code>agy</code> descriptor lives in the CodingAgentRunner repository, which this checkout does not contain</th><td><span>Owner promotes slice <code>car-agy-descriptor</code> in the project that owns that repository</span></td></tr>
+          <tr><td class="id">O12</td><th scope="row">AGENTS.md asks for a row in <code>docs/start/README.md</code> for each new document; this concept card may change only its Dossier directory</th><td><span>Added by the first implementation card or at Dossier acceptance</span></td></tr>
+        </tbody>
+      </table>
+    </figure>
+  </section>
+
+  <section id="open-decisions" data-document-section="open-decisions" data-concept-section="open-decisions">
+    <h2>Open decisions</h2>
+    <p>Seven choices remain. Each recommended option is the working decision until the operator selects another. The first card, <code>retire-gemini-cli</code>, depends on none of them.</p>
+
+    <div class="decision" data-decision-id="agy-host-sign-in" data-decision-kind="single" data-decision-label="Host sign-in">
+      <h3>D1 &middot; How do execution hosts sign in to Antigravity?</h3>
+      <label data-option-id="A" data-option-label="A &middot; ADC of a Studio-owned Google Cloud project (recommendation)"><input type="radio" name="agy-host-sign-in" value="A" checked><span><b>A &middot; ADC of a Studio-owned Google Cloud project</b> <span class="badge accent">Recommended</span><span class="d">One service account per installation, key mounted as a host secret, <code>AGY_ADC_AUTH=true</code>. Works in containers, falls under the Cloud agreement, metered per token, and Claude models are available.</span></span></label>
+      <label data-option-id="B" data-option-label="B &middot; Per-host Google account sign-in"><input type="radio" name="agy-host-sign-in" value="B"><span><b>B &middot; Per-host Google account sign-in</b><span class="d">A Studio dialog relays the pasted code of <code>agy login --no-browser</code>, and every image needs a keyring daemon. AI Pro or Ultra subscription; the terms forbid a raw model proxy, so one-shots stay off.</span></span></label>
+      <label data-option-id="C" data-option-label="C &middot; Gemini API key"><input type="radio" name="agy-host-sign-in" value="C"><span><b>C &middot; Gemini API key</b><span class="d">Metered Gemini API, simplest secret. No <code>agy usage</code> and no Claude models.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+
+    <div class="decision" data-decision-id="agy-launcher" data-decision-kind="single" data-decision-label="Launcher">
+      <h3>D2 &middot; Which launcher runs agy for card runs?</h3>
+      <label data-option-id="A" data-option-label="A &middot; New CAR agy print-mode descriptor (recommendation)"><input type="radio" name="agy-launcher" value="A" checked><span><b>A &middot; New CodingAgentRunner <code>agy</code> descriptor, print mode, stream-json</b> <span class="badge accent">Recommended</span><span class="d">Google's headless contract with effort, mode, resume and usage. Fits ADR-0077. Needs a CAR release first.</span></span></label>
+      <label data-option-id="B" data-option-label="B &middot; Keep the agentapi descriptor"><input type="radio" name="agy-launcher" value="B"><span><b>B &middot; Keep the agentapi descriptor</b><span class="d">No CAR change, but no permission, effort, sandbox or usage, and no Linux evidence for agentapi.</span></span></label>
+      <label data-option-id="C" data-option-label="C &middot; Studio-owned launcher outside CAR"><input type="radio" name="agy-launcher" value="C"><span><b>C &middot; Studio-owned launcher outside CAR</b><span class="d">Avoids the cross-repository step, but splits the execution layer that ADR-0077 made single.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+
+    <div class="decision" data-decision-id="agy-cli-type" data-decision-kind="single" data-decision-label="Persisted CLI type">
+      <h3>D3 &middot; Which CLI type value is stored for agy?</h3>
+      <label data-option-id="A" data-option-label="A &middot; Keep gemini (recommendation)"><input type="radio" name="agy-cli-type" value="A" checked><span><b>A &middot; Keep <code>gemini</code>, label it Antigravity</b> <span class="badge accent">Recommended</span><span class="d">Allowlists, the frontend union, the review family check and the team-member code already know it. No data migration.</span></span></label>
+      <label data-option-id="B" data-option-label="B &middot; New antigravity value with a migration"><input type="radio" name="agy-cli-type" value="B"><span><b>B &middot; New <code>antigravity</code> value with a migration</b><span class="d">Clearer name. It needs a project-data migration and edits in the team-member area another operator is changing.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+
+    <div class="decision" data-decision-id="agy-install-source" data-decision-kind="single" data-decision-label="Install source and pinning">
+      <h3>D4 &middot; Where do Linux hosts get a pinned agy release from?</h3>
+      <label data-option-id="A" data-option-label="A &middot; Versioned tarball with a checked-in pin file (recommendation)"><input type="radio" name="agy-install-source" value="A" checked><span><b>A &middot; Versioned tarball with a checked-in pin file</b> <span class="badge accent">Recommended</span><span class="d">Version, build id, URL and SHA-512 in <code>deploy/agy/agy-release.json</code>; self-update off. Reproducible and reviewable.</span></span></label>
+      <label data-option-id="B" data-option-label="B &middot; Official install.sh"><input type="radio" name="agy-install-source" value="B"><span><b>B &middot; Official <code>install.sh</code></b><span class="d">Documented, but always installs the latest release, so two image builds can differ.</span></span></label>
+      <label data-option-id="C" data-option-label="C &middot; Studio-owned artifact copy"><input type="radio" name="agy-install-source" value="C"><span><b>C &middot; Studio-owned artifact copy</b><span class="d">Survives tarball removal at the cost of a store to operate and a redistribution question.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+
+    <div class="decision" data-decision-id="agy-step-scope" data-decision-kind="single" data-decision-label="Steps that may run on agy">
+      <h3>D5 &middot; In which order do pipeline steps open for agy?</h3>
+      <label data-option-id="A" data-option-label="A &middot; Staged opening (recommendation)"><input type="radio" name="agy-step-scope" value="A" checked><span><b>A &middot; Staged</b> <span class="badge accent">Recommended</span><span class="d">Probes and one-shots, then non-blocking review aspects, then blocking review and coding after a measured cohort, then chat.</span></span></label>
+      <label data-option-id="B" data-option-label="B &middot; All steps at once"><input type="radio" name="agy-step-scope" value="B"><span><b>B &middot; All steps at once</b><span class="d">Faster, but it routes coding to models TokenEconomy marks test-only, with no measured cohort.</span></span></label>
+      <label data-option-id="C" data-option-label="C &middot; One-shots only"><input type="radio" name="agy-step-scope" value="C"><span><b>C &middot; One-shots only</b><span class="d">Lowest risk; agy never codes or reviews.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+
+    <div class="decision" data-decision-id="agy-claude-models" data-decision-kind="single" data-decision-label="Claude models through agy">
+      <h3>D6 &middot; May the Studio route Claude models through agy?</h3>
+      <label data-option-id="A" data-option-label="A &middot; Gemini models only (recommendation)"><input type="radio" name="agy-claude-models" value="A" checked><span><b>A &middot; No, Gemini models only</b> <span class="badge accent">Recommended</span><span class="d">The review family check already enforces it. Vertex charges list price, so there is no saving, and one model on two harnesses blurs cost and quality records.</span></span></label>
+      <label data-option-id="B" data-option-label="B &middot; Claude through agy as quota fallback"><input type="radio" name="agy-claude-models" value="B"><span><b>B &middot; Yes, as a fallback when Claude Code quota is exhausted</b><span class="d">More capacity at metered cost; needs a change to the family check and separate quality records.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+
+    <div class="decision" data-decision-id="agy-read-only" data-decision-kind="single" data-decision-label="Read-only runs">
+      <h3>D7 &middot; How does a read-only step stay read-only on agy?</h3>
+      <label data-option-id="A" data-option-label="A &middot; Container boundary, plan mode and clean-tree check (recommendation)"><input type="radio" name="agy-read-only" value="A" checked><span><b>A &middot; Container boundary, <code>--mode plan</code> and a clean-tree check</b> <span class="badge accent">Recommended</span><span class="d">Works on every host and matches decision CO-D1 B of the Codex-only installation Dossier. A violation fails the run after the fact.</span></span></label>
+      <label data-option-id="B" data-option-label="B &middot; Require the agy sandbox"><input type="radio" name="agy-read-only" value="B"><span><b>B &middot; Require <code>--sandbox</code>, hold where unavailable</b><span class="d">Prevents writes up front, but Docker's default profile blocks the user namespaces it needs, so containerised reviews would hold.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+  </section>
+  <!-- agent-studio:implementation-section:start -->
+  <section id="implementation" data-document-section="implementation">
+    <h2>Implementation</h2>
+    <p>Fifteen slices in delivery order. Each is one to three hours of agent work and has a bounded <code>acceptanceScope</code> in <code>workbench.json</code>. Slice <code>car-agy-descriptor</code> changes the CodingAgentRunner repository. Team-member routing is a follow-up card for the other operator, not a slice.</p>
+    <figure data-ref="T12 Implementation slices">
+      <table>
+        <caption>Slices, their predecessors and the decision each applies.</caption>
+        <thead><tr><th class="id">ID</th><th>Slice</th><th>Depends on</th><th>Decision</th></tr></thead>
+        <tbody>
+          <tr><td class="id">1</td><th scope="row"><code>retire-gemini-cli</code> &middot; Remove the unused npm Gemini CLI install</th><td><span>none</span></td><td><span>none</span></td></tr>
+          <tr><td class="id">2</td><th scope="row"><code>agy-release-pin</code> &middot; Pin an agy release and probe it on the Linux base images</th><td><span>none</span></td><td><span>D4</span></td></tr>
+          <tr><td class="id">3</td><th scope="row"><code>agy-images</code> &middot; Install the pinned agy in the runner, work and KORI review images</th><td><span>2</span></td><td><span>D4</span></td></tr>
+          <tr><td class="id">4</td><th scope="row"><code>agy-linux-hosts</code> &middot; Install and update agy on runner-01 and other Linux hosts</th><td><span>2</span></td><td><span>D4</span></td></tr>
+          <tr><td class="id">5</td><th scope="row"><code>car-agy-descriptor</code> &middot; Add the agy print-mode descriptor to CodingAgentRunner</th><td><span>2</span></td><td><span>D2</span></td></tr>
+          <tr><td class="id">6</td><th scope="row"><code>agy-car-adoption</code> &middot; Adopt the CAR agy descriptor for the gemini CLI type</th><td><span>5</span></td><td><span>D3</span></td></tr>
+          <tr><td class="id">7</td><th scope="row"><code>agy-runner-execution</code> &middot; Let the runner run gemini jobs through agy</th><td><span>3, 6</span></td><td><span>D7</span></td></tr>
+          <tr><td class="id">8</td><th scope="row"><code>agy-adc-credentials</code> &middot; Connect execution hosts to a Google Cloud project with ADC</th><td><span>7</span></td><td><span>D1</span></td></tr>
+          <tr><td class="id">9</td><th scope="row"><code>agy-auth-status-ui</code> &middot; Show the Antigravity credential status on Execution Hosts</th><td><span>8</span></td><td><span>D1</span></td></tr>
+          <tr><td class="id">10</td><th scope="row"><code>agy-model-catalog</code> &middot; Discover agy models on hosts and accept them per host</th><td><span>8</span></td><td><span>D6</span></td></tr>
+          <tr><td class="id">11</td><th scope="row"><code>agy-usage-and-quota</code> &middot; Record agy token usage, price it and show metered quota</th><td><span>10</span></td><td><span>none</span></td></tr>
+          <tr><td class="id">12</td><th scope="row"><code>agy-one-shots</code> &middot; Allow one-shot model calls on agy</th><td><span>11</span></td><td><span>D5</span></td></tr>
+          <tr><td class="id">13</td><th scope="row"><code>agy-review-aspects</code> &middot; Allow agy for non-blocking review aspects</th><td><span>12</span></td><td><span>D5</span></td></tr>
+          <tr><td class="id">14</td><th scope="row"><code>agy-coding-cohort</code> &middot; Run a measured coding cohort on agy behind a project switch</th><td><span>13</span></td><td><span>D5</span></td></tr>
+          <tr><td class="id">15</td><th scope="row"><code>agy-chat</code> &middot; Allow project chat on agy</th><td><span>14</span></td><td><span>D5</span></td></tr>
+          <tr><td class="id">F1</td><th scope="row">Route team members to the Antigravity CLI (card to be created)</th><td><span>AGT-4982, AGT-4986, slices 10 and 12</span></td><td><span>D3</span></td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+    </ol>
+  </section>
+  <!-- agent-studio:implementation-section:end -->
+</main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body>
+</html>

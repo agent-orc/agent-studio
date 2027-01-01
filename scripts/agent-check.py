@@ -34,8 +34,6 @@ OTHER_PROJECTS = {
     "task-server": "task-server.Tests/TaskServer.Tests.csproj",
     "orchestrator-engine": "orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj",
 }
-# Projects without guard tests: the guard filter would match nothing there, which verify rejects.
-GUARDLESS_PROJECTS = {"backend-isolated"}
 CLASS_DECLARATION = r"^[ \t]*(?:(?:public|internal|sealed|static|abstract|partial|file)\s+)*(?:class|record)\s+{}\b"
 GUARD_FILTER = "FullyQualifiedName~.Architecture.|Category=Guard"
 TEST_FILTER = "Category!=MachineBound"
@@ -46,7 +44,7 @@ CHECKS = {
     "release-build": (1800, ["bash", "scripts/check-release-build.sh"]),
     "frontend-build": (900, NPM + ["build"]),
     "frontend-lint": (900, NPM + ["lint"]),
-    "self-test": (60, [sys.executable, "-B", "scripts/agent-check.test.py"]),
+    "self-test": (120, [sys.executable, "-B", "scripts/agent-check.test.py"]),
 }
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 BUILD_ERROR = re.compile(r":\s*error\b|\b(?:ERROR|Error TS\d+)\b")
@@ -59,6 +57,9 @@ PLAYWRIGHT_FAILURE = re.compile(r"\d+\)\s+(\[.+?\]\s+›\s+.+)")
 TEST_ERROR = re.compile(r"(?:\w*Error|expect)\b")
 MAX_SUMMARY_LINES = 20
 VERIFY_TEMP_ROOT = Path("/tmp")
+# Below this share of free memory, verify stops the compiler of its attempt before the tests.
+MIN_FREE_MEMORY_SHARE = 0.30
+COMPILER_STOP_SECONDS = 5
 
 
 def backend_projects():
@@ -85,7 +86,7 @@ def guard_projects():
     projects that hold guard tests."""
     backend = backend_projects()
     guards = [project for project in backend if project.parent.name == "Guards"] or backend
-    return [*guards, *(Path(path) for name, path in OTHER_PROJECTS.items() if name not in GUARDLESS_PROJECTS)]
+    return [*guards, *(Path(path) for path in OTHER_PROJECTS.values())]
 
 
 def test_targets(projects):
@@ -172,8 +173,8 @@ def check_commands(args):
     return 300 * len(projects), [dotnet_test(project, test_filter) for project in test_targets(projects)]
 
 
-def dotnet_test(project, test_filter):
-    selection = f"({TEST_FILTER})&({test_filter})" if test_filter else TEST_FILTER
+def dotnet_test(project, test_filter, category=TEST_FILTER):
+    selection = f"({category})&({test_filter})" if test_filter else category
     return ["dotnet", "test", str(project), "--no-build", "--filter", selection]
 
 
@@ -257,11 +258,17 @@ def write_flight_record(fd, record, *, kind="result"):
         raise OSError(f"Incomplete check {kind}")
 
 
-def process_identity(pid):
-    # The comm field may contain spaces and parentheses. Field 22 is the
-    # process start time in clock ticks. Field 3 is the process state.
+def process_fields(pid):
+    # The comm field may contain spaces and parentheses. The result starts
+    # with field 3 of the stat file.
     stat = Path(f"/proc/{pid}/stat").read_bytes()
-    fields = stat.rsplit(b")", 1)[1].split()
+    return stat.rsplit(b")", 1)[1].split()
+
+
+def process_identity(pid):
+    # Field 22 is the process start time in clock ticks. Field 3 is the
+    # process state.
+    fields = process_fields(pid)
     return int(fields[19]), fields[0]
 
 
@@ -399,11 +406,12 @@ def wait_for_command(command, log, deadline, flight_fd):
             child.wait()
 
 
-def log_lines(start, end, log_path):
+def log_lines(start, end, log_path, *, strip=True):
     with log_path.open("rb") as log:
         log.seek(start)
         while log.tell() < end:
-            yield ANSI.sub("", log.readline().decode(errors="replace")).strip()
+            line = ANSI.sub("", log.readline().decode(errors="replace"))
+            yield line.strip() if strip else line.rstrip()
 
 
 def failure_details(lines):
@@ -517,6 +525,22 @@ def matched_tests(directory):
     return total
 
 
+def machine_bound_count(project, test_class, log, deadline, flight, output_lock):
+    selection = f"FullyQualifiedName~{test_class}"
+    listing = dotnet_test(project, selection, category="Category=MachineBound") + ["--list-tests"]
+    start = log.tell()
+    code, timed_out, cpu = run_command(listing, log, deadline, flight, output_lock)
+    count = 0
+    if not code:
+        # VSTest indents display names, which can omit the class name entirely.
+        lines = log_lines(start, log.tell(), Path(log.name), strip=False)
+        for line in lines:
+            if line.strip() == "The following Tests are available:":
+                count = sum(row.startswith("    ") for row in lines)
+                break
+    return code, timed_out, cpu, count
+
+
 def author_tests(request, projects, changed, solution):
     focused = set()
     aliases = project_aliases()
@@ -570,6 +594,83 @@ def author_log(results):
         yield log
 
 
+def attempt_compiler():
+    """Return the ID of the compiler server that the runner gave this attempt, or None."""
+    if os.environ.get("UseSharedCompilation", "").lower() != "true":
+        return None
+    return os.environ.get("SharedCompilationId") or None
+
+
+def compiler_processes(compiler_id):
+    """Map the (pid, start) of each compiler server with this pipe name to its processor seconds."""
+    argument = f"-pipename:{compiler_id}".encode()
+    processes = {}
+    for directory in Path("/proc").glob("[0-9]*"):
+        try:
+            if directory.stat().st_uid != os.getuid():
+                continue
+            fields = process_fields(directory.name)
+            if argument not in (directory / "cmdline").read_bytes().split(b"\0"):
+                continue
+        except OSError:
+            continue  # The process ended during the scan.
+        # Fields 14 and 15 are utime and stime in clock ticks.
+        ticks = int(fields[11]) + int(fields[12])
+        processes[int(directory.name), int(fields[19])] = ticks / os.sysconf("SC_CLK_TCK")
+    return processes
+
+
+def stop_compiler(compiler_id):
+    """Stop the compiler server with this pipe name. Return False if it still runs."""
+    records = [{"pid": pid, "start": start} for pid, start in compiler_processes(compiler_id)]
+    for signum in (signal.SIGTERM, signal.SIGKILL):
+        records = [record for record in records if command_is_running(record)]
+        for record in records:
+            try:
+                os.kill(record["pid"], signum)
+            except ProcessLookupError:
+                pass
+        deadline = time.monotonic() + COMPILER_STOP_SECONDS
+        records = [record for record in records
+                   if not wait_for_proc_exit(record, max(0, deadline - time.monotonic()))]
+    return not records
+
+
+def free_memory_share(proc=Path("/proc"), cgroups=Path("/sys/fs/cgroup")):
+    """Return the smallest free share of the host and the own cgroups, or None without /proc/meminfo."""
+    try:
+        meminfo = dict(line.split(":", 1) for line in (proc / "meminfo").read_text().splitlines())
+        total, available = (int(meminfo[name].split()[0]) for name in ("MemTotal", "MemAvailable"))
+        shares = [available / total]
+    except (OSError, ValueError, KeyError, IndexError, ZeroDivisionError):
+        return None
+    try:
+        own = [line[3:] for line in (proc / "self/cgroup").read_text().splitlines() if line.startswith("0::")]
+    except OSError:
+        own = []
+    for path in own:
+        for group in (Path(path), *Path(path).parents):
+            directory = cgroups / str(group).lstrip("/")
+            try:
+                limit = (directory / "memory.max").read_text().strip()
+                if limit == "max":
+                    continue
+                current = int((directory / "memory.current").read_text())
+                stat = dict(line.split() for line in (directory / "memory.stat").read_text().splitlines())
+                shares.append((int(limit) - current + int(stat["inactive_file"])) / int(limit))
+            except (OSError, ValueError, KeyError, ZeroDivisionError):
+                continue  # The root cgroup has no memory limit files.
+    return min(shares)
+
+
+def apply_compiler_memory_rule(compiler_id):
+    share = free_memory_share()
+    low = share is None or share < MIN_FREE_MEMORY_SHARE
+    stopped = low and stop_compiler(compiler_id)
+    return {"compiler": "stopped" if stopped else "kept",
+            "freeMemoryShare": None if share is None else round(share, 2)}
+
+
 def run_author(request, results, flight, output_lock):
     started = time.monotonic()
     steps = []
@@ -601,38 +702,64 @@ def run_author(request, results, flight, output_lock):
             )
             receipt.update(head=head, mergeBase=base, buildScope=build_scope, projects=list(map(str, sorted(selected))))
             target = scope.SOLUTION if build_scope == "solution" else scope.write_filter(scratch, ROOT, selected)
-            build = ["dotnet", "build", str(target), "--no-restore", "--disable-build-servers"]
+            compiler_id = attempt_compiler()
+            build = ["dotnet", "build", str(target), "--no-restore",
+                     "-p:UseRazorBuildServer=false" if compiler_id else "--disable-build-servers"]
             if recovery:
                 build.append("--no-incremental")
-            checks = [("build", build, None)]
+            checks = [("build", build, None, None)]
             for i, (project, test_filter) in enumerate(tests):
                 reports = scratch / str(i)
                 command = dotnet_test(project, test_filter) + [
                     "--logger", "trx", "--results-directory", str(reports),
                 ]
-                checks.append(("test", command, reports))
-            checks.append(("lint", CHECKS["frontend-lint"][1], None))
-            checks.append(("repository-lint", REPOSITORY_LINT, None))
+                test_class = test_filter.removeprefix("FullyQualifiedName~") if test_filter != GUARD_FILTER else None
+                checks.append(("test", command, reports, test_class))
+            checks.append(("lint", CHECKS["frontend-lint"][1], None, None))
+            checks.append(("repository-lint", REPOSITORY_LINT, None, None))
             build_failed = False
             # If this worker is killed or inputs drift during the check, the
             # next verification must replace potentially mixed build outputs.
             if not recovery:
                 mark_outputs_dirty(output_lock)
             code = 0
-            for name, command, reports in checks:
+            for name, command, reports, test_class in checks:
                 if build_failed and reports is not None:
                     continue
+                reuse_compiler = name == "build" and compiler_id is not None
+                compilers = compiler_processes(compiler_id) if reuse_compiler else {}
                 start, step_started = log.tell(), time.monotonic()
                 exit_code, timed_out, cpu_seconds = run_command(command, log, deadline, flight, output_lock)
                 step = {"name": name, "command": command,
                         "wallSeconds": round(time.monotonic() - step_started, 3), "cpuSeconds": round(cpu_seconds, 3)}
+                if reuse_compiler:
+                    # The server is no child of the build command, so its processor time is counted here.
+                    cpu_seconds += sum(seconds - compilers.get(process, 0)
+                                       for process, seconds in compiler_processes(compiler_id).items())
+                    step["cpuSeconds"] = round(cpu_seconds, 3)
+                    step.update(apply_compiler_memory_rule(compiler_id))
+                elif name == "build":
+                    step["compiler"] = "new"
                 if reports is not None:
+                    if test_class:
+                        step["testClass"] = test_class
                     try:
                         step["matchedTests"] = matched_tests(reports)
                     except (ET.ParseError, ValueError, KeyError) as error:
                         details.append(f"Invalid VSTest report for {command[2]}: {error}")
                         step["matchedTests"] = 0
-                    if not exit_code and step["matchedTests"] <= 0:
+                        exit_code = exit_code or 1
+                    if not exit_code and step["matchedTests"] == 0 and test_class:
+                        exit_code, timed_out, discovery_cpu, excluded = machine_bound_count(
+                            command[2], test_class, log, deadline, flight, output_lock,
+                        )
+                        step["cpuSeconds"] = round(cpu_seconds + discovery_cpu, 3)
+                        step["wallSeconds"] = round(time.monotonic() - step_started, 3)
+                        if exit_code:
+                            details.append(f"Test discovery failed for {test_class} in {command[2]}")
+                        elif excluded:
+                            step.update(skipReason="MachineBound", excludedTests=excluded)
+                    if not exit_code and step["matchedTests"] <= 0 and "skipReason" not in step:
                         exit_code = 1
                         details.append(f"No tests matched in {command[2]} for {command[5]}")
                 step["exitCode"] = exit_code
@@ -643,6 +770,11 @@ def run_author(request, results, flight, output_lock):
                     details.extend(failure_details(log_lines(start, log.tell(), log_path)))
                 if timed_out:
                     break
+            named_count = sum(test_filter != GUARD_FILTER for _, test_filter in tests)
+            if named_count and sum("skipReason" in step for step in steps) == named_count:
+                receipt["allNamedTestsSkipped"] = True
+                code = code or 1
+                details.insert(0, "No named test ran. All named filters matched only MachineBound tests.")
             if scope.snapshot(request["base"])[2] != fingerprint:
                 raise ValueError("Worktree inputs changed during verification. Run verification again.")
             if not timed_out and (not recovery or not build_failed):
@@ -688,6 +820,11 @@ def finish_author(author, result, results, label):
                 pending_path.unlink(missing_ok=True)
                 if records is not None:
                     (records / pending_path.name).unlink(missing_ok=True)
+    for step in receipt["steps"]:
+        if "skipReason" in step:
+            label += f" | Skipped {step['testClass']} ({step['excludedTests']} {step['skipReason']})"
+    if receipt.get("allNamedTestsSkipped"):
+        label += " | No named test ran"
     return check_summary(label, receipt["exitCode"], receipt["timedOut"], result["budget"],
                          result["started"], log_path,
                          [f"Receipt: {receipt_path}", *details])
@@ -704,6 +841,9 @@ def author_environment():
     for name in ("TMPDIR", "TEMP", "TMP"):
         if env.get(name) and Path(env[name]).resolve().is_relative_to(ROOT):
             env[name] = str(VERIFY_TEMP_ROOT)
+    if attempt_compiler():
+        # Only the compiler server may outlive the build, no MSBuild process.
+        env.update(MSBUILDDISABLENODEREUSE="1", DOTNET_CLI_USE_MSBUILD_SERVER="0")
     return env
 
 

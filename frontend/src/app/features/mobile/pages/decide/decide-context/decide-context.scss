@@ -1,0 +1,14 @@
+:host {
+  display: grid;
+  gap: var(--studio-spacing-4);
+
+  &:empty { display: none; }
+}
+
+// The name and the picture stand inside a sentence and are still a full touch target.
+app-member-button { --member-reach: 14px; }
+
+dd { overflow-wrap: anywhere; }
+
+// A closed sheet takes no row of the grid.
+app-mobile-sheet { display: contents; }

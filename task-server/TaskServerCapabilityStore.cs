@@ -35,6 +35,9 @@ public sealed partial class TaskServerStore
             request.SchemaVersion == CapabilityProtocol.LegacySchemaVersion && request.CredentialHealthVersion is not null)
             throw new ArgumentException("Credential health version requires capability schema 2.");
 
+        foreach (var capability in request.Capabilities)
+            capability.ValidateSignInPlaces();
+
         IReadOnlyList<ConfiguredModelRouteDto> configuredRoutes = [];
         await InWriteTransactionAsync(async (connection, transaction) =>
         {
@@ -172,7 +175,7 @@ public sealed partial class TaskServerStore
                         credential_generation, credential_observed_at, last_real_success_at, expiry_provenance,
                         access_token_expires_at, effective_source, native_file_shadowed, evidence_refs_json,
                         health_outcome, service_availability, credential_health,
-                        advertised_instance_id, advertised_at, fresh_until,
+                        places_in_use, place_limit, advertised_instance_id, advertised_at, fresh_until,
                         generation, recovery_history_json, updated_at)
                     VALUES (
                         $runner, $key, $category, $schema, $status, 'healthy',
@@ -181,7 +184,7 @@ public sealed partial class TaskServerStore
                         $credential_generation, $credential_observed, $last_real_success, $expiry_provenance,
                         $access_expires, $effective_source, $native_shadowed, $evidence_refs,
                         $health_outcome, $service_availability, $credential_health,
-                        $instance, $advertised,
+                        $places_in_use, $place_limit, $instance, $advertised,
                         $fresh, $generation, $history, $updated)
                     ON CONFLICT(runner_id, capability_key) DO UPDATE SET
                         category = excluded.category,
@@ -218,6 +221,8 @@ public sealed partial class TaskServerStore
                         health_outcome = excluded.health_outcome,
                         service_availability = excluded.service_availability,
                         credential_health = excluded.credential_health,
+                        places_in_use = excluded.places_in_use,
+                        place_limit = excluded.place_limit,
                         advertised_instance_id = excluded.advertised_instance_id,
                         advertised_at = excluded.advertised_at,
                         fresh_until = excluded.fresh_until,
@@ -257,6 +262,8 @@ public sealed partial class TaskServerStore
                     ("$health_outcome", request.CredentialHealthVersion == 2 ? capability.HealthOutcome : null),
                     ("$service_availability", request.CredentialHealthVersion == 2 ? capability.ServiceAvailability : null),
                     ("$credential_health", request.CredentialHealthVersion == 2 ? capability.CredentialHealth : null),
+                    ("$places_in_use", capability.PlacesInUse),
+                    ("$place_limit", capability.PlaceLimit),
                     ("$instance", request.InstanceId),
                     ("$advertised", Iso(advertisedAt)),
                     ("$fresh", Iso(freshUntil)),
@@ -655,7 +662,7 @@ public sealed partial class TaskServerStore
                        credential_generation, credential_observed_at, last_real_success_at, expiry_provenance,
                        access_token_expires_at, effective_source, native_file_shadowed, evidence_refs_json,
                        health_outcome, service_availability, credential_health,
-                       failure_since, http_status, request
+                       failure_since, http_status, request, places_in_use, place_limit
                   FROM runner_capabilities
                  WHERE runner_id = $runner
                    AND (capability_key NOT LIKE 'model-acceptance:%' OR advertised_instance_id = $instance)
@@ -706,7 +713,9 @@ public sealed partial class TaskServerStore
                         reader.IsDBNull(33) ? null : reader.GetString(33),
                         reader.IsDBNull(34) ? null : Parse(reader.GetString(34)),
                         reader.IsDBNull(35) ? null : reader.GetInt32(35),
-                        reader.IsDBNull(36) ? null : reader.GetString(36)));
+                        reader.IsDBNull(36) ? null : reader.GetString(36),
+                        PlacesInUse: reader.IsDBNull(37) ? null : reader.GetInt32(37),
+                        PlaceLimit: reader.IsDBNull(38) ? null : reader.GetInt32(38)));
                 }
             }
             if (runner.Status == "active"
@@ -739,16 +748,17 @@ public sealed partial class TaskServerStore
             {
                 while (await driftReader.ReadAsync(ct))
                 {
-                    var key = CapabilityProtocol.CliExecution(driftReader.GetString(0));
+                    var cli = driftReader.GetString(0);
+                    var key = cli == "agy" ? CapabilityProtocol.HostAgyInstallation : CapabilityProtocol.CliExecution(cli);
                     var index = capabilities.FindIndex(item => item.Key == key);
                     if (index < 0) continue;
                     var capability = capabilities[index];
-                    var target = driftReader.GetString(0) == "codex"
-                        ? _options.CodexCliTargetVersion : _options.ClaudeCliTargetVersion;
+                    var target = InstalledCliProjection.TargetVersion(
+                        cli, _options.CodexCliTargetVersion, _options.ClaudeCliTargetVersion, _options.AgyCliTargetVersion);
                     if (driftReader.GetString(2) != target
                         || !InstalledCliVersionPolicy.IsBelow(capability.Version, target)) continue;
                     var reason = $"{runner.Name} ({runner.HostId}): {driftReader.GetString(0)} {capability.Version} " +
-                        $"has stayed below target {target} for more than one hour. Run on this host: {CliUpgradeCommand}.";
+                        $"has stayed below target {target} for more than one hour. Run on this host: {CliUpgradeCommand(cli)}.";
                     capabilities.Add(capability with
                     {
                         Key = $"host-upgrade:cli:{driftReader.GetString(0)}",
@@ -809,6 +819,7 @@ public sealed partial class TaskServerStore
                     await ReadPinnedCodingProviderReadinessAsync(connection, transaction, runner.Id, "codex", ct),
                 ];
             }
+            var codexPolicy = _codexRunsPerSignIn.ResolveForHost(runner.HostId);
             result.Add(new RunnerCapabilitySnapshotDto(
                 runner.Id,
                 runner.Name,
@@ -833,13 +844,18 @@ public sealed partial class TaskServerStore
                 InstalledClis: InstalledCliProjection.FromCapabilities(
                     capabilities,
                     _options.CodexCliTargetVersion,
-                    _options.ClaudeCliTargetVersion),
+                    _options.ClaudeCliTargetVersion,
+                    _options.AgyCliTargetVersion),
                 CliUpdate: await ReadHostCliUpdateAsync(connection, null, runner.HostId, ct),
                 Release: runner.Release,
                 ActiveGateCount: activeGateCount,
                 Containers: telemetry?.Containers,
                 ProviderAuthorizationVetoes: vetoesByHost[runner.HostId].ToArray(),
-                PinnedCodingProviders: pinnedCodingProviders));
+                PinnedCodingProviders: pinnedCodingProviders,
+                // AGT-5789: every role advertises capabilities on this same path, so a
+                // review- or gate-only host adopts a changed limit here, not only on a coding claim.
+                CodexRunsPerSignIn: codexPolicy.Limit,
+                CodexRunsPerSignInPending: codexPolicy.Pending));
         }
         return result;
     }

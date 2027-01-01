@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
@@ -74,45 +75,39 @@ public sealed class ClaudeQuotaProbe : QuotaProbeBase
     public override async Task<QuotaSnapshot> ProbeAsync(CancellationToken ct)
     {
         var cliVersion = DetectCliVersion();
+        PtySession? session = null;
         try
         {
-            var trustPattern  = new Regex(@"trust\s*this\s*folder|Quick\s*safety\s*check", RegexOptions.IgnoreCase);
-            var themePattern  = new Regex(@"Choose\s*the\s*text\s*style|text\s*style\s*that\s*looks\s*best|match\s*terminal", RegexOptions.IgnoreCase);
-            var upsellPattern = new Regex(@"fullscreen\s*renderer|Flicker-?free|Try\s*the\s*new|What'?s\s*new|Not\s*now|Esc\s*to\s*cancel", RegexOptions.IgnoreCase);
-            var readyPattern  = new Regex(@"\?\s*for\s*shortcuts|for\s*shortcuts|esc\s*to\s*interrupt", RegexOptions.IgnoreCase);
-            var usagePattern  = new Regex(
-                @"Current\s*session|Current\s*week|Settings\s*Status\s*Config\s*Usage\s*Stats",
-                RegexOptions.IgnoreCase);
+            var reached = false;
 
-            // Drive claude past its startup gates, THEN run /usage. Claude Code 2.1.x can
-            // interpose several interactive screens between spawn and the ready REPL:
-            //   folder-trust dialog  →  first-run THEME picker  →  feature/what's-new upsells
-            //     (e.g. "Try the new fullscreen renderer?")  →  ready prompt.
-            // The old flow fired /usage on the WELCOME BANNER, but the banner is already on
-            // screen during onboarding, so /usage leaked into the wizard and windows came back
-            // empty. Instead we dismiss each known gate with a guarded step (no-op + no key-leak
-            // when that gate isn't showing) and only send /usage once the READY affordance
-            // ("? for shortcuts", which no wizard renders) appears.
-            //
-            //  - Trust / theme steps are SendKeysOnlyIfMatched: once accepted, Claude persists
-            //    the choice (~/.claude.json) and the dialog never returns; blindly sending keys
-            //    would leak them into the chat input and corrupt the following /usage.
-            //  - Upsells are declined with <Esc> (never <Enter>: the highlighted default may be
-            //    "Yes", and switching on the fullscreen/alt-screen renderer would break the PTY
-            //    snapshot we scrape). Two passes because the CLI can stack more than one.
-            //  - send-usage is NOT guarded: if the ready-affordance text shifts in a future
-            //    release we still fire /usage after the wait rather than hang forever.
+            // Dismiss known startup dialogs before issuing /usage. Wait for a
+            // permission-mode-independent ready footer, with a guarded timeout
+            // fallback for Claude versions that use a different footer.
             var snap = await ProbeWithStepsAsync(
             [
-                new ProbeStep("await-trust",      WaitForPattern: trustPattern,  WaitTimeoutMs: 4000, SendKeys: "1<Enter>",      SettleTimeoutMs: 6000, SendKeysOnlyIfMatched: true),
-                new ProbeStep("dismiss-theme",    WaitForPattern: themePattern,  WaitTimeoutMs: 3500, SendKeys: "<Enter>",       SettleIdleMs: 1000, SettleTimeoutMs: 5000, SendKeysOnlyIfMatched: true),
-                new ProbeStep("dismiss-upsell-1", WaitForPattern: upsellPattern, WaitTimeoutMs: 3500, SendKeys: "<Esc>",         SettleIdleMs: 1000, SettleTimeoutMs: 5000, SendKeysOnlyIfMatched: true),
-                new ProbeStep("dismiss-upsell-2", WaitForPattern: upsellPattern, WaitTimeoutMs: 2500, SendKeys: "<Esc>",         SettleIdleMs: 1000, SettleTimeoutMs: 5000, SendKeysOnlyIfMatched: true),
-                new ProbeStep("send-usage",       WaitForPattern: readyPattern,  WaitTimeoutMs: 10000, SendKeys: "/usage<Enter>", SettleIdleMs: 1500, SettleTimeoutMs: 8000),
-                new ProbeStep("await-usage",      WaitForPattern: usagePattern,  WaitTimeoutMs: 8000,  SettleIdleMs: 1200, SettleTimeoutMs: 5000)
+                new ProbeStep("dismiss-theme",    WaitForPattern: ClaudeInteractiveStartup.Theme,  WaitTimeoutMs: 3500, SendKeys: "<Enter>",       SettleIdleMs: 1000, SettleTimeoutMs: 5000, SendKeysOnlyIfMatched: true, ClearBufferBeforeSend: true),
+                new ProbeStep("dismiss-upsell-1", WaitForPattern: ClaudeInteractiveStartup.Upsell, WaitTimeoutMs: 3500, SendKeys: "<Esc>",         SettleIdleMs: 1000, SettleTimeoutMs: 5000, SendKeysOnlyIfMatched: true, ClearBufferBeforeSend: true, SkipWhen: ClaudeInteractiveStartup.CanSendCommand),
+                new ProbeStep("dismiss-upsell-2", WaitForPattern: ClaudeInteractiveStartup.Upsell, WaitTimeoutMs: 2500, SendKeys: "<Esc>",         SettleIdleMs: 1000, SettleTimeoutMs: 5000, SendKeysOnlyIfMatched: true, ClearBufferBeforeSend: true, SkipWhen: ClaudeInteractiveStartup.CanSendCommand),
+                new ProbeStep("send-usage",       WaitForPattern: ClaudeInteractiveStartup.Ready,  WaitTimeoutMs: 10000, SendKeys: "/usage<Enter>", SettleTimeoutMs: 0, CanSendKeys: ClaudeInteractiveStartup.CanSendCommand)
             ],
             initialIdleMs: 8000,
-            ct);
+            ct,
+            onSpawned: pty => session = pty,
+            afterSteps: async (pty, completed, token) =>
+            {
+                reached = completed;
+                if (!completed) return;
+                await ClaudeInteractiveStartup.WaitForUsageAsync(
+                    pty.RenderedScreen, pty.SendKeysAsync, () => pty.Ended, token);
+                await pty.WaitForIdleAsync(idleMs: 1200, timeoutMs: 5000, token);
+                var rendered = pty.RenderedScreen();
+                if (ClaudeInteractiveStartup.PanelState(rendered) == ClaudeUsagePanelState.Absent
+                    && !ClaudeInteractiveStartup.UsagePanel.IsMatch(rendered))
+                    ClaudeFolderTrust.ThrowIfExited(pty.ExitCode);
+            });
+            var screen = session!.RenderedScreen();
+            var panelFailure = reached ? ClaudeInteractiveStartup.PanelFailure(ClaudeInteractiveStartup.PanelState(screen))
+                : "Claude startup dialog remained open.";
 
             string? plan = PlanRegex.Match(snap) is { Success: true } pm
                 ? NormalizePlan(pm.Groups[1].Value)
@@ -124,7 +119,8 @@ public sealed class ClaudeQuotaProbe : QuotaProbeBase
             }
 
             var nowUtc = _time.GetUtcNow().UtcDateTime;
-            var windows = ParseUsageWindows(snap, nowUtc);
+            // A loading or failed panel also shows session statistics, which are not a quota reading.
+            var windows = panelFailure is null ? ParseUsageWindows(screen, nowUtc) : [];
 
             // Fallback: if /usage didn't render but the rate-limit warning did,
             // synthesize at least the session bucket so the user has *something*.
@@ -148,14 +144,19 @@ public sealed class ClaudeQuotaProbe : QuotaProbeBase
             // failure from a real /usage format drift, and it wins. Checking it first keeps the
             // parser-drift signal meaningful (it no longer fires on a wizard the banner happens
             // to sit behind) and puts the actionable cause — "finish onboarding" — in the log.
-            if (windows.Count == 0 && LooksLikeOnboardingWizard(snap))
+            var onboarding = !reached && LooksLikeOnboardingWizard(snap);
+            if (windows.Count == 0 && onboarding)
             {
                 _logger.LogWarning(
                     "Claude /usage probe returned 0 windows because the CLI is stuck on a first-run onboarding / " +
                     "feature-upsell wizard (theme picker or a \"Try the new …\" dialog), so /usage never reached the " +
                     "ready prompt. Fix: finish Claude Code onboarding (or seed hasCompletedOnboarding in ~/.claude.json), " +
-                    "or extend the probe's dismiss steps for this CLI version. Raw sample (tail): {Sample}",
-                    TruncateForDebug(snap, 400));
+                    "or extend the probe's dismiss steps for this CLI version. Last screen line: {LastLine}",
+                    ClaudeInteractiveStartup.LastTextLine(screen) ?? "(not logged)");
+            }
+            else if (windows.Count == 0 && panelFailure is not null)
+            {
+                LogProbeFailure(panelFailure, screen);
             }
             else if (LooksLikeParserDrift(snap, windows))
             {
@@ -163,8 +164,8 @@ public sealed class ClaudeQuotaProbe : QuotaProbeBase
                     "Claude /usage probe returned 0 windows but the welcome banner is present in the snapshot. " +
                     "Likely causes: (1) /usage output format changed in a new Claude Code release and the parser regexes need updating, " +
                     "or (2) the slash command never executed (chat-input leak from a stale trust step). " +
-                    "Raw sample (tail): {Sample}",
-                    TruncateForDebug(snap, 400));
+                    "Last screen line: {LastLine}",
+                    ClaudeInteractiveStartup.LastTextLine(screen) ?? "(not logged)");
             }
 
             return new QuotaSnapshot
@@ -176,8 +177,10 @@ public sealed class ClaudeQuotaProbe : QuotaProbeBase
                 Source    = "/usage",
                 RawSample = TruncateForDebug(snap),
                 Windows   = windows,
-                Error     = windows.Count == 0 && LooksLikeOnboardingWizard(snap)
+                Error     = windows.Count == 0 && onboarding
                     ? "Claude CLI is showing its first-run onboarding/feature wizard, so /usage never ran. Finish Claude Code onboarding, or update the quota probe's dismiss steps."
+                    : windows.Count == 0 && panelFailure is not null
+                        ? panelFailure
                     : (plan == null && windows.Count == 0)
                         ? "Could not parse plan or quota info from Claude /usage panel."
                         : null
@@ -185,17 +188,25 @@ public sealed class ClaudeQuotaProbe : QuotaProbeBase
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Claude quota probe failed");
+            var screen = session?.RenderedScreen() ?? "";
+            var reason = (ex is OperationCanceledException
+                ? ClaudeInteractiveStartup.PanelFailure(ClaudeInteractiveStartup.PanelState(screen))
+                : null) ?? DescribeProbeFailure(ex);
+            LogProbeFailure(reason, screen, ex);
             return new QuotaSnapshot
             {
                 CliType = CliType,
                 HostTimeZone = TimeZoneInfo.Local.Id,
                 CliVersion = cliVersion,
                 Source = "/usage",
-                Error = DescribeProbeFailure(ex)
+                Error = reason
             };
         }
     }
+
+    private void LogProbeFailure(string reason, string screen, Exception? exception = null)
+        => _logger.LogWarning(exception, "Claude quota probe failed: {Reason}",
+            ClaudeInteractiveStartup.DescribeFailure(reason, screen));
 
     /// <summary>
     /// Drift detector: true when the snapshot clearly contains a Claude session

@@ -57,7 +57,7 @@ public sealed partial class OperatorSignInTests
         Assert.Equal([8, 24], _store.LookupOperatorSignIn(memory.Code, Owner(), Terminal).LifetimeHours);
         Assert.Equal(24, _store.LookupOperatorSignIn(memory.Code, Owner(), Terminal).DefaultLifetimeHours);
         Assert.Equal("invalid-lifetime", Assert.Throws<SecurityOperationException>(() => Confirm(memory.Code, agent.Id, hours: 168)).Code);
-        _store.SetOperatorAgentLifetimeLimit(agent.Id, 8, SteppedUp());
+        _store.SetOperatorAgentLifetimeLimit(agent.Id, 8, SteppedUp(StepUpActions.AgentLifetimeLimitChange));
         Assert.Equal([8], _store.LookupOperatorSignIn(memory.Code, Owner(), Terminal).LifetimeHours);
         Assert.Equal(8, _store.LookupOperatorSignIn(memory.Code, Owner(), Terminal).DefaultLifetimeHours);
     }
@@ -229,7 +229,7 @@ public sealed partial class OperatorSignInTests
                 var next = ECDsa.Create(ECCurve.NamedCurves.nistP256);
                 Rotate(issued, current, device, next); current.Dispose(); current = next;
             }
-            _store.SetOperatorSessionLimits(new(168, 8), SteppedUp());
+            _store.SetOperatorSessionLimits(new(168, 8), SteppedUp(StepUpActions.SessionLimitsChange));
             using var last = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             Assert.Equal("limit-lowered", Assert.Throws<SecurityOperationException>(() => Rotate(issued, current, device, last)).Code);
             Assert.Equal(chosenEnd, _store.ListOperatorAgents().Single().Sessions!.Single().ChosenEnd);
@@ -241,8 +241,8 @@ public sealed partial class OperatorSignInTests
     public void Session_limits_need_owner_step_up_validate_idle_range_and_are_audited()
     {
         Assert.Equal("step-up-required", Assert.Throws<SecurityOperationException>(() => _store.SetOperatorSessionLimits(new(), Owner())).Code);
-        Assert.Equal("invalid-idle-limit", Assert.Throws<SecurityOperationException>(() => _store.SetOperatorSessionLimits(new(IdleHours: 169), SteppedUp())).Code);
-        Assert.Equal(new OperatorSessionLimits(24, 168, 24, 1), _store.SetOperatorSessionLimits(new(24, 168, 24, 1), SteppedUp()));
+        Assert.Equal("invalid-idle-limit", Assert.Throws<SecurityOperationException>(() => _store.SetOperatorSessionLimits(new(IdleHours: 169), SteppedUp(StepUpActions.SessionLimitsChange))).Code);
+        Assert.Equal(new OperatorSessionLimits(24, 168, 24, 1), _store.SetOperatorSessionLimits(new(24, 168, 24, 1), SteppedUp(StepUpActions.SessionLimitsChange)));
         Assert.Contains("operator-session-limits.change", AuditOperations());
     }
     [Fact]
@@ -324,7 +324,7 @@ public sealed partial class OperatorSignInTests
     [Fact]
     public void An_explicit_until_revoked_role_limit_survives_reloading_the_identity_store()
     {
-        _store.SetOperatorSessionLimits(new(AdminLifetimeHours: null), SteppedUp());
+        _store.SetOperatorSessionLimits(new(AdminLifetimeHours: null), SteppedUp(StepUpActions.SessionLimitsChange));
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         { ["TaskRepository"] = _root, ["Secrets:KeyFile"] = _root + ".kek", ["Security:Profile"] = "networked" }).Build();
         var reloaded = new AccessSecurityStore(config, NullLogger<AccessSecurityStore>.Instance, _clock);

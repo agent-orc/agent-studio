@@ -12,7 +12,7 @@ namespace AgentStudio.Concept;
 /// task-branch merge as every Remote delivery (<see cref="RemoteDeliveryIntegrationCoordinator"/>
 /// and <see cref="MergeIntoDevelopRunner"/>). Before that merge, this step
 /// proves that the delivery changed exactly one <c>docs/&lt;slug&gt;/</c>
-/// directory and that the Dossier passes <see cref="ConceptWorkbenchContract"/>;
+/// directory plus any permitted index rows, and that the Dossier passes <see cref="ConceptWorkbenchContract"/>;
 /// a delivery that fails is refused and nothing is merged. After the merge it
 /// writes the placement record (<see cref="ConceptWorkbenchStore"/>) for the
 /// integrated commit, re-runs the concept review on that commit, and leaves
@@ -120,8 +120,7 @@ public sealed class ConceptDeliveryPostSteps
 
         var review = ReviewIntegratedDossier(check.RepositoryRoot!, integratedSha, record, current);
         ConceptSightReviewHandoff.Record(_pipelineLog, _chatLog, _logger, current, review, record);
-        if (review.IsComplete)
-            _scanner.InvalidateCache(changedPath: SteerPendingMarker.PathFor(current.FolderPath));
+        _scanner.InvalidateCache(changedPath: SteerPendingMarker.PathFor(current.FolderPath));
         _logger.LogInformation(
             "concept_delivery_post_steps project={Project} job={JobId} path={Path} commit={Commit} complete={Complete}",
             request.Project, card.Id, record.RepoRelativeEntrypoint, integratedSha, review.IsComplete);
@@ -202,26 +201,10 @@ public sealed class ConceptDeliveryPostSteps
                 return new($"The concept delivery could not be fetched for inspection: {fetchError}");
         }
 
-        var branch = _git.ResolveIntegrationBranch(repositoryRoot, request.IntegrationBranch);
-        var runBase = ReviewSubjectStore.Read(card.FolderPath)?.BaseSha is { } recordedBase
-                      && ReviewSubjectStore.IsValidResultSha(recordedBase)
-            ? recordedBase
-            : null;
-        // AGT-3964: the concept's own change is measured against its merge
-        // base with the current integration line (lane, freshly fetched
-        // origin, and the run's base when that line carries it). A runner
-        // merges the integration branch into the concept branch at the start
-        // of every round; against a lagging lane alone, that merged history
-        // read as product files and a second Dossier of the concept (AGT-3951).
-        var changed = _git.ChangedPathsAgainstIntegrationLine(
-            repositoryRoot, branch, resultSha!, runBase is null ? null : [runBase]);
-        // A replayed integration (a restart between merge and lane move) finds
-        // the result already on the integration line; its own change is then
-        // read against the base the run started from.
-        if (changed is { Count: 0 } && runBase is not null)
-            changed = _git.ChangedPathsAgainstMergeBase(repositoryRoot, runBase, resultSha!);
+        var (changed, diffBase) = ConceptDeliveryDiff.Read(_git, repositoryRoot, request.IntegrationBranch,
+            resultSha!, ReviewSubjectStore.Read(card.FolderPath)?.BaseSha);
         if (changed is null)
-            return new($"The changed files of {Short(resultSha!)} against {branch} could not be computed.");
+            return new($"The changed files of {Short(resultSha!)} against {request.IntegrationBranch} could not be computed.");
 
         // A small story attaches its page to the card and changes no
         // repository file. A delivery that changes the repository is always a
@@ -234,7 +217,8 @@ public sealed class ConceptDeliveryPostSteps
                 : new(smallStory.Summary);
         }
 
-        var containment = ConceptWorkbenchContract.ReviewContainment(changed);
+        var containment = ConceptWorkbenchContract.ReviewContainment(changed,
+            ConceptIndex.ReadDiff(_git, repositoryRoot, diffBase, resultSha, changed));
         if (containment.RepoRelativeDirectory is not { } directory)
             return new(containment.Summary);
 
@@ -398,7 +382,8 @@ public static class ConceptSightReviewHandoff
         ILogger? logger,
         TaskInfo card,
         ConceptWorkbenchReview review,
-        ConceptWorkbenchRecord? record)
+        ConceptWorkbenchRecord? record,
+        bool awaitReviewWithGaps = true)
     {
         var now = DateTime.UtcNow;
         pipelineLog?.RecordStep(card.FolderPath, new PipelineStepExecution
@@ -412,11 +397,25 @@ public static class ConceptSightReviewHandoff
             VerdictSummary = review.Summary,
             Reason = review.IsComplete ? null : review.Summary,
         });
-        if (!review.IsComplete || record is null) return;
+        if (!review.IsComplete)
+        {
+            if (!awaitReviewWithGaps) return;
+            // AGT-5018 (owner decision E3): a concept review with gaps is a concept review
+            // result. The card waits in Human review with the findings, never in Escalated.
+            AwaitSightReview(pipelineLog, chatLog, logger, card, now, ReviewGapsQuestion(review),
+                $"Concept review found gaps: {review.Summary} The concept waits in Human review for a follow-up round.",
+                "Concept review found gaps; awaiting the owner's concept review.");
+            return;
+        }
+        if (record is null) return;
 
         AwaitSightReview(pipelineLog, chatLog, logger, card, now, SightReviewQuestion,
             $"Concept delivered: `{record.RepoRelativeEntrypoint}`. Awaiting sight review; NeedsInput is expected and is not an escalation.");
     }
+
+    /// <summary>The sight-review question of a concept whose review found gaps (AGT-5018).</summary>
+    public static string ReviewGapsQuestion(ConceptWorkbenchReview review) =>
+        $"The concept review found gaps: {review.Summary} Send comments as a follow-up round, or accept the concept.";
 
     /// <summary>
     /// The concept-review row and sight-review hand-off of a small story. A
@@ -459,7 +458,8 @@ public static class ConceptSightReviewHandoff
         TaskInfo card,
         DateTime now,
         string question,
-        string chatNote)
+        string chatNote,
+        string summary = "Concept delivered successfully; awaiting human sight review.")
     {
         SteerPendingMarker.Write(card.FolderPath, new SteerPendingRecord
         {
@@ -475,7 +475,7 @@ public static class ConceptSightReviewHandoff
             Status = PipelineStepStatus.Running,
             StartedAt = now,
             Verdict = "awaiting-sight-review",
-            VerdictSummary = "Concept delivered successfully; awaiting human sight review.",
+            VerdictSummary = summary,
         });
         chatLog?.Append(card, OrchestratorMessageKind.Decision, chatNote);
     }

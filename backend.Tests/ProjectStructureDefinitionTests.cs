@@ -158,6 +158,7 @@ public sealed class ProjectStructureDefinitionTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Json_schema_declares_the_structure_vocabulary()
     {
         using var schema = JsonDocument.Parse(File.ReadAllText(

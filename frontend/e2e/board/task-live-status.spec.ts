@@ -1,7 +1,9 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { dismissDevErrorDialog, setSettledTheme, setTheme } from '../helpers/theme';
+import { openSidebarItem } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT = 'Live pipeline';
 const WATCH_PATH = '/fixtures/live-pipeline';
@@ -234,11 +236,13 @@ const BATCH_GATE = task('agt-batch', 'Waiting for batch verdict', '4-auto-review
   queue: { kind: 'review', position: 2 }, latestEventAt: null,
 }, '2026-07-24T19:58:40Z');
 
+const INTEGRATION_REASON = 'A held test covers backend/Features/Runner. Next check at 06:00 UTC. Findings went to AGT-5704.';
 const INTEGRATION = task('agt-integration', 'Waiting for delivery integration', '4-auto-review', {
-  attempt: 2, activeStep: null,
-  nextSteps: [{ stepId: 'pre-loop-guard', displayName: 'Loop check' }],
-  queue: { kind: 'review', reason: 'waiting for delivery integration' }, latestEventAt: null,
+  attempt: 6, activeStep: null, nextSteps: [],
+  queue: { kind: 'review', state: 'integration', reason: INTEGRATION_REASON }, latestEventAt: NOW,
 }, '2026-07-24T19:58:40Z');
+
+INTEGRATION['outcomeIssue'] = { kind: 'ProductFailure', label: 'Product failure' };
 
 const HUMAN_REVIEW = task('agt-human', 'Awaiting owner decision', '5-human-review', null,
   '2026-07-24T19:58:40Z');
@@ -305,6 +309,10 @@ async function installRoutes(page: Page): Promise<void> {
     if (url.includes('/api/watch-paths')) {
       return json(route, [{ name: PROJECT, path: WATCH_PATH, rootPath: WATCH_PATH }]);
     }
+    if (path.endsWith('/runs')) return json(route, { runs: [], runCount: 0 });
+    if (path.endsWith('/workbenches')) return json(route, { items: [] });
+    if (path.endsWith('/session-events')) return json(route, { events: [], sessionChain: [] });
+    if (path.endsWith('/telemetry')) return json(route, { points: [], findings: [] });
     if (url.includes('/api/clients')) {
       return json(route, [{ id: 'local-default', displayName: 'Local', kind: 'agent-instance' }]);
     }
@@ -313,6 +321,7 @@ async function installRoutes(page: Page): Promise<void> {
     if (url.includes('/api/cli/')) return json(route, { snapshots: [], sessions: [] });
     return json(route, []);
   });
+  await stubMockedStudioSession(page, { auth: false });
 }
 
 async function prepareBoard(page: Page, freezeTime = true): Promise<void> {
@@ -331,12 +340,47 @@ async function prepareBoard(page: Page, freezeTime = true): Promise<void> {
     content: '.dialog__overlay, [data-testid="offline-banner"] { display: none !important; }',
   });
   await dismissDevErrorDialog(page);
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
+  await openSidebarItem(page, 'taskboard');
   await expect(page.getByTestId('studio-board')).toBeVisible();
 }
 
 test.describe('task live status', () => {
   test.use({ viewport: { width: 1600, height: 960 } });
+
+  test('shows the test hold and review follow-up on the board and card page', async ({ page }) => {
+    test.setTimeout(120_000);
+    await prepareBoard(page);
+    for (const view of ['board', 'card'] as const) {
+      if (view === 'card') {
+        await page.goto(`/?job=agt-integration&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+        await expect(page.getByTestId('studio-task').getByTestId('task-live-status')).toBeVisible();
+      }
+      const strip = (view === 'board'
+        ? page.getByTestId('task-card').filter({ hasText: 'Waiting for delivery integration' })
+        : page.getByTestId('studio-task').getByTestId('task-live-status'));
+      for (const width of [1600, 390]) {
+        await page.setViewportSize({ width, height: 960 });
+        if (view === 'board' && width === 390) {
+          if (await page.getByTestId('board-group-switcher').isVisible()) {
+            await page.getByTestId('board-group-switch-active').click();
+          } else {
+            await page.getByRole('combobox', { name: 'Board lane' }).selectOption({ label: 'Auto review' });
+          }
+        }
+        for (const theme of ['light', 'dark'] as const) {
+          await setSettledTheme(page, theme);
+          await expect(strip).toContainText('Waiting for delivery integration');
+          await expect(strip).toContainText(INTEGRATION_REASON);
+          await expect(strip).not.toContainText('Operator decision');
+          await expect(strip).not.toContainText('Product failure');
+          if (view === 'card') await expect(strip.getByTestId('task-live-next')).toContainText('Delivery integration');
+          await expect(page.getByTestId('error-dialog-overlay')).toBeHidden();
+          mkdirSync(join(RESULTS, view), { recursive: true });
+          await strip.screenshot({ path: join(RESULTS, view, `after-${width}-${theme}.png`) });
+        }
+      }
+    }
+  });
 
   test('keeps NEXT on the current lane and hold', async ({ page }) => {
     test.setTimeout(120_000);

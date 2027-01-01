@@ -1,5 +1,6 @@
 using AgentStudio.Pipeline;
 using RunnerProcessInventory = AgentStudio.TaskServer.Contracts.RunnerProcessInventory;
+using SelectionRoute = AgentStudio.TaskServer.Contracts.SelectionRoute;
 
 namespace AgentStudio.RunnerProtocol;
 
@@ -22,6 +23,24 @@ public sealed class RunLeaseService
 
     internal SemaphoreSlim LocalStopGate(string taskKey)
         => _localStopGates.GetOrAdd(taskKey, static _ => new SemaphoreSlim(1, 1));
+
+    // The result upload each lease is in, for the card. A restart forgets it
+    // and the next package states it again.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, TaskResultUpload> _resultUploads =
+        new(StringComparer.Ordinal);
+
+    internal void RecordResultUpload(string? leaseId, int sent, int total)
+    {
+        if (Blank(leaseId) || total <= 0) return;
+        _resultUploads[leaseId!] = new TaskResultUpload(Math.Clamp(sent, 0, total), total);
+    }
+
+    internal void EndResultUpload(string? leaseId)
+    {
+        if (!Blank(leaseId)) _resultUploads.TryRemove(leaseId!, out _);
+    }
+
+    internal TaskResultUpload? ResultUpload(string leaseId) => _resultUploads.GetValueOrDefault(leaseId);
 
     private readonly AttemptAuthorityService _authority;
     private readonly Func<DateTime> _utcNow;
@@ -69,7 +88,15 @@ public sealed class RunLeaseService
     public RunLeaseResponse TryAcquire(RunLeaseAcquireRequest request)
         => TryAcquire(request, null);
 
-    internal RunLeaseResponse TryAcquire(RunLeaseAcquireRequest request, RunnerProcessInventory? inventory)
+    /// <param name="providerUse">
+    /// The CLI and sign-in the run uses, counted against <see cref="ClaudeParallelCap"/>.
+    /// Null for a run that does not use a host sign-in.
+    /// </param>
+    /// <param name="admittedRoute">The final coding route to replay with this attempt.</param>
+    /// <param name="routeOrigin">The card route and fallback decision saved with the fence.</param>
+    internal RunLeaseResponse TryAcquire(RunLeaseAcquireRequest request, RunnerProcessInventory? inventory,
+        ProviderLeaseUse? providerUse = null, SelectionRoute? admittedRoute = null,
+        AgentStudio.TaskServer.Contracts.SessionRouteOrigin? routeOrigin = null)
     {
         if (Blank(request.TaskKey) || Blank(request.RunnerId))
             return new RunLeaseResponse("Invalid", false, null, "TaskKey and RunnerId are required.");
@@ -88,7 +115,11 @@ public sealed class RunLeaseService
             request.ClientId,
             request.LeaseInstanceId,
             request.BriefVersion,
-            inventory);
+            inventory,
+            request.SignInPool,
+            providerUse,
+            admittedRoute,
+            routeOrigin);
 
         return result.Status switch
         {
@@ -97,9 +128,20 @@ public sealed class RunLeaseService
                 => new RunLeaseResponse("AlreadyOwn", true, ToLease(result.RunAttempt)),
             AttemptWriteStatus.InvalidState => new RunLeaseResponse("Held", false, ToLease(result.RunAttempt), result.Message),
             AttemptWriteStatus.Invalid => new RunLeaseResponse("Invalid", false, null, result.Message),
+            AttemptWriteStatus.ClaudeParallelCap
+                => new RunLeaseResponse(ClaudeParallelCap.Code, false, null, result.Message),
             _ => new RunLeaseResponse(result.Status.ToString(), false, ToLease(result.RunAttempt), result.Message),
         };
     }
+
+    /// <summary>
+    /// Read before a claim prepares a card. <see cref="TryAcquire(RunLeaseAcquireRequest, RunnerProcessInventory?, ProviderLeaseUse?, SelectionRoute?, AgentStudio.TaskServer.Contracts.SessionRouteOrigin?)"/>
+    /// repeats the check in the same step that takes the lease.
+    /// </summary>
+    internal bool HasClaudeRoom(ProviderLeaseUse use) => _authority.HasClaudeRoom(use);
+
+    /// <summary>The waiting reason behind <see cref="HasClaudeRoom"/>, or null when there is room.</summary>
+    internal string? ClaudeRefusal(ProviderLeaseUse use) => _authority.ClaudeRefusal(use);
 
     /// <summary>
     /// Replays a daemon acquire delivery before the server selects a Ready
@@ -107,8 +149,11 @@ public sealed class RunLeaseService
     /// non-null result is authoritative and must not fall through to selection.
     /// </summary>
     public RunLeaseResponse? TryReplayAcquire(string runnerId, string idempotencyKey)
+        => TryReplayAcquire(runnerId, idempotencyKey, out _);
+
+    internal RunLeaseResponse? TryReplayAcquire(string runnerId, string idempotencyKey, out SelectionRoute? admittedRoute)
     {
-        var result = _authority.ReplayRunAcquire(runnerId, idempotencyKey);
+        var result = _authority.ReplayRunAcquire(runnerId, idempotencyKey, out admittedRoute);
         if (result.Status == AttemptWriteStatus.NotFound) return null;
         return result.Status switch
         {
@@ -134,7 +179,8 @@ public sealed class RunLeaseService
 
         var result = _authority.RenewRun(
             reference, request.RunnerId, request.RequestedTtlSeconds, request.LeaseId, beforeRenew,
-            expectedTaskKey: request.TaskKey, finalizing: request.Finalizing, inventory: request.Inventory);
+            expectedTaskKey: request.TaskKey, finalizing: request.Finalizing, inventory: request.Inventory,
+            capacityWait: request.CapacityWait);
         return MapMutation(result, "Renewed");
     }
 
@@ -173,6 +219,7 @@ public sealed class RunLeaseService
         var result = _authority.ReleaseRun(reference, request.RunnerId, request.LeaseId,
             expectedTaskKey: request.TaskKey, beforeActiveRelease: beforeActiveRelease);
         var mapped = MapMutation(result, "Released");
+        if (result.Accepted) EndResultUpload(request.LeaseId);
         return mapped with { Lease = mapped.Lease ?? ToLease(before) };
     }
 
@@ -197,6 +244,29 @@ public sealed class RunLeaseService
             return new RunLeaseResponse("Free", false, null);
         return new RunLeaseResponse("Held", false, ToLease(run));
     }
+
+    /// <summary>
+    /// AGT-5439: the live lease of a card and the key it was found under.
+    /// Remote claims file the run under the authority key (the visible card
+    /// key); older callers can still hold a lease under the storage key.
+    /// Without a live lease the key is the authority key.
+    /// </summary>
+    internal CardRunLease FindLive(TaskInfo card)
+    {
+        var authorityKey = TaskIdentity.AuthorityKey(card);
+        if (Peek(authorityKey).Lease is { } lease) return new(authorityKey, lease);
+        return authorityKey != card.TaskKey && Peek(card.TaskKey).Lease is { } stored
+            ? new(card.TaskKey, stored)
+            : new(authorityKey, null);
+    }
+
+    /// <summary>
+    /// AGT-5332: a recovery sweep may move a progress card only after its run
+    /// has let go of it. A live lease or a completion the current attempt still
+    /// owns under any of the keys keeps the card with its host.
+    /// </summary>
+    public bool HoldsRun(IEnumerable<string> taskKeys)
+        => taskKeys.Any(key => Peek(key).Outcome == "Held" || IsCompletionPending(key));
 
     /// <summary>
     /// Read-side inspection that retains the most recent expired or released
@@ -253,6 +323,29 @@ public sealed class RunLeaseService
                && run.Lease.ExpiresAt > _utcNow()
                && string.Equals(run.Lease.LeaseId, leaseId, StringComparison.Ordinal)
                && string.Equals(run.Lease.ExecutorId, Normalize(runnerId), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// AGT-5627: whether a release comes from the card's newest attempt after its
+    /// authority ended with the host. The exact fenced identity must match, so a
+    /// superseded, revoked, stopped or completed attempt never qualifies.
+    /// </summary>
+    internal bool IsInterruptedAttempt(RunLeaseReleaseRequest request)
+    {
+        var run = Current(request.TaskKey);
+        if (run is not { Lease: not null, CompletionPending: false }
+            || !string.Equals(run.AttemptId, request.AttemptId, StringComparison.Ordinal)
+            || run.AuthorityEpoch != request.AuthorityEpoch
+            || run.LastFence != request.FencingToken
+            || !string.Equals(run.Lease.LeaseId, request.LeaseId, StringComparison.Ordinal)
+            || !string.Equals(run.Lease.ExecutorId, Normalize(request.RunnerId), StringComparison.Ordinal))
+            return false;
+        // A lost worker whose lease is still live gets its continuation round. After
+        // the expiry that round has no authority left to move the card.
+        return LostWorkerContinuationPolicy.IsLostWorkerRelease(request.Outcome)
+            ? run.State == AttemptLifecycleState.Leased && run.Lease.ExpiresAt <= _utcNow()
+            : request.Outcome == InterruptedRunWork.DeadlineOutcome
+              && run.State is AttemptLifecycleState.Leased or AttemptLifecycleState.Pending;
     }
 
     public AttemptWriteReference? CurrentWriteReference(string taskKey, string? idempotencyKey = null)
@@ -335,3 +428,6 @@ public sealed record RunLeaseInspection(string State, RunLeaseInfoDto? Lease);
 
 /// <summary>AGT-4774: a run attempt whose completion the server has not yet acknowledged.</summary>
 internal sealed record PendingRunCompletion(string AttemptId, DateTime Since);
+
+/// <summary>A card's live run lease, or null, with the key that holds it (AGT-5439).</summary>
+internal sealed record CardRunLease(string Key, RunLeaseInfoDto? Lease);

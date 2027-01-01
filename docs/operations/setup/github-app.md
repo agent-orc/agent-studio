@@ -13,7 +13,8 @@ renews personal access tokens. Connect it under **Settings > GitHub**.
 | Review hosts | A read token per registered repository | One hour |
 
 A host asks again every five minutes and receives a token with at least 25
-minutes left. Tokens are limited to one repository, with Metadata read and the
+minutes left. The Studio host also asks at once when a project registers a
+repository URL, and clones that repository with a read token of its own. Tokens are limited to one repository, with Metadata read and the
 Contents access requested by the caller. Workflow permission is
 reserved for the [per-attempt publication path](#protected-repository-publication-sm-10).
 
@@ -42,6 +43,11 @@ Studio's `/github-app/callback`.
 
 A Studio that moves to another address needs the new address added to the App's
 callback URLs on GitHub.
+
+Two installations (AGT-DEV and AGT-PROD) never share an App: each has its own
+App, private key and callback origin, and the DEV App is installed only on
+rehearsal repositories. See
+[Separate AGT-DEV and AGT-PROD identities](dev-prod-identities.md#1-github-apps-owner).
 
 ## Give a host access in the local profile
 
@@ -179,6 +185,29 @@ by hand. An explicit `private` project setting still wins over a public report, 
 a repository no installation lists keeps its project setting (unset is public).
 When GitHub cannot be asked, the last answer stays, so an outage never turns a
 private repository public.
+
+### Repositories for a new project
+
+The **Create a project** dialog offers the same repositories as a searchable
+list. The Owner-only `GET /api/v1/management/github-app/repositories` returns
+them:
+
+```json
+{
+  "connected": true,
+  "repositories": [
+    { "name": "example/library", "cloneUrl": "https://github.com/example/library.git",
+      "private": true, "defaultBranch": "main" }
+  ],
+  "problem": null
+}
+```
+
+`connected` is false without an adopted App, and the list is empty. `problem`
+says in one sentence why the list may be incomplete, for example because GitHub
+did not answer. `defaultBranch` is null when GitHub did not report it. Anyone who
+may not create a project with a repository is refused like on the other routes of
+this page and receives no list.
 
 ## How Git finds the token
 
@@ -395,6 +424,11 @@ repository and synthetic identities. Record GitHub's own rejection and
 accepted fast-forward in the hosted rehearsal as well.
 
 ### Authorize a workflow delivery
+
+Coding runs now propose workflow changes as an Owner step in their card
+results. The Owner or operator applies that unified diff manually. The
+publication and recovery procedures below cover previously retained workflow
+deliveries and the separately authorized platform release path.
 
 Set `RepositorySecurity:PlatformRepository` to the canonical product repository
 URL and `RepositorySecurity:PlatformGitCommand` to the absolute path of the

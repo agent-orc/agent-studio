@@ -43,7 +43,7 @@ public static class OperatorEndpoints
         // The attention list (AGT-3576): the facts the stream currently sees,
         // in the reader's project scope, as one current list instead of events.
         group.MapGet("/attention", async (HttpContext context, OperatorAttentionReadModel attention,
-            AgentStudio.Personas.InstallationChiefOfStaff chief, CancellationToken ct) =>
+            AgentStudio.TeamMembers.InstallationChiefOfStaff chief, CancellationToken ct) =>
         {
             var current = await attention.Read(context, ct);
             if (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal { User.Role: StudioRoles.Owner })
@@ -169,11 +169,10 @@ public static class OperatorEndpoints
            && (item.Type != OperatorDecisionTypes.AcceptanceCandidateChanged
                || ProjectAccessAuthorization.AllowsTasks(context, [item.Project], IamPermissions.ProjectRead, projects));
 
-    internal static OperatorDecisionReader ReaderFor(HttpContext context, ProjectRegistry projects)
+    internal static OperatorDecisionReader ReaderFor(AccessViewer viewer, ProjectRegistry projects)
     {
-        if (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
-            || ProjectAccessAuthorization.HasUnrestrictedProjectAccess(human.User))
-            return context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
+        if (viewer.Human is not { } human || ProjectAccessAuthorization.HasUnrestrictedProjectAccess(human.User))
+            return viewer.Access is { } access
                 ? OperatorDecisionReader.Everything with
                 {
                     InstallationHandoffs = access.Allows(IamPermissions.ProjectRunsOperate, PermissionTarget.WorkspaceWide),

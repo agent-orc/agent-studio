@@ -1,5 +1,5 @@
 // AGT-4768: goal objects (Owner decision 07.12.2026, concept "Dokumente und Ziele").
-// One file per goal in docs/goals/<KEY>.json; Studio writes it as a managed commit.
+// One file per goal in the Studio data repository (AGT-4983); Studio commits every write there.
 // Every write to an existing goal reads it first and sends its revision as expectedRevision.
 import { positiveInteger, usage } from './args.mjs';
 import { checkedText } from './commands.mjs';
@@ -8,9 +8,10 @@ import { OperationError } from './studio.mjs';
 
 const enc = encodeURIComponent;
 const TYPES = ['outcome', 'guardrail'];
-const HEALTH = ['on-track', 'at-risk', 'off-track'];
 const STATES = ['proposed', 'active', 'achieved', 'closed', 'dropped', 'defined', 'healthy', 'at-risk', 'breached'];
 const REASON = { min: 1, max: 500 };
+// AGT-5285: a goal journal entry is 1 to 4000 characters with up to 20 refs; Studio sets time and author.
+const JOURNAL = { maxText: 4000, maxRefs: 20 };
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const GOAL_KEY = /^([A-Za-z0-9]+)-G\d+$/i;
 const DOSSIER_KEY = /^([A-Za-z0-9]+)-W\d+$/i;
@@ -32,9 +33,9 @@ function field(value, flag) {
   return text;
 }
 
-function persona(value, flag) {
+function teamMember(value, flag) {
   const text = field(value, flag);
-  if (/\s/.test(text)) throw usage('invalid-option', `--${flag} is a persona id such as security-officer.`);
+  if (/\s/.test(text)) throw usage('invalid-option', `--${flag} is a team member id such as security-officer.`);
   return text;
 }
 
@@ -76,7 +77,7 @@ function choice(value, allowed, flag) {
 function contributorsOf(options) {
   if (options.clearContributors && options.contributor) throw usage('invalid-option', 'Give --contributor or --clear-contributors, not both.');
   if (options.clearContributors) return [];
-  return options.contributor?.map(value => persona(value, 'contributor'));
+  return options.contributor?.map(value => teamMember(value, 'contributor'));
 }
 
 function rankOf(value) {
@@ -168,7 +169,70 @@ function guardrailBody(options) {
 const GUARDRAIL_SPEC = { check: 'string', frequency: 'string', threshold: 'string', consequence: 'string', rank: 'string',
   hardLimit: 'boolean', reviewDate: 'string' };
 
+function milestoneCommand(action, spec, count, bodyFor) {
+  return {
+    summary: `goal milestone ${action} KEY${count > 1 ? ' MILESTONE' : ''}${count > 2 ? ' CRITERION' : ''}: maintain an Outcome milestone.`,
+    spec: { project: 'string', ...spec },
+    async run(ctx, positionals, options) {
+      if (positionals.length !== count) throw usage('missing-argument', this.summary);
+      const [key, id, cid] = positionals;
+      const body = bodyFor(options);
+      const project = projectOf(options, key);
+      const before = await readGoal(ctx, project, key);
+      const suffix = action === 'add' ? '' : `/${enc(id)}${action === 'edit' ? '' : action === 'check' ? `/criteria/${enc(cid)}` : `/${action}`}`;
+      const { goal } = await write(ctx, action === 'edit' ? 'PUT' : 'POST',
+        goalPath(project, before.key ?? key, `/milestones${suffix}`), { ...body, expectedRevision: before.revision });
+      return { data: { goal }, text: `Updated milestones of ${goal.key}. Revision ${goal.revision}.` };
+    },
+  };
+}
+
+function criterionEdits(options) {
+  if (!options.criterion) return undefined;
+  return Object.fromEntries(options.criterion.map(value => {
+    const match = /^(C[1-9][0-9]*)=(.+)$/.exec(value);
+    if (!match) throw usage('invalid-option', '--criterion must be Cn=TEXT for edits.');
+    return [match[1], field(match[2], 'criterion')];
+  }));
+}
+
 export const goalCommands = {
+  'goal milestone add': milestoneCommand('add', { title: 'string', due: 'string', criterion: 'list' }, 1,
+    options => ({ title: needed(options, 'title', 'title'), due: date(needed(options, 'due', 'due'), 'due'),
+      criteria: (options.criterion ?? []).map(value => field(value, 'criterion')) })),
+  'goal milestone edit': milestoneCommand('edit', { title: 'string', due: 'string', criterion: 'list' }, 2,
+    options => defined({ title: options.title === undefined ? undefined : field(options.title, 'title'),
+      due: options.due === undefined ? undefined : date(options.due, 'due'), criteria: criterionEdits(options) })),
+  'goal milestone check': milestoneCommand('check', { done: 'string', evidenceRef: 'string' }, 3,
+    options => defined({ done: choice(needed(options, 'done', 'done'), ['true', 'false'], 'done') === 'true',
+      evidenceRef: options.evidenceRef === undefined ? undefined : field(options.evidenceRef, 'evidence-ref') })),
+  'goal milestone move': milestoneCommand('move', { toDue: 'string', reason: 'string' }, 2,
+    options => ({ toDue: date(needed(options, 'toDue', 'to-due'), 'to-due'), reason: reasonOf(options, 'goal milestone move') })),
+  'goal milestone reach': milestoneCommand('reach', {}, 2, () => ({})),
+  'goal milestone miss': milestoneCommand('miss', { reason: 'string' }, 2,
+    options => ({ reason: reasonOf(options, 'goal milestone miss') })),
+
+  'goal journal add': {
+    summary: 'goal journal add KEY --text TEXT [--ref REF ...] [--project P]: write an operator entry in the goal journal.',
+    spec: { project: 'string', text: 'string', ref: 'list' },
+    async run(ctx, positionals, options) {
+      const key = one(positionals, 'goal journal add KEY --text TEXT [--ref REF ...] [--project NAME]');
+      if (options.text === undefined) throw usage('missing-option', '--text is required.');
+      const text = checkedText(String(options.text), 'text').trim();
+      if (!text || text.length > JOURNAL.maxText) throw usage('invalid-option', `--text is 1 to ${JOURNAL.maxText} characters.`);
+      const refs = (options.ref ?? []).map(value => field(value, 'ref'));
+      if (refs.length > JOURNAL.maxRefs) throw usage('invalid-option', `Give at most ${JOURNAL.maxRefs} --ref values.`);
+      const project = projectOf(options, key);
+      const answer = await ctx.client.request('POST', goalPath(project, key, '/journal'),
+        { body: { kind: 'operator', text, refs } });
+      const entry = answer?.entry ?? null;
+      const activityLogged = answer?.activityLogged !== false;
+      return { data: { entry, activityLogged },
+        text: `Added ${entry?.id ?? 'an entry'} to the journal of ${key} at ${entry?.at ?? '-'}.`
+          + (activityLogged ? '' : ' The entry is stored; its copy in the operator log failed.') };
+    },
+  },
+
   'goal list': {
     summary: 'goal list --project P [--type outcome|guardrail]: Guardrails by rank, then Outcomes, with state and owner.',
     spec: { project: 'string', type: 'string' },
@@ -197,19 +261,19 @@ export const goalCommands = {
   },
 
   'goal new': {
-    summary: 'goal new --project P --type outcome|guardrail --title T --owner PERSONA: create a goal (an Outcome starts proposed, a Guardrail defined).',
+    summary: 'goal new --project P --type outcome|guardrail --title T --owner TEAM_MEMBER: create a goal (an Outcome starts proposed, a Guardrail defined).',
     spec: { project: 'string', type: 'string', title: 'string', owner: 'string', contributor: 'list', measure: 'string',
       targetDate: 'string', ...GUARDRAIL_SPEC, reason: 'string', actor: 'string' },
     async run(ctx, positionals, options) {
-      if (positionals.length) throw usage('unexpected-argument', 'goal new --project NAME --type outcome|guardrail --title TEXT --owner PERSONA ...');
+      if (positionals.length) throw usage('unexpected-argument', 'goal new --project NAME --type outcome|guardrail --title TEXT --owner TEAM_MEMBER ...');
       if (options.project === undefined) throw usage('missing-option', '--project is required.');
       const project = field(options.project, 'project');
       if (options.type === undefined) throw usage('missing-option', '--type is required (outcome or guardrail).');
       const type = choice(options.type, TYPES, 'type');
       if (type === 'outcome') refuseFlags(options, GUARDRAIL_FLAGS, 'Outcome');
       else refuseFlags(options, OUTCOME_FLAGS, 'Guardrail');
-      const body = defined({ type, title: needed(options, 'title', 'title'), owner: persona(needed(options, 'owner', 'owner'), 'owner'),
-        contributors: options.contributor?.map(value => persona(value, 'contributor')),
+      const body = defined({ type, title: needed(options, 'title', 'title'), owner: teamMember(needed(options, 'owner', 'owner'), 'owner'),
+        contributors: options.contributor?.map(value => teamMember(value, 'contributor')),
         ...(type === 'outcome'
           ? { measure: options.measure === undefined ? undefined : field(options.measure, 'measure'),
             targetDate: options.targetDate === undefined ? undefined : date(options.targetDate, 'target-date') }
@@ -222,19 +286,18 @@ export const goalCommands = {
   },
 
   'goal set': {
-    summary: 'goal set KEY [--title] [--owner] [--health] ...: change goal fields; --rank, --hard-limit and --confirm-threshold are Owner only.',
+    summary: 'goal set KEY [--title] [--owner] [--measure] ...: change goal fields; --rank, --hard-limit and --confirm-threshold are Owner only.',
     spec: { project: 'string', title: 'string', owner: 'string', contributor: 'list', clearContributors: 'boolean', measure: 'string',
-      targetDate: 'string', health: 'string', check: 'string', frequency: 'string', threshold: 'string', consequence: 'string',
+      targetDate: 'string', check: 'string', frequency: 'string', threshold: 'string', consequence: 'string',
       reviewDate: 'string', rank: 'string', hardLimit: 'boolean', noHardLimit: 'boolean', confirmThreshold: 'boolean',
       reason: 'string', actor: 'string' },
     async run(ctx, positionals, options) {
-      const key = one(positionals, 'goal set KEY [--project NAME] [--title TEXT] [--owner PERSONA] ... [--rank N --reason TEXT]');
+      const key = one(positionals, 'goal set KEY [--project NAME] [--title TEXT] [--owner TEAM_MEMBER] ... [--rank N --reason TEXT]');
       const project = projectOf(options, key);
       const text = (name, flag) => options[name] === undefined ? undefined : field(options[name], flag);
       const fields = defined({ title: text('title', 'title'),
-        owner: options.owner === undefined ? undefined : persona(options.owner, 'owner'), contributors: contributorsOf(options),
+        owner: options.owner === undefined ? undefined : teamMember(options.owner, 'owner'), contributors: contributorsOf(options),
         measure: text('measure', 'measure'), targetDate: options.targetDate === undefined ? undefined : date(options.targetDate, 'target-date'),
-        health: options.health === undefined ? undefined : choice(options.health, HEALTH, 'health'),
         checkWhat: text('check', 'check'), checkFrequency: text('frequency', 'frequency'), threshold: text('threshold', 'threshold'),
         consequence: text('consequence', 'consequence'),
         reviewDate: options.reviewDate === undefined ? undefined : date(options.reviewDate, 'review-date') });
@@ -244,7 +307,7 @@ export const goalCommands = {
         confirmThreshold: options.confirmThreshold ? true : undefined });
       const owner = Object.keys(governance).length > 0;
       if (!Object.keys(fields).length && !owner)
-        throw usage('nothing-to-set', 'Name at least one field to change, for example --title or --health.');
+        throw usage('nothing-to-set', 'Name at least one field to change, for example --title or --measure.');
       if (!owner && options.reason !== undefined)
         throw usage('invalid-option', '--reason goes with --rank, --hard-limit, --no-hard-limit or --confirm-threshold only.');
       const reason = owner ? reasonOf(options, '--rank, --hard-limit, --no-hard-limit and --confirm-threshold') : undefined;

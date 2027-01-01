@@ -1,3 +1,4 @@
+import { GraphMentionsDirective } from '../../../focus-graph/references/graph-mention-picker/graph-mention-picker';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { ChangeDetectionStrategy, Component, HostListener, computed, inject, input, signal } from '@angular/core';
 import { TaskState, type TaskInfo } from '../../../../models/task.model';
@@ -5,7 +6,7 @@ import { laneName } from '../../../../models/lane-presentation';
 import type { TaskScreenshot } from '../../../screenshots';
 import { TaskService } from '../../../../services/task.service';
 import { OrchestratorPanelStateService } from '../../../orchestrator/state/orchestrator-panel-state.service';
-import { StudioPanelStateService } from '../../../studio-shell/services/studio-panel-state.service';
+import { StudioPanelStateService } from '../../../../core/navigation/studio-panel-state.service';
 
 export function productStatus(task: TaskInfo): { label: string; next: string } {
   switch (task.state) {
@@ -22,7 +23,7 @@ interface Point { x: number; y: number }
 @Component({
   selector: 'app-product-feedback',
   standalone: true,
-  imports: [SegmentedControlComponent],
+  imports: [GraphMentionsDirective,SegmentedControlComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './product-feedback.component.html',
   styleUrl: './product-feedback.component.scss',
@@ -62,8 +63,8 @@ export class ProductFeedbackComponent {
 
   @HostListener('window:resize')
   collapseNavigationOnPhone(): void {
-    if (typeof window !== 'undefined' && window.innerWidth <= 600 && this.panels.visible())
-      this.panels.setVisible(false);
+    if (typeof window !== 'undefined' && window.innerWidth <= 600 && this.panels.mobileNavOpen())
+      this.panels.setMobileNavOpen(false);
   }
 
   openChat(): void { this.chat.setOpen(true); }

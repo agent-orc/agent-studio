@@ -374,6 +374,8 @@ export class TaskDetailPrefetchService {
       ...entry.core,
       lane: info.state,
       ...(info.title !== undefined ? { title: info.title } : {}),
+      shortVersion: info.shortVersion ?? null,
+      shortVersionGenerated: info.shortVersionGenerated ?? false,
       ...(info.summary !== undefined ? { summary: info.summary } : {}),
       ...(info.order !== undefined ? { order: info.order } : {}),
       ...(info.archiveState !== undefined ? { archiveState: info.archiveState } : {}),
@@ -384,7 +386,10 @@ export class TaskDetailPrefetchService {
   private boardCoreFactsChanged(info: TaskInfo, core: TaskCore): boolean {
     const pins = core.pins;
     const runtime = core.runtime;
-    return (info.summary ?? null) !== (core.summary ?? null)
+    return (info.shortVersion ?? null) !== (core.shortVersion ?? null)
+      || !!info.shortVersionGenerated !== !!core.shortVersionGenerated
+      || (info.summary ?? null) !== (core.summary ?? null)
+      || (info.goal !== undefined && !sameGoal(info.goal, core.goal))
       || (info.archiveState !== undefined && (info.archiveState ?? null) !== (core.archiveState ?? null))
       || (info.enteredLaneAt !== undefined && (info.enteredLaneAt ?? null) !== (core.enteredLaneAt ?? null))
       || (info.released !== undefined && info.released !== core.released)
@@ -492,4 +497,9 @@ export class TaskDetailPrefetchService {
       }
     }
   }
+}
+
+/** Whether two goal links name the same goal and milestone; absent and null are the same. */
+function sameGoal(a: TaskInfo['goal'], b: TaskCore['goal']): boolean {
+  return (a?.key ?? null) === (b?.key ?? null) && (a?.milestone ?? null) === (b?.milestone ?? null);
 }

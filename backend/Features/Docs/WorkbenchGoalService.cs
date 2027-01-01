@@ -40,6 +40,7 @@ public sealed class WorkbenchGoalService
     private readonly GoalService _goals;
     private readonly ManagedRepositoryMutationService _mutations;
     private readonly IAtomicJsonFileWriter _writer;
+    private readonly Action? _afterSnapshot;
 
     public WorkbenchGoalService(
         WorkbenchCatalogueService catalogue,
@@ -47,11 +48,23 @@ public sealed class WorkbenchGoalService
         GitService git,
         IAtomicJsonFileWriter? writer = null,
         ManagedRepositoryMutationService? mutations = null)
+        : this(catalogue, goals, git, writer, mutations, afterSnapshot: null)
+    {
+    }
+
+    internal WorkbenchGoalService(
+        WorkbenchCatalogueService catalogue,
+        GoalService goals,
+        GitService git,
+        IAtomicJsonFileWriter? writer,
+        ManagedRepositoryMutationService? mutations,
+        Action? afterSnapshot)
     {
         _catalogue = catalogue;
         _goals = goals;
         _writer = writer ?? new AtomicJsonFileWriter();
         _mutations = mutations ?? new ManagedRepositoryMutationService(git);
+        _afterSnapshot = afterSnapshot;
     }
 
     public WorkbenchGoalsResult Set(string projectName, string id, SetWorkbenchGoalsRequest body)
@@ -81,6 +94,9 @@ public sealed class WorkbenchGoalService
 
             if (keys.Count == 0) snapshot.Descriptor.Remove("goals");
             else snapshot.Descriptor["goals"] = new JsonArray(keys.Select(key => (JsonNode)key).ToArray());
+            if (GoalDocumentPolicy.Refusal(_catalogue, snapshot) is { } refusal)
+                return Failure(id, refusal, GoalDocumentPolicy.ErrorCode);
+            _afterSnapshot?.Invoke();
             var mutation = _mutations.Execute(
                 projectName,
                 snapshot.Root,
@@ -90,7 +106,7 @@ public sealed class WorkbenchGoalService
                 () => _writer.Write(snapshot.DescriptorPath, RepositoryTextLayout.IndentedJsonFor(
                     snapshot.DescriptorPath, snapshot.Descriptor)),
                 precondition: () => DescriptorUnchanged(snapshot)
-                    ? null
+                    ? GoalDocumentPolicy.Refusal(_catalogue, snapshot)
                     : "The Dossier changed while its goals were being written.");
             if (mutation.PreconditionFailed)
                 return Failure(id, mutation.Error ?? "The Dossier changed before its goals could be written.", "stale-revision");

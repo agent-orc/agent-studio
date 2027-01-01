@@ -1,3 +1,4 @@
+import { TooltipController } from 'coding-agent-chat/shared';
 import {
   AfterViewChecked,
   ApplicationRef,
@@ -33,6 +34,9 @@ export class ActivityEventPresentationDirective implements AfterViewChecked, OnD
     alias: 'appActivityEventPresentation',
   });
 
+  private readonly hints = inject(TooltipController);
+  private readonly hintText = new WeakMap<HTMLElement, string>();
+  private activeHint: HTMLElement | null = null;
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly conversationView = inject(ConversationViewComponent, { self: true });
   private readonly applicationRef = inject(ApplicationRef);
@@ -44,11 +48,16 @@ export class ActivityEventPresentationDirective implements AfterViewChecked, OnD
   ngAfterViewChecked(): void {
     this.syncToolBursts();
     this.syncRunnerGroups();
+    if (this.activeHint && !this.host.nativeElement.contains(this.activeHint)) {
+      this.hints.hide(this.activeHint);
+      this.activeHint = null;
+    }
     void this.syncArtifactBlocks();
   }
 
   ngOnDestroy(): void {
     this.destroyed = true;
+    if (this.activeHint) this.hints.hide(this.activeHint);
     this.galleryController?.destroy();
     this.galleryController = null;
   }
@@ -146,7 +155,7 @@ export class ActivityEventPresentationDirective implements AfterViewChecked, OnD
     button.textContent = 'trace';
     button.dataset['testid'] = 'runner-group-row-trace';
     button.setAttribute('aria-label', `Open ${fact.label} in Trace mode`);
-    button.title = 'Open Trace mode';
+    this.attachHint(button, 'Open Trace mode');
     button.style.cssText =
       'padding:0 5px;border-radius:4px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);background:transparent;cursor:pointer;font:inherit;font-size:10.5px;color:color-mix(in srgb,currentColor 66%,transparent);';
     button.addEventListener('click', () => this.conversationView.openTrace.emit(fact.rawRange));
@@ -197,7 +206,7 @@ export class ActivityEventPresentationDirective implements AfterViewChecked, OnD
       event.rowPresentation.pathLabel,
     );
     if (filePart && event.rowPresentation.fileTooltip) {
-      filePart.title = event.rowPresentation.fileTooltip;
+      this.attachHint(filePart, event.rowPresentation.fileTooltip);
       filePart.setAttribute(
         'aria-label',
         `Edited files: ${event.rowPresentation.fileTooltip.replace(/\n/g, ', ')}`,
@@ -222,8 +231,33 @@ export class ActivityEventPresentationDirective implements AfterViewChecked, OnD
     expandedFiles.forEach((file, index) => {
       const detail = event.fileDetails?.[index];
       if (!detail) return;
-      file.title = detail.fullPath;
+      this.attachHint(file, detail.fullPath);
       file.setAttribute('aria-label', `${detail.displayPath}. Full path: ${detail.fullPath}`);
+    });
+  }
+
+  // These rows belong to the conversation renderer, outside Angular's template.
+  // Reuse the controller behind cacTooltip and register listeners once per node.
+  private attachHint(element: HTMLElement, text: string): void {
+    const attached = this.hintText.has(element);
+    this.hintText.set(element, text);
+    if (attached) return;
+    if (element.tabIndex < 0) element.tabIndex = 0;
+    const show = () => {
+      this.activeHint = element;
+      this.hints.show(element, this.hintText.get(element)!);
+    };
+    const hide = () => {
+      if (this.activeHint !== element) return;
+      this.hints.hide(element);
+      this.activeHint = null;
+    };
+    element.addEventListener('mouseenter', show);
+    element.addEventListener('focus', show);
+    element.addEventListener('mouseleave', hide);
+    element.addEventListener('blur', hide);
+    element.addEventListener('keydown', event => {
+      if (event.key === 'Escape') hide();
     });
   }
 

@@ -50,4 +50,32 @@ describe('OrchestratorChatWaitingComponent', () => {
     vi.advanceTimersByTime(2_000);
     http.expectNone('/api/runner/project-chat/status');
   });
+
+  it('shows the queue position of a local turn', () => {
+    TestBed.configureTestingModule({
+      imports: [OrchestratorChatWaitingComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
+    });
+    const fixture = TestBed.createComponent(OrchestratorChatWaitingComponent);
+    const http = TestBed.inject(HttpTestingController);
+    fixture.componentRef.setInput('project', 'demo-project');
+    fixture.componentRef.setInput('contextKey', 'task:demo-project/DEMO-9');
+    fixture.componentRef.setInput('sending', true);
+    fixture.detectChanges();
+
+    vi.advanceTimersByTime(2_000);
+    http.expectOne(req => req.url === '/api/runner/project-chat/status').flush({
+      state: 'queued', runnerId: 'local', hostName: 'studio-host',
+      queuedAt: '2026-12-13T10:00:00Z', startedAt: null,
+      reason: 'Waiting behind an earlier turn; position 2 in the queue.', queuePosition: 2,
+    });
+    fixture.detectChanges();
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain('Queued at position 2 since');
+    expect(text).toContain('Waiting behind an earlier turn');
+    expect(text).not.toContain('Waiting for local');
+
+    fixture.destroy();
+    http.verify();
+  });
 });

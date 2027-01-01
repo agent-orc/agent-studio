@@ -1,6 +1,7 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'path';
 import { setTheme } from '../helpers/theme';
+import { openPipeline } from '../helpers/task-panes';
 
 /**
  * BUG fix evidence: the two orchestrator-review pipeline rows must be visibly
@@ -275,6 +276,7 @@ test.describe('Pipeline: orchestrator-review rows are distinct, single final ver
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
     await dismissErrorDialog(page);
 
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
     await dismissErrorDialog(page);
@@ -291,6 +293,7 @@ test.describe('Pipeline: orchestrator-review rows are distinct, single final ver
     await expect(decisionRow).toHaveCount(1);
     await expect(reviewRow).not.toHaveClass(/ov-pl-step--final-verdict/);
     await expect(decisionRow).toHaveClass(/ov-pl-step--final-verdict/);
+    await openPipeline(page);
     await expect(reviewRow.getByTestId('overview-pipeline-step-final-verdict')).toHaveCount(0);
     await expect(decisionRow.getByTestId('overview-pipeline-step-final-verdict')).toHaveCount(1);
 
@@ -338,11 +341,13 @@ test.describe('Pipeline: orchestrator-review rows are distinct, single final ver
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
     await dismissErrorDialog(page);
 
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
     await expandAllPipelineSections(page);
 
     // ASS-1706: the redundant expanded steering block is gone from every row.
+    await openPipeline(page);
     await expect(page.getByTestId('overview-pipeline-step-steering')).toHaveCount(0);
 
     // Exactly ONE compact decision route, on the final decision row only. The
@@ -381,6 +386,7 @@ test.describe('Pipeline: orchestrator-review rows are distinct, single final ver
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
     await dismissErrorDialog(page);
 
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
     await dismissErrorDialog(page);
@@ -408,6 +414,7 @@ test.describe('Pipeline: orchestrator-review rows are distinct, single final ver
     expect(overlaps).toEqual([]);
     await expect(decisionRow.locator('.ov-pl-step__name-cell')).toHaveCSS('overflow-x', 'hidden');
 
+    await openPipeline(page);
     const rowHeights = await page.getByTestId('overview-pipeline-step').evaluateAll((rows) =>
       rows.map((row) => Math.round(row.getBoundingClientRect().height)),
     );

@@ -535,6 +535,7 @@ public sealed class FirstRunOwnerAccessTests : IDisposable
         new TestHostFactory().WithWebHostBuilder(builder =>
     {
         builder.UseEnvironment("Test");
+        builder.WithoutAutomaticCheckout();
         builder.ConfigureTestServices(services =>
         {
             // Requests and explicit publisher sweeps own the state transitions.

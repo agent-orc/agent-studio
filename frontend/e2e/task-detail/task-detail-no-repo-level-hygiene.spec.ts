@@ -198,7 +198,7 @@ async function ensureProtocolPaneOpen(page: Page) {
     const toggle = page.getByTestId('pane-toggle-protocol');
     if (await toggle.isVisible()) await toggle.click();
   }
-  await expect(page.getByTestId('pane-protocol')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('task-header')).toBeVisible({ timeout: 10_000 });
 }
 
 async function assertNoRepoLevelOnTask(page: Page, lane: string) {

@@ -37,6 +37,22 @@ public sealed class DeployPreflightPolicyTests
         Assert.Empty(DeployPreflightPolicy.Check(facts with { IntegrationGateBusy = false }, now));
     }
 
+    [Theory]
+    [InlineData(null, true, DeploySwitchWindowAction.Open)]
+    [InlineData(15, true, DeploySwitchWindowAction.Refuse)]
+    [InlineData(null, false, DeploySwitchWindowAction.Refuse)]
+    [InlineData(-1, false, DeploySwitchWindowAction.Refuse)]
+    [InlineData(0, false, DeploySwitchWindowAction.Refuse)]
+    [InlineData(1, false, DeploySwitchWindowAction.Hold)]
+    [InlineData(120, false, DeploySwitchWindowAction.Hold)]
+    [InlineData(121, false, DeploySwitchWindowAction.Refuse)]
+    public void Switch_window_holds_for_two_hours_at_most_or_opens(int? minutes, bool open, DeploySwitchWindowAction expected)
+    {
+        var now = new DateTimeOffset(2026, 12, 27, 12, 0, 0, TimeSpan.Zero);
+        DateTimeOffset? until = minutes is { } offset ? now.AddMinutes(offset) : null;
+        Assert.Equal(expected, DeploySwitchWindowPolicy.Decide(until, open, now));
+    }
+
     [Fact]
     public void Plan_is_server_first_and_expires_at_the_window_end()
     {

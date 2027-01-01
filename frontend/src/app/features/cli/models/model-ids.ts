@@ -1,6 +1,10 @@
 // Frontend-only ids for fixture data and initial component state before the
 // server catalog/defaults load. Selectable model lists still come from /api/cli.
 export const MODEL_IDS = {
+  // Default Claude generation since 21 December 2026 (Claude Code 2.1.354 or
+  // later); the picker's effort ladder comes from the server registry.
+  claudeOpus56: 'claude-opus-5-6',
+  claudeSonnet56: 'claude-sonnet-5-6',
   claudeOpus5: 'claude-opus-5',
   claudeFable52: 'claude-fable-5-2',
   claudeFable51: 'claude-fable-5-1',

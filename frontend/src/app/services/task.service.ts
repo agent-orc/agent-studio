@@ -1,13 +1,16 @@
 import { AuthSessionState } from './auth.service';
+import { ProjectSettingsReads } from './project-settings-reads.service';
 import { projectRegistryIdentity, type TaskServerProjectRegistryEntry } from '../models/project-registry';
 import { computed, Injectable, signal, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse, HttpHeaders, HttpParams } from '@angular/common/http';
-import { Subject, catchError, finalize, forkJoin, map, switchMap, tap, throwError, timer, type Observable } from 'rxjs';
+import { Subject, catchError, finalize, forkJoin, map, of, switchMap, take, tap, throwError, timer, type Observable } from 'rxjs';
 import { isGitFactsWarming, retryWhileWarming } from '../utils/git-facts-warming';
+import { ReadStatus } from '../utils/first-load';
 import { sortLaneLikeBoard } from './lane-sort.util';
-import type { TaskCore, TaskResource, ResourceName } from '../models/task-core.model';
+import type { TaskCore, TaskResource, ResourceName, TaskSkillsData } from '../models/task-core.model';
 import type {
   ArchivedTasksResponse,
+  BoardCardReference,
   BatchMoveItemInput,
   BatchMoveJobResponse,
   BriefCheckRecord,
@@ -23,11 +26,13 @@ import type {
   TaskFileSourceScope,
   TaskDetail,
   TaskInfo,
+  ExclusiveMark,
   FileGenerationMeta,
   WatchPathEntry,
   RegistryWorkspaceListItem,
   CrashRecoveryActionResult,
   CrashRecoveryPending,
+  CliOutputDelta,
   CliOutputLine,
   RunnerStatus,
   CliSettings,
@@ -55,7 +60,7 @@ import type {
   ProjectTesting,
   TestingStrategy,
 } from '../models/task.model';
-import { TaskState } from '../models/task.model';
+import { boardCardReferenceKey, STATE_TO_LANE, TaskState } from '../models/task.model';
 import type { CouncilFindingAction, CouncilReactionDisposition } from '../models/council-review.model';
 import type { ClaudeSessionResponse } from '../features/claude';
 import type { CliModelCatalog, CliCompletionContract, CliUsageReport, ModelMigrationCatalog } from '../features/cli';
@@ -66,6 +71,14 @@ import type {
   OrchestratorContextDigest,
   OrchestratorChatResponse,
   OrchestratorChatTurn,
+  OrchestratorChatTurnAccepted,
+  OrchestratorChatTurnEventPage,
+  OrchestratorChatFollowUpList,
+  OrchestratorChatFollowUpQueued,
+  OrchestratorChatSendNowAccepted,
+  ChatOpinionAccepted,
+  ChatOpinionPreview,
+  ChatRecipientResponse,
 } from '../features/orchestrator';
 import type {
   ProjectTokenUsageSummary,
@@ -81,7 +94,7 @@ import type {
   RunFilesResponse,
   RunDiffResponse,
   RunContextResponse,
-} from '../features/run-timeline';
+} from '../domain/tokens/run-timeline.model';
 import type { TaskTimelineEvent } from '../features/task-timeline';
 import type {
   TaskPipelineResponse,
@@ -93,7 +106,7 @@ import type {
   PipelineHealthSnapshot,
   OperatorSweepProjection,
 } from '../features/task-pipeline';
-import type { TaskScreenshotsResponse, WorkspaceScreenshotsResponse } from '../features/screenshots';
+import type { TaskPicturePairsResponse, TaskScreenshotsResponse, WorkspaceScreenshotsResponse } from '../features/screenshots';
 import type { ExecutiveSummaryResponse } from '../features/summary';
 import type {
   AgentWorkSummary,
@@ -105,10 +118,10 @@ import type { RegressionRadarResult } from '../features/regression-radar';
 import { ErrorDialogService } from './error-dialog.service';
 import { ShellAccessService } from './shell-access.service';
 import { JobsHubClient } from './jobs-hub-client.service';
+import { NotificationService } from '@studio/ui/services/notification.service';
 import type {
   ProjectDeploymentSummary,
   ProjectEnvironments,
-  ProjectTestRunsResponse,
   CompiledDeploymentPrompt,
   ProjectThroughputSummary,
   ProjectVisualEvidenceItem,
@@ -208,7 +221,7 @@ export interface IntegrationRecoveryResponse {
  * true: no review slot is spent by this action.
  */
 export interface IntegrationRetryResponse {
-  status: 'integrated' | 'failed';
+  status: 'integrated' | 'failed' | 'queued';
   reason: string;
   outcome: string | null;
   /** Ladder rung this replay spent; 0 for an operator replay, which restarts the ladder. */
@@ -221,6 +234,14 @@ export interface IntegrationRetryResponse {
 }
 
 type LaneKey = keyof GroupedJobs;
+
+interface OptimisticMove {
+  fromLane: LaneKey;
+  toLane: LaneKey;
+  original: TaskInfo;
+  index: number;
+  movedCard: TaskInfo;
+}
 
 /**
  * A per-task change for resource caches. Row events (`upserted`, a pushed
@@ -240,28 +261,29 @@ export type TaskStoreEvent =
   | { kind: 'bulk' }
   | { kind: 'reconnected' }
   | { kind: 'snapshot' };
-// ADR-0025: state strings use the new seven-lane order.
-// ADR-0026: 1a-orchestrator-prep joins the catalog. The 1b-needs-human-review
-// bounce lane has been retired (its "Human decision needed" concept was
-// obsoleted; the backend boot-migrates stray 1b folders to 2-ready).
-// ADR-0051 drain-era plumbing: 3a-failed-pickup is retired (no live path
-// populates it, board no longer renders it). The mapping stays so a
-// historical folder still parses into its group while the boot drain empties
-// the lane.
-const STATE_TO_LANE: Record<string, LaneKey> = {
-  [TaskState.Backlog]: 'backlog',
-  [TaskState.Preparation]: 'preparation',
-  [TaskState.OrchestratorPrep]: 'orchestratorPrep',
-  [TaskState.Ready]: 'ready',
-  [TaskState.Progress]: 'progress',
-  [TaskState.FailedPickup]: 'failedPickup',
-  [TaskState.CodeNotComplete]: 'codeNotComplete',
-  [TaskState.AutoReview]: 'autoReview',
-  [TaskState.HumanReview]: 'humanReview',
-  [TaskState.Escalated]: 'escalated',
-  [TaskState.Completed]: 'completed',
-  [TaskState.Archive]: 'archive',
-};
+const EMPTY_ARCHIVE: TaskInfo[] = [];
+
+/** What the clients read of one project in `GET /api/projects/settings`. */
+export interface ProjectSettingsEntry {
+  autoCommit: boolean;
+  crashRecoveryEnabled: boolean;
+  autoPushStrategy: 'never' | 'on-completed' | 'always-immediate';
+  integrationBranch?: string | null;
+  runnerMode: string | null;
+  pickupMode: 'auto' | 'manual' | 'paused';
+  executionLocation: string;
+  orchestratorModel: string | null;
+  buildProfilePickupAllowed?: boolean;
+  buildProfile?: { status?: string | null } | null;
+  // F35: resolved per-lane sort strategy map (every lane key present).
+  laneSortStrategies?: Record<string, string>;
+  pipelineSteps?: Record<string, PipelineStepSetting>;
+  pipelineStepOrder?: string[];
+  pipelineStepsByType?: Record<string, Record<string, PipelineStepSetting>>;
+  pipelineStepOrderByType?: Record<string, string[]>;
+  // Per-CLI effective permission mode (YOLO default), one entry per CLI.
+  cliModes?: Record<string, { mode: string; source: string; args: string[] }>;
+}
 
 /** Select only lanes, including when the Task Server sends a generatedAt timestamp. */
 function boardLanes(snapshot: Partial<GroupedJobs>): GroupedJobs {
@@ -278,14 +300,13 @@ function boardLanes(snapshot: Partial<GroupedJobs>): GroupedJobs {
     humanReview: snapshot.humanReview ?? [],
     escalated: snapshot.escalated ?? [],
     completed: snapshot.completed ?? [],
-    archive: snapshot.archive ?? [],
+    archive: snapshot.archive?.length ? snapshot.archive : EMPTY_ARCHIVE,
   };
 }
 
 /**
- * The grouped response already contains every live board task. Build the flat
- * signal from that same snapshot so one refresh cannot launch two equivalent
- * backend enrichment pipelines. The legacy `review` lane aliases
+ * Build the flat signal from the same lane snapshot so one refresh cannot
+ * launch two equivalent backend enrichment pipelines. The legacy `review` lane aliases
  * `autoReview`, hence the identity-based de-duplication.
  *
  * Board cards leave out `taskKey` when it is `{watchPath}::{id}` (the
@@ -341,6 +362,24 @@ export function restoreBoardCardDefaults(job: TaskInfo): void {
  * the `watchPath` query as before (`StudioV1LegacyRouteAlias`).
  */
 export const UNSCOPED_TASK_PROJECT = '-';
+
+export type TeamQuestionCommand =
+  | { text: string; navigationContext?: import('../features/orchestrator').ChatNavigationContext | null }
+  | { questionId: string; askInstanceId: string }
+  | { questionId: string; stop: true };
+
+export interface TeamQuestion {
+  id: string;
+  text: string;
+  running: boolean;
+  answers: {
+    member?: { instanceId: string; name: string; role: string; portraitUrl?: string | null } | null;
+    status: 'waiting' | 'running' | 'completed' | 'failed' | 'stopped' | 'skipped';
+    reason?: string | null;
+    text?: string | null;
+    mark?: OrchestratorChatTurn['mark'];
+  }[];
+}
 
 /**
  * Turn an orchestrator context key (`project:<PROJ>` or `task:<PROJ>/<KEY>`,
@@ -455,6 +494,9 @@ export interface BriefCheckSettings {
   } | null;
 }
 
+/** What a successful move answers; `message` says what the move could not do. */
+interface MoveAnswer { message?: string }
+
 @Injectable({ providedIn: 'root' })
 export class TaskService {
   private readonly session = inject(AuthSessionState);
@@ -463,6 +505,8 @@ export class TaskService {
   private http = inject(HttpClient);
   private errorDialog = inject(ErrorDialogService);
   private jobsHub = inject(JobsHubClient);
+  private readonly projectSettings = inject(ProjectSettingsReads);
+  private readonly notifications = inject(NotificationService);
 
   private readonly baseUrl = '/api';
 
@@ -493,6 +537,9 @@ export class TaskService {
   // move that also re-stamps siblings). Coalesce them into one silent re-pull,
   // still far under the 1 s cross-tab budget.
   private static readonly PUSH_DEBOUNCE_MS = 120;
+  /** A first connect this soon after the board answered does not read it again. */
+  private static readonly FIRST_CONNECT_MS = 10_000;
+  private hubConnected = false;
 
   /** True while the job-events socket is connected (diagnostics / e2e). */
   readonly pushConnected = this.jobsHub.connected;
@@ -564,10 +611,36 @@ export class TaskService {
   }
 
   readonly jobs = signal<TaskInfo[]>([]);
+  private readonly publishedBoardWindow = signal<{
+    laneTotals?: GroupedJobsResponse['laneTotals'];
+    laneReferences?: GroupedJobsResponse['laneReferences'];
+    loaded?: GroupedJobs;
+  }>({});
+  readonly boardWindow = computed(() => {
+    const { laneTotals, laneReferences, loaded } = this.publishedBoardWindow();
+    if (!laneTotals || !loaded) return { laneTotals, laneReferences };
+
+    // Preserve immediate counts when a visible card moves or is deleted before
+    // the next server snapshot. The unseen portion stays in the server total.
+    const current = this.grouped();
+    const adjusted = { ...laneTotals };
+    for (const lane of Object.keys(laneTotals) as LaneKey[]) {
+      adjusted[lane] = (laneTotals[lane] ?? 0) + current[lane].length - loaded[lane].length;
+    }
+    return { laneTotals: adjusted, laneReferences };
+  });
+  private readonly boardPages = signal<Partial<Record<keyof GroupedJobs, number>>>({});
+  readonly loadingBoardPages = signal(false);
+  private requestedBoardPages = this.boardPages();
+
   readonly grouped = signal<GroupedJobs>(boardLanes({}));
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
+  /** Whether `grouped` and `jobs` come from an answer (AGT-5403); an empty board before that says nothing. */
+  readonly boardRead = new ReadStatus(() => this.refresh(true));
   readonly runnerStatus = signal<RunnerStatus>({ projects: {} });
+  /** The same for `runnerStatus`. */
+  readonly runnerRead = new ReadStatus(() => this.refreshRunnerStatus(true));
 
   /**
    * F35: resolved per-lane sort strategy for every project, keyed
@@ -577,37 +650,56 @@ export class TaskService {
    * project setting, so polling it at the 2 s board cadence would be waste.
    */
   readonly laneSortStrategies = signal<Record<string, Record<string, string>>>({});
-  /** Explorer projection of the build-profile admission gate. */
-  readonly projectPickupGates = signal<Record<string, {
-    pickupAllowed: boolean;
-    buildProfileStatus: string | null;
-  }>>({});
   readonly projectPickupModes = signal<Record<string, 'auto' | 'manual' | 'paused'>>({});
   private projectPickupModeRevision = 0;
   private laneSortStrategyTick = 0;
 
-  /** Re-read slow-moving project settings used by the board and Explorer. */
+  private readonly slim = signal(false);
+  /** True while the feed holds the slim board of a page without cards (AGT-5641). */
+  readonly slimBoard = this.slim.asReadonly();
+  /** The next read asks for every card, because the page filters them. */
+  private wholeBoardNext = false;
+  private readonly wholeBoardRead = new Subject<{ grouped: GroupedJobs } | { error: unknown }>();
+  private readonly whole = signal(false);
+  /** True while `grouped` came from a read of every card, so nothing is held back. */
+  readonly wholeBoard = this.whole.asReadonly();
+
+  /** A page without cards: the feed carries what the shell counts and the Decisions rows show. */
+  readSlimBoard(): void {
+    if (this.boardRead.loadedAt() === null) this.slim.set(true);
+    this.refresh();
+  }
+
+  /** The cards come once the caller knows what to read; the runner status does not wait. */
+  expectBoardCards(): void {
+    this.loading.set(true);
+    if (this.shellAccess.operator()) this.refreshRunnerStatus();
+  }
+
+  /** A page with cards; `whole` when a filter needs the cards beyond the first page of each lane. */
+  readBoardCards(whole: boolean): void {
+    const fromSlim = this.slim();
+    this.slim.set(false);
+    this.wholeBoardNext = whole;
+    this.refresh();
+    if (fromSlim) this.refreshLaneSortStrategies();
+  }
+
+  /** Re-read slow-moving project settings used by the board. A page without cards does not need them. */
   refreshLaneSortStrategies(): void {
-    if (!this.shellAccess.operator()) return;
+    if (!this.shellAccess.operator() || this.slim()) return;
     const pickupModeRevision = this.projectPickupModeRevision;
-    this.getAllProjectSettings().subscribe({
+    this.http.get<Record<string, { laneSortStrategies?: Record<string, string>; pickupMode?: 'auto' | 'manual' | 'paused' }>>(
+      `${this.baseUrl}/projects/settings`, { params: { view: 'board' } },
+    ).subscribe({
       next: (all) => {
         const map: Record<string, Record<string, string>> = {};
-        const pickupGates: Record<string, {
-          pickupAllowed: boolean;
-          buildProfileStatus: string | null;
-        }> = {};
         const pickupModes: Record<string, 'auto' | 'manual' | 'paused'> = {};
         for (const [project, s] of Object.entries(all)) {
           if (s.laneSortStrategies) map[project] = s.laneSortStrategies;
           if (s.pickupMode) pickupModes[project] = s.pickupMode;
-          pickupGates[project] = {
-            pickupAllowed: s.buildProfilePickupAllowed !== false,
-            buildProfileStatus: s.buildProfile?.status ?? null,
-          };
         }
         this.laneSortStrategies.set(map);
-        this.projectPickupGates.set(pickupGates);
         if (pickupModeRevision === this.projectPickupModeRevision) this.projectPickupModes.set(pickupModes);
       },
       // A settings-fetch failure must not surface a dialog — the board still
@@ -626,15 +718,56 @@ export class TaskService {
     if (this.shellAccess.operator()) this.refreshRunnerStatus(silent);
   }
 
+  /** Expand just this lane in the next coherent, conditional board snapshot. */
+  showMoreBoardLane(lane: keyof GroupedJobs): void {
+    if (this.loadingBoardPages()) return;
+    this.requestedBoardPages = {
+      ...this.boardPages(), [lane]: (this.boardPages()[lane] ?? 0) + 1,
+    };
+    this.loadingBoardPages.set(true);
+    this.refreshGrouped(false);
+  }
+
+  /** Every card. The first read of a filtered board already asks for them, so it is not repeated. */
+  getFullBoard(): Observable<GroupedJobs> {
+    if (this.whole()) return of(this.grouped());
+    if (this.wholeBoardNext) return this.wholeBoardRead.pipe(take(1), map(answer => {
+      if ('error' in answer) throw answer.error;
+      return answer.grouped;
+    }));
+    return this.readBoard(new HttpParams().set('full', true)).pipe(map(body => {
+      const grouped = boardLanes(body);
+      uniqueJobsFromGrouped(grouped);
+      return grouped;
+    }));
+  }
+
+  getBoardCards(references: readonly BoardCardReference[]): Observable<TaskInfo[]> {
+    const params = new HttpParams().appendAll({ card: references.map(boardCardReferenceKey) });
+    return this.readBoard(params).pipe(map(body => uniqueJobsFromGrouped(boardLanes(body))));
+  }
+
+  private readBoard(params: HttpParams): Observable<GroupedJobsResponse> {
+    return this.http.get<GroupedJobsResponse>('/api/v1/studio/board', {
+      params: params.set('includeLegacyReviewLane', false),
+    });
+  }
+
   /**
-   * Keep the expensive board snapshot single-flight. Runner and SignalR
-   * events can request another refresh while a slow response is outstanding;
-   * collapse all of them into one trailing read instead of allowing an
-   * unbounded queue of full snapshots to build up behind the backend.
+   * Keep the board snapshot single-flight. A slow poll and concurrent runner
+   * or SignalR refresh requests share one trailing read.
    */
   private refreshGrouped(silent: boolean, allowPushRetry = true): void {
     if (!this.groupedRefreshQueue.tryStart(silent)) return;
 
+    const pages = this.requestedBoardPages;
+    const slim = this.slim();
+    const whole = !slim && this.wholeBoardNext;
+    const expands = Object.entries(pages).map(([lane, count]) => `${lane}:${count}`).join(',');
+    let params = new HttpParams().set('includeLegacyReviewLane', false);
+    if (slim) params = params.set('view', 'brief');
+    else if (whole) params = params.set('full', true);
+    else if (expands) params = params.set('expand', expands);
     const revisionAtStart = this.boardRevision;
     const versionAtStart = this.mutationVersion;
     let retryAfterPushRace = false;
@@ -664,7 +797,7 @@ export class TaskService {
 
     this.http.get<GroupedJobsResponse>('/api/v1/studio/board', {
       headers,
-      params: new HttpParams().set('includeLegacyReviewLane', false),
+      params,
       observe: 'response',
     }).pipe(
       finalize(() => this.finishGroupedRefresh(silent, retryAfterPushRace)),
@@ -678,9 +811,19 @@ export class TaskService {
           const jobs = uniqueJobsFromGrouped(grouped);
           this.grouped.set(grouped);
           this.jobs.set(jobs);
+          this.publishedBoardWindow.set({
+            laneTotals: body.laneTotals, laneReferences: body.laneReferences, loaded: grouped,
+          });
+          this.boardPages.set(pages);
           this.gitStateAt.set(body.gitStateAt ?? null);
           this.gitStateStale.set(body.stale ?? false);
           this.groupedETag = response.headers.get('ETag');
+          this.boardRead.succeed();
+          this.whole.set(whole);
+          if (whole) {
+            this.wholeBoardNext = false;
+            this.wholeBoardRead.next({ grouped });
+          }
           this.taskEventSubject.next({ kind: 'snapshot' });
         } else {
           // The optimistic guards discarded this snapshot, so the rendered board
@@ -699,6 +842,7 @@ export class TaskService {
         if (err instanceof HttpErrorResponse && err.status === 304) {
           if (rejectRacedSnapshot()) return;
           if (this.groupedETag) this.groupedETag = err.headers.get('ETag') ?? this.groupedETag;
+          this.boardRead.succeed();
           if (silent) this.error.set(null);
           return;
         }
@@ -709,6 +853,12 @@ export class TaskService {
             : err.error?.error || err.message || 'Failed to load jobs';
 
         this.groupedETag = null;
+        this.boardRead.fail();
+        if (whole) {
+          // The next read is a paged one; a reader of every card asks by itself.
+          this.wholeBoardNext = false;
+          this.wholeBoardRead.next({ error: err });
+        }
         this.error.set(message);
         if (!silent) {
           this.errorDialog.show(err, {
@@ -725,6 +875,8 @@ export class TaskService {
     const queuedSilent = this.groupedRefreshQueue.finish();
     if (queuedSilent === null && !retryAfterPushRace) {
       this.loading.set(false);
+      this.loadingBoardPages.set(false);
+      this.requestedBoardPages = this.boardPages();
       return;
     }
 
@@ -812,7 +964,7 @@ export class TaskService {
     watchPath: string,
     targetState: string,
     insertAt?: number,
-  ): { fromLane: LaneKey; before: TaskInfo[]; toLane: LaneKey; toBefore: TaskInfo[] } | null {
+  ): OptimisticMove | null {
     const toLane = STATE_TO_LANE[targetState];
     if (!toLane) return null;
     const current = this.grouped();
@@ -850,7 +1002,7 @@ export class TaskService {
     this.grouped.set(next);
     this.mutationVersion++;
     this.pendingGroupedSuppressUntil = Date.now() + TaskService.OPTIMISTIC_GRACE_MS;
-    return { fromLane, before: fromBefore, toLane, toBefore };
+    return { fromLane, toLane, original: moving, index: fromBefore.indexOf(moving), movedCard };
   }
 
   /** Roll back a failed optimistic reorder to the captured snapshot. */
@@ -863,18 +1015,14 @@ export class TaskService {
     this.pendingGroupedSuppressUntil = 0;
   }
 
-  /** Roll back a failed optimistic cross-lane move. */
-  revertOptimisticMove(snapshot: {
-    fromLane: LaneKey;
-    before: TaskInfo[];
-    toLane: LaneKey;
-    toBefore: TaskInfo[];
-  }): void {
+  /** Undo only this move. A push or a later move may have replaced the card. */
+  revertOptimisticMove(snapshot: OptimisticMove): void {
+    const { fromLane, toLane, original, index, movedCard } = snapshot;
     const current = this.grouped();
-    const next: GroupedJobs = { ...current };
-    next[snapshot.fromLane] = snapshot.before;
-    if (snapshot.toLane !== snapshot.fromLane) next[snapshot.toLane] = snapshot.toBefore;
-    this.grouped.set(next);
+    if (!current[toLane].includes(movedCard)) return;
+    const source = [...current[fromLane]];
+    source.splice(index, 0, original);
+    this.grouped.set({ ...current, [fromLane]: source, [toLane]: current[toLane].filter(card => card !== movedCard) });
     this.mutationVersion++;
     this.pendingGroupedSuppressUntil = 0;
   }
@@ -972,6 +1120,21 @@ export class TaskService {
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/details/${resource}`, { params });
   }
 
+  /**
+   * The card's Developer skill receipts (AGT-5262), outside the generation-bound
+   * resource set: receipts only grow, so the read is not tied to a painted core.
+   */
+  getSkillReceipts(jobId: string, project: string, attempt = 0): Observable<TaskSkillsData> {
+    const params = new HttpParams().set('project', project);
+    return this.http.get<{ data: TaskSkillsData }>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/details/skills`, { params, observe: 'response' },
+    ).pipe(switchMap(response => response.status === 202
+      ? attempt < 20
+        ? timer(100 + 50 * attempt).pipe(switchMap(() => this.getSkillReceipts(jobId, project, attempt + 1)))
+        : throwError(() => new Error('Task still warming'))
+      : [response.body!.data]));
+  }
+
   findCommitOwner(sha: string) {
     return this.http.get<{ job: TaskInfo; commit: NonNullable<TaskInfo['commit']> }>(
       `${this.baseUrl}/tasks/commit-owner/${encodeURIComponent(sha)}`);
@@ -1010,6 +1173,7 @@ export class TaskService {
     runIntent: 'revoke' | 'steer' = 'revoke',
     withdrawFromBatch = false,
     reissueInstructions?: { findings: string[]; note: string },
+    expectedSourceState?: string,
   ) {
     const body: {
       targetState: string;
@@ -1018,18 +1182,35 @@ export class TaskService {
       operatorOverride?: boolean;
       runIntent: 'revoke' | 'steer';
       withdrawFromBatch?: boolean;
+      expectedSourceState?: string;
       reissueInstructions?: { findings: string[]; note: string };
     } = { targetState, runIntent };
     if (typeof targetIndex === 'number') body.targetIndex = targetIndex;
     if (reason?.trim()) body.reason = reason.trim();
     if (operatorOverride) body.operatorOverride = true;
     if (withdrawFromBatch) body.withdrawFromBatch = true;
+    if (expectedSourceState) body.expectedSourceState = expectedSourceState;
     if (reissueInstructions) body.reissueInstructions = reissueInstructions;
     return this.http.post(
       `${this.taskV1Url(jobId)}/move`,
       body,
       this.withWatchPath(watchPath),
-    ).pipe(this.afterMutation(jobId, watchPath, targetState));
+    ).pipe(this.afterMutation(jobId, watchPath, targetState),
+      tap(answer => this.showMoveNotice(jobId, (answer as MoveAnswer | null)?.message, watchPath)));
+  }
+
+  /**
+   * AGT-5487: a move can succeed and still not do what the person expects, for
+   * example when the card's delivery is already being merged. The server says
+   * so in one sentence. It stays until it is closed, because the detail may
+   * already show the next card.
+   */
+  private showMoveNotice(jobId: string, message?: string, watchPath?: string): void {
+    if (!message) return;
+    const card = this.jobs().find(job => job.id === jobId && (!watchPath || job.watchPath === watchPath));
+    this.notifications.notify({
+      kind: 'warning', title: card?.key || jobId, message, position: 'bottom-right',
+    });
   }
 
   /**
@@ -1042,7 +1223,8 @@ export class TaskService {
       `${this.taskV1Url(jobId)}/move`,
       { targetState: TaskState.Archive, archiveOverride: true, reason },
       this.withWatchPath(watchPath),
-    ).pipe(this.afterMutation(jobId, watchPath, TaskState.Archive));
+    ).pipe(this.afterMutation(jobId, watchPath, TaskState.Archive),
+      tap(answer => this.showMoveNotice(jobId, (answer as MoveAnswer | null)?.message, watchPath)));
   }
 
   reviewContentAgainstCurrentBrief(jobId: string, watchPath?: string) {
@@ -1092,6 +1274,14 @@ export class TaskService {
     return this.http.post<{ briefCheck: BriefCheckRecord | null }>(
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/brief-check/run-anyway`,
       { reason: reason ?? null },
+      this.withWatchPath(watchPath),
+    ).pipe(this.afterMutation(jobId, watchPath));
+  }
+
+  disagreeWithCardSteward(jobId: string, reason: string, watchPath?: string) {
+    return this.http.post<{ briefCheck: BriefCheckRecord | null }>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/brief-check/disagree`,
+      { reason },
       this.withWatchPath(watchPath),
     ).pipe(this.afterMutation(jobId, watchPath));
   }
@@ -1297,6 +1487,8 @@ export class TaskService {
     clearRepositoryPath?: boolean;
     rootPath?: string;
     clearRootPath?: boolean;
+    repositorySubfolder?: string;
+    clearRepositorySubfolder?: boolean;
     repositoryUrl?: string;
     clearRepositoryUrl?: boolean;
     cliDefault?: CliType;
@@ -1416,7 +1608,7 @@ export class TaskService {
   }
 
   createJob(req: CreateTaskRequest) {
-    return this.http.post<{ id: string; routing?: import('../models/task.model').ComponentRoutingResolution | null }>(`${this.baseUrl}/tasks`, req);
+    return this.http.post<{ id: string; taskKey?: string | null; routing?: import('../models/task.model').ComponentRoutingResolution | null }>(`${this.baseUrl}/tasks`, req);
   }
 
   resolveComponentRouting(body: import('../models/task.model').ComponentRoutingRequest) {
@@ -1577,24 +1769,25 @@ export class TaskService {
    * AGT-2795: record the decider's choice on a decision card. The backend
    * checks the named decider, writes the wiki record, and moves the card to
    * the completed lane, which unblocks its dependants. Rationale is optional.
+   * AGT-5592: without an option the rationale is the answer in the decider's own words.
    */
-  decideCard(jobId: string, optionId: string, rationale: string, watchPath?: string,
+  decideCard(jobId: string, optionId: string | null, rationale: string, watchPath?: string,
     fence?: { project: string; revision: string },
   ) {
     return this.http.post<DecisionActionResponse>(
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/decision`,
-      { optionId, rationale },
+      optionId === null ? { ownAnswer: true, rationale } : { optionId, rationale },
       fence ? { params: { project: fence.project }, headers: { 'If-Match': fence.revision } }
         : this.withWatchPath(watchPath),
     );
   }
 
   /** AGT-2795: reopen a decided card with a required note; re-blocks its dependants. */
-  reopenDecision(jobId: string, note: string, watchPath?: string) {
+  reopenDecision(jobId: string, note: string, watchPath?: string, project?: string) {
     return this.http.post<DecisionActionResponse>(
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/decision/reopen`,
       { note },
-      this.withWatchPath(watchPath),
+      project ? { params: { project } } : this.withWatchPath(watchPath),
     );
   }
 
@@ -1605,6 +1798,18 @@ export class TaskService {
       { released },
       this.withWatchPath(watchPath),
     );
+  }
+
+  /**
+   * AGT-5029: mark the card to run alone in its project with a reason, or
+   * clear the mark. The answer carries the stored mark (null once cleared).
+   */
+  setExclusive(jobId: string, exclusive: boolean, reason: string | null, watchPath?: string) {
+    return this.http.put<{ key: string; state: string; exclusive: ExclusiveMark | null; changed: boolean }>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/exclusive`,
+      exclusive ? { exclusive, reason } : { exclusive },
+      this.withWatchPath(watchPath),
+    ).pipe(this.afterMutation(jobId, watchPath));
   }
 
   /** AGT-3580: clear a recorded runner refusal so the next dispatch tick offers the card again. */
@@ -2335,6 +2540,8 @@ export class TaskService {
     modeOverride?: string,
     reason?: string,
     baseRef?: string,
+    /** Names the card's project for a caller without its watch path. */
+    projectId?: string,
   ) {
     const body: {
       prompt: string;
@@ -2355,7 +2562,7 @@ export class TaskService {
     // AGT-3483: one of the card's own result refs; the backend refuses any other.
     if (baseRef) body.baseRef = baseRef;
     return this.http.post<ContinueTaskResponse>(
-      `${this.taskV1Url(jobId)}/continue`,
+      `${this.taskV1Url(jobId, projectId)}/continue`,
       body,
       this.withWatchPath(watchPath),
     );
@@ -2481,6 +2688,22 @@ export class TaskService {
     );
   }
 
+  /**
+   * Reads only the output lines after `position`; null reads the whole output
+   * and its position. A server that ignores the position answers with the plain
+   * list, which is the whole output.
+   */
+  getJobOutputAfter(jobId: string, watchPath: string | undefined, position: string | null) {
+    const params = (this.withWatchPath(watchPath).params ?? new HttpParams())
+      .set('position', position ?? 'start');
+    return this.http.get<CliOutputDelta | CliOutputLine[]>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/output`,
+      { params },
+    ).pipe(map((answer): CliOutputDelta => Array.isArray(answer)
+      ? { startOver: true, position: null, lines: answer }
+      : answer));
+  }
+
   refreshContextUsage(jobId: string, watchPath?: string) {
     return this.http.post<ContextUsageSnapshot>(
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/context-usage/refresh`,
@@ -2501,7 +2724,7 @@ export class TaskService {
    * One-shot interim summary while a run is in flight. Calls Haiku
    * against the live cli-output.log and returns the markdown directly;
    * status.md on disk is left untouched so the post-run summary still
-   * owns it. Used by the `📊 Interim status` button in the protocol pane.
+   * owns it. Used by the `Interim status` button in the protocol pane.
    */
   requestInterimSummary(jobId: string, watchPath?: string) {
     return this.http.post<{ markdown: string; durationMs: number }>(
@@ -2528,11 +2751,19 @@ export class TaskService {
     );
   }
 
-  /** Read the newest orchestrator events across every watched project. */
-  getGlobalOrchestratorFeed() {
+  /** Read the newest orchestrator events across every watched project. A known `etag` answers 304 when nothing changed. */
+  getGlobalOrchestratorFeed(etag: string | null = null) {
     return this.http.get<import('../features/orchestrator').GlobalOrchestratorFeedResponse>(
       `${this.baseUrl}/runner/orchestrator-feed`,
+      { headers: etag ? new HttpHeaders({ 'If-None-Match': etag }) : undefined, observe: 'response' },
     );
+  }
+
+  /** Read the full text of a feed entry the list marked `truncated`. */
+  getOrchestratorFeedEntry(entry: import('../features/orchestrator').OrchestratorLogEntry) {
+    return this.http.get<{ summary: string; reasoning: string | null }>(`${this.baseUrl}/runner/orchestrator-feed/entry`, {
+      params: { project: entry.project ?? '', ts: entry.ts, topic: entry.topic, textId: entry.textId ?? '' },
+    });
   }
 
   getOperationalStalls() {
@@ -2653,31 +2884,12 @@ export class TaskService {
 
   /** All per-project settings (auto-commit, auto-push, runner mode, orchestrator model, pipeline-step overrides). */
   getAllProjectSettings() {
-    return this.http.get<
-      Record<
-        string,
-        {
-          autoCommit: boolean;
-          crashRecoveryEnabled: boolean;
-          autoPushStrategy: 'never' | 'on-completed' | 'always-immediate';
-          integrationBranch?: string | null;
-          runnerMode: string | null;
-          pickupMode: 'auto' | 'manual' | 'paused';
-          executionLocation: string;
-          orchestratorModel: string | null;
-          buildProfilePickupAllowed?: boolean;
-          buildProfile?: { status?: string | null } | null;
-          // F35: resolved per-lane sort strategy map (every lane key present).
-          laneSortStrategies?: Record<string, string>;
-          pipelineSteps?: Record<string, PipelineStepSetting>;
-          pipelineStepOrder?: string[];
-          pipelineStepsByType?: Record<string, Record<string, PipelineStepSetting>>;
-          pipelineStepOrderByType?: Record<string, string[]>;
-          // Per-CLI effective permission mode (YOLO default), one entry per CLI.
-          cliModes?: Record<string, { mode: string; source: string; args: string[] }>;
-        }
-      >
-    >(`${this.baseUrl}/projects/settings`);
+    return this.http.get<Record<string, ProjectSettingsEntry>>(`${this.baseUrl}/projects/settings`);
+  }
+
+  /** One project's entry of the same answer, shared by the cards of a page (AGT-5641). */
+  getProjectSettings(projectName: string): Observable<ProjectSettingsEntry | undefined> {
+    return this.projectSettings.read<ProjectSettingsEntry>(projectName);
   }
 
   /**
@@ -3100,13 +3312,6 @@ export class TaskService {
     return this.http.post<void>(`${this.baseUrl}/projects/${encodeURIComponent(projectName)}/environments/promotions/${action}`, { artifact });
   }
 
-  /** Project-wide planned/running/completed test-run pipeline with derived card attachments. */
-  getProjectTestRuns(projectName: string) {
-    return this.http.get<ProjectTestRunsResponse>(
-      `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/test-runs`,
-    );
-  }
-
   compileProjectDeployment(projectName: string, prompt: string) {
     return this.http.post<CompiledDeploymentPrompt>(
       `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/deployment/compile`,
@@ -3182,6 +3387,14 @@ export class TaskService {
     );
   }
 
+  /** Matching before and after pictures of a card, with their marks (AGT-5597). */
+  getPicturePairs(jobId: string, watchPath?: string | null) {
+    return this.http.get<TaskPicturePairsResponse>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/picture-pairs`,
+      this.withWatchPath(watchPath ?? undefined),
+    );
+  }
+
   /**
    * Workspace-wide visual evidence reel: every `<job>/results/`
    * screenshot whose mtime falls inside the requested window,
@@ -3239,6 +3452,7 @@ export class TaskService {
       queuedAt: string;
       startedAt: string | null;
       reason: string | null;
+      queuePosition?: number | null;
     } | null>(`${this.baseUrl}/runner/project-chat/status`, {
       params: { projectName, contextKey },
     });
@@ -3278,12 +3492,45 @@ export class TaskService {
 
   /**
    * MC-2 (Concept §4): send a user message scoped to a navigation context.
-   * Hits `POST /api/runner/{contextKey}/orchestrator-chat` so a task context's
-   * turns land in and are read back from its own thread, while a `project:`
-   * context resolves to the same canonical per-project thread
-   * {@link sendOrchestratorChat} writes to. Prompt execution and usage
-   * accounting remain project-scoped while persistence stays context-scoped.
+   * Since CH-3 the send goes through the streamed turns route of CH-1,
+   * `POST /api/runner/{contextKey}/orchestrator-chat/turns`, which answers
+   * `202` with the turn id before the model finishes. The turn's steps and
+   * text then arrive as `orchestratorChatTurnEvent` on the hub and through
+   * {@link getOrchestratorChatTurnEvents}; the reply is stored in the
+   * context's own thread exactly as the synchronous route stores it.
    */
+  /**
+   * CH-11: store one composer attachment under the project's
+   * `.orchestrator/chat-attachments/` (PNG, JPEG or WebP up to 5 MB, text up
+   * to 200 KB). The returned `relativePath` goes into the send body's
+   * `attachments` (images) or a `chat-attachment` context reference (text).
+   */
+  uploadOrchestratorChatAttachment(projectName: string, file: Blob, fileName: string) {
+    const form = new FormData();
+    form.append('file', file, fileName);
+    return this.http.post<{ fileName: string; relativePath: string; url: string }>(
+      `${this.baseUrl}/runner/${encodeURIComponent(projectName)}/orchestrator-chat/attachments`, form);
+  }
+
+  /** The CLIs, models and efforts the Orchestrator chat may use (CH-10). */
+  getOrchestratorChatModelAllowList() {
+    return this.http.get<import('../features/orchestrator').ChatModelAllowList>(
+      `${this.baseUrl}/runner/orchestrator-chat/model-allow-list`);
+  }
+
+  /** AGT-5166: the model one conversation was switched to, or null when it follows the member. */
+  getOrchestratorChatModelOverride(contextKey: string) {
+    return this.http.get<import('../features/orchestrator').OrchestratorChatModelOverride>(
+      `${this.baseUrl}/orchestrator/sessions/chat-model`, { params: { contextKey } });
+  }
+
+  /** Store the conversation's model switch; null clears it, so the member's chat model applies again. */
+  setOrchestratorChatModelOverride(contextKey: string,
+    route: import('../features/orchestrator').ChatModelRoute | null) {
+    return this.http.post<import('../features/orchestrator').OrchestratorChatModelOverride>(
+      `${this.baseUrl}/orchestrator/sessions/chat-model`, { contextKey, ...(route ?? {}) });
+  }
+
   sendOrchestratorChatByContext(
     contextKey: string,
     body: {
@@ -3296,19 +3543,171 @@ export class TaskService {
       }[];
       navigationContext?: import('../features/orchestrator').ChatNavigationContext | null;
       contextEnvelope?: import('../features/orchestrator').OrchestratorContextEnvelope | null;
+      /** CH-10: the CLI of the chosen model; the backend checks it against the chat model allow-list. */
+      cliType?: string | null;
       model?: string | null;
       thinkingLevel?: string | null;
       selectionSource?: 'explicit' | 'inherited';
+      /** CH-9: the structured answer to an earlier question this message carries. */
+      answer?: import('../features/orchestrator').ChatQuestionAnswer | null;
+      /** AGT-5099: the recipient chosen in the composer; a null `instanceId` is the Studio chat. */
+      recipient?: { instanceId: string | null };
+      /** AGT-5102: confirms the handover offer of this reply turn; the offered member answers. */
+      handover?: { turnId: string };
+      /** AGT-5437: an artifact request; the turn runs in its own process and may store files. */
+      artifact?: boolean;
     },
   ) {
-    return this.http.post<{
-      project: string;
-      reply: OrchestratorChatTurn;
-      executionContext?: import('../features/orchestrator').ChatExecutionContext | null;
-    }>(
-      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat`,
+    return this.http.post<OrchestratorChatTurnAccepted>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/turns`,
       body,
     );
+  }
+
+  /** AGT-5098: who would answer this draft in the context, without sending it. */
+  previewOrchestratorChatRecipient(contextKey: string, text: string) {
+    return this.http.post<ChatRecipientResponse>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/recipient`,
+      { text },
+    );
+  }
+
+  /** AGT-5103: giver, dispute decider, turn count and estimated cost of a second opinion, before it starts. */
+  previewChatOpinion(contextKey: string,
+    body: { turnId?: string; text?: string; recipient?: { instanceId: string | null } }) {
+    return this.http.post<ChatOpinionPreview>(this.chatOpinionsUrl(contextKey) + '/preview', body);
+  }
+
+  /** Ask for a second opinion on a stored member answer, or continue an interrupted one. */
+  startChatOpinion(contextKey: string, turnId: string, decisionId?: string) {
+    return this.http.post<ChatOpinionAccepted>(this.chatOpinionsUrl(contextKey), { turnId, decisionId });
+  }
+
+  /** Send a new question to its member and to the second-opinion giver at the same time. */
+  askWithSecondOpinion(contextKey: string, body: Parameters<TaskService['sendOrchestratorChatByContext']>[1]) {
+    return this.http.post<ChatOpinionAccepted>(this.chatOpinionsUrl(contextKey) + '/ask', body);
+  }
+
+  /** The owner's own choice for a finished exchange; the coordinator records it as an override. */
+  overrideChatOpinion(contextKey: string, decisionId: string,
+    body: { expectedSteps: number; choice: string; reason: string }) {
+    return this.http.post<ChatOpinionAccepted>(
+      `${this.chatOpinionsUrl(contextKey)}/${encodeURIComponent(decisionId)}/override`, body);
+  }
+
+  private chatOpinionsUrl(contextKey: string): string {
+    return `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/opinions`;
+  }
+
+  /** Replay a streamed turn's events whose `seq` is greater than `after` (CH-1). */
+  getOrchestratorChatTurnEvents(contextKey: string, turnId: string, after: number) {
+    return this.http.get<OrchestratorChatTurnEventPage>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/turns/${encodeURIComponent(turnId)}/events`,
+      { params: { after: String(after) } },
+    );
+  }
+
+  /**
+   * Approve, reject or undo one chat action proposal (CH-7):
+   * `POST /api/runner/{contextKey}/orchestrator-chat/proposals/{id}/{decision}`.
+   * Approve executes the action as the calling person through the board's
+   * own route; a repeated approval returns the stored outcome.
+   */
+  decideChatActionProposal(contextKey: string, proposalId: string, decision: 'approve' | 'reject' | 'undo',
+    headers: Record<string, string> = {}) {
+    return this.http.post<import('../features/orchestrator').ChatActionResponse>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/proposals/${encodeURIComponent(proposalId)}/${decision}`,
+      {}, { headers },
+    );
+  }
+
+  /**
+   * Run a composer directive the person typed (the `/bug` workflow, CH-7):
+   * `POST /api/runner/{contextKey}/orchestrator-chat/actions`. It creates the
+   * card through the same execution path as an approved chat proposal.
+   */
+  runChatDirectiveAction(
+    contextKey: string,
+    body: { kind: 'card.create' | 'team.edit'; args: Record<string, unknown>; rationale?: string | null },
+  ) {
+    return this.http.post<import('../features/orchestrator').ChatActionResponse>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/actions`,
+      body,
+    );
+  }
+
+  /**
+   * The Publish button of an inline Draft (CH-8): stores a `document.publish`
+   * proposal on the reply turn that created the Draft. It runs only after
+   * Approve, like every publication (decision CH-D3 option A).
+   */
+  proposeChatDocumentPublish(contextKey: string, turnId: string, document: string) {
+    return this.http.post<import('../features/orchestrator').ChatActionResponse>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/actions`,
+      { kind: 'document.publish', args: { document }, turnId, rationale: 'Publish button on the Draft in chat.' },
+    );
+  }
+
+  /** Stop a streamed turn; the backend keeps the answer text seen so far (CH-1). */
+  stopOrchestratorChatTurn(contextKey: string, turnId: string) {
+    return this.http.post<OrchestratorChatTurnAccepted>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/turns/${encodeURIComponent(turnId)}/stop`,
+      {},
+    );
+  }
+
+  morningTeamQuestion(chat: string, command?: TeamQuestionCommand) {
+    const url = `${this.baseUrl}/runner/${orchestratorContextChatSegment(chat)}/orchestrator-chat/team-question`;
+    return command ? this.http.post<{ question: TeamQuestion }>(url, command) : this.http.get<{ question: TeamQuestion | null }>(url);
+  }
+
+  /** Queued follow-ups of a context, oldest first, and its running turn (CH-6). */
+  listOrchestratorChatFollowUps(contextKey: string) {
+    return this.http.get<OrchestratorChatFollowUpList>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/follow-ups`);
+  }
+
+  /**
+   * Queue a message typed while a turn runs (CH-6). Takes the same body as
+   * {@link sendOrchestratorChatByContext}. When no turn runs any more the
+   * queue goes out at once and the answer names the started turn.
+   */
+  queueOrchestratorChatFollowUp(contextKey: string, body: Parameters<TaskService['sendOrchestratorChatByContext']>[1]) {
+    return this.http.post<OrchestratorChatFollowUpQueued>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/follow-ups`, body);
+  }
+
+  /**
+   * Enter while a turn runs (TM-12): the running turn's CLI session takes the
+   * message when it can steer; otherwise it joins the queue like
+   * {@link queueOrchestratorChatFollowUp}. The item carries the delivery state.
+   */
+  steerOrchestratorChatFollowUp(contextKey: string, body: Parameters<TaskService['sendOrchestratorChatByContext']>[1]) {
+    return this.http.post<OrchestratorChatFollowUpQueued>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/follow-ups/steer`, body);
+  }
+
+  editOrchestratorChatFollowUp(contextKey: string, id: string, text: string) {
+    return this.http.put<unknown>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/follow-ups/${encodeURIComponent(id)}`,
+      { text });
+  }
+
+  removeOrchestratorChatFollowUp(contextKey: string, id: string) {
+    return this.http.delete<void>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/follow-ups/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * Send now (CH-6/TM-12): steer a session turn, or stop a one-shot turn and start one turn with its
+   * partial answer, finished steps, the other queued messages and this one.
+   * When the running turn's CLI session steers (TM-12), the message goes into
+   * that turn without a stop and `turnId` names the running turn.
+   */
+  sendOrchestratorChatFollowUpNow(contextKey: string, id: string) {
+    return this.http.post<OrchestratorChatSendNowAccepted>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/follow-ups/${encodeURIComponent(id)}/send-now`,
+      {});
   }
 
   /**
@@ -3381,8 +3780,12 @@ export class TaskService {
     this.getRunnerStatus().pipe(
       finalize(() => this.finishRunnerRefresh()),
     ).subscribe({
-      next: (status) => this.runnerStatus.set(status),
+      next: (status) => {
+        this.runnerStatus.set(status);
+        this.runnerRead.succeed();
+      },
       error: (err) => {
+        this.runnerRead.fail();
         if (!silent && !(err instanceof HttpErrorResponse && err.status === 403)) {
           this.errorDialog.show(err, {
             title: 'Failed to load runner status',
@@ -3441,6 +3844,7 @@ export class TaskService {
       this.pushRefreshHandle = null;
     }
     this.jobsHub.stop();
+    this.hubConnected = false;
   }
 
   /**
@@ -3490,13 +3894,23 @@ export class TaskService {
       runnerStatusChanged: () => { if (this.shellAccess.operator()) this.refreshRunnerStatus(true); },
       cliStarted: () => this.scheduleSilentRefresh(),
       cliFinished: () => this.scheduleSilentRefresh(),
-      // Initial connect + every reconnect: re-pull the full board so anything
-      // emitted while the socket was down is reconciled.
+      // Every reconnect: re-pull the board so anything emitted while the
+      // socket was down is reconciled. The first connect of a page follows the
+      // board read it just made, so it does not repeat it (AGT-5641); the
+      // heartbeat reconciles a change that fell between the two.
       reconnected: () => {
         this.taskEventSubject.next({ kind: 'reconnected' });
-        this.refresh(true);
+        const first = !this.hubConnected;
+        this.hubConnected = true;
+        if (!first || !this.boardReadIsRecent()) this.refresh(true);
       },
     });
+  }
+
+  /** True while the first board read runs, and shortly after it answered. */
+  private boardReadIsRecent(): boolean {
+    const at = this.boardRead.loadedAt();
+    return at === null ? this.boardRead.state() === 'not-loaded' : Date.now() - at < TaskService.FIRST_CONNECT_MS;
   }
 
   /** Coalesce a burst of push events into a single silent board re-fetch. */

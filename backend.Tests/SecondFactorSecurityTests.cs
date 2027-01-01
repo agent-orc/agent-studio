@@ -2,6 +2,7 @@ using AgentStudio.Security;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -109,7 +110,7 @@ public sealed class SecondFactorSecurityTests
                 () => store.BeginPasskeyRegistration(owner)).Code);
             // AGT-3675 rejects a TOTP step that was already accepted, so step up in the next step.
             clock.Advance(TimeSpan.FromSeconds(30));
-            store.VerifyStepUp(owner, SecondFactorCodes.CurrentTotp(original, clock.GetUtcNow().UtcDateTime));
+            owner = store.ConfirmStepUp(owner, StepUpActions.AuthenticatorAdd, SecondFactorCodes.CurrentTotp(original, clock.GetUtcNow().UtcDateTime));
             var replacement = store.BeginTotpEnrollment(owner);
             store.ConfirmTotpEnrollment(owner, SecondFactorCodes.CurrentTotp(replacement, clock.GetUtcNow().UtcDateTime));
             Assert.Equal("step-up-required", Assert.Throws<SecurityOperationException>(
@@ -221,10 +222,10 @@ public sealed class SecondFactorSecurityTests
                 requireSecondFactor: true);
             Assert.False(store.AuthenticateSession(totp.SessionToken)!.Session.SecondFactorEnrollmentOnly);
             Assert.Equal("second-factor-required", Assert.Throws<SecurityOperationException>(
-                () => store.VerifyStepUp(store.AuthenticateSession(totp.SessionToken)!, null)).Code);
-            store.VerifyStepUp(store.AuthenticateSession(totp.SessionToken)!, recovery[0]);
+                () => store.ConfirmStepUp(store.AuthenticateSession(totp.SessionToken)!, StepUpActions.SessionRevoke, null)).Code);
+            store.ConfirmStepUp(store.AuthenticateSession(totp.SessionToken)!, StepUpActions.SessionRevoke, recovery[0]);
             Assert.Equal("invalid-second-factor", Assert.Throws<SecurityOperationException>(
-                () => store.VerifyStepUp(store.AuthenticateSession(totp.SessionToken)!, recovery[0])).Code);
+                () => store.ConfirmStepUp(store.AuthenticateSession(totp.SessionToken)!, StepUpActions.SessionRevoke, recovery[0])).Code);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
@@ -313,10 +314,10 @@ public sealed class SecondFactorSecurityTests
             Assert.Equal((401, "invalid-second-factor"), (replay.Status, replay.Code));
             Assert.Equal(1, store.LoginStateCounts.Clients);
             Assert.Equal("totp-already-used", Assert.Throws<SecurityOperationException>(() =>
-                store.VerifyStepUp(store.AuthenticateSession(login.SessionToken)!, code)).Code);
+                store.ConfirmStepUp(store.AuthenticateSession(login.SessionToken)!, StepUpActions.SessionRevoke, code)).Code);
 
             clock.Advance(TimeSpan.FromSeconds(30));
-            store.VerifyStepUp(store.AuthenticateSession(login.SessionToken)!,
+            store.ConfirmStepUp(store.AuthenticateSession(login.SessionToken)!, StepUpActions.SessionRevoke,
                 SecondFactorCodes.CurrentTotp(secret, clock.GetUtcNow().UtcDateTime));
             Assert.Equal("invalid-second-factor", Assert.Throws<SecurityOperationException>(() =>
                 store.Login("owner", password, "client", code, requireSecondFactor: true)).Code);
@@ -361,10 +362,41 @@ public sealed class SecondFactorSecurityTests
             store.ConfirmTotpEnrollment(owner, SecondFactorCodes.CurrentTotp(secret, TestUtcNow));
             Assert.Equal("step-up-required", Assert.Throws<SecurityOperationException>(
                 () => store.RevokeOtherSessions(owner, owner.User.Id)).Code);
-            store.VerifyStepUp(owner, SecondFactorCodes.CurrentTotp(secret, TestUtcNow.AddSeconds(30)));
+            owner = store.ConfirmStepUp(owner, StepUpActions.SessionRevoke, SecondFactorCodes.CurrentTotp(secret, TestUtcNow.AddSeconds(30)));
             store.RevokeOtherSessions(owner, owner.User.Id);
             Assert.Equal("step-up-required", Assert.Throws<SecurityOperationException>(
                 () => store.RevokeOtherSessions(owner, owner.User.Id)).Code);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void A_mark_from_before_the_purpose_admits_nothing()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "second-factor-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = NewStore(root);
+            var bootstrap = store.Bootstrap(new BootstrapRequest("owner", "long pass phrase " + Guid.NewGuid().ToString("N"), "Owner"));
+            var owner = store.AuthenticateSession(bootstrap.SessionToken)!;
+            var secret = store.BeginTotpEnrollment(owner);
+            store.ConfirmTotpEnrollment(owner, SecondFactorCodes.CurrentTotp(secret, TestUtcNow));
+            store.ConfirmStepUp(owner, StepUpActions.SessionRevoke, SecondFactorCodes.CurrentTotp(secret, TestUtcNow.AddSeconds(30)));
+
+            // The state an older Studio left behind: the time of the confirmation, no purpose.
+            var file = Path.Combine(store.SecurityFolder, "access-state.json");
+            var state = JsonNode.Parse(File.ReadAllText(file))!;
+            var session = Assert.Single(state["Sessions"]!.AsArray())!.AsObject();
+            Assert.NotNull(session["StepUpVerifiedAt"]);
+            Assert.True(session.Remove("StepUpPurpose"));
+            File.WriteAllText(file, state.ToJsonString());
+
+            var upgraded = NewStore(root);
+            var principal = upgraded.AuthenticateSession(bootstrap.SessionToken)!;
+            Assert.NotNull(principal.Session.StepUpVerifiedAt);
+            Assert.False(upgraded.HoldsStepUp(bootstrap.SessionToken));
+            Assert.Equal("step-up-required", Assert.Throws<SecurityOperationException>(
+                () => upgraded.RevokeOtherSessions(principal, principal.User.Id)).Code);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
@@ -381,13 +413,17 @@ public sealed class SecondFactorSecurityTests
             var created = store.CreateUser(new CreateUserRequest("viewer", "Viewer", StudioRoles.Viewer, [], null), owner.User.Id);
             var viewer = store.Login("viewer", created.TemporaryPassword, "viewer-client", requireSecondFactor: true);
             Assert.Equal("second-factor-required", Assert.Throws<SecurityOperationException>(
-                () => store.VerifyStepUp(store.AuthenticateSession(viewer.SessionToken)!, null)).Code);
+                () => store.ConfirmStepUp(store.AuthenticateSession(viewer.SessionToken)!, StepUpActions.SessionRevoke, null)).Code);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
-    [Fact]
-    public void Passkey_assertion_checks_challenge_signature_and_counter()
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    public void Passkey_assertion_checks_challenge_signature_and_counter(bool registrationBackup, bool assertionBackup, bool securityKey)
     {
         var root = Path.Combine(Path.GetTempPath(), "second-factor-" + Guid.NewGuid().ToString("N"));
         try
@@ -406,6 +442,7 @@ public sealed class SecondFactorSecurityTests
             var idEncoded = WebAuthnProofs.Encode(id);
             var registerChallenge = store.BeginPasskeyRegistration(principal);
             var registrationData = RegistrationData(key.ExportParameters(false), id, rpId);
+            if (registrationBackup) registrationData[32] |= 0x08;
             var registration = new PasskeyRegistrationProof(idEncoded,
                 ClientData("webauthn.create", registerChallenge, origin), WebAuthnProofs.Encode(registrationData), "Test passkey");
             store.RegisterPasskey(principal, registration, origin, rpId);
@@ -419,19 +456,76 @@ public sealed class SecondFactorSecurityTests
             var proof = new PasskeyAssertionProof(idEncoded, clientData, WebAuthnProofs.Encode(authData), WebAuthnProofs.Encode(signature));
             var login = store.Login("viewer", password, "client", requireSecondFactor: true, passkey: proof, origin: origin, rpId: rpId);
             Assert.False(store.AuthenticateSession(login.SessionToken)!.Session.SecondFactorEnrollmentOnly);
-            var stepChallenge = store.BeginPasskeyStepUp(store.AuthenticateSession(login.SessionToken)!);
+            var stepChallenge = store.BeginPasskeyStepUp(store.AuthenticateSession(login.SessionToken)!,
+                new StepUpPurpose(StepUpActions.SessionRevoke, "sha256:revoke-sessions"));
             var stepClientData = ClientData("webauthn.get", stepChallenge, origin);
             var stepAuthenticatorData = AssertionData(rpId, 2);
+            if (assertionBackup) stepAuthenticatorData[32] |= 0x08;
             var stepSigned = stepAuthenticatorData.Concat(SHA256.HashData(WebAuthnProofs.Decode(stepClientData))).ToArray();
             var stepSignature = key.SignData(stepSigned, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
             store.VerifyPasskeyStepUp(store.AuthenticateSession(login.SessionToken)!,
                 new PasskeyAssertionProof(idEncoded, stepClientData, WebAuthnProofs.Encode(stepAuthenticatorData),
                     WebAuthnProofs.Encode(stepSignature)), origin, rpId);
-            store.RevokeOtherSessions(store.AuthenticateSession(login.SessionToken)!, login.User.Id);
+            Assert.Equal(securityKey, store.AuthenticateSession(login.SessionToken)!.Session.VerifiedKeyId == idEncoded);
+            var revoking = store.AuthenticateSession(login.SessionToken)! with { RequestDigest = "sha256:revoke-sessions" };
+            Assert.Equal("step-up-other-action", Assert.Throws<SecurityOperationException>(
+                () => store.RevokeOtherSessions(revoking with { RequestDigest = "sha256:other-request" }, login.User.Id)).Code);
+            store.RevokeOtherSessions(revoking, login.User.Id);
             Assert.Equal("step-up-required", Assert.Throws<SecurityOperationException>(
-                () => store.RevokeOtherSessions(store.AuthenticateSession(login.SessionToken)!, login.User.Id)).Code);
+                () => store.RevokeOtherSessions(revoking, login.User.Id)).Code);
             Assert.Equal("passkey-challenge-expired", Assert.Throws<SecurityOperationException>(
                 () => store.Login("viewer", password, "client", requireSecondFactor: true, passkey: proof, origin: origin, rpId: rpId)).Code);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Only_a_security_key_confirms_from_an_unmarked_browser(bool synchronized)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "device-proof-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = NewStore(root);
+            var bootstrap = store.Bootstrap(new BootstrapRequest("owner", "pass phrase " + Guid.NewGuid().ToString("N"), "Owner"));
+            var owner = store.AuthenticateSession(bootstrap.SessionToken)!;
+            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            const string rpId = "studio.test";
+            const string origin = "https://studio.test";
+            var id = RandomNumberGenerator.GetBytes(20);
+            var registration = RegistrationData(key.ExportParameters(false), id, rpId);
+            if (synchronized) registration[32] |= 0x08;
+            var challenge = store.BeginPasskeyRegistration(owner);
+            store.RegisterPasskey(owner, new PasskeyRegistrationProof(WebAuthnProofs.Encode(id),
+                ClientData("webauthn.create", challenge, origin), WebAuthnProofs.Encode(registration), "Test key"), origin, rpId);
+            var count = 0u;
+            HumanPrincipal Verify(string action)
+            {
+                var purpose = new StepUpPurpose(action, "sha256:protected-request");
+                var assertion = store.BeginPasskeyStepUp(owner, purpose);
+                var client = ClientData("webauthn.get", assertion, origin);
+                var data = AssertionData(rpId, ++count);
+                if (synchronized) data[32] |= 0x08;
+                var signature = key.SignData([.. data, .. SHA256.HashData(WebAuthnProofs.Decode(client))],
+                    HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+                store.VerifyPasskeyStepUp(owner, new PasskeyAssertionProof(WebAuthnProofs.Encode(id), client,
+                    WebAuthnProofs.Encode(data), WebAuthnProofs.Encode(signature)), origin, rpId);
+                return owner with { RequestDigest = purpose.Digest, ConfirmationContent = new(null, "POST", "/api/auth/confirming-devices") };
+            }
+            store.MarkDevice(Verify(StepUpActions.DeviceMark), PasswordSecretHasher.HashSecret(PasswordSecretHasher.RandomToken()));
+            var another = Verify(StepUpActions.DeviceMark);
+            if (synchronized)
+            {
+                var refused = Assert.Throws<SecurityOperationException>(() => store.MarkDevice(another, PasswordSecretHasher.HashSecret(PasswordSecretHasher.RandomToken())));
+                Assert.Equal("confirming-device-required", refused.Code);
+                Assert.Single(store.ConfirmingDevices(owner).Devices);
+            }
+            else
+            {
+                store.MarkDevice(another, PasswordSecretHasher.HashSecret(PasswordSecretHasher.RandomToken()));
+                Assert.Equal(2, store.ConfirmingDevices(owner).Devices.Count);
+            }
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
@@ -448,10 +542,10 @@ public sealed class SecondFactorSecurityTests
             clock ?? new FakeTimeProvider(new DateTimeOffset(TestUtcNow)));
     }
 
-    private static string ClientData(string type, string challenge, string origin)
+    internal static string ClientData(string type, string challenge, string origin)
         => WebAuthnProofs.Encode(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { type, challenge, origin })));
 
-    private static byte[] AssertionData(string rpId, uint count)
+    internal static byte[] AssertionData(string rpId, uint count)
     {
         var data = new byte[37];
         SHA256.HashData(Encoding.UTF8.GetBytes(rpId)).CopyTo(data, 0);
@@ -460,7 +554,7 @@ public sealed class SecondFactorSecurityTests
         return data;
     }
 
-    private static byte[] RegistrationData(ECParameters key, byte[] id, string rpId)
+    internal static byte[] RegistrationData(ECParameters key, byte[] id, string rpId)
     {
         var data = AssertionData(rpId, 0);
         data[32] |= 0x40;

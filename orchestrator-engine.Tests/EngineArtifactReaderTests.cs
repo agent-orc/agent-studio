@@ -29,6 +29,21 @@ public sealed class EngineArtifactReaderTests
         Assert.DoesNotContain("/private", window.Source.Ref);
     }
 
+    [Theory]
+    [InlineData("task-class-routing/", false)]
+    [InlineData("Task-Complexity-Overview", false)]
+    [InlineData(null, true)]
+    public async Task Only_a_provider_key_is_omitted_as_a_secret(string? word, bool omitted)
+    {
+        var text = word ?? "sk-" + "proj-" + new string('q', 40);
+        var reader = new EngineArtifactReader(new Source(Artifact($"see {text} now")));
+
+        var window = await reader.ReadWindowAsync("run-1", "artifact-1", default);
+
+        Assert.Equal(omitted ? "see [omitted: secret] now" : $"see {text} now", window.Content);
+        Assert.Equal(omitted, window.OmissionReasons.Contains("secret"));
+    }
+
     [Fact]
     public async Task Changed_content_under_the_same_artifact_identity_is_rejected()
     {

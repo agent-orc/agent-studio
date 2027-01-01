@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -33,7 +34,7 @@ interface ReviewRound {
   selector: 'app-escalation-details',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FileSourceHistoryComponent, CouncilReviewReactionComponent, DisclosureMarkerComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, FileSourceHistoryComponent, CouncilReviewReactionComponent, DisclosureMarkerComponent, StatusIndicatorComponent],
   templateUrl: './escalation-details.component.html',
   styleUrl: './escalation-details.component.scss',
 })

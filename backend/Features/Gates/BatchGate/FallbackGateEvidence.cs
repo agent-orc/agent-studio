@@ -52,8 +52,8 @@ internal static class FallbackGateEvidence
                 FailureMessages = (process.TestReport?.FailedTests ?? [])
                     .Concat(GateFlakyRerunPolicy.ParseFailedTests(process.StandardOutput + "\n" + process.StandardError))
                     .Distinct(StringComparer.Ordinal).ToDictionary(test => test,
-                        test => process.TestReport?.FailureMessages.GetValueOrDefault(test)
-                            ?? process.FailureMessages.GetValueOrDefault(test)
+                        test => process.FailureMessages.GetValueOrDefault(test)
+                            ?? process.TestReport?.FailureMessages.GetValueOrDefault(test)
                             ?? AgentStudio.Tasks.DeliveryFailureEvidence.FirstError(process.StandardOutput + "\n" + process.StandardError, test)),
                 FirstError = process.FirstError
                     ?? AgentStudio.Tasks.DeliveryFailureEvidence.FirstError(process.StandardOutput + "\n" + process.StandardError, null),

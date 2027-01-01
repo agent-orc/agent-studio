@@ -1,4 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
+import { selectWorkspaceSettingsSection } from '../helpers/studio-nav';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
@@ -78,9 +79,6 @@ test.describe('Task Server settings section', () => {
   test.beforeEach(async ({ page }) => {
     mkdirSync(SHOT_DIR, { recursive: true });
     await page.setViewportSize({ width: 1600, height: 950 });
-    // Force the legacy (modal) layout so the section renders in the modal-backed
-    // settings overlay (same choice as workspace-settings-home.spec).
-    await page.addInitScript(() => { try { localStorage.setItem('atp.flag.vsCodeLayout', '0'); } catch { /* ignore */ } });
     await stubBackgroundApis(page);
     await page.goto('/');
     await page.waitForLoadState('domcontentloaded');
@@ -89,7 +87,7 @@ test.describe('Task Server settings section', () => {
   });
 
   test('querying and pending statistics leave connection status clear', async ({ page }) => {
-    await expect(page.getByTestId('studio-titlebar-settings')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('studio-nav-settings')).toBeVisible({ timeout: 30_000 });
     let answer!: () => void;
     const held = new Promise<void>(resolve => { answer = resolve; });
     await page.route('**/api/v1/management/status', async route => {
@@ -100,8 +98,8 @@ test.describe('Task Server settings section', () => {
         evidence: { ...MANAGEMENT_STATUS.evidence, state: 'pending', eventFiles: 0, artifactFiles: 0 },
       }) });
     });
-    await page.getByTestId('studio-titlebar-settings').click();
-    await page.getByTestId('workspace-settings-rail-task-server').click();
+    await page.getByTestId('studio-nav-settings').click();
+    await selectWorkspaceSettingsSection(page, 'security', 'task-server');
     await expect(page.getByTestId('task-server-querying')).toBeVisible();
     await expect(page.getByTestId('task-server-unavailable')).toHaveCount(0);
     await page.screenshot({ path: join(SHOT_DIR, 'task-server-querying.png') });
@@ -112,18 +110,18 @@ test.describe('Task Server settings section', () => {
     await page.screenshot({ path: join(SHOT_DIR, 'task-server-statistics-pending.png') });
   });
 
-  test('rail + overview expose the Task Server section', async ({ page }) => {
-    await page.getByTestId('studio-titlebar-settings').click();
+  test('Security and T2 exposes the Task Server section', async ({ page }) => {
+    await page.getByTestId('studio-nav-settings').click();
     await expect(settingsHome(page)).toBeVisible();
+    await page.getByTestId('workspace-settings-group-security').click();
     await expect(page.getByTestId('workspace-settings-rail-task-server')).toBeVisible();
     await expect(page.getByTestId('workspace-settings-rail-task-server')).toContainText('Task Server');
-    await expect(page.getByTestId('workspace-settings-card-task-server')).toBeVisible();
   });
 
   test('section renders connection, store, evidence, clients, and management', async ({ page }) => {
-    await page.getByTestId('studio-titlebar-settings').click();
+    await page.getByTestId('studio-nav-settings').click();
     await dismissDevErrorDialog(page);
-    await page.getByTestId('workspace-settings-rail-task-server').click();
+    await selectWorkspaceSettingsSection(page, 'security', 'task-server');
 
     await expect(page.getByTestId('workspace-task-server-overlay')).toBeVisible();
     await expect(page.getByTestId('task-server-panel')).toBeVisible();
@@ -216,7 +214,7 @@ test.describe('Task Server settings section', () => {
 
     await expect(page.getByTestId('auth-gate')).toBeVisible({ timeout: 5_000 });
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   });
 
   test('renders on the light theme too (R5)', async ({ page }) => {

@@ -1,0 +1,16 @@
+<ol class="opp" aria-live="polite" data-testid="onboard-project-progress">
+  @for (step of steps(); track step.key) {
+    <li class="opp__step" [attr.data-testid]="'onboard-project-step-' + step.key" [attr.data-state]="step.state">
+      <app-status-indicator class="opp__state" [tone]="presentation[step.state].tone" [label]="presentation[step.state].label"
+                            [testId]="'onboard-project-step-' + step.key + '-state'" />
+      <span class="opp__copy">
+        <span class="opp__label">{{ step.label }}</span>
+        @if (step.detail) { <span class="opp__detail" [attr.data-testid]="'onboard-project-step-' + step.key + '-detail'">{{ step.detail }}</span> }
+      </span>
+      @if (step.state === 'failed' && step.action) {
+        <button type="button" class="btn opp__action" [class.btn--primary]="step.key === firstFailed()"
+                [attr.data-testid]="'onboard-project-step-' + step.key + '-action'" (click)="act.emit(step.key)">{{ step.action }}</button>
+      }
+    </li>
+  }
+</ol>

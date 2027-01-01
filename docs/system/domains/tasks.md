@@ -63,10 +63,26 @@ or commit attribution.
 
 Studio's project dialog offers an existing repository and a generated GitHub
 repository. The generated mode sends owner, repository name, visibility and
-template to `POST /api/projects`. Set `ProjectOnboarding:AllowedOwners` to the
+template to `POST /api/projects` in `createRepository`. Accepted template IDs
+are `static-web`, `container-service` and `web-app`. The web-app starter
+includes PostgreSQL managed database declarations for edge hosting, account
+and session routes, numbered migrations, an installable PWA and a backup
+row-count check. See [its README](../../../project-templates/web-app/README.md).
+An omitted `host` or
+`host: "github"` selects GitHub. Set `ProjectOnboarding:AllowedOwners` to the
 list of GitHub account logins Studio may provision for. An empty list disables
-generated repository creation. In the networked profile this operation requires
+GitHub repository creation. In the networked profile this operation requires
 the Studio Owner role.
+
+The API also accepts `createRepository.host: "studio"` with the repository
+name and a template from `ProjectRepositoryTemplates.Ids`. The owner is
+optional and Studio always creates a private repository. Configure
+`HostedGit:BaseUrl` and `HostedGit:KeyFile` first. Missing hosted Git
+configuration returns HTTP 503 before reserving a project ID or creating
+storage. Studio seeds `main` and `develop` in the hosted bare repository,
+clones `develop` into the managed server checkout, and records the checkout,
+repository URL and integration branch. Failed setup compensates the new
+project, checkout and bare repository.
 
 The provisioner resolves the platform-only workspace secret
 `secret://workspace/AGENT_STUDIO_GITHUB_PROVISIONING_TOKEN` with an audited
@@ -199,11 +215,53 @@ replace it or use an empty string to clear it. An omitted or null summary
 preserves the current value on that update. An over-limit value returns
 HTTP 400 with `code: "summary-too-long"`.
 
-The board and Overview display the summary as plain text. Overview places the
-agent brief below it and opens the brief by default for cards without a summary.
+The board, detail and human review start with the short version. Summary,
+agent brief and full result open on request. Warnings and decisions stay visible.
 The runner prepends `## Summary` and the summary to the launch prompt. If the
 authored brief already opens with that heading, its section is reused. The
 stored brief stays in `prompt.md`.
+
+#### Short version
+
+`POST /api/tasks` and every entry of `POST /api/tasks/batch` accept an optional
+`shortVersion` alongside `summary`. The create dialog sends it as plain text.
+Use up to 280 characters before trimming and at most three sentences.
+`PUT /api/tasks/{jobId}/short-version?watchPath=...` accepts the same field.
+Supply the field on every update. An omitted field returns HTTP 400. Blank
+or null clears the author's text and allows generation. Invalid text
+returns HTTP 400 with `error: "invalid-short-version"` and `field: "shortVersion"`.
+A successful write returns the stored text, `shortVersionGenerated: false`,
+and `revision` with its ETag. Task detail, core and board reads include
+`shortVersion` and `shortVersionGenerated` when available. Older records need no
+migration. With no short version, the client shows the first sentence of `summary`.
+
+In task.json, authored text is a string. Generated text is an object containing
+`text` and `hash`. A background reader checks open cards two minutes after its last round.
+A failed call ends the round. The next round starts after 4 minutes, then 8, 16, 32
+and at most 60; a successful call restores two minutes. A call deferred for quota or
+a missing host also ends the round and keeps the current pause.
+The digest covers the brief, result, waiting reason, title, summary and installation
+setting `Cards:ReaderLanguage` (English by default). A new input uses one
+low-thinking call through the existing summary service. When the model cannot
+answer, stale generated text clears so readers see the first sentence of the
+planning summary. Unavailable calls retry in later rounds. If the model answers
+with blank or invalid text, Studio stores the input hash with null text and
+leaves the generated flag false. It calls again only when the input changes.
+The prompt encloses the card as material and asks for a JSON reply with
+`shortVersion` and `cannotSummarize`. Studio refuses a reply that leaves this
+form, says the card cannot be summarized, or addresses the caller, for example by
+asking for the text. A refused reply counts as a failed call, but the earlier
+generated text stays. The phrase check covers English. A stored generated text that it
+refuses reads as absent in every lane, and the next successful call for an open
+card replaces it. Authored text is never checked this way. An application-wide
+override of `card-short-version.md` must ask for the same form.
+A manual write takes precedence, including during a call.
+Completed and archived cards skip generation. The short version is for readers.
+The brief check reads only the existing summary and brief.
+
+`studio-op create --short-version "…"` supplies the text. Bulk JSON uses
+`shortVersion`. `studio-op short-version KEY` reads it and
+`studio-op short-version KEY "…"` replaces it.
 
 ### Brief check
 
@@ -238,6 +296,57 @@ Both routes need `project.cards.write`; an operator session uses them as
 `card.requeue`, the authority of the Backlog move they replace. The standalone
 Task Server plane (`/api/v1`) does not read the field.
 
+### Exclusive mark
+
+An operator marks a card to run alone in its project (AGT-5029).
+`PUT /api/tasks/{id}/exclusive?project=<project>` accepts
+`{ "exclusive": true, "reason": "…" }`, a reason of one line of 1 to 500
+characters, or `{ "exclusive": false }` to clear the mark. Setting stores
+`task.json.exclusive` with `reason`, `by` (the operator actor) and `at`;
+clearing removes the field. Each change appends one `exclusive_mark_changed`
+timeline row with the actor, `exclusive`, the lane, the reason and the
+previous reason; a repeated set with the same reason or a clear of an unmarked
+card writes nothing. The answer is `{ key, state, exclusive, changed }`.
+`GET /api/tasks/{id}` and the board cards return `exclusive` or `null`.
+
+The mark is `TaskParallelism.Exclusive` (ADR-0052) for the local pick-gate,
+the remote claim and the coding-capacity snapshot: while a marked card runs no
+other card of its project starts (`exclusive task '<id>' is running`), and a
+marked card starts only when no other card of its project runs (`exclusive:
+waits for N running task(s) to drain`). The reasons reach `studio-op why` as
+`admission` blocks and claim refusals as `parallel-conflict`. A running card
+may be marked; it then holds new starts until it ends. The route refuses with
+HTTP 409 `card-terminal` in Completed or Archive, `card-read-only` for a
+planning or research card, and `card-exclusive-busy` while a claim holds the
+card's admission. A missing `exclusive` is HTTP 400 `exclusive-required`, a
+missing or multi-line reason `exclusive-reason-required`. The route needs
+`project.cards.write`; an operator session uses it as `card.exclusive` (T1,
+like `card.route`).
+
+### Quick mark
+
+`PUT /api/tasks/{id}/quick` marks a coding card as a quick change for Beta or
+Master until its coding run has delivered (AGT-5565). After the delivery the mark
+can only be removed, and only while the change waits for a place (AGT-5568). It stores
+`task.json.quick` and appends one `quick_mark_changed` timeline row per change.
+Rights, refusals and what Studio does with the delivery are in
+[Quick changes](../../operations/quick-changes.md).
+
+### Improvement
+
+A card can name one loss it should reduce and a target in minutes per finished
+card (AGT-5422). `PUT /api/tasks/{id}/improvement` stores
+`task.json.improvement`, `DELETE` removes it, and the create request accepts
+the same object as `improvement`. The rights are those of `PUT
+/api/tasks/{id}/tags`; an operator session uses both routes as
+`card.improvement` (T1, like `card.route`). After the deploy the server
+measures the loss again, stores the result in the field and writes one
+`improvement_measured` timeline row; the card stays in its lane. `PUT
+/api/tasks/{id}/improvement/lesson` (AGT-5598) then stores the decision of the
+team as `task.json.improvement.lesson`, with the same rights. Fields,
+refusals and rules:
+[improvements](../../operations/improvements.md#improvement-of-a-card).
+
 ### Moving a batch member out of Auto Review
 
 The board move (`POST /api/tasks/{id}/move`) and state update
@@ -264,7 +373,9 @@ transitions and are not refused by this guard.
 ### Routing mutation publication
 
 `PUT /api/tasks/{id}/model`, `/cli-type`, and `/thinking-level` replace
-`task.json` once with all related fields, then publish that card into the
+`task.json` once with all related fields, and without a dispatch refusal that
+belongs to the previous model or provider
+([rule](runner.md), `DispatchRejectionRoutePolicy`), then publish that card into the
 resident core and board generations. `POST /api/tasks` publishes the new card
 after its task file, derived layout index, and timeline have been written.
 Routing writes hold the card's file lock through publication and use the
@@ -296,6 +407,58 @@ and the creation-only `mutation.key`,
 process count. The spans are stage costs; their sum can be below wall time
 because validation and response coordination are outside them.
 
+`POST /api/tasks/{jobId}/move`, `/continue` and `/attention` carry the same
+`breakdown` (AGT-5318). Their spans: `lock.claim-gate` and `lock.lane` (lock
+waits), `move.checks` (route checks), `move.admission` (transition preflight),
+`move.lane-write` (lane write and ledger row), `move.board-projection`,
+`move.follow-up` (work after the lane write), `move.provenance` (pinning the
+anchor), `move.deferred-enqueue` (writing the follow-up file), `move.events`
+(`OnJobMoved` subscribers), `continue.write`, `continue.supersede` and
+`attention.write`; `index.wait` is time spent waiting for an index refresh,
+and `gitSpawns` and `gitMs` count Git work. A lane move of a card that keeps
+its folder publishes the card into the board generation instead of
+invalidating the whole index, so the lookups after the write do not wait for
+a scan of every card. The provenance anchor pins the branch tip and the
+integration head from the ref files in the request; its Git reads, its
+`task.json` write and the branch reclaim of an archive move run after the
+answer from `<TaskRepository>/.metadata/move-follow-ups/` (see
+[filesystem contract](../contracts/filesystem.md)). On 2,000 cards
+(`MoveRouteLatencyTests`) the move answered at p95 3,296 ms before this change
+and 221 to 767 ms after it, depending on host IO load; the remaining largest
+part is the flushed lane write itself.
+
+Since AGT-5691 these three writes do not wait for the shared index refresh:
+
+- **The card itself.** `TaskScannerService.FindCurrentJob` locates the card
+  through the resident index and reads its files, so a decision about the card
+  sees the last completed write, also while a refresh runs. A card the index
+  cannot locate, or that moved meanwhile, takes the waiting path as before. A
+  change is published for its card alone (`PublishRouting`,
+  `ReplaceOnBoard`), also in the published board generation. A decision that
+  needs other cards, such as the reference index behind a decision card, still
+  reads the whole index and can wait.
+- **Before the claim gate.** `move.prepare` does the slow reads of an acceptance
+  before `lock.claim-gate`: the integration facts, which are cached for the refs
+  they were read from, and the fetch of the published branch when the batch
+  evidence of the card does not match its delivery. It decides and writes
+  nothing, and it does not run for a move that the expected lane or the card's
+  attention lease refuses. When that fetch fails, the acceptance is refused; an
+  older known tip does not count as proof. The admission under the gate reads the card, its evidence and the
+  newest known branch tip again and decides from those. A runner claim waits for
+  the index refresh before it takes the gate (`EnterWithCurrentIndexAsync`).
+- **Under the claim gate.** A move, a queued continue and the takeover of an
+  attention lease from another holder still exclude a claim. Marking a card for
+  attention with a free, expired or own lease does not take the gate.
+- **Stages of the admission.** `move.admission` holds what is left after
+  `admission.recovery`, `.design`, `.lineage`, `.content`, `.batch-gate`,
+  `.integration` (one read shared by every check), `.contract`, `.claim` and
+  `.evidence`. `continue.transcript` is the transcript entry of a continue and
+  `lane.order` the new order of the target lane, which writes only the cards
+  whose position changes.
+
+[API memory](../../operations/api-memory.md#operator-writes-on-a-large-board-agt-5691)
+has the measured times.
+
 When a create request leaves the model or thinking level to policy, the create
 path previews the routing policy over the CLI model catalogue. It waits at most
 250 ms for that catalogue (`RequestPathModelCatalogue`) and otherwise uses the
@@ -307,6 +470,12 @@ Claude or Codex PTY discovery is not retried for five minutes; reads answer
 from the cached or registry catalogue meanwhile. `mutation.key` splits into
 `mutation.key.floor` (highest resident key) and `mutation.key.registry` (the
 `projects.json` counter write, which waits on the registry lock and fsync).
+
+When a remote coding start fails, the Ready card carries the latest reason in
+`remoteClaimFailure.reason` and the consecutive count in
+`remoteClaimFailure.attempts`. The detail route `GET /api/tasks/{id}` returns
+these fields inside `info`. The compact board and the core read carry the same
+optional object. Older cards without a recorded failure omit it.
 
 `GET /api/tasks` and `GET /api/tasks/grouped` return compact card summaries.
 They include identity, lane, sort and filter fields, card badges, a commit
@@ -344,6 +513,9 @@ title of a fulfilled edge. The client restores them on the parsed grouped cards
 (`restoreBoardCardDefaults` in `task.service.ts`). The production-shaped Human
 Review fixture in `BoardCardSummaryTests` holds the card to 2 KB on average. ETag
 validation remains a separate HTTP optimization from the card contract.
+Escalated and Ready cards carry `plainReason` when the stored reason
+(`parkedBlocker.reason` or `waitingReason`) is not already plain text; see
+[Plain reasons](../../operations/operator-api.md#plain-reasons).
 Ready cards also carry `waitingReason`, a short server-computed line selected
 from unresolved dependencies, pickup or dispatch holds, then recorded runner
 waits (slot capacity or quota). With no recorded hold it is absent. This is a
@@ -379,7 +551,10 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   linked from that HTML. See the
   [Research task delivery convention](../../operations/research-deliverables/index.html).
 - `concept` is document-first. It uses an isolated worktree but may change only
-  one `docs/<slug>/` dossier. The repository dossier is canonical; a copy under
+  one `docs/<slug>/` dossier and add table rows to `docs/start/README.md`
+  with a single link in the first cell and plain text in the second, such as
+  `| [Dossier](../<slug>/index.html) | Topic |`.
+  The repository dossier is canonical; a copy under
   task `results/` is optional. `workbench.json` names the source card in
   `sourceTaskKeys` and remains `status=decision-pending` until sight review.
   The published document, not `status.md`, is the promotion source.
@@ -447,13 +622,77 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   reference.
 - A delivered concept waits in `5-human-review` with a
   `concept-sight-review` marker. This is a successful delivery state, including
-  when the agent reports `NEEDS_INPUT`; it is not an escalation.
+  when the agent reports `NEEDS_INPUT`; it is not an escalation (owner decision
+  E3, AGT-5018). Open workbench decisions and a concept review result never
+  move a concept to `5e-escalated`:
+  - A Remote completion of a concept that reports `NeedsInput` with a delivered
+    result (valid `resultSha`, attempt chain of the lease) completes as `Done`
+    (`TransitionDecisionPolicy.ConceptCompletionOutcome`); the timeline keeps
+    the report as `reportedStatus`. Without a delivered result it still escalates.
+  - A concept review that read the placed Dossier and found gaps writes the
+    marker with the findings as its question and waits in `5-human-review`,
+    locally and on the Remote path. A missing placement record or an
+    unavailable repository is a real failure and still escalates.
+  - A Remote review whose concept-fit block would escalate at the round limit
+    (`TaskMode` `concept`) returns `HumanReview` instead.
+  - A failed run, a refused Dossier placement (product code changed), or a
+    review infrastructure failure still escalate.
+  `TaskInfo.ConceptReview` (`conceptReview`, `{ question, since }`) marks every
+  concept card in `5-human-review`; the question and wait start come from the
+  sight-review marker when the delivery wrote one. The operator attention
+  stream keeps the `human-review.ready` type for such a card and sets
+  `conceptReview: true` on the item; the decision desk lists it in its own
+  group **Concept review** and leaves it out of the Human review group answer.
+- The task detail of a concept card with a Dossier has a **Concept** tab
+  (route tab `concept`); a card that waits for its concept review opens on it.
+  The tab is the full-width **Report and decisions** workspace (UI-1,
+  decisions UI-D1 to UI-D3), shared with Documents through the
+  `features/dossier-reader` entry: the delivered Dossier HTML in a sandboxed
+  reader frame (about two thirds of the width, no text extract of the report)
+  and a decision rail beside it that a reading mode hides. Each question
+  (inline decision markup plus the matching `openDecisions` entry: question,
+  options, recommendation and reason) has one shared decision state
+  (`questionId`, recommended, choice, confirmed, note) per Dossier: a pick in
+  the report's inline controls shows in the rail and the other way round. A
+  preselected recommendation is `open` and an own pick is `marked` (kept as
+  the Dossier's browser draft) until **Confirm**; choosing the recommended
+  option marks it, too, and a comment alone does not. **Confirm N answers**
+  records the marked answers together and leaves every other question open. The
+  rail lists open questions first and collapses a confirmed one to question,
+  choice and comment, with **Options** to change it and **Add to comment** to
+  extend the comment (AGT-5555). The confirmed count reads the
+  same on the card and in Documents (`0 of 8` until the Dossier records the
+  answers). Confirming writes the whole answer set as a `record-only` decision
+  through `POST /api/projects/{project}/workbenches/{id}/decisions/prepare` and
+  `/decisions/confirm` with the actor `Owner`. The rail names the cards an
+  option starts and shows each card's result after confirming
+  ([rules](../../operations/decision-cards.md#cards-that-a-document-option-starts)). Under a confirmed
+  answer it shows how far these cards are, up to live
+  ([steps](../../operations/decision-cards.md#how-far-the-cards-of-an-answer-are)). Section comments in the rail's
+  Comments tab go out with **Send comments as follow-up round** as one
+  `POST /api/tasks/{id}/continue` with `modeOverride: concept` whose prompt
+  names the section heading of each comment. The other HTML files of the
+  Dossier folder open as previews below; the entry itself is not framed again.
+  **Approve and create cards** is enabled when every question shows a
+  confirmed choice: it
+  creates the implementation cards through `promote-concept` (idempotent per
+  slice) and then accepts the card through `POST /api/tasks/{id}/human-review/accept`
+  with the confirmed decisions and card keys in the note. The team decision
+  coordinator (AGT-4982) cannot take concept decisions yet, so the owner
+  decides and approves and there are no course corrections on the card; the
+  card to be created is "Route concept decisions through the team decision
+  coordinator".
 - Sight-review acceptance moves the concept to `6-completed`. The concept
   promotion endpoint creates idempotent coding cards in `1-preparation` and
   relates them to the source concept. Each `implementationTasks` entry is one
   independently reviewable slice and becomes one card with a bounded
   `acceptanceScope`. Promotion rejects an open-ended entry such as `implement
-  all recommendations`; use one entry per slice. An entry's `dependsOn` slice
+  all recommendations`; use one entry per slice. An entry whose
+  `acceptanceScope` is not an object (for example a plain sentence) still
+  loads: the Workbench catalogue reads that scope as absent, the concept review
+  reports `implementationTasks[<n>].acceptanceScope has an unsupported ...
+  shape` with the fix hint, and promotion refuses the entry until the scope is
+  rewritten as `{deliveryMode, slice, criteria}`. An entry's `dependsOn` slice
   ids become plain `dependsOn` edges to the predecessor slice cards (not
   `requiresCompletion` edges on the concept), and promoting a slice also
   promotes its predecessors first. An entry can also declare existing producer
@@ -920,7 +1159,12 @@ The file-backed compatibility API exposes
 adds `steering_feedback` rows and `/api/runner/orchestrator-feed` adds quiet
 receipt observations from durable stop receipts, run/review authority and the
 review settlement journal. The Overview status row reads the current timeline
-fact; historical rows remain in Timeline. This compatibility projection does
+fact; historical rows remain in Timeline. The feed list shortens `summary` to 200
+and `reasoning` to 240 characters and marks such a row with `truncated: true`;
+`GET /api/runner/orchestrator-feed/entry?project=...&ts=...&topic=...` returns
+the full text. `textId` of the row selects between rows that share these three
+values. If several rows match and none has that `textId`, the answer is 404. An unchanged feed answers the `ETag` in `If-None-Match` with 304. An
+entry of a project the user may not read is refused like an unknown project. This compatibility projection does
 not convert `pending-intent.json` into the standalone D6 command contract.
 An observed stop closed with `settled` remains a consumed stop acknowledgement;
 an unobserved stop closed when its attempt ends is rejected. Neither claims the
@@ -951,12 +1195,16 @@ client id or role (for example `role:owner`, with `operator` by default). Decisi
 `1-preparation` and cannot enter a runner lane.
 
 `POST /api/tasks/{id}/decision` records the selected option, optional rationale,
-client identity, and timestamp, then moves the card to `6-completed` and writes
-an ADR-style record in the project wiki under `operations/decisions/`.
-Request, decision, and reopen actions also appear in the project activity feed.
-`DecisionRecordService` supplies the receipt format shared with Dossier decisions;
-`WorkbenchDecisionService` keeps the Dossier lifecycle, while the card service
-binds the same record to card lanes and dependency gates.
+client identity, and timestamp in the [installation decision record](../contracts/decision-records.md).
+Instead of an option it takes an answer in the decider's own words (AGT-5592):
+`ownAnswer: true` with the text in `rationale` (at most 20,000 characters) and
+no `optionId`. The card then has no `chosenOptionId`, the record names
+`own-answer` as the choice, and the decision block of a linked card quotes the
+text and tells the team to plan the work from it.
+It keeps `decisionId` on the card and in its history, writes a link in the
+project wiki under `operations/decisions/`, and moves the card to
+`6-completed`. Request, decision, and reopen actions also appear in the
+project activity feed.
 `POST /api/tasks/{id}/decision/reopen` requires a note, returns the card to
 `1-preparation`, and appends the reopen entry to the same record. A generic lane
 move cannot return a decided card to Preparation; only the reopen lifecycle has
@@ -1037,6 +1285,29 @@ Each summary has `fingerprint`, `firstSeen`, `lastSeen`, `count`, distinct
 before aggregation, so all summary fields describe that window. The POST
 source identifies the reporter, currently `gate` or `review`.
 
+### Without a standalone Task Server
+
+When `TaskServer:BaseUrl` is not set, the live Studio backend answers the two
+reporter routes itself (AGT-5420) with the same contracts; the management route
+stays Task Server only. The events are in
+`<TaskRepository>/.metadata/failure-fingerprints/events.sqlite`. The first new
+event of a day deletes events older than 30 days. The differences are:
+
+- `GET` needs the runner scope `runner.claim` or a session with
+  `workspace.operate`; `POST` needs the runner scope `runner.events`.
+- A card has one name in the store, `key`, or `id` for a card without a key.
+  `POST` accepts both forms. A runner reads card ids, because it compares them
+  with `ReviewSubjectDto.TaskId`; a signed-in person reads the stored names. A
+  card that no longer exists keeps its stored name.
+- A runner credential bound to projects reads only the events of cards in these
+  projects, and `count` and `executors` cover only these events. `POST` for
+  another card, or for a card that does not exist, returns `403`
+  `runner-project-denied`. Only a credential for all projects reads the events
+  of a card that no longer exists.
+- Reusing a report key with different evidence returns `409`
+  `failure-fingerprint-conflict`, an empty or too long field `400`
+  `invalid-request`, and a backend without `TaskRepository` `503` `not-ready`.
+
 ## Result history
 
 `status.md` is the current Result. Lane moves, review requeues, runner
@@ -1063,12 +1334,13 @@ schedules it, its outcome is kept in `results/history/legacy-git.json`, and the
 Project onboarding is one product workflow, not a configurable project-source
 catalogue. The onboarding UI has no source-type selector and Workspace Settings
 has no Project Sources administration page. A repository URL records the
-project's repository location; it does not promise a managed clone or a cloud
-workspace workflow.
+project's repository location, and Studio makes its own copy of it on the
+Studio server; it does not promise a cloud workspace workflow.
 
 `POST /api/projects` is the product onboarding mutation. It accepts project
-identity plus optional `repositoryPath`, `repositoryUrl`, and
-`executionRunner`, creates the central
+identity plus optional `repositoryUrl`, `integrationBranch`,
+`repositorySubfolder`, `repositoryPath`, `rootPath` and `executionRunner`,
+creates the central
 `<TaskRepository>/projects/PROJ-NNN/tasks/` store, and activates registry-backed
 scanning and watching without editing `WatchPaths` or restarting the backend.
 The repository URL is stored as the well-known `repo` project URL. New projects
@@ -1084,10 +1356,23 @@ eligible for scanning again.
 
 The same basic values remain editable after creation in Project Settings.
 `PUT /api/projects/{PROJ-NNN}` is the canonical update mutation for display
-name, short code, workspace, colour, repository checkout, working directory,
-repository URL, default CLI/model, and execution runner. The request uses
+name, short code, workspace, colour, repository checkout, working directory or
+`repositorySubfolder`, repository URL, default CLI/model, and execution runner. The request uses
 optional patch fields plus explicit `clear*` flags for optional values. Registry
-fields are validated together before they are persisted. The runner value is
+fields are validated together before they are persisted. Registry settings saves
+serialize the registry mutation, project preflight invalidation, settings rekey
+and local runner refresh. A failed preflight or settings-store write returns
+a server error and compensates the registry mutation where possible. A retry
+can rebuild any invalidated preflight receipts. A supplied checkout
+must exist and contain a Git checkout marker, and a supplied working directory
+must exist within a Git checkout. An existing local runner keeps its starting
+identity and paths until its active cards and their finalization drain. The
+next pickup uses the saved values without a restart; the immutable task storage
+identifies the runner across renames. The update response includes
+`configurationAppliesAfterJobIds`, listing the local card ids that still use
+the previous configuration (empty if no cards are draining). Wiki checkout
+watchers follow the saved checkout and current name. A runner assignment in
+the same patch also updates the live pickup mode. The runner value is
 delegated to `ProjectSettingsService`; it is not duplicated in the project
 registry. The Project Settings UI continues to edit runner assignment through
 the dedicated `PUT /api/projects/{projectName}/execution-runner` contract.
@@ -1137,6 +1422,14 @@ folder-backed workspace into the SQLite authority store. Discovery examines
 selected task metadata in every live and archive state. For each successfully
 scanned task directory, `task.json` wins when present, with `job.json` accepted
 only as the fallback.
+
+For folder-backed cards, `task.json` may carry an optional direct goal link
+`goal: { "key": "AGT-G12", "milestone": "M2" }`. The key identifies a goal,
+and the optional milestone uses `M<n>` or is absent. Card list, grouped,
+detail and core reads return the link when present, including completed-card
+summaries. Existing cards without a goal omit the field. Metadata rewrites,
+including lane moves, preserve the stored link. This read contract requires
+no migration.
 
 For folder-backed cards, `task.json` may persist `tags[]` and
 `taggingStatus`. Auto-tagging writes `taggingStatus: "tagged"` when it applies
@@ -1457,6 +1750,21 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   target branch, current integration status, and recovery reference. If either
   evidence write fails, the archive move fails and the card is restored to
   Completed.
+- The task move accepts optional `expectedSourceState` on
+  `POST /api/tasks/{jobId}/move` and
+  `POST /api/v1/projects/{projectId}/tasks/{taskIdentity}/move`. The lane is
+  checked under the move's write guard. A mismatch returns HTTP 409
+  (`lane-changed`) before changing lane, order, version or run authority.
+  Omitting the field keeps the existing move behavior. Decisions uses
+  `5e-escalated` when retrying a card by moving it to Ready.
+- A successful move answers with an empty body, or with `message` when it could
+  not do what the person expects. Today that is one case (AGT-5487): the push of
+  the card's delivery has started or is done, so the move does not stop the merge. A batch
+  move carries the same sentence in the `message` of the moved item. The rule is
+  in [Pipeline](pipeline.md), "A card that leaves its lane".
+- The optional `targetIndex` of the board move (`POST /api/tasks/{id}/move`) is
+  the zero-based position in the target lane, applied both for a change of lane
+  and inside the lane.
 - AGT-4743: archive is routine for operator principals (API tokens and operator
   sessions). Their plain move into `7-archive` needs a one-line `reason` of 8
   to 500 characters (400 `archive-reason-required`), is recorded on the lane
@@ -1482,10 +1790,64 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   gate failure, unavailable task-key validation, an invalid review subject,
   a missing task branch, and a generic integration error without changing the
   legacy top-level `conflict-skipped` compatibility status.
+- Acceptance evidence class `docs-only` (AGT-5228). Acceptance normally
+  needs passed build and test evidence, which a documentation change cannot
+  produce. The evidence counts as satisfied with class `docs-only` when all
+  of these hold for the current delivery: the settled review's plan had no
+  applicable build/test gate (`logs/review-verification.json` records
+  `buildTestGate: not-applicable` for that review attempt), the review
+  verdict is Pass, the integration is `integrated` with verification that
+  permits completion, the card is not a decision card, and every changed
+  path of the reviewed delivery is documentation. Documentation is Markdown
+  (`*.md`) anywhere outside dot directories such as `.agent-studio/`,
+  `.agents/` and `.github/` and outside folders that feed code, prompts or
+  tests (`DocsOnlyDeliveryPolicy`), and plain text (`*.txt`), images, and
+  documentation pages without script (`*.html`, `*.htm`, `*.svg` whose
+  content at the reviewed commit has no script) only under `docs/`. Source
+  code, scripts (`.sh`, `.ps1`, `.py`, `.js`, `.mjs`, `.ts`), project and
+  package files, CI and workflow files, Studio configuration and any other
+  file outside `docs/` are never documentation-only, and a shortened or
+  unknown path list fails closed. `DocsOnlyAcceptanceClassifier` and
+  `DocsOnlyAcceptancePolicy` own the rule. The ordinary acceptance paths
+  apply it: `studio-op accept` reads it through the
+  [acceptance hint](#acceptance-hint-and-the-owners-group-agt-5490) of
+  `GET /api/tasks/{id}/review-projection` as `acceptanceEvidence`
+  (`evidenceClass`, `satisfied`, `reason`, `reviewId`, `integrationSha`;
+  only that route fills it) and accepts in place of build and test evidence
+  when it names the latest review attempt. That GET route stays Git-free: it
+  reads the cached integration snapshot and no page content, so a delivery
+  with a documentation page is not satisfied there and stays with the Owner
+  for `studio-op accept`; the acceptance rail treats it as
+  the delivery class only where the project enabled automatic acceptance;
+  the team acceptance right passes it to both reviewers. When a Human Review
+  card moves to `6-completed` on satisfied `docs-only` evidence, the move
+  writes one `acceptance_evidence_recorded` timeline event per review with
+  `evidenceClass: docs-only`, `reviewId` and `integrationSha`. Decision
+  cards stay with the Owner. Deliveries that touch anything else keep the
+  build and test evidence rule.
 - `AcceptanceRailHostedService` is the platform-owned mover for routine
   post-integration progress. By default it runs immediately at backend startup
   and every 180 seconds. In guarded mode it leaves an integrated coding card
-  in `5-human-review` for a human acceptance decision. The temporary
+  in `5-human-review` for a human acceptance decision unless the project Owner
+  opts in through Settings, Automatic acceptance.
+  `GET /api/projects/{projectName}/acceptance-rail` returns `enabled` (default
+  false) and `canEdit`. A signed-in Owner may `PUT` a boolean `enabled`.
+  Missing or invalid values return 400, unauthorised writes return 403 and
+  unknown projects return 404. Older callers may send `dailyCap` alongside
+  `enabled`. Studio ignores it and returns only `enabled` and `canEdit`.
+  Existing project-settings.json files retain each project's switch and
+  other settings. Studio ignores legacy daily counters and drops them on
+  the next settings write. In guarded mode only a coding delivery with
+  a current settled Pass review and verified published integration, or a
+  delivery with `docs-only` acceptance evidence (see below), can be
+  accepted. Other documentation-only deliveries, decision cards, owner
+  decisions and holds stay in Human Review. A routine Human Review
+  acceptance request is satisfied by the rail when it completes the card.
+  Existing autonomy and completion admission checks still apply.
+  The rail accepts every eligible card without a daily limit. It rechecks
+  the project switch immediately before the move. The acceptance-rail actor records reviewId and
+  integrationSha in the acceptance timeline action and the lane-change reason.
+  The temporary
   badge-only migration mode retains automatic acceptance when the Git-derived
   projection is `integrated` or `merged-locally`; concept and other no-code
   cards remain for human review. A recoverable `conflict-skipped` card
@@ -1627,6 +1989,15 @@ Cross-project `change-project` is also a re-key operation. The state machine
 reserves a destination-project key, stages source and destination folders under
 hidden names, promotes the complete destination, and rolls back on failure.
 This prevents the AGT-2166 archived-orphan/lost-task failure mode.
+While a live run lease exists under the card's visible key or its storage key,
+`POST /api/tasks/{jobId}/change-project` answers `409` with
+`{"error": "live-run", "message": "<KEY> has a running agent (<attempt id>). ..."}`.
+It issues no key and writes nothing, because the run would stay filed under the
+old key. The check and the change share the runner claim gate, so no runner can
+claim the card in between. After the lease has ended, the same request succeeds.
+There is no option that stops the run together with the project change.
+A move of a whole project workspace sends one request per card: refused cards
+stay in the source project and are listed with their key and the reason.
 
 ## Related Concepts
 
@@ -1769,6 +2140,7 @@ again, so a body the middleware reads differently cannot widen the rules.
 | Edit fields | `PUT .../{id}/title`, `tags`, `references`, `waits-on`, `files/prompt.md` | `PUT .../{taskIdentity}`, `title`, `tags`, `references` | Card in Backlog or Ready, and the requested `state` keeps it there. A Task Server update with `mechanicalDelta` is denied. |
 | Move | `POST .../{id}/move`, `PUT .../{id}/state` | `POST .../{taskIdentity}/move`, `PUT .../{taskIdentity}/state` | Backlog and Ready among each other, or Human Review to Completed. Backend `operatorOverride` and `archiveOverride` are denied. |
 | Read a result file | `GET .../{id}/results/{**path}` | `GET .../{taskIdentity}/results/{**path}` | Only `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.bmp`, `.html`, `.htm`, and `.md`. Both the requested path and the resolved artifact must match, so a folder-prefix match cannot return a log, TRX, JSONL, or other raw output. |
+| Read the brief of a card | `GET /api/operator/cards/{key}/brief`, outside `/api/tasks` | None | Cards of assigned projects; it carries no log, prompt or run detail. |
 | Release | `PUT .../{id}/release` | `PUT .../{taskIdentity}/release` | Requires the production approval grant for the project. |
 
 The board card menu lists only Product-permitted move targets for the card's
@@ -1834,7 +2206,7 @@ lanes the create rule above accepts, and the Studio does not poll the
 installation-wide `GET /api/runner/status` for it. A signed-in account that
 holds no project (a Product user whose last binding was removed reads as a
 viewer without projects) sees one sentence in the editor's welcome view at
-every width, in place of the board, the Explorer tree and the project picker;
+every width, in place of the board, the Projects page and the project picker;
 a refused read raises no error dialog for it. Test: `frontend/e2e/security/product-session-networked-https.spec.ts`
 in the `networked-https` Playwright profile.
 
@@ -1888,18 +2260,19 @@ names the gate and the count, and the card lists which files and why from
 and projects `recallable` when a probe proves recovery. A condition without
 enough evidence reads `undeterminable`.
 
-The timer can restore the first unchanged Auto Review watchdog park for an
-immutable delivery. It requires a `review-retry-available` verdict, the
-exact intervention receipt, and a remaining infrastructure retry budget when
-applicable. The timer submits these facts through the AI Operator gateway.
-With `Orchestration:Transitions:OperatorDecision` set to `Engine`, the card
-stays parked until the engine returns a recall decision. The authority
-rechecks the blocker, receipt and delivery before applying it through Retry review.
-A pending intent, pickup hold, or explicit question keeps the park
-under its existing owner. Legacy ancestry and human-owned parks remain
-report-only, as does the GET route. The normal lane change and review attempt
-records audit a successful restore. Retry review and Undo remain available
-under their usual fences.
+The timer reads `ParkedCards:AutoRecall` on every pass (default `act`,
+with `off` and `observe` alternatives). A resolved `git-ancestor` condition
+can send a Continue round. A first unchanged `review-retry-available`
+watchdog park can receive Retry review for its immutable delivery, with the
+existing exact intervention receipt and retry-budget fences. The timer submits
+facts through the AI Operator gateway and rechecks them before applying the
+owning operation. Open owner decisions, active runs or reviews, pending intents,
+pickup holds and batch isolation suppress dispatch. Automatic dispatches are
+limited to five per project in a rolling hour and one per recorded park and
+condition. Each has a durable A1 card timeline receipt with actor
+`studio-recall`; observe writes a "would send" receipt. The GET route remains
+a probe and report surface. See [parked-card recall](../../concepts/parked-card-recall.md)
+for the receipt and recovery contract.
 
 An Auto Review watchdog park is typed `environmental` with the
 `auto-review-stranded` cause detail and a
@@ -1959,10 +2332,14 @@ replaces a real Result.
 When an accepted move finds a scaffold and Result history contains a generated
 summary, it restores the latest real summary instead of refreshing lane-only
 scaffold prose. The displaced scaffold remains in Result history.
-Backend startup runs the same idempotent repair over missing Results in
+After the listener opens, the startup worker repairs missing Results in
 `5-human-review`, `6-completed`, and `7-archive`; repaired missing files are
 marked as operator backfills. It also restores the last generated Result for
 an already Accepted card whose current file is still a scaffold.
+The worker rechecks the lane and locks the Result before writing. A failed
+pass retries on restart. The [migration receipts](../contracts/filesystem.md)
+let later starts skip completed projects. An explicit operator repair still
+checks the current documents.
 
 ## Completion contract (AGT-2817)
 
@@ -2220,6 +2597,265 @@ accept among those cards, and refreshes on the attention poll. An unavailable
 preview is labelled unavailable rather than ready. The background operator
 fact sweep does not run completion checks or Git.
 
+#### Chain heads that hold Ready cards (AGT-5229)
+
+Studio raises one `chain-head.holding-ready` request for each chain head that
+keeps Ready work waiting. A chain head is a card in Escalated, or a card with a
+parked blocker, that is a direct unfulfilled dependency of at least one Ready
+card. The request appears once that head has held a Ready card for more than 24
+hours (`ChainHeadRequests.HeldFor`). A Ready card counts as held from the later
+of two times: when it entered Ready, or when the head escalated or parked. The
+check reads the same dependency and park blocks as
+`GET /api/operator/coding-capacity`. Only direct dependencies count; a card
+further up the chain gets its own request when it holds a Ready card directly.
+
+There is one request per head, and it updates in place. Its occurrence key is
+`chain-head.holding-ready|<project>|<head>|<escalated or parked at>`, so held
+cards that come or go do not raise a second request. The decision stream
+publishes it once. Needs you and `GET /api/operator/attention` show the current
+details:
+
+- `cardKey` and `title`: the head and its title.
+- `cards`: the keys of all Ready cards that wait on the head directly.
+- `observedAt`: the start of the oldest hold, which gives the age.
+- `stepCategory`: the kind of step the head needs, taken from its blocker
+  text. The values are `credential-or-login`, `permission`, `decision`,
+  `export-or-data` and `other`. Permission words are checked first, so
+  "the GitHub App lacks the workflows permission" reads as `permission`, and
+  "needs host and issuer access" reads as `credential-or-login`. A decision
+  park whose text matches no category reads as `decision`.
+- `reason`: the blocker text, the category, the number and keys of the held
+  cards, and the hold in hours.
+
+The request resolves when the head leaves Escalated and its park, or when no
+Ready card depends on it any more. Needs you also hides a request once the live
+board shows the head is no longer escalated or parked. The request is a notice
+inside the existing attention and dismissal rules, and its action opens the
+blocking card. `studio-op watch --decisions` gets it from the decision stream as
+an `other` event. Studio does not act on the head itself. Follow-up rounds after
+a blocker clears belong to AGT-5160.
+
+#### Pending releases (AGT-5389)
+
+A dependency with `releaseGate: true` stays closed until the finished card is
+released, by a person or by the [green deploy rule](#release-after-a-green-deploy-agt-5469)
+where the Owner switched it on. Needs you shows one `release.pending` item for each card that is
+in Completed or Archive, is not released, and holds back at least one open card.
+Completion still releases nothing, and who may release has not changed.
+
+A waiting card counts when every dependency it still waits for is a finished
+card without its release. It does not count while it also waits for unfinished
+work or sits on a dependency cycle. A card behind two missing releases appears
+on both items, and neither release alone frees it. The check uses the same
+waits-on evaluation as pickup (`WaitingForRelease`), read from the published
+board by `PendingReleaseFactSource`.
+
+`GET /api/operator/attention` returns the finished card as `cardKey` and `title`,
+the start of the longest wait as `observedAt`, and `pendingRelease` with:
+
+- `jobId` and `watchPath`: the address for `PUT /api/tasks/{jobId}/release`.
+- `summary`: the summary of the finished card, or `null`.
+- `waitingCards[]`: `key`, `title`, `project`, `state`, `waitingSince`, and
+  `freed`, which is true when this release is the last thing the card waits for.
+  Cards of projects the reader cannot see are left out.
+- `waitingCount`, `freedCount` and `readyCount`: all waiting cards, those the
+  release frees directly, and those in Ready. They include left-out cards.
+- `canRelease`: whether the reader may release. It is always false for tokens.
+  The release route checks the right again.
+- `policyHold`: one sentence that names the condition the green deploy rule still
+  misses, or `null` while the project setting is off. Needs you shows it as
+  **Not released automatically**.
+
+A wait starts at the later of two times: when the waiting card entered its lane,
+or when the finished card was completed. For an archived card the completion
+comes from its timeline. If the timeline has none, the archive time is used.
+
+Pending releases form the first panel of Needs you and count in its total. They
+sort by `readyCount`, highest first. `Release` calls the existing release route.
+On success the item disappears and the board refreshes; a failed call keeps the
+item and shows the reason. A person without the production approval right sees
+the reason in place of the button. The item also disappears when the card is
+reopened or when no open card waits for the release any more.
+
+A waiting card in Ready names the finished card, and **Show release of KEY**
+opens the item. If the session has no such item, the finished card opens
+instead. The release controls in the Relations tab are unchanged.
+
+##### Release after a green deploy (AGT-5469)
+
+The project setting **Release finished cards after a green deploy** is off by
+default. It stands beside Automatic acceptance under Settings, Review and
+integration. `GET /api/projects/{projectName}/green-deploy-release` returns
+`enabled` and `canEdit`; `PUT` with `{"enabled":true}` changes it. Only a
+signed-in Owner changes it, in either direction, and each change consumes one
+second factor verified in the last five minutes for this project and this value.
+The confirmation goes to `POST /api/auth/step-up` with a current `code` and this
+`purpose`; `path` and `body` are exactly those of the `PUT` that follows:
+
+```json
+{
+  "action": "project.green-deploy-release.set",
+  "method": "PUT",
+  "path": "/api/projects/{projectName}/green-deploy-release",
+  "query": "",
+  "body": "{\"enabled\":true}"
+}
+```
+
+Any other person and any token get `403`. An Owner without the factor gets
+`403 step-up-required`. A confirmation for a different request gives
+`403 step-up-other-action` and stays usable for its own request. The
+[security overview](../../operations/security/overview.md) describes the fields
+and the passkey form. Each change is recorded in the control-plane audit, also as
+`project.green-deploy-release.set`.
+
+While it is on, the server releases a card when all of these hold:
+
+- The card is in Completed or Archive, is not released, and at least one open
+  card waits for it through `releaseGate: true`.
+- Production runs the current delivery of the card. The current delivery is the
+  result commit of the review subject, or the verified integration commit of a
+  card that has none. That commit, or the integration commit verified to carry
+  it, must be an ancestor of the production commit. An older delivery of the
+  same card does not count, and a review subject that cannot be read holds the
+  release.
+- The latest production deploy finished with outcome `succeeded`. An attempt that
+  stopped before the switch is ignored, because production kept its commit.
+- A full check of exactly the production commit is recorded as green, and no
+  source records a red or unreadable one.
+
+The production commit comes from the
+[deploy records](../../operations/deploy-records.md). For the source project of
+the installation these are the records of the installation itself, and the
+running build must match the last one. For another project they are the records
+of its declared production environments. When a project has several production
+environments or tenants with a record, the card must meet the conditions in each.
+
+These records count as the full check:
+
+| Check in the timeline | Record |
+|---|---|
+| `deploy verification` | The verification step of the installation's deploy chain. A red run the operator accepted stays red. |
+| `nightly post-merge run`, `post-merge run` | A [post-merge receipt](pipeline.md). A run that omitted a suite counts only when it is red. A later green run replaces a red one only when it ran every suite of the red run, so a merge window does not clear a red `nightly` suite. |
+| `batch gate` | The final base verdict of the whole routine suite on that commit. |
+| `pre-main test gate` | The exact-commit receipt of the gate before main, with the full selection. |
+| `release suite` | The verdict of the release suite on the Task Server. |
+
+Anything missing, unreadable, unfinished or red releases nothing. The item in
+Needs you stays, and `policyHold` names the first condition that is not met.
+
+The release goes through the same write as the manual one. Its `task_released`
+row has the actor `policy:green-deploy-release` and the details `policy`,
+`commit`, `check` and `delivery`. If that row cannot be written, the release is
+undone and the next pass tries again.
+
+A person can take the release back as before. Every `task_released` row names the
+current delivery, and the rule decides at most once for each delivery: it stays
+silent until a new delivery of the card is live. A withdrawal from before the
+rows named a delivery holds until the card finishes again.
+
+The rule runs in the sweep that publishes the decision stream, at once after a
+deploy record is written and otherwise at the sweep interval. Recorded checks are
+read again at most once a minute. `GreenDeployReleasePolicy` in the
+[decision library](../contracts/orchestration-decisions.md) decides, and
+`GreenDeployReleases` collects the facts. The rule does not change who may
+release by hand, approves no deploy and starts none.
+
+#### Acceptance hint and the Owner's group (AGT-5490)
+
+`AcceptanceHintPolicy` is the server's one place for the rule which cards can
+be accepted without the Owner. It reads the card and its review projection. The
+hint has `acceptable`, `reasons[]` (`code`, `detail`, and `facts[]` with
+`source`, `detail` and the review's own words as `finding`) and `evidence`, the
+review attempt it read. `acceptable` is true only without a reason. The codes
+are those of [`studio-op accept`](../../operations/setup/studio-op.md#accept).
+The hint grants nothing: every acceptance route keeps its own permission,
+evidence and second factor checks, and the hint changes no card.
+
+`GET /api/tasks/{id}/review-projection` returns it as `acceptanceHint` for a
+card in Human Review, and the decision detail as `delivery.review.acceptanceHint`.
+The review projection on board and task reads has no hint. `studio-op accept`
+uses the hint of the server and keeps its codes and exit codes. For a server
+without the hint it applies the same rule itself. The server and the CLI run
+the same cases in `tools/studio-op/test/accept-policy-fixtures.json`.
+
+Decisions shows the group **Finished, only you can accept** in Human Review. It
+holds each card whose delivery is integrated and whose hint names a reason, the
+longest wait first. Concept reviews keep their own group. Only a reader who may
+accept against open evidence receives the group: `GET /api/operator/attention`
+then returns `ownerAcceptance` on the item. An operator token or an operator
+session never receives it.
+
+| Field | Meaning |
+|---|---|
+| `codes` | The reason codes of the hint. |
+| `sentence` | Why the card waits, in one sentence, see below. |
+| `selectable` | False while the card has an open question. Then the row only offers **Open card**. |
+| `shortVersion` | The short version of the card. Absent when it says no more than the title. |
+| `laterCheck` | `sentence`, `runId`, `tipSha`, `finishedAtUtc` and `href` of a later green full check. Absent when there is none. |
+
+| Cause | Sentence |
+|---|---|
+| Open decision | "The card still has an open question." |
+| Another finding of the last review | "The last review found a problem: ..." with the first sentence of the finding |
+| Develop was red | "The review failed because develop was red at that time, not because of this card." |
+| No evidence | "There is no proof that build and tests passed for this delivery." |
+
+When several causes apply, the first one in this table counts.
+
+A later full check is a green after-merge run that left out no test suite,
+whose tested commit contains the delivery, and that ended after the last review
+of the card. When the time of that review is unknown, the row says nothing; a
+card without any review needs only the first two. The row links to that run on the Operations page of the project.
+Without such a run the row says nothing about it. The check is information
+only; it does not change the hint.
+
+A row opens in place and shows the result, the pictures and the full finding.
+**Accept** on a row and **Accept N selected** open one confirmation with every
+card, its reason sentence and an editable written reason. Each card is then
+sent on its own through
+`POST /api/operator/attention/{project}/cards/{cardKey}/{action}`, with the
+revision the confirmation has read: `accept` when the server permits it,
+otherwise `accept-with-reason`. A refused or changed card does not stop the
+others, and each card shows its own outcome. A missing second factor holds the
+open cards until it is given. These cards are not part of the routine group
+answer of `POST /api/tasks/batch-move/preview`.
+
+The phone page Decide shows the same cards in its list as "Only you can accept
+it", and in the list of finished results under their own heading. It reads them
+as `ownerReason` from `GET /api/operator/attention/brief`.
+
+#### Team stands still (AGT-5391)
+
+Needs you shows at most one `team-standstill` item per workspace, titled "The
+team stands still". It has one sentence for each case that applies to an active
+or shadow member, in this order:
+
+| `kind` | Applies when | Example |
+|---|---|---|
+| `permission-ended` | The permission of a member ended, or paused after 30 days without a completed run | The permission of 7 members ended on 23 December. |
+| `permission-ending` | A dated permission ends within 24 hours | The permission of 7 members ends today at 17:40. |
+| `sessions-failed` | The last three started sessions of a member failed and none completed after them | The last three sessions of Quinn failed: The text for the session was too long. |
+
+A last line names the last completed session, or says that no session was
+completed so far. Times are in the zone of the workspace, or marked `UTC`. A
+session that no host started does not count as failed. While a permission ends
+within 24 hours, the item replaces `team-rights.ending`.
+
+`TeamStandstillPolicy` writes the sentences and `TeamStandstillReader` reads the
+facts. `GET /api/operator/attention` returns them as `teamStandstill`, and
+`GET /api/workspaces/{id}/team-members` as `standstill`, so Needs you and the
+Team page say the same. `canRenew` is true for a signed-in Owner only.
+
+With a permission case the item offers the renewal for the duration of the
+workspace, **Renew for 7 days** by default. It calls the existing `renew-grants`
+route and opens the code field when the server asks for a second factor. Anybody
+else reads "Only the owner can renew the permission.". With failed sessions
+alone the item links to the member, or to **People** on the Team page when
+several members fail. The item disappears when no case applies; a failed renewal keeps it and
+shows the error. The item stands under **Other decisions**, so the number of the
+Needs you button, which counts cards, does not include it.
+
 #### Acceptance candidates (AGT-4290)
 
 Send `includeCandidates: true` to the same readiness POST for a scoped
@@ -2233,10 +2869,13 @@ the cutoff when pickup wins.
 
 The acceptance observer publishes `acceptance-rail.candidate-changed` through
 the project-scoped operator decision feed on task, review, verification and
-publication changes. It reconciles at startup and once a minute to recover
-missed inputs. Available candidates go to the acceptance rail where its
-existing policy permits automatic acceptance. Queued Ready rounds go to the
-human operator. A verification gap identifies the tree to attest or awaits
+publication changes. A change to one card checks that card and its open
+observation. A new repository index or a green post-merge run checks every
+card of the project, at most once in 10 seconds per project; a wake-up inside
+that time runs when the time is over. The observer reconciles all cards at
+startup and once a minute to recover missed inputs. Available candidates go
+to the acceptance rail where its existing policy permits automatic
+acceptance. Queued Ready rounds go to the human operator. A verification gap identifies the tree to attest or awaits
 covering post-merge green. A content gap requests a verdict for the current
 brief.
 
@@ -2303,6 +2942,8 @@ decision status (`proposed`, `approved`, `rejected`, or `spawned`), and the
 spawned task key. `GET /api/projects/{projectName}/proposals` lists the complete
 history. `POST .../{id}/decision` records rejection or creates one coding card
 through `TaskMutationService` and then records its key as `spawnedTask`.
+A new choice adds `decisionId` to the frontmatter and response. The
+[decision record](../contracts/decision-records.md) lives in installation storage.
 
 New generations use `scripts/generate-project-proposals.mjs`. The generator is
 idempotent: an existing proposal document is preserved so a repeated survey run
@@ -2323,7 +2964,8 @@ is the only path that moves it, and only in response to an explicit operator
 decision (`approved`, `edited`, `merged`, or `rejected` - the confirmed and
 recorded outcomes stay in `AgentStudio.Watcher.WatcherProposalStore` under
 `logs/watcher/`, keyed to the durable `WatcherCase` that produced the
-proposal). A fingerprint that recurs against an already-open proposal card
+proposal). New outcomes include the [decision record](../contracts/decision-records.md)
+ID as `proposal.decision.decisionId`. A fingerprint that recurs against an already-open proposal card
 appends a `watcher_case_linked` `TimelineEvent` instead of drafting a second
 card. Rejecting a proposal suppresses its fingerprint for a configurable
 window (`Watcher:SuppressionDays`).
@@ -2344,42 +2986,73 @@ line (observations, cases updated, proposals created, comments appended,
 contingent-blocked count, analysis calls, last-run timestamp), the same shape
 as `acceptance-rail-run`.
 
-## Persona catalogue and workspace activation (PT-1)
+## Team member catalogue and workspace activation (PT-1)
 
-An Agent role is a versioned template. A Persona is an instance at one
+An Agent role is a versioned template. A Team member is an instance at one
 installation, workspace or project, with its own principal, allowance and
-history. The [persona team Dossier](../../persona-team/index.html#persona-owner-decisions)
+history. The [team Dossier](../../persona-team/index.html#team-member-owner-decisions)
 records the Owner's decisions for PT-14.
 
-- **Instance routes (PT-14).** `GET /api/workspaces/{id}/personas/instances`
-  lists Personas at the workspace and its projects. The parallel collection
-  `/api/personas/installation/instances` lists installation Personas for the
-  Owner. `GET {collection}/{instanceId}` reads the instance by its `prs_*`
-  `instanceId`. Each instance includes `roleId`, `descriptorRevision`,
-  `descriptorDigest`, `place: { kind, id }`, `displayName`, `handle`, the
-  effective settings, state and activation history.
-- **Persona memory routes (PT-18).** The Owner can read memory under
+- **Instance routes (PT-14).** `GET /api/workspaces/{id}/team-members/instances`
+  lists Team members at the workspace and its projects. The parallel collection
+  `/api/team-members/installation/instances` lists installation Team members for the
+  Owner. Both collections accept an optional `q` for a case-insensitive
+  substring of the current name, a historical name, the current handle or an
+  alias. An absent or blank query lists every readable instance. The detail
+  route resolves the stable `prs_*` instance ID or a current or previous
+  `@handle` in the requested collection. Each instance includes `roleId`,
+  `descriptorRevision`, `descriptorDigest`, `place: { kind, id }`, `name`,
+  the compatible `displayName` field, `handle`, `previousHandles`, `nameHistory`,
+  the effective settings, state and activation history. Follow-up requests may
+  use the returned stable instance ID.
+  A workspace member whose team file sets a
+  [look](../contracts/team-definition.md#look-and-voice) also has
+  `presentation: { line, portraitUrl }`, each only when set; `portraitUrl` is the
+  address of the stored picture. By default the values are those of the place
+  the member holds. With the optional query `projectId` on the workspace
+  collection they are those that apply in that project. The list
+  `GET /api/workspaces/{id}/team-members` has the same field in `instances`.
+  The Owner's installation roster at `GET /api/team-members/installation/team`
+  and the `role` object in `GET /api/team-members/installation/team/{role}`
+  include `name` and `handle` for instantiated roles. These fields are null
+  for roles awaiting activation. The returned `instanceId` identifies the
+  instance on the installation identity route.
+- **Team member memory routes (PT-18).** The Owner can read memory under
   `{collection}/{instanceId}` on either instance collection above, including
   retired instances. An unknown instance in the requested scope returns 404.
-  `GET .../decisions` returns the instance's `PersonaDecisionV1` array, newest
+  `GET .../decisions` returns the instance's `TeamMemberDecisionV1` array, newest
   by outcome time or creation time. Each record has `id`, `instanceId`, `kind`,
   `title`, `text`, `links`, `createdAtUtc`, `state`, nullable `ownerDecision`
-  and optional `measuredResult`. The outcome object has `outcome`, `reason`,
-  `actor` (nullable for older records) and `atUtc`. A card-shaped proposal has
+  and optional `measuredResult` and `decisionId`. The latter links new
+  accepted or rejected items to their [installation decision record](../contracts/decision-records.md).
+  The outcome object has `outcome`, `reason`,
+  `actor` (nullable for older records), `atUtc` and, when the Owner chose an
+  option of a decision request, `chosenOption`. A card-shaped proposal has
   kind `draft-card`. Its links are evidence references, its Dossier and any
   promoted card. Other decision kinds are `proposal`, `decision-request` and
-  `objection`. The feed projection keeps the original persona item kind.
+  `objection`. The feed projection keeps the original team member item kind.
   `GET .../log?limit=50&before={sequence}` returns `entries` in descending
   sequence order and a nullable `nextBefore` to pass as `before` on the next
   request. Omit `before` for the newest page. A non-positive cursor or limit
-  outside 1 to 100 returns `400 invalid-persona-log-page`. Each entry includes
+  outside 1 to 100 returns `400 invalid-team-member-log-page`. Each entry includes
   its schema version, instance ID, sequence, previous digest, event metadata
-  and digest. `GET .../log/verify` reports `valid`, `firstBrokenSequence` and
+  and digest. An entry of kind `no-call` carries in `event.reason` the
+  [code](runner.md#team-member-occurrences-pt-4) of a claim that passed over the
+  session or of a goal that got a new lead. The newest page also returns `nameHistory` in recorded order.
+  Each entry includes `at`, `actor`, `action` (`rename` or `backfill`),
+  `oldName`, `newName`, `oldHandle` and `newHandle`. Requests with `before`
+  return an empty `nameHistory` array. The run log cursor and verification
+  cover the run log entries. `GET .../log/verify` reports `valid`, `firstBrokenSequence` and
   `occurrenceKey` from the saved chain. The last two fields are null on a valid
   chain. If an entry is missing or unreadable its occurrence key may be null.
   Both views are read-only and use the same instance ID as the instance page.
-- **Persona decision writes (PT-18).** The existing Owner operation
-  `POST /api/workspaces/{id}/personas/items/{itemId}/decision` records the actor,
+- **Team member profile (AGT-4969).** The profile header reads
+  `GET .../{instanceId}/profile` on either instance collection for runs and
+  active days, note and decision counts, weekly development, model history,
+  the last context, session costs and name history. Its permission and
+  projection fields are defined in the [profile API contract](../contracts/operator-api.md#read-a-team-member-profile).
+- **Team member decision writes (PT-18).** The existing Owner operation
+  `POST /api/workspaces/{id}/team-members/items/{itemId}/decision` records the actor,
   reason and time with the item state. `accepted` still promotes eligible
   proposals, and `rejected` still records the proposal fingerprint suppression.
   `deferred` with optional `reviewAtUtc` keeps a proposal open. Decision
@@ -2389,87 +3062,169 @@ records the Owner's decisions for PT-14.
   available for proposals and requires a reason describing the change.
   Optional `measuredResult` accepts up to 1,200 characters. A missing reason
   for other outcomes keeps the existing `owner-decision` fallback. Invalid
-  decisions return `400 invalid-persona-item-decision`. A retired persona or
+  decisions return `400 invalid-team-member-item-decision`. A retired team member or
   already closed item returns 409. Older accepted, rejected and resolved
   records project their reason and time from item history.
+  Weekly Design walk proposal items include optional `designWalk` evidence
+  with `triggeredBy`, `ruleIds` and `screenshots`. Acceptance uses the
+  reviewed concept's existing promotion ledger and copies the walk id into
+  the new card's `triggeredBy`. See the [walk bundle and report contract](../../operations/setup/presentation-capture.md#weekly-design-walk).
 - **Create and rename.** `POST {collection}` takes `roleId` and `place`, plus
   optional `displayName`, `handle`, `attributes`, `allowance`, `scope`,
   `reason` and `steeringConfirmation`. The workspace route takes its own
   workspace ID or an unarchived project ID in that workspace. The installation
   route takes `{ "kind": "installation", "id": "installation-model-watch" }`.
   Create needs Owner authority and fresh step-up, returns 201 in `shadow`,
-  and returns the instance URL in `Location`. Defaults are the short Agent
-  role title and place label, joined by ` · `, and an `@role-place` handle.
-  Automatic handles get a numeric suffix on collision. A role that disallows
-  the kind returns `400 persona-place-not-allowed`. A full place returns
-  `409 persona-place-limit`. Inactive Personas retain their slot and retired
-  Personas free it. `PUT {collection}/{instanceId}/identity` changes the name
-  or handle for the Owner, returns the updated instance, and rejects an
-  installation-wide handle collision with `409 persona-handle-taken`.
+  and returns the instance URL in `Location`. The
+  [team naming strategy](../contracts/team-definition.md#naming-strategy)
+  supplies the name when `displayName` is absent. A name is reserved within
+  its place for the lifetime of the installation, including after rename or
+  retirement. The canonical handle uses `@name-place` in lowercase ASCII.
+  Project handles use the project short code when available. If a name has no
+  letters or digits that reduce to ASCII, its handle uses lowercase Unicode
+  code points prefixed with `u` for the name part. Handle collisions add a
+  number before the place suffix. A role that disallows the kind returns `400 team-member-place-not-allowed`. Production and Review
+  accept only a project place. Cost, Quality, Reliability, Security, Design,
+  Performance, Documentation and Product also accept project places. A full place returns
+  `409 team-member-place-limit`. Inactive Team members retain their slot and retired
+  Team members free it. The Owner can send `PUT {collection}/{instanceId}/identity`
+  with `displayName` to rename an instance in any state. A rename returns the
+  updated instance, regenerates the canonical handle, retains the old handle,
+  and records the old and new names in the installation name journal and
+  member log. For callers that still send `handle` on create or rename, Studio
+  registers it as an additional alias. Names use 1 to 200 characters. A name
+  already reserved by this team returns `409 team-member-name-taken`. An
+  installation-wide alias collision returns `409 team-member-handle-taken`.
+  On first runtime read, Studio assigns names to older unnamed instances and
+  retains their previous role-and-place labels and handles. Existing explicit
+  names are preserved when they are unique. The name journal is stored in
+  SQLite under the existing installation activation storage. It replays
+  pending projections after restart. Naming returns
+  `503 team-member-naming-settings-unavailable` when an existing data
+  repository has yet to publish its initial snapshot.
 - **Instance lifecycle.** `POST {collection}/{instanceId}/pause`, `/resume`,
   `/deactivate` and `/retire` take an optional `reason` and return the updated
-  instance. `POST {collection}/{instanceId}/activate` reactivates an inactive
-  Persona at its saved place with fresh step-up and the saved settings as
+  instance. `/retire` also takes `successor` and `relations` and hands over
+  notes, goals and relations ([retirement with handover](../contracts/people-partner-review.md#retirement-with-handover)). `POST {collection}/{instanceId}/activate` reactivates an inactive
+  Team member at its saved place with fresh step-up and the saved settings as
   defaults. Steering always requires the current scoped preview. Workspace
-  sheet, attributes, adopt and run-now routes also accept an instance ID.
+  sheet, attributes, adopt, run-now and latest-run routes also accept an instance ID
+  ([Run now contract](../../persona-team/index.html#api-contract)).
 - **Migration and compatibility.** The workspace list still returns
-  `personas` (Agent roles and their compatibility activation) and adds an
-  `instances` array. Existing role IDs resolve to the workspace Persona, or
-  to the Persona at Steering's confirmed project. When a role allows several
-  workspace Personas, the earliest non-retired one supplies the alias.
+  `teamMembers` (Agent roles and their compatibility activation) and adds an
+  `instances` array. Existing role IDs resolve to the workspace Team member, or
+  to the Team member at Steering's confirmed project. When a role allows several
+  workspace Team members, the earliest non-retired one supplies the alias.
   The activation store derives each old activation's ID from its workspace and
   original key, preserving the snapshot, principal, history and occurrence
   references. Installation state keeps its existing directory. Historical
-  items, reports and receipts retain their `personaId` and expose
-  `instanceId`. The workspace budget returns the existing `personas` map and
+  items, reports and receipts retain their `teamMemberId` and expose
+  `instanceId`. The workspace budget returns the existing `teamMembers` map and
   an `instances` map keyed by instance ID.
+  The list also returns `modelCategories`, the model categories a Team
+  member's settings can choose (AGT-4977).
 
-- **Descriptor.** `docs/app/schemas/persona.schema.json` (`PersonaDescriptorV1`):
+- **Descriptor.** `docs/app/schemas/team-member.schema.json` (`TeamMemberDescriptorV1`):
   id, revision (`year.month.sequence`), title, aspect, kind
-  (`persona | presenter | manager`), a charter of at most 600 characters,
+  (`team-member | presenter | manager | dispatcher`), a charter of at most 600 characters,
   scope (projects, areas, excluded paths), owner-set attributes (focus weights
   summing to 100, autonomy A0 to A2, risk appetite, thoroughness, signal
-  threshold), persona operations, model capability class and thinking, cadence,
-  triggers, weekly budget, report template and fact floors.
-  `AgentStudio.Personas.PersonaDescriptorValidator` mirrors the schema in code
+  threshold), team member operations, model capability class and thinking, cadence,
+  triggers, alarms, weekly budget, report template and fact floors.
+  Optional `cadence.minGap` is a positive ISO 8601 time duration (hours, minutes
+  and seconds) with a 30-minute default. `triggers` supply unread events and
+  optional `alarms` supply immediate outage wakes. Both lists use distinct
+  dotted event names. An omitted `alarms` list subscribes to zero alarms.
+  `AgentStudio.TeamMembers.TeamMemberDescriptorValidator` mirrors the schema in code
   and adds what a schema cannot state: focus weights sum to 100, A2 and the
-  manager operations belong to managers only. `places` accepts a non-empty
+  manager operations belong to managers only. It refuses `cadence.days` that
+  the [base rhythm](runner.md#team-member-occurrences-pt-4) of `cadence.report` never reaches and names them. `places` accepts a non-empty
   set of `installation`, `workspace` and `project`, defaulting to
   `["workspace"]`. `maxPerPlace` is a positive integer and defaults to 1.
-- **Catalogue.** The 19 starter Agent role descriptors live in
-  `backend/Policies/personas/<id>.persona.json` and are embedded in the
-  backend (`PersonaCatalogue`). `revisions.lock.json` beside them records the
-  digest of every published revision; `PersonaCatalogueTests` validates every
+- **Catalogue.** The starter Agent role descriptors live in
+  `backend/Policies/team-members/<id>.team-member.json` and are embedded in the
+  backend (`TeamMemberCatalogue`). `revisions.lock.json` beside them records the
+  digest of every published revision; `TeamMemberCatalogueTests` validates every
   file against the schema and fails when a file changed without a new
-  revision. The operations warden and the cost controller carry
-  `startsActive: true`; activation still needs the Owner.
-- **Digest.** `PersonaDescriptorDigest`: `sha256:` over the descriptor as
+  revision. Operations warden, Cost controller and
+  [Deployment and hosting](../../global-personas/index.html#deployment-hosting)
+  carry `startsActive: true`. The Owner authorizes each activation.
+- **Department reports.** `GET /api/workspaces/{id}/team-members/reports` serves
+  workspace readers, including the Owner and the Team overview. The overview
+  associates the latest report with each Team member using `instanceId`.
+  Completed [department reports](runner.md#department-reports-and-history-reads)
+  include `status`, `statusReason` and `figures` with platform-computed trends.
+  Readers can pass the same `instanceId` to the figure series route below.
+- **Digest.** `TeamMemberDescriptorDigest`: `sha256:` over the descriptor as
   compact JSON with keys sorted ordinally. Formatting never changes it.
-- **Activation store.** `PersonaActivationStore` keeps activations and forks
-  per workspace in `.metadata/personas/<workspace>.json`, written only through
-  the routes below. An activation stores a snapshot of the descriptor it runs,
-  so a new catalogue revision changes nothing until the Owner adopts it.
-- **Routes.** `GET /api/workspaces/{id}/personas` lists every catalogue entry
+- **Activation store.** `TeamMemberActivationStore` keeps activations and forks
+  per workspace in `.metadata/team-members/<workspace>.json`, written only through
+  the routes below and by the takeover below. An activation stores a snapshot of
+  the descriptor it runs. Revisions are ordered as `year.month.sequence` numbers. When
+  the catalogue revision is older than the snapshot, as after a rollback of Studio, or the
+  order is unknown (the same revision with other content, or a revision in another
+  format), Studio changes nothing and records why in the IAM audit.
+  A newer catalogue revision reaches it in one of two ways,
+  decided by `TeamMemberRoleChanges` on both descriptors with the Owner's settings applied:
+  - **`knowledge`.** Only `title`, `charter`, `instructions` or the version of an
+    already declared skill changed. Studio moves every live activation (`shadow`,
+    `active` or `paused`) to the revision when it starts
+    (`TeamMemberRoleUpdateWorker`). The catalogue is part of the assembly, so it
+    changes only with a deploy, and each deploy is a start. State, shadow period,
+    probation, settings, budget, grants and schedule stay. The history gets one event
+    with actor `studio`, action `adopted`, `previousRevision`, `descriptorRevision`
+    and `changedFields`. A second start writes nothing. A team that could not be
+    read or saved is tried again each minute.
+  - **`needs-owner`.** Any other field changed, also one that a later version adds.
+    Nothing of the revision is taken over until the Owner adopts it, and the member
+    list names the fields. Settings that no longer fit the revision count as the field
+    `settings`.
+
+  A budget that the Owner replaced hides a budget change of the role. Custom roles
+  and Steering never take over a revision by themselves.
+- **Transition.** Use `/api/team-members/…` for installation routes and
+  `/api/workspaces/{id}/team-members/…` for workspace routes. The previous
+  `/api/personas/…` and `/api/workspaces/{id}/personas/…` routes serve the same
+  operations, authorization, status and IDs. They send the RFC 9745
+  `Deprecation: @1796860800` header and retain legacy JSON names for older clients.
+  The dispatch and instruction catalogue routes follow the same segment change.
+  Installation assignment reads accept the `teamMember` filter and its previous
+  `persona` spelling.
+  Current responses use `teamMember`, `teamMemberId` and `teamMembers` where
+  the corresponding fields existed before. Request binding accepts the former
+  field names during rollout. `instanceId` remains the identifier for follow-up
+  instance, identity, lifecycle and memory requests.
+- **Storage rollout.** Readers accept both record vocabularies. Since AGT-4986
+  writers use the team member names in stored fields, folders, the model-call
+  ledger and settings keys; see [Stored names](#stored-names-agt-4986).
+  AGT-4987 removes the aliases and old readers when every host and studio-op
+  installation writes the new names.
+- **Routes.** `GET /api/workspaces/{id}/team-members` lists every catalogue entry
   and custom Agent role with its compatibility activation (state `shadow`, `active`, `paused`
   or `inactive`) and `adoptableRevision` when the catalogue has a newer one.
-  `POST .../personas/{personaId}/activate` takes optional `attributes`,
+  An entry, and each row of `instances`, has `needsOwner` when that revision waits
+  for the Owner: a list of `{ field, from, to }` with the path of each field that
+  caused it, for example `budget.tokensPerWeek` from `40000` to `60000`. Without such
+  a field the property is absent.
+  `POST .../team-members/{teamMemberId}/activate` takes optional `attributes`,
   `allowance` and `scope` (narrowing only) and `reason`; it needs an active
-  Owner and a fresh, single-use step-up (`403 step-up-required` otherwise),
+  Owner and a fresh, single-use step-up (`403 step-up-required` without one, `403 step-up-other-action` for another request),
   records `descriptorRevision`, `descriptorDigest` and the operations its
-  autonomy grants, and starts in `shadow` until one report period has passed.
-  On Team, verify an authenticator or recovery code, or select Use passkey if
-  the signed-in account has one. Activate submits the current session to the
+  autonomy grants. The built-in Deployment and hosting role enters `active`
+  on direct activation. Other roles use their existing shadow periods.
+  In Team, open Manage and select Roles. Verify an authenticator or recovery
+  code, or select Use passkey if the signed-in account has one. Activate submits the current session to the
   server. A successful activation consumes verification, and another activation
   then needs a fresh code or passkey. An unused verification expires after
   five minutes.
   `.../pause`, `.../resume` and `.../deactivate` need the Owner and no
-  step-up. `.../fork` copies a catalogue persona into a custom persona
+  step-up. `.../fork` copies a catalogue team member into a custom team member
   (`id`, optional `title`, `charter`, `attributes`, `budget`, `scope`) with its
   own revision chain. `.../adopt` builds the next fork revision from the
   current catalogue revision plus the fork's own changes, or moves a live
   catalogue activation to the current revision; adopting into a live
   activation needs a step-up. Refusals answer `{ error, message }`.
-  An operator token or session uses the separate [persona change request](../contracts/operator-api.md#list-and-change-workspace-personas)
+  An operator token or session uses the separate [team member change request](../contracts/operator-api.md#list-and-change-workspace-team-members)
   route and applies the change only after the Owner approves that exact request.
 - **Steering build mandate (GP-D8 B).** Team lists Steering as inactive until
   an Owner activates it. Configure one target per workspace in the backend
@@ -2478,12 +3233,12 @@ records the Owner's decisions for PT-14.
   form) and the indexed `AllowedPaths` list. Use a private workspace project.
   A public visibility report, unknown visibility, the public Studio repository,
   an archived or moved project, or a remote mismatch makes the scope unavailable.
-  A legacy custom persona with the `steering` ID keeps its identity and takes
+  A legacy custom team member with the `steering` ID keeps its identity and takes
   precedence in that workspace.
   The allowlist accepts exact paths for `.agent-studio/project.yml` and shell
   scripts in `.agent-studio/build/`.
-  In Team's Persona catalogue, **Preview Steering activation** calls the
-  Owner-only `GET /api/workspaces/{id}/personas/steering/activation-preview`.
+  In Team's Team member catalogue, **Preview Steering activation** calls the
+  Owner-only `GET /api/workspaces/{id}/team-members/steering/activation-preview`.
   It returns the named project and scope, configured paths, weekly allowance,
   policy revisions and evidence coverage, or an `unavailableReason` with
   no scope or confirmation. Coverage counts revision-tagged stages from the
@@ -2494,7 +3249,7 @@ records the Owner's decisions for PT-14.
   project (`retained-reports`). A Task Server case store reports
   `linked-after-activation`; the Steering principal reads it.
   **Confirm Steering activation** sends the returned `confirmation` as
-  `steeringConfirmation` to the existing `POST .../personas/steering/activate`.
+  `steeringConfirmation` to the existing `POST .../team-members/steering/activate`.
   The server recalculates the binding before consuming the Owner's fresh,
   single-use step-up. A missing or stale confirmation returns
   `409 steering-preview-required`. Scope, allowance or attribute overrides
@@ -2503,7 +3258,7 @@ records the Owner's decisions for PT-14.
   Steering's attribute and adopt routes return `409 steering-reactivation-required`.
   Change the mandate by deactivating it and confirming a fresh preview.
   Steering cannot be forked or commissioned as a one-off research card.
-  `run-now` returns `409 persona-not-running` for this case-driven role.
+  `run-now` returns `409` with the reason `member-not-running` for this case-driven role.
   Scoped observation and redacted findings require the live standing grant.
   Drafts and feedback require active status, current revisions, available
   allowance and approved build-data paths. The authorization is for ordinary
@@ -2525,7 +3280,7 @@ records the Owner's decisions for PT-14.
     receipt names the revert target, no other card of the project area is
     open, the weekly draft-card allowance has room, and the live grant
     admits the request at the current integration revision. The card is a
-    Ready coding card with the persona as author. It cites the case and
+    Ready coding card with the team member as author. It cites the case and
     report IDs and states the hypothesis, allowed paths, seven-day baseline,
     canary, GP-D9 B comparison window, stop criteria and revert target.
   - **Steer.** New attempt evidence goes to a linked card through the
@@ -2547,7 +3302,7 @@ records the Owner's decisions for PT-14.
   ID and `steering-case:<workspaceId>/<conditionKey>` creation source are
   reserved for the server path; an ordinary create with that source is
   refused. The Owner-only
-  `GET /api/workspaces/{id}/personas/steering/cases` returns the ledger:
+  `GET /api/workspaces/{id}/team-members/steering/cases` returns the ledger:
   cards, updates and the latest decision per condition with sources and
   unknowns.
 
@@ -2568,9 +3323,11 @@ records the Owner's decisions for PT-14.
   `SteeringCaseSubscriber` pass measures integrated Steering cards before it
   maps new cases. It reads gate-stage receipts only while the Steering read
   grant admits them. A revoked, paused or lapsed grant stops measurement and
-  every revert effect until the Owner restores it. Standing grants last seven
-  days, so a trial window that outlives the grant needs the Owner's renewal
-  (`POST .../personas/renew-grants`).
+  every revert effect until the Owner restores it. Team grants last
+  seven days unless the Owner chose
+  [another duration](../contracts/team-definition.md#duration-of-team-rights), so a
+  trial window that outlives the grant needs the Owner's renewal
+  (`POST .../team-members/renew-grants`).
   - **Experiment receipt.** When a Steering card completes with an
     `integrated-delivery` completion claim, the case record gets an
     `experiment` that pins the trial revision (the claim's commit), the
@@ -2625,7 +3382,7 @@ records the Owner's decisions for PT-14.
     restoration that someone else integrated and verified closes it as
     `restored-elsewhere`.
   - **Owner reconciliation.** The Owner-only
-    `POST /api/workspaces/{id}/personas/steering/experiments/{experimentId}/reconcile`
+    `POST /api/workspaces/{id}/team-members/steering/experiments/{experimentId}/reconcile`
     takes `{ "resolution": "revert" | "keep", "head": "<current integration sha>" }`
     for a revert held by `intervening-edit`. `keep` closes the experiment as
     `superseded` with the human revision in place. `revert` lets the next
@@ -2636,48 +3393,156 @@ records the Owner's decisions for PT-14.
     `400 steering-resolution-invalid` and an unknown experiment returns
     `404 steering-experiment-not-found`. A repeat of an applied resolution
     returns the experiment unchanged. Each call appends
-    `persona.steering.reconcile` to the IAM audit.
-    `GET .../personas/steering/cases` returns each `experiment` with its
+    `team-member.steering.reconcile` to the IAM audit.
+    `GET .../team-members/steering/cases` returns each `experiment` with its
     outcome and revert.
-- **One-off research cards.** In Team’s Persona catalogue, select **Run as
-  research card** for an inactive built-in persona. The project picker
-  (`GET .../personas/research-card-projects`) lists writable projects in the
-  selected workspace. `POST .../personas/{personaId}/research-card` takes
+- **One-off research cards.** In Team’s Team member catalogue, select **Run as
+  research card** for an inactive built-in team member. The project picker
+  (`GET .../team-members/research-card-projects`) lists writable projects in the
+  selected workspace. `POST .../team-members/{teamMemberId}/research-card` takes
   `projectId`, inclusive `start` and `end` dates, and a UUID `requestId`. It
   requires normal card creation and workspace Magazine publication authority.
   The response contains the Ready research card’s `taskKey`. Reuse the request
   ID with the same selection to recover that key after a lost response. A new
   commission uses a new request ID. The card inherits the research pipeline
-  and declares the ED-02 Magazine bundle. Commissioning leaves persona
+  and declares the ED-02 Magazine bundle. Commissioning leaves team member
   activations, grants, and schedules untouched.
-- **Audit.** Every change appends `persona.activate`, `persona.pause`,
-  `persona.resume`, `persona.deactivate`, `persona.fork` or `persona.adopt` to
-  the IAM audit with target `persona:<workspace>/<personaId>`.
-- **Character sheet (PT-7).** `PUT .../personas/{personaId}/attributes` requires
+- **Audit.** Every change appends `team-member.activate`, `team-member.pause`,
+  `team-member.resume`, `team-member.deactivate`, `team-member.fork` or `team-member.adopt` to
+  the IAM audit with target `team member:<workspace>/<teamMemberId>`. A takeover by
+  Studio also appends `team-member.adopt`, with actor `studio` and `changedFields`.
+  A catalogue revision that is not newer appends `team-member.adopt-held` once per
+  pair of revisions, with both revisions and digests and the `reason`
+  `catalogue-revision-older` or `catalogue-revision-order-unknown`.
+- **Character sheet (PT-7).** `PUT .../team-members/{teamMemberId}/attributes` requires
   an Owner and fresh step-up, validates focus weights at 100 and A2 only for
   managers, and creates a new activation revision without changing the
   allowance. The Sheet tab states each attribute's effect.
   The request may set `attributes.modelCategory` to an exact Token Economy
   tier from `GET /api/model-selection`. The activation override takes priority
   over the descriptor's optional `model.capabilityClass`, followed by the
-  central persona category. Omitting `modelCategory` preserves an existing
+  central team member category. Omitting `modelCategory` preserves an existing
   override. A category-only edit preserves the other attributes. Send
   `resetModelCategory: true` alongside `attributes` to remove it
   and resume descriptor or central inheritance. An unknown tier or a
-  simultaneous set and reset returns `invalid-persona-attributes` before
+  simultaneous set and reset returns `invalid-team-member-attributes` before
   consuming the step-up. Stored descriptors and forks with legacy `balanced`
   or `frontier` values migrate on load to `Balanced` or `Frontier`, with their
   activation revisions, grant identities and historical events preserved.
-  `GET .../personas/{personaId}/sheet` projects 30-day, lifetime and
-  activation-revision records from persona items, occurrence receipts and
-  reports. Rates include denominators and hide below five decided items;
+  `GET .../team-members/{teamMemberId}/sheet` projects 30-day, lifetime and
+  activation-revision records from team member items, occurrence receipts and
+  reports. `nextWake` is null for team members outside the standard workspace
+  scheduler or with no scheduled wake. Otherwise it supplies `atUtc` and
+  `cause` (`base-rhythm`, `self-set` or `alarm`). Due wakes waiting for
+  admission can show a time in the past. `sessions` holds the ten newest
+  occurrence receipts of the member with `key`, `wakeCause`, `state`, `reason`,
+  `createdAtUtc`, `lastNoCallAtUtc`, `noCalls` (`atUtc`, `reason`) and
+  `refusedAnswers` (`id`, `atUtc`, `detail`, `url`) for
+  [answers with a wrong format](runner.md#second-try-for-an-answer-with-a-wrong-format).
+  Consecutive `waiting` receipts with the same reason share one row (AGT-5391):
+  `waitingSinceUtc` is the time of the first one, `reasonText` its sentence.
+  `url` opens the stored text and is null when it could not be stored; the
+  [claim codes](runner.md#team-member-occurrences-pt-4) name why no host ran a session. Rates include denominators and hide below five decided items;
   priced cost uses the historical token price catalogue and unknown-price
   sessions remain separate. Misses count externally raised Critical items
   with a matching scoped area and incident-tagged cards with an explicit
-  `area:<area>` tag; an earlier item from this persona suppresses a miss.
+  `area:<area>` tag; an earlier item from this team member suppresses a miss.
   Experience uses
   accepted importance with a 90-day half-life. Rank is eligibility for Owner
   review only and never changes grants or allowances.
+
+### Stored names (AGT-4986)
+
+AGT-4967 renamed the code, API paths and UI and kept the stored names. AGT-4986
+writes the team member names in stored data. Readers accept both spellings
+until AGT-4987. The table lists every stored name that still said persona and
+what happens to it now.
+
+| Store | Earlier name | Written now | Existing data |
+|---|---|---|---|
+| JSON fields of stored records (`TeamMemberDataNames.StorageResolver`): activations, scheduling state and log, items, reports, ratings, manager, grounds, notes queue, goals, dispatch, magazine, deploy, bus, access security, line guardian, steering ledger, ops posture, fleet operator journal, Task Server lifecycle extras | `personaId`, `persona…` fields; values `persona`/`personas` in `kind`, `reason`, `operation`, `operationId`, `consumer`, `operations`, `areas`, `triggers`, `triggerKinds` and `focus` keys | `teamMemberId`, `teamMember…`; `team-member`/`team-members` | Read with either name. A record takes the new names on its next write. |
+| Team member folders under `.metadata` of the task repository | `personas`, `persona-scheduling`, `persona-items`, `persona-reports`, `persona-report-ratings`, `persona-manager`, `persona-grounds` | `team-members`, `team-member-scheduling`, `team-member-items`, `team-member-reports`, `team-member-report-ratings`, `team-member-manager`, `team-member-grounds` | Moved when the store opens. When a file exists under both names, the one written last wins; an older earlier file stays in place unread. A failed move is logged; readers still find files in the earlier folder. A second run moves nothing. |
+| Model-call ledger `model-calls.sqlite`: `model_call_backfill.source` | `persona` | `team-member` | Renamed when the Task Server opens the ledger (`UPDATE OR IGNORE`, only rows that still say `persona`). |
+| Model-call ledger: `one_shot_execution.source_json` | `Step` and `Invocation.Kind` `persona`; `Invocation.Persona` | `team-member`; `Invocation.TeamMember` | Renamed when the ledger opens, only rows that still carry the earlier spelling. |
+| Model-call daily rollups `model_call_daily.step` | `persona` | `team-member` for newly folded days | Not migrated: rollup repair fingerprints cover the bucket key. Earlier days keep `persona`. |
+| Model selection policy `model-selection-policy.json`, `consumers` key | `persona` | `team-member` | Read with either key. The file takes the new key on its next write. |
+| IAM and control plane audit actions and targets | `persona.*`, `persona-principal.*`, `persona-session.start`, target kinds `persona`, `persona-principal` | `team-member.*`, `team-member-principal.*`, `team-member-session.start`, `team-member`, `team-member-principal` | Append-only. Earlier entries keep their names and still verify. |
+| Browser tab state `atp.studio.tabs.v1` | team tab `personaId` | `teamMemberId` | Read with either field. Rewritten on the next tab change. |
+| Notes queue Git ref in the project repository | `refs/agent-studio/persona-notes/<project>` and the rollout spelling `refs/agent-studio/team-member-notes/<project>` | `refs/agent-studio/data-notes/<project>` in the installation data repository (since AGT-4983) | The first load copies the earlier queue into the data repository ref; the earlier refs are only read. |
+| Notes files in the project repository | `.agent-studio/personas/<handle>/notes.md`, `# Persona notes` heading | `workspaces/<ws>/projects/<project>/members/<handle>/notes.md`, `# Team member notes` | Imported once with the receipt `installation/migrations/team-member-notes/…`; the earlier files are only read. |
+| Configuration keys | `InstallationPersonas:MaintenanceProject`, `InstallationPersonas:AssignmentOpenAiApiKey` | `InstallationTeamMembers:…` | Written by the operator. The new key wins; the earlier key is still read. |
+
+Hash forms keep the earlier spelling, because a digest an existing record
+carries must be recomputed from the same bytes: the descriptor digest
+(`TeamMemberDescriptorDigest`), the entry digests of the team member log chain,
+the one-shot invocation delivery hash and the backfill payload hash and source
+key (`scripts/reconcile-model-calls.py`). They use
+`TeamMemberDataNames.HashResolver` or `TeamMemberDataNames.LegacyToken` and are
+not stored names.
+
+Identity values are not renamed by this card. Participant and actor IDs
+(`persona:<id>`, `persona:line-guardian:<project>`, `persona:packer`), card
+creation sources (`persona-proposal:`, `persona-goal-breach:`,
+`persona-research-card:`, `installation-persona:`), the principal account ID
+prefix `opa_persona_`, reservation and research IDs (`persona-assignment-`,
+`persona-research-`), watcher fingerprints and the lease executor
+`executor:persona-routed` identify existing records across stores and hosts.
+Readers already accept the `team-member:` actor prefix. Changing an identity
+would split existing records, so the identities stay as they are.
+
+### Team overview
+
+Team at `#/workspace/team` shows the selected workspace's chart and member
+list. Selecting a member opens their details beside either view. Workspace
+readers see the member roster and activation states. The Owner can see the
+saved structure, decision rights, and session figures, and use the existing
+model settings and hiring workflows. Agent roles opens the role catalogue
+within Team. Team catalog opens the existing template catalogue. Workspace
+administration and reports appear below these views.
+
+### Departments overview
+
+The **Departments** tab on Team lists department team members by project in
+the selected workspace. The direct route `#/workspace/team/departments` lists
+projects across the workspaces you can read. A row opens the latest department
+report and its figure history.
+The view starts with 90 days of history and offers 30 and 365 days. The view
+reads the existing series API once per figure, with inclusive UTC bounds and
+its default raw granularity. Shadow reports can appear as the latest report.
+The series still contains published samples only.
+
+`GET /api/workspaces/{id}/team-members/departments` requires workspace read access.
+It takes only the workspace ID. An unknown workspace returns 404. The response
+is an array with one row per project team member whose role uses the department
+report template, including team members with no report. A workspace without
+departments returns an empty array. Each row has `projectId` for grouping,
+`instanceId` for the [series request](#team-member-figure-series), and `name` for
+display. `report` is the latest published or shadow report with department
+status and figures, or null. Earlier report formats stay readable through
+the reports feed. When `report` is null, `stubReason` is the reason from the
+most recent admission stub, if present. `lastRunAtUtc` is the most recent
+recorded lease claim time, or null. A stub is a no-call receipt and does not
+count as a run. `nextWake` uses the sheet contract above, including the same
+cause values and null for an unscheduled team member.
+
+### Team member figure series
+
+`GET /api/workspaces/{id}/team-members/instances/{instanceId}/series` requires
+workspace read access and resolves the instance in that workspace. It accepts
+optional `figure` (case-sensitive name, all figures by default), `from` and
+`to` (inclusive ISO 8601 timestamps), and `granularity` (default `raw`).
+`to` defaults to the current time and `from` to seven days before `to`.
+An unknown instance returns 404. An invalid range, figure name or granularity
+returns `400 history-query-invalid`. A valid query without matching points
+returns an empty page.
+
+The response uses the [team member history page contract](runner.md#department-reports-and-history-reads).
+Each point has a UTC publication time `at`, the figure name in `series`,
+and `data` with `name`, `value`, `unit`, `source` and the platform's
+weekly `trend`. Use the figure name from a point as the `figure` query
+parameter to follow that series across reports. The route reads published
+department reports from the same atomic store as the workspace reports feed.
+Legacy reports have no figure points.
 
 ## Dossier links and retired parent fields
 
@@ -2758,10 +3623,12 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   `TaskScopedTestEvidenceReader.cs`: project-wide test-run lifecycle plus the
   read-time card evidence projection derived from the latest task-owned commit,
   Git ancestry, Remote Review build-tests grades, and deterministic gate logs.
+  `TaskEvidenceFileStore.cs` keeps the parsed result of each report and gate
+  log until its length or last write time changes, for at most 20,000 files.
 - [`backend/Features/Tasks/ReviewEvidenceLog.cs`](../../../backend/Features/Tasks/ReviewEvidenceLog.cs) and
   `ScreenshotIndexService.cs`: review evidence and visual proof.
-- `backend/Features/Personas/`: persona descriptor, catalogue, workspace
-  activation store and routes (PT-1); `backend/Policies/personas/` holds the
+- `backend/Features/TeamMembers/`: team member descriptor, catalogue, workspace
+  activation store and routes (PT-1); `backend/Policies/team-members/` holds the
   starter descriptors and `revisions.lock.json`.
 - `backend/Features/Registry/WorkspaceSettingsService.cs` and
   `WorkspaceSettingsEndpoints.cs`: per-workspace default orchestrator settings
@@ -2814,13 +3681,15 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   An edge may use `{ "key": "AGT-2050", "releaseGate": true }` to require an
   explicit target-card release after terminal completion. Operators and
   dedicated release steps set that independent flag through
-  `PUT /api/tasks/{id}/release`. Ordinary string edges open when the predecessor
+  `PUT /api/tasks/{id}/release`, and the
+  [green deploy rule](#release-after-a-green-deploy-agt-5469) sets it where the
+  Owner switched it on. Ordinary string edges open when the predecessor
   completes or its current delivery is contained in the successor's target
   branch. A newer pending delivery closes the edge again. Use
   `{ "key": "AGT-2050", "requiresCompletion": true }` to retain the completion
   rule on one edge. Concept and research predecessors use that rule by default.
 - The release flag has an operator affordance on both ends of a gated edge
-  (AGT-2709), because nothing in the lifecycle sets it and a card would
+  (AGT-2709), because completion never sets it and a card would
   otherwise wait for a release screen that did not exist. The detail-view
   References section shows a **Release** row on a terminal (`6-completed` /
   `7-archive`) task that at least one dependent gates on: it renders the current
@@ -2830,9 +3699,11 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   feed by design) needs no navigation. The board filter panel carries a
   **Waiting for release** facet, shareable as the `release:waiting` segment of
   the `filters=` URL hash, that keeps the blocked dependents plus the targets
-  they are waiting for.
+  they are waiting for. Needs you lists every pending release with its waiting
+  cards; see [Pending releases](#pending-releases-agt-5389).
 - Every release decision appends one `task_released` timeline event carrying the
-  deciding actor, the new flag value, and the release-gated dependents it moves.
+  deciding actor, the new flag value, the release-gated dependents it moves, and
+  the current delivery of the card.
   Withdrawing a release writes its own row rather than rewriting the grant.
 - Rendered task references resolve through `POST /api/tasks/reference-status`.
   Send `{ "keys": ["AGT-2050", "CAR-2"] }`; keys are trimmed, uppercased,
@@ -2874,6 +3745,21 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   results and card summaries; unknown or ambiguous ids, ids in code, and a bare
   `D7` outside text that names exactly one Dossier stay plain text. Prompts
   sent to agents are unchanged.
+- The HTML previews of a Dossier are read-only (AGT-5027).
+  `GET /api/projects/{projectName}/workbenches/{id}/previews` returns
+  `{ workbenchId, folder, items }`: every `.html` or `.htm` file below the
+  Dossier folder (the folder named like the Dossier that holds its
+  `workbench.json`, else the entry page's folder), the entry page first, each
+  with `path` (folder-relative), `repoPath` and `bytes`; hidden folders,
+  `node_modules` and links are skipped, at most 200 files. 404 for an unknown
+  Dossier. `GET /api/projects/{projectName}/workbenches/{id}/previews/{**relPath}`
+  serves one file below that folder (HTML plus the CSS, JavaScript, JSON,
+  image and `woff2` files it loads by relative path) with
+  `Content-Security-Policy: sandbox allow-scripts; form-action 'none'; frame-ancestors 'self'`,
+  `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. A path with
+  a `..` or empty segment, a rooted path, a link, Git metadata, another type or
+  a file over 20 MiB is refused with 404. Both read the published Wiki snapshot
+  without Git. The Concept tab frames these files with `sandbox="allow-scripts"`.
 - Dossier relevance is independent of lifecycle. An optional `review` block in
   `workbench.json` records `current`, `partially-superseded`, `superseded`, or
   `historical`, successor Dossier keys, the server-assigned review time,
@@ -2895,6 +3781,23 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   Concept promotion creates slice cards without changing the descriptor status.
   Concept acceptance marks the descriptor `decided` and retains those recorded
   choices. Promotion can be retried without duplicating cards.
+- The comment of a recorded answer is only ever extended (AGT-5555,
+  `WorkbenchDecisionContracts.KeepComments`). `comment` is the whole text and
+  the server-written `commentEntries` holds its parts, each with `text`, `by`
+  and `at` (UTC). A prepare or confirm request keeps the comment when it leaves
+  it out or repeats it, adds a paragraph when it sends the earlier text followed
+  by an empty line and the new text, and gets `400` with the code `validation`
+  when it changes the earlier text. An own answer (`ownAnswer: true`, AGT-5592)
+  is the answer and no comment: another answer replaces its text, and it replaces
+  an option together with its comment. Entries in a request are ignored. A
+  `record-only` request also keeps the commented answers it does not name. A
+  receipt written before has no entries; it reads as one entry with the
+  receipt's `confirmedBy` and `confirmedAt`. The server-written `answeredAt`
+  (UTC, AGT-5557) says when the options were chosen or the own answer was given;
+  a later comment on an option and an unchanged repeat keep it, a new text of an
+  own answer renews it, and a receipt without it reads its `confirmedAt`. The
+  Decision Desk and the phone's Decide list leave out a question as soon as its answer is recorded, also while
+  the Dossier stays `decision-pending`.
 - A delivering card resolved through `references.workbenches` or a descriptor
   `sourceTaskKeys` back edge receives the Dossier maintenance prompt contract.
   It appends only its own dated implementation entry between the canonical log
@@ -3013,6 +3916,10 @@ their authoritative checks; display state never grants permission to mutate.
   execute on one outer pool worker instead of reserving five workers during
   file and Git reads.
 - **Single-flight per repository, bounded concurrency across repositories.** A
+  repository's first refresh is queued after its startup restore and watcher
+  setup. Its debounce can wait at most 10 seconds from the first trigger, even
+  when new events keep arriving. The run takes a slot from the shared pool.
+  Later refreshes use the regular quiet window. A
   trigger that arrives while a repository's run is already in flight does not
   start a second one; it marks exactly one rerun for after the current run
   finishes. `GitStateIndex:MaxConcurrentRepos` (default 2) bounds how many
@@ -3083,9 +3990,26 @@ their authoritative checks; display state never grants permission to mutate.
 - **Telemetry.** Every run logs `git-index-run` with its repository, trigger,
   outcome, elapsed time, and total and per-command Git spawn counts. It includes
   the attempted input version if captured, distinct process runner failures,
-  and the index error if one occurred. A run over
-  `GitStateIndex:SlowRunWarnMs` (default 5 s) also
-  logs the slowest subcommand. `GitProcessTelemetry` (the same accounting used
+  and the index error if one occurred. `readTasksMs`, `captureInputMs`,
+  `projectionMs`, `cardFactPassMs` and `storePublishMs` show where the time
+  went: the first two are sums over the start and the end of the run, a step
+  the run did not reach is 0, and the rest of `ms` lies outside these steps
+  (for example resolving the configuration). `cardRowsWritten` and
+  `cardRowsDeleted` count the `card_git_facts` rows the publish changed. A run
+  over `GitStateIndex:SlowRunWarnMs` (default 5 s) also logs
+  `git-index-run-slow` with the slowest subcommand (`slowestCommand`), or with
+  the slowest of these steps (`slowestStep`) when it ran no Git command.
+- **Incremental card rows (AGT-5697).** A publish writes only the
+  `card_git_facts` rows that differ from the stored ones and deletes the rows
+  of cards that left the repository. The producer keeps one hash per row after
+  a commit; the first publish of a process, and any after a failed, rejected
+  or foreign publish, compares with the stored rows instead. A row's
+  `generation` is the one that last wrote it. The current generation has the
+  state `current-incremental`, or `current` if an older release wrote it, and
+  readers take the newest of both. An older release looks only for `current`,
+  so after a rollback it recomputes the projection instead of restoring an
+  incomplete set of cards.
+- **Git process rollups.** `GitProcessTelemetry` (the same accounting used
   for every other `git-info` request) retains a rolling per-label window so
   `GET /api/admin/git-telemetry` can report p50/p95 and spawns/minute per
   endpoint. Call counts and spawn totals come from per-minute buckets and
@@ -3094,7 +4018,14 @@ their authoritative checks; display state never grants permission to mutate.
   were taken from (AGT-3083). These appear alongside each repository's index age, with a warning when
   `tasks/grouped` p95 exceeds 1 s or total spawns exceed 20/min. Repository
   entries also expose consecutive index failures, the last error, and when
-  the failure streak began, and a warning names each failing repository. The
+  the failure streak began, and a warning names each failing repository.
+  Each entry's nullable `firstRunStartedAt` records when its first run acquired
+  an index slot in the current API process, regardless of the run's outcome.
+  A restored `gitStateAt` can therefore coexist with a null
+  `firstRunStartedAt`. The response's `warnings` names repositories until
+  they start a run. At five minutes after the indexer starts, the API logs
+  one `git-index-no-run-since-start` warning for each repository still waiting
+  for its first run. The
   same endpoint lists duplicate card ids across
   live and archived tasks. Duplicate projection keys select a live task first,
   then the newest `task.json` write; a failed card lookup is published as
@@ -3203,8 +4134,8 @@ not an observed saving or a frontend saving.
 ## Task detail resources (AGT-2955)
 
 `GET /api/tasks/{jobId}/details/{resource}?project=PROJ-002&generation=N`
-serves the enrichment a selected task needs after its core painted. The five
-resources are `git`, `usage`, `review`, `documents` and `history`. They are
+serves the enrichment a selected task needs after its core painted. The six
+resources are `git`, `usage`, `review`, `documents`, `history` and `skills`. They are
 additive: the legacy `GET /api/tasks/{jobId}` full-detail route is unchanged,
 and no resource calls its handler. Each resource returns an explicit record
 (`TaskGitResource`, `TaskUsageResource`, `TaskReviewResource`,
@@ -3248,6 +4179,11 @@ cannot reappear behind a new path.
     its summary state). A read failure answers `unavailable` with
     `document-read-failed` or `document-access-denied`.
   - `history`: prompt history, title history and the task log. Always `ready`.
+  - `skills` (AGT-5262): the card's Developer skill receipts, `receipts` and
+    `unreadable`. Each receipt entry carries `attempt`, `file`, `writtenUtc` and
+    the parsed `receipt` (see [Role skills](../contracts/role-skills.md#run-selection-and-receipts)).
+    Always `ready`. The card detail reads it without `generation`, since
+    receipts only grow.
 
 The existing specialized routes stay the continuation path wherever their
 authorization and version contract already suffices. The core links the full
@@ -3256,6 +4192,31 @@ neither is duplicated under `/details`. The client loading order (two
 documents after core paint, usage after the rich view, Git with its pane,
 history and review evidence on expansion) is documented in the
 [frontend domain](frontend.md) and the task-detail feature README.
+
+## Task output after a position (AGT-5642)
+
+`GET /api/tasks/{jobId}/output` returns the stored `logs/cli-output.log`
+followed by the live lines of the current run. The optional `position` query
+selects the shape of the answer:
+
+- **Without `position`** the answer is the whole output as a list of lines
+  (`timestamp`, `stream`, `text`).
+- **With `position`** the answer is `{ startOver, position, lines }`. With
+  `startOver: false` the lines follow the ones the caller has. With
+  `startOver: true` they are the whole output and replace them. The caller
+  sends the returned `position` with its next request. The first request sends
+  `position=start`.
+
+The position is opaque. It names the run, the place in the stored log and the
+number of the next live line. The server starts over instead of refusing when
+the position is unknown, a new run started, the log was rotated, a line the
+caller does not have was dropped, or a line entered the stored log before the
+live lines. The live buffer keeps the newest 5,000 lines of a run, and dropping
+lines the caller already has does not start over. An unknown task answers
+`startOver: true` with no lines.
+
+`CliOutputPollService` is the caller that follows a running card. It also
+accepts the plain list, which a server without this parameter returns.
 
 ## Conditional board reads (AGT-2703)
 
@@ -3295,9 +4256,13 @@ every byte of it is a byte the client already holds.
   one without the authority lock; the board path makes no `GetTaskProjection`
   call for it. `liveStatus.queue.state` is `reviewing` (the lease holder and
   its start), `queued` (the claimable position or a missing executor
-  registration), `retry-scheduled` or `stalled` (a terminal non-Pass review
-  with nothing scheduled, or no review attempt at all; an operator has to
-  decide). AGT-3690: an infrastructure failure also carries `queue.lost` (the
+  registration), `retry-scheduled`, `integration` or `stalled`. A terminal review
+  waits for integration when the settlement for the current review attempt
+  records `ShouldIntegrate` and `IntegrationPending`. The queue reason keeps the
+  delivery hold and next check, then names the follow-up from that attempt's
+  review round when present. A product failure without a retry or pending
+  integration still needs an operator decision. AGT-3690: an infrastructure
+  failure also carries `queue.lost` (the
   report's failure classification, the lease host and executor, and when the
   attempt ended), and a scheduled retry carries `queue.retry` (number, budget,
   due time) under `retry-scheduled`. A review host restart
@@ -3478,9 +4443,10 @@ disk for runner state.
   changed projects in `board-summaries.db` next to `git-facts.db` (override
   `BoardSummaries:StorePath`; schema `BoardSummaryStoreSchema`; cadence
   `BoardSummaries:PersistIntervalSeconds`, default 10 s). Each row keeps its
-  index generation, lane rank and index position. With a persisted board, the
-  boot starts the first index publication in the background instead of before
-  the listener, and until it lands list and grouped reads answer from
+  index generation, lane rank and index position. With a persisted board, task access
+  starts the first publication in the background. Production recovery waits
+  for that publication before admitting claims or opening the listener. Hosts
+  that serve during a held first publication can answer list and grouped reads from
   `RestoredBoard` with `X-Board-State: restored`, `X-Board-Restored-At` and
   `X-Board-Index-Generation`; the grouped body says `stale: true`. Access,
   project and fixture filters apply as on a live read; transitive waiters only
@@ -3531,6 +4497,10 @@ disk for runner state.
 
 ## Project Git inventory contract
 
+- `GET /api/git/inventory?project=X&view=branches` answers only
+  `{ branches: [{ name, upstream }] }` of that snapshot, for a branch picker
+  (AGT-5641). Project settings read it when General opens. Any other `view`
+  value answers 400.
 - `GET /api/git/inventory` and `GET /api/git/history` return an in-memory
   snapshot and never start Git on the request path. `GitInventoryRefreshHostedService`
   warms every configured project at startup. A cold read returns an explicit
@@ -3735,10 +4705,10 @@ can answer reads without a blocking refresh wait.
 
 The project-scoped `line-guardian` uses the dispatcher's role-file pattern,
 with kind `guardian` and aspect `delivery`, independently of dispatcher
-strategies and ordinary persona occurrence scheduling. Its charter, exact
-rights tiers and budget are in `backend/Policies/personas/line-guardian.*.v1.json`.
+strategies and ordinary team member occurrence scheduling. Its charter, exact
+rights tiers and budget are in `backend/Policies/team-members/line-guardian.*.v1.json`.
 Authority starts in shadow and changes only through an owner project setting.
-Its principal is `persona:line-guardian:<project-id>`. The receipt journal,
+Its principal is `team member:line-guardian:<project-id>`. The receipt journal,
 budget admission, owner requests and API are documented in
 [pipeline.md](pipeline.md#line-guardian-authority-and-shadow-journal-rt-8-agt-4009).
 
@@ -3768,8 +4738,8 @@ recall sweep or automatically reopen existing operator parks.
 A research card can commission a Magazine article through `POST /api/tasks`.
 Supply `mode: "research"` and a `magazineDeliverable` object with `scope`
 (`installation`, `workspace:<id>`, or `project:<id>`) and an optional `slug`,
-`personaId`, `roleId`, and `reportingWindow`. The reporting window has
-inclusive ISO dates `start` and `end`. Persona and role IDs come from the
+`teamMemberId`, `roleId`, and `reportingWindow`. The reporting window has
+inclusive ISO dates `start` and `end`. Team member and role IDs come from the
 built-in catalogue. Studio resolves the scope to its canonical ID, checks card
 write and `magazine.write` for that audience, and records the authenticated
 author and authorization time. If the author omits the slug, Studio derives
@@ -3777,7 +4747,7 @@ it once from the card key.
 
 The generated brief names acceptance as the authorization to publish and
 requests `results/article.md` (Markdown), `results/article.json` (title,
-summary, kind, persona, and sources), and `results/items.json` (the scored
+summary, kind, team member, and sources), and `results/items.json` (the scored
 item array). The research Result tab continues to use `results/report.html`
 as its primary document. Files under `results/` carry article content. The
 task declaration supplies the destination and its authority.
@@ -3815,3 +4785,42 @@ transitional Studio edge applies its IAM bindings before lending its own
 credential. Direct standalone callers use the installation's Studio session
 or management authority in addition to task-write authorization. A
 project-bound operator needs access to the card project and the target project.
+
+### Studio-hosted Git repositories
+
+Create a task-only project first, then call
+`POST /api/projects/{projectId}/hosted-repository` (Create hosted repository).
+The action requires `project.hosted-git.create` on that project, which the
+Owner, Admin and Operator agent roles hold. It refuses existing external
+repositories and local checkouts. Retrying returns the same repository and a
+fresh one-hour setup credential. The response has `repositoryUrl`,
+`defaultBranch`, `integrationBranch` and `setupCredential` (the established
+repository credential contract). The initial default branch is `main`. The
+configured integration branch must differ from main and defaults to
+`develop`. Both start at the initial commit, and the managed checkout tracks
+the integration branch. The project is registered as private.
+
+The repository URL is `<HostedGit:BaseUrl>/git/<workspaceId>/<projectId>.git`.
+Set the base URL to the Studio address reachable by all execution hosts. For
+large packs, use a directly reachable internal address or internal DNS routing
+to the Studio origin on the Studio host to avoid Cloudflare's request body
+limit. The API accepts Git smart HTTP only and checks Basic or Bearer
+credentials independently of browser authentication. A Git username of
+`x-access-token` and the issued token as password use the existing protected
+credential files. The setup credential, project-scoped operator API token and
+Owner session token can read and push branches for setup. Review credentials
+can only upload packs (clone/fetch). Coding credentials can push task branches.
+Only the integration role may update the integration branch, with protection
+also covering the originally seeded integration ref. Neither the default nor
+integration branch can be deleted.
+
+The existing repository credential broker issues the hosted token independently
+of GitHub App coverage. The credentials are project-scoped, expire after one
+hour and use the same host refresh and fenced attempt exchange. The fenced
+read exchange and renewal issue read-only hosted credentials, matching GitHub
+App `contents:read` scoping. For a separate
+Task Server configure the same `HostedGit:BaseUrl` and protected
+`HostedGit:KeyFile`, including write access to its adjacent revocation
+directory by the credential authority. Review plans treat these repositories
+as private. Server readiness uses the hosted repository's existence and a
+successful recent host preflight for its registered URL and integration branch.

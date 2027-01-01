@@ -1,6 +1,6 @@
 using System.Text.Json;
 using AgentStudio.Pipeline;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Registry;
 using AgentStudio.Review;
 using AgentStudio.Runner;
@@ -19,17 +19,31 @@ internal sealed partial class DecisionDeskReadModel(
     AcceptanceReadinessService readiness,
     TaskIntegrationStatusService integration,
     DeliveryClaimSweep claims,
-    ReviewProjectionService reviews,
+    AcceptanceHintReader reviews,
     TimelineLog timeline,
     BatchIsolationGuard isolation,
     OperatorDecisionLog decisionLog,
     DecisionDeskPersonSteps personSteps,
     DecisionDeskGapTransfer gaps,
     TimeProvider clock,
-    PostMergeRunStore postMergeRuns)
+    PostMergeRunStore postMergeRuns,
+    GitCardFactReader gitFacts,
+    SubAppReviews subApps)
 {
-    public Task<DecisionDeskDetail?> Read(HttpContext context, DecisionDeskQuery query, CancellationToken ct)
-        => ReadCurrent(context, query, null, ct);
+    public async Task<DecisionDeskDetail?> Read(HttpContext context, DecisionDeskQuery query, CancellationToken ct)
+    {
+        var detail = await ReadCurrent(context, query, null, ct);
+        if (detail is null || !query.IsBrief) return detail;
+        var card = query.SubjectKind == "card" && ResolveProject(detail.Project) is { } project
+            ? scanner.FindJob(detail.SubjectKey, project.StorageLocation) : null;
+        return DecisionDeskLimits.Brief(detail, card);
+    }
+
+    /// <summary>The occurrence types whose detail is read with the card as its subject.</summary>
+    internal static bool IsCardDecision(string type) => type is OperatorDecisionTypes.HumanReviewReady
+        or OperatorDecisionTypes.EscalationOpened or OperatorDecisionTypes.DecisionCardOpened or OperatorDecisionTypes.PushBlocked;
+
+    internal bool CanRead(AccessViewer viewer, ProjectRecord project) => Allows(viewer, project.Id, IamPermissions.ProjectRead);
 
     private async Task<DecisionDeskDetail?> ReadCurrent(HttpContext context, DecisionDeskQuery query,
         IReadOnlyList<OperatorAttentionItem>? open, CancellationToken ct)
@@ -43,6 +57,9 @@ internal sealed partial class DecisionDeskReadModel(
             var step = host is null ? null : await personSteps.ReadStandaloneHost(context, host.Id, ct);
             return step is null ? null : ReadAttention(host!, null, context, step);
         }
+
+        if (query.SubjectKind == SubAppReviews.Subject)
+            return subApps.Detail(context, query);
 
         var project = ResolveProject(query.Project);
         if (query.Project is not null && (project is null || !Allows(context, project.Id, IamPermissions.ProjectRead)))
@@ -87,12 +104,13 @@ internal sealed partial class DecisionDeskReadModel(
         var configuredStep = item.Type == OperatorDecisionTypes.EscalationOpened
             && Allows(context, null, IamPermissions.WorkspaceRead)
             ? await personSteps.Card(context, project, item.CardKey, ct) : null;
-        var detail = ReadDelivery(context, item, project, card, revision, configuredStep, ct);
+        var detail = ReadDelivery(context, item, project, card, revision, configuredStep,
+            DecisionDeskLimits.For(query), query.IsBrief, ct);
         return DecisionDeskBrief.ReadOptional(() => OperatorCoordinationStore.Revision(card.FolderPath)) == revision
             ? detail : null;
     }
 
-    // Called only for a live installation persona with the Owner-granted observation duty.
+    // Called only for a live installation team member with the Owner-granted observation duty.
     internal async Task<InstallationDecisions> ReadInstallationAsync(DateTime now,
         InstallationDecisions? previous, IReadOnlySet<string> reminded, CancellationToken ct)
     {
@@ -104,9 +122,7 @@ internal sealed partial class DecisionDeskReadModel(
         var missingDossiers = new HashSet<(string Project, string Dossier)>();
         foreach (var item in open.Where(item => item.IsDecision))
         {
-            var card = item.CardKey is not null && item.Project is not null && item.Type is
-                OperatorDecisionTypes.HumanReviewReady or OperatorDecisionTypes.EscalationOpened
-                or OperatorDecisionTypes.DecisionCardOpened or OperatorDecisionTypes.PushBlocked;
+            var card = item.CardKey is not null && item.Project is not null && IsCardDecision(item.Type);
             var detail = item.EnrollmentRequest is not null ? null : await ReadCurrent(context,
                 new(item.Id, card ? "card" : "attention", card ? item.CardKey! : item.Id, item.Project), open, ct);
             if (detail is null && item.EnrollmentRequest is null)
@@ -139,34 +155,18 @@ internal sealed partial class DecisionDeskReadModel(
             foreach (var project in projects.List().Where(project => !project.Archived))
             {
                 ct.ThrowIfCancellationRequested();
-                var catalogue = docs.ListDecisionWorkbenches(project);
-                if (catalogue is null)
+                var unreadable = new List<string>();
+                if (OpenDossierQuestions(context, project, unreadable, ct) is not { } questions)
                 {
                     missingProjects.Add(project.Id);
                     continue;
                 }
 
-                foreach (var workbench in catalogue.Items.Where(item => item.Status == "decision-pending" && item.OpenDecisionCount > 0))
-                {
-                    var document = docs.ReadDecisionWorkbench(project, workbench.Id);
-                    if (document is null)
-                    {
-                        missingDossiers.Add((project.Id, workbench.Id));
-                        continue;
-                    }
-                    var points = WorkbenchDecisionPointCounter.Points(document.Html, includeDecided: false);
-                    IEnumerable<string?> pointIds = points.Count == 0 ? [null] : points.Select(point => point.Id);
-                    foreach (var pointId in pointIds)
-                    {
-                        var id = DossierOccurrence(workbench.Id, pointId);
-                        var detail = ReadDossier(context, new(id, "dossier", workbench.Id, project.Id,
-                            DecisionId: pointId), project, document);
-                        if (detail is not { DueState: "pending" or "review-due", PermittedActions.Count: > 0 }) continue;
-                        rows.Add(new(id, InstallationDecision.DossierType, project.Id, workbench.Id, workbench.UpdatedAtUtc,
-                            detail.DueAt?.UtcDateTime, detail.DueState == "review-due" ? "urgent" : "normal",
-                            "Open the Dossier in the decision desk", detail.Recommendation.Value?.OptionId));
-                    }
-                }
+                foreach (var dossier in unreadable) missingDossiers.Add((project.Id, dossier));
+                foreach (var (workbench, detail) in questions)
+                    rows.Add(new(detail.OccurrenceId, InstallationDecision.DossierType, project.Id, workbench.Id, workbench.UpdatedAtUtc,
+                        detail.DueAt?.UtcDateTime, detail.DueState == "review-due" ? "urgent" : "normal",
+                        "Open the Dossier in the decision desk", detail.Recommendation.Value?.OptionId));
             }
         }
         return InstallationDecisions.Reconcile(now, rows, previous, reminded,
@@ -177,7 +177,7 @@ internal sealed partial class DecisionDeskReadModel(
     }
 
     private DecisionDeskDetail ReadDelivery(HttpContext context, OperatorAttentionItem item, ProjectRecord project,
-        TaskInfo card, string cardRevision, DeskPersonStep? configuredStep, CancellationToken ct)
+        TaskInfo card, string cardRevision, DeskPersonStep? configuredStep, int limit, bool brief, CancellationToken ct)
     {
         string Url(string path) => TaskUrl(project, card, path);
         var owner = new OperatorEvidenceLink("Task", Url(""));
@@ -204,9 +204,13 @@ internal sealed partial class DecisionDeskReadModel(
         var events = DecisionDeskBrief.ReadOptional(() => timeline.ReadAll(card.FolderPath));
         var stop = Stop(item, card, admission, content, proof, subject?.RunAttemptId,
             currentReview.Value?.AttemptId ?? attemptId, currentReview.Value?.ReceivedAt, currentReport);
-        var brief = DecisionDeskBrief.Read(card, content, Url);
+        var authored = DecisionDeskBrief.Read(card, content, Url);
+        // The revision covers every result file; the answer lists the first ones.
         var resultFiles = DecisionDeskDelivery.Results(card, Url, context);
-        var commitFiles = DecisionDeskDelivery.Commits(card, integrationRequired, Url);
+        var allCommits = DecisionDeskDelivery.CommitRecords(card);
+        var commitFiles = DecisionDeskDelivery.Commits(allCommits, integrationRequired, Url, limit,
+            brief ? 0 : DecisionDeskLimits.Entries,
+            shas => gitFacts.CommitAuthors(card.WatchPath, shas));
         var reviewEvidence = ReviewEvidenceLog.ReadLatestPerId(card.FolderPath);
         var followUps = ReadFollowUps(context, project, reviewEvidence);
         var actions = new List<DeskAction>();
@@ -248,10 +252,12 @@ internal sealed partial class DecisionDeskReadModel(
                 actions.Add(new("accept-with-reason", new("Task move", Url("move")), RequiresReason: true));
         }
 
+        var gapTargets = 0;
         var gap = ready is not null && !isolated && canReview && Allows(context, project.Id, IamPermissions.ProjectCardsWrite)
             ? gaps.Describe(card, project, currentReview.Value, content,
                 subject?.ResultSha ?? publication?.Sha ?? card.Commit?.Sha, currentReport, reviewEvidence, Url,
-                ProjectAccessAuthorization.HoldsCardOverride(context, project.Id) || OperatorActorScope.Current is not null)
+                ProjectAccessAuthorization.HoldsCardOverride(context, project.Id) || OperatorActorScope.Current is not null,
+                limit, out gapTargets)
             : null;
         if (gap?.Findings.Any(finding => !finding.RequiresOverride) == true)
             actions.Add(new(DecisionDeskActionEndpoints.MoveGap, owner, RequiresReason: true));
@@ -290,21 +296,33 @@ internal sealed partial class DecisionDeskReadModel(
             owner, verificationLink, new("Timeline", Url("timeline")), new("Reviews", Url("review-projection")),
         };
         if (currentReport is not null) evidence.Add(currentReport);
-        if (brief.Difference is { } difference) evidence.Add(difference);
-        if (resultFiles.Value is { } files) evidence.AddRange(files.Select(file => file.Link));
+        if (authored.Difference is { } difference) evidence.Add(difference);
+        var evidenceTotal = evidence.Count + (resultFiles.Value?.Count ?? 0);
+        if (resultFiles.Value is { } files) evidence.AddRange(files.Take(limit - evidence.Count).Select(file => file.Link));
 
-        var delivery = new DeskDelivery(card.State, card.Mode, cardRevision, brief,
+        var claim = integrationRequired ? DecisionDeskBrief.ReadOptional(() => claims.Describe(card)) : null;
+        var totals = new DeskListTotals(resultFiles.Value?.Count ?? 0, allCommits.Count, claim?.Commits.Count ?? 0,
+            publication?.Repositories.Sum(repository => repository.Commits.Count) ?? 0,
+            proof?.GateNeutralCommits.Count ?? 0, projected.Attempts.Count, events?.Count ?? 0, followUps.Value?.Count ?? 0,
+            gap?.Findings.Count ?? 0, gapTargets, evidenceTotal);
+        var delivery = new DeskDelivery(card.State, card.Mode, cardRevision, authored,
             subject is not null ? DeskEvidence<ReviewSubjectRecord>.Known(subject)
                 : integrationRequired ? DeskEvidence<ReviewSubjectRecord>.Unavailable()
                 : DeskEvidence<ReviewSubjectRecord>.Inapplicable(),
-            resultFiles, commitFiles, integrationRequired
-                ? Available(DecisionDeskBrief.ReadOptional(() => claims.Describe(card)))
+            Shorten(brief ? DecisionDeskDelivery.PicturesFirst(resultFiles) : resultFiles, limit), commitFiles, integrationRequired
+                ? Available(claim is null ? null : claim with { Commits = DecisionDeskLimits.First(claim.Commits, limit) })
                 : DeskEvidence<TaskDeliveryClaimAnswer>.Inapplicable(),
-            integrationRequired ? Available(publication) : DeskEvidence<TaskIntegrationStatus>.Inapplicable(),
-            integrationRequired ? Available(proof) : DeskEvidence<TaskIntegrationVerification>.Inapplicable(),
-            currentReview, projected, content, ready, stop, park, Available<IReadOnlyList<TimelineEvent>>(events), followUps)
-        { GapTransfer = gap };
-        var revision = Revision(cardRevision, item.Id, brief, subject?.RunAttemptId, subject?.ResultSha,
+            integrationRequired ? Available(DecisionDeskLimits.Limit(publication, limit)) : DeskEvidence<TaskIntegrationStatus>.Inapplicable(),
+            integrationRequired ? Available(DecisionDeskLimits.Limit(proof, limit)) : DeskEvidence<TaskIntegrationVerification>.Inapplicable(),
+            currentReview, projected with { Attempts = DecisionDeskLimits.First(projected.Attempts, limit) },
+            content, ready, stop, park,
+            Available<IReadOnlyList<TimelineEvent>>(events is null ? null : DecisionDeskLimits.Last(events, limit)),
+            Shorten(followUps, limit))
+        {
+            GapTransfer = gap is null ? null : gap with { Findings = DecisionDeskLimits.First(gap.Findings, limit) },
+            Totals = totals,
+        };
+        var revision = Revision(cardRevision, item.Id, authored, subject?.RunAttemptId, subject?.ResultSha,
             attempts.AuthorityEpoch, run?.AttemptId, run?.State,
             currentReview, projected.Attempts, content, proof, stop,
             resultFiles.State, resultFiles.Value?.Where(file => file.Path != TaskPaths.ReviewEvidenceFileName),
@@ -317,6 +335,8 @@ internal sealed partial class DecisionDeskReadModel(
             DeskEvidence<DateTimeOffset?>.Unavailable(), options, recommendation, actions, safe,
             evidence, ReadRecordedDeliveryChoice(card, events))
         {
+            // A finished card shows its own text here; the stop names the gap.
+            PlainReason = card.State == TaskStates.HumanReview ? item.PlainReason : PlainReason.Of(stop?.Reason ?? item.Reason),
             Delivery = delivery,
             PersonStep = personStep,
         };
@@ -395,7 +415,12 @@ internal sealed partial class DecisionDeskReadModel(
         return code is null ? null : new(code, reason ?? FirstText(park?.Reason, proof?.Reason, item.Reason)!,
             code == "completion-content-gap" || content?.ContentStatus is not (null or "pass")
                 ? content?.RequiredAspect : null, content?.RunAttemptId ?? runAttempt, attempt,
-            content?.ReviewedAtUtc ?? reviewedAt, report, content?.MissingReport, proof?.UncoveredPublication);
+            content?.ReviewedAtUtc ?? reviewedAt, report, content?.MissingReport, proof?.UncoveredPublication)
+        {
+            PlainReason = reason is null ? PlainReason.Of(FirstText(park?.Reason, proof?.Reason, item.Reason))
+                : code == "run-attempt-missing" ? PlainReasonCatalog.Codes[code]
+                : PlainReason.Refusal(admission!, card.Mode),
+        };
     }
 
     private DeskEvidence<IReadOnlyList<DeskFollowUp>> ReadFollowUps(HttpContext context, ProjectRecord project,
@@ -451,23 +476,28 @@ internal sealed partial class DecisionDeskReadModel(
         : (projects.FindByIdOrDisplayName(handle) ?? projects.FindByShortCode(handle)) is { Archived: false } project
             ? project : null;
 
-    private bool Allows(HttpContext context, string? project, string permission)
-        => project is not null ? ProjectAccessAuthorization.AllowsTasks(context, [project], permission, projects)
-            : context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
+    private bool Allows(AccessViewer viewer, string? project, string permission)
+        => project is not null ? ProjectAccessAuthorization.AllowsTasks(viewer, [project], permission, projects)
+            : viewer.Access is { } access
                 ? access.Allows(permission, PermissionTarget.WorkspaceWide)
-                : OperatorEndpoints.ReaderFor(context, projects).Unrestricted;
+                : OperatorEndpoints.ReaderFor(viewer, projects).Unrestricted;
 
-    private IReadOnlyList<DeskWait> VisibleWaits(HttpContext context, ProjectRecord project, IEnumerable<string> projectCardKeys)
+    private IReadOnlyList<DeskWait> VisibleWaits(AccessViewer viewer, ProjectRecord project, IEnumerable<string> projectCardKeys)
         => projectCardKeys.Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(key => ResolveTaskLink(context, project, key))
-            .OfType<OperatorEvidenceLink>().Select(link => new DeskWait(link.Label, link)).ToArray();
+            .Select(key => ResolveWait(viewer, project, key)).OfType<DeskWait>().ToArray();
 
-    private OperatorEvidenceLink? ResolveTaskLink(HttpContext context, ProjectRecord project, string? key)
-        => !string.IsNullOrWhiteSpace(key) && Allows(context, project.Id, IamPermissions.ProjectRead)
+    private OperatorEvidenceLink? ResolveTaskLink(AccessViewer viewer, ProjectRecord project, string? key)
+        => ResolveWait(viewer, project, key)?.Link;
+
+    private DeskWait? ResolveWait(AccessViewer viewer, ProjectRecord project, string? key)
+        => !string.IsNullOrWhiteSpace(key) && Allows(viewer, project.Id, IamPermissions.ProjectRead)
             && scanner.FindJob(key, project.StorageLocation) is { Fixture: false } card
-            ? new(OperatorDecisionFacts.CardKey(card), TaskUrl(project, card, "")) : null;
+            ? new(OperatorDecisionFacts.CardKey(card), new(OperatorDecisionFacts.CardKey(card), TaskUrl(project, card, "")))
+                { Title = card.Title, Finished = IsFinished(card) } : null;
 
-    private static string TaskUrl(ProjectRecord project, TaskInfo card, string path)
+    internal static bool IsFinished(TaskInfo card) => card.State is TaskStates.Completed or TaskStates.Archive;
+
+    internal static string TaskUrl(ProjectRecord project, TaskInfo card, string path)
         => "/api/tasks/" + Uri.EscapeDataString(card.Id) + (path.Length == 0 ? "" : "/" + path)
             + "?project=" + Uri.EscapeDataString(project.Id);
 
@@ -476,6 +506,9 @@ internal sealed partial class DecisionDeskReadModel(
 
     private static DeskEvidence<T> Available<T>(T? value) where T : class
         => value is null ? DeskEvidence<T>.Unavailable() : DeskEvidence<T>.Known(value);
+
+    private static DeskEvidence<IReadOnlyList<T>> Shorten<T>(DeskEvidence<IReadOnlyList<T>> evidence, int limit)
+        => evidence.Value is { } rows ? evidence with { Value = DecisionDeskLimits.First(rows, limit) } : evidence;
 
     private static DeskEvidence<string> Text(string? value)
         => FirstText(value) is { } text ? DeskEvidence<string>.Known(text) : DeskEvidence<string>.Unavailable();

@@ -248,7 +248,7 @@ backend/Features/Dispatch/DispatchReviewService.cs,Dispatch,288,274,2
 backend/Features/Dispatch/DispatchSourceMetadata.cs,Dispatch,31,26,1
 backend/Features/Dispatch/DispatchStore.Conflicts.cs,Dispatch,67,55,1
 backend/Features/Dispatch/DispatchStore.Live.cs,Dispatch,70,60,2
-backend/Features/Dispatch/DispatchStore.Personas.cs,Dispatch,137,122,3
+backend/Features/Dispatch/DispatchStore.TeamMembers.cs,Dispatch,137,122,3
 backend/Features/Dispatch/DispatchStore.Recuts.cs,Dispatch,61,56,5
 backend/Features/Dispatch/DispatchStore.Review.cs,Dispatch,57,54,1
 backend/Features/Dispatch/DispatchStore.Rollout.cs,Dispatch,36,31,0
@@ -573,65 +573,65 @@ backend/Features/Persistence/AtomicJsonFileWriter.cs,Persistence,373,229,7
 backend/Features/Persistence/DurableJsonlProjection.cs,Persistence,52,44,1
 backend/Features/Persistence/IJsonlAppender.cs,Persistence,100,48,2
 backend/Features/Persistence/RepositoryTextLayout.cs,Persistence,59,36,1
-backend/Features/Personas/FleetOperator/FleetOperatorFacts.cs,Personas,270,250,4
-backend/Features/Personas/FleetOperator/FleetOperatorJournal.cs,Personas,180,164,1
-backend/Features/Personas/FleetOperator/FleetOperatorSubscriber.cs,Personas,191,167,5
-backend/Features/Personas/FleetOperator/OperatorBriefEndpoints.cs,Personas,79,61,3
-backend/Features/Personas/FleetOperator/OperatorDecisionBrief.cs,Personas,286,235,12
-backend/Features/Personas/FleetOperatorPolicy.cs,Personas,52,45,1
-backend/Features/Personas/GuardianReview.cs,Personas,81,74,6
-backend/Features/Personas/GuardianReviewService.cs,Personas,213,206,1
-backend/Features/Personas/Installation/AssignmentPublicationGuard.cs,Personas,33,28,1
-backend/Features/Personas/Installation/InstallationAssignment.cs,Personas,143,124,13
-backend/Features/Personas/Installation/InstallationAssignmentEndpoints.cs,Personas,38,33,3
-backend/Features/Personas/Installation/InstallationAssignmentFacts.cs,Personas,82,75,1
-backend/Features/Personas/Installation/InstallationAssignmentModel.cs,Personas,81,74,2
-backend/Features/Personas/Installation/InstallationAssignmentRunner.cs,Personas,170,157,1
-backend/Features/Personas/Installation/InstallationAssignments.Execution.cs,Personas,143,128,1
-backend/Features/Personas/Installation/InstallationAssignments.cs,Personas,386,350,0
-backend/Features/Personas/Installation/InstallationChiefOfStaff.cs,Personas,180,158,2
-backend/Features/Personas/Installation/InstallationDecisions.cs,Personas,53,46,3
-backend/Features/Personas/Installation/InstallationDuties.cs,Personas,321,290,2
-backend/Features/Personas/Installation/InstallationDutyEndpoints.cs,Personas,38,31,1
-backend/Features/Personas/Installation/InstallationMeasurements.cs,Personas,133,108,8
-backend/Features/Personas/Installation/InstallationOperationsDuty.cs,Personas,313,284,2
-backend/Features/Personas/Installation/InstallationOperationsSources.cs,Personas,238,213,10
-backend/Features/Personas/Installation/InstallationQuality.cs,Personas,170,153,10
-backend/Features/Personas/Installation/InstallationQualitySources.cs,Personas,141,133,1
-backend/Features/Personas/Installation/InstallationResearch.cs,Personas,257,229,3
-backend/Features/Personas/Installation/InstallationSpend.cs,Personas,140,125,10
-backend/Features/Personas/Installation/InstallationSpendSources.cs,Personas,202,186,1
-backend/Features/Personas/Installation/InstallationTeam.cs,Personas,298,262,9
-backend/Features/Personas/Installation/InstallationTeamEndpoints.cs,Personas,45,37,1
-backend/Features/Personas/Installation/InstallationWardenHandoffs.cs,Personas,40,35,1
-backend/Features/Personas/LineGuardianClassifier.cs,Personas,65,60,5
-backend/Features/Personas/LineGuardianEndpoints.cs,Personas,76,73,3
-backend/Features/Personas/LineGuardianRole.cs,Personas,18,14,1
-backend/Features/Personas/LineGuardianStore.cs,Personas,232,222,7
-backend/Features/Personas/ModelWatch/InstallationModelWatch.cs,Personas,364,330,4
-backend/Features/Personas/ModelWatch/InstallationModelWatchEndpoints.cs,Personas,28,23,1
-backend/Features/Personas/ModelWatch/ModelWatchInventory.cs,Personas,129,119,2
-backend/Features/Personas/ModelWatch/ModelWatchSources.cs,Personas,107,94,5
-backend/Features/Personas/OpsPosture.cs,Personas,238,220,7
-backend/Features/Personas/OpsPostureSnapshotStore.cs,Personas,43,35,1
-backend/Features/Personas/PersonaActivationStore.cs,Personas,692,584,19
-backend/Features/Personas/PersonaCatalogue.cs,Personas,59,42,2
-backend/Features/Personas/PersonaDescriptor.cs,Personas,312,262,14
-backend/Features/Personas/PersonaEndpoints.cs,Personas,303,274,3
-backend/Features/Personas/PersonaGroundsPolicy.cs,Personas,90,76,1
-backend/Features/Personas/PersonaItems.cs,Personas,374,338,9
-backend/Features/Personas/PersonaManagerEndpoints.cs,Personas,30,27,1
-backend/Features/Personas/PersonaManagerPolicy.cs,Personas,69,61,2
-backend/Features/Personas/PersonaManagerService.cs,Personas,449,432,3
-backend/Features/Personas/PersonaOccurrence.cs,Personas,1062,1016,9
-backend/Features/Personas/PersonaProposalLifecycle.cs,Personas,124,100,3
-backend/Features/Personas/PersonaReportTemplates.cs,Personas,29,24,2
-backend/Features/Personas/PersonaReports.cs,Personas,206,185,3
-backend/Features/Personas/PersonaResearchCard.cs,Personas,153,131,2
-backend/Features/Personas/PersonaSchedulingService.cs,Personas,743,679,11
-backend/Features/Personas/PersonaStatsProjection.cs,Personas,176,164,5
-backend/Features/Personas/PersonaSweepCoordinator.cs,Personas,247,227,1
-backend/Features/Personas/PersonaValue.cs,Personas,211,202,7
+backend/Features/TeamMembers/FleetOperator/FleetOperatorFacts.cs,Team members,270,250,4
+backend/Features/TeamMembers/FleetOperator/FleetOperatorJournal.cs,Team members,180,164,1
+backend/Features/TeamMembers/FleetOperator/FleetOperatorSubscriber.cs,Team members,191,167,5
+backend/Features/TeamMembers/FleetOperator/OperatorBriefEndpoints.cs,Team members,79,61,3
+backend/Features/TeamMembers/FleetOperator/OperatorDecisionBrief.cs,Team members,286,235,12
+backend/Features/TeamMembers/FleetOperatorPolicy.cs,Team members,52,45,1
+backend/Features/TeamMembers/GuardianReview.cs,Team members,81,74,6
+backend/Features/TeamMembers/GuardianReviewService.cs,Team members,213,206,1
+backend/Features/TeamMembers/Installation/AssignmentPublicationGuard.cs,Team members,33,28,1
+backend/Features/TeamMembers/Installation/InstallationAssignment.cs,Team members,143,124,13
+backend/Features/TeamMembers/Installation/InstallationAssignmentEndpoints.cs,Team members,38,33,3
+backend/Features/TeamMembers/Installation/InstallationAssignmentFacts.cs,Team members,82,75,1
+backend/Features/TeamMembers/Installation/InstallationAssignmentModel.cs,Team members,81,74,2
+backend/Features/TeamMembers/Installation/InstallationAssignmentRunner.cs,Team members,170,157,1
+backend/Features/TeamMembers/Installation/InstallationAssignments.Execution.cs,Team members,143,128,1
+backend/Features/TeamMembers/Installation/InstallationAssignments.cs,Team members,386,350,0
+backend/Features/TeamMembers/Installation/InstallationChiefOfStaff.cs,Team members,180,158,2
+backend/Features/TeamMembers/Installation/InstallationDecisions.cs,Team members,53,46,3
+backend/Features/TeamMembers/Installation/InstallationDuties.cs,Team members,321,290,2
+backend/Features/TeamMembers/Installation/InstallationDutyEndpoints.cs,Team members,38,31,1
+backend/Features/TeamMembers/Installation/InstallationMeasurements.cs,Team members,133,108,8
+backend/Features/TeamMembers/Installation/InstallationOperationsDuty.cs,Team members,313,284,2
+backend/Features/TeamMembers/Installation/InstallationOperationsSources.cs,Team members,238,213,10
+backend/Features/TeamMembers/Installation/InstallationQuality.cs,Team members,170,153,10
+backend/Features/TeamMembers/Installation/InstallationQualitySources.cs,Team members,141,133,1
+backend/Features/TeamMembers/Installation/InstallationResearch.cs,Team members,257,229,3
+backend/Features/TeamMembers/Installation/InstallationSpend.cs,Team members,140,125,10
+backend/Features/TeamMembers/Installation/InstallationSpendSources.cs,Team members,202,186,1
+backend/Features/TeamMembers/Installation/InstallationTeam.cs,Team members,298,262,9
+backend/Features/TeamMembers/Installation/InstallationTeamEndpoints.cs,Team members,45,37,1
+backend/Features/TeamMembers/Installation/InstallationWardenHandoffs.cs,Team members,40,35,1
+backend/Features/TeamMembers/LineGuardianClassifier.cs,Team members,65,60,5
+backend/Features/TeamMembers/LineGuardianEndpoints.cs,Team members,76,73,3
+backend/Features/TeamMembers/LineGuardianRole.cs,Team members,18,14,1
+backend/Features/TeamMembers/LineGuardianStore.cs,Team members,232,222,7
+backend/Features/TeamMembers/ModelWatch/InstallationModelWatch.cs,Team members,364,330,4
+backend/Features/TeamMembers/ModelWatch/InstallationModelWatchEndpoints.cs,Team members,28,23,1
+backend/Features/TeamMembers/ModelWatch/ModelWatchInventory.cs,Team members,129,119,2
+backend/Features/TeamMembers/ModelWatch/ModelWatchSources.cs,Team members,107,94,5
+backend/Features/TeamMembers/OpsPosture.cs,Team members,238,220,7
+backend/Features/TeamMembers/OpsPostureSnapshotStore.cs,Team members,43,35,1
+backend/Features/TeamMembers/TeamMemberActivationStore.cs,Team members,692,584,19
+backend/Features/TeamMembers/TeamMemberCatalogue.cs,Team members,59,42,2
+backend/Features/TeamMembers/TeamMemberDescriptor.cs,Team members,312,262,14
+backend/Features/TeamMembers/TeamMemberEndpoints.cs,Team members,303,274,3
+backend/Features/TeamMembers/TeamMemberGroundsPolicy.cs,Team members,90,76,1
+backend/Features/TeamMembers/TeamMemberItems.cs,Team members,374,338,9
+backend/Features/TeamMembers/TeamMemberManagerEndpoints.cs,Team members,30,27,1
+backend/Features/TeamMembers/TeamMemberManagerPolicy.cs,Team members,69,61,2
+backend/Features/TeamMembers/TeamMemberManagerService.cs,Team members,449,432,3
+backend/Features/TeamMembers/TeamMemberOccurrence.cs,Team members,1062,1016,9
+backend/Features/TeamMembers/TeamMemberProposalLifecycle.cs,Team members,124,100,3
+backend/Features/TeamMembers/TeamMemberReportTemplates.cs,Team members,29,24,2
+backend/Features/TeamMembers/TeamMemberReports.cs,Team members,206,185,3
+backend/Features/TeamMembers/TeamMemberResearchCard.cs,Team members,153,131,2
+backend/Features/TeamMembers/TeamMemberSchedulingService.cs,Team members,743,679,11
+backend/Features/TeamMembers/TeamMemberStatsProjection.cs,Team members,176,164,5
+backend/Features/TeamMembers/TeamMemberSweepCoordinator.cs,Team members,247,227,1
+backend/Features/TeamMembers/TeamMemberValue.cs,Team members,211,202,7
 backend/Features/Pipeline/AcceptedIntegrationBackstopHostedService.cs,Pipeline,610,542,2
 backend/Features/Pipeline/AcceptedIntegrationBackstopPolicy.cs,Pipeline,264,217,7
 backend/Features/Pipeline/AcceptedIntegrationFailurePolicy.cs,Pipeline,579,420,3
@@ -1474,8 +1474,8 @@ backend/Features/Security/Iam/AccessSecurityStore.OperatorElevation.cs,Security,
 backend/Features/Security/Iam/AccessSecurityStore.OperatorSessionLimits.cs,Security,154,133,2
 backend/Features/Security/Iam/AccessSecurityStore.OperatorSessionRenewal.cs,Security,95,88,1
 backend/Features/Security/Iam/AccessSecurityStore.OperatorSignIn.cs,Security,612,518,0
-backend/Features/Security/Iam/AccessSecurityStore.PersonaPrincipals.cs,Security,292,262,0
-backend/Features/Security/Iam/AccessSecurityStore.Personas.cs,Security,74,47,0
+backend/Features/Security/Iam/AccessSecurityStore.TeamMemberPrincipals.cs,Security,292,262,0
+backend/Features/Security/Iam/AccessSecurityStore.TeamMembers.cs,Security,74,47,0
 backend/Features/Security/Iam/AccessSecurityStore.StandingGrants.cs,Security,234,201,0
 backend/Features/Security/Iam/IamCatalog.cs,Security,252,177,5
 backend/Features/Security/Iam/IamEndpoints.cs,Security,166,141,1

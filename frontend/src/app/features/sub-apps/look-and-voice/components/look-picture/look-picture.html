@@ -1,0 +1,25 @@
+<section class="card" aria-labelledby="look-picture-title" data-testid="look-picture">
+  <h2 id="look-picture-title">Picture of {{ member().name }}</h2>
+  <figure>
+    <img class="large" data-testid="look-picture-large" [src]="image()" [alt]="'Picture of ' + member().name" />
+    @if (caption(); as name) { <figcaption class="quiet" data-testid="look-picture-name">{{ name }}</figcaption> }
+  </figure>
+  <div class="group">
+    <div class="group__head">
+      <h3>Suggestions</h3>
+      <button type="button" class="btn" data-testid="look-shuffle" (click)="shuffle()">Shuffle</button>
+    </div>
+    <app-look-options class="suggestions" group="look-suggestion" label="Suggestions" [options]="suggestions()" [chosen]="chosen()" (optionChosen)="choose($event)" />
+  </div>
+  @if (colours().length) {
+    <div class="group">
+      <h3>Colour</h3>
+      <app-look-options group="look-colour" label="Colour" [options]="colours()" [chosen]="chosen()" (optionChosen)="choose($event)" />
+    </div>
+  }
+  <div class="note" role="status">
+    @if (alike().length) {
+      <p class="alike" data-testid="look-alike">Hard to tell apart at a small size: {{ alike().join('; ') }}.</p>
+    }
+  </div>
+</section>

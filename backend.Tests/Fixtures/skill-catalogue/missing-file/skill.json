@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "fixture/missing",
+  "version": "1.0.0",
+  "kind": "area-best-practice",
+  "ownerRoleId": "quality-lead",
+  "roles": [
+    "developer"
+  ],
+  "triggers": {
+    "anyOf": [
+      {
+        "paths": [
+          "backend/**",
+          "**/*.cs",
+          "**/*.csproj"
+        ]
+      }
+    ],
+    "modes": [
+      "coding"
+    ]
+  },
+  "deliveryFiles": [
+    "references/guide.md"
+  ]
+}

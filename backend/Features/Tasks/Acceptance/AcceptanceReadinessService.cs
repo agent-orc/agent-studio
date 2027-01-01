@@ -1,3 +1,4 @@
+using AgentStudio.Operator;
 using AgentStudio.Runner;
 using AgentStudio.Pipeline;
 using AgentStudio.Registry;
@@ -28,7 +29,11 @@ public sealed record AcceptanceReadinessItem(
     string? RunAttemptId = null,
     string? ReviewAttemptId = null,
     DateTime? ReviewedAtUtc = null,
-    string? ReportRef = null);
+    string? ReportRef = null)
+{
+    /// <summary>AGT-5405: what is missing for the acceptance, for a person who does not know the code.</summary>
+    public string PlainReason => PlainReasonCatalog.Missing(Readiness) ?? "Nothing is missing for acceptance.";
+}
 
 /// <summary>The prefilled continue round for a refused card; nothing is sent until the owner confirms.</summary>
 public sealed record AcceptanceReadinessRound(string Prompt, string? BaseRef);
@@ -49,7 +54,8 @@ public sealed class AcceptanceReadinessService(
     AttemptAuthorityService? authority = null,
     TimeProvider? time = null,
     IConfiguration? configuration = null,
-    OrchestratorDefaultsProvider? defaults = null)
+    OrchestratorDefaultsProvider? defaults = null,
+    GitCardFactReader? cardFacts = null)
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
@@ -85,9 +91,9 @@ public sealed class AcceptanceReadinessService(
                 $"The completion checks could not run: {ex.Message}");
         }
         var verdict = AcceptanceReadinessPolicy.Classify(new AcceptanceReadinessFacts(admission, card.Mode, card.ParkedBlocker));
-        var latestRef = LatestResultRef(card);
+        var (latestRef, namedRef) = LatestResultRef(card);
         var round = AcceptanceReadinessClasses.OffersRound(verdict.Readiness)
-            ? new AcceptanceReadinessRound(AcceptanceReadinessPolicy.RoundPrompt(verdict, admission.Message, latestRef), latestRef)
+            ? new AcceptanceReadinessRound(AcceptanceReadinessPolicy.RoundPrompt(verdict, admission.Message, namedRef), namedRef)
             : null;
         return new AcceptanceReadinessItem(
             card.Id, card.TaskKey, card.Key, card.ProjectName, card.Title,
@@ -159,15 +165,19 @@ public sealed class AcceptanceReadinessService(
                 resultRef = named.Path ?? named.Key;
             }
             var resultDigest = ResultDigest(card, resultRef);
+            var completion = AcceptanceReadinessPolicy.Classify(new(preview, card.Mode, Park: null)).Readiness;
             var fingerprint = CanonicalFields.Sha256Hex(card.WatchPath, card.TaskKey, subject.Fence,
                 System.Text.Json.JsonSerializer.Serialize(preview.Content), publication,
                 System.Text.Json.JsonSerializer.Serialize(verification),
-                resultRef, resultDigest, owner, status, verdict.Readiness, preview.Stage, evidenceRequest?.Kind);
+                resultRef, resultDigest, owner, status, verdict.Readiness, completion, preview.Stage, evidenceRequest?.Kind);
             return new(card.Id, CandidateTaskKey(card), card.ProjectName, card.State, null, status, verdict.Readiness, reason,
                 owner, subject.RunAttemptId ?? preview.Content?.RunAttemptId, preview.Content?.ReviewAttemptId, subject.BriefVersion,
                 subject.ResultSha, resultRef, publication,
                 verification, subject.PendingClaim, observedAt, null, evidenceRequest)
-            { EvidenceFingerprint = fingerprint, ResultDigest = resultDigest };
+            {
+                EvidenceFingerprint = fingerprint, ResultDigest = resultDigest,
+                CompletionReadiness = completion,
+            };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -251,14 +261,17 @@ public sealed class AcceptanceReadinessService(
         string? ResultSha, string? ResultRef, AcceptancePendingClaim? PendingClaim, bool Claimed, DateTime? ClaimedAtUtc);
 
     /// <summary>The ref a continue round without a named base starts from (AGT-3483).</summary>
-    private string? LatestResultRef(TaskInfo card)
+    private (string? Latest, string? Named) LatestResultRef(TaskInfo card)
     {
         var key = card.Key ?? card.TaskKey;
         var projection = authority is null || string.IsNullOrWhiteSpace(key) ? null : authority.GetTaskProjection(key);
         var existingBase = ContinuationBaseStore.Read(card.FolderPath);
         var refs = ContinueRoundBasePolicy.Collect(projection, AgentStudio.Review.ReviewSubjectStore.Read(card.FolderPath),
             existingBase);
-        return ContinueRoundBasePolicy.Decide(null, refs, existingBase, startsFromClaim: true,
-            _time.GetUtcNow().UtcDateTime).Base?.Ref;
+        var proposed = ContinueRoundBasePolicy.Decide(null, refs, existingBase, startsFromClaim: true,
+            _time.GetUtcNow().UtcDateTime);
+        var latest = ContinueRoundBasePolicy.Preview(proposed, cardFacts?.Read(card.WatchPath).Facts).Base?.Ref;
+        // Pre-filling a named ref would override the ancestry check at submission.
+        return (latest, existingBase is not null && ContinueRoundBasePolicy.IsDelivery(existingBase) ? null : latest);
     }
 }

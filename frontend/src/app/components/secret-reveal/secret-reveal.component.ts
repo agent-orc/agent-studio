@@ -13,6 +13,7 @@ import { ChangeDetectionStrategy, Component, OnDestroy, input, output, signal } 
  */
 @Component({
   selector: 'app-secret-reveal',
+  host: { '[attr.title]': 'null' },
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './secret-reveal.component.html',

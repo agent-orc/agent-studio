@@ -27,6 +27,17 @@ public sealed class BoardCardSummaryTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void Completed_summary_preserves_goal_in_live_and_restored_cards()
+    {
+        var job = Fixture() with { State = TaskStates.Completed, Goal = new TaskGoalLink("AGT-G12", "M2") };
+        var live = BoardCardSummary.SerializeCompleted(job);
+        var restored = BoardCardSummary.SerializeCompleted(BoardCardSummary.Serialize(job));
+        Assert.Equal(live, restored);
+        using var json = JsonDocument.Parse(live);
+        Assert.Equal(job.Goal, json.RootElement.GetProperty("goal").Deserialize<TaskGoalLink>());
+    }
+
+    [Fact]
     public void Representative_card_stays_within_two_kilobytes_and_excludes_detail()
     {
         var job = Fixture();

@@ -101,17 +101,16 @@ public sealed class MechanicalReplayRecoveryTests : IDisposable
         Git(_repo, "checkout", "-q", "main");
         var integrationTip = Commit("base.txt", "lane\n", "lane change");
         var starts = new List<TimeSpan>();
-        var git = Service();
-        git.IntegrationGitForTesting = (start, stdin, timeout, ct) =>
+        var git = Service(call =>
         {
-            if (start.ArgumentList is ["merge-base", "delivery", var tip] && tip == integrationTip)
+            if (call.StartInfo.ArgumentList is ["merge-base", "delivery", var tip] && tip == integrationTip)
             {
-                starts.Add(timeout);
+                starts.Add(call.Timeout);
                 if (starts.Count <= timeouts)
-                    return new(-1, "", "git operation timed out", GitProcessFailureKind.TimedOut);
+                    return ScriptedGitCommandTransport.TimedOut();
             }
-            return GitProcessBoundary.Run(start, stdin, timeout, ct);
-        };
+            return null;
+        });
 
         var result = git.MergeBranchIntoIntegration(_repo, "delivery", "main");
 
@@ -165,12 +164,12 @@ public sealed class MechanicalReplayRecoveryTests : IDisposable
         Assert.Equal([TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(200)], waits);
     }
 
-    private GitService Service()
+    private GitService Service(Func<GitCommandCall, GitProcessResult?>? script = null)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>()).Build();
         var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
         var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
-        return new GitService(NullLogger<GitService>.Instance, scanner, config);
+        return new GitService(new ScriptedGitCommandTransport(script), NullLogger<GitService>.Instance, scanner, config);
     }
 
     private string Commit(string path, string content, string message)

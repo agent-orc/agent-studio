@@ -1,0 +1,36 @@
+<div class="m-app" [class.m-app--sub]="subPage()" data-testid="mobile-root" [attr.data-page]="activePage()">
+  <app-mobile-state-line />
+  <main #scroller class="m-scroll" data-testid="mobile-scroll" (scroll)="onScroll()">
+    @if (component(); as page) {
+      <ng-container *ngComponentOutlet="page" />
+    } @else {
+      <div class="m-page">
+        <app-mobile-state [kind]="loadFailed() ? 'error' : 'loading'" (retry)="retry()" />
+      </div>
+    }
+  </main>
+  @if (updates.offered()) {
+    <p class="m-update" role="status" data-testid="mobile-update">
+      New version.
+      <button type="button" class="btn btn--ghost" data-testid="mobile-update-reload" (click)="updates.reload()">Reload</button>
+    </p>
+  }
+  <app-mobile-player />
+  @if (!subPage()) {
+    <nav class="m-tabs" aria-label="Pages" data-testid="mobile-tabs">
+      @for (page of pages; track page.id) {
+        <a class="m-tab" [href]="path(page)" [attr.aria-current]="page.id === activePage() ? 'page' : null"
+           [attr.data-testid]="'mobile-tab-' + page.id" (click)="select($event, page)">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            @for (d of page.icon; track $index) { <path [attr.d]="d" /> }
+          </svg>
+          {{ page.label }}
+          @if (badges()[page.id]; as count) {
+            <app-count-badge tone="active" [value]="count" [attr.aria-label]="count + ' open'" />
+          }
+        </a>
+      }
+    </nav>
+  }
+  <app-mobile-menu [(open)]="menuOpen" />
+</div>

@@ -1,0 +1,83 @@
+@use '../../../../../styles/mixins' as m;
+
+@include m.action-buttons;
+
+:host {
+  display: block;
+}
+
+.proposals {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-2) 0;
+}
+
+.proposal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-3);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-compat-radius-1);
+  background: var(--studio-bg-elevated);
+  color: var(--studio-fg);
+  font-size: var(--studio-compat-type-6);
+}
+
+.proposal--draft {
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+}
+
+.proposal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--studio-spacing-2);
+  min-width: 0;
+}
+
+.proposal__title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.proposal__draft-title {
+  font-weight: 400;
+}
+
+.proposal__effect,
+.proposal__rationale,
+.proposal__error {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.proposal__rationale {
+  color: var(--studio-fg-dim);
+}
+
+.proposal__error {
+  color: var(--studio-error);
+}
+
+.proposal__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+}
+
+.proposal__decision-link {
+  color: var(--studio-link-ink);
+  overflow-wrap: anywhere;
+}
+
+.proposal__change {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-block-size: 15rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+}

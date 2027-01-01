@@ -1,0 +1,29 @@
+@if (session.states().length > 0) {
+  <div class="decisions" data-testid="goal-decisions">
+    @if (session.error(); as text) {
+      <p class="decisions__error" role="alert" data-testid="goal-decisions-error">{{ text }}</p>
+    }
+    <p class="decisions__counts" data-testid="goal-decision-counts">{{ counts() }}</p>
+    <app-dossier-decision-rail layout="page" [headingLevel]="2" [states]="session.states()" [canDecide]="canDecide()" [notice]="notice()"
+      [locked]="locked()" [busy]="session.busy()" [active]="session.active()" [cardStarts]="session.cardStarts()" [planner]="planner()"
+      (mark)="session.mark($event)" (note)="session.note($event)"
+      (confirm)="session.confirm($event)" (addComment)="session.addComment($event)" (reveal)="reveal($event)" />
+  </div>
+}
+<section class="document" aria-labelledby="goal-document-title" data-testid="goal-document">
+  <header class="document__head">
+    <h2 id="goal-document-title" data-testid="goal-document-title">{{ documentTitle() }}</h2>
+    <a class="document__open" [href]="href()" data-testid="goal-document-open">Open document</a>
+  </header>
+  @if (document(); as document) {
+    <app-dossier-report-frame class="document__frame" [projectName]="projectName()" [document]="document"
+      [responses]="session.reportAnswers()" [readonly]="locked()" (choicesChange)="session.fromReport($event)" />
+  } @else if (failed()) {
+    <div class="document__notice" role="alert" data-testid="goal-document-error">
+      <p>The document could not be loaded.</p>
+      <div><button type="button" class="studio-button studio-button--secondary" (click)="load()">Reload document</button></div>
+    </div>
+  } @else {
+    <app-loading-surface kind="list" label="Loading document…" />
+  }
+</section>

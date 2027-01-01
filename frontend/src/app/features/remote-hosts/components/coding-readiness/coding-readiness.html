@@ -35,7 +35,7 @@
             [testId]="'coding-proof-state-' + proof.key" />
           <span class="coding-readiness__detail">{{ proof.detail }}</span>
           @if (proof.checkedAt) {
-            <span class="coding-readiness__checked" [attr.title]="proof.checkedAt">Checked {{ proof.checkedAt | date:'short' }}</span>
+            <span class="coding-readiness__checked" tabindex="0" [appTooltip]="proof.checkedAt">Checked {{ proof.checkedAt | date:'short' }}</span>
           }
           @if (owner() && proof.ownerAction && proof !== r.nextOwnerStep) {
             @if (proof.ownerAction.kind === 'link') {

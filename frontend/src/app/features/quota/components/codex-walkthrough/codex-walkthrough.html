@@ -1,0 +1,43 @@
+<svg viewBox="0 0 360 307" role="img"
+  [attr.aria-label]="waiting() + ' cards ready, ' + runs() + ' running, ' + limit() + ' sign-in places and 5 host slots'">
+  @for (column of columns; track column; let index = $index) {
+    <g [attr.transform]="'translate(' + (index * 120) + ',0)'" [class.highlight]="steps[step() - 1].column === index">
+      <rect class="column" x="4" y="2" width="112" height="257" rx="8" />
+      <text x="60" y="26" class="heading">{{ column }}</text>
+    </g>
+  }
+  @for (id of cards; track id) {
+    @let y = id * 36 + 16;
+    @let running = id <= runs();
+    @if (id <= 5) {
+      <rect class="slot" x="257" [attr.y]="y - 14" width="86" height="28" rx="5" />
+      @if (running) { <line x1="191" x2="263" [attr.y1]="y" [attr.y2]="y" /> }
+    }
+    <circle cx="180" [attr.cy]="y" r="11" [class.closed]="id > limit()" [class.occupied]="running" />
+    @if (running) {
+      <path class="tick" [attr.transform]="'translate(180,' + y + ')'" d="M-5 0 L-1 4 L6 -4" />
+    }
+    <g class="card" [class.running]="running" [attr.transform]="'translate(0,' + y + ')'">
+      <rect x="22" y="-11" width="76" height="22" rx="4" />
+      <text x="60" y="5">Card {{ id }}</text>
+    </g>
+  }
+  @if (step() === 7) {
+    <text x="180" y="281">Weekly Codex quota</text>
+    <rect class="track" x="18" y="292" width="324" height="8" rx="4" />
+    <rect class="usage" x="18" y="292" width="222" height="8" rx="4" />
+  }
+</svg>
+<p aria-live="polite">{{ steps[step() - 1].text }}</p>
+<div class="controls">
+  <button type="button" class="btn btn--secondary" aria-label="Previous step"
+    [disabled]="step() === 1" (click)="move(-1)">←</button>
+  @if (!reduced()) {
+    <button type="button" class="btn btn--primary" (click)="toggle()">
+      {{ playing() ? 'Pause' : step() === steps.length ? 'Play again' : 'Play' }}
+    </button>
+  }
+  <button type="button" class="btn btn--secondary" aria-label="Next step"
+    [disabled]="step() === steps.length" (click)="move(1)">→</button>
+  <span>Step {{ step() }} of {{ steps.length }}</span>
+</div>

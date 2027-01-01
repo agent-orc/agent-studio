@@ -80,6 +80,9 @@ public sealed record DeployJob(string Id, string Project, string EnvironmentId, 
     IReadOnlyList<MissingSecretReference>? MissingSecretRefs = null,
     string? EnvironmentKind = null)
 {
+    public DeployJobAdmission? Admission { get; init; }
+    public IReadOnlyList<string> OfferedHostnames { get; init; } = [];
+    public IReadOnlyList<string> DeployedHostnames { get; init; } = [];
     public string? RunbookName { get; init; }
     public string? RunbookRunId { get; init; }
     public string? RunbookDefinitionCommit { get; init; }
@@ -198,12 +201,12 @@ public sealed record ProjectEnvironmentsResponse(string Project, IReadOnlyList<P
 
 public sealed record DeployReportRequest(string LeaseToken, bool Healthy, string? Evidence,
     IReadOnlyList<DeployStepResult>? Steps = null, string? ScreenshotBase64 = null,
-    IReadOnlyList<RunbookStepResult>? RunbookResults = null);
+    IReadOnlyList<RunbookStepResult>? RunbookResults = null, IReadOnlyList<string>? DeployedHostnames = null);
 public sealed record DeployStepLogRequest(string LeaseToken, string Step, string Message);
 public sealed record DeployLeaseRequest(string LeaseToken);
 public sealed record DeployClaimRequest(string HostId, string? JobId = null,
     string? RunbookCapability = null, HostBinaryIdentity? HostBinary = null, string? SshCredentialCapability = null,
-    string? FederatedDeployCapability = null);
+    string? FederatedDeployCapability = null, bool PreviewOnly = false);
 public sealed record ReleaseArtifactRequest(string Artifact, string Commit, string? VersionTag = null,
     string? Branch = null, string? Channel = null);
 public sealed record PromotionDecisionRequest(string Artifact, bool ConfirmMissingSecrets = false);
@@ -292,9 +295,14 @@ public sealed partial class ProjectEnvironmentService
         }
     }
 
-    public IReadOnlyList<EnvironmentDeclaration>? Declarations(string project)
+    public IReadOnlyList<EnvironmentDeclaration>? Declarations(string project) => Valid(DeclarationFiles(project));
+
+    /// <summary>The same declarations for a read request, which may not start Git.</summary>
+    internal IReadOnlyList<EnvironmentDeclaration>? DeclarationsWithoutGit(string project)
+        => IsWatched(project) && _git.FindRepoRootForProject(project) is { } root ? Valid(DeclarationFilesIn(project, root)) : null;
+
+    private static IReadOnlyList<EnvironmentDeclaration>? Valid(IReadOnlyList<EnvironmentDeclarationFile>? files)
     {
-        var files = DeclarationFiles(project);
         if (files is null) return null;
         if (files.FirstOrDefault(item => item.Error is not null) is { Error: { } error }) throw new JsonException(error);
         return files.Select(item => item.Declaration!).ToArray();
@@ -305,10 +313,10 @@ public sealed partial class ProjectEnvironmentService
     /// instead of failing the others, so health monitoring (IP-14) keeps watching the valid ones.
     /// </summary>
     public IReadOnlyList<EnvironmentDeclarationFile>? DeclarationFiles(string project)
+        => IsWatched(project) && _git.ResolveRepoRootForProject(project) is { } root ? DeclarationFilesIn(project, root) : null;
+
+    private static IReadOnlyList<EnvironmentDeclarationFile> DeclarationFilesIn(string project, string root)
     {
-        if (!IsWatched(project)) return null;
-        var root = _git.ResolveRepoRootForProject(project);
-        if (root is null) return null;
         var directory = Path.Combine(root, "docs", "deployments", "environments");
         var readable = new List<(string Name, string Json)>();
         var failures = new List<EnvironmentDeclarationFile>();
@@ -814,7 +822,8 @@ public sealed partial class ProjectEnvironmentService
     public DeployJob? QueueReleaseJob(string project, string artifact, string commit,
         IReadOnlyList<EnvironmentDeclaration>? snapshot = null, string? releaseId = null,
         IReadOnlyDictionary<string, string>? variables = null,
-        IReadOnlyDictionary<string, string>? secretVariableRefs = null)
+        IReadOnlyDictionary<string, string>? secretVariableRefs = null, string? deployClass = null,
+        DeployResponsibleMember? responsible = null)
     {
         if (!Digest.IsMatch(artifact) || !Commit.IsMatch(commit) || !HasBuiltArtifact(project, artifact, commit))
             return null;
@@ -839,7 +848,11 @@ public sealed partial class ProjectEnvironmentService
                 actor: "release-gate", releaseId: releaseId) with
             { Variables = [], ResolvedVariables = variables ?? new Dictionary<string, string>(),
                 SecretVariableRefs = secretVariableRefs ?? new Dictionary<string, string>() };
-            job = job with { SecretRefs = job.SecretRefs.Concat(job.SecretVariableRefs.Values)
+            job = job with
+            {
+                Admission = deployClass is null ? null : new(job.Id, DeploymentTriggers.Deploy, deployClass, true,
+                    responsible?.Id, responsible?.Name),
+                SecretRefs = job.SecretRefs.Concat(job.SecretVariableRefs.Values)
                 .Distinct(StringComparer.Ordinal).ToArray() };
             state.Jobs[^1] = job;
             Save(project, state);
@@ -859,7 +872,8 @@ public sealed partial class ProjectEnvironmentService
     public DeployJob? QueueDeployment(string project, EnvironmentDeclaration target, string artifact, string actor,
         bool rollback, string? tenant = null, string? releaseId = null, string? retryStep = null,
         IReadOnlyDictionary<string, string>? variables = null,
-        IReadOnlyDictionary<string, string>? secretVariableRefs = null, string? promoteTo = null)
+        IReadOnlyDictionary<string, string>? secretVariableRefs = null, string? promoteTo = null,
+        DeployJobAdmission? admission = null)
     {
         if (!Digest.IsMatch(artifact)) return null;
         lock (_gate)
@@ -879,7 +893,7 @@ public sealed partial class ProjectEnvironmentService
                 routed = RouteTenant(routed, tenant, target.TenantTargets[tenant]);
             var job = Queue(project, routed, artifact, state, rollback, actor, tenant, releaseId,
                 retryStep: retryStep) with
-            { Variables = [], ResolvedVariables = variables ?? new Dictionary<string, string>(),
+            { Admission = admission, Variables = [], ResolvedVariables = variables ?? new Dictionary<string, string>(),
                 SecretVariableRefs = secretVariableRefs ?? new Dictionary<string, string>() };
             job = job with { SecretRefs = job.SecretRefs.Concat(job.SecretVariableRefs.Values)
                 .Distinct(StringComparer.Ordinal).ToArray() };
@@ -1074,14 +1088,37 @@ public sealed partial class ProjectEnvironmentService
     /// <summary>Builder identity of packages Studio packs from its own gate verdict.</summary>
     public const string IntegrationReleaseBuilder = "studio-integration";
 
+    /// <summary>Builder identity of the built files of a quick change (AGT-5567).</summary>
+    public const string QuickReleaseBuilder = "studio-quick";
+
+    /// <summary>
+    /// Records the built files of a green short check as the artifact of its
+    /// quick commit. Null when <paramref name="change"/> does not prove exactly
+    /// this commit and these files. No other way records an artifact for a
+    /// commit outside the integration branch.
+    /// </summary>
+    internal string? RegisterQuickArtifact(string project, QuickChangeRecord? change, string commit, string packagePath)
+    {
+        string digest;
+        using (var stream = File.OpenRead(packagePath)) digest = Convert.ToHexStringLower(SHA256.HashData(stream));
+        if (!Commit.IsMatch(commit) || QuickReleasePolicy.ReleaseRefusal(change, commit, digest) is not null
+            || change!.Check!.RunId is not { } gateRunId) return null;
+        var artifact = "release-package@sha256:" + digest;
+        return StoreBuiltArtifact(project, artifact, commit,
+            () => _registry.PushStudioPackage(project, commit, packagePath, gateRunId, QuickReleaseBuilder)) ? artifact : null;
+    }
+
     private bool RecordBuiltArtifact(string project, string artifact, string commit, Func<bool> register)
     {
         var repo = _git.ResolveRepoRootForProject(project);
         if (repo is null || !_git.IsGitRepo(repo)) return false;
         var branch = _git.ResolveIntegrationBranch(repo, _settings.Get(project).IntegrationBranch);
         var tip = _git.GetBranchTip(repo, branch);
-        if (tip is null || !_git.IsAncestor(repo, commit, tip))
-            return false;
+        return tip is not null && _git.IsAncestor(repo, commit, tip) && StoreBuiltArtifact(project, artifact, commit, register);
+    }
+
+    private bool StoreBuiltArtifact(string project, string artifact, string commit, Func<bool> register)
+    {
         lock (_gate)
         {
             if (!register()) return false;
@@ -1158,7 +1195,7 @@ public sealed partial class ProjectEnvironmentService
     public (bool Decided, DeployJob? Job) DecidePromotion(string project, string artifact, bool approve, string actor,
         EnvironmentDeclaration? target = null, string? releaseId = null,
         IReadOnlyDictionary<string, string>? variables = null,
-        IReadOnlyDictionary<string, string>? secretVariableRefs = null)
+        IReadOnlyDictionary<string, string>? secretVariableRefs = null, DeployJobAdmission? admission = null)
     {
         lock (_gate)
         {
@@ -1177,7 +1214,7 @@ public sealed partial class ProjectEnvironmentService
             { Status = approve ? "production-queued" : "rejected", Actor = actor };
             var job = approve
                 ? Queue(project, target is null ? production : RouteToCurrentHost(target, declarations), artifact, state,
-                    actor: actor, releaseId: releaseId) with { Variables = releaseId is null
+                    actor: actor, releaseId: releaseId) with { Admission = admission, Variables = releaseId is null
                         ? (target ?? production).Variables : [],
                         ResolvedVariables = variables ?? new Dictionary<string, string>(),
                         SecretVariableRefs = secretVariableRefs ?? new Dictionary<string, string>() }
@@ -1243,7 +1280,7 @@ public sealed partial class ProjectEnvironmentService
     /// <param name="jobId">When supplied, only this job can receive a lease.</param>
     public DeployJob? Claim(string hostId, bool requireVerifiedRelease = false, Func<string, bool>? projectAllowed = null,
         string? jobId = null, string? runbookCapability = null, HostBinaryIdentity? hostBinary = null,
-        string? sshCredentialCapability = null, string? federatedDeployCapability = null)
+        string? sshCredentialCapability = null, string? federatedDeployCapability = null, bool previewOnly = false)
     {
         lock (_gate)
         {
@@ -1273,6 +1310,7 @@ public sealed partial class ProjectEnvironmentService
                     (jobId is null || item.Id == jobId) &&
                     item.Destination != RunTargetVocabulary.EdgeDestination &&
                     (!productionHost || item.Kind is not ("preview" or "preview-remove")) &&
+                    (!previewOnly || item.Kind is "preview" or "preview-remove") &&
                     (item.Status == "queued" || item.Status == "claimed" && item.ClaimedAt <= now - LeaseFor(item))).ToArray())
                 {
                     if (job.RunbookName is not null)
@@ -1653,10 +1691,15 @@ public sealed partial class ProjectEnvironmentService
                 return false;
             var success = report.Healthy && validResults && (job.RunbookName is null
                 || results.Length == scriptCount && results.All(item => item.Success));
+            var deployedHostnames = report.DeployedHostnames ?? [];
+            if (deployedHostnames.Any(domain => !job.OfferedHostnames.Contains(domain, StringComparer.Ordinal)))
+                return false;
             string? screenshotUrl = null;
             if (success && job.Kind == "preview")
             {
-                if (!TrySavePreviewScreenshot(project, job.CardKey!, job.SourceCommit!, report.ScreenshotBase64, out screenshotUrl))
+                if (report.Evidence == "screenshot-unavailable" && report.ScreenshotBase64 is null)
+                    DeletePreviewScreenshot(project, job.CardKey!);
+                else if (!TrySavePreviewScreenshot(project, job.CardKey!, job.SourceCommit!, report.ScreenshotBase64, out screenshotUrl))
                     return false;
             }
             if (success && job.Kind == "preview-remove")
@@ -1665,6 +1708,7 @@ public sealed partial class ProjectEnvironmentService
             var evidence = (job.RunbookScriptPlan is null ? null : results.FirstOrDefault()?.ScriptError)
                 ?? (!success && report.Healthy ? "deploy-step-failed"
                 : report.Evidence is "health-http-failed" or "deploy-step-failed" or "health-ok"
+                    || success && job.Kind == "preview" && report.Evidence == "screenshot-unavailable" && screenshotUrl is null
                     || !success && job.FederationTarget is not null && FederatedDeployCredentials.IsFailure(report.Evidence)
                 ? report.Evidence : success ? "health-ok" : "deploy-step-failed");
             // The report settles the reservation: a healthy deploy keeps its slot as a running
@@ -1673,6 +1717,7 @@ public sealed partial class ProjectEnvironmentService
             {
                 Status = success ? "healthy" : "failed", LeaseToken = null, FinishedAt = now, Evidence = evidence,
                 ReservedSlot = false, StepResults = reportedSteps, ScreenshotUrl = screenshotUrl, RunbookResults = results,
+                DeployedHostnames = success && job.Destination == RunTargetVocabulary.EdgeDestination ? deployedHostnames.Distinct(StringComparer.Ordinal).ToArray() : [],
             };
             if (job.RunbookName is not null)
             {

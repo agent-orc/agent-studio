@@ -156,6 +156,16 @@ public record SessionEvent
     public string? Model { get; init; }
     /// <summary>Effective thinking / reasoning level resolved for this run.</summary>
     public string? ThinkingLevel { get; init; }
+    /// <summary>
+    /// Web access level of the run, one of <c>RunWebAccess</c>: <c>no web</c>,
+    /// <c>web, read only</c> or <c>web, may change files</c>. Null on a row
+    /// recorded before the field existed.
+    /// </summary>
+    public string? WebAccess { get; init; }
+    /// <summary>The effective coding route and decision when it differs from the card at launch.</summary>
+    public string? RouteChange { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AgentStudio.TaskServer.Contracts.SessionRouteOrigin? RouteOrigin { get; init; }
     /// <summary>Runtime-backed execution owner captured at run start for durable history.</summary>
     public TaskExecutionLocation? ExecutionLocation { get; init; }
     /// <summary>
@@ -164,6 +174,8 @@ public record SessionEvent
     /// session log a second authority.
     /// </summary>
     public string? RunAttemptId { get; init; }
+    /// <summary>The admitted CLI for a remote claim whose execution host is recorded as remote-runner.</summary>
+    public string? ExecutionCli { get; init; }
     /// <summary>
     /// SHA-256 of the claimed follow-up prompt that the worker actually started
     /// with. Null means the run did not carry a queued follow-up or predates

@@ -59,4 +59,25 @@ describe('ReviewDecisionBadgesComponent', () => {
     expect(fixture.nativeElement.querySelector('[data-testid="task-card-parked"]')).toBeNull();
     expect(fixture.nativeElement.querySelector('[data-testid="task-card-human-review"]')).toBeNull();
   });
+
+  it('shows a held publication on an Accepted card (AGT-4735)', async () => {
+    await TestBed.configureTestingModule({
+      imports: [ReviewDecisionBadgesComponent],
+      providers: [provideZonelessChangeDetection()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(ReviewDecisionBadgesComponent);
+    fixture.componentRef.setInput('job', {
+      state: '6-completed',
+      parkedBlocker: {
+        blockerType: 'runtime-compatibility', lane: '6-completed', parkedAt: new Date().toISOString(),
+        parkedForSeconds: 60, requiresDecisionCard: false,
+        reason: 'runtime-compatibility-unavailable: Set an absolute runtime compatibility artifact directory.',
+      },
+    } as TaskInfo);
+    fixture.detectChanges();
+
+    const badge = fixture.nativeElement.querySelector('[data-testid="task-card-parked"]');
+    expect(badge).not.toBeNull();
+    expect(badge.textContent).toContain('Parked');
+  });
 });

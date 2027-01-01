@@ -16,13 +16,17 @@
 // completed cards, runner telemetry, shadow orchestration and multi-MB logs.
 // See production-shape.mjs.
 //
+// `--shape card-writes` (AGT-5691) writes 2,800 open and completed cards with
+// 140 acceptable ones in Human Review. See card-writes-shape.mjs.
+//
 // Usage:
 //   node scripts/api-stall-load/generate-workspace.mjs --root <dir> --repo <git repo to clone> [--force]
-//        [--board 246] [--cards 3400] [--files-per-card 25] [--shape production]
+//        [--board 246] [--cards 3400] [--files-per-card 25] [--shape production|card-writes]
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { CARD_WRITES, cardWritesLane, writeReviewDeliveries } from './card-writes-shape.mjs';
 import {
   PRODUCTION, productionLane, provenance, writeAttemptArchive, writeHostTelemetry, writeJsonl, writeShadowOrchestration,
 } from './production-shape.mjs';
@@ -58,8 +62,11 @@ function parseArgs(argv) {
     const explicit = new Set(argv.filter((a) => a.startsWith('--')));
     if (!explicit.has('--cards')) args.cards = PRODUCTION.cards;
     if (!explicit.has('--board')) args.board = PRODUCTION.board;
+  } else if (args.shape === 'card-writes') {
+    args.cards = args.board = CARD_WRITES.cards;
+    args.filesPerCard = CARD_WRITES.filesPerCard;
   } else if (args.shape !== 'stall') {
-    console.error(`unknown --shape ${args.shape}; use stall or production`);
+    console.error(`unknown --shape ${args.shape}; use stall, production or card-writes`);
     process.exit(2);
   }
   if (!args.root || !args.repo) {
@@ -180,12 +187,19 @@ function main() {
   const byState = {};
   const byKey = {};
   const production = args.shape === 'production';
+  const cardWrites = args.shape === 'card-writes';
+  const reviewCards = [];
   for (let n = 1; n <= args.cards; n++) {
-    const state = production ? productionLane(n - 1, args.board) : laneFor(n - 1, args.board);
+    const state = production ? productionLane(n - 1, args.board)
+      : cardWrites ? cardWritesLane(n - 1) : laneFor(n - 1, args.board);
     writeCard(projectDir, n, state, args.filesPerCard, production);
+    // A finished card has its report; without one startup writes a scaffold for each.
+    if (cardWrites) write(join(projectDir, 'tasks', String(Math.floor(n / 1000)).padStart(3, '0'), `${KEY_PREFIX}-${n}`, 'status.md'),
+      `# Load card ${n}\n\nThe synthetic work is done.\n`);
     const rel = `${String(Math.floor(n / 1000)).padStart(3, '0')}/${KEY_PREFIX}-${n}`;
     (byState[state] ??= []).push(rel);
     byKey[`${KEY_PREFIX}-${n}`] = rel;
+    if (state === '5-human-review') reviewCards.push({ key: `${KEY_PREFIX}-${n}`, dir: join(projectDir, 'tasks', rel) });
   }
   write(join(projectDir, 'id', 'by-state.json'), JSON.stringify(byState, null, 2) + '\n');
   write(join(projectDir, 'id', 'by-key.json'), JSON.stringify(byKey, null, 2) + '\n');
@@ -204,6 +218,15 @@ function main() {
   git(repo, 'push', '--quiet', 'origin', 'develop');
   git(repo, 'config', 'user.name', 'Stall Load');
   git(repo, 'config', 'user.email', 'stall-load@example.invalid');
+  if (cardWrites) {
+    writeReviewDeliveries(repo, reviewCards, git);
+    // The live server finished this one-time migration long ago. Without its
+    // report the API would rewrite every completed card during the measurement.
+    write(join(args.root, '.metadata', 'migrations', 'historical-integration-verification-v2.json'), JSON.stringify({
+      version: 2, completedAtUtc: iso(0), completed: true, alreadyCompleted: false, scannedCards: 0, candidateCards: 0,
+      recordsWritten: 0, writeFailures: 0, batchSize: 50, batchCount: 0, counts: {}, operatorItems: [],
+    }, null, 2) + '\n');
+  }
 
   git(args.root, 'init', '--quiet', '--initial-branch', 'main');
   git(args.root, 'config', 'user.name', 'Stall Load');

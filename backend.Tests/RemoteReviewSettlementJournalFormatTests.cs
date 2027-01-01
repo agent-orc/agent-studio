@@ -124,6 +124,9 @@ public sealed class RemoteReviewSettlementJournalFormatTests : IDisposable
     {
         var folder = Seed(ReleaseFixture, ReleaseAttempt);
         var legacy = RemoteReviewSettlementJournal.Read(folder, ReleaseAttempt).Entry!;
+        Assert.Null(legacy.Report.WorkerResources);
+        var measured = legacy.Report with { WorkerResources = new(0.75, 3145728, "process-tree") };
+        Assert.NotEqual(RemoteReviewSettlementJournal.Hash(legacy.Report), RemoteReviewSettlementJournal.Hash(measured));
         Assert.Null(RemoteReviewSettlementJournal.SubmittedReportHash(legacy));
         Assert.Equal(RemoteReviewSettlementJournal.Hash(legacy.Report), RemoteReviewSettlementJournal.ReportHash(legacy));
 
@@ -196,6 +199,93 @@ public sealed class RemoteReviewSettlementJournalFormatTests : IDisposable
 
         Assert.Equal("corrupt-review-settlement-journal:unsupported-format-4",
             RemoteReviewSettlementJournal.Read(folder, ReleaseAttempt).Reason);
+    }
+
+    [Fact]
+    public void Format_3_entry_with_duplicate_paths_from_before_compaction_keeps_its_hash()
+    {
+        const string attemptId = "review_old_format_3";
+        var folder = Seed("format-3-before-path-compaction.json", attemptId);
+        var read = RemoteReviewSettlementJournal.Read(folder, attemptId);
+        Assert.Equal(RemoteReviewSettlementReadStatus.Ready, read.Status);
+        Assert.Equal(new[] { "a.cs" }, read.Entry!.Report.Workspace.ChangedPaths);
+        Assert.Equal(new[] { "a.cs" }, read.Entry.Report.Workspace.DeliveryChangedPaths);
+        var acceptedHash = RemoteReviewSettlementJournal.ReportHash(read.Entry);
+        RemoteReviewSettlementJournal.Write(folder, read.Entry);
+        var rewritten = RemoteReviewSettlementJournal.Read(folder, attemptId);
+        Assert.Equal(RemoteReviewSettlementReadStatus.Ready, rewritten.Status);
+        Assert.Equal(acceptedHash, RemoteReviewSettlementJournal.ReportHash(rewritten.Entry!));
+    }
+
+    [Theory]
+    [InlineData(51, 3673)]
+    [InlineData(160, 128)]
+    [InlineData(160, 0)]
+    public void Large_path_lists_keep_the_product_failure_and_full_count(int pathLength, int retainedCount)
+    {
+        var (folder, entry) = UnacceptedEntry();
+        var paths = Enumerable.Range(0, 3673)
+            .Select(index => $"src/{index:D4}/" + new string('x', pathLength - 9)).ToArray();
+        if (retainedCount == 0) paths[0] = new string('x', RemoteReviewSettlementJournal.MaximumFileBytes);
+        var command = entry.Report.Commands[0] with { ExitCode = 1 };
+        var verdicts = new Contract.ReviewVerdictDto[] { new("build-tests", "block", "Product", "Tests failed.") };
+        var report = entry.Report with
+        {
+            Outcome = "ProductFailure",
+            FailureClassification = "Product",
+            Commands = [command],
+            Verdicts = verdicts,
+            Environment = entry.Report.Environment with
+            {
+                Toolchain = new Dictionary<string, string> { ["inventory"] = new string('x', 80 * 1024) },
+            },
+            Workspace = entry.Report.Workspace with { ChangedPaths = paths, DeliveryChangedPaths = paths },
+        };
+        entry = entry with { Report = report, Delivery = null, ReportSha256 = RemoteReviewSettlementJournal.Hash(report) };
+
+        RemoteReviewSettlementJournal.Write(folder, entry);
+
+        var path = RemoteReviewSettlementJournal.PathFor(folder, entry.AttemptId);
+        Assert.InRange(new FileInfo(path).Length, 1, RemoteReviewSettlementJournal.MaximumFileBytes);
+        var stored = JsonNode.Parse(File.ReadAllText(path))!["report"]!["workspace"]!;
+        Assert.Null(stored["changedPaths"]);
+        Assert.True(stored["changedPathsSameAsDelivery"]!.GetValue<bool>());
+        var read = RemoteReviewSettlementJournal.Read(folder, entry.AttemptId);
+        Assert.Equal(RemoteReviewSettlementReadStatus.Ready, read.Status);
+        var accepted = read.Entry!;
+        Assert.Equal(entry.ReportSha256, RemoteReviewSettlementJournal.ReportHash(accepted));
+        Assert.Equal("ProductFailure", accepted.Report.Outcome);
+        Assert.Equal(verdicts, accepted.Report.Verdicts);
+        Assert.Equal(1, Assert.Single(accepted.Report.Commands).ExitCode);
+        var workspace = accepted.Report.Workspace;
+        Assert.Equal(retainedCount < paths.Length, workspace.PathsShortened);
+        Assert.Equal(3673, workspace.ReviewedPathCount);
+        Assert.Equal(paths.Take(workspace.ReviewedPaths!.Count), workspace.ReviewedPaths);
+        Assert.Equal(workspace.ChangedPaths, workspace.DeliveryChangedPaths);
+        Assert.Equal(retainedCount, workspace.ReviewedPaths.Count);
+
+        RemoteReviewSettlementJournal.Write(folder, accepted);
+        var replay = RemoteReviewSettlementJournal.Read(folder, entry.AttemptId).Entry!;
+        Assert.Equal(3673, replay.Report.Workspace.ReviewedPathCount);
+        Assert.Equal(entry.ReportSha256, RemoteReviewSettlementJournal.ReportHash(replay));
+    }
+
+    [Fact]
+    public void Oversize_fallback_summary_keeps_original_failure_and_failed_command_names()
+    {
+        var (_, entry) = UnacceptedEntry();
+        var failed = entry.Report.Commands[0] with { StepId = "unit-tests", FileName = "dotnet", ExitCode = 1 };
+        var passed = failed with { StepId = "successful-build", ExitCode = 0 };
+        var report = entry.Report with
+        {
+            Outcome = "ProductFailure", FailureClassification = "TestsFailed", Commands = [failed, passed],
+        };
+        var fallback = V1ReviewPlaneEndpoints.OversizeReviewReport(report, NullLogger.Instance, entry.AttemptId);
+        Assert.Equal("ReviewReportOversize", fallback.FailureClassification);
+        Assert.Contains("ProductFailure", fallback.Summary);
+        Assert.Contains("TestsFailed", fallback.Summary);
+        Assert.Contains("unit-tests (dotnet)", fallback.Summary);
+        Assert.DoesNotContain("successful-build", fallback.Summary);
     }
 
     [Fact]
@@ -753,6 +843,54 @@ public sealed class RemoteReviewSettlementJournalFormatTests : IDisposable
             item => item.Folder == folder);
         write();
         Assert.Equal(expected, File.ReadAllText(path));
+    }
+
+    /// <summary>AGT-5503: the replay identity is the report as received.</summary>
+    [Fact]
+    public void Replay_compares_the_received_report_and_falls_back_for_entries_without_its_hash()
+    {
+        var (folder, entry) = UnacceptedEntry();
+        string received = new('1', 64), normalized = new('2', 64), other = new('3', 64);
+        RemoteReviewSettlementJournal.Write(folder, entry with
+        {
+            ReceivedReportSha256 = received,
+            SubmittedReportSha256 = normalized,
+        });
+        var current = RemoteReviewSettlementJournal.Read(folder, ReleaseAttempt).Entry!;
+
+        Assert.True(RemoteReviewSettlementJournal.MatchesSubmission(current, received, other));
+        Assert.False(RemoteReviewSettlementJournal.MatchesSubmission(current, other, normalized));
+        // Written before the field existed: the stored normalized hash decides.
+        var older = current with { ReceivedReportSha256 = null };
+        Assert.True(RemoteReviewSettlementJournal.MatchesSubmission(older, other, normalized));
+        Assert.False(RemoteReviewSettlementJournal.MatchesSubmission(older, received, other));
+        Assert.Null(RemoteReviewSettlementJournal.MatchesSubmission(
+            older with { SubmittedReportSha256 = null }, received, normalized));
+
+        Edit(folder, ReleaseAttempt, stored => stored["receivedReportSha256"] = "short");
+        Assert.Equal("corrupt-review-settlement-journal:received-report-sha256-malformed",
+            RemoteReviewSettlementJournal.Read(folder, ReleaseAttempt).Reason);
+    }
+
+    [Fact]
+    public void Racing_replay_with_another_received_report_is_a_conflict()
+    {
+        var (folder, entry) = UnacceptedEntry();
+        entry = entry with { ReceivedReportSha256 = new string('1', 64) };
+        RemoteReviewSettlementJournal.Write(folder, entry);
+        var settled = 0;
+        AttemptWriteResult Replay(string? receivedHash) => RemoteReviewSettlementJournal.PrepareAndSettle(
+            folder, entry with { ReceivedReportSha256 = receivedHash }, () => entry.IdempotencyKey, () =>
+            {
+                settled++;
+                return new AttemptWriteResult(AttemptWriteStatus.Duplicate, ReleaseAttempt);
+            });
+
+        Assert.True(RemoteReviewSettlementJournal.IsIdempotencyConflict(Replay(new string('2', 64))));
+        Assert.Equal(0, settled);
+        Assert.Equal(AttemptWriteStatus.Duplicate, Replay(entry.ReceivedReportSha256).Status);
+        Assert.Equal(AttemptWriteStatus.Duplicate, Replay(null).Status);
+        Assert.Equal(2, settled);
     }
 
     private (string Folder, RemoteReviewSettlementEntry Entry) UnacceptedEntry()

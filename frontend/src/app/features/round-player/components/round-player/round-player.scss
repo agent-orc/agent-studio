@@ -1,0 +1,86 @@
+@use '../../../../../styles/mixins' as m;
+@use '../../../../../styles/large-buttons' as large;
+
+@include m.action-buttons;
+@include large.large-buttons;
+
+:host { display: block; }
+
+p { margin: 0; }
+
+.round-player {
+  display: grid;
+  gap: var(--studio-spacing-5);
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--studio-spacing-4) var(--studio-spacing-6);
+}
+
+.controls__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-3);
+}
+
+.controls__play {
+  // "Stop" takes the place of the longer label, so "Next" stays under the finger.
+  min-width: 208px;
+  gap: var(--studio-spacing-2);
+}
+
+.controls__time,
+.controls__clock,
+.time__value { font-variant-numeric: tabular-nums; }
+
+.controls__time { font-weight: 500; }
+
+.controls__clock {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-mobile-small);
+}
+
+.btn[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.time {
+  flex: 0 1 360px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-mobile-small);
+}
+
+.time__label { color: var(--studio-fg-muted); }
+
+.time__value { font-weight: 650; }
+
+.time__slider {
+  grid-column: 1 / 3;
+  width: 100%;
+  height: var(--studio-target-coarse-min);
+  margin: 0;
+  accent-color: var(--studio-accent-strong);
+  cursor: pointer;
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; border-radius: 6px; }
+}
+
+.problem {
+  color: var(--studio-status-danger);
+  font-size: var(--studio-mobile-body);
+}
+
+@media (width < 768px) {
+  .controls__buttons { width: 100%; }
+  .controls__play { flex: 1; }
+  .controls__clock { width: 100%; }
+  .time { flex-basis: 100%; }
+}

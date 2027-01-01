@@ -1,9 +1,10 @@
 @if (reason(); as reason) {
   @if (dispatchPlanExpired()) {
     <div class="waiting-line" data-testid="card-waiting-reason" data-expired="true"
-      title="The dispatch plan deadline passed; the board has not refreshed this card yet.">dispatch plan expired, awaiting refresh</div>
+      tabindex="0" appTooltip="The dispatch plan deadline passed; the board has not refreshed this card yet.">dispatch plan expired, awaiting refresh</div>
   } @else {
-    <div class="waiting-line" data-testid="card-waiting-reason" [title]="reason">@if (dispatchPosition(); as position) {<span data-testid="dispatch-plan-position">Dispatch #{{ position }}</span> · }{{ reason }}</div>
+    <div class="waiting-line" [class.waiting-line--full]="task().pickupHold?.mechanism === 'runner-project-binding'" data-testid="card-waiting-reason" tabindex="0" [appTooltip]="reason">@if (dispatchPosition(); as position) {<span data-testid="dispatch-plan-position">Dispatch #{{ position }}</span> · }{{ reason }}</div>
+    <app-technical-details [stored]="task().waitingReason" [shown]="reason" />
   }
 }
 @if (detail()) {

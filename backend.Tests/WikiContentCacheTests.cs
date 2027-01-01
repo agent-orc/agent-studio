@@ -42,6 +42,27 @@ public sealed class WikiContentCacheTests : IDisposable
     }
 
     [Fact]
+    public void FailedInvalidation_ClearsPublishedSnapshotAndAllowsRetry()
+    {
+        var original = _cache.GetSnapshot(ProjectName);
+        Assert.NotNull(original);
+        var fail = false;
+        var cache = new WikiContentCache(_ =>
+        {
+            if (fail) throw new IOException("checkout temporarily unavailable");
+            return original;
+        });
+        Assert.Same(original, cache.GetSnapshot(ProjectName));
+
+        fail = true;
+        Assert.Throws<IOException>(() => cache.Invalidate(ProjectName));
+        Assert.Null(cache.TryGetPublished(ProjectName));
+
+        fail = false;
+        Assert.Same(original, cache.GetSnapshot(ProjectName));
+    }
+
+    [Fact]
     public void Wiki_file_read_refuses_delivered_symlink_outside_docs()
     {
         if (OperatingSystem.IsWindows()) return;
@@ -116,6 +137,29 @@ public sealed class WikiContentCacheTests : IDisposable
         finally
         {
             Directory.Delete(outside, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ReadSecurityFile_UnreadableFile_ReturnsNullInsteadOfThrowing()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var security = Directory.CreateDirectory(Path.Combine(
+            _root, "docs", "operations", "security")).FullName;
+        var path = Path.Combine(security, "notes.md");
+        File.WriteAllText(path, "# Notes\n");
+        File.SetUnixFileMode(path, UnixFileMode.None);
+        try
+        {
+            var readError = Record.Exception(() => File.ReadAllText(path));
+            if (readError is null) return; // Privileged processes can bypass Unix permissions.
+            Assert.IsType<UnauthorizedAccessException>(readError);
+
+            Assert.Null(_docs.ReadSecurityFile(ProjectName, "notes.md"));
+        }
+        finally
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         }
     }
 
@@ -234,6 +278,21 @@ public sealed class WikiContentCacheTests : IDisposable
             Assert.Single(_docs.GetWikiTreeResult(ProjectName)!.Tree.Root).Children,
             node => node.Name == "external.md");
         Assert.Equal(2, _cache.Fills);
+    }
+
+    // ---- Case-sensitive filesystem: two pages whose names differ only by case ----
+
+    [Fact]
+    public void GetSnapshot_CaseOnlyDuplicateFileNames_DoesNotCrashTheWholeProjectFill()
+    {
+        var capitalized = Path.Combine(_root, "docs", "guide", "Start.md");
+        if (File.Exists(capitalized)) return; // This volume resolves Start.md to the existing start.md.
+        File.WriteAllText(capitalized, "# Start (capitalized)\n");
+
+        var tree = _docs.GetWikiTree(ProjectName);
+
+        Assert.NotNull(tree);
+        Assert.Equal(2, Assert.Single(tree!.Root, n => n.Name == "guide").Children.Count);
     }
 
     // ---- Warmup: fills off the startup path, and warmup is not a read miss ----

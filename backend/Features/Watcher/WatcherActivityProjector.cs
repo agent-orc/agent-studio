@@ -54,6 +54,10 @@ public sealed class WatcherActivityProjector
         var summary = matchedCard is null ? watcherCase.LastSummary
             : watcherCase.LastSummary.Replace(matchedCard, $"{task!.Key ?? task.Id} · {task.Title}",
                 StringComparison.OrdinalIgnoreCase);
+        // A case that comes back after a proposal links that earlier card, so a
+        // fix that did not hold is visible as such.
+        if (watcherCase.ProposalJobId is { } earlier)
+            summary += $" It came back after proposal card {earlier}.";
         Append(watcherCase, OrchestratorLogKinds.Alert, "watcher-finding-raised", summary,
             jobId: task?.Id,
             reasoning: OperationalReasoning(watcherCase));
@@ -61,7 +65,8 @@ public sealed class WatcherActivityProjector
             FindingBusSeverity(watcherCase.Severity),
             new { caseId = watcherCase.Id, watcherCase.Fingerprint, watcherCase.DetectorClass, watcherCase.Subject,
                 watcherCase.Severity, watcherCase.SinceUtc, watcherCase.BlockedCount, watcherCase.SuggestedAction,
-                watcherCase.LastDetails, evidenceDigest = pack.DigestSha256 });
+                watcherCase.LastDetails, evidenceDigest = pack.DigestSha256,
+                earlierProposalJobId = watcherCase.ProposalJobId });
     }
 
     /// <summary>

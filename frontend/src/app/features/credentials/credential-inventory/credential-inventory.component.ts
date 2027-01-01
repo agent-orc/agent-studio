@@ -5,7 +5,7 @@ import { HostNamePipe } from '../../../components/identity-chip/host-name.pipe';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { credentialNeedsAttention, CredentialInventoryService } from '../credential-inventory.service';
-import { WorkspaceOverlaysService } from '../../shell/state/workspace-overlays.service';
+import { WorkspaceOverlaysService } from '../../../core/workspace/workspace-overlays.service';
 import { CodexSignInDialogService } from '../../remote-hosts/services/codex-sign-in-dialog.service';
 import { ProviderAuthStatusService } from '../../remote-hosts/services/provider-auth-status.service';
 import type { CredentialInventoryItem } from '../credential-inventory.service';

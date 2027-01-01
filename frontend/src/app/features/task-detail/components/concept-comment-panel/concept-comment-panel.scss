@@ -1,0 +1,49 @@
+@use '../../../../../styles/mixins' as m;
+@include m.action-buttons;
+
+// UI-1: comments in the rail. Flat rows, no left bar (DR-1), tokens only, shared `.btn` actions (DR-20).
+:host { display: block; min-width: 0; }
+
+.comments {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+  color: var(--studio-fg);
+  font-size: var(--studio-compat-type-13);
+}
+.comments__title { margin: var(--studio-spacing-0); color: var(--studio-fg-strong); font-size: var(--studio-compat-type-7); font-weight: 600; }
+.comments__form { display: grid; gap: var(--studio-spacing-1); }
+.comments__field { display: grid; gap: var(--studio-spacing-0); color: var(--studio-fg-muted); font-size: var(--studio-compat-type-10); }
+.comments__field select,
+.comments__field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 28px;
+  padding: var(--studio-spacing-1) var(--studio-spacing-2);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius-sm);
+  background: var(--studio-bg-surface);
+  color: var(--studio-fg);
+  font: inherit;
+  font-size: var(--studio-compat-type-13);
+}
+.comments__field textarea { resize: vertical; }
+.comments__field select:focus-visible,
+.comments__field textarea:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
+
+.comments__list { display: grid; gap: var(--studio-spacing-1); margin: var(--studio-spacing-0); padding: var(--studio-spacing-0); list-style: none; }
+.comments__item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--studio-spacing-0) var(--studio-spacing-2);
+  padding: var(--studio-spacing-1) var(--studio-spacing-2);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius-sm);
+}
+.comments__section { grid-column: 1; color: var(--studio-fg-muted); font-size: var(--studio-compat-type-10); overflow-wrap: anywhere; }
+.comments__text { grid-column: 1; margin: var(--studio-spacing-0); overflow-wrap: anywhere; white-space: pre-wrap; }
+.comments__remove { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.comments__muted { margin: var(--studio-spacing-0); color: var(--studio-fg-muted); }
+
+.comments__action { justify-self: start; }

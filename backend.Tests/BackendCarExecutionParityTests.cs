@@ -2,10 +2,12 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
 using CodingAgentRunner.Abstractions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -202,6 +204,43 @@ public sealed class BackendCarExecutionParityTests : IDisposable
 
         using var capture = await ReadCaptureAsync(run.CapturePath);
         Assert.Equal(prompt.Length, capture.RootElement.GetProperty("stdinChars").GetInt32());
+    }
+
+    [SkippableTheory]
+    [InlineData("claude", TaskModes.Coding, false)]
+    [InlineData("claude", TaskModes.Research, false)]
+    [InlineData("claude", TaskModes.Coding, true)]
+    [InlineData("claude", TaskModes.Research, true)]
+    [InlineData("codex", TaskModes.Coding, false)]
+    [InlineData("codex", TaskModes.Research, false)]
+    [InlineData("codex", TaskModes.Coding, true)]
+    [InlineData("codex", TaskModes.Research, true)]
+    public async Task Local_launch_arguments_follow_the_web_access_of_the_card(string cli, string mode, bool allowWebAccess)
+    {
+        RequireNode();
+        var level = RunWebAccess.Decide(cli, mode, allowWebAccess);
+        var run = await StartFixtureAsync(Fixture.Load($"p1-happy-done.{cli}.fixture"), new RunSettings { WebAccess = level });
+        await run.Finished.WaitAsync(TimeSpan.FromSeconds(20));
+
+        var argv = run.Spawner.PreparedArgv!;
+        var readOnly = level == RunWebAccess.ReadOnly;
+        if (cli == CliTypes.Claude)
+        {
+            Assert.Equal(level == RunWebAccess.NoWeb, argv.Contains("--disallowedTools"));
+            Assert.Equal(!readOnly, argv.Contains("--dangerously-skip-permissions"));
+            if (readOnly)
+            {
+                AssertOption(argv, "--tools", RunWebAccess.ClaudeReadOnlyTools);
+                AssertOption(argv, "--allowedTools", $"WebSearch,WebFetch,Edit(/{run.ResultsDirectory}/**)");
+                AssertOption(argv, "--permission-mode", "dontAsk");
+            }
+        }
+        else
+        {
+            Assert.Equal(level == RunWebAccess.NoWeb, argv.Contains("web_search=\"disabled\""));
+            AssertOption(argv, "--sandbox", readOnly ? "workspace-write" : "danger-full-access");
+            Assert.Equal(readOnly, run.Spawner.PreparedWorkingDirectory == run.ResultsDirectory);
+        }
     }
 
     [SkippableFact]
@@ -483,6 +522,154 @@ public sealed class BackendCarExecutionParityTests : IDisposable
         }
     }
 
+    [SkippableFact]
+    public async Task Stop_during_a_car_quota_wait_ends_the_run_as_stopped_and_frees_its_slot()
+    {
+        // CodingAgentRunner 0.10.0 (CAR-47): a Stop during a quota wait ends the
+        // run instead of starting the CLI again at the reset. CAR has already
+        // stopped the CLI for the wait, so Studio must forward the Stop although
+        // no process is live.
+        RequireNode();
+        var fixture = Fixture.Load("p22-rate-limit.codex.fixture");
+        var lastFrame = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probeReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopAccepted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var run = await StartFixtureAsync(
+            fixture,
+            new RunSettings
+            {
+                JobKey = "car-quota-wait-stop",
+                WaitOnQuota = QuotaWait(probeReady.Task, () =>
+                {
+                    // Fail immediately if the bridge queued the event for a later line.
+                    stopAccepted.TrySetResult(false);
+                }),
+            },
+            onRunEvent: (service, key, evt) =>
+            {
+                if (evt is CliRunEvent.TurnFailed) lastFrame.TrySetResult();
+                // Stop synchronously before CAR can register its delay.
+                if (evt is CliRunEvent.QuotaWaitStarted)
+                    stopAccepted.TrySetResult(service.Stop(key, RunStopReason.UserStop));
+            });
+
+        // Resolve quota after the last frame and process exit. No later
+        // output can deliver an event left waiting for a source line.
+        await lastFrame.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        await run.Spawner.SpawnedProcess!.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        probeReady.SetResult();
+        Assert.True(await stopAccepted.Task.WaitAsync(TimeSpan.FromSeconds(20)),
+            "Stop was not accepted from QuotaWaitStarted before the delay.");
+        await AssertStoppedAndSlotFreeAsync(run);
+    }
+
+    [SkippableFact]
+    public async Task Car_quota_wait_stops_the_live_cli_before_user_stop_and_frees_the_slot()
+    {
+        RequireNode();
+        var lastFrame = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probeReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waitStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delayStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var run = await StartFixtureAsync(
+            Fixture.Load("p22-rate-limit.codex.fixture"),
+            new RunSettings
+            {
+                FakeEnvironment = new Dictionary<string, string> { ["FAKE_CLI_HOLD_OPEN"] = "1" },
+                WaitOnQuota = QuotaWait(probeReady.Task, () => delayStarted.TrySetResult()),
+            },
+            onRunEvent: (_, _, evt) =>
+            {
+                if (evt is CliRunEvent.TurnFailed) lastFrame.TrySetResult();
+                if (evt is CliRunEvent.QuotaWaitStarted) waitStarted.TrySetResult();
+            });
+
+        var process = run.Spawner.SpawnedProcess!;
+        try
+        {
+            await lastFrame.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.False(process.HasExited, "The fixture must still be live when the quota probe answers.");
+            probeReady.SetResult();
+
+            await waitStarted.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.True(process.WaitForExit(10_000), "CAR did not stop the CLI for the quota wait.");
+            await delayStarted.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.False(run.Finished.IsCompleted);
+            Assert.True(run.Service.Stop(run.JobKey, RunStopReason.UserStop));
+        }
+        catch
+        {
+            run.Service.Stop(run.JobKey, RunStopReason.UserStop);
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            }
+            throw;
+        }
+
+        await AssertStoppedAndSlotFreeAsync(run);
+    }
+
+    private static WaitOnQuotaOptions QuotaWait(Task probeReady, Action delayStarted)
+    {
+        var now = new DateTime(2026, 12, 22, 12, 0, 0, DateTimeKind.Utc);
+        return new WaitOnQuotaOptions
+        {
+            Enabled = true,
+            Threshold = TimeSpan.FromMinutes(30),
+            QuotaService = new CodingAgentRunner.Quota.QuotaService([new ResetSoonProbe(CliTypes.Codex, now, probeReady)]),
+            TimeProvider = new FakeTimeProvider(now),
+            DelayAsync = (_, ct) =>
+            {
+                delayStarted();
+                return Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            },
+        };
+    }
+
+    private async Task AssertStoppedAndSlotFreeAsync(StartedRun run)
+    {
+        var final = await run.Finished.WaitAsync(TimeSpan.FromSeconds(20));
+
+        Assert.Equal(RunStatuses.Stopped, final.Status);
+        Assert.Equal(1, run.Spawner.SpawnCount);
+        Assert.DoesNotContain(run.Events, evt => evt is CliRunEvent.QuotaWaitEnded);
+        Assert.NotEqual(RunStatuses.Running, run.Service.GetExecution(run.JobKey)?.Status);
+
+        // The slot is free: the same job starts again at once.
+        var next = await StartFixtureAsync(
+            Fixture.Load("p1-happy-done.codex.fixture"),
+            new RunSettings { JobKey = run.JobKey },
+            run.Service);
+        Assert.Equal(RunStatuses.Completed, (await next.Finished.WaitAsync(TimeSpan.FromSeconds(20))).Status);
+        Assert.Equal(1, run.Spawner.SpawnCount);
+    }
+
+    private sealed class ResetSoonProbe(string cliType, DateTime now, Task ready) : CodingAgentRunner.Quota.IQuotaProbe
+    {
+        public string CliType => cliType;
+
+        public async Task<CodingAgentRunner.Quota.QuotaSnapshot> ProbeAsync(CancellationToken ct)
+        {
+            await ready.WaitAsync(ct);
+            return new CodingAgentRunner.Quota.QuotaSnapshot
+            {
+                CliType = cliType,
+                FetchedAt = now,
+                Windows =
+                [
+                    new CodingAgentRunner.Quota.QuotaWindow
+                    {
+                        Label = "5-hour",
+                        UsedPct = 100,
+                        ResetAt = now.AddMinutes(10),
+                    },
+                ],
+            };
+        }
+    }
+
     private async Task<StartedRun> StartFixtureAsync(
         Fixture fixture,
         RunSettings? settings = null,
@@ -519,6 +706,7 @@ public sealed class BackendCarExecutionParityTests : IDisposable
         service.CarOptionsCustomizer = options => options with
         {
             Spawner = spawner,
+            WaitOnQuota = settings.WaitOnQuota ?? options.WaitOnQuota,
         };
 
         var jobKey = settings.JobKey ?? $"car-parity-{Guid.NewGuid():N}";
@@ -554,7 +742,8 @@ public sealed class BackendCarExecutionParityTests : IDisposable
             thinkingLevel: settings.ThinkingLevel,
             jobFolderPath: jobFolder,
             permissionMode: settings.PermissionMode,
-            contextMode: CliContextModes.Shared);
+            contextMode: CliContextModes.Shared,
+            webAccess: settings.WebAccess);
 
         Assert.Null(error);
         Assert.NotNull(started);
@@ -605,12 +794,16 @@ public sealed class BackendCarExecutionParityTests : IDisposable
         IReadOnlyDictionary<string, string> fakeEnvironment) : ICliProcessSpawner
     {
         public IReadOnlyList<string>? PreparedArgv { get; private set; }
+        public string? PreparedWorkingDirectory { get; private set; }
         public IReadOnlyDictionary<string, string>? PreparedEnvironment { get; private set; }
         public Process? SpawnedProcess { get; private set; }
+        public int SpawnCount => _spawnCount;
+        private int _spawnCount;
 
         public CliSpawn Spawn(ProcessStartInfo startInfo)
         {
             PreparedArgv = startInfo.ArgumentList.ToList();
+            PreparedWorkingDirectory = startInfo.WorkingDirectory;
             PreparedEnvironment = startInfo.Environment
                 .Where(pair => pair.Value != null)
                 .ToDictionary(
@@ -630,6 +823,7 @@ public sealed class BackendCarExecutionParityTests : IDisposable
 
             var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
             process.Start();
+            Interlocked.Increment(ref _spawnCount);
             SpawnedProcess = process;
             return new CliSpawn(
                 process,
@@ -656,10 +850,12 @@ public sealed class BackendCarExecutionParityTests : IDisposable
         public string? Model { get; init; }
         public string? ThinkingLevel { get; init; }
         public string? PermissionMode { get; init; }
+        public string? WebAccess { get; init; }
         public string? SessionName { get; init; }
         public bool ResumeSession { get; init; }
         public string? JobKey { get; init; }
         public IReadOnlyDictionary<string, string>? FakeEnvironment { get; init; }
+        public WaitOnQuotaOptions? WaitOnQuota { get; init; }
     }
 
     private sealed record Fixture(

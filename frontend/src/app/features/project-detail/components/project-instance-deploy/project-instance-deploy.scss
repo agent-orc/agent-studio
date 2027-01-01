@@ -94,3 +94,13 @@
   flex: none;
   color: var(--studio-fg-dim);
 }
+
+.instance-deploy__promotion-heading,
+.instance-deploy__promotion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2) var(--studio-spacing-3);
+}
+
+.instance-deploy__block p { overflow-wrap: anywhere; }

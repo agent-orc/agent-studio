@@ -10,7 +10,7 @@ using Xunit.Abstractions;
 
 namespace AgentRunner.Tests;
 
-public sealed class RemoteProjectChatRunnerTests : IDisposable
+public sealed partial class RemoteProjectChatRunnerTests : IDisposable
 {
     private readonly ITestOutputHelper _output;
     private readonly string _root =
@@ -65,6 +65,50 @@ public sealed class RemoteProjectChatRunnerTests : IDisposable
         Assert.True(parsed.TokenUsage?.InputIncludesCached);
         Assert.Equal(123, parsed.TokenUsage?.ReasoningTokens);
         Assert.Equal("codex-thread-1", parsed.ProviderThreadId);
+    }
+
+    [Theory]
+    [InlineData(new[] { "First.", "Answer." }, false, "Answer.")]
+    [InlineData(new[] { "{}", "Here is the report: {}" }, false, "Here is the report: {}")]
+    [InlineData(new[] { "Answer.", "  " }, false, "Answer.")]
+    [InlineData(new string[0], false, "")]
+    [InlineData(new[] { "First.", "Partial." }, true, "Partial.")]
+    public void Codex_last_message_only_takes_the_last_non_empty_message(string[] messages, bool failed, string expected)
+    {
+        var lines = messages.Select(text => JsonSerializer.Serialize(
+            new { type = "item.completed", item = new { type = "agent_message", text } }));
+        if (failed) lines = lines.Append("""{"type":"turn.failed","error":{"message":"stream lost"}}""");
+
+        var parsed = RemoteProjectChatRunner.ParseCodex(
+            new ProcessResult(0, string.Join('\n', lines), ""), "gpt-6-sol", lastMessageOnly: true);
+
+        Assert.Equal(expected, parsed.ReplyText);
+        Assert.Equal(!failed, parsed.Success);
+        Assert.Equal(failed ? "stream lost" : null, parsed.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Codex_chat_turn_reports_every_message_joined_with_a_line_break()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var origin = Path.Combine(_root, "origin.git");
+        await SeedOriginAsync(origin);
+        var cli = await WriteFixtureAsync("fake-codex-two-messages", """
+            cat >/dev/null
+            printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"I will look first."}}'
+            printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"All is well."}}'
+            printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'
+            """);
+        var options = Options(cli);
+        var handler = new CompletionHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server") };
+        using var client = new TaskServerClient(http, options.RunnerId);
+
+        Assert.Equal(0, await new RemoteProjectChatRunner(options, client, _output.WriteLine)
+            .RunAsync(Work(origin, "claude") with { CliType = "codex", Model = "gpt-5.5" }, CancellationToken.None));
+
+        using var completion = JsonDocument.Parse(handler.CompletionJson!);
+        Assert.Equal("I will look first.\nAll is well.", completion.RootElement.GetProperty("replyText").GetString());
     }
 
     [Fact]
@@ -123,10 +167,17 @@ public sealed class RemoteProjectChatRunnerTests : IDisposable
 
         Assert.Equal(0, exitCode);
         Assert.NotNull(handler.CompletionJson);
+        Assert.Collection(handler.Progress.SelectMany(batch => batch.Events),
+            item => Assert.Equal("step.started", item.Type),
+            item => Assert.Equal("step.completed", item.Type),
+            item => Assert.Equal("text.completed", item.Type));
         using var completion = JsonDocument.Parse(handler.CompletionJson!);
         var root = completion.RootElement;
         Assert.True(root.GetProperty("success").GetBoolean());
         Assert.Equal("thread-fixture", root.GetProperty("providerThreadId").GetString());
+        var firstEvent = root.GetProperty("firstEventAt").GetDateTime();
+        var firstText = root.GetProperty("firstTextAt").GetDateTime();
+        Assert.True(firstEvent <= firstText);
 
         var context = root.GetProperty("executionContext");
         var repoPath = context.GetProperty("repoPath").GetString();
@@ -155,6 +206,77 @@ public sealed class RemoteProjectChatRunnerTests : IDisposable
         Assert.Equal(3, usage.GetProperty("receipt").GetProperty("promptTokens").GetInt64());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Claude_completes_with_full_reply_when_progress_is_unavailable(bool oldServer)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var origin = Path.Combine(_root, "origin.git");
+        await SeedOriginAsync(origin);
+        var cli = await WriteFixtureAsync("fake-claude", """
+            if [ "$1" = "--version" ]; then echo "2.1.269 (Claude Code)"; exit 0; fi
+            case " $* " in *" --include-partial-messages "*) ;; *) exit 15 ;; esac
+            printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello"}}}'
+            sleep 0.6
+            printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":" world"}}}'
+            printf '%s\n' '{"type":"result","result":"Hello world","is_error":false,"usage":{"input_tokens":7,"output_tokens":2}}'
+            """);
+        var options = Options(cli);
+        var handler = new CompletionHandler(oldServer ? HttpStatusCode.NotFound : null, loseProgress: !oldServer);
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server") };
+        using var client = new TaskServerClient(http, options.RunnerId);
+        var runner = new RemoteProjectChatRunner(options, client, _output.WriteLine);
+
+        Assert.Equal(0, await runner.RunAsync(Work(origin, "claude"), CancellationToken.None));
+        Assert.Single(handler.Progress);
+        using var completion = JsonDocument.Parse(handler.CompletionJson!);
+        Assert.Equal("Hello world", completion.RootElement.GetProperty("replyText").GetString());
+        Assert.Equal(handler.Progress[0].Events[0].At, completion.RootElement.GetProperty("firstTextAt").GetDateTime());
+    }
+
+    [Fact]
+    public async Task Agy_streams_text_and_completes_from_the_native_result()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var origin = Path.Combine(_root, "origin.git");
+        await SeedOriginAsync(origin);
+        var cli = await WriteFixtureAsync("fake-agy", """
+            case " $* " in *" --mode plan "*) ;; *) exit 15 ;; esac
+            IFS= read -r prompt
+            printf '%s\n' '{"event":"init","init":{}}'
+            printf '%s\n' '{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"Hello"}}'
+            sleep 0.6
+            printf '%s\n' '{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":" world"}}'
+            printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","conversation_id":"1936e314-4af2-4efb-b588-e1355a32ad16"}}'
+            """);
+        var options = Options(cli);
+        var handler = new CompletionHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server") };
+        using var client = new TaskServerClient(http, options.RunnerId);
+        var runner = new RemoteProjectChatRunner(options, client, _output.WriteLine);
+
+        Assert.Equal(0, await runner.RunAsync(Work(origin, "gemini"), CancellationToken.None));
+        var events = handler.Progress.SelectMany(batch => batch.Events).ToArray();
+        Assert.Equal("Hello world", string.Concat(events.Select(item => item.Text)));
+        Assert.All(events, item => Assert.Equal("text.delta", item.Type));
+        using var completion = JsonDocument.Parse(handler.CompletionJson!);
+        Assert.Equal("Hello world", completion.RootElement.GetProperty("replyText").GetString());
+        Assert.Equal(events[0].At, completion.RootElement.GetProperty("firstTextAt").GetDateTime());
+    }
+
+    private static RemoteChatWorkItem Work(string origin, string cli)
+        => new("work-1", "claim-1", RemoteChatWorkKinds.Turn, "PROJ-002", "Agent Studio",
+            origin, "main", "Say hello.", cli == "claude" ? "claude-opus-5" : "gemini-4-argon",
+            "high", DateTime.UnixEpoch, DateTime.UnixEpoch.AddMinutes(2), CliType: cli);
+
+    private async Task<string> WriteFixtureAsync(string name, string body)
+    {
+        var path = Path.Combine(_root, name);
+        ExecutableScript.Write(path, "#!/bin/sh\n" + body + "\n");
+        return path;
+    }
+
     private RunnerOptions Options(string codex) => new()
     {
         ServerUrl = "http://task-server",
@@ -166,6 +288,7 @@ public sealed class RemoteProjectChatRunnerTests : IDisposable
         StateDir = Path.Combine(_root, "runner-state"),
         BaseBranch = "main",
         ClaudeCliBin = codex,
+        AgyCliBin = codex,
         CodexCliBin = codex,
         TtlSeconds = 120,
         HeartbeatSeconds = 30,
@@ -178,15 +301,15 @@ public sealed class RemoteProjectChatRunnerTests : IDisposable
     {
         Directory.CreateDirectory(_root);
         var path = Path.Combine(_root, "fake-codex");
-        await File.WriteAllTextAsync(path, """
+        ExecutableScript.Write(path, """
             #!/bin/sh
             cat >/dev/null
             printf '{"type":"thread.started","thread_id":"thread-fixture"}\n'
+            printf '{"type":"item.started","item":{"id":"read","type":"command_execution","command":"cat README.md"}}\n'
+            printf '{"type":"item.completed","item":{"id":"read","type":"command_execution","command":"cat README.md","exit_code":0}}\n'
             printf '{"type":"item.completed","item":{"type":"agent_message","text":"tool-output cwd=%s"}}\n' "$PWD"
             printf '{"type":"turn.completed","usage":{"input_tokens":3,"output_tokens":2,"cached_input_tokens":1}}\n'
             """);
-        var chmod = await ProcessRunner.RunAsync("chmod", ["u+x", path], workingDirectory: _root);
-        Assert.True(chmod.Success, $"chmod failed ({chmod.ExitCode}): {chmod.StdErr}");
         return path;
     }
 
@@ -218,15 +341,23 @@ public sealed class RemoteProjectChatRunnerTests : IDisposable
         return result;
     }
 
-    private sealed class CompletionHandler : HttpMessageHandler
+    private sealed class CompletionHandler(HttpStatusCode? progressStatus = null, bool loseProgress = false) : HttpMessageHandler
     {
         public string? CompletionJson { get; private set; }
         public string? UsageJson { get; private set; }
+        public List<RemoteChatWorkProgressRequest> Progress { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
+            if (request.RequestUri?.AbsolutePath == "/api/runner/project-chat/progress")
+            {
+                Progress.Add(JsonSerializer.Deserialize<RemoteChatWorkProgressRequest>(
+                    await request.Content!.ReadAsStringAsync(cancellationToken), new JsonSerializerOptions(JsonSerializerDefaults.Web))!);
+                if (loseProgress) throw new HttpRequestException("Simulated lost progress connection.");
+                if (progressStatus is { } status) return new HttpResponseMessage(status);
+            }
             if (request.RequestUri?.AbsolutePath == "/api/runner/project-chat/complete")
                 CompletionJson = await request.Content!.ReadAsStringAsync(cancellationToken);
             if (request.RequestUri?.AbsolutePath == "/api/runner/model-calls/invocations")

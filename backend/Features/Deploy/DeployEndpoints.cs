@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using AgentStudio.Projects;
 
 namespace AgentStudio.Deploy;
@@ -8,6 +9,56 @@ public static class DeployEndpoints
     public static void MapDeployEndpoints(this WebApplication app)
     {
         var project = app.MapGroup("/api/projects/{projectName}/deploy");
+
+        project.MapGet("/settings", (HttpContext context, string projectName, DeployService deploy) =>
+            deploy.DeploySettings(projectName) is { } settings
+                ? Results.Ok(new { settings.DeployClass, settings.HoldAutomatic,
+                    settings.QuickChanges, settings.QuickScope, settings.IsStudio, settings.QuickChangesNote, settings.BetaReleaseBy,
+                    settings.QuickChangeGoal, settings.QuickChangeHoldLine,
+                    CanEdit = Actor(context, projectName).ApprovalRole == "Owner" })
+                : UnknownProject(projectName));
+
+        project.MapPut("/settings", (HttpContext context, string projectName, DeploySettingsRequest request,
+            DeployService deploy) => Respond(deploy.SaveDeploySettings(projectName, request, Actor(context, projectName))));
+
+        project.MapBetaReleaseEndpoints();
+        project.MapQuickWishEndpoints();
+
+        // AGT-5565: the quick changes of the project and how far each one came, newest first.
+        project.MapGet("/quick-changes", (string projectName, QuickChangeService quick) =>
+            quick.Records(projectName) is { } value ? Results.Ok(value) : UnknownProject(projectName));
+
+        // AGT-5585: how sure the live version of each target is while quick changes are open.
+        project.MapGet("/quick-changes/figure", (string projectName, QuickChangeFigures figures) =>
+            figures.Read(projectName) is { } value ? Results.Ok(value) : UnknownProject(projectName));
+
+        // AGT-5568: the live quick changes that a deploy of this commit would remove. Never 204: that
+        // is how an older server answers this path, through the route of one card.
+        project.MapGet("/quick-changes/missing", (string projectName, string? target, string? commit,
+            DeployService deploy, MissingQuickChanges quick) =>
+        {
+            if (!QuickMarkTargets.IsValid(target))
+                return Results.BadRequest(new { error = "Send target=beta or target=master." });
+            if (!AgentStudio.Review.ReviewSubjectStore.IsValidResultSha(commit))
+                return Results.BadRequest(new { error = "Send commit as a full 40-character commit." });
+            if (deploy.ResolveDeploySettingsProject(projectName) is not { } name) return UnknownProject(projectName);
+            // 503 is an answer a client repeats; it must never read as "nothing missing".
+            if (quick.Published(name, target!, commit!) is not { } answer)
+                return Results.Json(new { error = MissingQuickChanges.Comparing(commit!) },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            return answer.Missing is { } missing
+                ? Results.Ok(new { project = name, target, commit, missing })
+                : Results.Conflict(new { error = MissingQuickChanges.Unreadable(target!, commit!) });
+        });
+
+        // AGT-5566: the quick change of one card, 204 while there is none, and the pictures of its short check.
+        project.MapGet("/quick-changes/{cardKey}", (string projectName, string cardKey, QuickChangeService quick) =>
+            quick.PanelRecord(projectName, cardKey) is { } value ? Results.Ok(value) : Results.NoContent());
+        project.MapGet("/quick-changes/{cardKey}/pictures/{name}", (string projectName, string cardKey, string name,
+            QuickChangeService quick, QuickCheckOutputStore outputs) =>
+            quick.Record(projectName, cardKey)?.Check is { RunId: { } runId } check
+                && check.Pictures.Any(picture => picture.Name == name) && outputs.Open(runId, name) is { } path
+                ? Results.File(path, "image/png") : Results.NotFound());
 
         project.MapGet("/environments", (string projectName, DeployService deploy) =>
             deploy.Environments(projectName) is { } value ? Results.Ok(value) : UnknownProject(projectName));
@@ -60,6 +111,16 @@ public static class DeployEndpoints
             string releaseId, string cardKey, ReleaseNoteEditRequest request, DeployService deploy) =>
             Respond(deploy.EditNote(projectName, releaseId, cardKey, request, Actor(context, projectName))));
 
+        // AGT-5140: the Release manager's deploy knowledge, .agents/deploy/RELEASE.md of the repository.
+        project.MapGet("/release-knowledge", (string projectName, ReleaseKnowledgeService knowledge) =>
+            knowledge.Read(projectName) is { } read ? Results.Ok(read) : UnknownProject(projectName));
+        project.MapPut("/release-knowledge", (string projectName, ReleaseKnowledgeWriteRequest request,
+            ReleaseKnowledgeService knowledge) =>
+        {
+            var written = knowledge.Write(projectName, request);
+            return written.Knowledge is { } stored ? Results.Ok(stored)
+                : Results.Json(new { error = written.Error }, statusCode: written.Status);
+        });
         // AGT-4788 (Owner decision E18): what shipped per release, and the CHANGELOG.md
         // section generated from it. Reads only; the commit comparison runs off the request.
         project.MapGet("/release-pages", (string projectName, ReleasePageService pages) =>
@@ -103,6 +164,11 @@ public static class DeployEndpoints
         project.MapGet("/deployments/{deploymentId}", (string projectName, string deploymentId, DeployService deploy) =>
             deploy.DeploymentById(projectName, deploymentId) is { } value
                 ? Results.Ok(value) : Results.NotFound(new { error = $"Unknown deployment '{deploymentId}'." }));
+
+        project.MapPost("/deployments/{deploymentId}/release-checks/{kind}", async (string projectName,
+            string deploymentId, string kind, ReleaseCheckRequest request, ReleaseCheckService checks, IHostApplicationLifetime lifetime) =>
+            Respond(await checks.RunAsync(projectName, deploymentId, kind, request, lifetime.ApplicationStopping)))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start);
 
         project.MapGet("/deployments/{deploymentId}/log", (string projectName, string deploymentId, string? step,
             DeployService deploy) =>
@@ -202,10 +268,15 @@ public static class DeployEndpoints
                     return Results.Json(new { error = "environment-scope-denied" },
                         statusCode: StatusCodes.Status403Forbidden);
             }
+            var trigger = StudioDecisionEndpoints.ResolveTrigger(context, request.TriggeredBy);
+            if (request.TriggeredBy is not null && trigger is null)
+                return Results.NotFound(new { error = "decision-not-found" });
+            request = request with { TriggeredBy = trigger };
             var actor = Actor(context, projectName);
+            var demand = request.Approve && actor.IsApprover
+                ? deploy.SecretDemandFor(projectName, releaseId, request.EnvironmentId, request.Tenant) : null;
             return await WithSecretPreflight(readiness, projectName,
-                request.Approve && actor.IsApprover
-                    ? deploy.SecretDemandFor(projectName, releaseId, request.EnvironmentId, request.Tenant) : null,
+                demand?.Environment.Kind == EnvironmentKinds.Production ? null : demand,
                 request.ConfirmMissingSecrets,
                 missing => QuotaRefusable(() => Respond(deploy.RequestDeployment(projectName, releaseId, request,
                     actor, missing), accepted: true)), ct);
@@ -288,31 +359,48 @@ public static class DeployEndpoints
     public static DeployActor Actor(HttpContext context, string project)
     {
         if (context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is ServiceAccountPrincipal account)
-            return new DeployActor(account.ActorId, false);
+            return new DeployActor(account.ActorId, false)
+            {
+                TeamMemberWorkspaceId = account.TeamMemberWorkspaceId, TeamMemberId = account.TeamMemberId,
+            };
         var user = DeployApprovalAuthority.SignedInUser(context,
             context.RequestServices.GetRequiredService<AccessSecurityStore>());
+        var source = context.RequestServices.GetService<InstanceDeployService>()?.SourceProject;
+        var projects = context.RequestServices.GetService<AgentStudio.Registry.ProjectRegistry>();
+        var instancePromotion = source is not null && (string.Equals(source, project, StringComparison.OrdinalIgnoreCase)
+            || projects?.FindByIdOrDisplayName(source) is { } sourceProject
+                && projects.FindByIdOrDisplayName(project)?.Id == sourceProject.Id);
+        var actor = DeployApprovalAuthority.Resolve(user, project, instancePromotion);
         if (context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access)
-            return new DeployActor(user?.Id ?? DeployApprovalAuthority.LocalOperator,
-                user is { Disabled: false, MustChangePassword: false }
+        {
+            var canApprove = (!instancePromotion || actor.ApprovalRole == "Owner")
+                && user is { Disabled: false, MustChangePassword: false }
                 && access.Allows(IamPermissions.EnvironmentProductionDeployApprove,
-                    PermissionTarget.ForProject(project, IamEnvironments.Production)));
-        return DeployApprovalAuthority.Resolve(user, project);
+                    PermissionTarget.ForProject(project, IamEnvironments.Production));
+            return actor with { IsApprover = canApprove, ApprovalRole = canApprove ? actor.ApprovalRole : null };
+        }
+        return actor;
     }
 
     private static async Task<IResult> EnvironmentAction(HttpContext context, string project, string environmentId,
         EnvironmentActionRequest? request, DeployService deploy, DeploySecretReadiness readiness, bool rollback,
         CancellationToken ct)
     {
+        var trigger = StudioDecisionEndpoints.ResolveTrigger(context, request?.TriggeredBy);
+        if (request?.TriggeredBy is not null && trigger is null)
+            return Results.NotFound(new { error = "decision-not-found" });
         var actor = Actor(context, project);
         var approve = request?.Approve == true;
+        var demand = approve && actor.IsApprover
+            ? deploy.SecretDemandForEnvironment(project, environmentId, rollback, request?.Tenant) : null;
         return await WithSecretPreflight(readiness, project,
-            approve && actor.IsApprover
-                ? deploy.SecretDemandForEnvironment(project, environmentId, rollback, request?.Tenant) : null,
+            demand?.Environment.Kind == EnvironmentKinds.Production ? null : demand,
             request?.ConfirmMissingSecrets == true,
             missing => QuotaRefusable(() => Respond(rollback
                 ? deploy.Rollback(project, environmentId, approve, actor, request?.Tenant, request?.GuidedFailure, missing,
-                    request?.AcceptIncidentTarget == true)
-                : deploy.Redeploy(project, environmentId, approve, actor, request?.Tenant, request?.GuidedFailure, missing),
+                    request?.AcceptIncidentTarget == true, trigger)
+                : deploy.Redeploy(project, environmentId, approve, actor, request?.Tenant, request?.GuidedFailure, missing,
+                    trigger),
                 accepted: true)), ct);
     }
 
@@ -339,7 +427,7 @@ public static class DeployEndpoints
         return proceed(names);
     }
 
-    private static IResult UnknownProject(string project)
+    internal static IResult UnknownProject(string project)
         => Results.NotFound(new { error = $"Unknown project '{project}'" });
 
     private static IResult Respond<T>(DeployOutcome<T> outcome, bool accepted = false) => outcome.Kind switch
@@ -351,7 +439,7 @@ public static class DeployEndpoints
         _ => Results.Conflict(new { error = outcome.Error }),
     };
 
-    private static IResult RespondApproval<T>(HttpContext context, DeployOutcome<T> outcome)
+    internal static IResult RespondApproval<T>(HttpContext context, DeployOutcome<T> outcome)
     {
         if (outcome.Kind == DeployOutcomeKind.Forbidden &&
             DeployApprovalAuthority.SignedInUser(context,

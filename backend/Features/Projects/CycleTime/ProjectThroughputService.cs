@@ -62,7 +62,7 @@ public sealed class ProjectThroughputService
         var tasks = _scanner.ScanAllAutomationJobsWithArchive()
             .Where(task => WatchPathComparison.PathsEqual(task.WatchPath, entry.Path))
             .ToList();
-        var value = BuildSummary(projectName, tasks, ReadTimeline, nowUtc) with
+        var value = BuildSummary(projectName, tasks, ReadAnchors, nowUtc) with
         {
             GateSlots = _gateSlots?.Snapshot(),
         };
@@ -73,7 +73,7 @@ public sealed class ProjectThroughputService
     internal static ProjectThroughputSummary BuildSummary(
         string projectName,
         IReadOnlyList<TaskInfo> tasks,
-        Func<TaskInfo, IReadOnlyList<TimelineEvent>> readTimeline,
+        Func<TaskInfo, CompletionAnchors.Result> readAnchors,
         DateTime? nowUtc = null)
     {
         var now = (nowUtc ?? DateTime.UtcNow).ToUniversalTime();
@@ -90,19 +90,12 @@ public sealed class ProjectThroughputService
                 && !string.Equals(task.State, TaskStates.Archive, StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            var anchors = CompletionAnchors.Find(readTimeline(task));
-            var completedAt = anchors.LastReal?.At ?? default;
+            var anchors = readAnchors(task);
             artefacts24h += anchors.Artefacts.Count(at => at >= since24h && at <= now);
             artefacts7d += anchors.Artefacts.Count(at => at >= since7d && at <= now);
 
-            if (completedAt == default
-                && task.EnteredLaneAt != default
-                && string.Equals(task.State, TaskStates.Completed, StringComparison.OrdinalIgnoreCase))
-            {
-                completedAt = task.EnteredLaneAt.ToUniversalTime();
-            }
-
-            if (completedAt == default || completedAt < since7d || completedAt > now) continue;
+            if (CompletionAnchors.CompletedAt(task, anchors) is not { } completedAt
+                || completedAt < since7d || completedAt > now) continue;
             var taskKey = !string.IsNullOrWhiteSpace(task.Key)
                 ? task.Key!
                 : !string.IsNullOrWhiteSpace(task.TaskKey) ? task.TaskKey : task.Id;
@@ -125,11 +118,13 @@ public sealed class ProjectThroughputService
         };
     }
 
-    private IReadOnlyList<TimelineEvent> ReadTimeline(TaskInfo task)
+    // Every summary covers the project's whole archive, so the anchors of an
+    // unchanged card come from the derived results and not from its timeline.
+    private CompletionAnchors.Result ReadAnchors(TaskInfo task)
     {
         try
         {
-            return _timeline.ReadAll(task.FolderPath);
+            return _timeline.ReadDerived(task.FolderPath, CompletionAnchors.PerCard);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -138,7 +133,7 @@ public sealed class ProjectThroughputService
                 "project-throughput-timeline-read-failed projectTask={TaskId} folder={Folder}",
                 task.Id,
                 task.FolderPath);
-            return [];
+            return CompletionAnchors.Find([]);
         }
     }
 }

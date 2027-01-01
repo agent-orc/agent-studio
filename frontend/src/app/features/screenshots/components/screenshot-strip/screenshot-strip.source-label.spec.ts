@@ -36,7 +36,7 @@ function shot(overrides: Partial<TaskScreenshot>): TaskScreenshot {
   };
 }
 
-async function render(screenshots: TaskScreenshot[]): Promise<HTMLElement> {
+async function mount(screenshots: TaskScreenshot[]) {
   await TestBed.configureTestingModule({
     imports: [ScreenshotStripComponent],
     providers: [
@@ -50,7 +50,11 @@ async function render(screenshots: TaskScreenshot[]): Promise<HTMLElement> {
   const fixture = TestBed.createComponent(ScreenshotStripComponent);
   fixture.componentRef.setInput('screenshots', screenshots);
   fixture.detectChanges();
-  return fixture.nativeElement as HTMLElement;
+  return fixture;
+}
+
+async function render(screenshots: TaskScreenshot[]): Promise<HTMLElement> {
+  return (await mount(screenshots)).nativeElement as HTMLElement;
 }
 
 function sourceLabels(host: HTMLElement): string[] {
@@ -105,6 +109,28 @@ describe('ScreenshotStripComponent source label', () => {
     const host = await render([shot({ url: 'u-plain', source: 'unlabeled' })]);
 
     expect(sourceLabels(host)).toEqual([]);
+  });
+});
+
+describe('ScreenshotStripComponent refresh', () => {
+  it('follows the open screenshot when another arrives and closes when it disappears', async () => {
+    const original = shot({ url: '/board', caption: 'Board' });
+    const recent = shot({ url: '/settings', caption: 'Settings' });
+    const fixture = await mount([original]);
+    const host = fixture.nativeElement as HTMLElement;
+    host.querySelector<HTMLButtonElement>('[data-testid="screenshot-thumb"]')!.click();
+    fixture.detectChanges();
+    fixture.componentRef.setInput('screenshots', [recent, { ...original, caption: 'Updated board' }]);
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="screenshot-lightbox-caption"]')?.textContent).toBe('Updated board');
+    expect(host.querySelector('[data-testid="screenshot-lightbox-index"]')?.textContent?.trim()).toBe('2 / 2');
+
+    fixture.componentRef.setInput('screenshots', [recent]);
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="screenshot-lightbox"]')).toBeNull();
+    fixture.componentRef.setInput('screenshots', [recent, original]);
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="screenshot-lightbox"]')).toBeNull();
   });
 });
 

@@ -268,6 +268,87 @@ copies, and the protocol-pane header card + step navigator that consume
 them. The workspace summary already links each project to its decisions
 journal, so the per-task surface can reuse the same records.
 
+### 4.1.7 Before and after pictures
+
+A delivery that changes the interface carries matching pictures from before and
+after the change (AGT-5597). The Result of a card with at least one pair starts
+with the comparison of these pictures. A card without a pair shows no
+comparison.
+
+**Pairing.** Two pictures under `results/` form a pair when they show the same
+view at the same width in the same theme and one is a before picture and one an
+after picture.
+
+| Property | Rule |
+|----------|------|
+| Before or after | `VisualReviewEvidence.IsAfterScreenshot`: a `before`, `baseline` or `initial` folder or name part marks a before picture. These markers match whole parts separated by slashes, dashes, underscores or dots, ignoring case. Every other picture is an after picture. When a view has both, a picture named `after` wins over an unmarked one. |
+| Width | The last name part with three or four digits (`1440`, `1440px`, `1440x900`), otherwise the pixel width of the picture. |
+| Theme | The last `light` or `dark` in the path. A picture that names no theme pairs only with one that names none. |
+| View | The rest of the path below `results/`, without the source label of section 4.4. |
+
+A picture without a partner stays single and appears only in the screenshot
+list. A `--composite` picture is never paired.
+
+**File.** A coding run that changes the interface also writes
+`results/picture-pairs.json`
+([schema](../../app/schemas/picture-pairs.schema.json)). The instruction is
+`prompts/runtime/mode-framing-picture-pairs.md`.
+
+```json
+{
+  "pairs": [
+    {
+      "view": "Board",
+      "width": 1440,
+      "theme": "light",
+      "before": "results/board/before-1440-light.png",
+      "after": "results/board/after-1440-light.png",
+      "marks": [
+        {
+          "number": 1,
+          "rect": { "x": 62, "y": 4, "width": 20, "height": 8 },
+          "before": "The filter was hidden in a menu.",
+          "after": "The filter is visible in the header."
+        }
+      ]
+    }
+  ]
+}
+```
+
+- `before` and `after` start with `results/` and name delivered pictures of
+  that stage. View, width and theme together appear once. The file has at most
+  100 pairs and 256 KiB.
+- `marks` is optional and has at most four entries with different numbers from
+  1 to 4. `rect` is in percent of the picture and stays inside it. Each text
+  has 1 to 80 characters, as has `view`.
+- An unknown property is an error.
+
+`PicturePairFile` checks the file when the delivery is stored. One invalid entry
+makes the server ignore the whole file. The timeline of the card then gets one
+`picture_pairs_ignored` entry with the reasons. When the file is missing or
+ignored, the server pairs the pictures by the rule above, without marks.
+
+**Route.** `GET /api/tasks/{id}/picture-pairs?project=...&watchPath=...` needs the same
+permission as the card. It answers `200` with `jobId` and `pairs`, and `404` for
+an unknown card. Each pair has `view`, `width`, `theme` (`light`, `dark` or
+null), `before` and `after` (`path`, `url`, and the pixel `width` and `height`
+or null), and `marks` ordered by number. A card without a pair answers with an
+empty list.
+
+**View.** `PictureComparisonComponent` in `frontend/src/app/features/screenshots`
+has three modes:
+
+| Mode | Behaviour |
+|------|-----------|
+| Slider | Both pictures lie on each other. The divider follows touch and mouse. With the keyboard, the arrow keys move it by 2 percent, Page Up and Page Down by 10, Home and End to the edges. |
+| Side by side | Two columns. In a window narrower than 700 px, the pictures stand below each other. |
+| One after the other | One picture at a time, switched with Before and After. |
+
+The marks lie on both pictures as numbered rectangles. Their texts stand below
+in the same order. With more than one pair a list selects the view, width and
+theme.
+
 ### 4.2 Local rendering
 
 Task, Activity, Result, and Docs render Markdown through the canonical

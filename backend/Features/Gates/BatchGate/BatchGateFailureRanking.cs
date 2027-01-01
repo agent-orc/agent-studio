@@ -69,73 +69,76 @@ public static class BatchGateFailureRanking
         => !a.Intersect(b, StringComparer.Ordinal).Any();
 
     public static IReadOnlyList<BatchTestFailure> ReadEvidence(BatchGateExecutionFact fact)
+        => EvidenceReader.Read(fact);
+
+    private static readonly BatchGateEvidenceReader EvidenceReader = new(File.ReadLines);
+
+    internal sealed record EvidenceFailure(string TestName, string ErrorExcerpt, bool FlakyRerunPassed);
+
+    internal static IReadOnlyList<EvidenceFailure> ParseEvidence(BatchGateExecutionFact fact, IEnumerable<string> lines)
     {
-        if (fact.BatchId is null || fact.BatchRunId is null) return [];
-        if (string.IsNullOrWhiteSpace(fact.EvidenceGateRunId)) return [];
-        if (!File.Exists(fact.EvidencePath))
-            throw new FileNotFoundException("Batch gate failure ranking evidence is unavailable.", fact.EvidencePath);
-        var found = new List<BatchTestFailure>();
-        var lines = File.ReadLines(fact.EvidencePath).ToArray();
-        var selected = lines.Select((line, index) =>
-                (line, index, completeness: MatchingCompleteness(line, fact)))
-            .Where(item => item.completeness >= 0)
-            .OrderByDescending(item => item.completeness)
-            .ThenByDescending(item => item.index).FirstOrDefault();
-        if (selected.line is null)
-            throw new InvalidDataException("Batch gate failure ranking evidence has no matching completed record.");
-        foreach (var line in new[] { selected.line })
+        string? selected = null;
+        var bestCompleteness = 0;
+        foreach (var line in lines)
         {
-            try
+            var completeness = MatchingCompleteness(line, fact);
+            if (completeness < bestCompleteness) continue;
+            bestCompleteness = completeness;
+            selected = line;
+        }
+        if (selected is null)
+            throw new InvalidDataException("Batch gate failure ranking evidence has no matching completed record.");
+
+        var found = new List<EvidenceFailure>();
+        try
+        {
+            using var document = JsonDocument.Parse(selected);
+            var root = document.RootElement;
+            // A partial result must stay pending. In particular, an empty inventory
+            // before completion cannot be cached as a green execution.
+            if (!DateTimeOffset.TryParse(String(root, "gateCompletedAtUtc"), out _)
+                || String(root, "testedSha") is not { Length: > 0 })
+                throw new InvalidDataException("Batch gate failure ranking evidence is incomplete.");
+            if (!TryGet(root, "recordedFailedTests", out var inventory)
+                || inventory.ValueKind != JsonValueKind.Array)
+                throw new InvalidDataException("Batch gate failure ranking evidence has no failure inventory.");
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            AddStrings(root, "recordedFailedTests", names);
+            AddStrings(root, "flakyQuarantinedFailures", names);
+            if (TryGet(root, "quarantinedFailures", out var quarantine) && quarantine.ValueKind == JsonValueKind.Array)
+                foreach (var hit in quarantine.EnumerateArray())
+                    if (String(hit, "test") is { Length: > 0 } name) names.Add(name);
+            if (TryGet(root, "processes", out var processes) && processes.ValueKind == JsonValueKind.Array)
+                foreach (var process in processes.EnumerateArray())
+                    if (TryGet(process, "testReport", out var report)
+                        && report.ValueKind == JsonValueKind.Object)
+                        AddStrings(report, "failedTests", names);
+            if (TryGet(root, "testShards", out var suites) && suites.ValueKind == JsonValueKind.Array)
+                foreach (var suite in suites.EnumerateArray())
+                    if (TryGet(suite, "shards", out var shards) && shards.ValueKind == JsonValueKind.Array)
+                        foreach (var shard in shards.EnumerateArray()) AddStrings(shard, "failedTests", names);
+            var cleared = new HashSet<string>(StringComparer.Ordinal);
+            AddStrings(root, "flakyQuarantinedFailures", cleared);
+            var output = String(root, "output") ?? "";
+            foreach (var name in GateFlakyRerunPolicy.ParseFailedTests(output)) names.Add(name);
+            if (TryGet(root, "processes", out processes) && processes.ValueKind == JsonValueKind.Array)
+                foreach (var process in processes.EnumerateArray())
+                    foreach (var name in GateFlakyRerunPolicy.ParseFailedTests(
+                                 (String(process, "standardOutput") ?? "") + "\n" +
+                                 (String(process, "standardError") ?? ""))) names.Add(name);
+            var processOutputs = ProcessOutputs(root);
+            foreach (var name in names)
             {
-                using var document = JsonDocument.Parse(line);
-                var root = document.RootElement;
-                // A partial result must stay pending. In particular, an empty inventory
-                // before completion cannot be cached as a green execution.
-                if (!DateTimeOffset.TryParse(String(root, "gateCompletedAtUtc"), out _)
-                    || String(root, "testedSha") is not { Length: > 0 })
-                    throw new InvalidDataException("Batch gate failure ranking evidence is incomplete.");
-                if (!TryGet(root, "recordedFailedTests", out var inventory)
-                    || inventory.ValueKind != JsonValueKind.Array)
-                    throw new InvalidDataException("Batch gate failure ranking evidence has no failure inventory.");
-                var names = new HashSet<string>(StringComparer.Ordinal);
-                AddStrings(root, "recordedFailedTests", names);
-                AddStrings(root, "flakyQuarantinedFailures", names);
-                if (TryGet(root, "quarantinedFailures", out var quarantine) && quarantine.ValueKind == JsonValueKind.Array)
-                    foreach (var hit in quarantine.EnumerateArray())
-                        if (String(hit, "test") is { Length: > 0 } name) names.Add(name);
-                if (TryGet(root, "processes", out var processes) && processes.ValueKind == JsonValueKind.Array)
-                    foreach (var process in processes.EnumerateArray())
-                        if (TryGet(process, "testReport", out var report)
-                            && report.ValueKind == JsonValueKind.Object)
-                            AddStrings(report, "failedTests", names);
-                if (TryGet(root, "testShards", out var suites) && suites.ValueKind == JsonValueKind.Array)
-                    foreach (var suite in suites.EnumerateArray())
-                        if (TryGet(suite, "shards", out var shards) && shards.ValueKind == JsonValueKind.Array)
-                            foreach (var shard in shards.EnumerateArray()) AddStrings(shard, "failedTests", names);
-                var cleared = new HashSet<string>(StringComparer.Ordinal);
-                AddStrings(root, "flakyQuarantinedFailures", cleared);
-                var output = String(root, "output") ?? "";
-                foreach (var name in GateFlakyRerunPolicy.ParseFailedTests(output)) names.Add(name);
-                if (TryGet(root, "processes", out processes) && processes.ValueKind == JsonValueKind.Array)
-                    foreach (var process in processes.EnumerateArray())
-                        foreach (var name in GateFlakyRerunPolicy.ParseFailedTests(
-                                     (String(process, "standardOutput") ?? "") + "\n" +
-                                     (String(process, "standardError") ?? ""))) names.Add(name);
-                var processOutputs = ProcessOutputs(root).ToArray();
-                foreach (var name in names)
-                {
-                    var excerpt = Excerpt(output, name, names);
-                    if (excerpt.Length == 0)
-                        excerpt = processOutputs.Select(process => Excerpt(process, name, names))
-                            .FirstOrDefault(value => value.Length > 0) ?? "";
-                    found.Add(new BatchTestFailure(name, fact.BatchId, fact.BatchRunId,
-                        fact.MemberKeys ?? [], fact.CompletedAtUtc, excerpt, cleared.Contains(name)));
-                }
+                var excerpt = Excerpt(output, name, names);
+                if (excerpt.Length == 0)
+                    excerpt = processOutputs.Select(process => Excerpt(process, name, names))
+                        .FirstOrDefault(value => value.Length > 0) ?? "";
+                found.Add(new EvidenceFailure(name, excerpt, cleared.Contains(name)));
             }
-            catch (JsonException exception)
-            {
-                throw new InvalidDataException("Batch gate failure ranking evidence is incomplete.", exception);
-            }
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidDataException("Batch gate failure ranking evidence is incomplete.", exception);
         }
         return found;
     }

@@ -8,6 +8,7 @@ import { LegacyTooltipDirective as TooltipDirective } from '../tooltip/legacy-to
  */
 @Component({
   selector: 'sui-studio-sidebar-header, app-studio-sidebar-header',
+  host: { '[attr.title]': 'null' },
   standalone: true,
   imports: [TooltipDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,

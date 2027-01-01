@@ -7,7 +7,7 @@ using Xunit;
 
 namespace TaskServer.Tests;
 
-public sealed partial class ModelCallEndpointTests
+public sealed partial class ModelCallOneShotEndpointTests : ModelCallEndpointTestBase
 {
     [Fact]
     public async Task One_shot_creation_links_only_after_registration_and_counts_responses_once()

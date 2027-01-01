@@ -18,12 +18,16 @@ describe('ExecutionAssignmentCardComponent', () => {
     fixture.detectChanges();
 
     const http = TestBed.inject(HttpTestingController);
-    http.expectOne('/api/projects/settings').flush({
+    http.expectOne('/api/projects/settings?project=Agent%20Studio').flush({
       'Agent Studio': { pickupMode: 'auto', executionLocation: 'local', localCodingAdmitted: false },
     });
     flushHostRegistryFailure(http);
     fixture.detectChanges();
 
+    const hostSelect = fixture.nativeElement.querySelector('#project-execution-host-select');
+    expect(hostSelect.querySelector('option:disabled').hasAttribute('title')).toBe(false);
+    expect(fixture.nativeElement.querySelector('#execution-unavailable-reasons').textContent)
+      .toContain('Local: Local coding is disabled');
     expect(fixture.nativeElement.querySelector('[data-testid="local-coding-disabled-warning"]')?.textContent)
       .toContain('Local coding is disabled');
     expect(fixture.nativeElement.querySelector('[data-testid="project-execution-probe"]')?.disabled).toBe(true);
@@ -42,7 +46,7 @@ describe('ExecutionAssignmentCardComponent', () => {
     fixture.detectChanges();
 
     const http = TestBed.inject(HttpTestingController);
-    http.expectOne('/api/projects/settings').flush({
+    http.expectOne('/api/projects/settings?project=Agent%20Studio').flush({
       'Agent Studio': { pickupMode: 'manual', executionLocation: 'local', integrationBranch: 'develop' },
     });
     flushHostRegistryFailure(http);
@@ -51,6 +55,7 @@ describe('ExecutionAssignmentCardComponent', () => {
       id: 'agent-runner-01', role: 'remote', serviceRole: 'coding', status: 'online',
     } as RemoteHost]);
 
+    fixture.componentRef.setInput('nextStep', 'Verify commands');
     fixture.componentInstance.assign('agent-runner-01');
     const request = http.expectOne('/api/projects/Agent%20Studio/execution-runner');
     expect(request.request.method).toBe('PUT');
@@ -60,7 +65,7 @@ describe('ExecutionAssignmentCardComponent', () => {
     expect(fixture.componentInstance.selectedHostId()).toBe('agent-runner-01');
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('[data-testid="project-execution-save-confirmation"]')?.textContent)
-      .toContain('Execution location saved.');
+      .toBe('Execution location saved. Next step: Verify commands.');
     flushRunnerInfrastructureFailures(http);
     http.verify();
   });
@@ -114,7 +119,7 @@ describe('ExecutionAssignmentCardComponent', () => {
     fixture.detectChanges();
 
     const http = TestBed.inject(HttpTestingController);
-    http.expectOne('/api/projects/settings').flush({
+    http.expectOne('/api/projects/settings?project=Agent%20Studio').flush({
       'Agent Studio': { pickupMode: 'auto', executionLocation: 'agent-runner-01', localCodingAdmitted: true },
     });
     flushHostRegistryFailure(http);
@@ -139,7 +144,7 @@ describe('ExecutionAssignmentCardComponent', () => {
     fixture.detectChanges();
 
     const http = TestBed.inject(HttpTestingController);
-    http.expectOne('/api/projects/settings').flush({
+    http.expectOne('/api/projects/settings?project=Agent%20Studio').flush({
       'Agent Studio': { pickupMode: 'auto', executionLocation: 'run-host-a', maxParallelism: 2 },
     });
     flushHostRegistryFailure(http);
@@ -217,7 +222,7 @@ describe('ExecutionAssignmentCardComponent', () => {
     fixture.detectChanges();
 
     const http = TestBed.inject(HttpTestingController);
-    http.expectOne('/api/projects/settings').flush({
+    http.expectOne('/api/projects/settings?project=Agent%20Studio').flush({
       'Agent Studio': { pickupMode: 'auto', executionLocation: 'agent-runner-01' },
     });
     flushHostRegistryFailure(http);
@@ -244,7 +249,7 @@ describe('ExecutionAssignmentCardComponent', () => {
       fixture.detectChanges();
 
       const http = TestBed.inject(HttpTestingController);
-      http.expectOne('/api/projects/settings').flush({
+      http.expectOne('/api/projects/settings?project=Agent%20Studio').flush({
         'Agent Studio': { pickupMode: 'auto', executionLocation: 'agent-runner-01', integrationBranch: 'main' },
       });
       flushHostRegistryFailure(http);
@@ -289,7 +294,7 @@ describe('ExecutionAssignmentCardComponent', () => {
     fixture.detectChanges();
 
     const http = TestBed.inject(HttpTestingController);
-    http.expectOne('/api/projects/settings').flush({
+    http.expectOne('/api/projects/settings?project=Agent%20Studio').flush({
       'Agent Studio': { pickupMode: 'auto', executionLocation: 'agent-runner-01' },
     });
     const clients = http.match('/api/clients');

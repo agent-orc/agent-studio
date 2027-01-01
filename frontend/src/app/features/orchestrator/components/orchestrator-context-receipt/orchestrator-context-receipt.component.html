@@ -30,7 +30,7 @@
           <p>Resolved on the execution checkout at {{ receipt().capturedAt }}.</p>
         </div>
         @if (receipt().receiptId; as receiptId) {
-          <code [title]="receiptId">{{ receiptId.slice(0, 16) }}</code>
+          <code tabindex="0" [appTooltip]="receiptId">{{ receiptId.slice(0, 16) }}</code>
         }
       </header>
 
@@ -47,13 +47,13 @@
                                       [compact]="true"
                                       [testId]="'orch-context-receipt-status-' + source.sourceId" />
               </div>
-              <code [title]="source.sourceId">{{ source.sourceId }}</code>
+              <code tabindex="0" [appTooltip]="source.sourceId">{{ source.sourceId }}</code>
               <div class="receipt__source-meta">
                 <span>{{ source.estimatedTokens }} tokens</span>
                 <span>{{ source.includedCharacters }} characters</span>
                 <span>{{ source.freshness }}</span>
                 @if (shortRevision(source.revision); as revision) {
-                  <span [title]="source.revision">revision {{ revision }}</span>
+                  <span [attr.tabindex]="source.revision ? 0 : null" [appTooltip]="source.revision ?? null">revision {{ revision }}</span>
                 }
               </div>
               @if (source.reason) {

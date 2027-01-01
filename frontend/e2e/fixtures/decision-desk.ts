@@ -21,7 +21,7 @@ export async function openDesk(page: Page, path = '/') {
     await expect(trigger).toBeVisible({ timeout: 120_000 });
     await trigger.press('Enter');
   }
-  await expect(page.getByRole('heading', { name: 'Decision Desk' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('heading', { name: /^Decisions$/ })).toBeVisible({ timeout: 30_000 });
 }
 
 export async function common(context: BrowserContext, item?: object, dossierOpen?: () => boolean) {
@@ -37,7 +37,7 @@ export async function common(context: BrowserContext, item?: object, dossierOpen
   await context.route('**/api/operator/attention', route => route.fulfill({
     json: { items: item ? [item] : [], count: item ? 1 : 0 },
   }));
-  await context.route('**/api/workbenches', route => route.fulfill({ json: { items: dossierOpen?.() ? [{
+  await context.route('**/api/workbenches*', route => route.fulfill({ json: { items: dossierOpen?.() ? [{
     projectName: PROJECT,
     workbench: { id: DOSSIER, title: 'Publication checklist', status: 'decision-pending', openDecisionCount: 1, updatedAtUtc: NOW },
   }] : [] } }));

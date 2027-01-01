@@ -1,0 +1,11 @@
+<div #host class="drawing" aria-hidden="true">
+  <div class="labels" #labels></div>
+  @if (hint(); as tip) {
+    <span class="tip" [style.left.px]="tip.x" [style.top.px]="tip.y">{{ tip.message }}</span>
+  }
+</div>
+@if (missing()) {
+  <p role="status">
+    WebGL is unavailable in this browser. You can still explore the files in the list.
+  </p>
+}

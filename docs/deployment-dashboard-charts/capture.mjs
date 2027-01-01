@@ -17,12 +17,12 @@ const VIEWS = ['figures', 'overview', 'flow', 'timeline', '3d'];
 const STATES = [
   ...VIEWS.map(v => ({ name: 'view-' + v, hash: v === 'flow' ? 's=2' : v === '3d' ? 'v3d=1' : '', sel: `section[data-view="${v}"]`, widths: [1440, 390] })),
   { name: 'dashboard', hash: '', sel: '#dd', widths: [1440, 390] },
-  { name: 'assessment-warden', hash: 'persona=operations-warden', sel: '#dd', clip: 1500, widths: [1440] },
-  { name: 'assessment-reliability', hash: 'persona=reliability-engineer', sel: '#dd', clip: 1500, widths: [1440] },
-  { name: 'assessment-rejected', hash: 'persona=rejected', sel: '#dd', clip: 620, widths: [1440] },
+  { name: 'assessment-warden', hash: 'team member=operations-warden', sel: '#dd', clip: 1500, widths: [1440] },
+  { name: 'assessment-reliability', hash: 'team member=reliability-engineer', sel: '#dd', clip: 1500, widths: [1440] },
+  { name: 'assessment-rejected', hash: 'team member=rejected', sel: '#dd', clip: 620, widths: [1440] },
   { name: 'crossfilter', hash: 'g=2&o=1&d=180&s=1', sel: '#dd', clip: 1700, widths: [1440], themes: ['light'] },
   { name: 'tenants', hash: 'split=1&e=3&t=2', sel: 'section[data-view="overview"]', widths: [1440], themes: ['light'] },
-  { name: 'installation', hash: 'set=installation&persona=operations-warden&d=180', sel: '#dd', clip: 1500, widths: [1440], themes: ['light'] },
+  { name: 'installation', hash: 'set=installation&team member=operations-warden&d=180', sel: '#dd', clip: 1500, widths: [1440], themes: ['light'] },
 ];
 const browser = await chromium.launch({ args: ['--disable-gpu'] });
 const frames = [], problems = [];

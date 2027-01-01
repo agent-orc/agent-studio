@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TestSupport;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -177,6 +178,7 @@ public sealed class TaskServerModelRouteAdmissionTests
             Assert.Equal(coding.Run!.RunId, codingReceipt.Assignment.AttemptId);
             Assert.Equal(coding.ModelSelection!.LedgerId, codingReceipt.Assignment.SelectionId);
 
+            var rejected = planFailure == HttpStatusCode.Forbidden;
             var lease = review.Lease!;
             var subject = review.Subject;
             var report = new ReviewReportRequest(lease.ExecutorId, lease.InstanceId, lease.LeaseId, lease.Fence,
@@ -189,9 +191,9 @@ public sealed class TaskServerModelRouteAdmissionTests
                     subject.ExpectedResultSha, new string('a', 40), clock.GetUtcNow().UtcDateTime.AddSeconds(-1),
                     clock.GetUtcNow().UtcDateTime, 1, null, new string('a', 64), new string('b', 64),
                     ExecutionKind: command.ExecutionKind, CliType: command.CliType,
-                    ModelSelection: command.ModelSelection! with { LedgerId = "unrelated-selection" })],
+                    ModelSelection: command.ModelSelection! with { LedgerId = "unrelated-selection" })
+                { ProviderCause = rejected ? ProviderCallCauses.OutputLimitReached : ProviderCallCauses.ProviderUnavailable }],
                 [], []);
-            var rejected = planFailure == HttpStatusCode.Forbidden;
             authority.ExecutionStatus = rejected ? HttpStatusCode.UnprocessableEntity : HttpStatusCode.ServiceUnavailable;
             await store.ReportReviewAsync(lease.AttemptId, report, "review", default);
             Assert.Single(authority.Executions);
@@ -208,7 +210,8 @@ public sealed class TaskServerModelRouteAdmissionTests
             await store.ReportReviewAsync(lease.AttemptId, report, "review", default);
             Assert.Equal(2, authority.Executions.Count);
             var reviewReceipt = authority.Executions[1];
-            Assert.True(reviewReceipt.ProviderFailure);
+            Assert.Equal(rejected ? (false, ProviderCallCauses.OutputLimitReached) : (true, ProviderCallCauses.ProviderUnavailable),
+                (reviewReceipt.ProviderFailure, reviewReceipt.Cause));
             Assert.Equal(command.ModelSelection.LedgerId, reviewReceipt.Assignment.SelectionId);
             Assert.Equal(command.StepId, reviewReceipt.Assignment.StepId);
             Assert.Equal(lease.AttemptId, reviewReceipt.Assignment.AttemptId);
@@ -264,11 +267,25 @@ public sealed class TaskServerModelRouteAdmissionTests
     public async Task Explicit_routing_refuses_invalid_authority_urls_at_startup(string? url)
     {
         using var temp = new TempDirectory();
-        using var authority = new Authority();
-        await using var factory = new TaskServerFactory(temp.Path, authority, new ManualTimeProvider(Start), "true", url);
-        var error = Assert.Throws<InvalidOperationException>(() => { _ = factory.Services; });
-        Assert.Contains("TaskServer:QuotaAdmissionBaseUrl", error.Message);
-        Assert.Equal(0, authority.IdentityReads);
+        // The in-process WebApplicationFactory can race application disposal
+        // against its own StartAsync when Program throws before app.StartAsync.
+        // Observe the executable's startup refusal directly.
+        Directory.CreateDirectory(temp.Path);
+        using var server = BuiltProcessLauncher.StartBuiltIn(
+            ProtocolTests.RepositoryRoot(), temp.Path, "task-server", "task-server.dll",
+            new Dictionary<string, string?>
+            {
+                ["STORE_PATH"] = temp.Path,
+                ["AUTH"] = "none",
+                ["TaskServer__ModelRouteAdmissionEnabled"] = "true",
+                ["TaskServer__QuotaAdmissionBaseUrl"] = url,
+            });
+        await server.WaitForExitAsync(TimeSpan.FromSeconds(30));
+        Assert.NotEqual(0, server.Process.ExitCode);
+        Assert.Contains("System.InvalidOperationException", server.ToString());
+        Assert.Contains("TaskServer:QuotaAdmissionBaseUrl", server.ToString());
+        // Model routing verification takes place only after store initialization.
+        Assert.False(File.Exists(Path.Combine(temp.Path, "task-server.db")));
     }
 
     [Fact]

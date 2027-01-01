@@ -235,7 +235,7 @@ test('branch source is visible and read-only in both themes', async ({ page }) =
 });
 
 test('project setting is legible in enabled and disabled states in both themes', async ({ page }) => {
-  await page.goto('/#/projects/demo/settings', { waitUntil: 'domcontentloaded' });
+  await page.goto('/#/projects/demo/settings/general', { waitUntil: 'domcontentloaded' });
   await dismissDevErrorDialog(page);
   const select = page.getByTestId('project-settings-wiki-source-select');
   await expect(select).toBeVisible({ timeout: 10_000 });
@@ -252,7 +252,7 @@ test('project setting is legible in enabled and disabled states in both themes',
     const descriptionColours = await sampleColours(page, '[data-testid="project-settings-wiki-source-description"]');
     expect(contrastRatio(descriptionColours.color, descriptionColours.bg), `${theme} Wiki source description contrast`)
       .toBeGreaterThanOrEqual(4.5);
-    const labelColours = await sampleColours(page, '[data-testid="project-settings-wiki-source-label"]');
+    const labelColours = await sampleColours(page, 'label[for="project-settings-wiki-source-select"]');
     expect(contrastRatio(labelColours.color, labelColours.bg), `${theme} Wiki source label contrast`)
       .toBeGreaterThanOrEqual(4.5);
     const selectColours = await sampleColours(page, '[data-testid="project-settings-wiki-source-select"]');

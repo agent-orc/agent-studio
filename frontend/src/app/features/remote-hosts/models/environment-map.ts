@@ -1,3 +1,4 @@
+import { gateWorkerReporting } from '../../../models/gate-worker.model';
 import type { PhysicalHostGroup } from './physical-host-group';
 import type { RemoteHost } from './remote-host.model';
 import type { CredentialInventory } from '../../credentials/credential-inventory.service';
@@ -134,8 +135,7 @@ export function buildEnvironmentMap(
         type: 'Git remote', health: group.roles.some(host => host.gitPushStatus === 'ready'
           || host.gitPushStatus === 'ready-no-workflow-scope') ? 'ok' : 'warn' });
   }
-  const healthyGateWorkers = (snapshot?.gateWorkers ?? []).filter(worker =>
-    Date.now() - new Date(worker.lastHeartbeat).getTime() < 120_000);
+  const healthyGateWorkers = (snapshot?.gateWorkers ?? []).filter(worker => gateWorkerReporting(worker.lastHeartbeat));
   for (const worker of snapshot?.gateWorkers ?? []) {
     const existing = machines.find(machine => machine.name === worker.name);
     const gateNode: EnvironmentNode = {

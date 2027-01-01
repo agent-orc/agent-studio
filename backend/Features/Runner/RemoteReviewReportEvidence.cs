@@ -68,6 +68,8 @@ internal static class RemoteReviewReportEvidence
             ? $"Suites ran: {string.Join(", ", suites.AttemptedSuites)}. "
                 + $"Suites selected but not started: {string.Join(", ", suites.SelectedSuites.Except(suites.AttemptedSuites))}. "
                 + $"Suites omitted: {string.Join(", ", suites.OmittedSuites)}. {string.Join(" ", suites.Reasons)}"
+                + (suites.OmittedBuilds is { Count: > 0 } builds
+                    ? $" Build commands omitted: {string.Join(" ", builds.Select(build => $"{build.Command}: {build.Reason}"))}" : "")
             : null;
         if (coverage is not null) text.AppendLine($"suiteCoverage: {Yaml(coverage)}");
         if (!string.IsNullOrWhiteSpace(request.FailureClassification))
@@ -204,10 +206,12 @@ internal static class RemoteReviewReportEvidence
             if (round.Rechecks.Count > 0)
             {
                 text.AppendLine();
-                text.AppendLine("| Prior finding ID | Disposition | Evidence |");
-                text.AppendLine("| --- | --- | --- |");
+                text.AppendLine("| Prior finding ID | Disposition | Evidence | Subject | Reason |");
+                text.AppendLine("| --- | --- | --- | --- | --- |");
+                var subjects = round.OpenFindings.ToDictionary(item => item.Id!, item => item.Subject);
                 foreach (var recheck in round.Rechecks)
-                    text.AppendLine($"| {Cell(recheck.Id)} | {Cell(recheck.Disposition)} | {Cell(recheck.Evidence ?? "")} |");
+                    text.AppendLine($"| {Cell(recheck.Id)} | {Cell(recheck.Disposition)} | {Cell(recheck.Evidence ?? "")} | " +
+                        $"{Cell(subjects.GetValueOrDefault(recheck.Id, ""))} | {Cell(recheck.Reason ?? "")} |");
             }
         }
 
@@ -249,6 +253,17 @@ internal static class RemoteReviewReportEvidence
                     $"{ArtifactLink("stderr", command.StderrSha256, artifactFiles)} | " +
                     $"{Cell(BaselineProvenance(command))} | {Cell(ResultProvenance(command))} |");
             }
+        }
+
+        if (request.Artifacts.FirstOrDefault(artifact => artifact.Name == Contract.ReviewArtifactNames.WorkerMemory
+                && artifact.ContentBase64 is not null) is { } workerMemory)
+        {
+            text.AppendLine();
+            text.AppendLine("## Worker memory limit");
+            text.AppendLine();
+            foreach (var line in Encoding.UTF8.GetString(Convert.FromBase64String(workerMemory.ContentBase64!))
+                         .Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                text.AppendLine($"- {Cell(line)}");
         }
 
         text.AppendLine();

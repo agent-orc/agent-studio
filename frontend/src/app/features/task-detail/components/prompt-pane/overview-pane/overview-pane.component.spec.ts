@@ -107,7 +107,8 @@ function baseJob(overrides: Partial<TaskInfo> = {}): TaskInfo {
   };
 }
 
-async function build(job: TaskInfo, agentWork: AgentWorkSummary | null = null) {
+/** Most cases read the Runs pane's sections; the Brief cases pass `brief` (AGT-5021). */
+async function build(job: TaskInfo, agentWork: AgentWorkSummary | null = null, section: 'brief' | 'runs' = 'runs') {
   TestBed.resetTestingModule();
   await TestBed.configureTestingModule({
     imports: [OverviewPaneComponent],
@@ -127,9 +128,8 @@ async function build(job: TaskInfo, agentWork: AgentWorkSummary | null = null) {
   }
   const fixture = TestBed.createComponent(OverviewPaneComponent);
   fixture.componentRef.setInput('job', job);
-  try { fixture.detectChanges(); } catch (e) {
-    console.warn('[smoke] OverviewPaneComponent initial render skipped:', (e as Error).message);
-  }
+  fixture.componentRef.setInput('section', section);
+  fixture.detectChanges();
   return fixture;
 }
 
@@ -180,69 +180,28 @@ describe('OverviewPaneComponent (smoke)', () => {
     expect(fixture.nativeElement.querySelector('[data-testid="overview-tokens"]')).toBeNull();
   });
 
-  it('status block: combines model selector and CLI into one Agent row', async () => {
-    const fixture = await build(baseJob({
-      cliType: 'claude',
-      model: 'claude-opus-4-8',
-    }));
+  it('status block: leaves the agent row to the deck (AGT-5021)', async () => {
+    const fixture = await build(baseJob({ cliType: 'claude', model: 'claude-opus-4-8' }), null, 'brief');
     const host = fixture.nativeElement as HTMLElement;
-    const labels = Array.from(host.querySelectorAll<HTMLElement>('[data-testid="overview-status"] .ov-label'))
-      .map(el => el.textContent?.trim());
+    expect(host.querySelector('[data-testid="overview-status"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="overview-agent"]')).toBeNull();
+    expect(host.querySelector('[data-testid="overview-pipeline"]')).toBeNull();
+  });
 
-    expect(labels).toContain('Agent');
-    expect(labels).not.toContain('Owner');
-    expect(labels).not.toContain('Model');
-    expect(labels).not.toContain('CLI');
-    expect(host.querySelector('[data-testid="overview-agent-cli"]')?.textContent).toContain('Claude Code');
+  it('runs section: leaves the title block and status to the Brief pane (AGT-5021)', async () => {
+    const host = (await build(baseJob())).nativeElement as HTMLElement;
+    expect(host.querySelector('[data-testid="overview-title-block"]')).toBeNull();
+    expect(host.querySelector('[data-testid="overview-status"]')).toBeNull();
   });
 
   it('omits timestamps and owner until a new card has those facts', async () => {
-    const fixture = await build(baseJob({ createdAt: '', lastActivity: '', ownerClientId: null }));
+    const fixture = await build(baseJob({ createdAt: '', lastActivity: '', ownerClientId: null }), null, 'brief');
     const labels = Array.from((fixture.nativeElement as HTMLElement)
       .querySelectorAll<HTMLElement>('[data-testid="overview-status"] .ov-label'))
       .map(el => el.textContent?.trim());
     expect(labels).not.toContain('Last Activity');
     expect(labels).not.toContain('Created');
     expect(labels).not.toContain('Owner');
-  });
-
-  it.each([TaskState.Completed, TaskState.Archive])(
-    'status block: keeps the agent selection read-only in terminal state %s',
-    async (state) => {
-      const fixture = await build(baseJob({
-        state,
-        cliType: 'codex',
-        model: 'gpt-5.6-sol',
-        thinkingLevel: 'high',
-      }));
-      const trigger = fixture.nativeElement.querySelector(
-        '[data-testid="overview-agent"] [data-testid="chat-compose-model"]',
-      ) as HTMLButtonElement;
-
-      expect(trigger).not.toBeNull();
-      expect(trigger.disabled).toBe(true);
-      trigger.click();
-      fixture.detectChanges();
-      expect(
-        fixture.nativeElement.querySelector(
-          '[data-testid="overview-agent"] [data-testid="chat-model-picker"]',
-        ),
-      ).toBeNull();
-    },
-  );
-
-  it('status block: keeps the agent selection editable before delivery', async () => {
-    const fixture = await build(baseJob({
-      state: TaskState.Ready,
-      cliType: 'codex',
-      model: 'gpt-5.6-sol',
-      thinkingLevel: 'high',
-    }));
-    const trigger = fixture.nativeElement.querySelector(
-      '[data-testid="overview-agent"] [data-testid="chat-compose-model"]',
-    ) as HTMLButtonElement;
-
-    expect(trigger.disabled).toBe(false);
   });
 
   it('pipeline block: hides pending step switches once the task reaches human review', async () => {
@@ -305,6 +264,16 @@ describe('OverviewPaneComponent (smoke)', () => {
     const row = fixture.componentInstance.pipelineRows()[0];
     expect(row.concernTooltip?.title).toBe('Reissue open-items check · Escalation reason');
     expect(row.concernTooltip?.body).toContain('missing browser evidence');
+  });
+
+  it('runs section: a pipeline reply without its catalogue renders no rows instead of failing (AGT-5021)', async () => {
+    const fixture = await build(baseJob({ state: '3-progress' }));
+    TestBed.inject(TaskPipelinePollService).pipeline.set(
+      { execution: null, executions: [], config: {}, cost: emptyCost() } as unknown as TaskPipelineResponse);
+    fixture.detectChanges();
+
+    expect(() => fixture.componentInstance.pipelineRows()).not.toThrow();
+    expect(fixture.componentInstance.pipelineRows()).toEqual([]);
   });
 
   it('runs section: a recorded run renders count + total duration (folded out of Tokens), Tokens stays hidden', async () => {
@@ -1358,7 +1327,7 @@ describe('OverviewPaneComponent (smoke)', () => {
     };
     TestBed.inject(TaskPipelinePollService).pipeline.set(pipe);
     fixture.componentRef.setInput('runOutcome', {
-      kind: 'task-state', status: 'succeeded', emoji: '🟢', label: 'Pipeline completed',
+      kind: 'task-state', status: 'succeeded', label: 'Pipeline completed',
       detail: 'The task is delivered.', duration: null, signals: [],
     });
     try { fixture.detectChanges(); } catch { /* ignore */ }
@@ -1780,7 +1749,7 @@ describe('OverviewPaneComponent (smoke)', () => {
 
   it('pipeline block: a failed CORE step that still claims a success verdict drops the contradictory badge (ASS-2)', async () => {
     // Bug ASS-2: a legacy on-disk record persisted the CORE step with
-    // status='failed' (red ❌ icon) AND verdict='success' (green SUCCESS badge)
+    // status='failed' (red failed icon) AND verdict='success' (green SUCCESS badge)
     // at once. The status is authoritative, so the success badge is suppressed
     // and the row tells one story.
     const fixture = await build(baseJob({ state: '3-progress' }));
@@ -1809,7 +1778,7 @@ describe('OverviewPaneComponent (smoke)', () => {
     const core = c.pipelineRows().find(r => r.id === 'core-agent-run')!;
     // Icon stays Failed; the contradictory success verdict is reconciled away.
     expect(core.status).toBe('failed');
-    expect(c.stepStatusIcon(core.status)).toBe('❌');
+    expect(c.stepStatusIcon(core.status)).toBe('alert-triangle');
     expect(core.verdict).toBeNull();
 
     // And the DOM carries no SUCCESS badge on the core row.
@@ -1902,7 +1871,7 @@ describe('OverviewPaneComponent (smoke)', () => {
     };
     TestBed.inject(TaskPipelinePollService).pipeline.set(pipe);
     fixture.componentRef.setInput('runOutcome', {
-      kind: 'problem', status: 'failed', emoji: '🔴', label: 'Watchdog timeout',
+      kind: 'problem', status: 'failed', label: 'Watchdog timeout',
       detail: 'The run will finalize as failed.', duration: null,
       signals: [],
     });
@@ -2402,23 +2371,20 @@ describe('OverviewPaneComponent (smoke)', () => {
   // asserted here, because the pane composing it correctly is the pane's own
   // contract; the block's internals live in its own spec.
   it('keeps overview content on reusable left-aligned measures', async () => {
+    const brief = (await build(baseJob(), null, 'brief')).nativeElement as HTMLElement;
+    const title = brief.querySelector('[data-testid="overview-title-block"]');
+    const status = brief.querySelector('[data-testid="overview-status"]');
+    expect(title?.classList.contains('studio-measure')).toBe(true);
+    expect(title?.classList.contains('studio-measure--prose')).toBe(true);
+    expect(status?.classList.contains('studio-measure--tabular')).toBe(true);
+
     const fixture = await build(baseJob());
     TestBed.inject(TaskPipelinePollService).pipeline.set(agentPipeline());
     fixture.detectChanges();
     await fixture.whenStable();
-
     const host = fixture.nativeElement as HTMLElement;
-    const title = host.querySelector('[data-testid="overview-title-block"]');
-    const status = host.querySelector('[data-testid="overview-status"]');
-    const agent = host.querySelector('[data-testid="overview-agent"]');
     const pipeline = host.querySelector('[data-testid="overview-pipeline"]');
     const consumption = host.querySelector('[data-testid="overview-consumption"]');
-
-    expect(title?.classList.contains('studio-measure')).toBe(true);
-    expect(title?.classList.contains('studio-measure--prose')).toBe(true);
-    expect(status?.classList.contains('studio-measure--tabular')).toBe(true);
-    expect(agent?.closest('[data-testid="overview-status"]')).toBe(status);
-    expect(agent?.classList.contains('studio-measure--tabular')).toBe(false);
     expect(pipeline?.closest('[data-testid="overview-consumption"]')).toBe(consumption);
     expect(pipeline?.classList.contains('studio-measure--tabular-compact')).toBe(false);
     expect(consumption?.classList.contains('studio-measure--tabular-compact')).toBe(true);

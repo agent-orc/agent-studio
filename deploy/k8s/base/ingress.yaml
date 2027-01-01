@@ -1,0 +1,72 @@
+# Replaces the Compose edge (Caddy). Like Caddyfile.private and
+# Caddyfile.public, API, hub, federation, workload issuer and health requests
+# go to the API and everything else to the frontend. /healthz is matched exactly, so
+# /healthz/drain and the loopback-only probes stay internal. The overlays set
+# the ingress class, hostname and TLS secret; the controller and its TLS and
+# header policy are cluster-scoped operator steps (k3s-install.md).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: studio
+  annotations:
+    agent-studio/compose-services: edge
+spec:
+  ingressClassName: studio-edge
+  tls:
+    - hosts: [studio.example.test]
+      secretName: studio-tls
+  rules:
+    - host: studio.example.test
+      http:
+        paths:
+          - path: /healthz
+            pathType: Exact
+            backend:
+              service:
+                name: api
+                port:
+                  name: http
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: api
+                port:
+                  name: http
+          - path: /hubs
+            pathType: Prefix
+            backend:
+              service:
+                name: api
+                port:
+                  name: http
+          - path: /.well-known/agent-studio
+            pathType: Prefix
+            backend:
+              service:
+                name: api
+                port:
+                  name: http
+          # Workload identity issuer of the Studio (STUDIO_WORKLOAD_ISSUER_PATH
+          # is empty in the Compose default).
+          - path: /.well-known/openid-configuration
+            pathType: Exact
+            backend:
+              service:
+                name: api
+                port:
+                  name: http
+          - path: /jwks.json
+            pathType: Exact
+            backend:
+              service:
+                name: api
+                port:
+                  name: http
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  name: http

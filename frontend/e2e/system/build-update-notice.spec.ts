@@ -28,7 +28,7 @@ test('a stale Studio tab shows one reload notice without blocking the board', as
   await expect(notice).toHaveCount(1);
   await expect(page.getByTestId('build-update-reload')).toBeVisible();
   await expect(page.getByTestId('notification-stack')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Refresh project list' })).toBeVisible();
+  await page.getByRole('button', { name: 'New card' }).click({ trial: true });
 
   const results = process.env.JOB_RESULTS_DIR;
   if (results) {

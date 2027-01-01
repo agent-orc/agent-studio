@@ -1,4 +1,6 @@
 using AgentStudio.CliHosting;
+using CodingAgentRunner;
+using CodingAgentRunner.Abstractions;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -159,13 +161,88 @@ public sealed class TaskCleanContextStoreTests : IDisposable
     }
 
     [Fact]
-    public void Atomic_native_refresh_detaches_hard_links_until_drained_rebind_converges_all_consumers()
+    public void Car_review_lease_releases_its_seed_link_before_the_agent_starts()
+    {
+        var source = Path.Combine(NewUserHome(), ".codex");
+        var auth = Path.Combine(source, "auth.json");
+        Write(auth, "{}");
+        var runner = new CliRunner(new CliOptions { CodexPath = "fixture" });
+        using var review = runner.Get("codex").AcquireCleanContext(source);
+        var link = Path.Combine(review.TempHome, "auth.json");
+        if (OperatingSystem.IsLinux())
+        {
+            Assert.Equal(0, Stat(-100, auth, 0, 4, out var seeded));
+            Assert.Equal(2u, seeded.Links);
+        }
+        TaskCleanContextStore.BindCodexCredential(source, review.TempHome);
+        Assert.Equal(auth, new FileInfo(link).LinkTarget);
+        AssertSingleLink(auth);
+    }
+
+    [Fact]
+    public void Codex_replaces_a_legacy_hard_link_and_shares_an_atomic_refresh_through_any_home()
+    {
+        var userHome = NewUserHome();
+        var canonical = Path.Combine(userHome, ".codex", "auth.json");
+        Write(canonical, "initial");
+        using var first = TaskCleanContextStore.Acquire("codex", "first", userHome, StoreRoot);
+        var old = Path.Combine(first.HomePath, "auth.json");
+        File.Delete(old);
+        TaskCleanContextStore.CreateHardLink(canonical, old);
+        using var reopened = TaskCleanContextStore.Acquire("codex", "first", userHome, StoreRoot);
+        using var second = TaskCleanContextStore.Acquire("codex", "second", userHome, StoreRoot);
+        using var probe = TaskCleanContextStore.Acquire("codex", "probe", userHome, StoreRoot);
+        foreach (var lease in new[] { reopened, second, probe })
+            Assert.Equal(canonical, new FileInfo(Path.Combine(lease.HomePath, "auth.json")).LinkTarget);
+        AssertSingleLink(canonical);
+        var target = File.ResolveLinkTarget(old, true)!.FullName;
+        Write(target + ".next", "renewed");
+        File.Move(target + ".next", target, overwrite: true);
+        Assert.Equal("renewed", File.ReadAllText(canonical));
+        Assert.Equal("renewed", File.ReadAllText(Path.Combine(second.HomePath, "auth.json")));
+    }
+
+    private static void AssertSingleLink(string path)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        // Linux statx with AT_FDCWD and STATX_NLINK reports the source inode's link count.
+        Assert.Equal(0, Stat(-100, path, 0, 4, out var metadata));
+        Assert.Equal(1u, metadata.Links);
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit, Size = 256)]
+    private struct StatMetadata
+    {
+        [System.Runtime.InteropServices.FieldOffset(16)] public uint Links;
+    }
+
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "statx")]
+    private static extern int Stat(int directory, string path, int flags, uint mask, out StatMetadata result);
+
+    [Fact]
+    public void Codex_link_failure_names_the_link_and_keeps_the_credential_intact()
+    {
+        var userHome = NewUserHome();
+        var canonical = Path.Combine(userHome, ".codex", "auth.json");
+        Write(canonical, "fixture");
+        using var lease = TaskCleanContextStore.Acquire("codex", "blocked", userHome, StoreRoot);
+        var destination = Path.Combine(lease.HomePath, "auth.json");
+        File.Delete(destination);
+        Directory.CreateDirectory(destination);
+        var error = Assert.Throws<IOException>(() =>
+            TaskCleanContextStore.Acquire("codex", "blocked", userHome, StoreRoot));
+        Assert.Contains("auth.json symbolic link", error.Message);
+        Assert.Equal("fixture", File.ReadAllText(canonical));
+    }
+
+    [Fact]
+    public void Atomic_native_refresh_reaches_all_open_homes_before_drained_rebind()
     {
         var userHome = NewUserHome();
         var canonical = Path.Combine(userHome, ".codex", "auth.json");
         Write(canonical, "old-auth");
         var homes = new List<string>();
-        for (var index = 0; index < 62; index++)
+        for (var index = 0; index < 3; index++)
         {
             using var lease = TaskCleanContextStore.Acquire("codex", $"task-{index}", userHome, StoreRoot);
             homes.Add(lease.HomePath);
@@ -173,13 +250,13 @@ public sealed class TaskCleanContextStoreTests : IDisposable
         var replacement = canonical + ".next";
         Write(replacement, "new-auth");
         File.Move(replacement, canonical, overwrite: true);
-        Assert.Contains(homes, home => File.ReadAllText(Path.Combine(home, "auth.json")) != "new-auth");
+        Assert.All(homes, home => Assert.Equal("new-auth", File.ReadAllText(Path.Combine(home, "auth.json"))));
 
         Assert.Throws<InvalidOperationException>(() => TaskCleanContextStore.RebindProviderCredential(
             "codex", userHome, StoreRoot, () => false));
         var result = TaskCleanContextStore.RebindProviderCredential(
             "codex", userHome, StoreRoot, () => true);
-        Assert.Equal(62, result);
+        Assert.Equal(3, result);
         Assert.All(homes, home => Assert.Equal("new-auth", File.ReadAllText(Path.Combine(home, "auth.json"))));
     }
 

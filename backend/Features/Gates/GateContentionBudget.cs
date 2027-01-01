@@ -14,13 +14,14 @@ public sealed record GateResourceEvidence(
     double? AverageExternalCpuPercent = null)
 {
     public long PeakProcessTreeRssBytes { get; init; }
+    public string? PeakMemoryMeasure { get; init; }
 }
 
 public sealed record GateBudgetExtensionEvidence(long OriginalLimitMs, long EffectiveLimitMs, string Reason, GateResourceEvidence Resources);
 
 /// <summary>One allowance shared by every verification command in a gate run.</summary>
 /// <remarks>Parallel test shards (AGT-3232) read and extend it concurrently.</remarks>
-internal sealed class GateContentionBudget(TimeSpan originalLimit)
+internal sealed class GateContentionBudget(TimeSpan originalLimit, GateRunDeadline? deadline = null)
 {
     private readonly object _sync = new();
     private TimeSpan _limit = originalLimit;
@@ -28,9 +29,14 @@ internal sealed class GateContentionBudget(TimeSpan originalLimit)
     private GateBudgetExtensionEvidence? _extension;
 
     internal GateStageContext? Stages { get; init; }
+    internal bool AllowExtension { get; init; } = true;
+    /// <summary>AGT-5317: receives the granted extension so the run deadline moves with it.</summary>
+    internal Action<TimeSpan>? Extended { get; init; }
 
     internal TimeSpan OriginalLimit { get; } = originalLimit;
     internal TimeSpan Limit { get { lock (_sync) return _limit; } }
+    internal TimeSpan Consumed(TimeSpan commandElapsed) => deadline?.Elapsed ?? commandElapsed;
+    internal TimeSpan Remaining(TimeSpan commandElapsed) => deadline?.Remaining ?? Limit - commandElapsed;
     internal bool FailedTestsObserved
     {
         get { lock (_sync) return _failedTestsObserved; }
@@ -42,10 +48,12 @@ internal sealed class GateContentionBudget(TimeSpan originalLimit)
     {
         lock (_sync)
         {
-            if (!ShouldExtend(resources, failedTests || _failedTestsObserved, _extension is not null)) return false;
-            _limit += TimeSpan.FromMilliseconds(Math.Min(OriginalLimit.TotalMilliseconds * .5, 900_000));
+            if (!AllowExtension || !ShouldExtend(resources, failedTests || _failedTestsObserved, _extension is not null)) return false;
+            var by = TimeSpan.FromMilliseconds(Math.Min(OriginalLimit.TotalMilliseconds * .5, 900_000));
+            _limit += by;
             _extension = new((long)OriginalLimit.TotalMilliseconds, (long)_limit.TotalMilliseconds,
                 "host-cpu>=90%; external-cpu>=25%; sustained>=60s; process-tree-progress", resources);
+            Extended?.Invoke(by);
             return true;
         }
     }

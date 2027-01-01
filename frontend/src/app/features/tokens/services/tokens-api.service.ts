@@ -7,7 +7,7 @@ import type {
   TokenTimeline,
   WorkspaceExpensiveJobsResponse,
 } from '../models/tokens.model';
-import type { UsageLedgerScope } from '../../usage-cockpit';
+import type { UsageLedgerScope } from '../../../core/navigation/usage-ledger-hash';
 import type { SubscriptionWeek } from '../models/subscription-week.model';
 
 export interface CliWindowAttribution {

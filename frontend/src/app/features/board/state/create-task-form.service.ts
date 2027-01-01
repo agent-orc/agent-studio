@@ -50,6 +50,7 @@ export class CreateTaskFormService {
   newTitle = '';
   newWatchPath = '';
   newAgent: CliType = 'claude';
+  readonly newShortVersion = signal('');
   newSummary = '';
   newPrompt = '';
   newTargetState: string = TaskState.Preparation;
@@ -148,11 +149,9 @@ export class CreateTaskFormService {
   }
 
   /**
-   * Project-UXUI panel "Create follow-up" / per-row "Task" action.
-   * Pre-fills the dialog with a prompt body composed from a council
-   * note or design overview, plus a panel-supplied title.
+   * Project panels supply the title and prompt. The operator reviews both before submitting.
    */
-  openUxuiFollowUp(
+  openProjectFollowUp(
     event: { projectName: string; prefill: string; title: string },
     watchPaths: readonly WatchPathEntry[],
   ): void {
@@ -299,6 +298,7 @@ export class CreateTaskFormService {
    */
   openPromotePlanning(payload: PromoteToCodingResponse, attachments: PendingAttachment[]): void {
     this.newTitle = payload.title;
+    this.newShortVersion.set('');
     this.newSummary = payload.summary ?? '';
     this.newPrompt = payload.promptMarkdown;
     this.newWatchPath = payload.watchPath;
@@ -417,6 +417,7 @@ export class CreateTaskFormService {
     this.defaultsPending.set(false);
     this.defaultsError.set(null);
     this.newTitle = '';
+    this.newShortVersion.set('');
     this.newSummary = '';
     this.newPrompt = '';
     this.newAgent = 'claude';
@@ -472,6 +473,7 @@ export class CreateTaskFormService {
       title,
       watchPath,
       agent: this.newCliType(),
+      shortVersion: this.newShortVersion().trim() || undefined,
       summary: this.newSummary || undefined,
       promptMarkdown: initialPrompt,
       targetState: this.newTargetState,

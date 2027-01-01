@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
-import { Observable, filter, map, switchMap, take, tap, timer, timeout } from 'rxjs';
+import { Observable, exhaustMap, filter, map, take, tap, timer, timeout } from 'rxjs';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import {
   providerAuthBadgesForSnapshot,
@@ -108,7 +108,7 @@ export class ProviderAuthStatusService implements OnDestroy {
   waitForRenewalCompletion(operationId: string, timeoutMs = 75_000, sshTarget?: string): Observable<'complete' | 'recovery-required'> {
     if (!this.http) throw new Error('Provider renewal verification requires the Studio HTTP client.');
     return timer(0, 2_000).pipe(
-      switchMap(() => this.http!.get<{ step: string }>(
+      exhaustMap(() => this.http!.get<{ step: string }>(
         `/api/v1/management/remote-hosts/provider-auth-renewals/${encodeURIComponent(operationId)}` +
         (sshTarget ? `?sshTarget=${encodeURIComponent(sshTarget)}` : ''))),
       map(receipt => receipt.step),
@@ -128,11 +128,12 @@ export class ProviderAuthStatusService implements OnDestroy {
     hostId: string,
     provider: DeviceLoginProvider,
     targetRunnerId?: string | null,
+    codexEntryId?: number,
   ): Observable<DeviceLoginStartResponse> {
     if (!this.http) throw new Error('Device sign-in requires the Studio HTTP client.');
     return this.http.post<DeviceLoginStartResponse>(
       '/api/v1/management/device-logins',
-      { hostId, provider, targetRunnerId: targetRunnerId || null },
+      { hostId, provider, targetRunnerId: targetRunnerId || null, ...(codexEntryId === undefined ? {} : { codexEntryId }) },
     );
   }
 
@@ -212,7 +213,7 @@ export class ProviderAuthStatusService implements OnDestroy {
     const baseline = baselineAdvertisedAt ? Date.parse(baselineAdvertisedAt) : Number.NEGATIVE_INFINITY;
     const normalizedAliases = new Set(aliases.filter(Boolean).map(alias => alias.toLowerCase()));
     return timer(0, 2_000).pipe(
-      switchMap(() => this.http!.get<TaskServerRunnerCapabilitySnapshot[]>('/api/v1/management/remote-hosts')),
+      exhaustMap(() => this.http!.get<TaskServerRunnerCapabilitySnapshot[]>('/api/v1/management/remote-hosts')),
       tap(snapshots => this.ingest(snapshots ?? [])),
       map(() => this.statuses().find(status =>
         status.provider === provider

@@ -1,0 +1,20 @@
+{
+  "contextKey": "workbench:AGT/AGT-W3492",
+  "encodedKey": "workbench~3AAGT~2FAGT-W3492",
+  "kind": "workbench",
+  "projectId": "AGT",
+  "createdAt": "2026-12-09T08:00:00Z",
+  "updatedAt": "2026-12-09T08:12:00Z",
+  "sessionId": "session-fixture-0001",
+  "model": "claude-opus-5-5",
+  "bootedAt": "2026-12-09T08:00:05Z",
+  "bootPromptPreview": "Dossier context for AGT-W3492",
+  "bootReplyPreview": "Ready.",
+  "cumulativeInputTokens": 4200,
+  "cumulativeOutputTokens": 310,
+  "cumulativeCacheReadTokens": 1200,
+  "cumulativeCacheCreationTokens": 0,
+  "calls": 2,
+  "lastUsedAt": "2026-12-09T08:12:00Z",
+  "workbenchKey": "AGT-W3492"
+}

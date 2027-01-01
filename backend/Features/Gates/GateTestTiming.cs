@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Xml;
@@ -47,6 +48,11 @@ internal sealed class GateTestTiming
     private readonly List<GateSlowTest> _slowest = [];
     private readonly Dictionary<string, double> _classDurations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _failureMessages = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _failureDetails = new(StringComparer.Ordinal);
+    internal IReadOnlyDictionary<string, string> FailureDetails
+    {
+        get { lock (_sync) return new Dictionary<string, string>(_failureDetails, StringComparer.Ordinal); }
+    }
     private readonly SortedSet<string> _failedTests = new(StringComparer.Ordinal);
     private readonly SortedSet<string> _classes = new(StringComparer.Ordinal);
     private GateTestCounts? _counts;
@@ -106,12 +112,14 @@ internal sealed class GateTestTiming
         @"^\s*[✓✔√×❯]\s+(?<name>.+?)\s+(?<value>[\d.,]+)\s*(?<unit>ms|s)\s*$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
+    internal static string StripAnsi(string output) => Ansi.Replace(output, string.Empty);
+
     internal static bool HasFailedTests(string output)
-        => output.Split('\n').Any(line => Red.IsMatch(Ansi.Replace(line.TrimEnd('\r'), "")));
+        => output.Split('\n').Any(line => Red.IsMatch(StripAnsi(line.TrimEnd('\r'))));
 
     internal void Observe(string line)
     {
-        line = Ansi.Replace(line, "");
+        line = StripAnsi(line);
         lock (_sync)
         {
             _failed |= Red.IsMatch(line);
@@ -133,7 +141,45 @@ internal sealed class GateTestTiming
         }
     }
 
-    internal void ReadTrx(string path)
+    internal FullCheckReport? CollectReports(string directory, string prefix, string? suite)
+    {
+        var cases = new List<FullCheckCase>();
+        var missing = true;
+        var incomplete = false;
+        try
+        {
+            foreach (var path in Directory.EnumerateFiles(directory, prefix + "*.trx", SearchOption.TopDirectoryOnly))
+            {
+                missing = false;
+                try
+                {
+                    var document = ReadTrx(path);
+                    if (suite is null) continue;
+                    if (document is null) incomplete = true;
+                    else cases.AddRange(FullCheckReport.Trx(document));
+                }
+                catch (Exception ex) when (FullCheckReport.Unreadable(ex))
+                {
+                    incomplete = true;
+                    SilentCatch.Note(ex, "GateTestTiming: unavailable test observations");
+                }
+                finally
+                {
+                    try { File.Delete(path); }
+                    catch (Exception ex) { SilentCatch.Note(ex, "GateTestTiming: test report cleanup"); }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SilentCatch.Note(ex, "GateTestTiming: report enumeration");
+            incomplete = true;
+        }
+        if (suite is null) return null;
+        return missing || incomplete ? new(suite, null) : FullCheckReport.Pack(suite, cases);
+    }
+
+    internal XDocument? ReadTrx(string path)
     {
         try
         {
@@ -165,8 +211,18 @@ internal sealed class GateTestTiming
                     if (failed)
                     {
                         _failedTests.Add(name);
-                        var message = result.Descendants().FirstOrDefault(element => element.Name.LocalName == "Message")?.Value;
+                        var error = result.Descendants().FirstOrDefault(element => element.Name.LocalName == "ErrorInfo");
+                        var message = error?.Elements().FirstOrDefault(element => element.Name.LocalName == "Message")?.Value
+                            ?? result.Descendants().FirstOrDefault(element => element.Name.LocalName == "Message")?.Value;
+                        var stack = error?.Elements().FirstOrDefault(element => element.Name.LocalName == "StackTrace")?.Value;
                         if (!string.IsNullOrWhiteSpace(message)) _failureMessages.TryAdd(name, message.Split('\n')[0].Trim());
+                        if (!string.IsNullOrWhiteSpace(message) || !string.IsNullOrWhiteSpace(stack))
+                        {
+                            var detail = LimitDiagnostic(message?.Trim() ?? "", 2048);
+                            if (!string.IsNullOrWhiteSpace(stack))
+                                detail += "\nStack trace:\n" + LimitDiagnostic(string.Join('\n', stack.Trim().Split('\n').Take(5)), 2048);
+                            _failureDetails.TryAdd(name, detail);
+                        }
                     }
                     counts = counts.Add(failed ? new(1, 0, 1, 0)
                         : string.Equals(outcome, "Passed", StringComparison.OrdinalIgnoreCase) ? new(1, 1, 0, 0)
@@ -183,12 +239,17 @@ internal sealed class GateTestTiming
                 }
                 _counts = counts;
             }
+            return document;
         }
         catch (Exception ex) when (ex is IOException or XmlException or UnauthorizedAccessException)
         {
             SilentCatch.Note(ex, "GateTestTiming: incomplete test report; console timings retained");
+            return null;
         }
     }
+
+    private static string LimitDiagnostic(string text, int limit)
+        => text.Length <= limit ? text : text[..limit] + " [truncated]";
 
     private void Add(GateSlowTest test)
     {

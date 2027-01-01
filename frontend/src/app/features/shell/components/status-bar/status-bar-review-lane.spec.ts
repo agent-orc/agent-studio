@@ -14,7 +14,7 @@ function card(id: string, liveStatus: Partial<TaskLiveStatus> | null = null): Ta
 }
 
 describe('summarizeStatusBarReviewLane', () => {
-  it('does not count unclassified Post Processing cards as review waits', () => {
+  it('does not count unclassified Auto review cards as review waits', () => {
     const lane = summarizeStatusBarReviewLane(Array.from({ length: 10 }, (_, i) => card(`DEMO-${i}`)));
     expect(lane).toEqual({ total: 10, reviewing: 0, waiting: 0, stalled: 0, integration: 0 });
   });
@@ -33,10 +33,10 @@ describe('summarizeStatusBarReviewLane', () => {
     const unclassified = lane.total - lane.reviewing - lane.waiting - lane.stalled - lane.integration;
     expect(lane.reviewing + lane.waiting + lane.stalled + lane.integration + unclassified).toBe(lane.total);
     expect(describeStatusBarReviewLane(lane)).toBe(
-      'Post Processing holds 7 cards: 1 waiting for review, 2 under review, 1 stalled, operator decision needed, 1 waiting for integration, 2 in post-processing.');
+      'Auto review holds 7 cards: 1 waiting for review, 2 under review, 1 stalled, operator decision needed, 1 waiting for integration, 2 in post-processing.');
   });
 
   it('describes an empty lane', () => {
-    expect(describeStatusBarReviewLane(summarizeStatusBarReviewLane([]))).toBe('Post Processing is empty.');
+    expect(describeStatusBarReviewLane(summarizeStatusBarReviewLane([]))).toBe('Auto review is empty.');
   });
 });

@@ -7,8 +7,9 @@
     @if (notice.path) {
       <p class="checkout-notice__path">Checkout path <code data-testid="server-checkout-path">{{ notice.path }}</code></p>
     }
-    @if (notice.canStart) {
-      <button type="button" class="checkout-notice__action" [class.checkout-notice__action--primary]="!compact()" data-testid="server-checkout-create"
+    @if (notice.canStart || notice.state === 'running') {
+      <button type="button" class="btn" [class.btn--primary]="!compact()" data-testid="server-checkout-create"
+              [appPendingButton]="notice.state === 'running'" pendingLabel="Creating checkout…"
               (click)="create($event)">{{ notice.state === 'failed' ? 'Try again' : 'Create server checkout' }}</button>
     }
   </div>

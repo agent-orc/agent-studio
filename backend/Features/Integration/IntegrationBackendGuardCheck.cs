@@ -29,7 +29,7 @@ internal static class IntegrationBackendGuardCheck
 
     /// <summary>The scanner step with the resources of the declared command for its test project.</summary>
     internal static VerifyCommand Bound(VerifyPlan? plan)
-        => plan is null ? Command : Command with { Stage = DeterministicTestScope.DotNetProjectCommand(plan, Project, null)?.Stage };
+        => plan is null ? Command : Command with { Stage = DeterministicTestScope.DotNetProjectStage(plan, Project) };
 
     internal static bool IsEnabled(IConfiguration? configuration)
         => configuration?.GetValue<bool>(ConfigKey) == true;

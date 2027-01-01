@@ -1,0 +1,30 @@
+@use '../../../../styles/work-panel' as work;
+
+:host { display: block; min-width: 0; }
+
+.bench { @include work.view; }
+
+.bench__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--studio-spacing-3);
+}
+
+.bench__title { margin: 0; color: var(--studio-fg-strong); font-size: var(--studio-font-size-2xl); font-weight: 700; }
+.bench__meta { @include work.panel-sub; margin-top: var(--studio-spacing-1); }
+.bench__refresh { @include work.button; border-radius: var(--studio-radius-sm); }
+.bench__refresh:disabled { cursor: progress; opacity: 0.6; }
+
+.bench__hint { margin: 0; color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
+.bench__error { margin: 0; color: var(--studio-state-danger); font-size: var(--studio-font-size-sm); }
+
+.bench__empty { @include work.panel; align-items: center; text-align: center; }
+.bench__empty-title { @include work.panel-title; }
+
+.bench__tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+  gap: var(--studio-spacing-4);
+}

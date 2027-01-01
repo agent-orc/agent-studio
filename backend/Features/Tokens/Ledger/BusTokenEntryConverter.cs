@@ -35,6 +35,8 @@ internal static class BusTokenEntryConverter
                 ThinkingLevel = t.ThinkingLevel,
                 CliType = t.CliType,
                 Host = t.Host,
+                FirstEventAt = t.FirstEventAt,
+                FirstTextAt = t.FirstTextAt,
                 InputIncludesCached = t.InputIncludesCached,
                 UsageNormalization = t.UsageNormalization,
                 PinnedModel = t.PinnedModel,

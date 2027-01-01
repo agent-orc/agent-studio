@@ -9,7 +9,7 @@ internal sealed partial class DecisionDeskReadModel
     private DecisionDeskDetail? ReadSettledNative(HttpContext context, DecisionDeskQuery query, ProjectRecord project)
     {
         var card = scanner.FindJob(query.SubjectKey, project.StorageLocation);
-        if (card is not { Fixture: false, State: TaskStates.Completed, Decision: { } decision }
+        if (card is not { Fixture: false, Decision: { } decision } || card.State is not (TaskStates.Completed or TaskStates.Archive)
             || !TaskKinds.IsDecision(card.Kind) || DecisionStatuses.IsOpen(decision.Status)
             || !string.Equals(OperatorDecisionFacts.CardKey(card), query.SubjectKey, StringComparison.OrdinalIgnoreCase)
             || query.OccurrenceId != OperatorDecisionFacts.DecisionCardOccurrence(card, Math.Max(0, decision.History.Count - 1)))
@@ -38,10 +38,12 @@ internal sealed partial class DecisionDeskReadModel
             ? [new("decide", new("Decision card", TaskUrl(project, card, "decision")))] : [];
         var waits = VisibleWaits(context, project, (decision.Dependants ?? []).Concat(decision.AppliesTo ?? []));
         var historical = (decision.History ?? []).LastOrDefault(entry => entry.Status == DecisionStatuses.Decided);
-        var choice = decision.ChosenOptionId is { Length: > 0 } chosen
-            ? new DeskChoice([chosen], Text(decision.Rationale), decision.DecidedBy, decision.DecidedAt)
-            : historical?.OptionId is { } prior
-                ? new DeskChoice([prior], Text(historical.Rationale), historical.Actor, historical.At)
+        var choice = decision.OwnAnswer || decision.ChosenOptionId is { Length: > 0 }
+            ? new DeskChoice(decision.OwnAnswer ? [] : [decision.ChosenOptionId!], Text(decision.Rationale),
+                decision.DecidedBy, decision.DecidedAt) { OwnAnswer = decision.OwnAnswer }
+            : historical is { OwnAnswer: true } or { OptionId: not null }
+                ? new DeskChoice(historical.OwnAnswer ? [] : [historical.OptionId!], Text(historical.Rationale),
+                    historical.Actor, historical.At) { OwnAnswer = historical.OwnAnswer }
                 : null;
         if (!pending && choice is not null && historical is { } recorded)
         {
@@ -60,7 +62,7 @@ internal sealed partial class DecisionDeskReadModel
         var due = decision.DueDate is { } dueDate
             ? new DateTimeOffset(DateTime.SpecifyKind(dueDate, DateTimeKind.Utc)) : (DateTimeOffset?)null;
         var overdue = due < clock.GetUtcNow();
-        return new(item.Id, "card", item.CardKey!, project.Id, Revision(item.Id, revision, waits, overdue),
+        return new(item.Id, "card", item.CardKey!, project.Id, Revision(item.Id, revision, waits.Select(wait => new { wait.Key, wait.Link }), overdue),
             card.Title, owner, decision.Question, Text(card.CreatedBy),
             pending ? overdue ? "The decision is overdue." : "The decision is open." : "A choice was recorded.",
             item.ObservedAt, DeskEvidence<IReadOnlyList<DeskWait>>.Known(waits),
@@ -73,11 +75,12 @@ internal sealed partial class DecisionDeskReadModel
             DueState = !pending ? "decided" : due is null ? "unscheduled" : overdue ? "overdue" : "scheduled",
             DecisionKind = "single",
             RequiredDecider = decision.Decider,
+            AcceptsOwnAnswer = actions.Count > 0,
             CardRevision = revision,
         };
     }
 
-    private DecisionDeskDetail? ReadDossier(HttpContext context, DecisionDeskQuery query, ProjectRecord project,
+    private DecisionDeskDetail? ReadDossier(AccessViewer viewer, DecisionDeskQuery query, ProjectRecord project,
         WorkbenchDocument? document = null)
     {
         document ??= docs.ReadDecisionWorkbench(project, query.SubjectKey);
@@ -110,17 +113,20 @@ internal sealed partial class DecisionDeskReadModel
             ? DeskEvidence<DeskRecommendation>.Known(new(advised.Id, Text(FirstText(
                 element?.QuerySelector("[data-recommendation-reason], .consequence")?.TextContent, advised.Consequences)), owner))
             : DeskEvidence<DeskRecommendation>.Unavailable();
-        var choice = response is not null && (receipt?.State == "succeeded" || point?.Decided == true)
+        // An answer recorded in the Dossier closes its question, also while the Dossier itself still waits.
+        var recorded = receipt is null && response is { SelectedOptionIds.Count: > 0 };
+        var choice = response is not null && (recorded || receipt?.State == "succeeded" || point?.Decided == true)
             ? new DeskChoice(response.SelectedOptionIds, Text(response.Comment), receipt?.ConfirmedBy,
                 ParseDate(receipt?.DecidedAt ?? receipt?.ConfirmedAt))
             {
-                Effect = receipt?.Outcome == "record-only" ? "recorded" : receipt?.Action,
+                Effect = recorded || receipt?.Outcome == "record-only" ? "recorded" : receipt?.Action,
                 EffectReason = receipt?.Failure,
+                OwnAnswer = response.OwnAnswer,
             } : null;
         var pending = workbench.OpenDecisionCount > 0 && point?.Decided != true && choice is null;
-        IReadOnlyList<DeskAction> actions = pending && receipt?.State is not ("pending" or "failed") && Allows(context, project.Id, IamPermissions.ProjectDocsWrite)
+        IReadOnlyList<DeskAction> actions = pending && receipt?.State is not ("pending" or "failed") && Allows(viewer, project.Id, IamPermissions.ProjectDocsWrite)
             ? [new("decide-in-dossier", owner)] : [];
-        var waits = VisibleWaits(context, project, workbench.LinkedTaskKeys.Concat(workbench.RelatedTaskKeys)
+        var waits = VisibleWaits(viewer, project, workbench.LinkedTaskKeys.Concat(workbench.RelatedTaskKeys)
             .Concat(workbench.ImplementationTaskKeys));
         return new(query.OccurrenceId, "dossier", workbench.Id, project.Id, revision, workbench.Title, owner,
             question, Text(workbench.EditedBy), pending ? "The Dossier is waiting for a decision." : "The Dossier records this decision.",
@@ -133,12 +139,58 @@ internal sealed partial class DecisionDeskReadModel
             DecisionKind = point?.Kind ?? response?.Kind,
             DossierRevision = document.Revision,
             DossierFingerprint = document.Fingerprint,
+            AcceptsOwnAnswer = actions.Count > 0 && point is not null && point.Kind != "confirm",
             DossierResponses = actions.Count > 0 ? workbench.RecordedResponses : null,
             DueState = !pending ? "decided" : workbench.ReviewDue ? "review-due" : "pending",
             DecisionPoints = point is null && open.Length > 0
                 ? open.Select(candidate => new DeskDecisionPoint(candidate.Id,
                     DossierOccurrence(workbench.Id, candidate.Id), Question(candidate))).ToArray() : null,
         };
+    }
+
+    /// <summary>
+    /// The open questions of one project's Dossiers that this caller can answer,
+    /// one per decision point. Null when the project's documents cannot be read;
+    /// a single unreadable Dossier lands in <paramref name="unreadable"/>. A GET passes
+    /// <paramref name="published"/> to read the published Wiki snapshot without Git.
+    /// </summary>
+    internal IReadOnlyList<(WorkbenchListItem Workbench, DecisionDeskDetail Detail)>? OpenDossierQuestions(
+        AccessViewer viewer, ProjectRecord project, ICollection<string> unreadable, CancellationToken ct,
+        bool published = false)
+    {
+        Func<string, WorkbenchDocument?> read = id => docs.ReadDecisionWorkbench(project, id);
+        WorkbenchCatalogue? catalogue;
+        if (published)
+        {
+            if (docs.PublishedDecisionWorkbenches(project) is not { } snapshot) return null;
+            (catalogue, read) = snapshot;
+        }
+        else
+        {
+            catalogue = docs.ListDecisionWorkbenches(project);
+        }
+        if (catalogue is null) return null;
+        var questions = new List<(WorkbenchListItem, DecisionDeskDetail)>();
+        foreach (var workbench in catalogue.Items.Where(item => item.Status == "decision-pending" && item.OpenDecisionCount > 0))
+        {
+            ct.ThrowIfCancellationRequested();
+            var document = read(workbench.Id);
+            if (document is null)
+            {
+                unreadable.Add(workbench.Id);
+                continue;
+            }
+            var points = WorkbenchDecisionPointCounter.Points(document.Html, includeDecided: false);
+            IEnumerable<string?> pointIds = points.Count == 0 ? [null] : points.Select(point => point.Id);
+            foreach (var pointId in pointIds)
+            {
+                var detail = ReadDossier(viewer, new(DossierOccurrence(workbench.Id, pointId), "dossier", workbench.Id,
+                    project.Id, DecisionId: pointId), project, document);
+                if (detail is { DueState: "pending" or "review-due", PermittedActions.Count: > 0 })
+                    questions.Add((workbench, detail));
+            }
+        }
+        return questions;
     }
 
     private static string? Question(WorkbenchDecisionPoint point) => FirstText(

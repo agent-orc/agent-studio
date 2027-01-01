@@ -1,24 +1,25 @@
-<header class="desk-head">
-  <h1 #pageHeading tabindex="-1">Decision Desk</h1>
-  @if (allowed()) {
+@if (!allowed()) {
+  <p class="desk-state" role="status">You do not have access to the Decision Desk.</p>
+} @else {
+  <div class="desk-head">
     <div class="desk-tools">
       <button type="button" class="btn" (click)="refresh()">Refresh</button>
       <button type="button" class="btn" (click)="openShortcuts.emit()">Attention shortcuts</button>
       <button type="button" class="btn" (click)="openStandingGrants.emit()">Standing grants</button>
     </div>
-  }
-</header>
-@if (!allowed()) {
-  <p class="desk-state" role="status">You do not have access to the Decision Desk.</p>
-} @else {
-  <div class="desk-views">
-    <sui-segmented-control ariaLabel="Decision Desk views" [options]="views()" [value]="view()" (valueChange)="view.set($event)" />
   </div>
-  @if (view() === 'answered') {
+  @if (pinnedTeamEntries().length && view() === 'open') {
+    <app-team-decision-list class="desk-history" title="Pinned team decisions" [entries]="pinnedTeamEntries()" [read]="teamRead" (decided)="refresh()" />
+  }
+  @if (view() === 'changes') {
+    <app-change-decision-list class="desk-history"
+      [entries]="lists.changes.hasValue() ? lists.changes.value() : null" [failed]="!!lists.changes.error()" (retry)="lists.changes.reload()" />
+  }
+  @else if (view() === 'answered') {
     <section class="desk-history" aria-labelledby="desk-answered">
       <h2 id="desk-answered">Answered decisions</h2>
       @if (receiptLoading()) { <p role="status">Loading receipt…</p> } @if (receiptError(); as message) { <p role="alert">{{ message }}</p> }
-      @defer (on immediate) { <app-decision-history [reload]="retry()" [opened]="openedReceipt()" [linkTemplate]="evidenceLink" (emptyChange)="journalEmpty.set($event)" /> }
+      @defer (on immediate) { <app-decision-history [entries]="lists.logEntries()" [error]="!!lists.log.error()" (retry)="lists.log.reload()" [opened]="openedReceipt()" [linkTemplate]="evidenceLink" (emptyChange)="journalEmpty.set($event)" /> }
       @if (history(); as entries) {
         @for (entry of entries; track entry.project + ':' + entry.occurrenceId) {
           @if (value(entry.recordedChoice); as choice) {
@@ -56,46 +57,26 @@
         <p role="status">Checking recorded outcomes…</p>
       }
     </section>
+    <section class="desk-history" aria-label="Team decisions">
+      <button type="button" class="disclosure" [attr.aria-expanded]="teamOpen()" aria-controls="desk-team-changes"
+        (click)="teamOpen.set(!teamOpen())"><app-disclosure-marker [open]="teamOpen()" /> Team changes</button>
+      <div id="desk-team-changes" [hidden]="!teamOpen()">
+        <app-team-decision-list title="Team changes" [entries]="teamEntries()" [read]="teamRead" (decided)="refresh()" />
+      </div>
+    </section>
   } @else {
     @if (!attention.complete()) {
       <p class="desk-coverage" role="status">{{ attention.coverageLabel() }}. {{ attention.coverageDetail() }}.</p>
     }
     @defer (when batchable() || batchPending()) { <app-decision-batch [rows]="queue()" (settled)="refresh()" (kept)="batchPending.set($event)" /> }
     <div class="desk-grid">
-      <aside class="desk-queue" aria-label="Decision queue ordered by impact">
-        @if (queue().length) {
-          <div class="desk-index">
-            <div class="queue-head"><h2>Decision queue</h2><span class="muted">By impact</span></div>
-            <ul class="queue-list">
-              @for (row of queue(); track row.item.id) {
-                <li>
-                  <button type="button" class="queue-row" data-testid="decision-queue-row"
-                          [attr.aria-current]="selectedId() === row.item.id ? 'true' : null"
-                          aria-keyshortcuts="ArrowUp ArrowDown Home End"
-                          [attr.tabindex]="selectedId() === row.item.id ? 0 : -1"
-                          (keydown)="onQueueKey($event, row.item.id)" (click)="select(row.item.id)">
-                    <span class="queue-label">
-                      <strong>{{ row.title }}</strong>
-                      <small>{{ row.spec.label }} @if (row.item.project) { · {{ row.item.project }} }</small>
-                    </span>
-                    @if (row.blocked; as blocked) {
-                      <span class="queue-impact"><strong>{{ blocked }}</strong><small>{{ blocked === 1 ? 'card' : 'cards' }}</small></span>
-                    }
-                  </button>
-                </li>
-              }
-            </ul>
-          </div>
-          <label class="desk-picker">
-            <span>Decision queue <small>By impact</small></span>
-            <select data-testid="decision-mobile-selector" (change)="select($any($event.target).value)">
-              @for (row of queue(); track row.item.id) {
-                <option [value]="row.item.id" [selected]="selectedId() === row.item.id">{{ row.title }}</option>
-              }
-            </select>
-          </label>
-        }
-      </aside>
+      <app-decision-waiting-list [panels]="panels()" [read]="panelsRead()" [decisions]="visibleDecisions()" [selectedId]="selectedId()"
+        (inspectRequested)="inspect($event)" (selectionRequested)="select($event)"
+        (roundRequested)="round.set($event)" (acceptRequested)="accepting.set($event)" />
+      @defer (when accepting()) { @if (accepting(); as rows) { <app-decision-owner-confirm [rows]="rows" (dismissed)="accepting.set(null)" (settled)="refresh()" /> } }
+      @if (round(); as row) {
+        <app-decision-round [row]="row" [current]="roundCurrent()" (dismissed)="round.set(null)" (settled)="refresh()" />
+      }
       @if (selected(); as row) {
         @let data = detail();
         <article class="desk-sheet" [class.desk-sheet--enrollment]="!!row.item.enrollmentRequest" aria-labelledby="desk-question">
@@ -113,11 +94,22 @@
             </label>
           }
           <h2 #questionHeading id="desk-question" data-testid="decision-question" tabindex="-1">{{ data?.question || row.title }}</h2>
+          @if (row.item.decisionId; as decisionId) { <a [href]="'#/decisions/' + decisionId">Decision trail · {{ decisionId }}</a> }
           @if (row.item.enrollmentRequest; as request) {
-            <app-decision-enrollment [request]="request" [reason]="row.item.reason" [actionLabel]="ownerLabel()" (review)="goToOwner(row)" />
+            <app-decision-enrollment [request]="request" [reason]="row.item.plainReason ?? row.item.reason" [actionLabel]="ownerLabel()" (review)="goToOwner(row)" />
+          } @else if (row.item.pendingRelease; as release) {
+            <app-pending-release [item]="row.item" [release]="release" (released)="refresh()" />
+          } @else if (row.item.teamStandstill) {
+            <p class="question-context question-context--lines">{{ row.item.reason }}</p>
+            <div class="sheet-actions"><button type="button" class="btn" data-testid="decision-owner-action" (click)="goToOwner(row)">{{ ownerLabel() }}</button></div>
           } @else if (data) {
-            <p class="question-context">{{ data.whyNow }}</p>
-            @if (data.personStep; as step) {
+            @if (!approvalId()) {
+              <p class="question-context">{{ data.plainReason ?? data.whyNow }}</p>
+              <app-technical-details class="question-details" [stored]="data.whyNow" [shown]="data.plainReason" />
+            }
+            @if (approvalId(); as approval) {
+              <app-approval-decision [approvalId]="approval" [headline]="false" (decided)="refresh()" />
+            } @else if (data.personStep; as step) {
               <app-person-required-step [step]="step" (recheck)="refresh()" />
             } @else {
               <section class="desk-recommendation" aria-labelledby="desk-recommendation">
@@ -126,7 +118,7 @@
                   <h3 id="desk-recommendation">Recommendation</h3>
                   @if (recommendation(); as advice) {
                     <strong>{{ recommendedLabel() || advice.optionId }}</strong>
-                    <p>{{ value(advice.reason) || advice.reason.explanation || 'Recommendation reason unavailable.' }}</p>
+                    <p>{{ plain(value(advice.reason)) || advice.reason.explanation || 'Recommendation reason unavailable.' }}</p>
                   } @else {
                     <p>{{ data.recommendation.explanation || 'No recommendation recorded.' }}</p>
                   }
@@ -166,7 +158,8 @@
                 @defer (on immediate) {
                   @for (key of [actionKey()]; track key) {
                     <app-decision-action #decisionAction [detail]="data" [linkTemplate]="evidenceLink"
-                      (finished)="actionFinished($event)" (refreshRequested)="refresh()" />
+                      (finished)="actionFinished($event)" (refreshRequested)="refresh()"
+                      [loadingAll]="allEntries()" (allRequested)="allEntries.set(true)" />
                     @if (!decisionAction.mode()) {
                       <h3 id="desk-choices">Available choices</h3>
                       <ul class="choice-list" data-testid="decision-options">
@@ -199,7 +192,8 @@
               </section>
             }
             @if (data.delivery; as delivery) {
-              <app-decision-detail [delivery]="delivery" [linkTemplate]="evidenceLink" />
+              <app-decision-detail [delivery]="delivery" [linkTemplate]="evidenceLink" [loadingAll]="allEntries()"
+                (allRequested)="allEntries.set(true)" />
             }
             <section class="sheet-section evidence-section">
               <button type="button" class="disclosure" [attr.aria-expanded]="evidenceOpen()" aria-controls="desk-evidence"
@@ -214,21 +208,22 @@
                     <li><ng-container *ngTemplateOutlet="evidenceLink; context: { $implicit: advice.provenance, label: 'Recommendation source' }" /></li>
                   }
                 </ul>
+                <app-decision-list-count [shown]="data.evidence.length" [total]="data.delivery?.totals?.evidence" noun="source documents"
+                  [loading]="allEntries()" (allRequested)="allEntries.set(true)" />
               </div>
             </section>
           } @else if (current()?.state === 'denied') {
             <p role="status">You do not have access to this decision’s evidence.</p>
           } @else if (current()?.state === 'unavailable') {
             <p role="status">Decision evidence is unavailable. Refresh to check whether this decision is still open.</p>
-          } @else {
-            <p role="status">Loading decision evidence…</p>
-          }
+          } @else { <p role="status">Loading decision evidence…</p> }
         </article>
       } @else {
         <p class="desk-state" role="status">
           @if (attention.decisionsPending()) { Loading decisions… }
           @else if (attention.decisionsDenied()) { Access to open decisions was denied. }
           @else if (attention.decisionCoverageIncomplete()) { Open decisions are unavailable. Refresh to try again. }
+          @else if (pinnedTeamEntries().length) { Choose a pinned decision above. }
           @else { No open decisions. }
         </p>
       }
@@ -236,18 +231,23 @@
         <button type="button" class="disclosure" data-testid="decision-notices-toggle" [attr.aria-expanded]="noticesOpen()"
                 aria-controls="desk-notices" (click)="noticesOpen.set(!noticesOpen())">
           <app-disclosure-marker [open]="noticesOpen()" />
-          Notices <sui-count-badge variant="pane-tab" [value]="notices().length" />
-          <span class="muted">No decision needed</span>
+          Notices <sui-count-badge variant="pane-tab" [value]="attention.noticesRead.loadedAt() === null ? null : notices().length" />
+          @if (attention.noticesRead.loadedAt() !== null) { <span class="muted">No decision needed</span> }
         </button>
-        <ul id="desk-notices" class="notice-list" [hidden]="!noticesOpen()">
-          @for (row of notices(); track row.item.id) {
-            <li>
-              <strong>{{ row.title }}</strong>
-              <p>{{ row.item.reason }}</p>
-              <button type="button" class="btn" (click)="openOwner.emit(row)">{{ actionLabel(row.item, row.spec) }}</button>
-            </li>
-          } @empty { <li>No current notices.</li> }
-        </ul>
+        <div id="desk-notices" [hidden]="!noticesOpen()">
+        <app-first-load [read]="attention.noticesRead" kind="list" label="notices">
+          <ul class="notice-list">
+            @for (row of notices(); track row.item.id) {
+              <li>
+                <strong>{{ row.title }}</strong>
+                <p>{{ row.item.plainReason ?? row.item.reason }}</p>
+                <app-technical-details [stored]="row.item.reason" [shown]="row.item.plainReason" />
+                <button type="button" class="btn" (click)="openOwner.emit(row)">{{ actionLabel(row.item, row.spec) }}</button>
+              </li>
+            } @empty { <li>No current notices.</li> }
+          </ul>
+        </app-first-load>
+        </div>
       </section>
     </div>
   }

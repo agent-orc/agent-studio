@@ -5,6 +5,38 @@ namespace AgentRunner.Tests;
 
 public sealed class ExecutionOutcomeAdapterTests
 {
+    [Fact]
+    public void Skill_budget_failure_blocks_delivery_without_rewriting_provider_output()
+    {
+        var facts = new ExecutionRawFacts("attempt", ExecutionAttemptKind.Coding,
+            StdOut: "[[TASK_DONE]]", ExitCode: 0, SkillDeliveryFailure: RunSkillSelection.Overflow);
+
+        var decision = ExecutionOutcomeAdapter.Classify(facts);
+
+        Assert.Equal(ExecutionOutcomeKind.ExplicitAgentBlocker, decision.Outcome);
+        Assert.Equal(RunSkillSelection.Overflow, decision.Detail);
+        Assert.Equal("[[TASK_DONE]]", decision.RawFacts.StdOut);
+    }
+
+    [Theory]
+    [InlineData(ExecutionAttemptKind.Coding, true, ExecutionOutcomeKind.ExplicitAgentBlocker)]
+    [InlineData(ExecutionAttemptKind.Coding, false, ExecutionOutcomeKind.SuccessfulCompletion)]
+    [InlineData(ExecutionAttemptKind.Review, true, null)]
+    public void Workflow_delivery_fact_is_optional_and_coding_owned(
+        ExecutionAttemptKind kind, bool blocked, ExecutionOutcomeKind? expected)
+    {
+        const string reason = "Workflow delivery blocked for .github/workflows/ci.yml. Owner step required.";
+        var facts = new ExecutionRawFacts("attempt", kind, StdOut: "[[TASK_DONE]]", ExitCode: 0,
+            WorkflowDeliveryFailure: blocked ? reason : null);
+        var wire = System.Text.Json.JsonSerializer.Serialize(facts);
+        var restored = System.Text.Json.JsonSerializer.Deserialize<ExecutionRawFacts>(wire)!;
+        var decision = ExecutionOutcomeAdapter.Classify(restored);
+        Assert.Equal(blocked ? reason : null, restored.WorkflowDeliveryFailure);
+        Assert.Equal(expected ?? ExecutionOutcomeAdapter.Classify(facts with { WorkflowDeliveryFailure = null }).Outcome, decision.Outcome);
+        if (kind == ExecutionAttemptKind.Coding && blocked)
+            Assert.Equal(reason, decision.Detail);
+    }
+
     [Theory]
     [InlineData(true, ExecutionOutcomeKind.ProviderSignInExpired)]
     [InlineData(false, ExecutionOutcomeKind.InvalidSession)]

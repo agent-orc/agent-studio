@@ -142,6 +142,35 @@ public class TaskQueryEngineTests : IDisposable
     public void FromQuery_TreatsAreaAsAnAnalysisParameter() =>
         Assert.True(Query("area=observation").IsActive);
 
+    [Fact]
+    public void Execute_RegexTimeoutRejectsTheQueryWithoutPartialResults()
+    {
+        var fast = Job("fast", TaskStates.Ready, "aaa");
+        var slow = Job("slow", TaskStates.Ready, new string('a', 1000) + "!");
+        var pattern = Uri.EscapeDataString("^(a+)+$");
+
+        var response = TaskQueryEngine.Execute([fast, slow], Query($"q={pattern}&regex=true&in=title"));
+
+        Assert.Contains("timed out", response.Error, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(response.Items);
+        Assert.Equal(0, response.Total);
+    }
+
+    [Fact]
+    public void Execute_LiteralMetacharactersAndNoMatchingStateReturnAccurateTotals()
+    {
+        const string literal = "C++ [a.*] & #1";
+        var job = Job("literal", TaskStates.Ready, literal);
+        var search = $"q={Uri.EscapeDataString(literal)}&in=title&fields=id";
+        Assert.Equal(["literal"], Ids(TaskQueryEngine.Execute([job], Query(search))));
+
+        var response = TaskQueryEngine.Execute([job], Query($"{search}&state={TaskStates.Archive}&aggregate=state"));
+        Assert.Null(response.Error);
+        Assert.Empty(response.Items);
+        Assert.Equal(0, response.Total);
+        Assert.Empty(response.Aggregates!["state"]);
+    }
+
     private static List<object?> Ids(TaskQueryResponse response) =>
         [.. response.Items
             .Cast<Dictionary<string, object?>>()

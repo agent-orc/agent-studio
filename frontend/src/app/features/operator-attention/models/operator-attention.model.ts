@@ -1,6 +1,7 @@
 import type { RunnerEnrollmentRequest } from '../../access';
 import { laneName } from '../../../models/lane-presentation';
 import { TaskState } from '../../../models/task.model';
+import type { TeamStandstill } from '../../../models/team-standstill.model';
 
 /** One open fact of the operator decision stream (`GET /api/operator/attention`). */
 export interface OperatorAttentionItem {
@@ -8,6 +9,7 @@ export interface OperatorAttentionItem {
   id: string;
   type: string;
   isDecision?: boolean;
+  decisionId?: string | null;
   canDismiss?: boolean;
   project: string | null;
   cardKey: string | null;
@@ -15,11 +17,49 @@ export interface OperatorAttentionItem {
   dossierId?: string | null;
   cards: string[];
   reason: string;
+  /** AGT-5405: the reason for a person who does not know the code. Older servers do not send it. */
+  plainReason?: string;
   observedAt: string;
   suggestedOperations: string[];
   enrollmentRequest?: RunnerEnrollmentRequest | null;
   ownerOptions?: { id: string; label: string; recommended: boolean }[] | null;
   evidence?: { label: string; href: string }[];
+  /** AGT-5018: a Human review occurrence of a concept card waiting for its concept review. */
+  conceptReview?: boolean;
+  /** AGT-5229: the kind of step a held chain head needs. */
+  stepCategory?: 'credential-or-login' | 'permission' | 'decision' | 'export-or-data' | 'other' | null;
+  /** AGT-5389: what a missing release holds back. */
+  pendingRelease?: PendingRelease | null;
+  /** AGT-5391: why members of a team stand still. */
+  teamStandstill?: TeamStandstill | null;
+  /** AGT-5490: why a finished, integrated card waits for the Owner; only the Owner receives it. */
+  ownerAcceptance?: OwnerAcceptance | null;
+}
+
+/** One reason sentence for a card that only the Owner may accept. It grants nothing: the acceptance route decides. */
+interface OwnerAcceptance {
+  codes: string[];
+  sentence: string;
+  /** False while the card has an open question; then its row only opens the card. */
+  selectable: boolean;
+  shortVersion?: string | null;
+  /** A green full check that contains the delivery and ended after its review. */
+  laterCheck?: { sentence: string; runId: string; tipSha: string; finishedAtUtc: string; href: string } | null;
+}
+
+/** A finished card that is not released, and the cards waiting for it. The counts include cards the reader cannot see. */
+export interface PendingRelease {
+  jobId: string;
+  watchPath: string;
+  summary?: string | null;
+  waitingCards: { key: string; title: string; project: string; state: string; waitingSince: string; freed: boolean }[];
+  waitingCount: number;
+  /** Cards that wait for nothing but this release. */
+  freedCount: number;
+  readyCount: number;
+  canRelease: boolean;
+  /** AGT-5469: why the green deploy policy holds the release; absent while the project setting is off. */
+  policyHold?: string | null;
 }
 
 export interface OperatorAttentionResponse {
@@ -33,20 +73,21 @@ export interface OperatorAttentionResponse {
 export function isAttentionDecision(item: OperatorAttentionItem): boolean {
   return item.isDecision ?? (Boolean(item.ownerOptions?.length) || [
     'human-review.ready', 'escalation.opened', 'decision-card.opened', 'dossier.decision-open',
-    'runner-enrollment.pending', 'operator-approval.pending', 'elevation.rate-ended', 'audit.alert', 'push.blocked', 'batch.record-unreadable',
+    'runner-enrollment.pending', 'operator-approval.pending', 'elevation.rate-ended', 'audit.alert', 'push.blocked', 'batch.record-unreadable', 'release.pending',
+    'provider.sign-in-required', 'team-rights.ending', 'team-standstill',
   ].includes(item.type));
 }
 
 /** The decision-event classes of the operator stream, in the order the list shows them. */
 export type AttentionClass =
-  | 'incident' | 'decision' | 'dossier' | 'escalation' | 'human-review' | 'push-blocked' | 'gate-host' | 'post-merge'
+  | 'incident' | 'decision' | 'concept-review' | 'dossier' | 'escalation' | 'human-review' | 'push-blocked' | 'gate-host' | 'post-merge'
   | 'approval' | 'host-enrollment' | 'red-develop' | 'overlap' | 'elevation' | 'integration-hold'
   | 'batch' | 'batch-record' | 'push'
-  | 'capacity' | 'quota'
-  | 'host' | 'disk' | 'review-host' | 'installation' | 'other';
+  | 'release' | 'chain-head' | 'capacity' | 'quota'
+  | 'sign-in' | 'team-rights' | 'team-standstill' | 'host' | 'disk' | 'review-host' | 'installation' | 'page-speed' | 'other';
 
 /** Where a row's primary action leads. */
-export type AttentionTarget = 'card' | 'operations' | 'dossiers' | 'backups' | 'credentials' | 'batch-gate' | 'cli-usage' | 'hosts' | 'activity' | 'access';
+export type AttentionTarget = 'card' | 'operations' | 'dossiers' | 'backups' | 'credentials' | 'batch-gate' | 'cli-usage' | 'hosts' | 'activity' | 'access' | 'release' | 'team' | 'page-speed';
 
 export interface AttentionClassSpec {
   readonly key: AttentionClass;
@@ -58,9 +99,17 @@ export interface AttentionClassSpec {
 const CLASSES: readonly AttentionClassSpec[] = [
   { key: 'host-enrollment', label: 'Host enrollment', action: 'Review enrollment', target: 'access' },
   { key: 'approval', label: 'Operator approvals', action: 'Review approval', target: 'access' },
+  // AGT-5480: only the Owner can sign in to a provider again; the row opens the first machine it names.
+  { key: 'sign-in', label: 'Provider sign-in', action: 'Open host', target: 'hosts' },
   { key: 'elevation', label: 'Elevated access', action: 'Review elevated sessions', target: 'access' },
+  // AGT-5391: members work no more because their permission ended or their sessions fail.
+  { key: 'team-standstill', label: 'Team', action: 'Open team page', target: 'team' },
+  // AGT-5466: the dated rights of a team end within three days.
+  { key: 'team-rights', label: 'Team rights', action: 'Open team page', target: 'team' },
   { key: 'incident', label: 'Environment incidents', action: 'Open incident card', target: 'card' },
   { key: 'decision', label: 'Decision cards', action: 'Decide', target: 'card' },
+  // AGT-5018 (owner decision E3): a finished concept card waits here, never in Escalated.
+  { key: 'concept-review', label: 'Concept review', action: 'Review concept', target: 'card' },
   { key: 'dossier', label: 'Documents', action: 'Open documents', target: 'dossiers' },
   { key: 'escalation', label: laneName(TaskState.Escalated), action: 'Open card', target: 'card' },
   { key: 'human-review', label: laneName(TaskState.HumanReview), action: 'Review', target: 'card' },
@@ -76,12 +125,18 @@ const CLASSES: readonly AttentionClassSpec[] = [
   { key: 'batch', label: 'Batch needs attention', action: 'Open batch panel', target: 'batch-gate' },
   { key: 'batch-record', label: 'Batch record unreadable', action: 'Open batch gate', target: 'batch-gate' },
   { key: 'push', label: 'Overdue pending push', action: 'Open batch gate', target: 'batch-gate' },
+  // AGT-5389: a finished card without its explicit release holds back other cards.
+  { key: 'release', label: 'Pending releases', action: 'Review release', target: 'release' },
+  // AGT-5229: an escalated or parked card has held Ready cards for over 24 hours; the head needs a step.
+  { key: 'chain-head', label: 'Ready cards held by a blocked card', action: 'Open blocking card', target: 'card' },
   { key: 'capacity', label: 'Unused coding capacity', action: 'Open CLI usage', target: 'cli-usage' },
   { key: 'quota', label: 'Quota exhausted or fallback active', action: 'Open CLI usage', target: 'cli-usage' },
   { key: 'disk', label: 'Host disk space low', action: 'Open hosts', target: 'hosts' },
   { key: 'host', label: 'Host not claiming', action: 'Open hosts', target: 'hosts' },
   { key: 'review-host', label: 'Review host differs from Stable', action: 'Update review host', target: 'hosts' },
   { key: 'installation', label: 'Installation', action: 'Open settings', target: 'backups' },
+  // AGT-5639: a deploy made a main page slower than its limit.
+  { key: 'page-speed', label: 'Speed of the pages', action: 'Open page speed', target: 'page-speed' },
   { key: 'other', label: 'Other', action: 'Open Activity', target: 'activity' },
 ];
 
@@ -90,6 +145,8 @@ const CLASS_OF_TYPE: Readonly<Record<string, AttentionClass>> = {
   'operator-approval.pending': 'approval',
   'host-onboarding.requested': 'host',
   'elevation.rate-ended': 'elevation',
+  'team-rights.ending': 'team-rights',
+  'team-standstill': 'team-standstill',
   'integration.conflict-hold': 'integration-hold',
   'dispatch.overlap-starved': 'overlap',
   'environment.incident-open': 'incident',
@@ -109,6 +166,8 @@ const CLASS_OF_TYPE: Readonly<Record<string, AttentionClass>> = {
   'batch-gate.stuck': 'batch',
   'push.pending-overdue': 'push',
   'push.blocked': 'push-blocked',
+  'release.pending': 'release',
+  'chain-head.holding-ready': 'chain-head',
   'capacity.underused': 'capacity',
   'quota.exhausted': 'quota',
   'quota.fallback-active': 'quota',
@@ -116,11 +175,18 @@ const CLASS_OF_TYPE: Readonly<Record<string, AttentionClass>> = {
   'progress.idle-with-ready': 'host',
   'host.disk-pressure': 'disk',
   'review-host.drift': 'review-host',
+  'provider.sign-in-required': 'sign-in',
+  'page-speed.over-limit': 'page-speed',
 };
 
 /** The class of an event type; a type this build does not know yet lands in `other`. */
 export function attentionClassOf(type: string): AttentionClass {
   return CLASS_OF_TYPE[type] ?? 'other';
+}
+
+/** A Human review row of a concept card that waits for its concept review lands in its own group (E3). */
+function attentionItemClass(item: OperatorAttentionItem): AttentionClass {
+  return item.type === 'human-review.ready' && item.conceptReview ? 'concept-review' : attentionClassOf(item.type);
 }
 
 export interface AttentionGroup {
@@ -136,7 +202,7 @@ export interface AttentionGroup {
 export function groupAttention(items: readonly OperatorAttentionItem[]): AttentionGroup[] {
   const byClass = new Map<AttentionClass, OperatorAttentionItem[]>();
   for (const item of items) {
-    const key = attentionClassOf(item.type);
+    const key = attentionItemClass(item);
     const bucket = byClass.get(key);
     if (bucket) bucket.push(item);
     else byClass.set(key, [item]);

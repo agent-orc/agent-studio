@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using System.Diagnostics;
 using AgentStudio.TaskServer.Contracts;
 
@@ -150,7 +151,7 @@ public sealed class VerifyCommandPlannerTests : IDisposable
     }
 
     [Fact]
-    public void DotNetOnly_Sln_DerivesBareBuildAndTest()
+    public void DotNetOnly_UnreadableSolution_KeepsBareBuildAndTest()
     {
         Write("MyApp.sln", "Microsoft Visual Studio Solution File");
 
@@ -163,19 +164,79 @@ public sealed class VerifyCommandPlannerTests : IDisposable
     }
 
     [Fact]
-    public void DotNetOnly_RootCsproj_DerivesBareBuildAndTest()
+    public void DotNetOnly_RootCsproj_DerivesBareBuildOnly()
     {
         Write("Service.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
 
         var plan = VerifyCommandPlanner.Plan(_root, profile: null);
 
         Assert.Equal(VerifyPlan.SourceAutoDiscovery, plan.Source);
-        Assert.Equal(2, plan.Commands.Count);
-        Assert.All(plan.Commands, c => Assert.Equal(VerifyEcosystem.DotNet, c.Ecosystem));
+        var build = Assert.Single(plan.Commands);
+        AssertCommandAtRepositoryRoot(build, VerifyCommandKind.Build, "dotnet build");
+        Assert.Contains("no test projects", build.SelectionReason);
+    }
+
+    [Theory]
+    [InlineData("<PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup>")]
+    [InlineData("<ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" /></ItemGroup>")]
+    [InlineData("<ItemGroup><PackageReference Include=\"Microsoft.Testing.Platform.MSBuild\" /></ItemGroup>")]
+    [InlineData("<ItemGroup><PackageReference Include=\"Microsoft.Testing.Platform\" /></ItemGroup>")]
+    public void DotNetOnly_RootTestProject_DerivesBuildAndTest(string marker)
+    {
+        Write("Service.csproj", $"<Project Sdk=\"Microsoft.NET.Sdk\">{marker}</Project>");
+
+        var plan = VerifyCommandPlanner.Plan(_root, null);
+
+        Assert.Equal(new[] { "dotnet build", "dotnet test" }, plan.Commands.Select(c => c.Command));
     }
 
     [Fact]
-    public void DotNet_SlnxWithNoRootProject_DerivesCommandsAtRepositoryRoot()
+    public void DotNet_SlnWithTestProject_DerivesBuildAndTest()
+    {
+        Write("App.sln", """
+            Microsoft Visual Studio Solution File, Format Version 12.00
+            Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "App", "src\App.csproj", "{11111111-1111-1111-1111-111111111111}"
+            EndProject
+            Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Checks", "checks\Checks.csproj", "{22222222-2222-2222-2222-222222222222}"
+            EndProject
+            """);
+        Write("src/App.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        Write("checks/Checks.csproj", "<Project><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup></Project>");
+
+        var plan = VerifyCommandPlanner.Plan(_root, null);
+
+        Assert.Equal(new[] { "dotnet build", "dotnet test" }, plan.Commands.Select(c => c.Command));
+    }
+
+    [Theory]
+    [InlineData("Directory.Build.props", "<PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup>")]
+    [InlineData("Directory.Packages.props", "<ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" /></ItemGroup>")]
+    public void DotNet_SlnxWithImportedTestMarker_DerivesBuildAndTest(string props, string marker)
+    {
+        Write("App.slnx", "<Solution><Folder Name=\"/Checks/\"><Project Path=\"checks/Checks.csproj\" /></Folder></Solution>");
+        Write("checks/Checks.csproj", "<Project />");
+        Write(props, $"<Project>{marker}</Project>");
+
+        var plan = VerifyCommandPlanner.Plan(_root, null);
+
+        Assert.Equal(new[] { "dotnet build", "dotnet test" }, plan.Commands.Select(c => c.Command));
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("malformed")]
+    public void DotNet_SlnxWithUnknownProject_KeepsBuildAndTest(string state)
+    {
+        Write("App.slnx", "<Solution><Project Path=\"src/App.csproj\" /></Solution>");
+        if (state == "malformed") Write("src/App.csproj", "<Project>");
+
+        var plan = VerifyCommandPlanner.Plan(_root, null);
+
+        Assert.Equal(new[] { "dotnet build", "dotnet test" }, plan.Commands.Select(c => c.Command));
+    }
+
+    [Fact]
+    public void DotNet_SlnxWithNoRootProject_DerivesBuildAtRepositoryRoot()
     {
         // TE-3 / AGT-2099: the solution is at the worktree root while its
         // projects live below it. A target-less dotnet command is valid only
@@ -186,9 +247,9 @@ public sealed class VerifyCommandPlannerTests : IDisposable
         var plan = VerifyCommandPlanner.Plan(_root, profile: null);
 
         Assert.Equal(VerifyPlan.SourceAutoDiscovery, plan.Source);
-        Assert.Collection(plan.Commands,
-            c => AssertCommandAtRepositoryRoot(c, VerifyCommandKind.Build, "dotnet build"),
-            c => AssertCommandAtRepositoryRoot(c, VerifyCommandKind.Test, "dotnet test"));
+        var build = Assert.Single(plan.Commands);
+        AssertCommandAtRepositoryRoot(build, VerifyCommandKind.Build, "dotnet build");
+        Assert.Contains("no test projects", build.SelectionReason);
     }
 
     [Fact]
@@ -312,6 +373,25 @@ public sealed class VerifyCommandPlannerTests : IDisposable
             c => AssertCommand(c, VerifyEcosystem.Node, VerifyCommandKind.Build, "frontend", "npm run build"),
             c => AssertCommand(c, VerifyEcosystem.Node, VerifyCommandKind.Test, "frontend", "npm test"),
             c => AssertCommand(c, VerifyEcosystem.Node, VerifyCommandKind.Lint, "frontend", "npm run lint"));
+    }
+
+    [Fact]
+    public void Mixed_WebSolutionWithoutTests_DerivesDotNetBuildAndNodeBuildAndTest()
+    {
+        Write("CodingAgentChat.slnx", "<Solution><Project Path=\"src/Web.csproj\" /></Solution>");
+        Write("src/Web.csproj", "<Project Sdk=\"Microsoft.NET.Sdk.Web\" />");
+        Write("Directory.Packages.props", "<Project><ItemGroup><PackageVersion Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.14.1\" /></ItemGroup></Project>");
+        Write("unrelated/Checks.csproj", "<Project><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup></Project>");
+        Write("frontend/package.json", """{ "scripts": { "build": "vite build", "test": "vitest run" } }""");
+
+        var plan = VerifyCommandPlanner.Plan(_root, null);
+
+        Assert.Equal(VerifyPlan.SourceAutoDiscovery, plan.Source);
+        Assert.Collection(plan.Commands,
+            c => AssertCommandAtRepositoryRoot(c, VerifyCommandKind.Build, "dotnet build"),
+            c => AssertCommand(c, VerifyEcosystem.Node, VerifyCommandKind.Build, "frontend", "npm run build"),
+            c => AssertCommand(c, VerifyEcosystem.Node, VerifyCommandKind.Test, "frontend", "npm test"));
+        Assert.Contains("no test projects", plan.Commands[0].SelectionReason);
     }
 
     // ---- Fixture: empty ----------------------------------------------------
@@ -526,6 +606,89 @@ public sealed class VerifyCommandPlannerTests : IDisposable
             command => Assert.Equal(ReviewBaselineModes.TestFailures, command.BaselineMode));
     }
 
+    /// <summary>
+    /// AGT-4989: a fallback review command carries the timeout its execution
+    /// stage declares, keeps 7200 s without a declaration, and is clamped to the
+    /// 7200 s ceiling the review library and the runner enforce.
+    /// </summary>
+    [Fact]
+    public void RemoteReviewFallbackPlan_CarriesDeclaredStageTimeoutsWithinTheCeiling()
+    {
+        var profile = new BuildProfile
+        {
+            InstallCmd = "npm ci",
+            BuildCmds = ["npm run build"],
+            TestCmds = ["npm run test:unit", "npm run test:e2e"],
+            Stages =
+            [
+                new("build", ProjectStageKind.Build, "npm run build", TimeoutSeconds: 900),
+                new("unit", ProjectStageKind.Test, "npm run test:unit", TimeoutSeconds: 9000),
+            ],
+        };
+
+        var plan = V1ReviewPlaneEndpoints.FallbackPlan(_root, profile, "refs/heads/main");
+
+        int Timeout(string command) => Assert.Single(plan.Commands,
+            candidate => candidate.Arguments.Contains(command)).TimeoutSeconds;
+        Assert.Equal(900, Timeout("npm run build"));
+        Assert.Equal(V1ReviewPlaneEndpoints.ReviewCommandTimeoutCeilingSeconds, Timeout("npm run test:unit"));
+        Assert.Equal(7200, Timeout("npm run test:e2e"));
+        Assert.Equal(7200, Assert.Single(plan.Preparation!).TimeoutSeconds);
+    }
+
+    /// <summary>
+    /// AGT-4990: a fallback review command carries the memory and environment
+    /// its execution stage declares; a command whose stage declares neither,
+    /// and a command without a stage, carry nothing and keep their wire form.
+    /// </summary>
+    [Fact]
+    public void RemoteReviewFallbackPlan_CarriesDeclaredStageMemoryAndEnvironment()
+    {
+        var profile = new BuildProfile
+        {
+            InstallCmd = "npm ci",
+            BuildCmds = ["npm run build"],
+            TestCmds = ["npm run test:unit", "npm run test:e2e"],
+            Stages =
+            [
+                new("build", ProjectStageKind.Build, "npm run build", new ProjectStageResources(16L << 30))
+                {
+                    Environment = new Dictionary<string, string> { ["NODE_OPTIONS"] = "--max-old-space-size=8192", ["GOMEMLIMIT"] = "8GiB" },
+                },
+                new("unit", ProjectStageKind.Test, "npm run test:unit",
+                    new ProjectStageResources(16L << 30, MeasuredFloorBytes: 4L << 30, PeakMarginPercent: 25, MeasurementGroup: "unit-routine")),
+                new("e2e", ProjectStageKind.Test, "npm run test:e2e", TimeoutSeconds: 600),
+            ],
+        };
+
+        var plan = V1ReviewPlaneEndpoints.FallbackPlan(_root, profile, "refs/heads/main");
+
+        ReviewCommandDto Command(string command) => Assert.Single(plan.Commands,
+            candidate => candidate.Arguments.Contains(command));
+        var build = Command("npm run build");
+        Assert.Equal("Build", build.VerifyKind);
+        Assert.Equal(new ReviewStageMemoryDto(16L << 30), build.StageMemory);
+        Assert.Equal(["GOMEMLIMIT", "NODE_OPTIONS"], build.StageEnvironment!.Keys);
+        Assert.Equal("8GiB", build.StageEnvironment["GOMEMLIMIT"]);
+        var unit = Command("npm run test:unit");
+        Assert.Equal(new ReviewStageMemoryDto(16L << 30, 4L << 30, 25, "unit-routine"), unit.StageMemory);
+        Assert.Equal("Test", unit.VerifyKind);
+        Assert.Null(unit.StageEnvironment);
+        var e2e = Command("npm run test:e2e");
+        Assert.Null(e2e.StageMemory);
+        Assert.Null(e2e.StageEnvironment);
+        Assert.DoesNotContain("Stage", System.Text.Json.JsonSerializer.Serialize(e2e), StringComparison.Ordinal);
+
+        var undeclared = V1ReviewPlaneEndpoints.FallbackPlan(_root, profile with { Stages = [] }, "refs/heads/main");
+        Assert.Equal("Build", Assert.Single(undeclared.Commands,
+            command => command.Arguments.Contains("npm run build")).VerifyKind);
+        Assert.All(undeclared.Commands, command =>
+        {
+            Assert.Null(command.StageMemory);
+            Assert.Null(command.StageEnvironment);
+        });
+    }
+
     [Fact]
     public void RemoteReviewFallbackPlan_CarriesMixedBuildProfilePreparationLockfilesAndPreserveGlobs()
     {
@@ -605,6 +768,7 @@ public sealed class VerifyCommandPlannerTests : IDisposable
     // ---- Real case: this repo (agent-studio) ------------------------------
 
     [SkippableFact]
+    [Trait("Category", "Guard")]
     public void RealCase_ThisRepo_UsesRepositoryDefinition()
     {
         // The TE-2 finding was a real mixed repo escalating on a hardcoded path.
@@ -630,7 +794,7 @@ public sealed class VerifyCommandPlannerTests : IDisposable
                  })
             Assert.Contains(project, script, StringComparison.Ordinal);
         Assert.Contains("--configuration Release --no-restore", script, StringComparison.Ordinal);
-        Assert.Contains("-p:UseSharedCompilation=false", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("UseSharedCompilation", script, StringComparison.Ordinal);
         var preCheck = BatchPreCheckPlanner.Plan(repoRoot!, plan, ["backend/OrchestratorApi.csproj"],
             "batch-pre-check");
         Assert.Contains(release, preCheck.Commands);
@@ -1135,21 +1299,38 @@ public sealed class BuildTestGateRunnerBehaviorTests : IDisposable
     [Fact]
     public async Task RunTimeoutNamesViolatedBudgetAndConsumption()
     {
-        var result = await _runner.RunAsync(
-            new BuildTestGateRequest(_root, null, "timeout-budget", RequireExactSubject: false),
-            changedFiles: null,
-            new BuildProfile { InstallCmd = "sleep 1", BuildCmds = ["exit 0"] },
-            PostStepMode.Fail,
-            TimeSpan.FromMilliseconds(100),
-            CancellationToken.None);
+        var clock = new FakeTimeProvider();
+        _runner.DeadlineClock = clock;
+        var previousReporter = GateRunPhaseProgress.Current;
+        GateRunPhaseProgress.Current = (phase, _) =>
+        {
+            if (phase == GateRunPhases.Verification)
+                clock.Advance(TimeSpan.FromMilliseconds(125));
+        };
+        BuildTestGateResult result;
+        try
+        {
+            result = await _runner.RunAsync(
+                new BuildTestGateRequest(_root, null, "timeout-budget", RequireExactSubject: false),
+                changedFiles: null,
+                new BuildProfile { InstallCmd = "exit 0", BuildCmds = ["exit 0"] },
+                PostStepMode.Fail,
+                TimeSpan.FromMilliseconds(100),
+                CancellationToken.None);
+        }
+        finally
+        {
+            GateRunPhaseProgress.Current = previousReporter;
+        }
 
         Assert.Equal(BuildTestGateFailureKind.Environment, result.FailureKind);
         Assert.NotNull(result.ViolatedBudget);
         Assert.Equal("gate-run", result.ViolatedBudget!.Name);
-        Assert.InRange(result.ViolatedBudget.LimitMs, 95, 105);
-        Assert.True(result.ViolatedBudget.ConsumedMs >= 90);
+        Assert.Equal(100, result.ViolatedBudget.LimitMs);
+        Assert.Equal(125, result.ViolatedBudget.ConsumedMs);
+        Assert.Null(Assert.Single(result.Processes).ExitCode);
         Assert.Contains("gate-run budget", result.Reason);
-        Assert.Contains("limit=100ms", result.Reason);
+        Assert.Contains("limit=100ms, consumed=125ms", result.Reason);
     }
 
     [Fact]

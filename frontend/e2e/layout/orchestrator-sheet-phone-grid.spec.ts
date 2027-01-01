@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { openSidebarItem } from '../helpers/studio-nav';
 
 test('open orchestrator sheet fills the phone body with the sidebar hidden', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -26,8 +27,9 @@ test('open orchestrator sheet fills the phone body with the sidebar hidden', asy
 
   await page.goto('/');
   await expect(page.getByTestId('studio-sidebar')).toBeHidden();
-  await page.getByRole('button', { name: 'More navigation' }).click();
-  await page.getByRole('menuitem', { name: 'Project chat' }).click();
+  // The sidebar drawer's Chat item opens the sheet and closes the drawer.
+  await openSidebarItem(page, 'chat');
+  await expect(page.getByTestId('studio-sidebar')).toBeHidden();
 
   const sheetHost = page.locator('app-orchestrator-side-sheet');
   const sheet = page.getByTestId('orch-side-sheet');

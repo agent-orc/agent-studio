@@ -58,7 +58,7 @@
             <span role="cell"><app-status-indicator [tone]="statusTone(item.status)" [label]="statusLabel(item.status)" [compact]="true" testId="integration-queue-status" /></span>
             <span class="integration__reason" role="cell">
               @if (item.mergeSha) {
-                <code [title]="item.mergeSha">{{ item.mergeSha.slice(0, 7) }}</code>
+                <code tabindex="0" [appTooltip]="item.mergeSha">{{ item.mergeSha.slice(0, 7) }}</code>
               } @else {
                 {{ item.reason || 'No evidence recorded.' }}
               }
@@ -115,7 +115,7 @@
             <code>{{ merge.taskKey }}</code>
             <span>{{ merge.title || merge.subject }}</span>
             <span>{{ merge.publisher }}</span>
-            <code [title]="merge.sha">{{ merge.shortSha }}</code>
+            <code tabindex="0" [appTooltip]="merge.sha">{{ merge.shortSha }}</code>
             <span>{{ when(merge.integratedAt) }}</span>
           </div>
         } @empty { <p class="integration__empty">No curated publisher merges found on the integration ref.</p> }

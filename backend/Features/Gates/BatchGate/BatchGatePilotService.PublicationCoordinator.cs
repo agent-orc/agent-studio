@@ -68,14 +68,16 @@ public sealed partial class BatchGatePilotService
     private bool HoldForPublicationPrerequisite(BatchGateManifest manifest, BatchGateRunRecord run,
         long fence, long refFence, GitPushResult result)
     {
-        var incompatibleDefinition = result.Status == AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible;
-        if (!incompatibleDefinition
+        // A refusal the same candidate can never clear pauses the batch for per-task gates.
+        var neverPublishable = result.Status is AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible
+            or AcceptedIntegrationFailureCodes.RuntimeAssetFixtureLimit;
+        if (!neverPublishable
             && result.Status is not ("ci-review-required" or "platform-push-required")
             && !result.Status.StartsWith("runtime-compatibility-", StringComparison.Ordinal))
             return false;
         var reason = $"{result.Status}: {result.Error}";
         if (_store.LatestState(manifest.BatchId).Reason != reason)
-            State(manifest, incompatibleDefinition ? BatchPhase.Paused : BatchPhase.Publishing,
+            State(manifest, neverPublishable ? BatchPhase.Paused : BatchPhase.Publishing,
                 run.CandidateSha, fence, reason, run.BatchRunId, refFence);
         return true;
     }

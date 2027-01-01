@@ -180,6 +180,7 @@ public class InstallationUpgradePolicyTests
     /// then parses the resulting manifest shape with the C# contract.
     /// </summary>
     [SkippableFact]
+    [Trait("Category", "Guard")]
     public async Task Docker_lifecycle_rehearsals_pass()
     {
         Skip.If(OperatingSystem.IsWindows(), "The rehearsal fakes rely on POSIX symlinks and kill.");

@@ -4,7 +4,7 @@ import { setTheme } from '../helpers/theme';
 
 test('edit the Codex weekly pace and restore it to steady', async ({ page }, testInfo) => {
   await page.goto('/');
-  await page.getByTestId('studio-titlebar-settings').click();
+  await page.getByTestId('studio-nav-settings').click();
   await page.getByTestId('workspace-settings-rail-caps').click();
   const group = page.getByRole('group', { name: 'Codex Weekly pace' });
   const row = page.getByTestId('pace-row-codex-weekly');

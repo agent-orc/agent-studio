@@ -169,114 +169,47 @@ public sealed class CodexOutputRenderer : ICliOutputRenderer
 
     private static IEnumerable<CliOutputLine> RenderItem(CliOutputLine raw, JsonElement root)
     {
-        if (!root.TryGetProperty("item", out var item) || item.ValueKind != JsonValueKind.Object)
+        var item = ReadItem(root)!;
+        switch (item.Kind)
         {
-            yield return raw with { Text = "● item" };
-            yield break;
-        }
-
-        var itemType = item.TryGetProperty("type", out var ity) ? ity.GetString() : null;
-        switch (itemType)
-        {
-            case "agent_message":
-            {
-                var text = item.TryGetProperty("text", out var tx) ? tx.GetString() ?? "" : "";
+            case CodexItemKinds.AgentMessage:
                 // Multi-line model text: split so the parser groups it as
                 // continuation lines on the same MESSAGES group (mirrors Claude).
-                foreach (var line in CliMarkerFormat.SplitLines(text))
+                foreach (var line in CliMarkerFormat.SplitLines(item.Text ?? ""))
                     yield return raw with { Text = line };
                 yield break;
-            }
-            case "reasoning":
+            case CodexItemKinds.Reasoning:
                 // Skip Codex reasoning blocks in the visible buffer - the
                 // marker-line twin of Claude's suppressed "thinking" parts.
                 yield break;
-            case "command_execution":
-            case "command_call":
-            case "local_shell_call":
-            {
-                var cmd = ItemString(item, "command");
-                var isError = item.TryGetProperty("exit_code", out var ec)
-                           && ec.ValueKind == JsonValueKind.Number
-                           && ec.TryGetInt64(out var code) && code != 0;
-                yield return raw with
-                {
-                    Text = $"● Run {CliMarkerFormat.TrimSingleLine(cmd)}".TrimEnd(),
-                    Stream = isError ? "stderr" : raw.Stream
-                };
-                yield break;
-            }
-            case "file_change":
-            {
-                yield return raw with { Text = $"● Edit {FileChangePath(item)}".TrimEnd() };
-                yield break;
-            }
-            case "web_search":
-            {
-                yield return raw with { Text = $"● Search web {ItemString(item, "query")}".TrimEnd() };
-                yield break;
-            }
-            case "update_plan":
-            case "todo":
+            case CodexItemKinds.Plan when item.ItemType is "update_plan" or "todo":
                 // The typed PlanUpdated event owns the readable checklist.
                 // Suppress the legacy marker so repeated snapshots do not add
                 // one Activity row per update. Raw bytes remain in RunLogStore.
                 yield break;
-            case null:
-                yield return raw with { Text = "● item" };
+            case CodexItemKinds.Command or CodexItemKinds.Read or CodexItemKinds.Search
+                or CodexItemKinds.FileChange or CodexItemKinds.WebSearch:
+                yield return raw with
+                {
+                    Text = $"● {item.Label}".TrimEnd(),
+                    Stream = item.Failed ? "stderr" : raw.Stream
+                };
                 yield break;
             default:
-                yield return raw with { Text = $"● {itemType}" };
+                yield return raw with { Text = $"● {item.ItemType ?? "item"}" };
                 yield break;
         }
     }
+
+    public static CodexItem? ReadItem(JsonElement root) => CodexItemReader.ReadItem(root);
+
+    internal static CodexItem ReadItem(JsonElement item, string phase) => CodexItemReader.ReadItem(item, phase);
 
     private static bool IsTodoList(JsonElement root)
         => root.TryGetProperty("item", out var item)
            && item.ValueKind == JsonValueKind.Object
            && item.TryGetProperty("type", out var itemType)
            && string.Equals(itemType.GetString(), "todo_list", StringComparison.Ordinal);
-
-    /// <summary>
-    /// Read a string-ish item field: a plain string, the first string in an
-    /// array, or a number/other rendered via <c>ToString</c>. Mirrors the
-    /// tolerance in <see cref="Adapters.CodexEventAdapter"/>.<c>ClassifyItem</c>.
-    /// </summary>
-    private static string ItemString(JsonElement item, string key)
-    {
-        if (!item.TryGetProperty(key, out var v)) return "";
-        return v.ValueKind switch
-        {
-            JsonValueKind.String => v.GetString() ?? "",
-            JsonValueKind.Array  => v.EnumerateArray()
-                                     .Where(e => e.ValueKind == JsonValueKind.String)
-                                     .Select(e => e.GetString() ?? "")
-                                     .FirstOrDefault() ?? "",
-            JsonValueKind.Null   => "",
-            _                    => v.ToString()
-        };
-    }
-
-    /// <summary>
-    /// A <c>file_change</c> item may carry the path under <c>path</c> or
-    /// <c>file_path</c>; fall back to the first changed entry's path if present.
-    /// </summary>
-    private static string FileChangePath(JsonElement item)
-    {
-        foreach (var key in new[] { "path", "file_path" })
-        {
-            var s = ItemString(item, key);
-            if (!string.IsNullOrEmpty(s)) return s;
-        }
-        if (item.TryGetProperty("changes", out var ch) && ch.ValueKind == JsonValueKind.Array)
-            foreach (var entry in ch.EnumerateArray())
-                if (entry.ValueKind == JsonValueKind.Object)
-                {
-                    var s = ItemString(entry, "path");
-                    if (!string.IsNullOrEmpty(s)) return s;
-                }
-        return "";
-    }
 
     /// <summary>
     /// Legacy <c>session_meta</c> carries the id either at the root

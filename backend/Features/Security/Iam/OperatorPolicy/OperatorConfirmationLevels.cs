@@ -46,6 +46,7 @@ public static class OperatorConfirmationLevels
     /// </summary>
     private static readonly IReadOnlyDictionary<string, string> Defaults = new Dictionary<string, string>(StringComparer.Ordinal)
     {
+        [OperatorOperationIds.ToolUseRead] = Free,
         [OperatorOperationIds.Observe] = Free,
         [OperatorOperationIds.HostInspect] = Free,
         [OperatorOperationIds.RouteRequestPreview] = Free,
@@ -56,9 +57,12 @@ public static class OperatorConfirmationLevels
         [OperatorOperationIds.CardArchive] = Free,
         [OperatorOperationIds.CardAccept] = Free,
         [OperatorOperationIds.CardRoute] = Free,
+        [OperatorOperationIds.CardExclusive] = Free,
+        [OperatorOperationIds.CardImprovement] = Free,
         [OperatorOperationIds.CardPromptAppend] = Free,
         [OperatorOperationIds.StepRouteSet] = Free,
         [OperatorOperationIds.ProviderPreferenceSet] = Free,
+        [OperatorOperationIds.DistributionApply] = Free,
         [OperatorOperationIds.GoalChange] = Free,
         [OperatorOperationIds.AttentionDismiss] = Free,
         [OperatorOperationIds.OperatorArtifactRetry] = Free,
@@ -69,12 +73,18 @@ public static class OperatorConfirmationLevels
         [OperatorOperationIds.DossierSet] = Free,
         [OperatorOperationIds.DossierMove] = Free,
         [OperatorOperationIds.DossierDecision] = Free,
+        // AGT-5024: milestones record the development; the team lead decides them.
+        [OperatorOperationIds.MilestonePropose] = Free,
+        [OperatorOperationIds.MilestoneDecide] = Free,
+        [OperatorOperationIds.MilestoneSeen] = Free,
+        [OperatorOperationIds.MilestoneCourseCorrect] = Free,
         [OperatorOperationIds.ServiceRestart] = Free,
         [OperatorOperationIds.HostDrain] = Free,
         [OperatorOperationIds.HostResume] = Free,
         [OperatorOperationIds.HostLogsCollect] = Free,
         [OperatorOperationIds.GateRerun] = Free,
         [OperatorOperationIds.StageDeploy] = Free,
+        [OperatorOperationIds.DeployRecord] = Free,
 
         [OperatorOperationIds.CardAcceptOverride] = Click,
         [OperatorOperationIds.CardArchiveOverride] = Click,
@@ -82,6 +92,7 @@ public static class OperatorConfirmationLevels
         [OperatorOperationIds.HostConfigurationApply] = Click,
         [OperatorOperationIds.HostCertificateIssue] = Click,
         [OperatorOperationIds.HostCertificateRevoke] = Click,
+        [OperatorOperationIds.HostedGitCreate] = Free,
         [OperatorOperationIds.ProjectTestingSet] = Click,
         [OperatorOperationIds.RunnerCapacityTrial] = Click,
         [OperatorOperationIds.PostMergeStopLift] = Click,
@@ -97,7 +108,7 @@ public static class OperatorConfirmationLevels
         [OperatorOperationIds.GrantChange] = SecondFactor,
         [OperatorOperationIds.CatalogueChange] = SecondFactor,
         [OperatorOperationIds.DeployBlockerOverride] = SecondFactor,
-        [OperatorOperationIds.PersonaChangeRequest] = SecondFactor,
+        [OperatorOperationIds.TeamMemberChangeRequest] = SecondFactor,
     };
 
     /// <summary>
@@ -107,9 +118,9 @@ public static class OperatorConfirmationLevels
     /// </summary>
     private static readonly IReadOnlySet<string> Fixed = new HashSet<string>(StringComparer.Ordinal)
     {
-        OperatorOperationIds.Observe, OperatorOperationIds.AccessChange, OperatorOperationIds.GrantChange,
+        OperatorOperationIds.ToolUseRead, OperatorOperationIds.Observe, OperatorOperationIds.AccessChange, OperatorOperationIds.GrantChange,
         OperatorOperationIds.CatalogueChange,
-        OperatorOperationIds.PersonaChangeRequest,
+        OperatorOperationIds.TeamMemberChangeRequest,
     };
 
     /// <summary>
@@ -126,17 +137,17 @@ public static class OperatorConfirmationLevels
         [OperatorOperationIds.GateBypass] = Click,
         [OperatorOperationIds.DeployBlockerOverride] = Click,
         [OperatorOperationIds.PostMergeStopLift] = Click,
-        [OperatorOperationIds.PersonaChangeRequest] = SecondFactor,
+        [OperatorOperationIds.TeamMemberChangeRequest] = SecondFactor,
     };
 
     /// <summary>
     /// True for an operation an operator token or operator session asks by
-    /// level. Persona and Steering operations keep their persona grants and
+    /// level. Team member and Steering operations keep their team member grants and
     /// scoped admission (SM-4).
     /// </summary>
     public static bool Applies(string operationId)
-        => !OperatorOperationIds.PersonaAll.Contains(operationId)
-           && !OperatorOperationCatalog.ScopedPersonaOperations.Contains(operationId)
+        => !OperatorOperationIds.TeamMemberAll.Contains(operationId)
+           && !OperatorOperationCatalog.ScopedTeamMemberOperations.Contains(operationId)
            && OperatorOperationCatalog.Find(operationId) is not null;
 
     /// <summary>The Owner's default for an operation; an uncatalogued id fails closed to second-factor.</summary>

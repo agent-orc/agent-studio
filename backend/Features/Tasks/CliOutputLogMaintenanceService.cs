@@ -1,3 +1,5 @@
+using AgentStudio.Review;
+
 namespace AgentStudio.Tasks;
 
 /// <summary>
@@ -9,23 +11,32 @@ internal sealed class CliOutputLogMaintenanceService
 {
     private readonly TaskScannerService _scanner;
     private readonly IConfiguration _configuration;
+    private readonly AttemptAuthorityService _attempts;
     private readonly ILogger<CliOutputLogMaintenanceService> _logger;
+    private readonly TimeProvider _clock;
 
     public CliOutputLogMaintenanceService(
         TaskScannerService scanner,
         IConfiguration configuration,
-        ILogger<CliOutputLogMaintenanceService> logger)
+        ILogger<CliOutputLogMaintenanceService> logger,
+        AttemptAuthorityService attempts,
+        TimeProvider? clock = null)
     {
         _scanner = scanner;
         _configuration = configuration;
         _logger = logger;
+        _attempts = attempts;
+        _clock = clock ?? TimeProvider.System;
     }
 
     internal CliOutputLogMaintenanceResult Run()
     {
         var migrated = 0;
         var failed = 0;
-        var paths = _scanner.ScanAllJobs()
+        var taskRepository = _configuration["TaskRepository"];
+        var receipt = new StartupMigrationReceipt(taskRepository, _scanner, "cli-output-log-rotation-v1");
+        var alreadyMigrated = receipt.Completed;
+        List<string> paths = alreadyMigrated ? [] : _scanner.ScanAllJobsWithArchive()
             .Select(job => TaskPaths.CliOutputLog(job.FolderPath))
             .Where(File.Exists)
             .Distinct(OperatingSystem.IsWindows()
@@ -48,13 +59,13 @@ internal sealed class CliOutputLogMaintenanceService
 
         var ignoreUpdated = false;
         var runtimeDeleted = 0;
-        var taskRepository = _configuration["TaskRepository"];
         if (!string.IsNullOrWhiteSpace(taskRepository) && Directory.Exists(taskRepository))
         {
             try
             {
                 ignoreUpdated = EnsureRotationIgnored(taskRepository);
-                runtimeDeleted = DeleteExpiredRuntimeFiles(taskRepository, DateTimeOffset.UtcNow);
+                runtimeDeleted = DeleteExpiredRuntimeFiles(taskRepository, _clock.GetUtcNow(), _attempts);
+                if (!alreadyMigrated && failed == 0) receipt.Complete();
             }
             catch (Exception ex)
             {
@@ -93,15 +104,13 @@ internal sealed class CliOutputLogMaintenanceService
         return true;
     }
 
-    internal static int DeleteExpiredRuntimeFiles(string taskRepository, DateTimeOffset now)
+    internal static int DeleteExpiredRuntimeFiles(string taskRepository, DateTimeOffset now, AttemptAuthorityService attempts)
     {
         var deleted = 0;
         var bus = Path.Combine(taskRepository, "logs", "bus");
         if (Directory.Exists(bus))
             deleted += DeleteOlderThan(Directory.EnumerateFiles(bus, "*", SearchOption.AllDirectories), now.AddDays(-30));
-        var metadata = Path.Combine(taskRepository, ".metadata");
-        if (Directory.Exists(metadata))
-            deleted += DeleteOlderThan(Directory.EnumerateFiles(metadata, "attempt-authority.archive-*.json"), now.AddDays(-90));
+        deleted += attempts.DeleteExpiredArchiveShards(now.AddDays(-90));
         return deleted;
     }
 

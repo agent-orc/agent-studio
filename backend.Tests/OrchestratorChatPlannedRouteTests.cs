@@ -14,7 +14,7 @@ public sealed class OrchestratorChatPlannedRouteTests
         var selection = new FallbackSelection();
 
         var result = await OrchestratorChatService.RunLocalSelectedRouteAsync(
-            runner, selection, ModelIds.Gpt56Sol, "high", "prompt", "/tmp",
+            runner, selection, CliTypes.Codex, ModelIds.Gpt56Sol, "high", "prompt", "/tmp",
             "project", "/tmp/project", CancellationToken.None);
 
         Assert.Equal(SelectionConsumers.Chat, selection.Call?.Request.Consumer);

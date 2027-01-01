@@ -1,0 +1,66 @@
+@use '../../../../styles/work-panel' as work;
+
+// U5 journal (AGT-5290): a flat panel with a quiet, dated list. History reads
+// quietly (DR-15): the kind is muted text, not a badge.
+:host { display: block; min-width: 0; }
+
+.journal { @include work.panel; }
+.journal__head { @include work.panel-head; flex-wrap: wrap; align-items: center; }
+.journal__head h2 { @include work.panel-title; }
+.journal__meta { @include work.panel-sub; }
+
+.journal__list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.journal__entry {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-1);
+  min-width: 0;
+  padding: var(--studio-spacing-3) 0;
+  border-top: 1px solid var(--studio-border-muted);
+
+  &:first-child { padding-top: 0; border-top: 0; }
+}
+
+.journal__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+}
+
+.journal__kind { color: var(--studio-fg); font-weight: 600; }
+.journal__time { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.journal__text {
+  max-width: var(--studio-measure-prose);
+  margin: 0;
+  color: var(--studio-fg-strong);
+  overflow-wrap: anywhere;
+}
+
+.journal__refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+  margin: 0;
+  color: var(--studio-fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--studio-font-size-sm);
+}
+
+.journal__notice { display: flex; flex-direction: column; gap: var(--studio-spacing-2); }
+.journal__notice p,
+.journal__quiet { margin: 0; color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
+
+@media (width < 720px) {
+  .journal__time { margin-left: 0; }
+}

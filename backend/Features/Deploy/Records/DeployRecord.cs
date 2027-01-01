@@ -21,9 +21,11 @@ public sealed record DeployRecordRollout(
     string? RunnerMode, string? Strategy, int? DispatchRejections, string[]? Reattachments,
     string[]? FirstClaims, string? FirstPostMergeReceipt)
 {
+    public string? PromotionDecisionId { get; init; }
+
     internal DeployRecordRollout Redact() => this with
     {
-        PlanId = Clean(PlanId), RequestId = Clean(RequestId), EvidenceStatus = Clean(EvidenceStatus),
+        PlanId = Clean(PlanId), RequestId = Clean(RequestId), PromotionDecisionId = Clean(PromotionDecisionId), EvidenceStatus = Clean(EvidenceStatus),
         PreflightResult = Clean(PreflightResult), RollbackState = Clean(RollbackState), RecoveryStatus = Clean(RecoveryStatus),
         RunnerMode = Clean(RunnerMode), Strategy = Clean(Strategy), FirstPostMergeReceipt = Clean(FirstPostMergeReceipt),
         ReviewHostsRolled = CleanList(ReviewHostsRolled), Reattachments = CleanList(Reattachments),
@@ -34,6 +36,15 @@ public sealed record DeployRecordRollout(
 
     private static string? Clean(string? value) => value is null ? null : CredentialRedactor.Redact(value);
     private static string[]? CleanList(string[]? values) => values?.Select(value => Clean(value) ?? "").ToArray();
+}
+
+/// <summary>Kinds of a deploy that switched only a part. A full deploy has no kind.</summary>
+public static class DeployKinds
+{
+    /// <summary>AGT-5575: only the API container was switched.</summary>
+    public const string ServerOnly = "server-only";
+
+    internal static bool IsKnown(string? kind) => kind is null or ServerOnly;
 }
 
 /// <summary>The cumulative observations supplied by the chain or by one import row.</summary>
@@ -53,7 +64,14 @@ public record DeployRecordReport
     public string[]? Machines { get; init; }
     public string[]? Components { get; init; }
     public string? Note { get; init; }
+    public string? Project { get; init; }
+    public string? EnvironmentId { get; init; }
+    public string? Responsible { get; init; }
     public DeployRecordRollout? Rollout { get; init; }
+    /// <summary>One of <see cref="DeployKinds"/>, or null for a full deploy.</summary>
+    public string? Kind { get; init; }
+    /// <summary>The parts that a partial deploy did not switch, with the versions they keep.</summary>
+    public Dictionary<string, string>? UnchangedVersions { get; init; }
 
     internal string? Validate()
     {
@@ -63,8 +81,11 @@ public record DeployRecordReport
         if (!IsSha(ToCommit) || FromCommit is not null && !IsSha(FromCommit))
             return "toCommit and any supplied fromCommit must be full Git commit SHAs.";
         if (EndedAtUtc < StartedAtUtc) return "endedAtUtc precedes startedAtUtc.";
-        if (Outcome is not (null or "succeeded" or "rolled-back" or "stopped-before-switch" or "partial"))
-            return "outcome must be succeeded, rolled-back, stopped-before-switch or partial.";
+        if (Outcome is not (null or "succeeded" or "rolled-back" or "stopped-before-switch" or "partial" or "failed"))
+            return "outcome must be succeeded, rolled-back, stopped-before-switch, partial or failed.";
+        if (!DeployKinds.IsKnown(Kind)) return $"kind must be {DeployKinds.ServerOnly}, or absent for a full deploy.";
+        if (UnchangedVersions?.Any(part => string.IsNullOrWhiteSpace(part.Key) || string.IsNullOrWhiteSpace(part.Value)) == true)
+            return "Each unchanged part needs a name and a version.";
         if (Rollout is { } rollout && (!(rollout.DurationSeconds >= 0)
                 || rollout.PreflightSeconds < 0 || rollout.DispatchRejections < 0))
             return "Rollout observations need nonnegative durations and counts.";
@@ -108,6 +129,7 @@ public sealed record DeployRecord : DeployRecordReport
     internal DeployRecord(DeployRecordReport report) : base(report) { }
 
     public string[]? CardsInRange { get; init; }
+    public int CardRangeVersion { get; init; }
     public string[]? CardsShipped => Outcome switch
     {
         "succeeded" => CardsInRange,
@@ -120,6 +142,8 @@ public sealed record DeployRecord : DeployRecordReport
     {
         Note = Note is null ? null : CredentialRedactor.Redact(Note),
         Rollout = Rollout?.Redact(),
+        UnchangedVersions = UnchangedVersions?.GroupBy(part => CredentialRedactor.Redact(part.Key), StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => CredentialRedactor.Redact(group.Last().Value), StringComparer.Ordinal),
         Steps = Steps?.Select(step => step?.Note is { } note
             ? step with { Note = CredentialRedactor.Redact(note) }
             : step).ToArray(),
@@ -131,5 +155,5 @@ public sealed record DeployRecord : DeployRecordReport
     };
 }
 
-public sealed record DeployRecordPage(IReadOnlyList<DeployRecord> Items, int Total, int Offset, int Limit);
+public sealed record DeployRecordPage(IReadOnlyList<DeployRecord> Items, int Total, int Offset, int Limit, string? MissingRecordVersion = null);
 public sealed record DeployRecordImport(int Imported, int Skipped);

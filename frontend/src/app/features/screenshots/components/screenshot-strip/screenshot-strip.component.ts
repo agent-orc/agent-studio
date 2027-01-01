@@ -6,6 +6,7 @@ import {
   effect,
   inject,
   input,
+  linkedSignal,
   output,
   signal,
 } from '@angular/core';
@@ -63,7 +64,14 @@ export class ScreenshotStripComponent {
 
   readonly openTask = output<TaskScreenshot>();
 
-  readonly activeIndex = signal<number>(-1);
+  // A reel refresh can insert or remove shots ahead of the one being viewed.
+  readonly activeIndex = linkedSignal<TaskScreenshot[], number>({
+    source: this.screenshots,
+    computation: (shots, previous) => {
+      const selected = previous?.source[previous.value];
+      return selected ? shots.findIndex(shot => shot.url === selected.url) : -1;
+    },
+  });
 
   readonly active = computed(() =>
     this.activeIndex() >= 0 && this.activeIndex() < this.screenshots().length

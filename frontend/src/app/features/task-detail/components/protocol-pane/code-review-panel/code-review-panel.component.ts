@@ -19,7 +19,7 @@ import { TooltipDirective } from 'coding-agent-chat/shared';
 import { cleanStepResultMarkdown } from '../../prompt-pane/pipeline-step-result/pipeline-step-result.util';
 import { CLAUDE_FALLBACK_MODEL_ID } from '../../../../cli';
 import { generatedFileProvenance } from '../../generated-file-provenance.util';
-import { ModelPriceStore } from '../../../../tokens/model-prices';
+import { ModelPriceStore } from '../../../../../domain/tokens/model-prices';
 import { codeReviewVerdictTone, type CodeReviewVerdictTone } from '../../code-review-verdict.util';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 

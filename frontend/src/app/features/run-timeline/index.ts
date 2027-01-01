@@ -1,18 +1,19 @@
-/** Run-timeline feature public API. Cycle 9h / ADR-0034. */
+/**
+ * Run-timeline feature public API. Cycle 9h / ADR-0034. The wire contracts
+ * live in domain/tokens/run-timeline.model.ts (AGT-5001, layering slice F04);
+ * this entry re-exports them for existing feature consumers.
+ */
 export type {
   RunRecord,
   RunnerRecordedEvent,
-  RunPromptContextSnapshot,
   RunPromptEntry,
   ReviewAttemptCycle,
   TaskRefinementEntry,
   RunTimeline,
   RunCommitInfo,
-  RunCommitsResponse,
   RunFileChange,
   RunFilesResponse,
   RunDiffResponse,
-  RunContextResponse,
   CliContextSource,
   CliExecutionContext,
-} from './models/run-timeline.model';
+} from '../../domain/tokens/run-timeline.model';

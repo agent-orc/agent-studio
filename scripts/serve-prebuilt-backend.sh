@@ -23,11 +23,33 @@ stop() {
   if declare -F e2e_networked_https_key_cleanup >/dev/null; then
     e2e_networked_https_key_cleanup
   fi
-  git -C "${REPO_ROOT}" worktree remove --force "${PW_E2E_CHECKOUT}" || true
+  rm -rf -- "${PW_E2E_CHECKOUT}"
 }
+
+# AGT-5444: the server fetches into and repairs its checkout. A worktree of
+# REPO_ROOT would share refs, objects and origin with every card of the host, so
+# the server gets its own repository without a remote. It borrows the objects.
+prepare_checkout() {
+  local head branch sha
+  head="$(git -C "${REPO_ROOT}" rev-parse HEAD)"
+  git clone --quiet --shared --no-checkout "${REPO_ROOT}" "${PW_E2E_CHECKOUT}"
+  git -C "${PW_E2E_CHECKOUT}" checkout --quiet --detach "${head}"
+  git -C "${PW_E2E_CHECKOUT}" remote remove origin
+  for branch in develop main; do
+    sha="$(git -C "${REPO_ROOT}" rev-parse --verify --quiet "refs/heads/${branch}^{commit}" \
+      || git -C "${REPO_ROOT}" rev-parse --verify --quiet "refs/remotes/origin/${branch}^{commit}")" || continue
+    git -C "${PW_E2E_CHECKOUT}" update-ref "refs/heads/${branch}" "${sha}"
+  done
+}
+
+# The cleanup deletes this folder, so it must not exist before.
+if [[ -e "${PW_E2E_CHECKOUT}" ]]; then
+  echo "PW_E2E_CHECKOUT already exists: ${PW_E2E_CHECKOUT}" >&2
+  exit 1
+fi
 trap stop EXIT
 trap 'exit 0' TERM INT
-git -C "${REPO_ROOT}" worktree add --detach "${PW_E2E_CHECKOUT}" HEAD
+prepare_checkout
 
 export PORT="${PW_E2E_BACKEND_PORT}"
 export API_PORT_OVERRIDE=1
@@ -100,13 +122,15 @@ case "${PW_E2E_PROFILE:-standard}" in
   # bootstraps its Owner and API token without sharing first-run state.
   # networked-checkout: a networked monolith whose project is URL-registered,
   # so the first card must get its server checkout from the UI (AGT-3673).
-  networked-monolith|operator-cli|networked-checkout)
+  networked-monolith|operator-cli|networked-checkout|networked-checkout-later)
     export Security__Profile=networked
     export Security__TrustedProxyAddresses=127.0.0.1
     export Security__BootstrapCode="${PW_E2E_WORKSPACE##*/}-owner-code"
-    if [[ "${PW_E2E_PROFILE}" == networked-checkout ]]; then
+    if [[ "${PW_E2E_PROFILE}" != networked-monolith ]]; then
       source "${REPO_ROOT}/scripts/networked-https-e2e-key.sh"
       e2e_networked_https_key_prepare
+    fi
+    if [[ "${PW_E2E_PROFILE}" == networked-checkout || "${PW_E2E_PROFILE}" == networked-checkout-later ]]; then
       source "${REPO_ROOT}/scripts/first-run-e2e-fixture.sh"
       first_run_prepare
     fi
@@ -174,13 +198,16 @@ case "${PW_E2E_PROFILE:-standard}" in
   # networked-https-demo: the networked-https stack seeded with the demo
   # cards, so role-scoped card reads (AGT-3669) meet real Ready and Human
   # Review cards.
-  demo|owner-day|public-demo|networked-https-demo)
+  demo|owner-day|public-demo|networked-https-demo|team-editor)
     if [[ "${PW_E2E_PROFILE}" == owner-day ]]; then
       # The seeded ledger is a frozen owner scene. Suppress the pilot's repair
       # and flight loop so it cannot change the red phase or contact a host.
       export DOTNET_ENVIRONMENT=Testing
       export ASPNETCORE_ENVIRONMENT=Testing
       node "${REPO_ROOT}/scripts/seed-demo-workspace.mjs" --root "${PW_E2E_WORKSPACE}" --owner-day --state-root "${XDG_DATA_HOME}"
+    elif [[ "${PW_E2E_PROFILE}" == demo ]]; then
+      # AGT-5103: the live second-opinion spec needs three members on Demo Platform.
+      node "${REPO_ROOT}/scripts/seed-demo-workspace.mjs" --root "${PW_E2E_WORKSPACE}" --opinion-team
     else
       node "${REPO_ROOT}/scripts/seed-demo-workspace.mjs" --root "${PW_E2E_WORKSPACE}"
     fi
@@ -204,10 +231,16 @@ case "${PW_E2E_PROFILE:-standard}" in
       # production public-demo rate limit remains unchanged.
       export Security__PublicDemoEdge__RateLimit__PermitLimit=2000
     fi
-    if [[ "${PW_E2E_PROFILE}" == networked-https-demo ]]; then
+    if [[ "${PW_E2E_PROFILE}" == networked-https-demo || "${PW_E2E_PROFILE}" == team-editor ]]; then
       export Security__Profile=networked
       export Security__TrustedProxyAddresses=127.0.0.1
       export Security__BootstrapCode="${PW_E2E_WORKSPACE##*/}-owner-code"
+      source "${REPO_ROOT}/scripts/networked-https-e2e-key.sh"
+      e2e_networked_https_key_prepare
+    fi
+    if [[ "${PW_E2E_PROFILE}" == team-editor ]]; then
+      export DOTNET_ENVIRONMENT=Testing ASPNETCORE_ENVIRONMENT=Testing
+      export Hiring__LocalTrialEndpoint="http://127.0.0.1:${PW_E2E_HIRING_PROVIDER_PORT:?}/responses"
     fi
     ;;
   first-run)
@@ -219,12 +252,18 @@ case "${PW_E2E_PROFILE:-standard}" in
   deploy-lifecycle)
     source "${REPO_ROOT}/scripts/deploy-lifecycle-e2e-fixture.sh"
     deploy_lifecycle_prepare
+    # The Owner registers a second factor, whose secret is sealed with this key.
+    source "${REPO_ROOT}/scripts/networked-https-e2e-key.sh"
+    e2e_networked_https_key_prepare
     ;;
   concept-remote)
     source "${REPO_ROOT}/scripts/first-run-e2e-fixture.sh"
     first_run_prepare
     source "${REPO_ROOT}/scripts/concept-e2e-fixture.sh"
     concept_e2e_prepare
+    # The Owner registers a second factor, whose secret is sealed with this key.
+    source "${REPO_ROOT}/scripts/networked-https-e2e-key.sh"
+    e2e_networked_https_key_prepare
     ;;
   *) echo "Unknown PW_E2E_PROFILE: ${PW_E2E_PROFILE}" >&2; exit 2 ;;
 esac

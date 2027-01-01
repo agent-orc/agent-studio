@@ -54,6 +54,12 @@ test('accepts a toggle that renders the shared marker', () => {
   assert.match(r.out, /Disclosure grammar OK/);
 });
 
+test('accepts the library selector as well as the application alias', () => {
+  const template = COMPLIANT.replace('app-disclosure-marker', 'sui-disclosure-marker');
+  const r = run({ 'ok.html': template }, { enforced: ['src/ok.html'], documented: {} });
+  assert.equal(r.code, 0, r.out);
+});
+
 test('fails an enforced template whose toggle has no marker', () => {
   const r = run({ 'bare.html': BARE }, { enforced: ['src/bare.html'], documented: {} });
   assert.equal(r.code, 1);

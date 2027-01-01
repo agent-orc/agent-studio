@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route, type TestInfo } from '@playwright/
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -202,6 +203,17 @@ async function installRoutes(
         },
       });
     }
+    if (path.endsWith('/milestones')) return json(route, fixtureMilestoneList([]));
+    if (path.endsWith('/quota/admission')) {
+      return json(route, {
+        workspaceId: 'WS-ENTRY',
+        workspace: { status: 'ok', codingAllowed: true, hostingAllowed: true, message: null },
+        projects: [],
+      });
+    }
+    if (path === '/api/operator/coding-capacity') return json(route, { fleet: null, projects: [] });
+    if (path === '/api/v1/management/credential-inventory') return json(route, { items: [] });
+    if (path === '/api/usage/cockpit') return route.fulfill({ status: 503, json: {} });
     if (path === '/api/cli/quota') return json(route, { at: '2026-08-10T12:00:00Z', snapshots: [], ttlSeconds: 600 });
     if (/^\/api\/cli\/[^/]+\/models$/.test(path)) return json(route, { models: [], source: 'entry-fixture' });
     if (path === '/api/crash-recovery/pending') return json(route, { pending: [] });
@@ -209,6 +221,7 @@ async function installRoutes(
     if (/^\/api\/clients\/[^/]+\/defaults$/.test(path)) return json(route, {});
     if (path === '/api/tags' || path === '/api/clients' || path === '/api/clients/'
       || path === '/api/git/summary' || path === '/api/v1/management/remote-hosts'
+      || path === '/api/v1/management/links' || path === '/api/deploy/run-hosts' || path === '/api/deploy/cards'
       || path.startsWith('/api/bus/')) return json(route, []);
 
     if (/\/api\/tasks\/[^/]+\/output$/.test(path)) return json(route, []);
@@ -385,7 +398,7 @@ test.describe('Orchestrator Chat shell posture and activity', () => {
     await expect(page.getByTestId('chat-input')).not.toBeFocused();
   });
 
-  test('persists open, closed, and width while the next-message context follows navigation', async ({ page }, testInfo) => {
+  test('retains dock width while navigation closes it and updates the next context', async ({ page }, testInfo) => {
     const requestedChatContexts: string[] = [];
     await installRoutes(page, requestedChatContexts);
     await seedBrowserState(page, '1', ALPHA.name, '1', 720);
@@ -393,18 +406,19 @@ test.describe('Orchestrator Chat shell posture and activity', () => {
     await page.goto(`/#/projects/${ALPHA.id}/board`, { waitUntil: 'domcontentloaded' });
 
     const sheetHost = page.locator('app-orchestrator-side-sheet');
+    await expect(page.getByTestId('task-card').filter({ hasText: TASK.title })).toBeVisible();
+    await expectPanelClosed(page);
+    await page.getByTestId('orch-side-sheet-toggle').click();
     await expect(page.getByTestId('orch-side-sheet')).toBeVisible();
     await expect(sheetHost).toHaveCSS('width', '720px');
     await expect(page.getByTestId('chat-context-attachment-context:automatic'))
       .toContainText('Board');
 
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(page.getByTestId('orch-side-sheet')).toBeVisible();
-    await expect(sheetHost).toHaveCSS('width', '720px');
-
     await page.evaluate(taskKey => { window.location.hash = `#/tasks/${taskKey}`; }, TASK.key);
     await expect(page.getByTestId('studio-task')).toBeVisible();
-    await expect(page.getByTestId('orch-side-sheet')).toBeVisible();
+    await expectPanelClosed(page);
+    await page.getByTestId('orch-side-sheet-toggle').click();
+    await expect(sheetHost).toHaveCSS('width', '720px');
     await expect(page.getByTestId('chat-context-attachment-context:automatic'))
       .toContainText(TASK.key);
     await expect.poll(() => [...requestedChatContexts]).toContain(`task:${ALPHA.name}/${TASK.key}`);

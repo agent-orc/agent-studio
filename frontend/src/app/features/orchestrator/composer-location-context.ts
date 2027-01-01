@@ -1,9 +1,9 @@
 import type { ChatContextAttachment } from 'coding-agent-chat/core';
 import type { TaskInfo } from '../../models/task.model';
 import type { StudioIconName } from '@studio/ui/components/studio-icon/studio-icon.component';
-import { pageTypeIcon, pageTypeLabel, type PageContext } from '../../models/page-context.model';
+import { pageContextKey, pageTypeIcon, pageTypeLabel, type PageContext } from '../../models/page-context.model';
 import { projectRailLabel } from '../project-detail/components/project-shell/project-shell.config';
-import type { StudioTab } from '../studio-shell';
+import type { StudioTab } from '../../core/navigation/studio-tab';
 import type { OrchestratorContextSourceOption } from './models/orchestrator-context-source.model';
 
 /**
@@ -86,6 +86,27 @@ export function formatCompactTokens(tokens: number): string {
 }
 
 /**
+ * The open repository page as an explicit context source for the picker.
+ * Only project scope offers it, and only for a page of the chat's project.
+ */
+export function buildCurrentTabSource(
+  contextKind: 'task' | 'workbench' | 'project',
+  project: string | null,
+  page: PageContext | null,
+): OrchestratorContextSourceOption | null {
+  if (contextKind !== 'project' || !project || !page || page.projectName !== project) return null;
+  const reference = { kind: 'page' as const, reference: pageContextKey(page), projectId: project };
+  return {
+    id: `${reference.kind}:${project}:${reference.reference}`,
+    category: 'current',
+    label: page.title,
+    detail: `${page.pageType === 'workbench' ? 'Dossier' : 'Page'} · ${page.relPath}`,
+    estimateTokens: 1_200,
+    reference,
+  };
+}
+
+/**
  * Project the host's context state onto the chat library's chip row: the
  * automatic current-tab block first, then each explicitly attached source.
  * Every chip carries its own estimate, so the row is the single place the
@@ -158,6 +179,8 @@ export function buildComposerLocationContext(
       return { project: tab.projectName === '__all__' ? null : tab.projectName, surface: 'Board' };
     case 'feed':
       return { project: null, surface: 'Feed' };
+    case 'decision-record':
+      return { project: null, surface: 'Decision', detail: tab.id };
     case 'decision-desk':
       return { project: null, surface: 'Decision Desk' };
     case 'magazine':
@@ -173,6 +196,8 @@ export function buildComposerLocationContext(
       };
     case 'workbenches':
       return { project: tab.projectName, surface: 'Dossiers' };
+    case 'graph':
+      return { project: tab.projectName, surface: 'Graph' };
     case 'activity':
       return taskContext('Activity', tab.taskKey, tasks);
     case 'hub':
@@ -191,7 +216,9 @@ export function buildComposerLocationContext(
     case 'structure':
       return { project: null, surface: 'Structure' };
     case 'team':
-      return { project: null, surface: 'Team', ...(tab.personaId ? { detail: tab.personaId, referenceKey: `persona:${tab.personaId}` } : {}) };
+      return { project: null, surface: 'Team', ...(tab.teamMemberId ? { detail: tab.teamMemberId, referenceKey: `team-member:${tab.teamMemberId}` } : {}) };
+    case 'goal':
+      return { project: tab.projectName, surface: 'Goal', detail: tab.goalKey };
     case 'welcome':
       return { project: null, surface: 'Welcome' };
   }
@@ -203,6 +230,7 @@ function composerSurfaceIcon(surface: string): StudioIconName {
     case 'dossier':
     case 'dossiers': return 'eye';
     case 'wiki': return 'book';
+    case 'graph': return 'branch';
     case 'url preview': return 'eye';
     case 'project overview': return 'grid';
     default: return 'file';

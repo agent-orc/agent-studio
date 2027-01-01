@@ -10,7 +10,7 @@
 # the shape that deadlocked agent-runner-01-review at RUNNER_MAX_PARALLELISM=4.
 #
 # This probe runs N concurrent attempt-shaped builds twice, once without the
-# fence and once with the fence the review executor now applies, and counts the
+# fence and once with the original AGT-2831 server-free fence, and counts the
 # host-global servers each mode leaves behind. Servers are attributed to this
 # probe by an inherited tag (MSBuild nodes) and by working directory (compiler
 # servers), so unrelated builds on the same host cannot flatter or spoil the
@@ -108,8 +108,7 @@ run_mode() {
         seed_attempt "$attempt"
         (
             if [ "$mode" = "isolated" ]; then
-                # The fence RemoteReviewWorkspace.ProcessEnvironment now applies
-                # to every review command (see runner/ReviewBuildServerIsolation.cs).
+                # The original AGT-2831 fence, retained as the server-free baseline.
                 export MSBUILDDISABLENODEREUSE=1
                 export DOTNET_CLI_USE_MSBUILD_SERVER=0
                 export UseSharedCompilation=false
@@ -163,7 +162,7 @@ run_mode shared
 run_mode isolated
 say "Reusable MSBuild nodes and the Roslyn compiler server are addressed through"
 say "host-global /tmp paths, so a per-attempt TMPDIR does not separate them."
-say "The isolated mode is what the review executor applies to every attempt"
-say "command, in both the candidate and the baseline workspace."
+say "The isolated mode measures the original AGT-2831 server-free fence."
+say "AGT-5217 command envelopes use a separate named compiler and reap it at exit."
 say ""
 say "report: $report"

@@ -1,0 +1,6 @@
+{
+  "profile": "agt-dev",
+  "url": "https://studio-dev.kori.internal",
+  "clientId": "agt-dev-operator",
+  "tokenFile": "operator-token"
+}

@@ -43,4 +43,49 @@ describe('PromptReviewSectionComponent', () => {
     expect(host.textContent).toContain('Alpha');
     expect(host.textContent).toContain('aspect-code-quality');
   });
+
+  it('names each pipeline type next to the project name, even when a step repeats across types', async () => {
+    await TestBed.configureTestingModule({
+      imports: [PromptReviewSectionComponent],
+      providers: [provideZonelessChangeDetection()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(PromptReviewSectionComponent);
+    fixture.componentRef.setInput('detail', {
+      review: null,
+      projectOverrides: [
+        {
+          projectName: 'Alpha',
+          stepId: 'aspect-code-quality',
+          promptName: 'review-aspect-code-quality.md',
+          content: 'Bug-specific prompt',
+          orphaned: false,
+          matchesDefault: false,
+          addedLines: 1,
+          removedLines: 0,
+          pipelineTypes: ['bug'],
+        },
+        {
+          projectName: 'Alpha',
+          stepId: 'aspect-code-quality',
+          promptName: 'review-aspect-code-quality.md',
+          content: 'Feature-specific prompt',
+          orphaned: false,
+          matchesDefault: false,
+          addedLines: 1,
+          removedLines: 0,
+          pipelineTypes: ['feature'],
+        },
+      ],
+    } as PromptDetail);
+
+    expect(() => fixture.detectChanges()).not.toThrow();
+
+    const host = fixture.nativeElement as HTMLElement;
+    const rows = host.querySelectorAll('.prompt-overrides tbody tr');
+    expect(rows.length).toBe(2);
+    expect(host.textContent).toContain('Alpha (Bug)');
+    expect(host.textContent).toContain('Alpha (Feature)');
+    expect(host.textContent).toContain('Bug-specific prompt');
+    expect(host.textContent).toContain('Feature-specific prompt');
+  });
 });

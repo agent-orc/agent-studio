@@ -36,6 +36,7 @@ export interface DeliveryCommand {
 
 export interface DecisionReceipt {
   id: string;
+  decisionId?: string | null;
   status: string;
   intent: {
     project: string;
@@ -121,7 +122,7 @@ export function receiptEffect(effect: NonNullable<DecisionReceipt['effect']>): s
   return laneName(effect.lane);
 }
 
-export function decisionErrorCode(value: unknown): string | undefined {
+function decisionErrorCode(value: unknown): string | undefined {
   const body = value instanceof HttpErrorResponse ? value.error : value;
   return body?.errorCode ?? body?.error;
 }
@@ -141,5 +142,5 @@ export function staleDecision(value: unknown): boolean {
 
 export function reopenDecisionReceipt(project: string, receipt: string): string {
   const params = new URLSearchParams({ decisionProject: project, decisionReceipt: receipt });
-  return '?' + params.toString() + '#/decision-desk';
+  return '?' + params.toString() + '#/decisions/log';
 }

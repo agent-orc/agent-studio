@@ -4,6 +4,18 @@ The Wiki should behave like an in-app documentation workbench: reading is
 immediate, reports explain metadata, and editing is explicit enough that users
 understand which branch receives the change.
 
+## Reading a page
+
+Opening the Wiki shows a page in the reader. An explicit page or folder link
+takes precedence, then the page that was open last. Otherwise the Wiki looks
+for `START-HERE.md`, then `start/README.md` relative to the docs root. The
+Overview entry in the tree opens Pulse, which is also the landing view for
+projects without a root entry page.
+
+The reader shows the selected file, its available owner and Git revision, and
+an outline that jumps to headings in rendered Markdown. The tree and search
+remain available while reading.
+
 ## Current Slice
 
 The first implementation slice keeps the risk low:

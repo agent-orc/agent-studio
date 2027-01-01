@@ -31,5 +31,7 @@ docs/**
 # Task Server embeds the versioned credential runbook catalogue.
 !docs/credentials-and-logins/
 !docs/credentials-and-logins/runbooks.json
+# OrchestratorApi embeds the Studio design rules for role skills.
+!docs/quality/design/studio-design-rules.md
 **/*.log
 **/cli-output.log

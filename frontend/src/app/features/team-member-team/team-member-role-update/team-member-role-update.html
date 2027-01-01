@@ -1,0 +1,9 @@
+@if (sentences().length) {
+  <section data-testid="team-member-needs-owner">
+    <h2>Revision {{ revision() }} waits for your decision</h2>
+    <ul>@for (sentence of sentences(); track sentence) { <li>{{ sentence }}</li> }</ul>
+    <p>The member keeps its current revision until you adopt this one.</p>
+  </section>
+}
+<ng-content />
+<app-team-member-role-history [history]="history()" />

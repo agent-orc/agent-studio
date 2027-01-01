@@ -29,14 +29,17 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
     ClientIdentityStore clients, V1ReviewExecutorRegistry executors, QuotaService quota,
     IModelSelectionService selection, OverlapDispatchGuard dispatch, CapacityIdleTracker idle,
     TaskListGitProjectionCache gitProjection, ProjectRegistry? registry = null, RunLeaseService? leases = null,
-    CodingCapacityWaitReader? waitReader = null)
+    CodingCapacityWaitReader? waitReader = null, HostStartAdmission? hostStarts = null,
+    ModelQualificationService? qualification = null)
     : IOperatorDecisionFactSource
 {
-    public IReadOnlyList<string> Types { get; } = [OperatorDecisionTypes.CapacityUnderused];
+    public IReadOnlyList<string> Types { get; } = [OperatorDecisionTypes.CapacityUnderused, OperatorDecisionTypes.ChainHeadHolding];
 
     public CodingCapacityResponse? Read(DateTime now, Func<string, bool>? allows = null, bool includeQuota = true)
+        => scanner.TryGetPublishedBoard() is { } board ? Read(board, now, allows, includeQuota) : null;
+
+    private CodingCapacityResponse Read(TaskIndexPublication board, DateTime now, Func<string, bool>? allows, bool includeQuota)
     {
-        if (scanner.TryGetPublishedBoard() is not { } board) return null;
         var visibleTasks = board.Live.Where(task => !task.Fixture && (allows?.Invoke(task.ProjectName) ?? true)).ToArray();
         var projects = scanner.GetWatchPaths().Select(path => path.Name).Distinct(StringComparer.OrdinalIgnoreCase)
             .Where(project => allows?.Invoke(project) ?? true).ToArray();
@@ -54,7 +57,8 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
             .Where(row => row is { State: "active", Lease: not null }).Select(row => row!.Lease!).ToArray();
         var hosts = Hosts(now, identities, snapshots, id => publishedLeases.Count(lease =>
             string.Equals(lease.RunnerId, id, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(lease.ClientId, id, StringComparison.OrdinalIgnoreCase)));
+                || string.Equals(lease.ClientId, id, StringComparison.OrdinalIgnoreCase)))
+            .Select(HoldForStartMemory).ToArray();
         var integration = gitProjection.ReadDependencyIntegration(board.Live);
         var occupancy = ProjectExecutionPolicy.ProjectOccupancy(board.Live);
         // The comparison set depends on the project only, so build it once per
@@ -69,18 +73,16 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
             var plans = assigned.Select(host =>
             {
                 if (host.InstanceId is null)
-                    return (Forecast: OperatorCapacityEndpoints.Forecast(selection, null, task, board.Live, now),
+                    return (Forecast: OperatorCapacityEndpoints.Forecast(selection, qualification, task, board.Live, now),
                         Blocks: CapacityClaimability.HostBlocks(host, repository, now));
-                var call = CodingSelectionCalls.For(task, task.ProjectName, host.Used, now, null, preview: true);
+                var call = CodingSelectionCalls.For(task, task.ProjectName, host.Used, now, qualification, preview: true);
                 var decision = selection.Select(call with
                 {
                     Request = call.Request with { Host = new SelectionHost(host.Name) },
                     ExecutionPath = "remote-coding-claim",
-                    HostAccepts = (cli, model) => executors.AcceptsModel(host.Id, host.InstanceId, cli, model),
-                    HostAcceptsFallback = (cli, model) => executors.ModelAdmission(host.Id, host.InstanceId, cli, model)
-                        == ModelAcceptanceAdmission.Accepted,
+                    HostAdmission = (cli, model) => executors.ModelAdmission(host.Id, host.InstanceId, cli, model),
                 });
-                var plan = ProjectRunner.ApplyPendingModelRoute(decision.Admission, task.PendingIntent?.ModelFallback);
+                var plan = ProjectRunner.ApplyPendingModelRoute(decision.Admission, CodingRoutePolicy.PendingFallback(task));
                 var required = new[] { CapabilityProtocol.CodingExecutor, CapabilityProtocol.CliExecution(plan.CliType),
                     CapabilityProtocol.ProviderAuthentication(plan.CliType) }
                     .Concat(ExecutionLocations.RequiredClassCapability(ProjectExecutionPolicy.ResolveExecutionLocation(project)) is { } cap ? [cap] : []).ToArray();
@@ -91,7 +93,7 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
             }).ToArray();
             var best = plans.FirstOrDefault(plan => !plan.Forecast.Plan.IsDeferred && plan.Blocks.Count == 0);
             if (best.Forecast is null) best = plans.FirstOrDefault();
-            var forecast = best.Forecast ?? OperatorCapacityEndpoints.Forecast(selection, null, task, board.Live, now);
+            var forecast = best.Forecast ?? OperatorCapacityEndpoints.Forecast(selection, qualification, task, board.Live, now);
             var blocks = CapacityClaimability.Blocks(task, project, hosts,
                 board.AutomationReferences, integration, forecast,
                 ProjectExecutionPolicy.EvaluateProjectSlot(occupancy, task.ProjectName, project), dispatch.Presentation(task));
@@ -147,12 +149,23 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
         return new(fleet, rows, subscriptions);
     }
 
+    /// <summary>AGT-5431: names the memory reservation the claim endpoint would refuse this host with.</summary>
+    private CapacityHost HoldForStartMemory(CapacityHost host)
+        => host.IsLocal || hostStarts?.Decide(host.Id, host.HostId) is not { Admitted: false } hold ? host : host with
+        {
+            AdmissionBlocks = [.. host.AdmissionBlocks, new("admission", $"{hold.ReasonCode}: {hold.Detail}")],
+            AdmissibleSlots = 0,
+            SharedAdmissibleSlots = 0,
+        };
+
     public IReadOnlyList<OperatorDecisionFact>? Collect(DateTime nowUtc)
     {
-        if (Read(nowUtc) is not { } report) { idle.Reset(); return null; }
+        if (scanner.TryGetPublishedBoard() is not { } board) { idle.Reset(); return null; }
+        var report = Read(board, nowUtc, null, includeQuota: true);
         idle.Retain(report.Projects.Select(project => project.Project!).ToHashSet(StringComparer.OrdinalIgnoreCase));
         return report.Projects.Select(project => idle.Observe(project, [], nowUtc))
-            .Append(idle.Observe(report.Fleet, report.Subscriptions, nowUtc)).OfType<OperatorDecisionFact>().ToArray();
+            .Append(idle.Observe(report.Fleet, report.Subscriptions, nowUtc)).OfType<OperatorDecisionFact>()
+            .Concat(ChainHeadRequests.Find(report.Projects, board.AutomationReferences.Resolve, nowUtc)).ToArray();
     }
 
     private static CapacityRunnerSlots[] RunnerSlots(IEnumerable<CapacityHost> hosts)

@@ -18,6 +18,12 @@ internal static class SidecarFileGeneration
     private static readonly ConcurrentDictionary<string, long> Folders = new(FileSystemPathComparer.Instance);
     private static readonly ConcurrentDictionary<string, byte> Queued = new(FileSystemPathComparer.Instance);
     private static readonly ConcurrentQueue<string> RepairQueue = new();
+    // Delivery checks also need core, subject and pipeline stamps. Use a
+    // separate repair queue so these probes cannot evict the Git index's
+    // versioned sidecars and trigger an otherwise unchanged index run.
+    private const int DeliveryCapacity = 32768;
+    private static readonly ConcurrentDictionary<string, TaskCoreSourceStamp> DeliveryFiles = new(FileSystemPathComparer.Instance);
+    private static readonly ConcurrentQueue<string> DeliveryRepairQueue = new();
     private static long _version;
 
     internal static Observation Observe(string path)
@@ -46,11 +52,58 @@ internal static class SidecarFileGeneration
             return new Observation(stamp, version);
         }, (_, previous) => version > previous.Version
             ? new Observation(stamp, version) : previous);
+        RefreshDeliveryStamp(path);
         MarkFolders(path, version);
     }
 
     internal static void MarkFolderChanged(string path)
-        => MarkFolders(TaskListGitProjectionCache.NormalizePath(path), Interlocked.Increment(ref _version));
+    {
+        path = TaskListGitProjectionCache.NormalizePath(path);
+        RefreshDeliveryStamp(path);
+        MarkFolders(path, Interlocked.Increment(ref _version));
+    }
+
+    internal static void TrackDeliveryInput(string path)
+    {
+        path = TaskListGitProjectionCache.NormalizePath(path);
+        if (DeliveryFiles.ContainsKey(path) || ReadDeliveryStamp(path) is not { } stamp
+            || !DeliveryFiles.TryAdd(path, stamp)) return;
+        DeliveryRepairQueue.Enqueue(path);
+        while (DeliveryFiles.Count > DeliveryCapacity && DeliveryRepairQueue.TryDequeue(out var oldest))
+            DeliveryFiles.TryRemove(oldest, out _);
+    }
+
+    private static void RefreshDeliveryStamp(string path)
+    {
+        if (DeliveryFiles.TryGetValue(path, out var current) && ReadDeliveryStamp(path) is { } stamp)
+            DeliveryFiles.TryUpdate(path, stamp, current);
+    }
+
+    private static int RepairDeliveryInputs(int maxFiles)
+    {
+        var changed = 0;
+        var count = Math.Min(maxFiles, DeliveryFiles.Count);
+        for (var i = 0; i < count && DeliveryRepairQueue.TryDequeue(out var path); i++)
+        {
+            DeliveryRepairQueue.Enqueue(path);
+            if (!DeliveryFiles.TryGetValue(path, out var old)) continue;
+            if (ReadDeliveryStamp(path) is not { } stamp
+                || stamp == old || !DeliveryFiles.TryUpdate(path, stamp, old)) continue;
+            MarkFolders(path, Interlocked.Increment(ref _version));
+            changed++;
+        }
+        return changed;
+    }
+
+    private static TaskCoreSourceStamp? ReadDeliveryStamp(string path)
+    {
+        try { return TaskCoreSourceStamp.Read(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SilentCatch.Note(ex, "SidecarFileGeneration: delivery input temporarily unreadable");
+            return null;
+        }
+    }
 
     internal static int Repair(int maxFiles = 32)
     {
@@ -68,7 +121,7 @@ internal static class SidecarFileGeneration
                 changed++;
             }
         }
-        return changed;
+        return changed + RepairDeliveryInputs(maxFiles);
     }
 
     private static Stamp Stat(string path)

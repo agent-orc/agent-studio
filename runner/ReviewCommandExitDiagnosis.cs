@@ -19,9 +19,6 @@ internal static class ReviewCommandExitDiagnosis
 
     private const int FailureTextLines = 3;
     private const int FailureLineLimit = 240;
-    private static readonly Regex AnsiEscape = new(
-        "\\x1B(?:\\[[0-?]*[ -/]*[@-~]|\\][^\\x07]*(?:\\x07|\\x1B\\\\))",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     // Lines that explain a failure. A zero count ("0 Error(s)", "Failed: 0")
     // reports the absence of one and is excluded below.
@@ -104,6 +101,21 @@ internal static class ReviewCommandExitDiagnosis
         return new ReviewCommandOutputTailDto(safeStdout, safeStderr, stdoutTruncated, stderrTruncated);
     }
 
+    internal const string EarlierOutputTruncatedMark = "[earlier output truncated] … ";
+
+    /// <summary>
+    /// One test's failure message for the settled report: the same bounded,
+    /// scrubbed tail, opened with a mark when its beginning was cut (AGT-5336).
+    /// </summary>
+    internal static string FailureMessage(string? message)
+    {
+        var (tail, truncated) = BoundedTail(message ?? string.Empty);
+        if (!truncated) return tail;
+        const int limit = ReviewCommandOutputTailDto.MaximumCharacters;
+        var room = limit - EarlierOutputTruncatedMark.Length;
+        return EarlierOutputTruncatedMark + (tail.Length > room ? tail[^room..] : tail);
+    }
+
     private static (string Tail, bool Truncated) BoundedTail(string output)
     {
         const int limit = ReviewCommandOutputTailDto.MaximumCharacters;
@@ -115,7 +127,7 @@ internal static class ReviewCommandExitDiagnosis
     private static IEnumerable<string> Lines(string? text)
         => (text ?? string.Empty)
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-            .Select(line => AnsiEscape.Replace(line, string.Empty).Trim())
+            .Select(line => TestConsoleOutput.StripAnsi(line).Trim())
             .Where(line => line.Length > 0 && !Noise.IsMatch(line));
 
     private static string RedactTail(string output)

@@ -1,4 +1,6 @@
 import type { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service';
+import { ISOLATED_HTML_READING_CSS, identifyHeadings, isolatedHtmlReadingScript } from './sandboxed-html-reading';
+import { isWorkAppHtml } from './work-app-reference';
 
 /**
  * `extraImgOrigin` lets the host's own origin serve `img-src` requests, so
@@ -23,6 +25,17 @@ export const WORKBENCH_DECISION_READY_MESSAGE = 'agent-studio:workbench-decision
 export const WORKBENCH_DECISION_CHANGE_MESSAGE = 'agent-studio:workbench-decision-change';
 export const WORKBENCH_DECISION_HYDRATE_MESSAGE = 'agent-studio:workbench-decision-hydrate';
 export const WORKBENCH_DECISION_FOCUS_ACTION_MESSAGE = 'agent-studio:workbench-decision-focus-action';
+/** Host to frame: scroll one inline decision point into view and mark it (UI-1 decision rail). */
+export const WORKBENCH_DECISION_REVEAL_MESSAGE = 'agent-studio:workbench-decision-reveal';
+/** Frame to host: the element the person Alt+clicked, for a click comment on a chat artifact (AGT-5168). */
+export const ISOLATED_HTML_ELEMENT_REF_MESSAGE = 'agent-studio:isolated-html-element-ref';
+
+/** An element reference posted by the frame: its `data-ref`, a short CSS path and a visible label. */
+export interface IsolatedHtmlElementRef {
+  dataRef?: string;
+  selector?: string;
+  label: string;
+}
 
 export type IsolatedHtmlNavigation =
   | { kind: 'wiki'; relPath: string }
@@ -69,6 +82,18 @@ export function buildIsolatedHtmlSrcdoc(
      * assets 404 because the frame's base is forced to `about:blank`.
      */
     resolveAssetSrc?: (src: string) => string;
+    /**
+     * Repository path of the document. A work app (AGT-5177) names it in the
+     * references it copies; the frame itself only sees `about:srcdoc`.
+     */
+    workAppPath?: string;
+    /**
+     * Post an {@link ISOLATED_HTML_ELEMENT_REF_MESSAGE} when the person
+     * Alt+clicks an element, instead of following the click (AGT-5168).
+     */
+    elementReferences?: boolean;
+    /** Reading mode of the phone reader (AGT-5396), see `sandboxed-html-reading.ts`. */
+    reading?: boolean;
   } = {},
 ): string {
   if (!html) return '';
@@ -108,12 +133,22 @@ export function buildIsolatedHtmlSrcdoc(
   // without v2 template selectors is unaffected by this neutral data hook.
   wrapper.documentElement.setAttribute(
     'data-document-pattern', options.documentPattern === 'ui' ? 'ui' : 'concept');
+  if (options.workAppPath && isWorkAppHtml(html))
+    wrapper.documentElement.setAttribute('data-work-app-path', options.workAppPath);
+  else wrapper.documentElement.removeAttribute('data-work-app-path');
   copyAttributes(artifact.head, wrapper.head);
   copyAttributes(artifact.body, wrapper.body);
   for (const node of Array.from(artifact.head.childNodes))
     wrapper.head.append(wrapper.importNode(node, true));
   for (const node of Array.from(artifact.body.childNodes))
     wrapper.body.append(wrapper.importNode(node, true));
+
+  if (options.reading) {
+    identifyHeadings(wrapper.body);
+    const style = wrapper.createElement('style');
+    style.textContent = ISOLATED_HTML_READING_CSS;
+    wrapper.body.append(style);
+  }
 
   if (options.colorScheme) {
     wrapper.documentElement.style.colorScheme = options.colorScheme;
@@ -124,6 +159,18 @@ export function buildIsolatedHtmlSrcdoc(
           ? 'min-width: 0' : 'min-width: 999999px',
       );
     }
+  }
+
+  // Registered before the link delegate, so an Alt+click on a link only
+  // reports the element and never navigates.
+  if (options.elementReferences) {
+    const marker = wrapper.createElement('style');
+    marker.textContent = '[data-studio-ref-target]{outline:2px solid AccentColor !important;'
+      + 'outline-offset:2px !important;cursor:crosshair !important}';
+    wrapper.head.append(marker);
+    const references = wrapper.createElement('script');
+    references.textContent = isolatedHtmlElementRefScript();
+    wrapper.body.append(references);
   }
 
   // `base=about:blank` also disables in-page anchors. Restore scrolling inside
@@ -214,6 +261,11 @@ export function buildIsolatedHtmlSrcdoc(
         font: inherit !important;
         resize: vertical !important;
       }
+      [data-studio-decision-revealed] {
+        outline: 2px solid AccentColor !important;
+        outline-offset: 6px !important;
+        border-radius: .3em !important;
+      }
       [data-studio-decision-control]:focus-visible,
       [data-studio-decision-comment]:focus-visible {
         outline: 2px solid AccentColor !important;
@@ -228,7 +280,78 @@ export function buildIsolatedHtmlSrcdoc(
     wrapper.body.append(decisions);
   }
 
+  // Last, so it measures the page after the decision controls are in place.
+  if (options.reading) {
+    const reading = wrapper.createElement('script');
+    reading.textContent = isolatedHtmlReadingScript();
+    wrapper.body.append(reading);
+  }
+
   return `<!doctype html>${wrapper.documentElement.outerHTML}`;
+}
+
+/**
+ * Alt+click posts the clicked element's nearest `data-ref`, a CSS path of at
+ * most four steps (it stops at an id) and a label from its accessible name or
+ * text. Alt+hover outlines the element that a click would name.
+ */
+function isolatedHtmlElementRefScript(): string {
+  return `(function(){
+function clip(text,max){text=String(text||'').replace(/\\s+/g,' ').trim();return text.length>max?text.slice(0,max-1)+'\u2026':text;}
+function element(target){return target&&target.nodeType===1?target:target&&target.parentElement;}
+function cssPath(el){
+var parts=[];
+while(el&&el.nodeType===1&&el!==document.documentElement&&parts.length<4){
+if(el.id&&/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(el.id)){parts.unshift('#'+el.id);break;}
+var tag=el.tagName.toLowerCase(),index=1,sibling=el;
+while((sibling=sibling.previousElementSibling))if(sibling.tagName===el.tagName)index+=1;
+parts.unshift(index>1?tag+':nth-of-type('+index+')':tag);
+el=el.parentElement;
+}
+return parts.join(' > ');
+}
+var marked=null;
+function mark(el){
+if(marked===el)return;
+if(marked)marked.removeAttribute('data-studio-ref-target');
+marked=el;
+if(el)el.setAttribute('data-studio-ref-target','');
+}
+document.addEventListener('mousemove',function(e){mark(e.altKey?element(e.target):null);},true);
+document.addEventListener('keyup',function(e){if(e.key==='Alt')mark(null);},true);
+window.addEventListener('blur',function(){mark(null);});
+document.addEventListener('click',function(e){
+if(!e.altKey||e.button!==0)return;
+var el=element(e.target);
+if(!el)return;
+e.preventDefault();
+e.stopImmediatePropagation();
+var owner=el.closest('[data-ref]');
+var dataRef=owner?clip(owner.getAttribute('data-ref'),120):'';
+var label=clip(el.getAttribute('aria-label')||el.getAttribute('alt')||el.getAttribute('title')||el.textContent,120);
+parent.postMessage({type:'${ISOLATED_HTML_ELEMENT_REF_MESSAGE}',dataRef:dataRef,selector:cssPath(el),label:label||dataRef||el.tagName.toLowerCase()},'*');
+},true);
+})();`;
+}
+
+/**
+ * The element reference of an {@link ISOLATED_HTML_ELEMENT_REF_MESSAGE}, or
+ * null for any other message. Strings are trimmed and capped; a reference
+ * needs at least a label, `data-ref` or selector.
+ */
+export function readIsolatedHtmlElementRef(data: unknown): IsolatedHtmlElementRef | null {
+  if (!data || typeof data !== 'object') return null;
+  const message = data as { type?: unknown; dataRef?: unknown; selector?: unknown; label?: unknown };
+  if (message.type !== ISOLATED_HTML_ELEMENT_REF_MESSAGE) return null;
+  const dataRef = cappedText(message.dataRef);
+  const selector = cappedText(message.selector);
+  const label = cappedText(message.label) || dataRef || selector;
+  if (!label) return null;
+  return { label, ...(dataRef ? { dataRef } : {}), ...(selector ? { selector } : {}) };
+}
+
+function cappedText(value: unknown): string {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
 }
 
 function isolatedHtmlAnchorBridgeScript(): string {
@@ -410,8 +533,19 @@ function workbenchDecisionBridgeScript(): string {
       if (event.target && event.target.hasAttribute && event.target.hasAttribute('data-studio-decision-comment'))
         publish('${WORKBENCH_DECISION_CHANGE_MESSAGE}');
     }, true);
+    var revealed = null;
     window.addEventListener('message', function (event) {
       var message = event.data;
+      if (message && message.type === '${WORKBENCH_DECISION_REVEAL_MESSAGE}' && typeof message.decisionId === 'string') {
+        var target = points.find(function (candidate) { return candidate.id === message.decisionId; });
+        if (!target) return;
+        if (revealed) revealed.removeAttribute('data-studio-decision-revealed');
+        revealed = target.root;
+        revealed.setAttribute('data-studio-decision-revealed', '');
+        var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        target.root.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+        return;
+      }
       if (!message || message.type !== '${WORKBENCH_DECISION_HYDRATE_MESSAGE}' || !Array.isArray(message.responses)) return;
       message.responses.forEach(function (response) {
         var point = points.find(function (candidate) { return candidate.id === response.decisionId; });

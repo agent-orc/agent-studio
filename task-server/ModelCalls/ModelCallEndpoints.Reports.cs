@@ -12,7 +12,7 @@ internal static partial class ModelCallEndpoints
             {
                 var (scope, _) = await RequireProjectAccessAsync(http, tasks, project, ct);
                 ModelCallStore.ValidateWindow(fromMs, untilMs, null, null, null);
-                ModelCallStore.ValidateExplorer(new(Snapshot: snapshot), fromMs, untilMs, null);
+                ModelCallStore.ValidateExplorer(new() { Snapshot = snapshot }, fromMs, untilMs, null);
                 await ledger.ReconcileOneShotCreationsAsync(scope, tasks, ct, fromMs, untilMs);
                 return await ledger.QueryReportAsync(scope, fromMs, untilMs, snapshot, tasks, ct);
             }));

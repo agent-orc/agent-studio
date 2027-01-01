@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using AgentStudio.Security;
 
 namespace AgentStudio.Git;
 
@@ -45,24 +46,31 @@ public sealed class ManagedRepositoryMutationService
     private readonly WorkspaceArtifactPushQueue? _pushQueue;
     private readonly ILogger<ManagedRepositoryMutationService>? _logger;
     private readonly RefMutationLeaseService? _refLeases;
+    private readonly IConfiguration? _configuration;
 
     public ManagedRepositoryMutationService(
         GitService git,
         ProjectSettingsService? settings = null,
         WorkspaceArtifactPushQueue? pushQueue = null,
         ILogger<ManagedRepositoryMutationService>? logger = null,
-        RefMutationLeaseService? refLeases = null)
+        RefMutationLeaseService? refLeases = null,
+        IConfiguration? configuration = null)
     {
         _git = git;
         _settings = settings;
         _pushQueue = pushQueue;
         _logger = logger;
         _refLeases = refLeases;
+        _configuration = configuration;
     }
 
     /// <param name="precondition">
     /// Runs inside the repository gate before <paramref name="write"/>; a non-null
     /// reason refuses the mutation with <see cref="ManagedRepositoryMutationResult.PreconditionFailed"/>.
+    /// </param>
+    /// <param name="recoverDirtyPath">
+    /// Optional proof that an already-dirty target belongs to an interrupted
+    /// invocation. Runs under the repository gate before the write.
     /// </param>
     public ManagedRepositoryMutationResult Execute(
         string projectName,
@@ -72,7 +80,8 @@ public sealed class ManagedRepositoryMutationService
         IReadOnlyCollection<string> repositoryRelativePaths,
         Action write,
         bool requireCleanCheckoutAndPush = false,
-        Func<string?>? precondition = null)
+        Func<string?>? precondition = null,
+        Func<string, bool>? recoverDirtyPath = null)
     {
         ArgumentNullException.ThrowIfNull(write);
         if (string.IsNullOrWhiteSpace(repositoryRoot) || !Directory.Exists(repositoryRoot))
@@ -89,7 +98,7 @@ public sealed class ManagedRepositoryMutationService
 
         var root = Path.GetFullPath(repositoryRoot)
             .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        lock (RepositoryGates.GetOrAdd(root, static _ => new object()))
+        lock (RepositoryGate(root))
         {
             var before = _git.GetStatusForRepoRoot(root);
             if (before.IsRepo && before.Error != null)
@@ -116,10 +125,12 @@ public sealed class ManagedRepositoryMutationService
             {
                 var alreadyDirty = RepositoryStatusPathPolicy.CoveredPaths(
                     before.Files.Select(file => file.Path), paths, PathComparer);
-                if (alreadyDirty.Count > 0)
+                var foreignChanges = recoverDirtyPath is null ? alreadyDirty :
+                    alreadyDirty.Where(path => !recoverDirtyPath(path)).ToArray();
+                if (foreignChanges.Count > 0)
                 {
                     return ManagedRepositoryMutationResult.Failed(
-                        $"Refusing to overwrite pre-existing changes: {string.Join(", ", alreadyDirty)}.");
+                        $"Refusing to overwrite pre-existing changes: {string.Join(", ", foreignChanges)}.");
                 }
             }
 
@@ -159,8 +170,9 @@ public sealed class ManagedRepositoryMutationService
                     $"Project repository status became unavailable after the write: {afterWrite.Error ?? "not a git repository"}.{suffix}".Trim());
             }
             var changed = RepositoryStatusPathPolicy.CoveredPaths(
-                afterWrite.Files.Select(file => file.Path), paths, PathComparer).Count > 0;
-            if (!changed)
+                afterWrite.Files.Select(file => file.Path), paths, PathComparer).Where(path =>
+                    Path.Exists(Path.Combine(root, path)) || _git.FileExistsAtCommit(root, "HEAD", path)).ToArray();
+            if (changed.Length == 0)
                 return new ManagedRepositoryMutationResult(true, false, false, null, false, null);
 
             var intent = pushRequest == null ? null : _pushQueue!.Prepare(pushRequest);
@@ -179,7 +191,7 @@ public sealed class ManagedRepositoryMutationService
                         ? $"{commitMessage}\n\n{ConceptAcceptanceTrailer}"
                         : $"{commitMessage}\n\n{ManagedWriteTrailer}";
             if (intent != null) recordedMessage += $"\n\n{intent.Marker}";
-            var commit = _git.CommitPaths(root, recordedMessage, paths);
+            var commit = _git.CommitPaths(root, recordedMessage, changed);
             if (!commit.Success || string.IsNullOrWhiteSpace(commit.Sha))
             {
                 // Retain the intent on an ambiguous Git failure: a commit may
@@ -208,6 +220,15 @@ public sealed class ManagedRepositoryMutationService
         string? knownBranch, bool required)
     {
         if (_pushQueue == null) return null;
+
+        // Live Dossier writes have their own publication obligation. Task
+        // auto-push preferences govern coding deliveries and other artifacts.
+        if (DossierPublicationPolicy.IsDossierWrite(operationId)
+            && _configuration is not null && SecurityProfiles.IsNetworked(_configuration)
+            && _git.HasOriginRemote(repositoryRoot))
+            return new WorkspaceArtifactPushRequest(repositoryRoot, operationId,
+                _git.ResolveDossierIntegrationBranch(repositoryRoot, _settings?.Get(projectName).IntegrationBranch),
+                Project: projectName);
 
         var strategy = AutoPushStrategies.AlwaysImmediate;
         if (_settings != null && !required)
@@ -314,6 +335,9 @@ public sealed class ManagedRepositoryMutationService
 
     private static string NormalizePath(string path) =>
         path.Replace('\\', '/').Trim().TrimStart('/');
+
+    internal static object RepositoryGate(string root) => RepositoryGates.GetOrAdd(
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), static _ => new object());
 
     private static StringComparer PathComparer => OperatingSystem.IsWindows()
         ? StringComparer.OrdinalIgnoreCase

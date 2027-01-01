@@ -2,19 +2,248 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using AgentRunner;
+using AgentStudio.CliHosting;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
 using Xunit;
 
 namespace AgentRunner.Tests;
 
-public sealed class RemoteTaskRunnerRestartTests : IDisposable
+[Collection(ProcessEnvironmentCollection.Name)]
+public sealed partial class RemoteTaskRunnerRestartTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "remote-runner-reattach", Guid.NewGuid().ToString("N"));
 
     // AGT-4829: bounds every runner call of one test, so a wait that never
     // ends fails that test with its stack instead of hanging the test host.
     private readonly CancellationTokenSource _deadline = new(TimeSpan.FromSeconds(60));
+
+    [SkippableTheory]
+    [InlineData("repair")]
+    [InlineData("repair-committed")]
+    [InlineData("refuse")]
+    [InlineData("clean")]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Workflow_delivery_feedback_is_bounded_and_only_clean_changes_are_published(string behavior)
+    {
+        PlatformGate.LinuxOnly("the fake CLI is a shell stub");
+        using var credential = ProviderAuthEnvironment.UseCandidateClaudeToken($"fixture-{Guid.NewGuid():N}");
+        var origin = Path.Combine(_root, "origin.git");
+        await CreateOriginAsync(origin, Path.Combine(_root, "seed"));
+        var pushObserved = Path.Combine(_root, "push-observed");
+        var hook = Path.Combine(origin, "hooks", "pre-receive");
+        ExecutableScript.Write(hook, $"#!/bin/sh\ntouch '{pushObserved}'\n");
+        var work = Path.Combine(_root, "runner-work");
+        var state = Path.Combine(_root, "state");
+        var stub = CarStubCli.Write(state, $$"""
+            if [ -f "$JOB_RESULTS_DIR/first-turn" ]; then
+                cat > "$JOB_RESULTS_DIR/feedback.txt"
+                if [ '{{behavior}}' != refuse ]; then
+                    rm .github/workflows/ci.yml
+                    if [ '{{behavior}}' = repair-committed ]; then
+                        git add -u .github/workflows/ci.yml
+                        git -c user.name=Test -c user.email=test@example.invalid commit -m 'Remove workflow edit'
+                    fi
+                    printf '## Owner step\n\nProposed CI change.\n' > "$JOB_RESULTS_DIR/status.md"
+                    printf 'delivery\n' > delivery.txt
+                fi
+            else
+                touch "$JOB_RESULTS_DIR/first-turn"
+                if [ '{{behavior}}' = clean ]; then
+                    printf 'delivery\n' > delivery.txt
+                else
+                    mkdir -p .github/workflows
+                    printf 'name: test\n' > .github/workflows/ci.yml
+                    if [ '{{behavior}}' = repair-committed ]; then
+                        git add .github/workflows/ci.yml
+                        git -c user.name=Test -c user.email=test@example.invalid commit -m 'Workflow edit'
+                    fi
+                fi
+            fi
+            printf '%s\n' '[[TASK_DONE]]'
+            """);
+        var options = Options(work, state, origin, customCli: stub);
+        var lease = Lease();
+        var workspace = new GitWorkspace(options, lease.TaskKey, _ => { });
+        await workspace.PrepareAsync(_deadline.Token);
+        var results = Path.Combine(work, "tasks", GitWorkspace.SafeSegment(lease.TaskKey), "results");
+        Directory.CreateDirectory(results);
+        var store = new RunnerStateStore(state);
+        var slot = store.Create(lease.TaskKey, lease, workspace.RepoPath);
+        var process = DurableAgentProcess.Start(options, slot.WorkerDirectory, workspace.RepoPath, "Implement task", results);
+        slot = store.Save(slot with
+        {
+            BaseSha = workspace.BaseSha,
+            ProcessId = process.ProcessId,
+            ProcessStartedAtUtc = process.ProcessStartedAtUtc,
+            Phase = "running",
+        });
+        var server = new RunnerApiHandler(lease);
+        using var http = new HttpClient(server) { BaseAddress = new Uri("http://task-server") };
+        using var client = new TaskServerClient(http, options.RunnerId);
+        var runner = new RemoteTaskRunner(options, client, _ => { }, store);
+
+        var exit = await runner.ReattachAsync(slot, _deadline.Token);
+        Assert.True(exit == (behavior == "refuse" ? 1 : 0), server.LogBodies.ToString());
+        var feedback = Path.Combine(results, "feedback.txt");
+        Assert.Equal(behavior != "clean", File.Exists(feedback));
+        if (behavior != "clean")
+        {
+            Assert.Contains(".github/workflows/ci.yml", await File.ReadAllTextAsync(feedback));
+            Assert.Contains("workflow delivery feedback", server.LogBodies.ToString());
+            Assert.Contains(".github/workflows/ci.yml",
+                await File.ReadAllTextAsync(Path.Combine(results, "workflow-delivery-feedback.md")));
+        }
+        if (behavior == "refuse")
+        {
+            Assert.Contains("Workflow delivery blocked", server.CompletionBodies.ToString());
+            Assert.Contains(".github/workflows/ci.yml", server.CompletionBodies.ToString());
+            Assert.Contains("Owner step", server.CompletionBodies.ToString());
+            Assert.Contains("+name: test", await File.ReadAllTextAsync(Path.Combine(results, "workflow-owner-step.md")));
+            var refs = await ProcessRunner.RunAsync("git", ["for-each-ref", "--format=%(refname)", "refs/heads/runner", "refs/heads/agent-studio"], origin);
+            Assert.Empty(refs.StdOut.Trim());
+            Assert.False(File.Exists(pushObserved));
+        }
+        else
+        {
+            var refs = await ProcessRunner.RunAsync("git", ["for-each-ref", "--format=%(refname)", "refs/heads/agent-studio/salvage"], origin);
+            var delivered = Assert.Single(refs.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+            var diff = await ProcessRunner.RunAsync("git", ["diff", "--name-only", "main", delivered.Trim()], origin);
+            Assert.True(diff.Success, diff.StdErr);
+            Assert.Equal("delivery.txt", diff.StdOut.Trim());
+            if (behavior.StartsWith("repair", StringComparison.Ordinal))
+                Assert.Contains("Owner step", await File.ReadAllTextAsync(Path.Combine(results, "owner-step.md")));
+        }
+    }
+
+    [SkippableTheory]
+    [InlineData("claude", true, false, false)]
+    [InlineData("codex", false, false, false)]
+    [InlineData("claude", false, false, false)]
+    [InlineData("codex", false, true, false)]
+    [InlineData("codex", false, true, true)]
+    [Trait("Category", "MachineBound")]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Missed_stylesheet_skill_runs_one_extension_in_the_same_session_before_completion(
+        string cli, bool sessionInResult, bool missingSession, bool optionalOverflow)
+    {
+        PlatformGate.LinuxOnly("the detached CLI is a shell stub");
+        using var credential = ProviderAuthEnvironment.UseCandidateClaudeToken($"fixture-{Guid.NewGuid():N}");
+        const string session = "cba0721e-3bec-4d09-8f25-71886ee2ce10";
+        var origin = Path.Combine(_root, "origin.git");
+        await CreateOriginAsync(origin, Path.Combine(_root, "seed"));
+        var work = Path.Combine(_root, "runner-work");
+        var state = Path.Combine(_root, "state");
+        var stub = CarStubCli.Write(state, """
+            cat >/dev/null
+            printf '%s\n' "$@" >> "$JOB_RESULTS_DIR/extension-arguments.txt"
+            printf '%s\n' '[[TASK_DONE]]'
+            """);
+        var options = Options(work, state, origin, customCli: stub);
+        var lease = Lease(attemptId: "rat-skills");
+        var workspace = new GitWorkspace(options, lease.TaskKey, _ => { });
+        await workspace.PrepareAsync(_deadline.Token);
+        var source = Path.Combine(workspace.RepoPath, "frontend", "src");
+        Directory.CreateDirectory(source);
+        await File.WriteAllTextAsync(Path.Combine(source, "feature.scss"), ".feature { display: grid; }");
+        var store = new RunnerStateStore(state);
+        var slot = store.Create(lease.TaskKey, lease, workspace.RepoPath);
+        var selection = new RunSkillSelection(
+            new("selection-1", lease.TaskKey, slot.AttemptId, "coding", "developer", "revision-1",
+                "forecast-1", workspace.BaseSha, "cited", 1,
+                [new("studio/dotnet", "1.0.0", "dotnet-digest", optionalOverflow ? 2000 : 9, "included"),
+                 new("studio/design", "1.0.0", "design-digest", optionalOverflow ? 4638 : 9, "excluded-trigger")]),
+            [new("studio/dotnet", "Use the .NET conventions.", ["coding"], ["**/*.cs"]),
+             new("studio/design", "Apply the Studio design rules.", ["coding"], ["frontend/src/**/*.scss"])])
+        {
+            RoleContent = optionalOverflow
+                ? """{"skills":[{"id":"studio/design","kind":"task-procedure"}]}"""
+                : null,
+        };
+        slot = store.Save(slot with
+        {
+            BaseSha = workspace.BaseSha,
+            RunSpec = new(CliType: cli, ContextMode: "shared", SkillSelection: selection, RunTimeoutSeconds: 50),
+            Phase = "running",
+        });
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var sessionEvent = cli == "codex"
+            ? $$"""{"type":"thread.started","thread_id":"{{session}}"}"""
+            : $$"""{"type":"system","subtype":"init","session_id":"{{session}}"}""";
+        var firstTurn = sessionInResult ? sessionEvent + "\n[[TASK_DONE]]" : "[[TASK_DONE]]";
+        if (!missingSession)
+            await File.WriteAllTextAsync(Path.Combine(slot.WorkerDirectory, "output.jsonl"),
+                JsonSerializer.Serialize(new DetachedJobLogLine(1, lease.AcquiredAt, "stdout", sessionEvent), json) + "\n");
+        await File.WriteAllTextAsync(Path.Combine(slot.WorkerDirectory, "result.json"),
+            JsonSerializer.Serialize(new DetachedJobResult(0, firstTurn, "", false, lease.AcquiredAt), json));
+
+        var server = new RunnerApiHandler(lease, taskPrompt: "Fixture skill delivery");
+        using var http = new HttpClient(server) { BaseAddress = new Uri("http://task-server") };
+        using var client = new TaskServerClient(http, options.RunnerId);
+        var logs = new List<string>();
+        var runner = new RemoteTaskRunner(options, client, logs.Add, store);
+
+        // A real first turn leaves a task home for the same-session extension to reopen.
+        var contextRoot = Path.Combine(_root, "contexts");
+        using (var context = TaskCleanContextStore.Acquire(cli, lease.TaskKey,
+            userHome: _root, rootOverride: contextRoot, runnerManaged: true))
+        {
+            Assert.False(context.Reused);
+        }
+
+        var previousRoot = Environment.GetEnvironmentVariable(TaskCleanContextStore.RootOverrideEnvironmentVariable);
+        int exitCode;
+        try
+        {
+            Environment.SetEnvironmentVariable(TaskCleanContextStore.RootOverrideEnvironmentVariable, contextRoot);
+            exitCode = await runner.ReattachAsync(slot, _deadline.Token);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(TaskCleanContextStore.RootOverrideEnvironmentVariable, previousRoot);
+        }
+        Assert.True(exitCode == (missingSession && !optionalOverflow ? 1 : 0),
+            $"Runner exit {exitCode}\n{string.Join("\n", logs)}\n{server.LogBodies}\nCompletion reason: {server.CompletionReason}");
+        var results = Path.Combine(work, "tasks", GitWorkspace.SafeSegment(lease.TaskKey), "results");
+        var delivered = Assert.Single(Directory.GetFiles(results, "skill-delivery-*-delivered.json"));
+        var evidence = JsonSerializer.Deserialize<RunSkillDeliveryEvidence>(await File.ReadAllTextAsync(delivered), json)!;
+        Assert.Equal("studio/dotnet", Assert.Single(evidence.Receipt.Candidates).SkillId);
+        if (optionalOverflow)
+        {
+            Assert.Empty(Directory.GetFiles(results, "skill-delivery-*-failed.json"));
+            Assert.False(File.Exists(Path.Combine(results, "extension-arguments.txt")));
+            var receiptPath = Assert.Single(Directory.GetFiles(results, "skill-selection-*-r2.json"));
+            var receipt = JsonSerializer.Deserialize<RunSkillReceipt>(await File.ReadAllTextAsync(receiptPath), json)!;
+            Assert.Equal(RunSkillSelection.OmittedBudget,
+                receipt.Candidates.Single(candidate => candidate.SkillId == "studio/design").Reason);
+            Assert.Single(server.Paths, path => path == "/api/runner/completion");
+            return;
+        }
+        if (missingSession)
+        {
+            var failed = Assert.Single(Directory.GetFiles(results, "skill-delivery-*-failed.json"));
+            var failure = JsonSerializer.Deserialize<RunSkillDeliveryEvidence>(await File.ReadAllTextAsync(failed), json)!;
+            Assert.Equal("studio/design", Assert.Single(failure.Receipt.Candidates).SkillId);
+            Assert.False(File.Exists(Path.Combine(results, "extension-arguments.txt")));
+            using var completion = JsonDocument.Parse(server.CompletionBodies.ToString());
+            Assert.Equal("Blocked", completion.RootElement.GetProperty("outcome").GetString());
+            Assert.Contains("skill-extension-session-missing", server.CompletionBodies.ToString());
+            Assert.Contains("raw facts, slot input session, or captured session", server.CompletionBodies.ToString());
+            Assert.StartsWith("skill-extension-session-missing", server.SkillDeliveryFailure);
+            return;
+        }
+        var arguments = await File.ReadAllTextAsync(Path.Combine(results, "extension-arguments.txt"));
+        var argv = arguments.Split('\n');
+        var resumeIndex = Array.IndexOf(argv, cli == "codex" ? "resume" : "-r");
+        Assert.True(resumeIndex >= 0);
+        Assert.Contains(session, argv.Skip(resumeIndex + 1));
+        Assert.Equal(1, arguments.Split(session, StringSplitOptions.None).Length - 1);
+        var file = Assert.Single(Directory.GetFiles(results, "skill-selection-*-r2.json"));
+        var revised = JsonSerializer.Deserialize<RunSkillReceipt>(await File.ReadAllTextAsync(file), json)!;
+        Assert.Equal(selection.Receipt.SelectionId, revised.SelectionId);
+        Assert.Equal("extension", revised.Candidates.Single(candidate => candidate.SkillId == "studio/design").Reason);
+        Assert.Single(server.Paths, path => path == "/api/runner/completion");
+    }
 
     [SkippableFact]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
@@ -29,9 +258,7 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         await workspace.PrepareAsync(_deadline.Token);
         await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "retained.txt"), "finished work");
         var hook = Path.Combine(origin, "hooks", "pre-receive");
-        await File.WriteAllTextAsync(hook, "#!/bin/sh\necho 'protected branch' >&2\nexit 1\n");
-        if (OperatingSystem.IsLinux())
-            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ExecutableScript.Write(hook, "#!/bin/sh\necho 'protected branch' >&2\nexit 1\n");
 
         var store = new RunnerStateStore(options.StateDir);
         var slot = store.Create(lease.TaskKey, lease, workspace.RepoPath);
@@ -152,7 +379,7 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
 
         var hook = Path.Combine(origin, "hooks", "pre-receive");
         var refusedRefFile = Path.Combine(origin, "refused-ref");
-        await File.WriteAllTextAsync(hook, $$"""
+        ExecutableScript.Write(hook, $$"""
             #!/bin/sh
             read old new ref
             case "$ref" in
@@ -163,7 +390,6 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
             esac
             exit 0
             """);
-        File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
         var server = new RunnerApiHandler(lease);
         using var http = new HttpClient(server) { BaseAddress = new Uri("http://task-server") };
@@ -241,11 +467,16 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         using var client = new TaskServerClient(http, options.RunnerId);
         var runner = new RemoteTaskRunner(options, client, _ => { }, store);
 
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            runner.ReattachAsync(slot, _deadline.Token));
+        // A reattached attempt whose handoff fails stays deliverable (AGT-4545): the
+        // failure is scheduled for retry instead of leaving the runner.
+        Assert.Equal(5, await runner.ReattachAsync(slot, _deadline.Token));
 
         Assert.Contains("/api/runner/completion", server.Paths);
         Assert.DoesNotContain("runner-results-handling-failed", server.ReleaseBodies.ToString());
+        Assert.DoesNotContain("/api/runner/lease/release", server.Paths);
+        var deferred = Assert.Single(store.LoadAll());
+        Assert.Equal(FinalizationRetryPolicy.Phase, deferred.Phase);
+        Assert.Contains("state journal denied after worker start", deferred.Finalization!.LastReason);
     }
 
     [Fact]
@@ -418,6 +649,50 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
     }
 
     [Fact]
+    public async Task Finalization_redrive_answered_StaleToken_for_a_revoked_attempt_stops_and_releases_the_slot()
+    {
+        // AGT-5306: kori-coding redrove AGT-4996 more than 9800 times because the
+        // finalization custody renewal of a revoked attempt answered StaleToken.
+        var origin = Path.Combine(_root, "origin.git");
+        await CreateOriginAsync(origin, Path.Combine(_root, "seed"));
+        var work = Path.Combine(_root, "runner-work");
+        var stateRoot = Path.Combine(_root, "state");
+        var options = Options(work, stateRoot, origin);
+        var lease = Lease(attemptId: "run_b0cfaee45dcd43da92b85346d9ce005a") with { AuthorityEpoch = 3 };
+        var workspace = new GitWorkspace(options, lease.TaskKey, _ => { });
+        await workspace.PrepareAsync(_deadline.Token);
+        var store = new RunnerStateStore(stateRoot);
+        var slot = store.Create(lease.TaskKey, lease, workspace.RepoPath);
+        Directory.CreateDirectory(slot.WorkerDirectory);
+        await File.WriteAllTextAsync(Path.Combine(slot.WorkerDirectory, "result.json"),
+            JsonSerializer.Serialize(new DetachedJobResult(0, "[[TASK_DONE]]", "", false, lease.AcquiredAt),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        slot = store.Save(slot with
+        {
+            BaseSha = workspace.BaseSha,
+            Phase = FinalizationRetryPolicy.Phase,
+            FinalizationStage = FinalizationRetryPolicy.ResultReadyStage,
+            Finalization = FinalizationRetryPolicy.Schedule(
+                null, "HTTP 409: StaleToken", null, new DateTime(2026, 12, 14, 9, 0, 0, DateTimeKind.Utc)),
+        });
+        var server = new RunnerApiHandler(lease, renewRefusal: RemoteTaskRunner.StaleTokenOutcome);
+        using var http = new HttpClient(server) { BaseAddress = new Uri("http://task-server") };
+        using var client = new TaskServerClient(http, options.RunnerId);
+        var logs = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var runner = new RemoteTaskRunner(options, client, logs.Enqueue, store);
+
+        Assert.Equal(3, await runner.ReattachAsync(slot, _deadline.Token));
+
+        Assert.Empty(store.LoadAll());
+        Assert.Contains("/api/runner/lease/renew", server.Paths);
+        Assert.DoesNotContain("/api/runner/completion", server.Paths);
+        Assert.DoesNotContain(logs, line => line.StartsWith("coding-finalization-deferred ", StringComparison.Ordinal));
+        Assert.Single(logs, line => line.StartsWith("coding-finalization-displaced ", StringComparison.Ordinal)
+                                    && line.Contains($"attempt={lease.AttemptId}", StringComparison.Ordinal)
+                                    && line.Contains("outcome=StaleToken", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Deadline_exhausted_generation_is_released_with_the_honest_outcome()
     {
         var work = Path.Combine(_root, "runner-work");
@@ -446,7 +721,7 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         Assert.Empty(store.LoadAll());
     }
 
-    private static RunnerOptions Options(string work, string stateRoot, string origin, bool useCarStub = false) => new()
+    private static RunnerOptions Options(string work, string stateRoot, string origin, bool useCarStub = false, string? customCli = null, bool liveProbe = false) => new()
     {
         ServerUrl = "http://task-server",
         RunnerId = "runner-restart-test",
@@ -458,12 +733,13 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         WorkDir = work,
         StateDir = stateRoot,
         BaseBranch = "main",
-        ClaudeCliBin = useCarStub
+        ClaudeCliBin = liveProbe ? "claude" : customCli ?? (useCarStub
             ? CarStubCli.Write(stateRoot, "sleep 1; printf 'reattached-output\\n[[TASK_DONE]]\\n'")
-            : "claude-not-started",
-        TtlSeconds = 120,
+            : "claude-not-started"),
+        CodexCliBin = liveProbe ? "codex" : customCli ?? "codex-not-started",
+        TtlSeconds = liveProbe ? 600 : 120,
         HeartbeatSeconds = 30,
-        RunTimeoutSeconds = 10,
+        RunTimeoutSeconds = liveProbe ? 180 : 10,
         HostMaxParallelism = 1,
         PollSeconds = 1,
     };
@@ -506,11 +782,18 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
     private sealed class RunnerApiHandler(
         RunLeaseInfoDto lease,
         string releaseOutcome = "Released",
-        bool unauthorizedOnCompletion = false) : HttpMessageHandler
+        bool unauthorizedOnCompletion = false,
+        string? taskPrompt = null,
+        string? renewRefusal = null) : HttpMessageHandler
     {
         private readonly object _gate = new();
-        public List<string> Paths { get; } = [];
+        public System.Collections.Concurrent.ConcurrentQueue<string> Paths { get; } = new();
         public StringBuilder LogBodies { get; } = new();
+        public List<CliOutputLine> OutputLines { get; } = [];
+        public string? ReleaseOutcome { get; private set; }
+        public string? CompletionOutcome { get; private set; }
+        public string? CompletionReason { get; private set; }
+        public string? SkillDeliveryFailure { get; private set; }
         public StringBuilder CompletionBodies { get; } = new();
         public StringBuilder ReleaseBodies { get; } = new();
         public List<ResultPushReceipt> ResultPushReceipts { get; } = [];
@@ -526,10 +809,38 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
                 : await request.Content.ReadAsStringAsync(cancellationToken);
             lock (_gate)
             {
-                Paths.Add(path);
-                if (path == "/api/runner/logs") LogBodies.Append(body);
-                if (path == "/api/runner/completion") CompletionBodies.Append(body);
-                if (path == "/api/runner/lease/release") ReleaseBodies.Append(body);
+                Paths.Enqueue(path);
+                if (path == "/api/runner/logs")
+                {
+                    LogBodies.Append(body);
+                    if (taskPrompt is not null)
+                    {
+                        var ingest = JsonSerializer.Deserialize<LogIngestRequest>(body, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                        if (ingest is not null) OutputLines.AddRange(ingest.Lines);
+                    }
+                }
+                if (path == "/api/runner/completion")
+                {
+                    CompletionBodies.Append(body);
+                    if (taskPrompt is not null)
+                    {
+                        using var completion = JsonDocument.Parse(body);
+                        CompletionOutcome = completion.RootElement.GetProperty("outcome").GetString();
+                        if (completion.RootElement.TryGetProperty("reason", out var reason))
+                            CompletionReason = reason.GetString();
+                        if (completion.RootElement.TryGetProperty("outcomeDecision", out var decision)
+                            && decision.ValueKind == JsonValueKind.Object
+                            && decision.TryGetProperty("rawFacts", out var facts)
+                            && facts.ValueKind == JsonValueKind.Object
+                            && facts.TryGetProperty("skillDeliveryFailure", out var failure))
+                            SkillDeliveryFailure = failure.GetString();
+                    }
+                }
+                if (path == "/api/runner/lease/release")
+                {
+                    ReleaseBodies.Append(body);
+                    if (taskPrompt is not null) ReleaseOutcome = JsonSerializer.Deserialize<RunLeaseReleaseRequest>(body, new JsonSerializerOptions(JsonSerializerDefaults.Web))?.Outcome;
+                }
             }
 
             if (unauthorizedOnCompletion && path == "/api/runner/completion")
@@ -548,6 +859,13 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
 
             var json = path switch
             {
+                var promptPath when promptPath == $"/api/tasks/{lease.TaskKey}/files/prompt.md"
+                    && taskPrompt is not null => taskPrompt,
+                "/api/runner/artifacts/limits" => JsonSerializer.Serialize(new ArtifactTransferLimitsResponse(1_000_000, 1_000_000, 1_000_000),
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web)),
+                "/api/runner/lease/renew" when renewRefusal is not null => $$"""
+                    {"outcome":"{{renewRefusal}}","granted":false,"message":"The operator revoked this run."}
+                    """,
                 "/api/runner/lease/renew" => $$"""
                     {"outcome":"Renewed","granted":true,"lease":{{LeaseJson(lease)}}}
                     """,

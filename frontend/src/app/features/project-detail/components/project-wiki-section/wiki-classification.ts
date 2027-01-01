@@ -29,7 +29,7 @@ export interface WikiClassBadge {
 
 /** 2-3-letter codes for the curated document types shown in the tree. */
 const TYPE_ABBREVIATIONS: Readonly<Record<string, string>> = {
-  konzept: 'KON',
+  konzept: 'CON',
   adr: 'ADR',
   contract: 'CTR',
   'domain-map': 'DOM',
@@ -44,16 +44,16 @@ const TYPE_ABBREVIATIONS: Readonly<Record<string, string>> = {
 
 /** Human labels for the curated document types (tooltip copy). */
 const TYPE_LABELS: Readonly<Record<string, string>> = {
-  konzept: 'Konzept',
+  konzept: 'Concept',
   adr: 'ADR',
   contract: 'Contract',
-  'domain-map': 'Domain-Map',
-  analyse: 'Analyse',
+  'domain-map': 'Domain map',
+  analyse: 'Analysis',
   runbook: 'Runbook',
   workbench: 'Dossier',
   mockup: 'Mockup',
   proposal: 'Proposal',
-  generiert: 'Generiert',
+  generiert: 'Generated',
   index: 'Index',
 };
 
@@ -69,7 +69,7 @@ export function classificationTypeAbbreviation(type: string): string {
   return TYPE_ABBREVIATIONS[clean] ?? clean.slice(0, 3).toUpperCase();
 }
 
-/** Full human label for a curated type (`domain-map` -> `Domain-Map`); raw fallback. */
+/** Full human label for a curated type (`domain-map` -> `Domain map`); raw fallback. */
 export function classificationTypeLabel(type: string): string {
   const clean = type.trim();
   return TYPE_LABELS[clean.toLowerCase()] ?? clean;
@@ -108,13 +108,15 @@ export function classificationMeta(
   const rawStatus = classification.status?.trim();
   let status: WikiClassMetaStatus | null = null;
   if (rawStatus?.toLowerCase() === 'veraltet') {
-    status = { label: 'veraltet', tone: 'stale', supersededBy: null };
+    status = { label: 'outdated', tone: 'stale', supersededBy: null };
   } else if (rawStatus?.toLowerCase() === 'ueberholt') {
     status = {
-      label: 'überholt',
+      label: 'superseded',
       tone: 'superseded',
       supersededBy: classification.supersededBy?.trim() || null,
     };
+  } else if (rawStatus?.toLowerCase() === 'aktuell') {
+    status = { label: 'current', tone: 'muted', supersededBy: null };
   } else if (rawStatus?.toLowerCase() === 'archived') {
     status = { label: 'Archived', tone: 'muted', supersededBy: null };
   } else if (rawStatus) {
@@ -132,7 +134,7 @@ export function classificationMeta(
 
 function analyzedSuffix(classification: WikiClassification): string {
   const at = classification.analyzedAt?.trim();
-  return at ? ` · Analyse ${formatAnalyzedDate(at)}` : '';
+  return at ? ` · Analysed ${formatAnalyzedDate(at)}` : '';
 }
 
 /**
@@ -152,19 +154,19 @@ export function classificationBadges(
   if (status === 'veraltet') {
     badges.push({
       key: 'status',
-      label: 'veraltet',
+      label: 'outdated',
       tone: 'stale',
-      tooltip: `Veraltet: Inhalt ist nicht mehr aktuell.${analyzedSuffix(classification)}`,
+      tooltip: `Outdated: the content is no longer current.${analyzedSuffix(classification)}`,
     });
   } else if (status === 'ueberholt') {
     const successor = classification.supersededBy?.trim();
     badges.push({
       key: 'status',
-      label: 'überholt',
+      label: 'superseded',
       tone: 'superseded',
       tooltip: successor
-        ? `Überholt durch ${successor}.${analyzedSuffix(classification)}`
-        : `Überholt.${analyzedSuffix(classification)}`,
+        ? `Superseded by ${successor}.${analyzedSuffix(classification)}`
+        : `Superseded.${analyzedSuffix(classification)}`,
     });
   } else if (status === 'archived') {
     badges.push({
@@ -182,7 +184,7 @@ export function classificationBadges(
       key: 'type',
       label: classificationTypeAbbreviation(type),
       tone: 'muted',
-      tooltip: `Typ: ${label}.${analyzedSuffix(classification)}`,
+      tooltip: `Type: ${label}.${analyzedSuffix(classification)}`,
     });
   }
 

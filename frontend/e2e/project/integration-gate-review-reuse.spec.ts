@@ -27,7 +27,7 @@ test('integration gate reuse choices persist and render in both themes', async (
   ] }));
   await page.route('**/api/projects/reuse-demo/workbenches**', route => route.fulfill({ json: { items: [] } }));
   await page.route('**/api/projects/reuse-demo/execution', route => route.fulfill({ json: { valid: true, issues: [], source: 'subject-commit' } }));
-  await page.route('**/api/projects/settings', route => route.fulfill({ json: { [project]: settings() } }));
+  await page.route('**/api/projects/settings*', route => route.fulfill({ json: { [project]: settings() } }));
   await page.route('**/api/projects/reuse-demo/snapshot', route => route.fulfill({ json: { settings: settings() } }));
   await page.route('**/api/v1/studio/runner/status**', route => route.fulfill({ json: { projects: {} } }));
   await page.route('**/api/cli/usage**', route => route.fulfill({ json: { items: [] } }));
@@ -42,7 +42,7 @@ test('integration gate reuse choices persist and render in both themes', async (
   await page.addInitScript(projectName => {
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
       v: 1,
-      tabs: [{ kind: 'board', projectName: '__all__' }, { kind: 'hub', projectName, section: 'settings' }],
+      tabs: [{ kind: 'board', projectName: '__all__' }, { kind: 'hub', projectName, section: 'settings/review' }],
       activeKey: `hub:${projectName}`,
     }));
   }, project);

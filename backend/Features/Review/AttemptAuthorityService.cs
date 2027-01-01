@@ -2,6 +2,7 @@ using AgentStudio.OrchestrationDecisions;
 using ExecutionAttemptLease = AgentStudio.TaskServer.Contracts.ExecutionAttemptLease;
 using ExecutionLeaseObservation = AgentStudio.TaskServer.Contracts.ExecutionLeaseObservation;
 using RunnerProcessInventory = AgentStudio.TaskServer.Contracts.RunnerProcessInventory;
+using SelectionRoute = AgentStudio.TaskServer.Contracts.SelectionRoute;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
@@ -40,7 +41,8 @@ internal readonly record struct BoardReviewActivity(
     string? HostId = null,
     DateTime? TerminalAt = null,
     int? PendingInfrastructureRetryNumber = null,
-    ReviewLeaseExpiryRecovery? LeaseExpiryRecovery = null);
+    ReviewLeaseExpiryRecovery? LeaseExpiryRecovery = null,
+    int CodexPlaces = 0);
 
 internal readonly record struct BoardRunActivity(
     string TaskKey,
@@ -48,6 +50,16 @@ internal readonly record struct BoardRunActivity(
     long AuthorityEpoch,
     AttemptLifecycleState State,
     AttemptLeaseDto Lease);
+
+internal readonly record struct DeliveryVerdictRunInput(
+    string? AttemptId, AttemptLifecycleState? State, string? ResultSha, bool HasEnvelope);
+
+internal readonly record struct DeliveryVerdictReviewInput(
+    string? AttemptId, AttemptLifecycleState? State, string? SourceRunId,
+    string? SubjectRunId, string? ExpectedSha, string? TestedSha);
+
+internal readonly record struct DeliveryVerdictInput(
+    DeliveryVerdictRunInput Run, DeliveryVerdictReviewInput Review);
 
 /// <summary>
 /// The immutable board-side view of the attempt authority, published after
@@ -59,8 +71,12 @@ internal readonly record struct BoardRunActivity(
 internal sealed record BoardAuthoritySnapshot(
     ImmutableDictionary<string, BoardReviewActivity> Reviews,
     ImmutableHashSet<string> KnownTaskKeys,
-    ImmutableDictionary<string, BoardRunActivity>? Runs = null)
+    ImmutableDictionary<string, BoardRunActivity>? Runs = null,
+    ImmutableDictionary<string, DeliveryVerdictInput>? DeliveryVerdicts = null)
 {
+    // Monotonic across committed writes that can change retention facts.
+    public long BranchRetentionVersion { get; init; }
+
     public static readonly BoardAuthoritySnapshot Empty = new(
         ImmutableDictionary.Create<string, BoardReviewActivity>(StringComparer.OrdinalIgnoreCase),
         ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase),
@@ -129,7 +145,7 @@ public sealed partial class AttemptAuthorityService
         TimeSpan.FromMinutes(3),
         TimeSpan.FromMinutes(9),
     ];
-    private const int CurrentSchemaVersion = 7;
+    internal const int CurrentSchemaVersion = 7;
     private const int ArchiveSchemaVersion = 2;
     private const string ArchiveFilePattern = "attempt-authority.archive-*.json";
     private static readonly TimeSpan MinTtl = TimeSpan.FromSeconds(30);
@@ -158,6 +174,8 @@ public sealed partial class AttemptAuthorityService
     private readonly Func<DateTime> _utcNow;
     private readonly IAtomicJsonFileWriter _writer;
     private readonly Func<string, string> _readArchiveText;
+    /// <summary>Holds the shared Claude limit; null for offline tools, which use the default.</summary>
+    private readonly ModelSelectionPolicyStore? _policy;
     private readonly int _terminalRetentionCount;
     private readonly bool _useJournal;
     private readonly Dictionary<string, string> _recordHashes = new(StringComparer.Ordinal);
@@ -173,6 +191,7 @@ public sealed partial class AttemptAuthorityService
     private bool _journalRecoveryIncomplete;
     private string? _recoverySource;
     private BoardAuthoritySnapshot _boardSnapshot = BoardAuthoritySnapshot.Empty;
+    private bool _branchRetentionWriteFailed;
 
     /// <summary>
     /// Task keys and delivery refs per archive shard, read from disk once, by
@@ -183,11 +202,11 @@ public sealed partial class AttemptAuthorityService
     private readonly object _archiveIndexBuildGate = new();
     private IReadOnlyDictionary<string, ArchiveIndexEntry>? _archiveIndexFromDisk;
     private static readonly TimeSpan ArchiveIndexRetryDelay = TimeSpan.FromMinutes(5);
-    private readonly Dictionary<string, DateTime> _archiveIndexFailedShards = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _archiveIndexReportedShards = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTime> _archiveIndexFailedShards = new(FileSystemPathComparer.Instance);
+    private readonly HashSet<string> _archiveIndexReportedShards = new(FileSystemPathComparer.Instance);
     private long _archiveIndexNextRetryTicks = long.MaxValue;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ArchiveIndexEntry> _archiveWrites =
-        new(StringComparer.OrdinalIgnoreCase);
+        new(FileSystemPathComparer.Instance);
 
     /// <summary>
     /// Latest UTC time of a ReviewAttempt claim that can no longer be deferred:
@@ -262,9 +281,11 @@ public sealed partial class AttemptAuthorityService
         IConfiguration configuration,
         ILogger<AttemptAuthorityService> logger,
         Func<DateTime>? utcNow = null,
-        IAtomicJsonFileWriter? writer = null)
+        IAtomicJsonFileWriter? writer = null,
+        ModelSelectionPolicyStore? policy = null)
         : this(configuration, logger, utcNow, writer, File.ReadAllText, suppressStartupWrites: false)
     {
+        _policy = policy;
     }
 
     /// <summary>
@@ -289,7 +310,7 @@ public sealed partial class AttemptAuthorityService
             StringComparer.OrdinalIgnoreCase);
         _archiveShardCache = new ByteBudgetLruCache<CachedArchiveShard>(
             ArchiveCacheBudget(configuration, ArchiveShardCacheBytesKey, DefaultArchiveShardCacheBytes),
-            StringComparer.OrdinalIgnoreCase,
+            FileSystemPathComparer.Instance,
             () => _utcNow().Ticks);
         _subjectCache = new ByteBudgetLruCache<ReviewSubjectPayload>(
             ArchiveCacheBudget(configuration, SubjectCacheBytesKey, DefaultSubjectCacheBytes),
@@ -532,11 +553,16 @@ public sealed partial class AttemptAuthorityService
         string? clientId = null,
         string? leaseInstanceId = null,
         string? briefVersion = null,
-        RunnerProcessInventory? inventory = null)
+        RunnerProcessInventory? inventory = null,
+        string? signInPool = null,
+        ProviderLeaseUse? providerUse = null,
+        SelectionRoute? admittedRoute = null,
+        AgentStudio.TaskServer.Contracts.SessionRouteOrigin? routeOrigin = null)
     {
         if (Blank(taskKey) || Blank(repositoryId) || Blank(executorId) || Blank(hostId) || Blank(idempotencyKey))
             return InvalidRun("TaskKey, RepositoryId, ExecutorId, HostId, and IdempotencyKey are required.");
 
+        var claudeLimit = ClaudeLimit(providerUse);
         // A new lease supersedes the reviewed delivery, so it is ordered against
         // a review-driven publication the same way successor review creation is
         // (AGT-3091): strictly before (the push is refused) or after.
@@ -562,6 +588,9 @@ public sealed partial class AttemptAuthorityService
                         : $"Task '{Normalize(taskKey)}' is leased by '{current.Lease!.ExecutorId}' until {current.Lease.ExpiresAt:o}.",
                     RunAttempt: ToDto(current));
             }
+            if (providerUse is not null && ClaudeRefusalLocked(providerUse, claudeLimit, now) is { } claudeRefusal)
+                return new AttemptWriteResult(
+                    AttemptWriteStatus.ClaudeParallelCap, string.Empty, claudeRefusal);
 
             if (current is not null && !Terminal(current.State))
             {
@@ -584,9 +613,12 @@ public sealed partial class AttemptAuthorityService
                 LastFence = fence,
                 AuthorityEpoch = _state.AuthorityEpoch,
                 BriefVersion = NormalizeNull(briefVersion),
+                AdmittedRoute = admittedRoute,
+                RouteOrigin = routeOrigin,
                 CreatedAt = now,
                 Lease = NewLease(executorId, hostId, fence, requestedTtlSeconds, now,
-                    executorDisplayName, backendName, processId, clientId, leaseInstanceId, inventory),
+                    executorDisplayName, backendName, processId, clientId, leaseInstanceId, inventory,
+                    signInPool, providerUse),
                 IdempotencyKeys = [deliveryKey],
             };
             _state.RunAttempts.Add(attempt);
@@ -609,7 +641,12 @@ public sealed partial class AttemptAuthorityService
     /// in Progress by then. This is read-only and can never mint authority.
     /// </summary>
     public AttemptWriteResult ReplayRunAcquire(string executorId, string idempotencyKey)
+        => ReplayRunAcquire(executorId, idempotencyKey, out _);
+
+    internal AttemptWriteResult ReplayRunAcquire(string executorId, string idempotencyKey,
+        out SelectionRoute? admittedRoute)
     {
+        admittedRoute = null;
         if (Blank(executorId) || Blank(idempotencyKey))
             return InvalidRun("ExecutorId and IdempotencyKey are required.");
 
@@ -626,7 +663,10 @@ public sealed partial class AttemptAuthorityService
             if (matches.Count > 1)
                 return InvalidRun("The acquire idempotency key is ambiguous for this executor.");
 
-            return ClassifyRunAcquireReplay(matches[0], executorId);
+            var replay = ClassifyRunAcquireReplay(matches[0], executorId);
+            if (replay.Status == AttemptWriteStatus.Duplicate)
+                admittedRoute = matches[0].AdmittedRoute;
+            return replay;
         }
     }
 
@@ -638,7 +678,8 @@ public sealed partial class AttemptAuthorityService
         Func<string?>? beforeRenew = null,
         string? expectedTaskKey = null,
         bool finalizing = false,
-        RunnerProcessInventory? inventory = null)
+        RunnerProcessInventory? inventory = null,
+        RunCapacityWaitDto? capacityWait = null)
     {
         lock (_gate)
         {
@@ -670,9 +711,10 @@ public sealed partial class AttemptAuthorityService
             run.Lease!.ExpiresAt = now.Add(NormalizeTtl(requestedTtlSeconds));
             run.Lease.LastHeartbeat = now;
             if (inventory is not null) run.Lease.Inventory = inventory;
+            run.Lease.CapacityWait = capacityWait;
             MarkCompletionPending(run, finalizing, now);
             run.IdempotencyKeys.Add(DeliveryKey("renew", write.IdempotencyKey));
-            PersistLocked();
+            PersistLocked(branchRetentionFactsUnchanged: !finalizing);
             return new AttemptWriteResult(AttemptWriteStatus.Accepted, run.AttemptId, RunAttempt: ToDto(run));
         }
     }
@@ -738,13 +780,13 @@ public sealed partial class AttemptAuthorityService
     }
 
     public AttemptWriteResult AcceptRunWrite(AttemptWriteReference write)
-        => ExecuteRunWrite(write, "write", expectedTaskKey: null, static () => { });
+        => ExecuteRunWrite(write, "write", expectedTaskKey: null, static () => { }, branchRetentionFactsUnchanged: true);
 
     public AttemptWriteResult RecordEvidenceDigest(AttemptWriteReference write, string digest)
     {
         if (Blank(digest)) return InvalidRun("Evidence digest is required.");
         return ExecuteRunWrite(
-            write, "evidence", expectedTaskKey: null, static () => { }, digest);
+            write, "evidence", expectedTaskKey: null, static () => { }, digest, branchRetentionFactsUnchanged: true);
     }
 
     /// <summary>
@@ -753,14 +795,16 @@ public sealed partial class AttemptAuthorityService
     /// persisted after the side effect succeeds. Side effects that can become
     /// durable independently of the authority store must therefore deduplicate
     /// on this delivery identity as well; log ingestion embeds such a receipt
-    /// in the same durable append.
+    /// in the same durable append. Only side effects that leave branch retention
+    /// facts unchanged, such as a CLI log append, may preserve the retention version.
     /// </summary>
     public AttemptWriteResult ExecuteRunWrite(
         AttemptWriteReference write,
         string operation,
         string? expectedTaskKey,
         Action sideEffect,
-        string? evidenceDigest = null)
+        string? evidenceDigest = null,
+        bool branchRetentionFactsUnchanged = false)
     {
         if (Blank(operation)) return InvalidRun("Write operation is required.");
         ArgumentNullException.ThrowIfNull(sideEffect);
@@ -783,7 +827,7 @@ public sealed partial class AttemptAuthorityService
             {
                 run.EvidenceDigests.Add(evidenceDigest!);
             }
-            PersistLocked();
+            PersistLocked(branchRetentionFactsUnchanged: branchRetentionFactsUnchanged);
             return new AttemptWriteResult(
                 AttemptWriteStatus.Accepted, run.AttemptId, RunAttempt: ToDto(run));
         }
@@ -1126,7 +1170,8 @@ public sealed partial class AttemptAuthorityService
         }
     }
 
-    public AttemptWriteResult RenewReview(AttemptWriteReference write, string executorId, int? requestedTtlSeconds)
+    public AttemptWriteResult RenewReview(AttemptWriteReference write, string executorId, int? requestedTtlSeconds,
+        int? codexSteps = null, int? codexWaitingSteps = null)
     {
         lock (_gate)
         {
@@ -1147,8 +1192,10 @@ public sealed partial class AttemptAuthorityService
                 review.Lease.ExpiresAt = requestedExpiry;
             review.Lease.LastHeartbeat = now;
             review.Lease.LastSuccessfulReviewHeartbeatAt = now;
+            review.Lease.CodexSteps = codexSteps;
+            review.Lease.CodexWaitingSteps = codexWaitingSteps;
             review.IdempotencyKeys.Add(deliveryKey);
-            PersistLocked();
+            PersistLocked(branchRetentionFactsUnchanged: true);
             return new AttemptWriteResult(AttemptWriteStatus.Accepted, review.AttemptId, ReviewAttempt: ToDto(review));
         }
     }
@@ -1198,6 +1245,9 @@ public sealed partial class AttemptAuthorityService
         if (review.IdempotencyKeys.Contains(deliveryKey))
         {
             var replay = ClassifyReviewLeaseReplay(review, executorId, claimDeliveryKey: deliveryKey);
+            if (replay.Status == AttemptWriteStatus.Duplicate && review.Lease is { } lease
+                && (!Same(lease.HostId, Normalize(hostId)) || !Same(lease.ClientId, NormalizeNull(instanceId))))
+                return replay with { Status = AttemptWriteStatus.StaleFence };
             // A crash-restarted executor re-claims with the same identity and
             // therefore the same delivery key. Once the recorded lease is dead
             // there is no surviving authority to replay - this is a takeover
@@ -1245,9 +1295,9 @@ public sealed partial class AttemptAuthorityService
         SetReviewLeaseIsolation(review, fence);
         review.CurrentClaimDeliveryKey = deliveryKey;
         review.IdempotencyKeys.Add(deliveryKey);
+        PersistLocked();
         SettleReviewClaimsLocked();
         _deferrableReviewClaims[(review.AttemptId, fence)] = now;
-        PersistLocked();
         return new AttemptWriteResult(AttemptWriteStatus.Accepted, review.AttemptId, ReviewAttempt: ToDto(review));
     }
 
@@ -1356,7 +1406,8 @@ public sealed partial class AttemptAuthorityService
                 fence,
                 requestedTtlSeconds,
                 now,
-                clientId: NormalizeNull(instanceId));
+                clientId: NormalizeNull(instanceId),
+                providerUse: previous.ProviderUse);
             review.ResourceNamespace = isolation.ResourceNamespace;
             review.PortBase = isolation.PortBase;
             review.CurrentClaimDeliveryKey = deliveryKey;
@@ -2299,9 +2350,8 @@ public sealed partial class AttemptAuthorityService
             var deliveryKey = DeliveryKey("settle", request.Write.IdempotencyKey);
             if (review.IdempotencyKeys.Contains(deliveryKey))
             {
-                var delivered = review.Reports.LastOrDefault(report => Same(
-                    report.IdempotencyKey,
-                    request.Write.IdempotencyKey));
+                var delivered = review.Reports.LastOrDefault(report =>
+                    DeliveryKey("settle", report.IdempotencyKey) == deliveryKey);
                 if (delivered is not null
                     && (!Same(delivered.MaterializedResultSha, request.MaterializedResultSha)
                         || delivered.Outcome != request.Outcome
@@ -2323,6 +2373,10 @@ public sealed partial class AttemptAuthorityService
                         : request.Write.Fence != review.LastFence
                             ? AttemptWriteStatus.StaleFence
                             : AttemptWriteStatus.Duplicate;
+                if (replayStatus == AttemptWriteStatus.Duplicate
+                    && delivered?.AuthorityStatus == AttemptWriteStatus.SubjectMismatch)
+                    return new AttemptWriteResult(AttemptWriteStatus.SubjectMismatch, review.AttemptId,
+                        review.TerminalReason, ReviewAttempt: ToDto(review));
                 return new AttemptWriteResult(replayStatus, review.AttemptId, ReviewAttempt: ToDto(review));
             }
             var validation = ValidateReviewWriteLocked(request.Write, "settle");
@@ -2636,6 +2690,38 @@ public sealed partial class AttemptAuthorityService
             return new(now, attempts.Take(ExecutionLeaseObservation.Limit).ToArray(),
                 attempts.Length > ExecutionLeaseObservation.Limit);
         }
+    }
+
+    /// <summary>
+    /// Coding leases reserve one place. Reviews report parallel Codex steps on renewal.
+    /// </summary>
+    internal IReadOnlyList<HostSignInLease> ListHostSignInLeases()
+    {
+        lock (_gate)
+        {
+            var now = _utcNow();
+            bool Active(AttemptLifecycleState state, AttemptLeaseRecord? lease)
+                => state == AttemptLifecycleState.Leased && lease is not null && lease.ExpiresAt > now;
+            return _state.RunAttempts.Where(run => Active(run.State, run.Lease))
+                .Select(run => new HostSignInLease(run.TaskKey, run.Lease!.ExecutorId, run.Lease.HostId,
+                    run.Lease.AcquiredAt, run.Lease.SignInPool, WaitingForCapacity: run.Lease.CapacityWait is not null))
+                .Concat(_state.ReviewAttempts.Where(review => Active(review.State, review.Lease))
+                    .Select(review => new HostSignInLease(review.TaskKey, review.Lease!.ExecutorId, review.Lease.HostId,
+                        review.Lease.AcquiredAt, CliTypes.Codex, ReviewPlaces: ReviewCodexPlaces(review),
+                        WaitingReviewPlaces: review.Lease.CodexWaitingSteps ?? 0))
+                    .Where(lease => lease.ReviewPlaces > 0))
+                .ToArray();
+        }
+    }
+
+    private static int ReviewCodexPlaces(ReviewAttemptRecord review)
+    {
+        if (review.Lease?.CodexSteps is { } count) return count;
+        // An older worker or a lost observation leaves the plan as the only evidence.
+        var planned = review.Subject.Plan?.Commands.Any(command =>
+            AgentStudio.TaskServer.Contracts.ReviewCommandKinds.IsAgent(command.ExecutionKind)
+            && CliTypes.Normalize(command.CliType) == CliTypes.Codex);
+        return planned == true ? 1 : 0;
     }
 
     private IEnumerable<(string Kind, string Id, string Key, AttemptLeaseRecord Lease)> ActiveExecutorLeases(DateTime now)
@@ -3002,19 +3088,47 @@ public sealed partial class AttemptAuthorityService
     /// </summary>
     internal BoardAuthoritySnapshot ReadBoardAuthoritySnapshot() => Volatile.Read(ref _boardSnapshot);
 
-    private BoardAuthoritySnapshot BuildBoardSnapshotLocked()
+    private BoardAuthoritySnapshot BuildBoardSnapshotLocked(bool branchRetentionFactsUnchanged = false)
     {
         var known = ImmutableHashSet.CreateBuilder<string>(StringComparer.OrdinalIgnoreCase);
         var runs = ImmutableDictionary.CreateBuilder<string, BoardRunActivity>(StringComparer.OrdinalIgnoreCase);
-        foreach (var run in _state.RunAttempts) known.Add(run.TaskKey);
-        foreach (var run in _state.RunAttempts.Where(IsCurrentRun))
+        var verdicts = ImmutableDictionary.CreateBuilder<string, DeliveryVerdictInput>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (taskKey, runId) in _state.CurrentRunByTask)
+        {
+            known.Add(taskKey);
+            if (_state.CurrentReviewByTask.TryGetValue(taskKey, out var reviewId))
+                verdicts[taskKey] = new DeliveryVerdictInput(
+                    new(runId, null, null, false), new(reviewId, null, null, null, null, null));
+        }
+        foreach (var run in _state.RunAttempts)
+        {
+            known.Add(run.TaskKey);
+            if (!IsCurrentRun(run)) continue;
             if (run.Lease is { } lease)
                 runs[run.TaskKey] = new BoardRunActivity(
                     run.TaskKey, run.AttemptId, run.AuthorityEpoch, run.State, ToDto(lease)!);
-        foreach (var review in _state.ReviewAttempts) known.Add(review.TaskKey);
-        foreach (var taskKey in _state.CurrentRunByTask.Keys) known.Add(taskKey);
+            if (verdicts.TryGetValue(run.TaskKey, out var input))
+                verdicts[run.TaskKey] = input with
+                {
+                    Run = new(run.AttemptId, run.State, run.ResultSha, run.ResultEnvelope is not null),
+                };
+        }
+        foreach (var review in _state.ReviewAttempts)
+        {
+            known.Add(review.TaskKey);
+            if (IsCurrentReview(review) && verdicts.TryGetValue(review.TaskKey, out var input))
+                verdicts[review.TaskKey] = input with
+                {
+                    Review = new(review.AttemptId, review.State, review.SourceRunAttemptId,
+                        review.Subject.SourceRunAttemptId, review.Subject.ExpectedResultSha, review.TestedResultSha),
+                };
+        }
         foreach (var taskKey in _state.CurrentReviewByTask.Keys) known.Add(taskKey);
-        return new BoardAuthoritySnapshot(BuildBoardReviewActivityLocked(), known.ToImmutable(), runs.ToImmutable());
+        return new BoardAuthoritySnapshot(BuildBoardReviewActivityLocked(), known.ToImmutable(), runs.ToImmutable(),
+            verdicts.ToImmutable())
+        {
+            BranchRetentionVersion = _boardSnapshot.BranchRetentionVersion + (branchRetentionFactsUnchanged ? 0 : 1),
+        };
     }
 
     private ImmutableDictionary<string, BoardReviewActivity> BuildBoardReviewActivityLocked()
@@ -3037,7 +3151,9 @@ public sealed partial class AttemptAuthorityService
                 NormalizeNull(review.Lease?.HostId), review.TerminalAt,
                 review.PendingInfrastructureRetryNumber,
                 _state.CurrentRunByTask.TryGetValue(review.TaskKey, out var runId)
-                    && Same(runId, review.SourceRunAttemptId) ? review.LeaseExpiryRecovery : null);
+                    && Same(runId, review.SourceRunAttemptId) ? review.LeaseExpiryRecovery : null,
+                review.State == AttemptLifecycleState.Leased
+                    ? ReviewCodexPlaces(review) - (review.Lease?.CodexWaitingSteps ?? 0) : 0);
         return builder.ToImmutable();
     }
 
@@ -3071,6 +3187,22 @@ public sealed partial class AttemptAuthorityService
         lock (_gate)
             return _state.RunAttempts.GroupBy(run => run.TaskKey, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(group => group.Key, group => group.Max(run => run.CreatedAt), StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Maps live and archived run IDs to owners without loading archived history.</summary>
+    internal IReadOnlyDictionary<string, string> GetIndexedRunTaskKeys()
+    {
+        Dictionary<string, string> owners;
+        lock (_gate)
+            owners = _state.RunAttempts.ToDictionary(run => run.AttemptId, run => run.TaskKey,
+                StringComparer.OrdinalIgnoreCase);
+
+        // Take live records first so compaction cannot move an attempt out of both reads.
+        foreach (var entry in ArchiveIndex().Values)
+        foreach (var (runId, taskKey) in entry.RunTaskKeys)
+            owners.TryAdd(runId, taskKey);
+
+        return owners;
     }
 
     /// <summary>Returns the current review ID, including when its record has been archived.</summary>
@@ -3188,9 +3320,9 @@ public sealed partial class AttemptAuthorityService
         }
 
         return refs
+            .OrderByDescending(item => item.RecordedAt)
             .DistinctBy(item => $"{item.TaskKey}\0{item.Ref}\0{item.ResultSha}",
                 StringComparer.OrdinalIgnoreCase)
-            .OrderByDescending(item => item.RecordedAt)
             .ToList();
     }
 
@@ -3366,7 +3498,9 @@ public sealed partial class AttemptAuthorityService
         int processId = 0,
         string? clientId = null,
         string? leaseInstanceId = null,
-        RunnerProcessInventory? inventory = null) => new()
+        RunnerProcessInventory? inventory = null,
+        string? signInPool = null,
+        ProviderLeaseUse? providerUse = null) => new()
     {
         LeaseId = Guid.NewGuid().ToString("N"),
         Fence = fence,
@@ -3382,6 +3516,8 @@ public sealed partial class AttemptAuthorityService
         ProcessId = processId,
         ClientId = NormalizeNull(clientId),
         LeaseInstanceId = NormalizeNull(leaseInstanceId),
+        SignInPool = NormalizeNull(signInPool),
+        ProviderUse = providerUse,
     };
 
     private long NextFenceLocked(string taskKey)
@@ -3690,11 +3826,17 @@ public sealed partial class AttemptAuthorityService
         .SelectMany(key => scopes.Select(scope => DeliveryKey(scope, key)))
         .ToHashSet(StringComparer.Ordinal);
 
-    private void PersistLocked(bool forceCompaction = false, bool flushJournalDirectory = false)
+    // Retention reads leased attempt identities and states (regardless of lease
+    // expiry), pending/retrying review subjects, run owners and delivery history.
+    // Heartbeats and receipt-only writes leave these facts unchanged. All other
+    // writes invalidate the collection by default, including compaction during
+    // a heartbeat or receipt. The board still receives every committed snapshot.
+    private void PersistLocked(bool forceCompaction = false, bool flushJournalDirectory = false,
+        bool branchRetentionFactsUnchanged = false)
     {
         if (_path is null)
         {
-            Volatile.Write(ref _boardSnapshot, BuildBoardSnapshotLocked());
+            Volatile.Write(ref _boardSnapshot, BuildBoardSnapshotLocked(branchRetentionFactsUnchanged));
             return;
         }
         try
@@ -3703,8 +3845,11 @@ public sealed partial class AttemptAuthorityService
             if (_journalRecoveryIncomplete)
                 throw new IOException("Attempt authority journal recovery is incomplete. Retry the write.");
             ExternalizeSubjects();
+            var archiveVersion = Interlocked.Read(ref _archiveWritesVersion);
             CompactTerminalAttemptsLocked(forceCompaction);
-            var boardSnapshot = BuildBoardSnapshotLocked();
+            var boardSnapshot = BuildBoardSnapshotLocked(branchRetentionFactsUnchanged
+                && !_branchRetentionWriteFailed
+                && archiveVersion == Interlocked.Read(ref _archiveWritesVersion));
             if (_useJournal && !forceCompaction && File.Exists(_path))
             {
                 if (AppendJournalDelta(flushJournalDirectory)
@@ -3720,9 +3865,13 @@ public sealed partial class AttemptAuthorityService
             // Publish only after the atomic write succeeds. Failed writes must
             // not expose speculative review state to concurrent board readers.
             Volatile.Write(ref _boardSnapshot, boardSnapshot);
+            _branchRetentionWriteFailed = false;
         }
         catch
         {
+            // Reload may observe a partially confirmed mutation. The next
+            // publication must invalidate retention even if it is a heartbeat.
+            _branchRetentionWriteFailed = true;
             RestoreAfterFailedWrite();
             throw;
         }
@@ -4480,6 +4629,59 @@ public sealed partial class AttemptAuthorityService
     /// </summary>
     public int WarmArchiveIndex() => ArchiveIndex("warmup").Count;
 
+    internal IReadOnlyList<string> GetIndexedArchiveShardPaths()
+    {
+        lock (_archiveIndexBuildGate)
+            return ArchiveIndex("branch-retention").Keys.ToArray();
+    }
+
+    /// <summary>
+    /// Expires shards together with their process-local index and read caches.
+    /// Wait for a running index build before taking the authority gate, so
+    /// warmup does not block unrelated lease and report writes.
+    /// </summary>
+    internal int DeleteExpiredArchiveShards(DateTimeOffset cutoff)
+    {
+        var directory = Path.GetDirectoryName(_path);
+        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory)) return 0;
+
+        lock (_archiveIndexBuildGate)
+        lock (_gate)
+        {
+            var deleted = 0;
+            foreach (var path in Directory.EnumerateFiles(directory, ArchiveFilePattern))
+            {
+                if (File.GetLastWriteTimeUtc(path) >= cutoff.UtcDateTime) continue;
+
+                lock (_archiveShardLoadGate)
+                {
+                    File.Delete(path);
+                    if (_archiveIndexFromDisk is { } fromDisk && fromDisk.ContainsKey(path))
+                    {
+                        var remaining = new Dictionary<string, ArchiveIndexEntry>(fromDisk, FileSystemPathComparer.Instance);
+                        remaining.Remove(path);
+                        Volatile.Write(ref _archiveIndexFromDisk, remaining);
+                    }
+                    _archiveWrites.TryRemove(path, out _);
+                    Interlocked.Increment(ref _archiveWritesVersion);
+                    Volatile.Write(ref _mergedArchiveIndex, null);
+                    _archiveIndexFailedShards.Remove(path);
+                    _archiveIndexReportedShards.Remove(path);
+                    UpdateArchiveIndexRetryTime();
+                    InvalidateArchiveShard(path);
+                    // A sweep collecting ownership across expiry must retry
+                    // against the new archive contents.
+                    Volatile.Write(ref _boardSnapshot, _boardSnapshot with
+                    {
+                        BranchRetentionVersion = _boardSnapshot.BranchRetentionVersion + 1,
+                    });
+                    deleted++;
+                }
+            }
+            return deleted;
+        }
+    }
+
     private IReadOnlyDictionary<string, ArchiveIndexEntry> ArchiveIndex(
         string trigger = "history-read", bool allowBuild = true, bool waitForBuild = true)
     {
@@ -4521,8 +4723,8 @@ public sealed partial class AttemptAuthorityService
         IReadOnlyDictionary<string, ArchiveIndexEntry>? previous)
     {
         var index = previous is null
-            ? new Dictionary<string, ArchiveIndexEntry>(StringComparer.OrdinalIgnoreCase)
-            : new Dictionary<string, ArchiveIndexEntry>(previous, StringComparer.OrdinalIgnoreCase);
+            ? new Dictionary<string, ArchiveIndexEntry>(FileSystemPathComparer.Instance)
+            : new Dictionary<string, ArchiveIndexEntry>(previous, FileSystemPathComparer.Instance);
         if (_path is null)
             return index;
         var directory = Path.GetDirectoryName(_path);
@@ -4555,11 +4757,16 @@ public sealed partial class AttemptAuthorityService
                         path, ex.Message);
             }
         }
+        UpdateArchiveIndexRetryTime();
+        return index;
+    }
+
+    private void UpdateArchiveIndexRetryTime()
+    {
         Volatile.Write(ref _archiveIndexNextRetryTicks,
             _archiveIndexFailedShards.Count == 0
                 ? long.MaxValue
                 : _archiveIndexFailedShards.Values.Min().Ticks);
-        return index;
     }
 
     private static ArchiveIndexEntry IndexArchive(AuthorityArchive archive)
@@ -4751,7 +4958,9 @@ public sealed partial class AttemptAuthorityService
         ClientId: lease.ClientId,
         LeaseInstanceId: lease.LeaseInstanceId,
         AdoptedByInstanceId: lease.AdoptedByInstanceId,
-        WorkerRelease: lease.WorkerRelease);
+        WorkerRelease: lease.WorkerRelease,
+        SignInPool: lease.SignInPool,
+        CapacityWait: lease.CapacityWait);
     private static ReviewSubjectDto ToDto(ReviewSubjectRecord subject) => new(
         SubjectId: subject.SubjectId,
         RepositoryId: subject.RepositoryId,
@@ -4819,7 +5028,10 @@ public sealed partial class AttemptAuthorityService
         BriefVersion: run.BriefVersion,
         CompletionPending: run.CompletionPending,
         CompletionReceipt: run.CompletionReceipt,
-        CompletionPendingSince: run.CompletionPendingSince);
+        CompletionPendingSince: run.CompletionPendingSince)
+    {
+        RouteOrigin = run.RouteOrigin,
+    };
     private static ReviewAttemptDto ToDto(ReviewAttemptRecord review) => new(
         AttemptId: review.AttemptId,
         TaskKey: review.TaskKey,
@@ -4974,11 +5186,22 @@ public sealed partial class AttemptAuthorityService
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public RunnerProcessInventory? Inventory { get; set; }
         public DateTime? LastSuccessfulReviewHeartbeatAt { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? CodexSteps { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? CodexWaitingSteps { get; set; }
         public string? ExecutorDisplayName { get; set; }
         public string? BackendName { get; set; }
         public int ProcessId { get; set; }
         public string? ClientId { get; set; }
         public string? LeaseInstanceId { get; set; }
+
+        /// <summary>
+        /// AGT-5225: the CLI and sign-in this lease runs on. Null on a review
+        /// without a Claude step and on leases taken before the field existed.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ProviderLeaseUse? ProviderUse { get; set; }
 
         /// <summary>
         /// AGT-4805: the daemon instance that adopted this lease at registration
@@ -4988,6 +5211,14 @@ public sealed partial class AttemptAuthorityService
 
         /// <summary>AGT-4805: release of the adopted worker process, as the adopter reported it.</summary>
         public AgentStudio.TaskServer.Contracts.RunnerReleaseIdentityDto? WorkerRelease { get; set; }
+
+        /// <summary>AGT-5481: sign-in pool the run occupies on its host; null on leases written before it.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? SignInPool { get; set; }
+
+        /// <summary>AGT-5481: the wait for a provider sign-in that the last heartbeat reported.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public RunCapacityWaitDto? CapacityWait { get; set; }
     }
 
     private sealed class RunAttemptRecord
@@ -4998,6 +5229,11 @@ public sealed partial class AttemptAuthorityService
         public RemoteRunCompletionResponse? CompletionReceipt { get; set; }
         public ReviewPlanFailure? PlanFailure { get; set; }
         public string? BriefVersion { get; set; }
+        // Persist the final route with the fence, before the card moves or its start event is written.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public SelectionRoute? AdmittedRoute { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public AgentStudio.TaskServer.Contracts.SessionRouteOrigin? RouteOrigin { get; set; }
         public string AttemptId { get; set; } = string.Empty;
         public string TaskKey { get; set; } = string.Empty;
         public string RepositoryId { get; set; } = string.Empty;

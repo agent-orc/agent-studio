@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
@@ -16,7 +17,7 @@ import {
 @Component({
   selector: 'app-deployment-checkpoints',
   standalone: true,
-  imports: [DatePipe, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, DatePipe, StatusIndicatorComponent],
   templateUrl: './deployment-checkpoints.html',
   styleUrl: './deployment-checkpoints.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

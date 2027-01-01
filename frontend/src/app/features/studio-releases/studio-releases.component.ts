@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { LoadingSurfaceComponent } from '../../components/async-feedback';
 import { StatusIndicatorComponent } from '../../components/status-indicator/status-indicator.component';
 import { EMPTY, catchError, switchMap, timer } from 'rxjs';
@@ -8,7 +9,7 @@ import { StudioReleasesService, type StudioReleasesView } from './services/studi
 @Component({
   selector: 'app-studio-releases', standalone: true, changeDetection: ChangeDetectionStrategy.OnPush,
   host: { tabindex: '0', '(keydown)': 'scrollOnKey($event)' },
-  imports: [DatePipe, StatusIndicatorComponent, LoadingSurfaceComponent], templateUrl: './studio-releases.component.html', styleUrl: './studio-releases.component.scss',
+  imports: [AppTooltipDirective, DatePipe, StatusIndicatorComponent, LoadingSurfaceComponent], templateUrl: './studio-releases.component.html', styleUrl: './studio-releases.component.scss',
 })
 export class StudioReleasesComponent {
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);

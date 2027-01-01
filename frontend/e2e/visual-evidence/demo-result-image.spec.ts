@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openPane } from '../helpers/task-panes';
 
 const CARD = '[data-testid="task-card"], [data-testid="job-card"]';
 
@@ -19,7 +20,7 @@ test('DEMO-9 Result image loads inline and opens in the lightbox', async ({ page
   const card = page.locator(CARD).filter({ hasText: 'DEMO-9' }).first();
   await expect(card).toBeVisible();
   await card.click();
-  await page.getByTestId('inspector-tab-protocol').click();
+  await openPane(page, 'result');
 
   const result = page.getByTestId('protocol-beautiful-results');
   const image = result.locator('img[src*="reports-export--real.png"]');

@@ -1,6 +1,7 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
+import { changePreviewHeaders } from '../features/change-impact/change-impact.model';
 
 export interface PromptCatalogItem {
   name: string;
@@ -138,6 +139,8 @@ export interface PromptProjectOverride {
   removedLines: number;
   baseDefaultSha?: string | null;
   defaultChangedSinceOverride?: boolean;
+  /** Pipeline types whose effective step configuration resolves to this text. */
+  pipelineTypes?: string[];
 }
 
 export interface PromptReviewResult {
@@ -232,15 +235,18 @@ export class PromptAdminService {
     );
   }
 
-  saveOverride(name: string, content: string): Promise<PromptDetail> {
+  /** `previewId` names the change preview shown before saving (AGT-4977); the change record keeps it. */
+  saveOverride(name: string, content: string, previewId?: string): Promise<PromptDetail> {
     return firstValueFrom(
-      this.http.put<PromptDetail>(`/api/admin/prompts/${encodeURIComponent(name)}`, { content })
+      this.http.put<PromptDetail>(`/api/admin/prompts/${encodeURIComponent(name)}`, { content },
+        { headers: changePreviewHeaders(previewId) })
     );
   }
 
-  resetToDefault(name: string): Promise<PromptDetail> {
+  resetToDefault(name: string, previewId?: string): Promise<PromptDetail> {
     return firstValueFrom(
-      this.http.delete<PromptDetail>(`/api/admin/prompts/${encodeURIComponent(name)}`)
+      this.http.delete<PromptDetail>(`/api/admin/prompts/${encodeURIComponent(name)}`,
+        { headers: changePreviewHeaders(previewId) })
     );
   }
 

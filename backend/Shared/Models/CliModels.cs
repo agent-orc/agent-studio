@@ -14,6 +14,8 @@ public record StartJobRequest
 
 public record ContinueJobRequest
 {
+    public string? TriggeredBy { get; init; }
+
     public string Prompt { get; init; } = "";
     /// <summary>Optional operator sentence explaining why this continuation was requested.</summary>
     public string? Reason { get; init; }
@@ -133,6 +135,10 @@ public record PendingIntent
     /// card's configured model stays unchanged after one refusal.
     /// </summary>
     public ModelFallbackInfo? ModelFallback { get; init; }
+
+    /// <summary>This follow-up explicitly chose the card route over the previous session.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool UseCardRoute { get; init; }
 }
 
 // ModelFallbackInfo lives in the contracts package (ModelSelection/QuotaSnapshotContracts.cs).
@@ -168,6 +174,7 @@ public static class ContinueModes
 /// <summary>Canonical model id constants. Call sites should reference these instead of repeated literals.</summary>
 public static class ModelIds
 {
+    public const string ClaudeOpus56 = ClaudeCliRelease.Opus56;
     public const string ClaudeOpus55 = ClaudeCliRelease.Opus55;
     public const string ClaudeOpus5 = "claude-opus-5";
     public const string ClaudeFable52 = "claude-fable-5-2";
@@ -177,6 +184,7 @@ public static class ModelIds
     public const string ClaudeOpus46 = "claude-opus-4-6";
     public const string ClaudeOpus45 = "claude-opus-4-5";
     public const string ClaudeSonnet5 = "claude-sonnet-5";
+    public const string ClaudeSonnet56 = ClaudeCliRelease.Sonnet56;
     public const string ClaudeSonnet55 = ClaudeCliRelease.Sonnet55;
     public const string ClaudeSonnet46 = "claude-sonnet-4-6";
     public const string ClaudeSonnet45 = "claude-sonnet-4-5";
@@ -223,6 +231,9 @@ public static class ModelIds
     /// fallback points at either until the owner's own comparison decides.</summary>
     public const string Gpt62Sol = CodexCliRelease.Gpt62Sol;
     public const string Gpt62Astra = CodexCliRelease.Gpt62Astra;
+    /// <summary>GPT-6.3 Astra (2026-12-11). Selectable as an explicit pin; no
+    /// default, route or fallback points at it until the owner decides.</summary>
+    public const string Gpt63Astra = CodexCliRelease.Gpt63Astra;
     public const string Gpt6Luna = "gpt-6-luna";
     public const string Gpt5Codex = "gpt-5-codex";
     public const string Gpt41 = "gpt-4.1";
@@ -267,9 +278,9 @@ public static class ModelFamilyResolver
         new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
         {
             [ModelFamilies.ClaudeHaiku] = [ModelIds.ClaudeHaiku55, ModelIds.ClaudeHaiku45],
-            [ModelFamilies.ClaudeSonnet] = [ModelIds.ClaudeSonnet55, ModelIds.ClaudeSonnet5, ModelIds.ClaudeSonnet46, ModelIds.ClaudeSonnet45],
+            [ModelFamilies.ClaudeSonnet] = [ModelIds.ClaudeSonnet56, ModelIds.ClaudeSonnet55, ModelIds.ClaudeSonnet5, ModelIds.ClaudeSonnet46, ModelIds.ClaudeSonnet45],
             [ModelFamilies.ClaudeOpus] =
-                [ModelIds.ClaudeOpus55, ModelIds.ClaudeOpus5, ModelIds.ClaudeOpus48, ModelIds.ClaudeOpus47, ModelIds.ClaudeOpus46, ModelIds.ClaudeOpus45],
+                [ModelIds.ClaudeOpus56, ModelIds.ClaudeOpus55, ModelIds.ClaudeOpus5, ModelIds.ClaudeOpus48, ModelIds.ClaudeOpus47, ModelIds.ClaudeOpus46, ModelIds.ClaudeOpus45],
         };
 
     private static readonly IReadOnlyDictionary<string, string> VendorForFamily =
@@ -334,8 +345,20 @@ public static class ModelMetadataRegistry
 
     private static readonly ModelMetadata[] Entries =
     [
+        // Claude Code 2.1.354 effort defaults for the 5.6 family (21 December 2026):
+        // 1M context, 128K output, default medium.
+        Claude(ModelIds.ClaudeOpus56, "Claude Opus 5.6", isDefault: true, context: 1_000_000,
+            aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeOpus56),
+            thinkingLevels: ["low", "medium", "high", "xhigh", "max"],
+            defaultThinkingLevel: "medium", minimumCliVersion: ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeOpus56))
+            with { MaximumOutputTokens = 128_000 },
+        Claude(ModelIds.ClaudeSonnet56, "Claude Sonnet 5.6", context: 1_000_000,
+            aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeSonnet56),
+            thinkingLevels: ["low", "medium", "high", "xhigh", "max"],
+            defaultThinkingLevel: "medium", minimumCliVersion: ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeSonnet56))
+            with { MaximumOutputTokens = 128_000 },
         // Current Claude Code effort defaults for the 5.5 family.
-        Claude(ModelIds.ClaudeOpus55, "Claude Opus 5.5", isDefault: true, context: 1_000_000,
+        Claude(ModelIds.ClaudeOpus55, "Claude Opus 5.5", context: 1_000_000,
             aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeOpus55),
             thinkingLevels: ["low", "medium", "high", "xhigh", "max"],
             defaultThinkingLevel: "medium", minimumCliVersion: ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeOpus55)),
@@ -395,6 +418,13 @@ public static class ModelMetadataRegistry
         new(ModelIds.Gpt62Astra, "GPT-6.2 Astra", "openai", IsDefault: false, Deprecated: false, Available: false,
             ContextWindow: 272_000, ThinkingLevels: Gpt62ThinkingLevels,
             DefaultThinkingLevel: "low", MinimumCliVersion: CodexCliRelease.Gpt62MinimumVersion),
+        // A logged-in codex-cli 0.177.4 lists low to ultra plus persistent,
+        // default medium, 272K context (runner-01, 2026-12-13). Persistent is
+        // left out: the CodingAgentRunner launch path maps a level outside
+        // its own ladder to the CLI default, so it cannot reach the CLI.
+        new(ModelIds.Gpt63Astra, "GPT-6.3 Astra", "openai", IsDefault: false, Deprecated: false, Available: false,
+            ContextWindow: 272_000, ThinkingLevels: Gpt62ThinkingLevels,
+            DefaultThinkingLevel: "medium", MinimumCliVersion: CodexCliRelease.Gpt63MinimumVersion),
         // gpt-5.6-terra / gpt-5.6-luna are the lower cost tiers of the gpt-5.6
         // family used by model-routing-policy.md. Onboarded as registry entries
         // (AGT-2707 round 2) purely so the picker disables them with a reason on
@@ -624,7 +654,8 @@ public static class ModelMetadataRegistry
         var canonical = trimmed is null ? null : NormalizeId(trimmed);
         // Preserve historic alias storage for existing models. New generation
         // spellings must become the exact ids accepted by their CLIs.
-        var normalized = canonical is ModelIds.ClaudeOpus55 or ModelIds.ClaudeSonnet55 or ModelIds.ClaudeHaiku55 or ModelIds.Gpt6Sol or ModelIds.Gpt61Sol or ModelIds.Gpt6Luna or ModelIds.Gpt62Sol or ModelIds.Gpt62Astra
+        var normalized = canonical is ModelIds.ClaudeOpus56 or ModelIds.ClaudeSonnet56 or ModelIds.ClaudeOpus55 or ModelIds.ClaudeSonnet55 or ModelIds.ClaudeHaiku55 or ModelIds.Gpt6Sol or ModelIds.Gpt61Sol or ModelIds.Gpt6Luna or ModelIds.Gpt62Sol or ModelIds.Gpt62Astra
+            or ModelIds.Gpt63Astra
             ? canonical
             : trimmed;
         if (string.IsNullOrWhiteSpace(cliType)) return normalized;

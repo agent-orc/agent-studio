@@ -104,7 +104,8 @@ internal sealed class WorkerMemoryWatch : IAsyncDisposable
         _processes = SnapshotProcesses(cgroup);
     }
 
-    internal long LimitBytes { get; }
+    /// <summary>The limit in force at the last kill; the daemon may raise it while the worker runs (AGT-5623).</summary>
+    internal long LimitBytes { get; private set; }
 
     /// <summary>
     /// Starts watching the worker cgroup this process runs in, or returns null
@@ -154,6 +155,7 @@ internal sealed class WorkerMemoryWatch : IAsyncDisposable
                     .FirstOrDefault();
                 _command = victim.Command is { Length: > 0 } command ? command : _command;
                 _seen = count;
+                if (ReadLong(Path.Combine(_cgroup, "memory.max")) is { } limit and > 0) LimitBytes = limit;
                 var evidence = Evidence()!;
                 _append("system", string.Create(CultureInfo.InvariantCulture,
                     $"[runner] worker-memory-limit oomKills={evidence.OomKills} memoryMax={LimitBytes} " +
@@ -256,7 +258,7 @@ internal sealed class WorkerMemoryWatch : IAsyncDisposable
         return processes;
     }
 
-    private static string ReadCommand(int pid)
+    internal static string ReadCommand(int pid)
     {
         try
         {
@@ -266,7 +268,7 @@ internal sealed class WorkerMemoryWatch : IAsyncDisposable
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { return string.Empty; }
     }
 
-    private static long ReadRss(int pid)
+    internal static long ReadRss(int pid)
     {
         try
         {

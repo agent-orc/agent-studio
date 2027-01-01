@@ -17,6 +17,7 @@ public sealed record RunTargetDockerResult(bool Ok, string Detail)
 public interface IRunTargetDocker
 {
     Task<RunTargetDockerResult> PullAsync(string image, CancellationToken ct);
+    Task<RunTargetDockerResult> RemoveImageAsync(string image, CancellationToken ct);
     Task<RunTargetDockerResult> EnsureNetworkAsync(string network, CancellationToken ct);
     Task<RunTargetDockerResult> ConnectAsync(string network, string container, CancellationToken ct);
 
@@ -63,6 +64,16 @@ public sealed class DockerCliRunTarget(string docker = "docker") : IRunTargetDoc
 
     public Task<RunTargetDockerResult> PullAsync(string image, CancellationToken ct)
         => Run(["pull", "--quiet", image], ct);
+
+    public async Task<RunTargetDockerResult> RemoveImageAsync(string image, CancellationToken ct)
+    {
+        var removed = await RunWithOutput(["image", "rm", image], ct);
+        if (removed.Ok) return RunTargetDockerResult.Success;
+        var listed = await RunWithOutput(["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"], ct);
+        if (!listed.Ok) return listed;
+        return listed.Detail.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Contains(image, StringComparer.Ordinal)
+            ? removed : RunTargetDockerResult.Success;
+    }
 
     public async Task<RunTargetDockerResult> EnsureNetworkAsync(string network, CancellationToken ct)
     {

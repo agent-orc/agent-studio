@@ -475,7 +475,9 @@ export class GitPaneService implements OnDestroy {
   }
 
   private settleProvenance(view: TaskProvenanceView | null): void {
-    this.provenance.set(view);
+    // A reply that is not a provenance object (a stub's empty list) is no
+    // provenance; the Changes pane must not fail on it (AGT-5021).
+    this.provenance.set(view && typeof view === 'object' && !Array.isArray(view) ? view : null);
     this.provenanceLoaded.set(true);
     this.provenanceLoading.set(false);
     this.clearProvenanceWait();

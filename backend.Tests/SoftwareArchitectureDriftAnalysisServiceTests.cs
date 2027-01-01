@@ -117,8 +117,31 @@ public class SoftwareArchitectureDriftAnalysisServiceTests : IDisposable
     }
 
     // ------------------------------------------------------------------
-    // More-than-ten elements rejection (agent sidecar)
+    // Agent sidecar element validation
     // ------------------------------------------------------------------
+
+    [Fact]
+    public void BuildReport_DuplicateElementAfterTrimming_FallsBackToMalformedJson()
+    {
+        WriteArchitectureModel(buildElevenElements: false);
+        var svc = new SoftwareArchitectureDriftAnalysisService();
+        var scope = svc.SelectScope("demo", _projectRoot, _repoRoot, watchedProjectRoot: _watchedProjectRoot);
+        const string reply = """
+            # Architecture review
+            ```json
+            { "verdict": "Check ownership", "architectureModel": {
+              "elements": [ { "elementId": "backend-api" }, { "elementId": " backend-api " } ]
+            } }
+            ```
+            """;
+
+        var report = svc.BuildReport(scope, svc.TryParseAgentResponse(reply), "duplicate-ids",
+            new DateTime(2026, 5, 5, 13, 0, 0, DateTimeKind.Utc));
+
+        Assert.Equal(ReportParseStatus.MalformedJson, report.ParseStatus);
+        Assert.Contains("not unique", report.ParseError);
+        Assert.True(ReportValidator.TryValidate(report, out var error), error);
+    }
 
     [Fact]
     public void TryParseAgentResponse_AgentEmittedElevenElements_SurfacesAsMalformedJson()

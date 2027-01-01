@@ -307,7 +307,7 @@ const PAGES = [
   { id: 'structure', label: 'Structure', roots: ['app-structure-view'] },
   { id: 'deployments', label: 'Deployment dashboard', roots: ['app-workspace-deployment-dashboard'] },
   { id: 'usage', label: 'Usage detail', roots: ['app-usage-detail-surface'] },
-  { id: 'team', label: 'Team', roots: ['app-persona-team-view'] },
+  { id: 'team', label: 'Team', roots: ['app-team-member-team-view'] },
   { id: 'magazine', label: 'Magazine', roots: ['app-magazine-view'] },
   { id: 'access', label: 'Settings: Access', roots: ['app-access-area'] },
   { id: 'credentials', label: 'Settings: Credentials', roots: ['app-credential-inventory'] },

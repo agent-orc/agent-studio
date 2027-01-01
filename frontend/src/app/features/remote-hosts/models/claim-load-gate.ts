@@ -38,9 +38,18 @@ export function claimLoadGateLabel(gate: ClaimLoadGate): string {
   if (gate.state === 'closed') {
     return `Not claiming: load ${load} per core above ${threshold} for ${minutes(gate.sustainedSeconds)}`;
   }
+  const throttled = gate.reason === 'worker-throttled' ? '; one worker is at its memory limit' : '';
   return gate.loadPerCore <= gate.threshold
-    ? `Claiming: load ${load} per core below ${threshold}`
-    : `Claiming: load ${load} per core above ${threshold}, waiting for sustained threshold`;
+    ? `Claiming: load ${load} per core below ${threshold}${throttled}`
+    : `Claiming: load ${load} per core above ${threshold}, waiting for sustained threshold${throttled}`;
+}
+
+/** AGT-5623: which worker explains the memory pressure of an open gate, for the indicator's tooltip. */
+export function claimLoadGateDetail(gate: ClaimLoadGate): string | null {
+  if (gate.reason !== 'worker-throttled') return null;
+  const pressure = gate.memoryPressureAvg10 == null ? '' : ` of ${gate.memoryPressureAvg10.toFixed(1)}%`;
+  return `The memory pressure${pressure} comes from ${gate.throttledWorker ?? 'one worker'} at its own memory limit. `
+    + 'The host keeps claiming work.';
 }
 
 /** Live roles whose claim gate is closed, the longest-closed first. */

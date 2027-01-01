@@ -43,7 +43,7 @@ test('project failure continuation setting persists in both themes', async ({ pa
   ] }));
   await page.route('**/api/projects/continuation-demo/workbenches**', route => route.fulfill({ json: { items: [] } }));
   await page.route('**/api/projects/continuation-demo/execution', route => route.fulfill({ json: { valid: true, issues: [], source: 'subject-commit' } }));
-  await page.route('**/api/projects/settings', route => route.fulfill({ json: { [project]: settings() } }));
+  await page.route('**/api/projects/settings*', route => route.fulfill({ json: { [project]: settings() } }));
   await page.route('**/api/projects/continuation-demo/snapshot', route => route.fulfill({ json: { settings: settings() } }));
   await page.route('**/api/v1/studio/runner/status**', route => route.fulfill({ json: { projects: {} } }));
   await page.route('**/api/cli/usage**', route => route.fulfill({ json: { items: [] } }));
@@ -63,7 +63,7 @@ test('project failure continuation setting persists in both themes', async ({ pa
   await page.addInitScript(projectName => {
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
       v: 1,
-      tabs: [{ kind: 'board', projectName: '__all__' }, { kind: 'hub', projectName, section: 'settings' }],
+      tabs: [{ kind: 'board', projectName: '__all__' }, { kind: 'hub', projectName, section: 'settings/review' }],
       activeKey: `hub:${projectName}`,
     }));
   }, project);

@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "naming-glossary",
+  "title": "Naming glossary and staged rename plan",
+  "summary": "The V4 inventory identifies six Orchestrator meanings, three Runner meanings, three quota responsibilities and one repository document called both Workbench and Dossier. The glossary assigns distinct names and sequences implementation behind checks for build, routes, settings, stored data and installed releases.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "phase": "decision-ready",
+  "pattern": "concept",
+  "updatedAt": "2026-12-09T00:00:00Z",
+  "sourceTaskKeys": [
+    "AGT-4867"
+  ],
+  "openDecisions": [
+    {
+      "id": "descriptor-rollout",
+      "decisionId": "descriptor-rollout",
+      "title": "Dossier descriptor filename",
+      "question": "When should repository authors write dossier.json?",
+      "options": {
+        "read-first": "Read both names before switching writers",
+        "retain-workbench": "Retain the current filename"
+      },
+      "recommended": "read-first",
+      "recommendation": "Read both names before switching writers",
+      "rationale": "Keep workbench.json as the default until supported readers and rollback targets accept both. After the gate, allow dossier.json for new Dossiers."
+    }
+  ],
+  "implementationTasks": [
+    {
+      "id": "baseline",
+      "title": "Pin the naming contracts",
+      "summary": "Capture the contracts that later rename cards must preserve. The baseline makes mixed-version failures visible before any name moves. This slice adds targeted fixtures and an inventory. Internal renames follow.",
+      "promptMarkdown": "## Goal\n\nCapture the contracts that later rename cards must preserve.",
+      "dependsOn": []
+    }
+  ],
+  "key": "AGT-W3492"
+}

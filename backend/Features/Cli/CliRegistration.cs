@@ -2,6 +2,14 @@ namespace AgentStudio.Cli;
 
 internal static class CliRegistration
 {
+    internal static void WarnIfLegacyGeminiPathConfigured(IConfiguration configuration, ILogger logger)
+    {
+        if (configuration["GeminiCli:Path"] is not null)
+        {
+            logger.LogWarning("GeminiCli:Path is retired and ignored. Use AntigravityCli:Path to configure agy.");
+        }
+    }
+
     internal static void AddCli(
         this IServiceCollection registrations,
         IHostEnvironment hostEnvironment,
@@ -99,6 +107,7 @@ internal static class CliRegistration
                     sp.GetRequiredService<AgentStudio.Runner.ILoadThrottleGate>(),
                     sp.GetRequiredService<ILogger<LoadAwareCliOneShot>>()),
                 sp.GetRequiredService<StepPromptLog>()));
+        registrations.AddSingleton<OneShotHostAvailability>();
         registrations.AddSingleton<CliOneShotRegistry>();
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(1480, () => registrations.AddHostedService<CleanContextRetentionHostedService>());
@@ -145,6 +154,26 @@ internal static class CliRegistration
                 ledger: sp.GetRequiredService<ModelSelectionLedger>()));
         registrations.AddSingleton<ProviderRoutingHealth>();
         registrations.AddSingleton<ModelRoutingDrill>();
+        registrations.AddSingleton<CardMoveStore>();
+        registrations.AddSingleton<CardMoveService>();
+        registrations.AddSingleton<DistributionFeed>();
+        registrations.AddSingleton<StepMoveService>();
+        registrations.AddSingleton<ResetTailAllowanceService>();
+        // TaskScannerService depends on the one-shot registry, which itself uses selection.
+        // Resolve card facts only when an actual coding selection needs them.
+        registrations.AddSingleton<Func<CardMoveService>>(sp => () => sp.GetRequiredService<CardMoveService>());
+        if (!underTestHost && !publicDemoExecutionProfile) registrationOrder.Add(1585, () => registrations.AddHostedService<CardMoveExpiryService>());
+        // AGT-5246: distribution rounds and their quota signals; the mode switch starts at off.
+        registrations.AddSingleton<IDistributionRoundInputs, DistributionRoundInputs>();
+        registrations.AddSingleton<IDistributionMoveApplier, DistributionMoveApplier>();
+        registrations.AddSingleton<DistributionRoundService>();
+        registrations.AddSingleton<Func<DistributionRoundService>>(sp => () => sp.GetRequiredService<DistributionRoundService>());
+        registrationOrder.Add(1365, () => registrations.AddSingleton<AgentStudio.Operator.IOperatorDecisionFactSource, QuotaDistributionSignalSource>());
+        if (!underTestHost && !publicDemoExecutionProfile) registrationOrder.Add(1586, () => registrations.AddHostedService<DistributionRoundHostedService>());
+        // AGT-5249: fit outcomes and the monthly fit table proposals; nothing edits the table file.
+        registrations.AddSingleton<IFitOutcomeSource, FitOutcomeSource>();
+        registrations.AddSingleton<FitOutcomeService>();
+        if (!underTestHost && !publicDemoExecutionProfile) registrationOrder.Add(1587, () => registrations.AddHostedService<FitOutcomeHostedService>());
         registrations.AddSingleton<ModelSelectionService>();
         registrations.AddSingleton<IModelSelectionService>(sp =>
             sp.GetRequiredService<ModelSelectionService>());

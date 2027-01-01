@@ -28,6 +28,47 @@ public sealed class VisualReviewDetachedWorkerTests : IDisposable
         _origin = Path.Combine(_root, "origin.git");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Worker_reviews_all_sixteen_listed_after_images_and_keeps_both_findings(bool failed)
+    {
+        var pairs = (from view in new[] { "bars", "notes", "tasks", "people" }
+                     from width in new[] { 390, 1440 }
+                     from theme in new[] { "light", "dark" }
+                     select new { view, width, theme, before = $"results/{view}/before-{width}-{theme}.png",
+                         after = $"results/{view}/after-{width}-{theme}.png" }).ToArray();
+        var png = VisualScreenshotFixture.Png(4, 3);
+        var delivery = pairs.SelectMany(pair => new[] { pair.before, pair.after })
+            .Select((name, i) => (VisualScreenshotFixture.Artifact($"id-{i}", SourceRunId, name, "image/png", png), png)).ToList();
+        var file = JsonSerializer.SerializeToUtf8Bytes(new { pairs });
+        delivery.Add((VisualScreenshotFixture.Artifact("manifest", SourceRunId,
+            "results/picture-pairs.json", "application/json", file), file));
+        var (options, subject, lease) = await SubjectAsync("attempt-two-passes");
+        var daemon = new RemoteReviewWorkspace(options, subject, lease, _ => { }, new StubVisualAspect());
+        using (var http = new HttpClient(new ServedArtifacts([.. delivery])) { BaseAddress = new Uri("http://localhost") })
+        using (var client = new TaskServerClient(http, options.RunnerId))
+            await daemon.PrepareAsync(client, default);
+
+        var aspect = new StubVisualAspect(failed);
+        var worker = new RemoteReviewWorkspace(options, subject, lease, _ => { }, aspect);
+        await worker.AdoptPreparedAsync(default);
+        var result = await worker.ExecutePlanAsync(default);
+        var prompts = aspect.Prompts.ToArray();
+        Assert.Equal(2, prompts.Length);
+        Assert.Contains("Defer coverage", prompts[0]);
+        Assert.Contains("evidence limits", prompts[1]);
+        Assert.Contains("Bars render cleanly.", prompts[1]);
+        var attached = prompts.SelectMany(prompt => prompt.Split('\n')
+            .Where(line => line.StartsWith("- \"results/", StringComparison.Ordinal))
+            .Select(line => JsonSerializer.Deserialize<string>(line[2..(line.IndexOf("\": ", StringComparison.Ordinal) + 1)])));
+        Assert.Equal(pairs.Select(pair => pair.after).Concat(pairs.Take(8).Select(pair => pair.before)), attached);
+        var verdict = Assert.Single(result.Verdicts);
+        Assert.Equal("concerns", verdict.Status);
+        Assert.Contains("Bars render cleanly.", verdict.Summary);
+        Assert.Contains(failed ? "technical reason" : "Clipped label", verdict.Summary);
+    }
+
     [Fact]
     public async Task Worker_that_adopts_a_prepared_attempt_lists_the_daemon_screenshots_for_the_visual_aspect()
     {
@@ -112,6 +153,31 @@ public sealed class VisualReviewDetachedWorkerTests : IDisposable
         var verdict = Assert.Single(evidence.Verdicts);
         Assert.Equal("concerns", verdict.Status);
         Assert.Equal("missing-visual-evidence", verdict.Classification);
+        Assert.Equal("Frontend template or style changed without readable screenshot evidence.", verdict.Summary);
+    }
+
+    [Theory]
+    [InlineData(false, "Artifact list failed (HTTP 404)")]
+    [InlineData(true, "Artifact fetch failed (HTTP 503)")]
+    public async Task Worker_names_a_failed_screenshot_transfer_instead_of_missing_evidence(bool listed, string error)
+    {
+        var png = VisualScreenshotFixture.Png(4, 3);
+        var artifact = VisualScreenshotFixture.Artifact("after", SourceRunId, "bars/after.png", "image/png", png);
+        var (options, subject, lease) = await SubjectAsync("attempt-transfer-" + listed);
+
+        var daemon = new RemoteReviewWorkspace(options, subject, lease, _ => { }, new StubVisualAspect());
+        using (var http = new HttpClient(new FailingArtifacts(listed ? artifact : null)) { BaseAddress = new Uri("http://localhost") })
+        using (var client = new TaskServerClient(http, options.RunnerId))
+            await daemon.PrepareAsync(client, default);
+
+        var worker = new RemoteReviewWorkspace(options, subject, lease, _ => { }, new StubVisualAspect());
+        await worker.AdoptPreparedAsync(default);
+        var verdict = Assert.Single((await worker.ExecutePlanAsync(default)).Verdicts);
+
+        Assert.Equal("concerns", verdict.Status);
+        Assert.Equal("visual-evidence-transfer-failed", verdict.Classification);
+        Assert.Equal($"The delivered screenshots could not be loaded from the server: {error}.", verdict.Summary);
+        Assert.Equal("none for the card; the transfer of the screenshots has to work.", verdict.Missing);
     }
 
     private async Task<(RunnerOptions Options, ReviewSubjectDto Subject, ReviewLeaseDto Lease)> SubjectAsync(
@@ -242,12 +308,28 @@ public sealed class VisualReviewDetachedWorkerTests : IDisposable
             });
     }
 
+    /// <summary>A server without the list route, or one that lists a screenshot and then fails to send it.</summary>
+    private sealed class FailingArtifacts(ArtifactDto? listed) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (listed is null) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            return Task.FromResult(request.RequestUri!.AbsolutePath.EndsWith("/artifacts", StringComparison.Ordinal)
+                ? new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(new[] { listed }, new JsonSerializerOptions(JsonSerializerDefaults.Web)),
+                        System.Text.Encoding.UTF8, "application/json"),
+                }
+                : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        }
+    }
+
     /// <summary>
     /// Stands in for the visual-review model: it passes only when its prompt
     /// lists an after screenshot that exists on disk, citing its name, and
     /// otherwise returns the concern the aspect prompt asks for.
     /// </summary>
-    private sealed class StubVisualAspect : IReviewAgentCommandRunner
+    private sealed class StubVisualAspect(bool failed = false) : IReviewAgentCommandRunner
     {
         public ConcurrentQueue<string> Prompts { get; } = new();
 
@@ -263,7 +345,11 @@ public sealed class VisualReviewDetachedWorkerTests : IDisposable
                     Path: JsonSerializer.Deserialize<string>(line[(line.IndexOf("\": ", StringComparison.Ordinal) + 3)..]
                         .Split(" (", 2)[0])!))
                 .FirstOrDefault(item => File.Exists(item.Path));
-            var reply = cited.Name is null
+            if (Prompts.Count == 2 && failed)
+                return Task.FromResult(new CommandExecution(new ProcessResult(125, "", "unavailable"), Now, Now, null));
+            var reply = Prompts.Count == 2
+                ? "[[ASPECT_VERDICT: status=concerns; summary=Clipped label.; evidence_checked=people/after-390-light.png: footer; missing=none]]"
+                : cited.Name is null
                 ? "[[ASPECT_VERDICT: status=concerns; summary=No delivered screenshots to inspect.; "
                   + "evidence_checked=frontend/src/app/bars/bars.component.html; missing=after screenshots]]"
                 : $"[[ASPECT_VERDICT: status=pass; summary=Bars render cleanly.; "

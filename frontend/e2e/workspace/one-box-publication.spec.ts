@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type APIResponse } from '@playwright/test';
 import { createFirstRunProofCard, FIRST_RUN_ORIGIN } from '../helpers/first-run-setup';
+import { openWorkspaceManagement } from '../helpers/studio-nav';
 import { totp } from '../helpers/totp';
 
 const workspace = process.env.PW_E2E_WORKSPACE!;
@@ -54,17 +55,22 @@ test('Studio creates a reviewed card and the bound publisher advances the origin
   await page.getByTestId('workspace-create-submit').click();
   await expect(page.getByTestId('workspace-create-dialog')).toBeHidden();
   const [{ workspaceId }] = await get('workspaces');
-  await page.getByTestId(`studio-workspace-${workspaceId}-add-project`).click();
+  // AGT-5388: a project joins a workspace from Settings > Workspaces.
+  const management = await openWorkspaceManagement(page);
+  await management.locator(`[data-testid="settings-workspace-row"][data-workspace-id="${workspaceId}"]`)
+    .getByTestId('settings-workspace-add-project').click();
   await page.getByTestId('onboard-project-workspace').selectOption({ label: 'Delivery' });
   await page.getByTestId('onboard-project-display-name').fill('Disposable reviewed project');
   await page.getByTestId('onboard-project-short-code').fill('DEMO');
-  await page.getByTestId('onboard-project-runner').selectOption(roles[0]);
   await page.getByTestId('onboard-project-repository-url').fill(FIRST_RUN_ORIGIN);
+  await page.getByTestId('onboard-project-more').click();
+  await page.getByTestId('onboard-project-runner').selectOption(roles[0]);
   const registered = page.waitForResponse(response => response.url().endsWith('/api/v1/projects/registrations')
     && response.request().method() === 'POST');
   await page.getByTestId('onboard-project-submit').click();
   const registration = await read(await registered);
   const projectId = registration.projectId as string;
+  await page.getByTestId('onboard-project-open-settings').click();
   await expect(page.getByTestId('onboard-project-dialog')).toBeHidden();
   await page.goto('/#/workspace/settings/first-run');
   const reason = page.getByTestId('first-run-publisher-reason');

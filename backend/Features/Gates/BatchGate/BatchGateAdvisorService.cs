@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AgentStudio.Cli;
+using AgentStudio.DecisionRecords;
 using AgentStudio.Runner;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts.BatchGate;
@@ -12,15 +13,17 @@ public sealed class BatchGateAdvisorService
     private readonly PipelineStepEconomyAdvisor _economy;
     private readonly RuntimePromptService _prompts;
     private readonly ILogger<BatchGateAdvisorService> _logger;
+    private readonly StudioDecisionStore? _decisions;
 
     public BatchGateAdvisorService(CliOneShotRegistry oneShots,
         PipelineStepEconomyAdvisor economy, RuntimePromptService prompts,
-        ILogger<BatchGateAdvisorService> logger)
+        ILogger<BatchGateAdvisorService> logger, StudioDecisionStore? decisions = null)
     {
         _oneShots = oneShots;
         _economy = economy;
         _prompts = prompts;
         _logger = logger;
+        _decisions = decisions;
     }
 
     public async Task<BatchPlanDecision> AdviseAsync(string project,
@@ -30,8 +33,14 @@ public sealed class BatchGateAdvisorService
         var advisor = settings.BatchGate.Advisor ?? new BatchGateAdvisorOptions();
         if (advisor.Mode == "off" || deterministic.Decision != "close") return deterministic;
         var facts = new BatchPlanFacts(project, "", snapshot, null, advisor.Mode);
+        var correlation = Guid.NewGuid().ToString("N");
+        var id = OpenDecision(project, correlation);
+        using var attribution = ModelInvocationPublisher.Attribute(new("orchestrator-decision", null, project, null,
+            correlation, ManifestId: "batch-plan-advisor", DecisionId: id,
+            Decider: id is null ? null : "batch-plan-advisor"));
         var reply = await AskAsync(project, settings, snapshot, deterministic, ct).ConfigureAwait(false);
         var advised = MonolithTransitionAdapter.BatchPlanDecisionPolicyAdvise(facts, deterministic, reply);
+        RecordDecision(id, advised, "batch-plan-advisor");
         if (reply.Failure is null && advised.Advisor is { Verdict: "fallback" } rejected)
             _logger.LogWarning("batch-plan-advisor-fallback project={Project} reason={Reason}",
                 project, string.Join("; ", rejected.Reasons));
@@ -91,6 +100,17 @@ public sealed class BatchGateAdvisorService
         var model = await ResolveModelAsync(settings, ct).ConfigureAwait(false);
         return new BatchAdvisorRequest(Render(project, model, BatchPlanDecisionPolicy.EngineInputMarker),
             advisor.CliType, model, advisor.TimeoutSeconds);
+    }
+
+    internal string? OpenDecision(string project, string occurrence) =>
+        _decisions?.Open(StudioDecisionWriter.Source("batch-plan-advisor", project, occurrence), project,
+            "How should the batch be planned?", DateTime.UtcNow);
+
+    internal void RecordDecision(string? id, BatchPlanDecision decision, string decider)
+    {
+        if (id is not null)
+            _decisions?.Append(id, "batch-plan", StudioDecisionWriter.Step("batch-plan", DateTime.UtcNow,
+                decision.Decision, decision.Reason, decider, "engine"));
     }
 
     /// <summary>Effective advisor model: the configured one, else the economy pick for Codex, else the CLI default.</summary>

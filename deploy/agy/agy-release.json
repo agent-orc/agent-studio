@@ -1,0 +1,14 @@
+{
+  "version": "1.5.30",
+  "buildId": "6546581994995712",
+  "linux_amd64": {
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.30-6546581994995712/linux-x64/cli_linux_x64.tar.gz",
+    "sha512": "de52a594377781005cf96e28736e15f9e198abec6c473a366ada3c96072798d37a6327c8af4e6297e9bada5f3a1419c686588d85d09ac59a38335525d99dc868",
+    "sha256": "716f4af3c71492cb6b42a71bce39cce7f861c301f6919ba5348c295adb036060"
+  },
+  "linux_amd64_musl": {
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.30-6546581994995712/linux-x64-musl/cli_linux_x64_musl.tar.gz",
+    "sha512": "a0e4dca2cfb9b745bc8ece3724529438ab9ec970b316c97d4765e0bee8d018425d466892d5e31e415615849143858a9cd0935ebfdfb4a295ccc9e8bd1562ba6c",
+    "sha256": "eca91a9cd264a0749316ae3319b5e3d7f080b34d37a1121346f7e9dcabc67578"
+  }
+}

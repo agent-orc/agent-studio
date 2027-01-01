@@ -171,8 +171,8 @@ export interface WikiTreeNode {
   stewardship?: WikiPageStewardship | null;
 }
 
-/** The five document kinds the document board and the Wiki share (Owner decision E16). */
-export type WikiDocumentKind = 'plan' | 'decision' | 'research' | 'guide' | 'story';
+/** The document kinds the document board and the Wiki share (Owner decision E16); only a Dossier can be a `goal` (AGT-5554). */
+export type WikiDocumentKind = 'plan' | 'decision' | 'research' | 'guide' | 'story' | 'goal';
 
 /** Where a page's kind or owner comes from. */
 export type WikiStewardshipSource = 'sidecar' | 'dossier' | 'folder-rule' | 'default';
@@ -314,7 +314,21 @@ export interface WorkbenchDecisionResponse {
   decisionId: string;
   kind: WorkbenchDecisionKind;
   selectedOptionIds: string[];
+  /** The whole comment; the server only ever extends the comment of a recorded answer. */
   comment: string | null;
+  /** AGT-5592: `comment` is the answer in the person's own words; no option counts as chosen. */
+  ownAnswer?: boolean;
+  /** The parts of the comment with name and time; written by the server, ignored in a request. */
+  commentEntries?: WorkbenchDecisionComment[];
+  /** ISO UTC time of the last change of the chosen options; written by the server, ignored in a request. */
+  answeredAt?: string | null;
+}
+
+export interface WorkbenchDecisionComment {
+  text: string;
+  by: string;
+  /** ISO UTC timestamp; empty when an older receipt does not name it. */
+  at: string;
 }
 
 /** The durable decision receipt stored inside `workbench.json` (schema v2). */
@@ -386,6 +400,45 @@ export interface WorkbenchRevisionRound {
   queuePosition?: number | null;
 }
 
+/** A card an option starts; title and lane are absent when the project has no such card. */
+export interface DocumentOptionCard {
+  key: string;
+  title?: string | null;
+  lane?: string | null;
+}
+
+/** How far the cards of a confirmed answer are (AGT-5557). */
+export type DecisionProgressStep = 'decided' | 'in-work' | 'checked' | 'live';
+
+export interface DecisionProgressCard extends DocumentOptionCard {
+  /** The card runs in production; null without a production environment, for a card that has not started and while the state is unknown. */
+  live: boolean | null;
+}
+
+/** Computed by the server when the document is read; never stored. */
+export interface DecisionProgress {
+  step: DecisionProgressStep;
+  /** The cards of the chosen option; empty when it names none. */
+  cards: DecisionProgressCard[];
+  /** The first card that cannot go on without a person, with one sentence. */
+  heldBy: { key: string; title?: string | null; reason: 'escalated' | 'waits-for-person' | 'brief-refused'; sentence: string } | null;
+  /** The responsible member of the document's goal, for an answer without cards. */
+  plannedBy?: string | null;
+}
+
+/** What one confirmed answer did to one card (AGT-5556). */
+export interface DecisionCardStart extends DocumentOptionCard {
+  status: 'started' | 'already-ready' | 'already-running' | 'already-finished' | 'refused' | 'returned';
+  reason?: string | null;
+}
+
+export interface DecisionCardStarts {
+  /** False when the person may not move cards in the project; the answers are saved in every case. */
+  movesAllowed: boolean;
+  message: string | null;
+  answers: { decisionId: string; title: string; optionIds: string[]; cards: DecisionCardStart[] }[];
+}
+
 export interface WorkbenchDecisionResult {
   success: boolean;
   errorCode: string | null;
@@ -411,6 +464,8 @@ export interface WorkbenchDecisionResult {
   taskDraft?: WorkbenchTaskDraft | null;
   revisionCard?: WorkbenchRevisionCard | null;
   revisionRound?: WorkbenchRevisionRound | null;
+  /** The cards of saved answers; null for every other outcome. */
+  cardStarts?: DecisionCardStarts | null;
 }
 
 export interface PrepareWorkbenchDecisionRequest {
@@ -458,6 +513,10 @@ export interface DocumentDecisionEntry {
   title: string;
   question?: string | null;
   options: Record<string, string>;
+  /** Option id to the cards this option starts; absent when no option names a card. */
+  optionCards?: Record<string, DocumentOptionCard[]> | null;
+  /** Only in the document detail and only for a confirmed decision. */
+  progress?: DecisionProgress | null;
   optionNotes?: string | null;
   recommended?: string | null;
   recommendation?: string | null;
@@ -531,6 +590,8 @@ export interface WorkbenchListItem {
   decisionRevision?: string | null;
   /** Operator choices recorded before concept acceptance. */
   recordedResponses?: WorkbenchDecisionResponse[];
+  /** The responsible member of the goal, for the answers to questions that stand only in the page (AGT-5557). */
+  plannedBy?: string | null;
   documentation?: WorkbenchDocumentationProjection | null;
   /** Missing means this Dossier has never received a relevance review. */
   review?: WorkbenchReview | null;
@@ -551,7 +612,7 @@ export interface WorkbenchListItem {
   derivedReason?: string | null;
   /** True when stored and derived state differ: the Studio shows `check`. */
   stateCheck?: boolean;
-  /** Owner persona id and title, and the contributor personas. */
+  /** Owner teamMember id and title, and the contributor teamMembers. */
   owner?: string | null;
   ownerTitle?: string | null;
   contributors?: string[];
@@ -617,6 +678,28 @@ export interface WorkbenchOverviewItem {
   workbench: WorkbenchListItem;
 }
 
+/** One document of `GET /api/workbenches?view=brief`, the small list of the phone view (AGT-5396). */
+export interface WorkbenchBriefDocument {
+  id: string;
+  key: string | null;
+  title: string;
+  kind: string | null;
+  updatedAt: string;
+  /** One plain sentence of the summary, at most 160 characters. */
+  sentence: string;
+  /** Reading time in minutes. */
+  minutes: number;
+  /** Open questions that still wait for an answer. */
+  questions: number;
+  /** False for history. */
+  current: boolean;
+}
+
+export interface WorkbenchBriefOverview {
+  count: number;
+  projects: { id: string; name: string; documents: WorkbenchBriefDocument[] }[];
+}
+
 export interface DocumentKindDefinition {
   id: string;
   label: string;
@@ -666,6 +749,20 @@ export interface WorkbenchDocument {
   promotion?: WorkbenchPromotion | null;
   /** The states the document's kind allows, for the state menu. */
   states?: DocumentStateOption[] | null;
+}
+
+/** One HTML file below a Dossier folder (AGT-5027). `path` is folder-relative. */
+export interface WorkbenchPreviewFile {
+  path: string;
+  repoPath: string;
+  bytes: number;
+}
+
+/** `GET /api/projects/{projectName}/workbenches/{id}/previews`. */
+export interface WorkbenchPreviewList {
+  workbenchId: string;
+  folder: string;
+  items: WorkbenchPreviewFile[];
 }
 
 /** Why a Dossier cannot promote implementation cards; null reason when it can. */

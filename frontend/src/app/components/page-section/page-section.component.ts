@@ -17,6 +17,7 @@ import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-bad
  */
 @Component({
   selector: 'app-page-section',
+  host: { '[attr.title]': 'null' },
   standalone: true,
   imports: [CountBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,

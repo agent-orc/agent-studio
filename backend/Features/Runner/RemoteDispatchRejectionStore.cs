@@ -97,6 +97,22 @@ public sealed class RemoteDispatchRejectionStore
         }
     }
 
+    /// <summary>
+    /// AGT-5515: clears the refusal of a Ready card that a route change outside
+    /// <c>task.json</c> made obsolete. False means the clear could not be written.
+    /// </summary>
+    internal bool ClearForRouteChange(TaskInfo task, SelectionRoute from, SelectionRoute to)
+    {
+        if (task.State != TaskStates.Ready) return true;
+        lock (TaskJsonFile.SyncRoot(task.FolderPath))
+        {
+            if (!DispatchRejectionRoutePolicy.IsObsolete(Read(task.FolderPath),
+                    from.CliType, from.Model, to.CliType, to.Model)) return true;
+            Clear(task);
+            return Read(task.FolderPath) is null;
+        }
+    }
+
     public void Clear(TaskInfo task)
     {
         if (TaskJsonFile.RemoveField(task.FolderPath, FieldName, _logger))

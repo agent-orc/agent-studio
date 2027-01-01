@@ -1,4 +1,7 @@
 using AgentStudio.Git;
+using AgentStudio.DecisionRecords;
+using AgentStudio.Gates;
+using AgentStudio.OrchestrationDecisions;
 
 using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
@@ -6,7 +9,7 @@ using AgentStudio.Watcher;
 
 namespace AgentStudio.Tasks;
 
-/// <summary>Rechecks parked blockers and retries an eligible watchdog park on the background tick.</summary>
+/// <summary>Rechecks parked blockers and dispatches eligible automatic recalls on the background tick.</summary>
 public sealed class ParkedCardRecallSweep : IAiOperatorEffect
 {
     private readonly TaskScannerService _scanner;
@@ -19,6 +22,13 @@ public sealed class ParkedCardRecallSweep : IAiOperatorEffect
     private readonly AttemptAuthorityService? _attempts;
     private readonly StallInterventionStore? _interventions;
     private readonly AiOperatorDecisionGateway? _decisions;
+    private readonly IConfiguration? _configuration;
+    private readonly TaskRunnerService? _runner;
+    private readonly MonolithOrchestrationStore? _orchestration;
+    private readonly StudioDecisionStore? _ownerDecisions;
+    private readonly PickupLockFile? _pickupLock;
+    private readonly BatchIsolationGuard? _isolation;
+    private readonly ParkedCardAutoRecall? _receipts;
 
     public ParkedCardRecallSweep(
         TaskScannerService scanner,
@@ -30,7 +40,13 @@ public sealed class ParkedCardRecallSweep : IAiOperatorEffect
         AutoReviewStrandingWatchdog? reviewRetry = null,
         AttemptAuthorityService? attempts = null,
         StallInterventionStore? interventions = null,
-        AiOperatorDecisionGateway? decisions = null)
+        AiOperatorDecisionGateway? decisions = null,
+        IConfiguration? configuration = null,
+        TaskRunnerService? runner = null,
+        MonolithOrchestrationStore? orchestration = null,
+        StudioDecisionStore? ownerDecisions = null,
+        PickupLockFile? pickupLock = null,
+        BatchIsolationGuard? isolation = null)
     {
         _scanner = scanner;
         _probe = probe;
@@ -42,6 +58,13 @@ public sealed class ParkedCardRecallSweep : IAiOperatorEffect
         _attempts = attempts;
         _interventions = interventions;
         _decisions = decisions;
+        _configuration = configuration;
+        _runner = runner;
+        _orchestration = orchestration;
+        _ownerDecisions = ownerDecisions;
+        _pickupLock = pickupLock;
+        _isolation = isolation;
+        _receipts = timeline is null ? null : new ParkedCardAutoRecall(timeline, scanner);
     }
 
     public string Decider => AiOperatorDeciders.ParkedReviewRecall;
@@ -55,31 +78,37 @@ public sealed class ParkedCardRecallSweep : IAiOperatorEffect
 
     public async Task RunOnceAsync(CancellationToken ct = default)
     {
+        var mode = ParkedCardAutoRecall.Mode(_configuration);
         var candidates = new List<TaskInfo>();
         SweepCore(candidates, ct);
-        if (candidates.Count == 0 || _decisions is null || _reviewRetry is null
-            || _attempts is null || _interventions is null) return;
-        var parks = _interventions.All().Where(record => record.Kind == HumanReviewEscalationCategories.AutoReviewStranded)
-            .SelectMany(record => record.AffectedCards.Select(card => (card, record)))
-            .ToLookup(item => (item.record.Project, item.card), item => item.record);
+        if (mode == StallInterventionModes.Off || _decisions is null || _attempts is null || _receipts is null)
+            return;
+
         foreach (var task in candidates)
         {
             ct.ThrowIfCancellationRequested();
             try
             {
-                var facts = ReadRetryFacts(task, parks[(task.ProjectName, task.Id)]);
-                if (facts is null) continue;
+                var observed = ReadRecallFacts(task);
+                if (observed is null) continue;
+                var facts = observed.Value.Facts;
                 var payload = new AiOperatorDecisionPayload(Decider,
                     AiOperatorDecisionGateway.FactsSubjectKey(Decider, task.Id, facts), ParkedReviewRecall: facts);
-                if (_decisions.Preview(payload).Disposition == AiOperatorDisposition.Hold) continue;
+                var preview = _decisions.Preview(payload);
+                if (!AllowsRecall(preview)) continue;
+                if (mode == StallInterventionModes.Observe)
+                {
+                    await ApplyRecallAsync(task.ProjectName, task.Id, facts, preview, mode, ct);
+                    continue;
+                }
                 var submission = _decisions.Submit(new AiOperatorDecisionRequest(task.ProjectName, task.Id,
                     task.State, payload, Period: null, facts.RunAttemptId, facts.RunFence, facts.RunAuthorityEpoch));
                 if (submission.MonolithDecision is { } decision && AllowsRecall(decision))
-                    await ApplyRecallAsync(task.ProjectName, task.Id, facts, ct);
+                    await ApplyRecallAsync(task.ProjectName, task.Id, facts, decision, mode, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger.LogWarning(ex, "parked-card-recall: review retry failed for {Project}/{JobId}",
+                _logger.LogWarning(ex, "parked-card-recall: retry failed for {Project}/{JobId}",
                     task.ProjectName, task.Id);
             }
         }
@@ -89,62 +118,176 @@ public sealed class ParkedCardRecallSweep : IAiOperatorEffect
     {
         if (!AllowsRecall(application.Decision)
             || application.Payload.ParkedReviewRecall is not { } facts
-            || application.ExpectedSourceState != TaskStates.Escalated
+            || !ParkedBlockerCatalog.IsParkedLane(application.ExpectedSourceState)
+            || application.ExpectedSourceState != facts.SourceState
             || application.AuthorityAttemptId != facts.RunAttemptId
             || application.AuthorityFence != facts.RunFence
             || application.AuthorityEpoch != facts.RunAuthorityEpoch
             || application.Payload.SubjectKey != AiOperatorDecisionGateway.FactsSubjectKey(Decider, application.TaskId, facts))
-            throw new InvalidDataException("The parked review recall receipt does not match its subject.");
+            throw new OrchestrationSourceStateMismatchException(application.ExpectedSourceState);
 
-        return ApplyRecallAsync(application.ProjectId, application.TaskId, facts, ct);
+        return ApplyRecallAsync(application.ProjectId, application.TaskId, facts, application.Decision,
+            StallInterventionModes.Act, ct);
     }
 
     private bool AllowsRecall(AiOperatorDecision decision)
         => decision.Decider == Decider && decision is
-            { Disposition: AiOperatorDisposition.Act, Autonomy: AutonomyClass.A1, Effect: AiOperatorEffects.ReturnToAutoReview };
+            { Disposition: AiOperatorDisposition.Act, Autonomy: AutonomyClass.A1,
+                Effect: AiOperatorEffects.ReturnToAutoReview or AiOperatorEffects.StartContinuation };
 
-    private async Task ApplyRecallAsync(string project, string id, ParkedReviewRecallFacts frozen, CancellationToken ct)
+    private async Task ApplyRecallAsync(string project, string id, ParkedReviewRecallFacts frozen,
+        AiOperatorDecision decision, string mode, CancellationToken ct)
     {
-        var watchPath = _scanner.GetWatchPaths().FirstOrDefault(entry => entry.Name == project)?.Path;
-        var task = watchPath is null ? null : _scanner.FindJob(id, watchPath);
-        if (task is null || _reviewRetry is null || _interventions is null || _attempts is null)
-            throw new OrchestrationSourceStateMismatchException(task?.State);
+        // Serialize the budget check, receipt and owning action with other
+        // recalls and with runner claims and completion.
+        await LeaseEndpoints.ClaimGate.WaitAsync(ct);
+        try
+        {
+            var watchPath = _scanner.GetWatchPaths().FirstOrDefault(entry => entry.Name == project)?.Path;
+            var task = watchPath is null ? null : _scanner.FindJob(id, watchPath);
+            if (task is null || _receipts is null || _decisions is null || frozen.CauseKey is not { } causeKey)
+                throw new OrchestrationSourceStateMismatchException(task?.State);
 
-        var parks = _interventions.All().Where(record => record.Kind == HumanReviewEscalationCategories.AutoReviewStranded
-            && record.Project == project && record.AffectedCards.Contains(id));
-        if (ReadRetryFacts(task, parks) != frozen)
-            throw new OrchestrationSourceStateMismatchException(task.State);
+            if (mode == StallInterventionModes.Act
+                && (_receipts.HasReceipt(task, causeKey, ParkedCardAutoRecall.Sent)
+                    || _receipts.HasReceipt(task, causeKey, ParkedCardAutoRecall.Saved)))
+                return;
 
-        // The retry writer independently fences the lane, task file and
-        // current attempt before restoring the exact immutable delivery.
-        var result = await _reviewRetry.RetryParkedReviewAsync(task, ct);
-        if (!result.Started && result.Reason != "review-attempt-could-not-start")
-            throw new InvalidOperationException($"Parked review recall failed for {task.TaskKey}: {result.Reason}.");
+            var observed = ReadRecallFacts(task);
+            if (ParkedCardAutoRecall.Mode(_configuration) != mode || observed is null
+                || observed.Value.Facts != frozen || !frozen.BlockerResolved
+                || frozen.HasHumanHold || !frozen.HasRetryBudget
+                || _decisions.Preview(new AiOperatorDecisionPayload(Decider, decision.SubjectKey,
+                    ParkedReviewRecall: frozen)).Effect != decision.Effect)
+                throw new OrchestrationSourceStateMismatchException(task.State);
+
+            var (_, record, evaluation) = observed.Value;
+            var now = _clock.GetUtcNow().UtcDateTime;
+            if (mode == StallInterventionModes.Observe)
+            {
+                if (_receipts.HasReceipt(task, causeKey, ParkedCardAutoRecall.WouldSend)) return;
+                _receipts.Record(task, causeKey, decision.Effect, ParkedCardAutoRecall.WouldSend,
+                    record, evaluation, now);
+                return;
+            }
+
+            // Persist the dispatch before the mutation. A restart during an
+            // ambiguous write must never send a second round for this park.
+            _receipts.Record(task, causeKey, decision.Effect, ParkedCardAutoRecall.Dispatching,
+                record, evaluation, now);
+            string status;
+            string outcome;
+            try
+            {
+                if (decision.Effect == AiOperatorEffects.ReturnToAutoReview)
+                {
+                    var result = await _reviewRetry!.RetryParkedReviewAsync(task, ct);
+                    status = result.Started ? ParkedCardAutoRecall.Sent : ParkedCardAutoRecall.Failed;
+                    outcome = result.Reason;
+                }
+                else
+                {
+                    var result = await _runner!.ContinueJobAsync(task.Id,
+                        ParkedCardAutoRecall.RoundText(record, evaluation), task.WatchPath,
+                        mode: ContinueModes.Continue, author: ParkedCardAutoRecall.Actor, ct: ct,
+                        reason: "parked-card-recall", triggeredBy: ParkedCardAutoRecall.Actor, operationId: causeKey);
+                    status = result.Status switch
+                    {
+                        "queued" => ParkedCardAutoRecall.Sent,
+                        "saved" => ParkedCardAutoRecall.Saved,
+                        _ => ParkedCardAutoRecall.Failed,
+                    };
+                    outcome = result.Status;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                var current = _scanner.FindJob(id, watchPath);
+                if (current is not null)
+                    _receipts.Record(current, causeKey, decision.Effect, ParkedCardAutoRecall.Failed,
+                        record, evaluation, now, "The owning operation failed; inspect the card before retrying.");
+                throw;
+            }
+
+            var refreshed = _scanner.FindJob(id, watchPath)
+                ?? throw new OrchestrationSourceStateMismatchException(null);
+            _receipts.Record(refreshed, causeKey, decision.Effect, status, record, evaluation, now, outcome);
+            if (status == ParkedCardAutoRecall.Failed)
+                throw new InvalidOperationException($"Parked recall failed for {task.TaskKey}: {outcome}.");
+        }
+        finally { LeaseEndpoints.ClaimGate.Release(); }
     }
 
-    private ParkedReviewRecallFacts? ReadRetryFacts(TaskInfo task, IEnumerable<StallInterventionRecord> parks)
+    private (ParkedReviewRecallFacts Facts, ParkedBlockerRecord Record, ParkedBlockerEvaluation Evaluation)?
+        ReadRecallFacts(TaskInfo task)
     {
-        if (task.State != TaskStates.Escalated || _attempts is null
+        if (!ParkedBlockerCatalog.IsParkedLane(task.State) || _attempts is null || _receipts is null
             || ParkedBlockerMarker.TryRead(task.FolderPath, _logger) is not { } record
-            || !ParkedCardRecallPolicy.HasMachineRetryCondition(record))
+            || record.Lane != task.State || !ParkedCardRecallPolicy.HasAutomaticCondition(record))
             return null;
 
-        var context = BuildContext(task, repositoryRoot: null);
+        var reviewRetry = record.Condition.Kind == ParkedBlockerConditionKinds.ReviewRetryAvailable;
+        if (reviewRetry && (_reviewRetry is null || _interventions is null)
+            || !reviewRetry && (_runner is null || !_runner.QueuesFollowUp(task)))
+            return null;
+
+        var context = BuildContext(task, reviewRetry ? null : ResolveRepositoryRoot(task, new()));
         if (string.IsNullOrWhiteSpace(context.TaskKey)) return null;
         var projection = _attempts.GetTaskProjection(context.TaskKey);
-        if (projection.CurrentRunAttempt is not { State: AttemptLifecycleState.Completed,
-                ResultSha: { } resultSha, ResultEnvelope: not null } run) return null;
-
+        var run = projection.CurrentRunAttempt;
         var review = projection.CurrentReviewAttempt;
-        return new ParkedReviewRecallFacts(run.AttemptId, run.LastFence, run.AuthorityEpoch, resultSha, review?.AttemptId,
-            ParkedCardRecallPolicy.UnusedRetryReceiptId(parks, run.AttemptId, resultSha, review?.AttemptId,
-                task.EnteredLaneAt, task.TaskJsonWriteTicks),
-            BlockerResolved: Evaluate(record, task, repositoryRoot: null, _clock.GetUtcNow().UtcDateTime)
-                .Status == ParkedBlockerStatuses.Recallable
-                && review?.State is not (AttemptLifecycleState.Pending or AttemptLifecycleState.Leased),
-            HasHumanHold: task.PendingIntent is not null || task.PickupHold is not null,
-            HasRetryBudget: review?.Outcome != ReviewTerminalOutcome.InfrastructureFailure
-                || _attempts.HasReviewInfrastructureRetryBudget(review.AttemptId));
+        var causeKey = ParkedCardAutoRecall.CauseKey(task, record);
+        var evaluation = Evaluate(record, task, context.RepositoryRoot, _clock.GetUtcNow().UtcDateTime);
+        var parks = reviewRetry ? _interventions!.All().Where(item =>
+            item.Kind == HumanReviewEscalationCategories.AutoReviewStranded
+            && item.Project == task.ProjectName && item.AffectedCards.Contains(task.Id)) : [];
+        var unused = reviewRetry && run is { State: AttemptLifecycleState.Completed,
+            ResultSha: { } sha, ResultEnvelope: not null }
+            ? ParkedCardRecallPolicy.UnusedRetryReceiptId(parks, run.AttemptId, sha,
+                review?.AttemptId, task.EnteredLaneAt, task.TaskJsonWriteTicks)
+            : null;
+
+        var facts = new ParkedReviewRecallFacts(run?.AttemptId ?? task.Id, run?.LastFence ?? 0,
+            run?.AuthorityEpoch ?? 0, run?.ResultSha ?? "", review?.AttemptId, unused,
+            BlockerResolved: evaluation.Status == ParkedBlockerStatuses.Recallable,
+            HasHumanHold: HasHumanHold(task, record)
+                || run?.State is AttemptLifecycleState.Pending or AttemptLifecycleState.Leased
+                || review?.State is AttemptLifecycleState.Pending or AttemptLifecycleState.Leased
+                || _receipts.HasReceipt(task, causeKey, ParkedCardAutoRecall.Dispatching),
+            HasRetryBudget: (!reviewRetry || review?.Outcome != ReviewTerminalOutcome.InfrastructureFailure
+                || _attempts.HasReviewInfrastructureRetryBudget(review.AttemptId))
+                && _receipts.HasBudget(task.ProjectName, _clock.GetUtcNow().UtcDateTime),
+            ConditionKind: record.Condition.Kind, CauseKey: causeKey, SourceState: task.State,
+            TaskWriteTicks: task.TaskJsonWriteTicks);
+        return (facts, record, evaluation);
+    }
+
+    private bool HasHumanHold(TaskInfo task, ParkedBlockerRecord record)
+    {
+        if (task.PendingIntent is not null || task.PickupHold is not null
+            || ParkedBlockerCatalog.RequiresDecisionCard(record.BlockerType)
+            || record.NeedsInputFile is not null
+            || record.Decision is { Stated: true } or { Options.Count: > 0 }
+                or { Documents.Count: > 0 } or { DecisionCardKey: not null }
+            || _pickupLock?.HasLiveOwner(task.FolderPath) == true
+            || _isolation?.Find(task) is not null
+            || _orchestration?.OpenLaneDecisionIds(task.ProjectName, task.Id).Count > 0)
+            return true;
+
+        var key = AutoReviewStrandingWatchdog.CardKey(task);
+        if (_ownerDecisions?.List("card", key).Any(item => item.Status == StudioDecisionStatuses.Open) == true)
+            return true;
+        var active = _runner?.GetStatus().Projects.GetValueOrDefault(task.ProjectName);
+        if (active?.ActiveJobId == task.Id || active?.ActiveRuns.Any(run => run.JobId == task.Id) == true)
+            return true;
+
+        return _scanner.ScanAllAutomationJobs().Any(card =>
+            card.WatchPath == task.WatchPath && TaskKinds.IsDecision(card.Kind)
+            && card.Decision is { } owner && DecisionStatuses.IsOpen(owner.Status)
+            && (owner.AppliesTo.Contains(key, StringComparer.OrdinalIgnoreCase)
+                || owner.Dependants.Contains(key, StringComparer.OrdinalIgnoreCase)
+                || task.References?.DependsOn.Any(edge =>
+                    string.Equals(edge.Key, card.Key ?? card.Id, StringComparison.OrdinalIgnoreCase)) == true));
     }
 
     private IReadOnlyList<ParkedCardRecall> SweepCore(List<TaskInfo>? candidates, CancellationToken ct)
@@ -174,7 +317,7 @@ public sealed class ParkedCardRecallSweep : IAiOperatorEffect
             var recall = ParkedCardRecallPolicy.Decide(ToCandidate(task), record, evaluation, now);
 
             var machineRetry = ParkedCardRecallPolicy.HasMachineRetryCondition(record);
-            if (machineRetry && recall.IsRecallable)
+            if (ParkedCardRecallPolicy.HasAutomaticCondition(record) && recall.IsRecallable)
                 candidates?.Add(task);
             if (announced) Announce(task, recall, machineRetry);
 
@@ -255,7 +398,7 @@ public sealed class ParkedCardRecallSweep : IAiOperatorEffect
                 TimelineActors.System,
                 summary: machineRetry
                     ? $"Parked blocker resolved after {days}d. Review retry is available for the same delivery. {recall.Detail}"
-                    : $"Parked blocker resolved after {days}d - ready for a human to re-queue: {recall.Detail}",
+                    : $"Parked blocker resolved after {days}d. The owning retry path is available. {recall.Detail}",
                 details: new Dictionary<string, string>
                 {
                     ["lane"] = recall.Lane,

@@ -342,7 +342,14 @@ public sealed record OrchestratorDecisionJobResult(
     DateTime EndedAt,
     string? HostId,
     string? Error,
-    bool TransportFailure);
+    bool TransportFailure,
+    /// <summary>One of <see cref="ProviderCallCauses"/>. Null from a runner that does not send it.</summary>
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Cause = null)
+{
+    /// <summary>The reported cause, or what the stored error shows when the runner sent none.</summary>
+    public string ProviderCause() => Cause is not null ? ProviderCallCauses.Normalize(Cause)
+        : Success ? ProviderCallCauses.Completed : ProviderOutagePolicy.ForError(Provider, Error);
+}
 
 public sealed record OrchestratorDecisionJobDto(
     string JobId,
@@ -426,7 +433,9 @@ public sealed record OrchestratorDecisionJobCompletion(
     DateTime StartedAt,
     DateTime EndedAt,
     string? Error,
-    bool TransportFailure);
+    bool TransportFailure,
+    /// <summary>One of <see cref="ProviderCallCauses"/>. Null from a runner that does not send it.</summary>
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Cause = null);
 
 public sealed record DecisionChoiceV1(string Action, string Target, string Outcome);
 
@@ -490,7 +499,14 @@ public sealed record OrchestratorDecisionReceiptV1(
     DecisionGroundsV1 Grounds,
     string? ResponseContent,
     string? Assessment = null,
-    string? Report = null);
+    string? Report = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<DecisionCitationV1>? Citations { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; init; }
+}
 
 /// <summary>Compact Studio row; <see cref="EvidenceRef"/> opens the full receipt in one click.</summary>
 public sealed record OrchestratorDecisionReceiptSummary(
@@ -518,7 +534,11 @@ public sealed record OrchestratorDecisionReceiptSummary(
     long OutputTokens = 0,
     int UnknownPriceCalls = 0,
     string? HostId = null,
-    string? WorkspaceId = null);
+    string? WorkspaceId = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; init; }
+}
 
 public sealed record OrchestratorDecisionSpendSummary(
     string Scope,

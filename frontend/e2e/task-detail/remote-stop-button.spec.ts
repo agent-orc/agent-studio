@@ -4,6 +4,7 @@ import { test, expect } from '../fixtures/dev-backend';
 import { api } from '../helpers/api';
 import { createJob, getJobDetail } from '../helpers/jobs';
 import { setTheme } from '../helpers/theme';
+import { openPaneTab } from '../helpers/task-panes';
 
 interface WatchPath { path: string }
 interface Lease { taskKey: string; leaseId: string; fencingToken: number; attemptId: string; authorityEpoch: number }
@@ -42,7 +43,9 @@ test('Stop on a remote card reaches the held attempt through the board', async (
     const stop = page.getByTestId('studio-triage-action-stop-run');
     await expect(stop).toBeVisible();
     await expect(page.getByText('Running remote on E2E Stop Runner')).toBeVisible();
-    await expect(page.getByText('STATUS + AGENT')).toBeVisible();
+    // A running card opens on Runs; its status reads in Brief (AGT-5021).
+    await openPaneTab(page, 'overview');
+    await expect(page.getByTestId('overview-status')).toBeVisible();
     const results = resolve(process.env.JOB_RESULTS_DIR ?? testInfo.outputDir);
     mkdirSync(results, { recursive: true });
     for (const theme of ['light', 'dark'] as const) {

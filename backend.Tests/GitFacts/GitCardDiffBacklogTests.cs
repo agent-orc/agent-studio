@@ -73,6 +73,7 @@ public sealed class GitCardDiffBacklogTests(ITestOutputHelper output) : IDisposa
         var replay = RunPass(producer, task);
         output.WriteLine($"unchanged pass: stored={log.Stored} deferred={log.Deferred} commands=[{replay}]");
         Assert.Empty(replay);
+        Assert.Equal(0, log.StoreReads);
         Assert.Equal(0, log.Stored);
         Assert.Equal(0, log.Deferred);
 
@@ -85,6 +86,7 @@ public sealed class GitCardDiffBacklogTests(ITestOutputHelper output) : IDisposa
         Assert.Equal(0, log.Stored);
         Assert.Equal(0, log.Deferred);
         Assert.False(restored.HasPendingWork(Project));
+        Assert.Equal(0, log.StoreReads);
         Assert.Equal(total, ObjectCount(db));
     }
 
@@ -152,20 +154,130 @@ public sealed class GitCardDiffBacklogTests(ITestOutputHelper output) : IDisposa
         Assert.Empty(RunPass(producer, task));
     }
 
-    private GitCardFactProducer Producer(string repo, GitFactStore store, ILogger log)
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void Evicted_card_commits_need_no_fact_lookups_on_replay_addition_or_restart()
+    {
+        var repo = Path.Combine(_root, "repo");
+        Git(_root, null, "init", "-q", "-b", "main", repo);
+        var task = new TaskInfo
+        {
+            Id = "card", TaskKey = "card", State = TaskStates.Archive, WatchPath = repo, ProjectName = Project,
+        };
+        void AddCommit()
+        {
+            Git(repo, null, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "commit", "-q", "--allow-empty", "-m", "fixture", "-m", GitService.WorktreeRunCommitTrailer("card"));
+            task.Commits.Add(new TaskCommitInfo { Sha = Git(repo, null, "rev-parse", "HEAD").Trim() });
+        }
+
+        AddCommit();
+        AddCommit();
+        AddCommit();
+        var db = Path.Combine(_root, "facts.db");
+        var store = new GitFactStore(db, NullLogger.Instance, _clock);
+        Assert.Equal("created", store.Open());
+        var log = new PassLog();
+        var options = new GitCardFactOptions { CatalogLimits = GitFactCatalogLimits.Default with { CommitBytes = 1 } };
+        var producer = Producer(repo, store, log, options);
+        RunPass(producer, task, log);
+        Assert.Equal(3, log.Written.Length);
+        Assert.Equal(0, log.Catalog!.CommitCount);
+        Assert.Empty(RunPass(producer, task, log));
+        Assert.Equal(0, log.StoreReads);
+        Assert.Equal(0, log.Catalog.Usage().Single(item => item.Cache == "commits").Misses);
+
+        AddCommit();
+        Assert.NotEmpty(RunPass(producer, task, log));
+        Assert.Equal([task.Commits[^1].Sha], log.Written);
+        Assert.Equal(0, log.StoreReads);
+        Assert.Equal(0, log.Catalog.Usage().Single(item => item.Cache == "commits").Misses);
+
+        var reopened = new GitFactStore(db, NullLogger.Instance, _clock);
+        reopened.Open();
+        var restored = Producer(repo, reopened, log, options);
+        restored.Restore(Project, 1, _clock.GetUtcNow(), GitRefObjectIds.Read(repo));
+        RunPass(restored, task, log);
+        Assert.Empty(log.Written);
+        Assert.Equal(0, log.StoreReads);
+        Assert.Equal(0, log.Catalog.Usage().Single(item => item.Cache == "commits").Misses);
+        Assert.Equal(4, log.Catalog.Usage().Single(item => item.Cache == "known-commits").Entries);
+
+        // A live card needs the evicted facts once to build its missing diffs.
+        var live = task with { State = TaskStates.Progress };
+        RunPass(restored, live, log);
+        Assert.Equal(4, log.StoreReads);
+        Assert.Equal(5, log.Stored);
+        Assert.Empty(RunPass(restored, live, log));
+        Assert.Equal(0, log.StoreReads);
+        Assert.Equal(0, log.Stored);
+
+        // A prepared pass can lose its transaction. Retry the evicted row
+        // instead of trusting an identity that has never been durable.
+        AddCommit();
+        var interrupted = restored.Prepare(Project, [task], TaskListGitProjection.Empty, CancellationToken.None);
+        Assert.NotNull(interrupted);
+        Assert.Single(interrupted.Write.Commits);
+        restored.Publish(interrupted, 2, _clock.GetUtcNow(), stored: false);
+        RunPass(restored, task, log);
+        Assert.Equal([task.Commits[^1].Sha], log.Written);
+        Assert.NotNull(reopened.ReadCommit(Project, task.Commits[^1].Sha));
+        Assert.Empty(RunPass(restored, task, log));
+        Assert.Empty(log.Written);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void Missing_commit_is_retried_only_when_refs_move()
+    {
+        var repo = Path.Combine(_root, "repo");
+        Git(_root, null, "init", "-q", "-b", "main", repo);
+        Git(repo, null, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "commit", "-q", "--allow-empty", "-m", "root");
+        var parent = Git(repo, null, "rev-parse", "HEAD").Trim();
+        var tree = Git(repo, null, "rev-parse", "HEAD^{tree}").Trim();
+        var author = "Fixture <fixture@example.invalid> 1793100580 +0000";
+        var body = $"tree {tree}\nparent {parent}\nauthor {author}\ncommitter {author}\n\nlater\n";
+        var sha = Git(repo, body, "hash-object", "-t", "commit", "--stdin").Trim();
+        var task = new TaskInfo
+        {
+            Id = "missing", TaskKey = "missing", State = TaskStates.Archive, WatchPath = repo, ProjectName = Project,
+            Commits = [new TaskCommitInfo { Sha = sha }],
+        };
+        var store = new GitFactStore(Path.Combine(_root, "facts.db"), NullLogger.Instance, _clock);
+        store.Open();
+        var log = new PassLog();
+        var producer = Producer(repo, store, log);
+        RunPass(producer, task, log);
+        Assert.True(log.Catalog!.IsMissing(sha));
+        Git(repo, body, "hash-object", "-w", "-t", "commit", "--stdin");
+        Assert.Empty(RunPass(producer, task, log));
+        Assert.True(log.Catalog.IsMissing(sha));
+        Git(repo, null, "update-ref", "refs/heads/main", sha);
+        RunPass(producer, task, log);
+        Assert.Equal([sha], log.Written);
+        Assert.False(log.Catalog.IsMissing(sha));
+    }
+
+    private GitCardFactProducer Producer(string repo, GitFactStore store, ILogger log, GitCardFactOptions? options = null)
     {
         var reader = new GitCardFactReader(store);
         var producer = new GitCardFactProducer(new GitReachabilityIndex(), reader, store,
-            _ => "main", _ => repo, (_, _) => "main", null, new GitCardFactOptions(), log, _clock);
+            _ => "main", _ => repo, (_, _) => "main", null, options ?? new GitCardFactOptions(), log, _clock);
         producer.Register(Project, repo, repo, () => { });
         return producer;
     }
 
-    private string RunPass(GitCardFactProducer producer, TaskInfo task)
+    private string RunPass(GitCardFactProducer producer, TaskInfo task, PassLog? evidence = null)
     {
         using var telemetry = GitProcessTelemetry.BeginRequest("test/diff-backlog", NullLogger.Instance);
         var pass = producer.Prepare(Project, [task], TaskListGitProjection.Empty, CancellationToken.None);
         Assert.NotNull(pass);
+        if (evidence is not null)
+        {
+            evidence.Catalog = pass.Pointer(1, _clock.GetUtcNow(), GitPublishedFacts.ReadyState).Catalog;
+            evidence.Written = pass.Write.Commits.Select(commit => commit.Sha).ToArray();
+        }
         producer.Publish(pass, 1, _clock.GetUtcNow());
         producer.WriteWithoutGeneration(pass);
         return GitProcessTelemetry.CurrentRunEvidence().Commands;
@@ -219,6 +331,9 @@ public sealed class GitCardDiffBacklogTests(ITestOutputHelper output) : IDisposa
 
     private sealed class PassLog : ILogger
     {
+        public GitRepositoryFactCatalog? Catalog { get; set; }
+        public string[] Written { get; set; } = [];
+        public int StoreReads { get; private set; }
         public int Stored { get; private set; }
         public int Deferred { get; private set; }
         public long OldestMs { get; private set; }
@@ -232,6 +347,7 @@ public sealed class GitCardDiffBacklogTests(ITestOutputHelper output) : IDisposa
             if (state is not IReadOnlyList<KeyValuePair<string, object?>> fields
                 || !fields.Any(field => field.Key == "DiffDeferred")) return;
 
+            StoreReads = (int)fields.Single(field => field.Key == "StoreCommitReads").Value!;
             Stored = (int)fields.Single(field => field.Key == "Stored").Value!;
             Deferred = (int)fields.Single(field => field.Key == "DiffDeferred").Value!;
             OldestMs = (long)fields.Single(field => field.Key == "OldestDiffDeferredMs").Value!;

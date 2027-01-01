@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "id": "shipped-operations-hosting",
+  "version": 2,
+  "name": "Operations and hosting team",
+  "saveId": "00000000-0000-0000-0000-000000000000",
+  "purpose": "Keep hosted services healthy and recoverable. The Release manager deploys, Deployment and hosting operates the environments, the Operations warden watches backup and recovery evidence, and Reliability, Fleet and Security investigate signals and surface decisions for the Owner.",
+  "shape": {
+    "members": [
+      {
+        "id": "release-manager",
+        "roleId": "release-manager",
+        "role": "Release manager",
+        "settings": {
+          "attributes": null,
+          "allowance": null,
+          "scope": null
+        },
+        "ownerPreferences": []
+      },
+      {
+        "id": "deployment-hosting",
+        "roleId": "deployment-hosting",
+        "role": "Deployment and hosting",
+        "settings": {
+          "attributes": null,
+          "allowance": null,
+          "scope": null
+        },
+        "ownerPreferences": []
+      },
+      {
+        "id": "operations-warden",
+        "roleId": "operations-warden",
+        "role": "Operations warden",
+        "settings": {
+          "attributes": null,
+          "allowance": null,
+          "scope": null
+        },
+        "ownerPreferences": []
+      },
+      {
+        "id": "reliability-engineer",
+        "roleId": "reliability-engineer",
+        "role": "Reliability engineer",
+        "settings": {
+          "attributes": null,
+          "allowance": null,
+          "scope": null
+        },
+        "ownerPreferences": []
+      },
+      {
+        "id": "fleet-operator",
+        "roleId": "fleet-operator",
+        "role": "Fleet operator",
+        "settings": {
+          "attributes": null,
+          "allowance": null,
+          "scope": null
+        },
+        "ownerPreferences": []
+      },
+      {
+        "id": "security-officer",
+        "roleId": "security-officer",
+        "role": "Security officer",
+        "settings": {
+          "attributes": null,
+          "allowance": null,
+          "scope": null
+        },
+        "ownerPreferences": []
+      }
+    ],
+    "relations": [
+      {
+        "kind": "reports-to",
+        "from": "release-manager",
+        "to": "operations-warden"
+      },
+      {
+        "kind": "reports-to",
+        "from": "deployment-hosting",
+        "to": "operations-warden"
+      },
+      {
+        "kind": "reports-to",
+        "from": "reliability-engineer",
+        "to": "operations-warden"
+      },
+      {
+        "kind": "reports-to",
+        "from": "fleet-operator",
+        "to": "operations-warden"
+      },
+      {
+        "kind": "reports-to",
+        "from": "security-officer",
+        "to": "operations-warden"
+      }
+    ],
+    "rights": [
+      {
+        "holder": "release-manager",
+        "decisionKind": "team-member.decision.request",
+        "right": "alone"
+      },
+      {
+        "holder": "deployment-hosting",
+        "decisionKind": "team-member.decision.request",
+        "right": "alone"
+      },
+      {
+        "holder": "operations-warden",
+        "decisionKind": "team-member.report.publish",
+        "right": "alone"
+      },
+      {
+        "holder": "reliability-engineer",
+        "decisionKind": "team-member.report.publish",
+        "right": "alone"
+      },
+      {
+        "holder": "fleet-operator",
+        "decisionKind": "team-member.report.publish",
+        "right": "alone"
+      },
+      {
+        "holder": "security-officer",
+        "decisionKind": "team-member.report.publish",
+        "right": "alone"
+      },
+      {
+        "holder": "owner",
+        "decisionKind": "deploy.blocker-override",
+        "right": "owner-only"
+      }
+    ]
+  }
+}

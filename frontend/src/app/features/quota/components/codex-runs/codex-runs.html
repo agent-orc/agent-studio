@@ -1,0 +1,87 @@
+<header>
+  <h3>Codex runs per sign-in</h3>
+  <app-concept-help concept="codex-runs" (action)="walkthrough.set(true)" />
+  <span>Optional. Applies to all hosts.</span>
+</header>
+@if (settings(); as current) {
+  @if (!current.canChange) {
+    <p>You need the right to change workspace settings (workspace.settings.write) to edit this limit.</p>
+  }
+  <div class="choices">
+    <sui-segmented-control ariaLabel="Codex runs per sign-in" [options]="modes()"
+      [value]="custom() ? 'custom' : 'recommended'" (valueChange)="setMode($event)" [disabled]="disabled()" />
+    @if (custom()) {
+      <sui-segmented-control ariaLabel="Runs per sign-in for all hosts" [options]="options()"
+        [value]="choice().limit ?? 0" (valueChange)="edit({ limit: $event, hosts: choice().hosts })"
+        [disabled]="disabled()" />
+    }
+  </div>
+  @if (custom() && choice().limit === null) {
+    <p>Only individual hosts have a custom limit. Pick a number to set one for all hosts.</p>
+  }
+  @if (current.hosts.length) {
+    <table>
+      <thead><tr>
+        <th>Host</th><th>Sign-in places</th><th>Host slots</th><th>Runs at most</th><th>This host</th>
+      </tr></thead>
+      <tbody>
+        @for (row of rows(); track row.host.hostname) {
+          <tr>
+            <th scope="row">
+              {{ row.host.displayName }}
+              @for (note of row.notes; track note) { <small>{{ note }}</small> }
+              @if (conflict()) { <small>Saved limit: {{ row.host.limitInForce ?? 'Unknown' }}</small> }
+            </th>
+            <td><span>Sign-in places</span>{{ row.places ?? 'Unknown' }}
+              @if ((row.host.validSignIns ?? 0) > 1) { <small>{{ row.host.validSignIns }} sign-ins</small> }
+            </td>
+            <td><span>Host slots</span>{{ row.slots ?? 'Unknown' }}</td>
+            <td><span>Runs at most</span><strong>{{ row.runs ?? 'Unknown' }}</strong></td>
+            <td><span>This host</span>
+              <select [attr.aria-label]="'Runs per sign-in on ' + row.host.displayName"
+                [ngModel]="row.override" (ngModelChange)="setHost(row.host.hostname, $event)" [disabled]="disabled()">
+                <option [ngValue]="null">Same as all</option>
+                @for (option of options(); track option.value) {
+                  <option [ngValue]="option.value">{{ option.label }}</option>
+                }
+              </select>
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  } @else { <p>No hosts have reported a Codex sign-in yet.</p> }
+  @if (conflict() && !reloading() && !reloadFailed()) {
+    <p role="alert">Someone else saved a change. Your input is here. Review the latest saved limits before saving again.
+      The saved choice for all hosts is {{ current.limit ?? 'Recommended' }}.</p>
+  }
+  <footer>
+    <button class="studio-button studio-button--primary" type="button" [disabled]="disabled() || !edited()"
+      [appPendingButton]="saving()" pendingLabel="Saving…" (click)="save()">Save</button>
+    <div role="status">
+      @if (saved()) {
+        Saved. New runs use it, running cards finish.
+      } @else {
+        Up to <strong>{{ total().runs }}</strong> cards at the same time on {{ total().count }}
+        {{ total().count === 1 ? 'host' : 'hosts' }}.
+        @if (total().missing) {
+          Missing data for {{ total().missing }} {{ total().missing === 1 ? 'host' : 'hosts' }}.
+        }
+      }
+    </div>
+  </footer>
+} @else if (!error()) {
+  <app-loading-surface label="Reading Codex runs per sign-in" />
+}
+@if (error()) {
+  <p role="alert">{{ error() }}</p>
+  @if (!settings() || reloadFailed()) {
+    <button type="button" class="studio-button studio-button--secondary" (click)="refresh()">Reload</button>
+  }
+}
+@if (walkthrough()) {
+  <sui-dialog title="Codex runs per sign-in" [width]="500" (closeRequest)="walkthrough.set(false)" (backdropClick)="walkthrough.set(false)">
+    <app-codex-walkthrough />
+    <a class="read-more" footer href="#/workspace/settings/codex-runs" (click)="walkthrough.set(false)">Read more</a>
+  </sui-dialog>
+}

@@ -336,17 +336,17 @@ internal static class RepositoryCredentialRouting
     }
 
     internal static async Task<ProcessResult> FetchScheduledAsync(string checkout, string remote, string reference,
-        CancellationToken ct)
+        CancellationToken ct, bool isolateProcessGroup = false)
     {
         // Resolve an existing checkout's selected remote before using it. In
         // particular, it can still name an SSH URL from the previous release.
         if (_routing?.Enrolled == true)
         {
-            var configured = await ProcessRunner.RunAsync("git", ["remote", "get-url", "--", remote], checkout, ct: ct);
+            var configured = await ProcessRunner.RunAsync("git", ["remote", "get-url", "--", remote], checkout, isolateProcessGroup: isolateProcessGroup, ct: ct);
             if (!configured.Success) return configured;
             remote = RepositoryUrl(configured.StdOut.Trim());
         }
-        return await ProcessRunner.RunAsync("git", ["fetch", "--quiet", "--", remote, reference], checkout, ct: ct);
+        return await ProcessRunner.RunAsync("git", ["fetch", "--quiet", "--", remote, reference], checkout, isolateProcessGroup: isolateProcessGroup, ct: ct);
     }
 
     /// <summary>The daemon's renewal, so a refused push can ask for fresh tokens at once.</summary>

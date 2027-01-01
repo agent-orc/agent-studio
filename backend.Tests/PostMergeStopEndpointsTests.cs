@@ -113,6 +113,17 @@ public sealed class PostMergeStopEndpointsTests : IDisposable
         Assert.Equal(OperatorTier.T1, OperatorOperationCatalog.Find(fresh.OperationId)!.Tier);
     }
 
+    [Fact]
+    public async Task Container_failure_stops_develop_through_the_run_endpoint()
+    {
+        await using var factory = Factory();
+        using var client = Client(factory);
+        await PostRed(client, "container-red", "container");
+        var state = await client.GetFromJsonAsync<PostMergeProjectState>("/api/runner/post-merge/projects/one");
+        Assert.Equal("red", Assert.Single(state!.Runs).Status);
+        Assert.Equal("container", Assert.Single(state.Runs).Envelope!.CgroupKind);
+    }
+
     private async Task<PostMergeRunRecord> PostRed(HttpClient client, string id, string cgroupKind)
     {
         var now = _clock.GetUtcNow();
@@ -148,7 +159,6 @@ public sealed class PostMergeStopEndpointsTests : IDisposable
             builder.ConfigureServices(services =>
             {
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
                 services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
             });
         });

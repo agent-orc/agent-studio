@@ -1,0 +1,54 @@
+{
+  "draft": "AGT-5153 proposal. Not a descriptor. Lists only the fields of backend/Policies/team-members/operations-warden.team-member.json (revision 2026.12.5) that slice inspection-skill-warden changes; every other field stays as it is.",
+  "revision": "<next revision, recorded in revisions.lock.json>",
+  "charterAppend": "Inspect how agents use their tools in Studio runs once a week: failed calls, retries, repeated reads, polling, timeouts and reruns. Trace each recurring finding to the instruction, skill, tool script or setting that causes it and propose the fix with measured figures.",
+  "skills": [
+    {
+      "kind": "task-procedure",
+      "id": "studio/tool-use-inspection",
+      "version": "^1.0.0",
+      "required": true
+    }
+  ],
+  "scope.areas.add": [
+    "runs.tool-use"
+  ],
+  "attributes.focus": {
+    "backups": 35,
+    "credentials": 20,
+    "exposure": 15,
+    "patch-level": 10,
+    "tool-use": 20
+  },
+  "operations.add": [
+    "tool-use.read"
+  ],
+  "cadence.add": {
+    "investigation": "P7D"
+  },
+  "triggers.add": [
+    "tool-use.outlier"
+  ],
+  "budget": {
+    "tokensPerWeek": 200000,
+    "sessionsPerWeek": 13,
+    "investigationsPerWeek": 1,
+    "proposalsPerWeek": 6,
+    "draftCardsPerWeek": 3,
+    "minutesPerSession": 15
+  },
+  "report.sections": [
+    "headline",
+    "backups",
+    "security-posture",
+    "tool-use",
+    "new-and-changed",
+    "decisions-needed",
+    "coverage-and-budget"
+  ],
+  "floors.add": [
+    "skill.required-missing:80",
+    "tool-use.timeout-rerun>10%:70",
+    "tool-use.finding-not-improved:60"
+  ]
+}

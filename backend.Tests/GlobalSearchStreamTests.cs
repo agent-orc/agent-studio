@@ -26,6 +26,23 @@ public sealed class GlobalSearchStreamTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
+    public void Search_ReturnsLiteralWikiPathsWithUmlautsAndHyphens()
+    {
+        const string path = "docs/Über-größe.md";
+        Directory.CreateDirectory(Path.Combine(_root, "docs"));
+        File.WriteAllText(Path.Combine(_root, path), "proof");
+        RunGit("config", "core.quotePath", "true");
+
+        var result = Build().Search("ÜBER-größe", Domains(), 20);
+
+        Assert.Empty(result.Errors);
+        var file = Assert.Single(result.Files);
+        Assert.Equal(path, file.Path);
+        Assert.True(file.IsWiki);
+    }
+
+    [Fact]
     public async Task StreamAsync_DeliversTasksBeforeAnyRepository()
     {
         var frames = new List<GlobalSearchStreamEvent>();

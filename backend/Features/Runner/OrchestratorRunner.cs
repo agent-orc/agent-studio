@@ -99,7 +99,8 @@ public class OrchestratorRunner
     {
         var cli = cliType.Trim().ToLowerInvariant();
         if (cli == CliTypes.Claude)
-            return await DecideAsync(prompt, model, workingDirectory, ct).ConfigureAwait(false);
+            return await InvokeAsync(prompt, model, workingDirectory, resumeSessionId: null, inlineImages: null, ct,
+                string.IsNullOrWhiteSpace(thinkingLevel) ? null : thinkingLevel.Trim()).ConfigureAwait(false);
         if (!CliTypes.IsValid(cli))
             throw new InvalidOperationException($"Unsupported orchestrator CLI '{cliType}'.");
         var oneShot = _oneShotRegistry?.Get(cli)
@@ -107,15 +108,19 @@ public class OrchestratorRunner
         var configuredModel = string.IsNullOrWhiteSpace(model)
             ? ModelMetadataRegistry.DefaultForCli(cli) ?? ""
             : model.Trim();
+        // AGT-5165: a Codex artifact turn runs in its scratch folder; other CLIs keep their posture.
+        var artifactScratch = cli == CliTypes.Codex ? ChatArtifactScope.Current : null;
         var result = await oneShot.RunAsync(new CliOneShotRequest(
             CliType: cli,
             Model: configuredModel,
             Prompt: prompt)
         {
             ThinkingLevel = ModelMetadataRegistry.ResolveThinkingLevel(cli, configuredModel, thinkingLevel),
-            WorkingDirectory = workingDirectory,
+            WorkingDirectory = artifactScratch ?? workingDirectory,
+            ArtifactScratch = artifactScratch,
             Timeout = DefaultTimeout,
             Source = "orchestrator-session",
+            Lookup = OrchestratorChatTurnStream.Current?.Lookup?.Posture,
             Project = ProjectNameFromWorkingDirectory(workingDirectory),
             RecordUsage = false,
         }, ct).ConfigureAwait(false);
@@ -163,7 +168,7 @@ public class OrchestratorRunner
     /// composer. Quota admission may select an equivalence-tier provider for
     /// this invocation without changing the operator's configured model.
     /// </summary>
-    public virtual async Task<OrchestratorDecisionResult> DecideCodexAsync(
+    public virtual Task<OrchestratorDecisionResult> DecideCodexAsync(
         string prompt,
         string model,
         string? thinkingLevel,
@@ -171,23 +176,46 @@ public class OrchestratorRunner
         CancellationToken ct = default,
         string? projectName = null,
         string? watchPath = null)
+        => DecideCodexWithImagesAsync(prompt, model, thinkingLevel, workingDirectory, inlineImages: null,
+            ct, projectName, watchPath);
+
+    /// <summary>
+    /// <see cref="DecideCodexAsync"/> with the chat turn's images (CH-11), which
+    /// the Codex one-shot hands to <c>codex exec</c> as <c>--image</c> files.
+    /// </summary>
+    public virtual async Task<OrchestratorDecisionResult> DecideCodexWithImagesAsync(
+        string prompt,
+        string model,
+        string? thinkingLevel,
+        string workingDirectory,
+        IReadOnlyList<CliOneShotImage>? inlineImages,
+        CancellationToken ct = default,
+        string? projectName = null,
+        string? watchPath = null)
     {
         var oneShot = _oneShotRegistry?.Get(CliTypes.Codex)
             ?? throw new InvalidOperationException("Codex one-shot execution is not registered.");
+        // AGT-5165: an artifact chat turn runs Codex in its scratch folder, the only writable place.
+        var artifactScratch = ChatArtifactScope.Current;
         var result = await oneShot.RunAsync(new CliOneShotRequest(
             CliType: CliTypes.Codex,
             Model: model,
             Prompt: prompt)
         {
             ThinkingLevel = thinkingLevel,
-            WorkingDirectory = workingDirectory,
+            WorkingDirectory = artifactScratch ?? workingDirectory,
+            ArtifactScratch = artifactScratch,
             Timeout = DefaultTimeout,
             Source = "orchestrator-chat",
+            Lookup = OrchestratorChatTurnStream.Current?.Lookup?.Posture,
             Project = string.IsNullOrWhiteSpace(projectName)
                 ? ProjectNameFromWorkingDirectory(workingDirectory)
                 : projectName,
             WatchPath = watchPath,
+            InlineImages = inlineImages,
             RecordUsage = false,
+            // A streamed chat turn (CH-1) receives each JSONL line as it arrives.
+            OutputLineObserver = OrchestratorChatTurnStream.Current is { } stream ? stream.ObserveCodexLine : null,
         }, ct).ConfigureAwait(false);
 
         if (!result.Ok)
@@ -379,7 +407,8 @@ public class OrchestratorRunner
         string workingDirectory,
         string? resumeSessionId,
         IReadOnlyList<CliOneShotImage>? inlineImages,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? thinkingLevel = null)
     {
         var modelId = string.IsNullOrWhiteSpace(model) ? DefaultModel : model!.Trim();
 
@@ -397,11 +426,15 @@ public class OrchestratorRunner
             var r = await oneShot.RunAsync(new CliOneShotRequest(
                 CliType: "claude", Model: modelId, Prompt: prompt)
             {
+                ThinkingLevel = thinkingLevel,
                 WorkingDirectory = workingDirectory,
+                // AGT-5165: set only inside an artifact chat turn; Claude may then edit only there.
+                ArtifactScratch = ChatArtifactScope.Current,
                 Timeout = DefaultTimeout,
                 ExtraArgs = extras,
                 InlineImages = inlineImages,
                 Source = "orchestrator-decision",
+                Lookup = OrchestratorChatTurnStream.Current?.Lookup?.Posture,
                 Project = ProjectNameFromWorkingDirectory(workingDirectory),
                 RecordUsage = false, // The orchestrator path has its own bookkeeping
             }, ct).ConfigureAwait(false);

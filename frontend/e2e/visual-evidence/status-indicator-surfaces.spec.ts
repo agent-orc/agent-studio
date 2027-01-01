@@ -11,6 +11,8 @@ import {
   deploymentLogFixture,
   pipelineDefinitionFixture,
 } from '../../src/app/features/project-detail/testing/deploy-fixtures';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { openPipeline } from '../helpers/task-panes';
 
 /**
  * Acceptance evidence for AGT-3403: every status renders through the shared
@@ -297,6 +299,7 @@ async function installRoutes(page: Page): Promise<void> {
   const idPattern = (id: string) => id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
   await page.route('**/api/**', route => route.fulfill(json([])).catch(() => undefined));
+  await stubMockedStudioSession(page);
   await page.route('**/hubs/v1/studio/negotiate**', route => route.fulfill(json({
     negotiateVersion: 1, connectionId: 'status-indicator-mock', connectionToken: 'status-indicator-mock',
     availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }],
@@ -457,7 +460,7 @@ const card = (page: Page, title: string) => page.getByTestId('task-card').filter
 
 async function openBoard(page: Page): Promise<void> {
   await open(page, [{ kind: 'board', projectName: '__all__' }], 'board:__all__', BOARD_NOW);
-  await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+  await expect(page.getByTestId('studio-board'))
     .toBeVisible({ timeout: 30_000 });
   await expect(card(page, RUNNING.title)).toBeVisible({ timeout: 30_000 });
   await hideDevOverlays(page);
@@ -494,6 +497,7 @@ test.describe('Status indicator surfaces (mocked)', () => {
   test('card detail shows pipeline steps and run history through the shared indicator', async ({ page }) => {
     await openBoard(page);
     await card(page, MERGED.title).first().click();
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     const overviewTab = page.getByTestId('prompt-tab-overview');
     if (!(await pipeline.isVisible().catch(() => false))) {
@@ -501,6 +505,7 @@ test.describe('Status indicator surfaces (mocked)', () => {
       await overviewTab.click();
     }
     await expect(pipeline).toBeVisible({ timeout: 30_000 });
+    await openPipeline(page);
     await expect(page.getByTestId('overview-pipeline-run-switcher')).toBeVisible();
     const liveHeadline = page.getByTestId('task-live-headline');
     await expect(liveHeadline).toContainText('Waiting for owner review');

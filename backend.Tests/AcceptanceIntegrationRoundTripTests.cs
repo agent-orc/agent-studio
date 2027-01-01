@@ -208,7 +208,9 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         string slug = Slug,
         PostMergeRunStore? postMergeRuns = null,
         bool canonicalRepository = false,
-        Func<ProcessStartInfo, string?, TimeSpan, CancellationToken, GitProcessResult>? integrationGit = null)
+        Func<ProcessStartInfo, string?, TimeSpan, CancellationToken, GitProcessResult>? integrationGit = null,
+        IReadOnlyList<string>? reviewedPaths = null,
+        IServiceProvider? services = null)
     {
         var repositoryId = canonicalRepository ? Contract.RepositoryIdentityContract.FromUrl(_origin)! : "PROJ-FIXTURE";
         var deliveryRef = taskKey == TaskKey ? DeliveryRef : $"runner/agent-runner-01/{taskKey}";
@@ -245,8 +247,13 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         settings.SetAutoPushStrategy(Project, AutoPushStrategies.Never);
         if (gateRunner != null)
             settings.SetBuildProfile(Project, new BuildProfile { BuildCmds = ["cd ."] });
-        var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
-        if (integrationGit is not null) git.IntegrationGitForTesting = integrationGit;
+        // A scripted transport sees every command of the service; the
+        // scenario's handler answers the integration commands it targets.
+        var git = integrationGit is null
+            ? new GitService(NullLogger<GitService>.Instance, scanner, config)
+            : new GitService(new ScriptedGitCommandTransport(call =>
+                    integrationGit(call.StartInfo, call.Stdin, call.Timeout, call.CancellationToken)),
+                NullLogger<GitService>.Instance, scanner, config);
         var pipeline = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
         var authority = new AttemptAuthorityService(
             config,
@@ -352,7 +359,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         }
         if (seedContent)
             SeedPassedContentReview(authority, sourceRun, jobFolder, deliverySha, deliveryBriefVersion,
-                reviewPlan, reviewVerdicts, contentStatus, contentSummary, taskKey, deliveryRef);
+                reviewPlan, reviewVerdicts, contentStatus, contentSummary, taskKey, deliveryRef, reviewedPaths);
         pipeline.Begin(jobFolder, PipelineCatalogue.Standard, Project, slug);
         Assert.NotNull(scanner.FindJob(slug, _watchPath));
         // AGT-3076: the 11.10. crash rebuilt the attempt authority store into
@@ -372,7 +379,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
             timeline: timeline,
             pipelineLog: pipeline,
             attemptAuthority: authority,
-            configuration: config);
+            configuration: config, services: services);
         return new Deps(
             scanner,
             states,
@@ -422,7 +429,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         string folder, string deliverySha, string briefVersion,
         Contract.ReviewPlanDto? plan = null, IReadOnlyList<Contract.ReviewVerdictDto>? verdicts = null,
         string contentStatus = "pass", string contentSummary = "The fixture delivery answers its brief.",
-        string taskKey = TaskKey, string deliveryRef = DeliveryRef)
+        string taskKey = TaskKey, string deliveryRef = DeliveryRef, IReadOnlyList<string>? reviewedPaths = null)
     {
         var created = authority.CreateReviewAttempt(new CreateReviewAttemptRequest(
             taskKey, sourceRun.RepositoryId, deliverySha, sourceRun.AttemptId,
@@ -437,7 +444,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
             "fixture-reviewer", "fixture-instance", review.Lease!.LeaseId,
             review.LastFence, $"settle-content-fixture:{sourceRun.AttemptId}", "Pass", null, "Content fits the brief.",
             new Contract.ReviewWorkspaceProofDto(sourceRun.RepositoryId, deliverySha, deliverySha,
-                "fixture-tree", false, false, "fixture-workspace", "fixture-namespace"),
+                "fixture-tree", false, false, "fixture-workspace", "fixture-namespace") { DeliveryChangedPaths = reviewedPaths },
             new Contract.ReviewEnvironmentDto("fixture-host", "fixture-reviewer", "fixture-instance",
                 "fixture-os", "fixture-arch", "fixture-runtime",
                 new Dictionary<string, string>(), new Dictionary<string, string>()),

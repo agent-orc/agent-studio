@@ -101,6 +101,38 @@ describe('RemoteHostCardComponent', () => {
     expect(slots?.querySelector('[data-testid="remote-host-claim-load-gate"]')).toBeTruthy();
   });
 
+  it('names the throttled worker in the tooltip of an open claim gate', () => {
+    const gate = { state: 'open' as const, loadPerCore: 0.6, threshold: 1.5, sustainedSeconds: 0, since: null, activeSlots: 7 };
+    const indicator = (claimLoadGate: RemoteHost['claimLoadGate']) => mount({ ...HOST, claimLoadGate }, false)
+      .debugElement.query(By.css('[data-testid="remote-host-claim-load-gate"]'));
+
+    const throttled = indicator({ ...gate, reason: 'worker-throttled', memoryPressureAvg10: 66,
+      throttledWorker: 'agent-runner.service/worker-heavy' });
+    expect(throttled.nativeElement.textContent.trim())
+      .toBe('Claiming: load 0.6 per core below 1.5; one worker is at its memory limit');
+    expect(throttled.nativeElement.getAttribute('tabindex')).toBe('0');
+    expect(throttled.injector.get(AppTooltipDirective).appTooltip()).toContain('agent-runner.service/worker-heavy');
+    expect(indicator(gate).nativeElement.getAttribute('tabindex')).toBeNull();
+  });
+
+  it('shows a coding pause with its reason, end and failed cards, and offers the resume action', () => {
+    const fixture = mount({ ...HOST, codingPause: { host: 'agent-runner', state: 'paused',
+      reason: '3 different cards failed in the environment preparation on agent-runner within 30 minutes; last error: disk full.',
+      startedAt: '2026-07-10T11:55:00Z', endsAt: '2026-07-10T12:05:00Z', durationMinutes: 10,
+      cards: [{ taskKey: 'AGT-1', failedAt: '2026-07-10T11:50:00Z', reason: 'disk full' },
+        { taskKey: 'AGT-2', failedAt: '2026-07-10T11:55:00Z', reason: 'disk full' }] } }, false);
+    const pause = fixture.nativeElement.querySelector('[data-testid="remote-host-coding-pause"]') as HTMLElement;
+    expect(pause.textContent).toContain('Paused for new coding work for 5 min');
+    expect(pause.textContent).toContain('3 different cards failed');
+    expect(pause.querySelector('[data-testid="remote-host-coding-pause-end"]')?.getAttribute('datetime')).toBe('2026-07-10T12:05:00Z');
+    expect(Array.from(pause.querySelectorAll('a')).map(link => link.getAttribute('href'))).toEqual(['#/tasks/AGT-1', '#/tasks/AGT-2']);
+    const actions: unknown[] = [];
+    fixture.componentInstance.action.subscribe(event => actions.push(event));
+    (pause.querySelector('[data-testid="remote-host-action-resume"]') as HTMLButtonElement).click();
+    expect(actions).toEqual([{ kind: 'resume', id: 'hetzner' }]);
+    expect(mount(HOST, false).nativeElement.querySelector('[data-testid="remote-host-coding-pause"]')).toBeNull();
+  });
+
   it('reads the slot count from host telemetry so Slots, Capacity and Host work agree', () => {
     const coding: RemoteHost = { ...HOST, id: 'coding', serviceRole: 'coding', roleMaxParallelism: 6,
       telemetry: { ...HOST.telemetry!, points: [{ ...HOST.telemetry!.points[0], activeSlots: 4 }] } };
@@ -301,6 +333,24 @@ describe('RemoteHostCardComponent', () => {
       .toContain('Expires in 10 days');
     expect(fixture.nativeElement.querySelector('[data-testid="remote-host-provider-auth-history-claude"]')?.textContent)
       .toContain('ready → unavailable');
+  });
+
+  it('shows expired sandbox checks and keeps the remaining capability keys', () => {
+    const fixture = mount({
+      ...HOST,
+      capabilities: ['platform:linux', 'coding:codex-results-write'],
+      capabilityHealth: [{
+        key: 'coding:codex-results-write', category: 'coding', advertisedStatus: 'ready',
+        healthState: 'healthy', advertisedAt: '2026-07-10T11:55:00Z', freshUntil: '2026-07-10T11:58:00Z',
+        isFresh: false, consecutiveFailures: 0, affectedClaims: [], recoveryHistory: [],
+      }],
+    });
+    const details = fixture.nativeElement.querySelector('[data-testid="remote-host-detail-section-capabilities"]');
+    expect(details.querySelector('[data-testid="remote-host-detail-toggle-capabilities"]').textContent)
+      .toContain('Codex research: Check expired');
+    expect(details.querySelector('app-host-sandbox-checks').textContent).toContain('Codex research: Check expired');
+    expect(details.textContent).toContain('platform:linux');
+    expect(details.querySelector('app-host-sandbox-checks').textContent).not.toContain('coding:codex-results-write');
   });
 
   it('shows provider incident retry without a sign-in action', () => {

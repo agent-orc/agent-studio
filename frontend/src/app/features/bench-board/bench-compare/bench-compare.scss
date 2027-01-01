@@ -1,0 +1,69 @@
+@use '../../../../styles/work-panel' as work;
+
+:host { display: block; min-width: 0; }
+
+.compare { @include work.panel; }
+
+.compare__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-2) var(--studio-spacing-4); }
+.compare__title { @include work.panel-title; }
+.compare__close { @include work.button; margin-left: auto; border-radius: var(--studio-radius-sm); }
+
+.compare__sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--studio-spacing-4);
+
+  @media (width < 720px) { grid-template-columns: minmax(0, 1fr); }
+}
+
+.compare__side { display: flex; flex-direction: column; gap: var(--studio-spacing-2); min-width: 0; }
+
+.compare__run { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--studio-spacing-2); margin: 0; color: var(--studio-fg-strong); font-size: var(--studio-font-size-md); font-weight: 650; }
+.compare__id { color: var(--studio-fg-muted); font-family: var(--font-mono); font-size: var(--studio-font-size-sm); font-weight: 400; }
+
+.compare__image,
+.compare__no-shot {
+  width: 100%;
+  aspect-ratio: 1400 / 900;
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius-sm);
+}
+
+.compare__image { display: block; object-fit: cover; object-position: top; background: var(--studio-bg-muted); }
+
+.compare__no-shot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  border-style: dashed;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+}
+
+.compare__table-wrap { max-width: 100%; overflow-x: auto; }
+
+.compare__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+
+  th,
+  td {
+    padding: var(--studio-spacing-1) var(--studio-spacing-2);
+    border-bottom: 1px solid var(--studio-border-muted);
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  thead th { color: var(--studio-fg-muted); font-weight: 600; }
+  tbody th { font-weight: 400; }
+  .compare__member { padding-left: var(--studio-spacing-4); }
+  .num { text-align: right; }
+}
+
+.compare__caption { margin-bottom: var(--studio-spacing-2); color: var(--studio-fg-muted); text-align: left; caption-side: top; }
+
+.compare__total td,
+.compare__total th { color: var(--studio-fg-strong); font-weight: 650; background: var(--studio-bg-muted); }

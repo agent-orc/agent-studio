@@ -11,6 +11,8 @@ public sealed record TestEnvelopeDefinition(string Name, int Processes);
 public static class TestEnvelope
 {
     public const int DefaultProcessorCount = 3;
+    public const string SharedCompilation = "UseSharedCompilation";
+    public const string CompilationId = "SharedCompilationId";
     public const string CanaryName = "TestEnvelopeCanaryTests";
     public static readonly IReadOnlyDictionary<string, string> EmptyEnvironment = new Dictionary<string, string>();
     private static readonly string[] ToolVariables =
@@ -43,7 +45,10 @@ public static class TestEnvelope
         // Declared daemon settings remain visible so the canary diagnoses a bad project declaration.
         // Credentials are never supplied, even by a project declaration.
         foreach (var (name, value) in declared)
-            if (!IsCredential(name)) result[name] = value;
+            if (!IsCredential(name)
+                && !name.Equals(SharedCompilation, StringComparison.OrdinalIgnoreCase)
+                && !name.Equals(CompilationId, StringComparison.OrdinalIgnoreCase))
+                result[name] = value;
         result["HOME"] = home;
         result["USERPROFILE"] = home;
         result["TMPDIR"] = result["TMP"] = result["TEMP"] = temp;
@@ -51,7 +56,7 @@ public static class TestEnvelope
         result["XDG_CACHE_HOME"] = Path.Combine(home, ".cache");
         result["MSBUILDDISABLENODEREUSE"] = "1";
         result["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0";
-        result["UseSharedCompilation"] = "false";
+        result[SharedCompilation] = "false";
         result["MSBUILDDEBUGPATH"] = temp;
         result["DOTNET_PROCESSOR_COUNT"] = ProcessorCount.ToString(CultureInfo.InvariantCulture);
         result["TEST_ENVELOPE_HOME"] = home;
@@ -100,7 +105,8 @@ public static class TestEnvelope
         => environment.Keys.Any(name => name.StartsWith("TEST_ENVELOPE_", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Inside-process assertions, also usable by fixture tests without exposing values.</summary>
-    public static IReadOnlyList<string> Violations(IReadOnlyDictionary<string, string?> environment, string? cgroup)
+    public static IReadOnlyList<string> Violations(IReadOnlyDictionary<string, string?> environment, string? cgroup,
+        long? inheritedLimitBytes = null)
     {
         var errors = new List<string>();
         foreach (var name in environment.Keys)
@@ -114,6 +120,8 @@ public static class TestEnvelope
         if (OperatingSystem.IsLinux() && environment.GetValueOrDefault("TEST_ENVELOPE_CGROUP") == "worker"
             && !(cgroup?.Split('/').Any(part => part.StartsWith("worker-", StringComparison.Ordinal)) ?? false))
             errors.Add("The process is outside its worker cgroup.");
+        if (environment.GetValueOrDefault("TEST_ENVELOPE_CGROUP") == "container" && inheritedLimitBytes is not > 0)
+            errors.Add("The process has no finite container memory limit.");
         return errors;
     }
 }
@@ -132,16 +140,23 @@ public sealed record TestCommandMemoryLimit(long MaxBytes, long HighBytes, long 
 public sealed class TestCommandEnvelope : IDisposable
 {
     private readonly string _root;
+    private readonly string _compilationId = Guid.NewGuid().ToString("N");
     private readonly string? _cgroup;
     private readonly bool _ownsCgroup;
+    private readonly bool _container;
+    private readonly object _peakGate = new();
+    private long _sampledPeak = -1;
     private readonly Action<string>? _log;
     private readonly bool _memoryEnforced;
+    private readonly TestMemoryEvidence? _baseline;
+    private int _disposed;
+    public Action<TestMemoryEvidence>? MemorySampled { get; set; }
     public Dictionary<string, string?> Environment { get; }
     private readonly double? _startLoad = LoadPerCore();
     private double? _peakLoad;
     private readonly Timer _sampler;
     private string? _sdkVersion;
-    public string CgroupKind => _cgroup is null ? (OperatingSystem.IsLinux() ? "unavailable" : "none") : "worker";
+    public string CgroupKind => _container ? "container" : _cgroup is null ? (OperatingSystem.IsLinux() ? "unavailable" : "none") : "worker";
 
     /// <param name="processorCount">
     /// AGT-4654: the cores of the envelope this command holds when review
@@ -151,32 +166,47 @@ public sealed class TestCommandEnvelope : IDisposable
     public TestCommandEnvelope(IReadOnlyDictionary<string, string> declared, Action<string>? log = null,
         string? home = null, string? temp = null, TestEnvelopeDefinition? definition = null,
         string? reservedCgroup = null, int? processorCount = null, TestCommandCgroupOwner? cgroupOwner = null,
-        TestCommandMemoryLimit? memory = null)
-        : this(declared, log, home, temp, definition, null, null, reservedCgroup, processorCount, cgroupOwner, memory) { }
+        TestCommandMemoryLimit? memory = null, int? processorLimit = null, string? containerCgroup = null)
+        : this(declared, log, home, temp, definition, null, null, reservedCgroup, processorCount, cgroupOwner, memory, processorLimit, containerCgroup) { }
 
     internal TestCommandEnvelope(IReadOnlyDictionary<string, string> declared, Action<string>? log,
         string? home, string? temp, TestEnvelopeDefinition? definition, string? mountRoot, string? selfCgroup,
         string? reservedCgroup = null, int? processorCount = null, TestCommandCgroupOwner? cgroupOwner = null,
-        TestCommandMemoryLimit? memory = null)
+        TestCommandMemoryLimit? memory = null, int? processorLimit = null, string? containerCgroup = null)
     {
-        var cores = Math.Clamp(processorCount ?? TestEnvelope.ProcessorCount, 1, TestEnvelope.ProcessorCount);
+        var limit = Math.Clamp(processorLimit ?? TestEnvelope.ProcessorCount, 1, 64);
+        var cores = Math.Clamp(processorCount ?? TestEnvelope.ProcessorCount, 1, limit);
         _log = log;
         _peakLoad = _startLoad;
-        _sampler = new Timer(_ => { var load = LoadPerCore(); if (load is { } value)
-            _peakLoad = Math.Max(_peakLoad ?? value, value); }, null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
         _root = TestEnvelope.NewRunRoot();
         home ??= Path.Combine(_root, "home");
         temp ??= Path.Combine(_root, "t");
         Directory.CreateDirectory(home);
         Directory.CreateDirectory(temp);
         Environment = TestEnvelope.BuildEnvironment(declared, home, temp);
+        // Linux supports exact, user-scoped compiler process cleanup even without a cgroup.
+        if (OperatingSystem.IsLinux())
+        {
+            Environment[TestEnvelope.SharedCompilation] = "true";
+            Environment[TestEnvelope.CompilationId] = _compilationId;
+        }
         Environment["DOTNET_PROCESSOR_COUNT"] = cores.ToString(CultureInfo.InvariantCulture);
-        _cgroup = reservedCgroup
+        _container = containerCgroup is not null;
+        _cgroup = containerCgroup ?? reservedCgroup
             ?? TryCreateWorker(log, mountRoot ?? "/sys/fs/cgroup", selfCgroup,
                 $"{(long)cores * 100000} 100000", cgroupOwner);
-        _ownsCgroup = reservedCgroup is null;
+        _ownsCgroup = !_container && reservedCgroup is null;
         if (_ownsCgroup && _cgroup is not null && memory is not null)
             _memoryEnforced = TryLimitMemory(_cgroup, memory, log);
+        _baseline = _cgroup is null ? null : ReadMemory(_cgroup, _container);
+        if (_container) SampleContainer();
+        var interval = TimeSpan.FromSeconds(_container ? 1 : 15);
+        _sampler = new Timer(_ =>
+        {
+            var load = LoadPerCore();
+            if (load is { } value) _peakLoad = Math.Max(_peakLoad ?? value, value);
+            if (MemorySampled is { } report && MeasureMemory() is { } sample) report(sample);
+        }, null, interval, interval);
         Environment["TEST_ENVELOPE_CGROUP"] = CgroupKind;
         Environment["TEST_ENVELOPE_SHAPE"] = (definition ?? TestEnvelope.Standard).Name;
     }
@@ -245,25 +275,70 @@ public sealed class TestCommandEnvelope : IDisposable
         }
     }
 
-    /// <summary>Peak memory and kernel OOM kills of this command's cgroup; null without an enforced limit.</summary>
-    public (long? PeakBytes, long? OomKills)? MemoryUsage()
+    public static long? MemoryLimitBytes(string leaf) => ReadCounter(leaf, "memory.max");
+
+    private static long? ReadCounter(string leaf, string file, string? key = null, string? field = null)
     {
-        if (!_memoryEnforced || _cgroup is null) return null;
-        long? Read(string file, string? key = null)
+        try
         {
-            try
-            {
-                var path = Path.Combine(_cgroup, file);
-                if (!File.Exists(path)) return null;
-                var text = key is null ? File.ReadAllText(path).Trim()
-                    : File.ReadLines(path).Select(line => line.Split(' ', 2))
-                        .FirstOrDefault(parts => parts.Length == 2 && parts[0] == key)?[1].Trim();
-                return long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : null;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+            var path = Path.Combine(leaf, file);
+            var text = key is null ? File.ReadAllText(path).Trim()
+                : File.ReadLines(path).FirstOrDefault(line => line.StartsWith(key + " ", StringComparison.Ordinal))?[key.Length..].Trim();
+            if (field is not null)
+                text = text?.Split(' ').FirstOrDefault(word => word.StartsWith(field, StringComparison.Ordinal))?[field.Length..];
+            return long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value : null;
         }
-        return (Read("memory.peak"), Read("memory.events", "oom_kill"));
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
+
+    private static TestMemoryEvidence ReadMemory(string leaf, bool container)
+        => new(ReadCounter(leaf, "memory.max"), ReadCounter(leaf, "memory.high"),
+            ReadCounter(leaf, "memory.peak"), ReadCounter(leaf, "memory.events", "high"),
+            ReadCounter(leaf, "memory.pressure", "full", "total="))
+        {
+            LowEvents = container ? ReadCounter(leaf, "memory.events", "low") : null,
+            OomGroupKills = container ? ReadCounter(leaf, "memory.events", "oom_group_kill") : null,
+            OomKills = container ? ReadCounter(leaf, "memory.events", "oom_kill") : null,
+            MaxEvents = container ? ReadCounter(leaf, "memory.events", "max") : null,
+            OomEvents = container ? ReadCounter(leaf, "memory.events", "oom") : null,
+            PartialStallMicroseconds = container ? ReadCounter(leaf, "memory.pressure", "some", "total=") : null,
+        };
+
+    private long? SampleContainer()
+    {
+        if (ReadCounter(_cgroup!, "memory.current") is not { } current) return null;
+        lock (_peakGate)
+        {
+            _sampledPeak = Math.Max(_sampledPeak, current);
+            return _sampledPeak;
+        }
+    }
+
+    public TestMemoryEvidence? MeasureMemory()
+    {
+        if (_cgroup is null || _baseline is null) return null;
+        var end = ReadMemory(_cgroup, _container);
+        static long? Delta(long? start, long? finish) => finish >= start ? finish - start : null;
+        return end with
+        {
+            // On a read-only mount memory.peak includes earlier runs. Never feed it into command sizing.
+            PeakBytes = _container && !(end.PeakBytes > _baseline.PeakBytes) ? null : end.PeakBytes,
+            SampledRunPeakBytes = _container ? SampleContainer() : null,
+            ContainerLifetimePeakBytes = _container ? end.PeakBytes : null,
+            LowEvents = Delta(_baseline.LowEvents, end.LowEvents),
+            OomGroupKills = Delta(_baseline.OomGroupKills, end.OomGroupKills),
+            OomKills = Delta(_baseline.OomKills, end.OomKills),
+            MaxEvents = Delta(_baseline.MaxEvents, end.MaxEvents),
+            OomEvents = Delta(_baseline.OomEvents, end.OomEvents),
+            PartialStallMicroseconds = Delta(_baseline.PartialStallMicroseconds, end.PartialStallMicroseconds),
+            HighEvents = Delta(_baseline.HighEvents, end.HighEvents),
+            FullStallMicroseconds = Delta(_baseline.FullStallMicroseconds, end.FullStallMicroseconds),
+        };
+    }
+
+    public (long? PeakBytes, long? OomKills)? MemoryUsage()
+        => _memoryEnforced && _cgroup is not null
+            ? (ReadCounter(_cgroup, "memory.peak"), ReadCounter(_cgroup, "memory.events", "oom_kill")) : null;
 
     [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "mkdir", SetLastError = true)]
     private static extern int MakeDirectory(string path, uint mode);
@@ -277,15 +352,18 @@ public sealed class TestCommandEnvelope : IDisposable
     }
 
     public (string FileName, IReadOnlyList<string> Arguments) Launch(string fileName, IReadOnlyList<string> arguments)
-        => _cgroup is null ? (fileName, arguments) : ("/bin/sh", new[] { "-c",
+        => _container || _cgroup is null ? (fileName, arguments) : ("/bin/sh", new[] { "-c",
             "printf '%s\\n' \"$$\" >\"$1\" || { echo 'test envelope attach failed' >&2; exit 125; }; shift; exec \"$@\"", "test-envelope",
             Path.Combine(_cgroup, "cgroup.procs"), fileName }.Concat(arguments).ToArray());
 
+    // The generated compiler ID is command-local, like the writable roots.
+    // Keep the configuration fingerprint stable across commands and older checkpoints.
     public PostMergeEnvelopeFingerprint Fingerprint(IReadOnlyDictionary<string, string> declared,
         string shardPlan, string? sdkVersion = null, double? startLoad = null, double? peakLoad = null)
         => new(TestEnvelope.NamesDigest(TestEnvelope.BuildEnvironment(declared, "home", "temp").Keys.Append("TEST_ENVELOPE_CGROUP")), TestEnvelope.DeclaredDigest(declared), CgroupKind,
-            _cgroup is null ? null : File.ReadAllText(Path.Combine(_cgroup, "cpu.max")).Trim(),
-            int.Parse(Environment["DOTNET_PROCESSOR_COUNT"]!, CultureInfo.InvariantCulture), sdkVersion ?? _sdkVersion, shardPlan.Length <= 512 ? shardPlan : shardPlan[..512], startLoad ?? _startLoad, peakLoad ?? _peakLoad);
+            _cgroup is null || !File.Exists(Path.Combine(_cgroup, "cpu.max")) ? null : File.ReadAllText(Path.Combine(_cgroup, "cpu.max")).Trim(),
+            int.Parse(Environment["DOTNET_PROCESSOR_COUNT"]!, CultureInfo.InvariantCulture), sdkVersion ?? _sdkVersion, shardPlan.Length <= 512 ? shardPlan : shardPlan[..512], startLoad ?? _startLoad, peakLoad ?? _peakLoad)
+        { Memory = MeasureMemory() };
 
     public async Task ProbeSdkAsync(string workingDirectory, CancellationToken ct)
     {
@@ -303,10 +381,22 @@ public sealed class TestCommandEnvelope : IDisposable
             using var process = System.Diagnostics.Process.Start(info)!;
             var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
             var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
-            try { await process.WaitForExitAsync(timeout.Token); }
-            catch (OperationCanceledException) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(CancellationToken.None); throw; }
-            var version = (await stdout).Trim();
-            await stderr;
+            string version;
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+                version = (await stdout.WaitAsync(timeout.Token)).Trim();
+                await stderr.WaitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                try { await process.WaitForExitAsync(cleanup.Token); }
+                catch (OperationCanceledException) when (cleanup.IsCancellationRequested) { }
+                throw;
+            }
             if (process.ExitCode == 0 && version.Length is > 0 and <= 64) _sdkVersion = version;
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException
@@ -328,6 +418,7 @@ public sealed class TestCommandEnvelope : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _sampler.Dispose();
         if (MemoryUsage() is { } usage)
             _log?.Invoke($"Test envelope memory: peak={usage.PeakBytes?.ToString(CultureInfo.InvariantCulture) ?? "unknown"} "
@@ -342,6 +433,8 @@ public sealed class TestCommandEnvelope : IDisposable
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log?.Invoke("Test envelope cleanup: " + ex.Message); }
         }
+        if (OperatingSystem.IsLinux())
+            CommandCompilerServer.Stop(_compilationId, _log);
         if (Directory.Exists(_root))
             try { Directory.Delete(_root, recursive: true); }
             catch (IOException ex) { _log?.Invoke("Test envelope cleanup: " + ex.Message); }

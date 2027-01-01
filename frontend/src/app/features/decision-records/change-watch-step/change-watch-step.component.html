@@ -1,0 +1,20 @@
+@if (expected(); as effect) {
+  <ul class="figures" aria-label="Expected effect">
+    @for (figure of effect.figures; track figure.figure) {
+      <li><span>{{ figure.label }}</span><span>{{ figure.direction | titlecase }}</span></li>
+    }
+  </ul>
+  @if (effect.writtenAfterChange) { <p class="muted">Expectation written after the change.</p> }
+}
+@if (verdict(); as judged) {
+  <p><span class="studio-label">Recommendation</span> {{ recommendationLabels[judged.recommendation] }}
+    @if (judged.revertProposalId) { · <a [href]="'#/decisions/' + judged.revertProposalId">Revert proposal {{ judged.revertProposalId }}</a> }
+  </p>
+  @if (judged.comparison.length) {
+    <ul class="figures" aria-label="Expected and measured">
+      @for (item of judged.comparison; track item.figure) {
+        <li><span>{{ item.label }}</span><span>Expected {{ item.expected }}, measured {{ item.movement.replaceAll('-', ' ') }} · {{ item.result | titlecase }}</span></li>
+      }
+    </ul>
+  }
+}

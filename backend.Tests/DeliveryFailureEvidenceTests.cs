@@ -9,6 +9,35 @@ public sealed class DeliveryFailureEvidenceTests : IDisposable
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "failure-input-" + Guid.NewGuid().ToString("N"));
     private const string Command = "dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound";
 
+    [Theory]
+    [InlineData("", "", true)]
+    [InlineData("Fix this.", "Unrelated follow-up.", true)]
+    [InlineData(DeliveryFailureEvidence.RelativePath, "", false)]
+    [InlineData("", DeliveryFailureEvidence.RelativePath, false)]
+    [InlineData(DeliveryFailureEvidence.RelativePath, DeliveryFailureEvidence.RelativePath, false)]
+    [InlineData(null, "", false)]
+    [InlineData("", null, false)]
+    public void Cleanup_requires_proof_that_neither_round_references_the_receipt(
+        string? queued, string? reserved, bool mayClear)
+        => Assert.Equal(mayClear, DeliveryFailureEvidence.CanClear(queued, reserved));
+
+    [Fact]
+    public void Failed_publication_keeps_the_previous_receipt_and_cleans_the_temporary_file()
+    {
+        DeliveryFailureEvidence.Write(_folder, "original failure");
+        var path = Path.Combine(_folder, DeliveryFailureEvidence.RelativePath);
+        using (AgentStudio.Infrastructure.Persistence.AtomicFilePublication.OverrideMoveForTests(
+            (_, _, _) => throw new IOException("receipt publication refused"), TimeSpan.Zero))
+        {
+            var failure = Assert.Throws<IOException>(() => DeliveryFailureEvidence.Write(_folder, "replacement"));
+            Assert.Contains("receipt publication refused", failure.Message);
+        }
+        Assert.Equal("original failure", File.ReadAllText(path));
+        Assert.Single(Directory.EnumerateFiles(Path.GetDirectoryName(path)!));
+        DeliveryFailureEvidence.Write(_folder, "replacement");
+        Assert.Equal("replacement", File.ReadAllText(path));
+    }
+
     [Fact]
     public void RedReceiptCarriesEveryTestErrorCommandAndTestedShaIntoNextRound()
     {
@@ -58,12 +87,14 @@ public sealed class DeliveryFailureEvidenceTests : IDisposable
         FallbackGateEvidence.Write(path, new(BuildTestGateVerdict.Fail, 1, 1, new string('z', 100_000), "red", false, false)
         {
             Processes = [new() { Command = Command, ExitCode = 1,
+                FailureMessages = new Dictionary<string, string> { ["Example.Failure"] = "Expected 42\nStack trace:\nat Example.Failure" },
                 TestReport = new(new(1, 0, 1, 0), ["Example.Failure"])
                 { FailureMessages = new Dictionary<string, string> { ["Example.Failure"] = "Expected 42" } } }],
         });
         var receipt = File.ReadAllText(path);
         Assert.Contains(Command, receipt);
         Assert.Contains("Expected 42", receipt);
+        Assert.Contains("at Example.Failure", receipt);
     }
 
     [Fact]
@@ -79,6 +110,27 @@ public sealed class DeliveryFailureEvidenceTests : IDisposable
         var timing = new GateTestTiming();
         timing.ReadTrx(path);
         Assert.Equal("Expected 42", timing.Report!.FailureMessages["Example.Failure"]);
+        Assert.Contains("Stack information", timing.FailureDetails["Example.Failure"]);
+    }
+
+    [Fact]
+    public void TrxFailureDetailsBoundMessageAndStackIndependently()
+    {
+        Directory.CreateDirectory(_folder);
+        var path = Path.Combine(_folder, "bounded.trx");
+        File.WriteAllText(path, $"""
+            <TestRun><Results><UnitTestResult testName="Example.Failure" outcome="Failed">
+            <Output><ErrorInfo><Message>Expected 42 {new string('x', 5000)} message-end</Message>
+            <StackTrace>at Example.Failure {new string('y', 5000)} stack-end</StackTrace></ErrorInfo></Output></UnitTestResult></Results></TestRun>
+            """);
+        var timing = new GateTestTiming();
+        timing.ReadTrx(path);
+        var detail = timing.FailureDetails["Example.Failure"];
+        Assert.Contains("Expected 42", detail);
+        Assert.Contains("at Example.Failure", detail);
+        Assert.DoesNotContain("message-end", detail);
+        Assert.DoesNotContain("stack-end", detail);
+        Assert.InRange(detail.Length, 1, 4200);
     }
 
     [Fact]

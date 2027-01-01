@@ -12,6 +12,7 @@ namespace AgentStudio.Tests.Architecture;
 public sealed class HostCliSecurityGuardTests
 {
     [Fact]
+    [Trait("Category", "Guard")]
     public void Host_spawn_boundary_has_one_guarded_process_start()
     {
         var path = Path.Combine(RepositoryRoot.Find(), "backend", "Features", "Cli",
@@ -29,6 +30,7 @@ public sealed class HostCliSecurityGuardTests
         .ToArray();
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Host_cli_launchers_have_no_permission_skip_and_use_empty_workspaces()
     {
         var root = RepositoryRoot.Find();
@@ -141,7 +143,7 @@ public sealed class HostCliSecurityGuardTests
         start.ArgumentList.RemoveAt(start.ArgumentList.Count - 1);
         start.ArgumentList.RemoveAt(start.ArgumentList.IndexOf("--strict-mcp-config"));
         Assert.Throws<InvalidOperationException>(() => HostCliSpawnGuard.Validate(start, networked: true));
-        foreach (var provider in new[] { "codex", "gemini" })
+        foreach (var provider in new[] { "codex", "gemini", "agy" })
             Assert.Throws<InvalidOperationException>(() => HostCliSpawnGuard.Validate(
                 new ProcessStartInfo(provider) { CreateNoWindow = true }, networked: true));
         Assert.Throws<InvalidOperationException>(() => HostCliSpawnGuard.Validate(
@@ -149,7 +151,7 @@ public sealed class HostCliSecurityGuardTests
             networked: true, provider: CliTypes.Codex));
         var car = new DecoratingCliProcessSpawner(null, networked: true);
         Assert.Throws<InvalidOperationException>(() => car.Spawn(
-            new ProcessStartInfo("agentapi") { CreateNoWindow = true }));
+            new ProcessStartInfo("agy") { CreateNoWindow = true }));
     }
 
     [Fact]
@@ -175,6 +177,7 @@ public sealed class HostCliSecurityGuardTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Every_host_provider_process_launcher_uses_the_spawn_boundary()
     {
         var root = RepositoryRoot.Find();
@@ -218,12 +221,12 @@ public sealed class HostCliSecurityGuardTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Configured_provider_executables_pass_the_spawn_guard()
     {
         var root = RepositoryRoot.Find();
         var expected = new Dictionary<string, (int Resolutions, int ConfigPaths, int Guards)>
         {
-            ["backend/Features/Cli/Execution/BuiltInCliBehaviors.cs"] = (2, 5, 1),
             ["backend/Features/Cli/Execution/CliExecutionServiceBase.cs"] = (2, 0, 1),
             ["backend/Features/Cli/Routing/OneShot/ClaudeOneShot.cs"] = (1, 1, 2),
             ["backend/Features/Cli/Routing/OneShot/CodexOneShot.cs"] = (1, 1, 1),

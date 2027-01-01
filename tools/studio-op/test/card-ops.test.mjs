@@ -82,15 +82,16 @@ async function fixture(t, cards) {
 test('Ready move reports a brief-check hold after repeated pending reads', async t => {
   const { run, studio, writes } = await fixture(t, { 'AGT-4900': {
     card: card('AGT-4900', { state: '1-preparation', briefCheck: { status: 'pending' } }),
-    detailReads: [{}, {}, { state: '1-preparation', briefCheck: briefFindings }],
+    detailReads: [{}, {}, {}, { state: '1-preparation', briefCheck: briefFindings }],
   } });
   const output = await run(['move', 'AGT-4900', '2-ready', '--project', 'Demo App'], { json: false });
   assert.equal(output.code, 16, output.stdout + output.stderr);
   assert.match(output.stdout, /AGT-4900.*1-preparation.*brief check/i);
+  assert.ok(output.stdout.split('\n')[0].endsWith(` ${studio.url}/#/tasks/AGT-4900`));
   assertBriefFindings(output.stdout);
   assert.equal(writes().length, 1, 'polling only reads the card');
   const reads = studio.requests.filter(request => request.method === 'GET');
-  assert.equal(reads.length, 3);
+  assert.equal(reads.length, 4);
   assert.ok(reads.every(request => request.path === '/api/tasks/AGT-4900' && request.query.project === 'Demo App'));
 });
 
@@ -102,21 +103,46 @@ test('Ready move reports an unresolved running check after the wait and exits 0'
   const output = await run(['move', 'AGT-4901', '2-ready'], { json: false });
   assert.equal(output.code, 0, output.stderr);
   assert.match(output.stdout, /AGT-4901.*2-ready.*brief check.*unresolved/i);
+  assert.ok(output.stdout.trimEnd().endsWith(` ${studio.url}/#/tasks/AGT-4901`));
   assert.ok(performance.now() - started >= 14_900);
   assert.ok(studio.requests.filter(request => request.method === 'GET').length > 2);
 });
 
 test('Ready move reports the observed later lane and settled brief check in JSON', async t => {
   const briefCheck = { status: 'pass', findings: [] };
-  const { run } = await fixture(t, { 'AGT-4904': {
+  const { run, studio } = await fixture(t, { 'AGT-4904': {
     card: card('AGT-4904', { state: '1-preparation', briefCheck: { status: 'running' } }),
-    detailReads: [{}, { state: '3-progress', briefCheck }],
+    detailReads: [{}, {}, { state: '3-progress', briefCheck }],
   } });
   const output = await run(['move', 'ready', 'AGT-4904']);
   assert.equal(output.code, 0, output.stderr);
   const { answer, ...outcome } = output.data.items[0].answer;
-  assert.deepEqual(outcome, { card: 'AGT-4904', lane: '3-progress', briefCheck, briefCheckUnresolved: false });
+  assert.deepEqual(outcome, { card: 'AGT-4904', lane: '3-progress', briefCheck, briefCheckUnresolved: false,
+    link: `${studio.url}/#/tasks/AGT-4904` });
   assert.equal(answer.moved, true);
+});
+
+test('move prints the sentence of the Studio when the delivery is already being merged', async t => {
+  const moveNotice = 'This delivery is already being merged into develop. Moving the card does not stop it.';
+  const { run } = await fixture(t, {
+    'AGT-5487': { card: card('AGT-5487', { state: '4-auto-review' }), moveNotice },
+    'AGT-5488': { card: card('AGT-5488', { state: '4-auto-review' }) },
+    'AGT-5489': { card: card('AGT-5489', { state: '4-auto-review' }), moveNotice, detailReads: [{}, {}] },
+  });
+  const plain = await run(['move', '5e-escalated', 'AGT-5487', 'AGT-5488'], { json: false });
+  assert.equal(plain.code, 0, plain.stderr);
+  const lines = plain.stdout.trimEnd().split('\n');
+  assert.equal(lines.length, 3, 'only the card with a started merge gets the sentence');
+  assert.match(lines[0], /^AGT-5487 done/);
+  assert.equal(lines[1], moveNotice);
+  assert.match(lines[2], /^AGT-5488 done/);
+
+  const ready = await run(['move', '2-ready', 'AGT-5489'], { json: false });
+  assert.equal(ready.code, 0, ready.stderr);
+  assert.ok(ready.stdout.includes(moveNotice), 'a Ready move keeps the sentence next to the brief check');
+
+  const json = await run(['move', '5e-escalated', 'AGT-5487']);
+  assert.equal(json.data.items[0].answer.notice, moveNotice);
 });
 
 test('card shows brief-check status and findings and preserves the brief-check record in JSON', async t => {
@@ -130,9 +156,9 @@ test('card shows brief-check status and findings and preserves the brief-check r
   const plain = await run(['card', ...keys], { json: false });
   assert.equal(plain.code, 0, plain.stderr);
   const [held, rest] = plain.stdout.split('\nAGT-4901 ');
-  assert.match(held, /^AGT-4900 .* brief=findings\(2\)$/m);
+  assert.match(held, /^AGT-4900 .* brief=findings\(2\) link=\S+$/m);
   assertBriefFindings(held);
-  assert.match(rest, /^[^\n]* brief=pass\(0\)\nAGT-4904 .* brief=-\(0\)\n$/);
+  assert.match(rest, /^[^\n]* brief=pass\(0\) link=\S+\nAGT-4904 .* brief=-\(0\) link=\S+\n$/);
   const json = await run(['card', ...keys]);
   assert.deepEqual(json.data.cards.map(summary => summary.briefCheck), [briefFindings, pass, null]);
 });
@@ -193,6 +219,72 @@ test('park holds a Ready card in its lane with a reason; card shows it; unpark r
   assert.equal(unparked.code, 0, unparked.stderr);
   assert.equal(unparked.stdout.trim(), 'Unparked DEMO-7; it is offered to dispatch again in 2-ready.');
   assert.equal((await run(['unpark', 'DEMO-7'], { json: false })).stdout.trim(), 'DEMO-7 was not parked.');
+});
+
+// AGT-5029: on 13 December 2026 the Owner asked for a way to say "this card has to run alone in the project".
+test('exclusive on marks a card to run alone with a reason; card shows it; exclusive off clears it', async t => {
+  const { run, studio, writes } = await fixture(t, { 'DEMO-7': { card: card('DEMO-7', { state: '2-ready' }) } });
+  const marked = await run(['exclusive', 'DEMO-7', 'on', '--reason', 'Migration touches every module']);
+  assert.equal(marked.code, 0, marked.stderr);
+  assert.equal(marked.data.exclusive.reason, 'Migration touches every module');
+  assert.equal(marked.data.exclusive.by, 'service-account:demo');
+  const write = studio.requests.find(request => request.path === '/api/tasks/DEMO-7/exclusive');
+  assert.equal(write.method, 'PUT');
+  assert.deepEqual(write.body, { exclusive: true, reason: 'Migration touches every module' });
+  assert.match(write.ifMatch, /^"r\d+"$/, 'the mark is a fenced card write');
+  assert.ok(!writes().some(request => request.path.endsWith('/move')), 'marking never moves the card');
+
+  const shown = await run(['card', 'DEMO-7'], { json: false });
+  assert.match(shown.stdout, /^DEMO-7 2-ready .* exclusive=Migration touches every module \(by service-account:demo at 2026-12-13T10:00:00Z\) link=\S+$/m);
+  const json = await run(['card', 'DEMO-7']);
+  assert.equal(json.data.cards[0].exclusive.reason, 'Migration touches every module');
+
+  const cleared = await run(['exclusive', 'DEMO-7', 'off'], { json: false });
+  assert.equal(cleared.code, 0, cleared.stderr);
+  assert.equal(cleared.stdout.trim(), 'DEMO-7 no longer runs alone; other cards of its project may run beside it.');
+  const clear = studio.requests.filter(request => request.path === '/api/tasks/DEMO-7/exclusive').at(-1);
+  assert.deepEqual(clear.body, { exclusive: false });
+  assert.doesNotMatch((await run(['card', 'DEMO-7'], { json: false })).stdout, /exclusive=/);
+  assert.equal((await run(['exclusive', 'DEMO-7', 'off'], { json: false })).stdout.trim(), 'DEMO-7 was not marked to run alone.');
+});
+
+test('improvement names the loss and target of a card; --clear removes it', async t => {
+  const { run, studio, writes } = await fixture(t, { 'DEMO-7': { card: card('DEMO-7', { state: '2-ready' }) } });
+  const set = await run(['improvement', 'DEMO-7', '--loss', 'coding.build', '--target', '20'], { json: false });
+  assert.equal(set.code, 0, set.stderr);
+  assert.equal(set.stdout.trim(), 'DEMO-7 should reduce coding.build to 20 minutes per card; it was 29.4 on 2026-12-27.');
+  const write = studio.requests.find(request => request.path === '/api/tasks/DEMO-7/improvement');
+  assert.equal(write.method, 'PUT');
+  assert.deepEqual(write.body, { lossKey: 'coding.build', targetMinutesPerCard: 20 });
+  assert.match(write.ifMatch, /^"r\d+"$/, 'the field is a fenced card write');
+
+  const cleared = await run(['improvement', 'DEMO-7', '--clear']);
+  assert.equal(cleared.code, 0, cleared.stderr);
+  assert.equal(cleared.data.improvement, null);
+  assert.deepEqual(writes().map(request => request.method), ['PUT', 'DELETE']);
+
+  const unknown = await run(['improvement', 'DEMO-7', '--loss', 'coding.unknown', '--target', '20'], { json: false });
+  assert.notEqual(unknown.code, 0);
+  assert.match(unknown.stderr, /Known keys: coding\.build/);
+});
+
+test('improvement needs a loss and a target or --clear, before any request', async t => {
+  const { run, studio } = await fixture(t, { 'DEMO-7': { card: card('DEMO-7', { state: '2-ready' }) } });
+  for (const args of [['improvement', 'DEMO-7'], ['improvement', 'DEMO-7', '--loss', 'coding.build'],
+    ['improvement', 'DEMO-7', '--target', '20'], ['improvement', 'DEMO-7', '--loss', 'coding.build', '--target', 'few'],
+    ['improvement', 'DEMO-7', '--loss', 'coding.build', '--target', '-1'],
+    ['improvement', 'DEMO-7', '--clear', '--target', '20'], ['improvement', '--clear']])
+    assert.equal((await run(args)).code, 2, args.join(' '));
+  assert.equal(studio.requests.length, 0);
+});
+
+test('exclusive needs on with a one-line reason or off, before any request', async t => {
+  const { run, studio } = await fixture(t, { 'DEMO-7': { card: card('DEMO-7', { state: '2-ready' }) } });
+  for (const args of [['exclusive', 'DEMO-7'], ['exclusive', 'DEMO-7', 'on'], ['exclusive', 'DEMO-7', 'on', '--reason', 'short'],
+    ['exclusive', 'DEMO-7', 'on', '--reason', 'first line\nsecond line'], ['exclusive', 'DEMO-7', 'maybe'],
+    ['exclusive', 'DEMO-7', 'off', '--reason', 'No longer needed here'], ['exclusive', 'on', '--reason', 'Migration touches every module']])
+    assert.equal((await run(args)).code, 2, args.join(' '));
+  assert.equal(studio.requests.length, 0);
 });
 
 test('park refuses a live run without --stop, and with --stop stops it, waits, then parks', async t => {
@@ -293,6 +385,22 @@ test('delete needs --yes, refuses a started card, and prints what Studio deleted
   assert.match(request.ifMatch, /^"r\d+"$/);
   assert.equal(cards['AGT-4755'], undefined);
   assert.equal((await run(['card', 'AGT-4755'])).code, 5);
+});
+
+test('short-version reads and writes one card and travels with creation', async t => {
+  const entry = { card: card('AGT-4782', { state: '2-ready' }) };
+  const { run, studio } = await fixture(t, { 'AGT-4782': entry });
+  const text = 'Find your receipts faster.';
+  const set = await run(['short-version', 'AGT-4782', text]);
+  assert.equal(set.code, 0, set.stderr);
+  assert.equal((await run(['short-version', 'AGT-4782'])).data.shortVersion, text);
+  entry.card.shortVersionGenerated = true;
+  assert.equal((await run(['short-version', 'AGT-4782'])).data.shortVersionGenerated, true);
+  const created = await run(['create', '--project', 'Demo App', '--title', 'Receipts', '--short-version', text]);
+  assert.equal(created.code, 0, created.stderr);
+  assert.equal(studio.requests.find(r => r.method === 'POST' && r.path === '/api/tasks/').body.shortVersion, text);
+  assert.equal((await run(['short-version', 'AGT-4782', 'x'.repeat(281)])).code, 2);
+  assert.equal((await run(['short-version', 'AGT-4782', 'One. Two. Three. Four.'])).code, 2);
 });
 
 test('summary sets the short summary; create --summary sends it; long or empty summaries are refused', async t => {

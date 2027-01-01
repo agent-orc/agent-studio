@@ -62,14 +62,16 @@ public sealed partial class DeployServiceTests
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.RemoveAll<AgentStudio.Integration.PostMergeRunStore>();
-                services.AddSingleton(new AgentStudio.Integration.PostMergeRunStore(Path.Combine(_root, "post-merge")));
-                services.RemoveAll<AgentStudio.Gates.TestQuarantineStore>();
-                services.AddSingleton(new AgentStudio.Gates.TestQuarantineStore(Path.Combine(_root, "test-quarantines")));
             });
         });
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
         client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
+        using var railDefaults = JsonDocument.Parse(await client.GetStringAsync("/api/projects/demo/acceptance-rail"));
+        Assert.False(railDefaults.RootElement.GetProperty("enabled").GetBoolean());
+        Assert.False(railDefaults.RootElement.TryGetProperty("dailyCap", out _));
+        Assert.False(railDefaults.RootElement.GetProperty("canEdit").GetBoolean());
+        using var railForbidden = await client.PutAsJsonAsync("/api/projects/demo/acceptance-rail", new { enabled = true });
+        Assert.Equal(HttpStatusCode.Forbidden, railForbidden.StatusCode);
         var password = $"test-{Guid.NewGuid():N}!";
         using var bootstrap = await client.PostAsJsonAsync("/api/auth/bootstrap", new
         {
@@ -78,6 +80,21 @@ public sealed partial class DeployServiceTests
         bootstrap.EnsureSuccessStatusCode();
         var auth = await bootstrap.Content.ReadFromJsonAsync<AuthStatusResponse>();
         client.DefaultRequestHeaders.Add("X-CSRF-Token", auth!.CsrfToken);
+        using var railInvalid = await client.PutAsJsonAsync("/api/projects/demo/acceptance-rail", new { dailyCap = 3 });
+        Assert.Equal(HttpStatusCode.BadRequest, railInvalid.StatusCode);
+        using var railSaved = await client.PutAsJsonAsync("/api/projects/demo/acceptance-rail", new { enabled = true });
+        railSaved.EnsureSuccessStatusCode();
+        using var railUpdated = JsonDocument.Parse(await client.GetStringAsync("/api/projects/demo/acceptance-rail"));
+        Assert.True(railUpdated.RootElement.GetProperty("canEdit").GetBoolean());
+        Assert.True(railUpdated.RootElement.GetProperty("enabled").GetBoolean());
+        Assert.False(railUpdated.RootElement.TryGetProperty("dailyCap", out _));
+        using var legacy = await client.PutAsJsonAsync("/api/projects/demo/acceptance-rail", new { enabled = false, dailyCap = 0 });
+        legacy.EnsureSuccessStatusCode();
+        using var disabled = JsonDocument.Parse(await legacy.Content.ReadAsStringAsync());
+        Assert.False(disabled.RootElement.GetProperty("enabled").GetBoolean());
+        Assert.False(disabled.RootElement.TryGetProperty("dailyCap", out _));
+        using var defaults = JsonDocument.Parse(await client.GetStringAsync("/api/projects/demo/deploy/settings"));
+        Assert.Equal("K2", defaults.RootElement.GetProperty("deployClass").GetString());
         Assert.True(factory.Services.GetRequiredService<ProjectEnvironmentService>()
             .RegisterGateArtifact("demo", Artifact('a'), commit));
 
@@ -253,9 +270,16 @@ public sealed partial class DeployServiceTests
             Directory.Delete(provenanceFile);
             File.Move(provenanceFile + ".backup", provenanceFile);
         }
+        using var saved = await client.PutAsJsonAsync("/api/projects/demo/deploy/settings", new DeploySettingsRequest("K3", false));
+        saved.EnsureSuccessStatusCode();
+        Assert.Contains(factory.Services.GetRequiredService<DeployStore>().ReadAudit("demo", 20),
+            entry => entry.Action == "deploy-settings-changed" && entry.Actor == auth.User!.Id);
         Assert.True(hosts.Report("demo", stage.Id, ReportJob(stage, healthy: true)));
         service.SyncAfterHostCall("demo");
         var production = Assert.Single(service.Deployments("demo", "production")!);
+        Assert.Equal("K3", production.DeployClass);
+        Assert.Equal(commit, production.ApprovalRequest!.CommitSha);
+        Assert.Contains("DEMO-1", production.ApprovalRequest.CardKeys);
         using var agent = factory.CreateClient();
         agent.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
         using var refused = await agent.PostAsync($"/api/projects/demo/deploy/deployments/{production.Id}/approve", null);
@@ -338,10 +362,6 @@ public sealed partial class DeployServiceTests
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.RemoveAll<AgentStudio.Integration.PostMergeRunStore>();
-                services.AddSingleton(new AgentStudio.Integration.PostMergeRunStore(Path.Combine(_root, "post-merge")));
-                services.RemoveAll<AgentStudio.Gates.TestQuarantineStore>();
-                services.AddSingleton(new AgentStudio.Gates.TestQuarantineStore(Path.Combine(_root, "test-quarantines")));
             });
         });
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
@@ -410,10 +430,6 @@ public sealed partial class DeployServiceTests
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.RemoveAll<AgentStudio.Integration.PostMergeRunStore>();
-                services.AddSingleton(new AgentStudio.Integration.PostMergeRunStore(Path.Combine(_root, "post-merge")));
-                services.RemoveAll<AgentStudio.Gates.TestQuarantineStore>();
-                services.AddSingleton(new AgentStudio.Gates.TestQuarantineStore(Path.Combine(_root, "test-quarantines")));
             });
         });
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
@@ -485,10 +501,6 @@ public sealed partial class DeployServiceTests
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.RemoveAll<AgentStudio.Integration.PostMergeRunStore>();
-                services.AddSingleton(new AgentStudio.Integration.PostMergeRunStore(Path.Combine(_root, "post-merge")));
-                services.RemoveAll<AgentStudio.Gates.TestQuarantineStore>();
-                services.AddSingleton(new AgentStudio.Gates.TestQuarantineStore(Path.Combine(_root, "test-quarantines")));
             });
         });
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
@@ -508,6 +520,8 @@ public sealed partial class DeployServiceTests
             new ReleaseArtifactRequest(artifact, commit));
         Assert.Equal(HttpStatusCode.Accepted, release.StatusCode);
         var stage = hosts.Claim("stage-host")!;
+        using var settings = await client.PutAsJsonAsync("/api/projects/demo/deploy/settings", new DeploySettingsRequest("K3", false));
+        settings.EnsureSuccessStatusCode();
         Assert.True(hosts.Report("demo", stage.Id, new(stage.LeaseToken!, true, "health-ok")));
         deploy.SyncAfterHostCall("demo");
         Assert.Equal("pending", Assert.Single(hosts.Read("demo")!.Promotions).Status);

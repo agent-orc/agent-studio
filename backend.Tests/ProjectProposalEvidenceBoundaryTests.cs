@@ -22,6 +22,24 @@ public sealed class ProjectProposalEvidenceBoundaryTests : IDisposable
 
     public void Dispose() => _checkout.Dispose();
 
+    // The checkout fixture initializes a real Git repository.
+    [Trait("Category", "MachineBound")]
+    [Fact]
+    public void EscapingEvidence_DoesNotBlockOtherProposals()
+    {
+        var valid = WriteProposal("assets/evidence.png");
+        File.WriteAllBytes(valid, [137, 80, 78, 71]);
+        var outside = WriteProposal("../../outside.png", id: "survey-002");
+        File.WriteAllText(outside, "unrelated");
+        var service = BuildService();
+
+        Assert.Equal(2, service.List(ProjectName)!.Count);
+        Assert.Equal(valid, service.GetEvidencePath(ProjectName, $"{Generation}/assets/evidence.png"));
+        Assert.Null(service.GetEvidencePath(ProjectName, $"{Generation}/../../outside.png"));
+        Assert.True(service.Remove(ProjectName, "survey-002"));
+        Assert.Equal("unrelated", File.ReadAllText(outside));
+    }
+
     [Fact]
     public void RegularScreenshot_IsServed()
     {

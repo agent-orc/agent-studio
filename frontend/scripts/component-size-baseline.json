@@ -118,12 +118,6 @@
       "template": 298,
       "total": 964
     },
-    "src/app/features/studio-shell/components/explorer-workspace-tree/explorer-workspace-tree.component.ts": {
-      "typeScript": 475,
-      "template": 279,
-      "styles": 186,
-      "total": 940
-    },
     "src/app/features/studio-shell/studio-shell.component.ts": {
       "typeScript": 1333,
       "template": 838,
@@ -135,12 +129,6 @@
       "template": 279,
       "styles": 703,
       "total": 1471
-    },
-    "src/app/features/task-detail/components/detail-header/detail-header.component.ts": {
-      "typeScript": 495,
-      "template": 217,
-      "styles": 255,
-      "total": 967
     },
     "src/app/features/task-detail/components/git-pane/git-pane/git-pane.component.ts": {
       "typeScript": 541,

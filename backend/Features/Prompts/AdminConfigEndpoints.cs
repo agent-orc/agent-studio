@@ -8,9 +8,8 @@ namespace AgentStudio.Prompts;
 /// uses the attribution registration boundary in
 /// <see cref="AgentStudio.Clients.ClientIdentityMiddleware"/>. The networked
 /// profile requires an authenticated human session and applies role checks.
-/// All flags require a backend restart to take effect; the response
-/// surfaces that explicitly so the frontend can render the
-/// "saved and active" state.
+/// Flags are resolved live at operation boundaries; the response
+/// describes their saved and active state.
 /// </summary>
 public static class AdminConfigEndpoints
 {
@@ -79,20 +78,22 @@ public static class AdminConfigEndpoints
         });
 
         prompts.MapPut("/{name}", (string name, SavePromptOverrideRequest req, PromptAdminService svc,
-            AgentStudio.Personas.PersonaCatalogue personas) =>
+            AgentStudio.TeamMembers.TeamMemberCatalogue teamMembers, HttpContext context,
+            AgentStudio.DecisionRecords.StudioVersionCapture versions) =>
         {
             if (req?.Content == null)
                 return Results.BadRequest(new { error = "content is required" });
-            if (!string.IsNullOrWhiteSpace(req.Owner) && personas.Find(req.Owner.Trim()) is null)
-                return Results.BadRequest(new { error = $"Unknown owner persona '{req.Owner}'." });
-            var detail = svc.SaveOverride(name, req.Content, req.Owner);
-            return detail == null ? Results.NotFound(new { error = $"Unknown prompt '{name}'." }) : Results.Ok(detail);
+            if (!string.IsNullOrWhiteSpace(req.Owner) && teamMembers.Find(req.Owner.Trim()) is null)
+                return Results.BadRequest(new { error = $"Unknown owner team member '{req.Owner}'." });
+            return RecordPromptChange(versions, context, name, "Saved a prompt override.",
+                () => svc.SaveOverride(name, req.Content, req.Owner));
         });
 
-        prompts.MapDelete("/{name}", (string name, PromptAdminService svc) =>
+        prompts.MapDelete("/{name}", (string name, PromptAdminService svc, HttpContext context,
+            AgentStudio.DecisionRecords.StudioVersionCapture versions) =>
         {
-            var detail = svc.ResetToDefault(name);
-            return detail == null ? Results.NotFound(new { error = $"Unknown prompt '{name}'." }) : Results.Ok(detail);
+            return RecordPromptChange(versions, context, name, "Reset the prompt to its shipped default.",
+                () => svc.ResetToDefault(name));
         });
 
         // "Keep mine" after a default update: re-points the override's recorded
@@ -142,13 +143,28 @@ public static class AdminConfigEndpoints
             return Results.Ok(new { apply, count = entries.Count, entries });
         });
     }
+
+    /// <summary>
+    /// AGT-4976: a prompt override save or reset is a watched change. The version the edit
+    /// started from is kept first, then the effective version after the save with the
+    /// request's actor; the version store writes the one change record.
+    /// </summary>
+    private static IResult RecordPromptChange(AgentStudio.DecisionRecords.StudioVersionCapture versions, HttpContext context,
+        string name, string reason, Func<PromptDetail?> save)
+    {
+        versions.Prompt(name, DateTime.UtcNow);
+        var detail = save();
+        if (detail == null) return Results.NotFound(new { error = $"Unknown prompt '{name}'." });
+        versions.Prompt(name, DateTime.UtcNow, AgentStudio.DecisionRecords.StudioDecisionContext.ChangeActor(context, reason));
+        return Results.Ok(detail);
+    }
 }
 
 public sealed class SavePromptOverrideRequest
 {
     public string? Content { get; set; }
 
-    /// <summary>Optional owner persona id of the override; omitted keeps the recorded owner.</summary>
+    /// <summary>Optional owner team member id of the override; omitted keeps the recorded owner.</summary>
     public string? Owner { get; set; }
 }
 

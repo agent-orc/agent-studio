@@ -34,9 +34,9 @@ describe('wiki-classification badges', () => {
       classification({ status: 'veraltet', type: 'analyse', analyzedAt: '2026-07-18' }),
     );
     const status = badges.find(b => b.key === 'status')!;
-    expect(status.label).toBe('veraltet');
+    expect(status.label).toBe('outdated');
     expect(status.tone).toBe('stale');
-    expect(status.tooltip).toContain('Analyse 18.07.2026');
+    expect(status.tooltip).toContain('Analysed 18.07.2026');
   });
 
   it('renders a superseded chip for ueberholt naming the successor in the tooltip', () => {
@@ -47,16 +47,16 @@ describe('wiki-classification badges', () => {
       analyzedAt: '2026-07-18',
     }));
     const status = badges.find(b => b.key === 'status')!;
-    expect(status.label).toBe('überholt');
+    expect(status.label).toBe('superseded');
     expect(status.tone).toBe('superseded');
-    expect(status.tooltip).toContain('Überholt durch workbenches/haertung-verteilte-ausfuehrung/historie.html');
-    expect(status.tooltip).toContain('Analyse 18.07.2026');
+    expect(status.tooltip).toContain('Superseded by workbenches/haertung-verteilte-ausfuehrung/historie.html');
+    expect(status.tooltip).toContain('Analysed 18.07.2026');
   });
 
   it('renders ueberholt without a successor gracefully', () => {
     const status = classificationBadges(classification({ status: 'ueberholt' }))
       .find(b => b.key === 'status')!;
-    expect(status.tooltip).toBe('Überholt.');
+    expect(status.tooltip).toBe('Superseded.');
   });
 
   it('renders the type as a muted 2-3-letter code with the full label in the tooltip', () => {
@@ -67,7 +67,7 @@ describe('wiki-classification badges', () => {
       key: 'type',
       label: 'DOM',
       tone: 'muted',
-      tooltip: 'Typ: Domain-Map. · Analyse 18.07.2026',
+      tooltip: 'Type: Domain map. · Analysed 18.07.2026',
     }]);
   });
 
@@ -82,7 +82,7 @@ describe('wiki-classification badges', () => {
 describe('classificationTypeAbbreviation', () => {
   it('maps all agreed types to their compact codes', () => {
     const expected: Record<string, string> = {
-      konzept: 'KON', adr: 'ADR', contract: 'CTR', 'domain-map': 'DOM',
+      konzept: 'CON', adr: 'ADR', contract: 'CTR', 'domain-map': 'DOM',
       analyse: 'ANA', runbook: 'RUN', workbench: 'WB', mockup: 'MCK',
       proposal: 'PRP', generiert: 'GEN', index: 'IDX',
     };
@@ -98,8 +98,8 @@ describe('classificationTypeAbbreviation', () => {
 
 describe('classificationTypeLabel', () => {
   it('spells curated types out in full', () => {
-    expect(classificationTypeLabel('konzept')).toBe('Konzept');
-    expect(classificationTypeLabel('domain-map')).toBe('Domain-Map');
+    expect(classificationTypeLabel('konzept')).toBe('Concept');
+    expect(classificationTypeLabel('domain-map')).toBe('Domain map');
     expect(classificationTypeLabel(' ADR ')).toBe('ADR');
   });
 
@@ -118,7 +118,7 @@ describe('classificationMeta (meta-rail block view model)', () => {
 
   it('maps veraltet to a stale chip without a successor', () => {
     const meta = classificationMeta(classification({ status: 'veraltet' }))!;
-    expect(meta.status).toEqual({ label: 'veraltet', tone: 'stale', supersededBy: null });
+    expect(meta.status).toEqual({ label: 'outdated', tone: 'stale', supersededBy: null });
   });
 
   it('maps ueberholt to a superseded chip carrying the successor path', () => {
@@ -127,7 +127,7 @@ describe('classificationMeta (meta-rail block view model)', () => {
       supersededBy: 'concepts/new-overview.md',
     }))!;
     expect(meta.status).toEqual({
-      label: 'überholt',
+      label: 'superseded',
       tone: 'superseded',
       supersededBy: 'concepts/new-overview.md',
     });
@@ -135,7 +135,7 @@ describe('classificationMeta (meta-rail block view model)', () => {
 
   it('shows aktuell as a muted chip (unlike the tree, which hides it)', () => {
     const meta = classificationMeta(classification({ status: 'aktuell' }))!;
-    expect(meta.status).toEqual({ label: 'aktuell', tone: 'muted', supersededBy: null });
+    expect(meta.status).toEqual({ label: 'current', tone: 'muted', supersededBy: null });
   });
 
   it('spells the type out and formats the analysis date', () => {
@@ -144,7 +144,7 @@ describe('classificationMeta (meta-rail block view model)', () => {
       analyzedAt: '2026-07-18',
     }))!;
     expect(meta.status).toBeNull();
-    expect(meta.typeLabel).toBe('Domain-Map');
+    expect(meta.typeLabel).toBe('Domain map');
     expect(meta.analyzedAt).toBe('18.07.2026');
   });
 

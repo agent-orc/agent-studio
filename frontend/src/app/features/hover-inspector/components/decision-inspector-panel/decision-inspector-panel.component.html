@@ -1,0 +1,63 @@
+@let value = view();
+<div class="dip__head">
+  <a class="dip__id" [href]="value.href" data-testid="hover-inspector-decision-id"
+     (click)="$event.stopPropagation()">{{ value.id }}</a>
+  <app-status-indicator [tone]="value.statusTone" [label]="value.status" [compact]="true"
+                        testId="hover-inspector-decision-status" />
+</div>
+<p class="dip__question" data-testid="hover-inspector-decision-question">{{ value.question }}</p>
+
+@if (value.chosen || value.rejected.length) {
+  <div class="dip__options">
+    @if (value.chosen; as chosen) {
+      <p class="dip__chosen" data-testid="hover-inspector-decision-chosen"><strong>Chosen:</strong> {{ chosen }}</p>
+    }
+    @if (value.rejected.length) {
+      <p class="dip__rejected" data-testid="hover-inspector-decision-rejected">
+        <strong>Rejected:</strong> {{ value.rejected.join('; ') }}
+      </p>
+    }
+  </div>
+}
+
+@if (value.reason; as reason) {
+  <p class="dip__reason" data-testid="hover-inspector-decision-reason"><strong>Reason:</strong> {{ reason }}</p>
+}
+
+@if (value.decider || value.mode || value.secondOpinion || value.models || cost()?.making || costLoading()) {
+  <dl class="dip__facts">
+    @if (value.decider; as decider) {
+      <div data-testid="hover-inspector-decision-decider"><dt>Decider</dt><dd>{{ decider }}</dd></div>
+    }
+    @if (value.mode; as mode) {
+      <div data-testid="hover-inspector-decision-mode"><dt>Mode</dt><dd>{{ mode }}</dd></div>
+    }
+    @if (value.secondOpinion; as second) {
+      <div data-testid="hover-inspector-decision-second-opinion"><dt>Second opinion</dt><dd>{{ second }}</dd></div>
+    }
+    @if (cost()?.making; as making) {
+      <div data-testid="hover-inspector-decision-cost"><dt>Cost</dt><dd class="dip__mono">{{ making }}</dd></div>
+    } @else if (costLoading()) {
+      <div><dt>Cost</dt><dd class="dip__dim">Loading</dd></div>
+    }
+    @if (value.models; as models) {
+      <div data-testid="hover-inspector-decision-models"><dt>Models</dt><dd class="dip__mono">{{ models }}</dd></div>
+    }
+  </dl>
+}
+
+@if (value.versions.length) {
+  <ul class="dip__pins" aria-label="Version pins" data-testid="hover-inspector-decision-versions">
+    @for (pin of value.versions; track pin) {
+      <li class="dip__pin">{{ pin }}</li>
+    }
+  </ul>
+}
+
+@if (cost()?.impact?.length) {
+  <ul class="dip__impact" aria-label="Impact" data-testid="hover-inspector-decision-impact">
+    @for (line of cost()!.impact; track line) {
+      <li>{{ line }}</li>
+    }
+  </ul>
+}

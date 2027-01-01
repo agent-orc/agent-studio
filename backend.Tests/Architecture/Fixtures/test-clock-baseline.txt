@@ -115,7 +115,6 @@ wall-clock backend.Tests/MergeIntoDevelopRunnerTests.VerificationReuse.cs 1
 wall-clock backend.Tests/MergeServiceTests.cs 2
 wall-clock backend.Tests/MetaCycleResumeVerificationTests.cs 1
 wall-clock backend.Tests/MetaCycleRulesTests.cs 16
-wall-clock backend.Tests/ModelQualificationTests.cs 1
 wall-clock backend.Tests/NeedsInputArtifactTests.cs 1
 wall-clock backend.Tests/OrchestratorChatErrorTranslatorTests.cs 4
 wall-clock backend.Tests/OrchestratorChatRejectionRecoveryTests.cs 2
@@ -241,7 +240,7 @@ wall-clock retention.Tests/RetentionRuntimeCommitTests.cs 4
 wall-clock runner.Tests/CarWorkerExecutionTests.cs 1
 wall-clock runner.Tests/CliProcessReaperTests.cs 1
 wall-clock runner.Tests/CliProtocolNoveltyTests.cs 1
-wall-clock runner.Tests/CodingDaemonRestartTests.cs 5
+wall-clock runner.Tests/CodingDaemonRestartTests.cs 4
 wall-clock runner.Tests/CodingFinalizationRetryTests.cs 6
 wall-clock runner.Tests/CommandProgressWatchdogTests.cs 2
 wall-clock runner.Tests/DaemonRecoveryTests.cs 3
@@ -265,7 +264,9 @@ wall-clock runner.Tests/RemoteGateDaemonTests.cs 8
 wall-clock runner.Tests/RemoteOperatorStopTests.cs 5
 wall-clock runner.Tests/RemoteProjectChatRunnerTests.cs 2
 wall-clock runner.Tests/RemoteReviewExecutorTests.cs 10
-wall-clock runner.Tests/RemoteReviewWorkspaceTests.cs 7
+wall-clock runner.Tests/RemoteReviewWorkspaceTests.BaselineCache.cs 2
+wall-clock runner.Tests/RemoteReviewWorkspaceTests.Execution.cs 2
+wall-clock runner.Tests/RemoteReviewWorkspaceTests.cs 3
 wall-clock runner.Tests/RemoteRunnerDaemonWorkerLossTests.cs 2
 wall-clock runner.Tests/RemoteTaskRunnerClaimGuardTests.cs 6
 wall-clock runner.Tests/RemoteTaskRunnerProviderAuthTests.cs 2
@@ -356,7 +357,6 @@ fixed-date backend.Tests/Fixtures/UpdateService/FakeBackendHarness.cs
 fixed-date backend.Tests/FollowUpAdmissionPolicyTests.cs
 fixed-date backend.Tests/GateEnvironmentReviewLookupTests.cs
 fixed-date backend.Tests/GateResultCachePolicyTests.cs
-fixed-date backend.Tests/GeminiEventAdapterTests.cs
 fixed-date backend.Tests/GitBranchRetentionTests.cs
 fixed-date backend.Tests/GitHygieneTests.cs
 fixed-date backend.Tests/GitServiceShaRangeCacheTests.cs
@@ -375,7 +375,6 @@ fixed-date backend.Tests/LogIngestionRotationTests.cs
 fixed-date backend.Tests/MergeEndpointsIntegrationTests.cs
 fixed-date backend.Tests/MetaCycleReportRoundTripTests.cs
 fixed-date backend.Tests/ModelMigratedTimelineEventTests.cs
-fixed-date backend.Tests/ModelQualificationTests.cs
 fixed-date backend.Tests/ObservationParsingTests.cs
 fixed-date backend.Tests/OrchestratorChatNavigationContextTests.cs
 fixed-date backend.Tests/OrchestratorContextDigestServiceTests.cs
@@ -462,7 +461,6 @@ fixed-date backend.Tests/UpdateServiceRestartIdentityDrillTests.cs
 fixed-date backend.Tests/UpdateVersionTruthTests.cs
 fixed-date backend.Tests/UsageCockpitContractTests.cs
 fixed-date backend.Tests/WaitsOnEndpointsTests.cs
-fixed-date backend.Tests/WatcherFixtureReplayTests.cs
 fixed-date backend.Tests/WikiFolderViewTests.cs
 fixed-date backend.Tests/WikiGradingServiceTests.cs
 fixed-date backend.Tests/WikiLearningsPostStepRunnerTests.cs
@@ -472,8 +470,6 @@ fixed-date backend.Tests/WikiPublicationPolicyTests.cs
 fixed-date backend.Tests/WikiPulseTests.cs
 fixed-date backend.Tests/WikiTaskCrossReferenceServiceTests.cs
 fixed-date backend.Tests/WithheldCommitCandidatePolicyTests.cs
-fixed-date backend.Tests/WorkbenchCatalogueTests.cs
-fixed-date backend.Tests/WorkbenchDecisionServiceTests.cs
 fixed-date backend.Tests/WorkbenchLifecycleServiceTests.cs
 fixed-date backend.Tests/WorkbenchOverviewPolicyTests.cs
 fixed-date backend.Tests/WorkbenchReviewPolicyTests.cs
@@ -493,13 +489,14 @@ fixed-date runner.Tests/CliProtocolNoveltyTests.cs
 fixed-date runner.Tests/DetachedReviewWorkerOptionsTests.cs
 fixed-date runner.Tests/ExecutionOutcomeAdapterTests.cs
 fixed-date runner.Tests/ProcessSignalGuardTests.cs
-fixed-date runner.Tests/RemoteReviewWorkspaceTests.cs
+fixed-date runner.Tests/RemoteReviewWorkspaceTests.Attribution.cs
+fixed-date runner.Tests/RemoteReviewWorkspaceTests.BaselineCache.cs
+fixed-date runner.Tests/RemoteReviewWorkspaceTests.Preparation.cs
 fixed-date runner.Tests/RemoteTaskRunnerProviderAuthTests.cs
 fixed-date runner.Tests/RemoteTaskRunnerRestartTests.cs
 fixed-date runner.Tests/ReviewDrainGuardTests.cs
 fixed-date runner.Tests/ReviewHandoffAdoptionTests.cs
 fixed-date runner.Tests/ReviewPlaneBudgetProbeTests.cs
-fixed-date runner.Tests/RunnerCapabilityProbeTests.cs
 fixed-date runner.Tests/RunnerReleaseIdentityTests.cs
 fixed-date runner.Tests/TaskServerConnectivityMonitorTests.cs
 fixed-date runner.Tests/WorkstationProfileTests.cs

@@ -88,7 +88,8 @@ public sealed record PerCardSuiteFollowUp(int GreenSuites, int FollowedByBatchGa
 
 /// <summary>Instance-local records outside the workspace repository. Ninety days are retained.</summary>
 public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null,
-    ILogger<GateRunLedger>? logger = null, AgentStudio.Management.StructureHistoryBuffer? structure = null)
+    ILogger<GateRunLedger>? logger = null, AgentStudio.Management.StructureHistoryBuffer? structure = null,
+    TestRuns.FullCheckRecorder? history = null, TestRuns.FullCheckStore? checks = null)
 {
     public const int RetentionDays = 90;
 
@@ -96,6 +97,10 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
     public const int FollowUpDays = 2;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly object _writeLock = new();
+    private long _changeVersion;
+    internal long ChangeVersion => Interlocked.Read(ref _changeVersion);
+    private long _fileReads;
+    internal long FileReads => Interlocked.Read(ref _fileReads);
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly ILogger<GateRunLedger> _logger = logger ?? NullLogger<GateRunLedger>.Instance;
     private readonly ConcurrentDictionary<string, DateTimeOffset> _lastFinished = new(StringComparer.OrdinalIgnoreCase);
@@ -104,7 +109,22 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
     internal DateTimeOffset? LastObservedFinish(string project)
         => _lastFinished.TryGetValue(project, out var finished) ? finished : null;
 
-    public void Append(GateRunLedgerRow row)
+    /// <summary>True only when this call durably recorded a new row: a retry
+    /// that repeats an already-recorded or conflicting run id returns false,
+    /// so a caller's paired side effects (history, execution facts) run once
+    /// per run id, not once per call.</summary>
+    public bool Record(GateRunLedgerRow row, BuildTestGateRequest request, BuildTestGateResult result)
+    {
+        var isNew = TryAppend(row);
+        if (isNew) history?.Gate(row, request, result);
+        return isNew;
+    }
+
+    public bool Append(GateRunLedgerRow row) => TryAppend(row);
+
+    /// <summary>True only when this call wrote the row for the first time; a
+    /// byte-identical retry or a conflicting duplicate returns false.</summary>
+    private bool TryAppend(GateRunLedgerRow row)
     {
         if (string.IsNullOrWhiteSpace(row.RunId) || row.RunId.Length > 100
             || !row.RunId.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z'
@@ -124,13 +144,20 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
                     JsonSerializer.Serialize(file, row, Json);
                     file.Flush(true);
                 }
-                try { File.Move(temporary, path, false); }
+                try
+                {
+                    File.Move(temporary, path, false);
+                    Interlocked.Increment(ref _changeVersion);
+                }
                 catch (IOException) when (File.Exists(path))
                 {
-                    if (!File.ReadAllBytes(temporary).AsSpan().SequenceEqual(File.ReadAllBytes(path)))
-                        _logger.LogWarning("gate-run-ledger-conflict run_id={RunId} path={Path}",
+                    // Already recorded by an earlier call with this run id: not a new
+                    // row, so the caller's paired side effects must not repeat either.
+                    if (File.ReadAllBytes(temporary).AsSpan().SequenceEqual(File.ReadAllBytes(path)))
+                        return false;
+                    _logger.LogWarning("gate-run-ledger-conflict run_id={RunId} path={Path}",
                             row.RunId, path);
-                    return;
+                    return false;
                 }
             }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
@@ -139,6 +166,7 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
             if (row.Outcome == nameof(BuildTestGateVerdict.Ok))
                 structure?.Add(new(row.FinishedAtUtc.UtcDateTime, "gate ledger", "gate-verified", row.RunId));
             Prune(_time.GetUtcNow().UtcDateTime.Date.AddDays(-RetentionDays));
+            return true;
         }
     }
 
@@ -151,7 +179,7 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
             : Directory.Exists(root) ? Directory.GetDirectories(root) : [];
         var rows = directories.Where(Directory.Exists)
             .SelectMany(directory => Directory.EnumerateFiles(directory, "*.json"))
-            .Select(path => JsonSerializer.Deserialize<GateRunLedgerRow>(File.ReadAllText(path), Json))
+            .Select(ReadRow)
             .OfType<GateRunLedgerRow>()
             .Where(row => string.Equals(row.Project, project, StringComparison.OrdinalIgnoreCase)
                 && (type is null || string.Equals(row.Type, type, StringComparison.OrdinalIgnoreCase)))
@@ -167,21 +195,43 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
             : Directory.Exists(root) ? Directory.GetDirectories(root) : [];
         return directories.Where(Directory.Exists)
             .SelectMany(directory => Directory.EnumerateFiles(directory, "*.json"))
-            .Select(path => JsonSerializer.Deserialize<GateRunLedgerRow>(File.ReadAllText(path), Json))
+            .Select(ReadRow)
             .OfType<GateRunLedgerRow>()
             .Where(row => string.Equals(row.Project, project, StringComparison.OrdinalIgnoreCase))
             .ToArray();
     }
 
-    public GateRunDailySummary Summary(BatchGateStore store, string project, DateOnly day,
+    private GateRunLedgerRow? ReadRow(string path)
+    {
+        Interlocked.Increment(ref _fileReads);
+        return JsonSerializer.Deserialize<GateRunLedgerRow>(File.ReadAllText(path), Json);
+    }
+
+    internal IReadOnlyDictionary<DateOnly, BatchGateCapturedRecord<IReadOnlyList<GateRunLedgerRow>>> CaptureDays(string project)
+    {
+        var days = new Dictionary<DateOnly, BatchGateCapturedRecord<IReadOnlyList<GateRunLedgerRow>>>();
+        foreach (var directory in Directory.Exists(root) ? Directory.EnumerateDirectories(root) : [])
+            if (DateOnly.TryParseExact(Path.GetFileName(directory), "yyyy-MM-dd",
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
+                days.Add(day, BatchGateCapturedRecord<IReadOnlyList<GateRunLedgerRow>>.Read(() => ReadAll(project, day)));
+        return days;
+    }
+
+    public GateRunDailySummary Summary(IBatchGateStateRecords store, string project, DateOnly day,
         IReadOnlyList<GateRunLedgerRow>? allRows = null)
+    {
+        return Summarize(store, project, day, date => ReadAll(project, date), allRows);
+    }
+
+    internal static GateRunDailySummary Summarize(IBatchGateStateRecords store, string project, DateOnly day,
+        Func<DateOnly, IReadOnlyList<GateRunLedgerRow>> readDay, IReadOnlyList<GateRunLedgerRow>? allRows)
     {
         var checks = store.ListPreChecks(project);
         var todayManifests = store.ListManifests().Where(manifest =>
             string.Equals(manifest.Scope.Project, project, StringComparison.OrdinalIgnoreCase)
             && store.ReadPublication(manifest.BatchId) is { } publication
             && DateOnly.FromDateTime(publication.VerifiedAtUtc.UtcDateTime) == day).ToArray();
-        allRows ??= BatchMemberTimelineProjection.Rows(this, project,
+        allRows ??= BatchMemberTimelineProjection.Rows(readDay,
             new[] { day, day.AddDays(-1) }
                 .Concat(todayManifests.SelectMany(manifest => BatchMemberTimelineProjection.Days(
                     manifest.Members.Min(member => member.ReviewCompletedAtUtc),
@@ -239,7 +289,7 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
                 .ToDictionary(group => group.Key, group => group.Sum(item => item.Value) / 60_000d,
                     StringComparer.Ordinal),
             PerCardSuites(rows, Enumerable.Range(0, FollowUpDays + 1)
-                .SelectMany(offset => ReadAll(project, day.AddDays(offset))).ToArray()))
+                .SelectMany(offset => readDay(day.AddDays(offset))).ToArray()))
         {
             SelectionEfficiency = SelectionEfficiency(rows),
         };
@@ -278,10 +328,15 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
 
     private void Prune(DateTime before)
     {
+        try { checks?.Prune(); }
+        catch (Exception ex) { _logger.LogWarning(ex, "Full check retention failed"); }
         foreach (var directory in Directory.Exists(root) ? Directory.GetDirectories(root) : [])
             if (DateTime.TryParseExact(Path.GetFileName(directory), "yyyy-MM-dd",
                     CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) && day < before)
-                Directory.Delete(directory, true);
+            {
+                try { Directory.Delete(directory, true); }
+                finally { Interlocked.Increment(ref _changeVersion); }
+            }
     }
 
     public static double? HostLoad()
@@ -378,8 +433,13 @@ public sealed class LedgeredBuildTestGateRunner(IBuildTestGateRunner inner, Gate
         {
             var row = GateRunLedger.FromResult(request, result, requested, finished, slot,
                 load, GateRunLedger.HostLoad());
-            ledger.Append(row);
-            if (store is not null && row.Type is ("batch-pre-check" or "per-task-gate"))
+            var recordedNow = ledger.Record(row, request, result);
+            // A duplicate ledger row means an earlier call already reached this point; only
+            // skip the execution fact when that earlier call finished persisting one. A retry
+            // after RecordExecution itself failed must still complete the missing fact.
+            if (store is not null && row.Type is ("batch-pre-check" or "per-task-gate")
+                && (recordedNow || !store.ListExecutions(row.Project).Any(fact =>
+                    string.Equals(fact.BatchRunId, row.RunId, StringComparison.Ordinal))))
                 store.RecordExecution(new BatchGateExecutionFact(row.Project, null, row.RunId,
                     result.TestedSha ?? request.ExpectedSha ?? "", row.Outcome, Environment.MachineName,
                     requested, finished, row.QueueWaitMs, 0, result.OriginEvidencePath ?? "",
@@ -390,6 +450,6 @@ public sealed class LedgeredBuildTestGateRunner(IBuildTestGateRunner inner, Gate
             (logger ?? NullLogger<LedgeredBuildTestGateRunner>.Instance).LogError(exception,
                 "gate-run-ledger-append-failed run_id={RunId}", request.LedgerRunId ?? result.GateRunId);
         }
-        return result;
+        return result.WithoutCaseReports();
     }
 }

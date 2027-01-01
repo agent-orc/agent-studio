@@ -77,7 +77,7 @@ public sealed class DeviceLoginRouteTests
             + ". Extend it instead of mapping a second device-login route in:\n" + string.Join('\n', offenders));
     }
 
-    private sealed class RouteFactory(string dataDirectory) : WebApplicationFactory<Program>
+    private sealed class RouteFactory(string dataDirectory) : InitializedTaskServerFactory(dataDirectory)
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -85,7 +85,7 @@ public sealed class DeviceLoginRouteTests
             builder.ConfigureAppConfiguration((_, configuration) =>
                 configuration.AddInMemoryCollection(new Dictionary<string, string?>
                 {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
+                    ["TaskServer:DataDirectory"] = DataDirectory,
                     ["TaskServer:ListenUrl"] = string.Empty,
                     ["AUTH"] = "bearer",
                     ["STUDIO_AUTH_TOKEN"] = "studio-" + Guid.NewGuid().ToString("N"),

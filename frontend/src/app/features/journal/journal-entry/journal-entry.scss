@@ -1,0 +1,94 @@
+@use '../../../../styles/mixins' as studio;
+
+@include studio.action-buttons;
+
+:host { display: block; min-width: 0; }
+
+.entry {
+  display: grid;
+  gap: var(--studio-spacing-5);
+  min-width: 0;
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-md);
+  overflow-wrap: anywhere;
+}
+
+.entry__head,
+.entry__block {
+  display: grid;
+  justify-items: start;
+  gap: var(--studio-spacing-2);
+  min-width: 0;
+}
+
+.entry__block app-result-bars { width: min(100%, 34rem); }
+
+.entry__facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  margin: 0;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.entry__title {
+  margin: 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-2xl);
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.entry__sentence,
+.entry__note { max-width: 68ch; margin: 0; line-height: 1.55; }
+
+.entry__sentence { font-size: var(--studio-font-size-lg); }
+.entry__note { color: var(--studio-fg-muted); }
+
+.entry__head .btn { text-decoration: none; }
+
+.entry__label {
+  margin: 0;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  font-weight: 600;
+}
+
+.entry__list {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entry__link {
+  color: var(--studio-accent-3-strong);
+  text-decoration: none;
+
+  &:hover { text-decoration: underline; }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}
+
+.entry__key { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; }
+.entry__source { color: var(--studio-fg-muted); }
+
+:host-context(.m-app) {
+  .entry,
+  .entry__sentence { font-size: var(--studio-mobile-body); }
+
+  .entry__facts,
+  .entry__label { font-size: var(--studio-mobile-small); }
+
+  .entry__list { gap: 0; }
+
+  .entry__link {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--studio-spacing-2);
+    min-height: var(--studio-mobile-tap);
+  }
+}

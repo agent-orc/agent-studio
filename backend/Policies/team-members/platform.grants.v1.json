@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "role": "platform",
+  "grants": [
+    { "operation": "observe", "tier": "T0", "target": "Published evidence about workspace clusters and hosts" },
+    { "operation": "team-member.item.publish", "tier": "T1", "target": "Workspace infrastructure findings" },
+    { "operation": "team-member.report.publish", "tier": "T1", "target": "Weekly infrastructure report to the Owner" },
+    { "operation": "team-member.proposal.draft", "tier": "T1", "target": "Propose commits to clusters/*/infrastructure/ in the environment repository; application paths require prior Owner approval; draft cluster or host repair cards" },
+    { "operation": "team-member.decision.request", "tier": "T1", "target": "Owner approval of the exact application change before a commit proposal" }
+  ]
+}

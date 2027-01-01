@@ -19,6 +19,8 @@ export interface ServerCheckoutView {
   state: ServerCheckoutState;
   tone: StatusTone;
   headline: string;
+  /** The state in one word, for a line under a headline that already names the server checkout. */
+  label: string;
   detail: string;
   path: string | null;
   canStart: boolean;
@@ -44,23 +46,23 @@ export function serverCheckoutView(project: RegistryProjectSummary, status: Serv
   const url = status?.repositoryUrl || projectRepositoryUrl(project);
   switch (status?.state) {
     case 'running': return {
-      state: 'running', tone: 'info', headline: 'Creating server checkout',
+      state: 'running', tone: 'info', headline: 'Creating server checkout', label: 'Creating',
       detail: `${STEP_LABEL[status.step ?? 'clone']}${status.step === 'checkout' && status.branch ? ` ${status.branch}` : ''}…`,
       path: null, canStart: false,
     };
     case 'ready': return {
-      state: 'ready', tone: 'success', headline: 'Server checkout created',
+      state: 'ready', tone: 'success', headline: 'Server checkout created', label: 'Created',
       detail: `${project.displayName} integrates from this checkout${status.branch ? ` on ${status.branch}` : ''}.`,
       path: status.repositoryPath, canStart: false,
     };
     case 'failed': return {
-      state: 'failed', tone: 'danger', headline: 'Server checkout failed',
+      state: 'failed', tone: 'danger', headline: 'Server checkout failed', label: 'Failed',
       detail: status.error ?? 'The server checkout could not be created.', path: null, canStart: true,
     };
   }
   if (status?.state === 'present' || status?.state === 'unavailable' || !serverCheckoutMissing(project)) return null;
   return {
-    state: 'missing', tone: 'warning', headline: 'No server checkout',
+    state: 'missing', tone: 'warning', headline: 'No server checkout', label: 'Missing',
     detail: `Cards in ${project.displayName} cannot integrate until Studio clones ${url} on this server.`,
     path: null, canStart: true,
   };

@@ -17,7 +17,7 @@ public static class BatchGateFlightQueue
     /// cancelled at its lease deadline, or null; <paramref name="maximumWait"/>
     /// is the project's maximum wait in minutes (AGT-3568).
     /// </summary>
-    public static IReadOnlyList<BatchGateManifest> Order(BatchGateStore store,
+    public static IReadOnlyList<BatchGateManifest> Order(IBatchGateStateRecords store,
         IEnumerable<BatchGateManifest> formed, Func<string, string?> deferred,
         DateTimeOffset nowUtc, Func<string, int> maximumWait)
     {
@@ -37,7 +37,7 @@ public static class BatchGateFlightQueue
     /// <summary>
     /// One-based flight queue position of each formed batch within its project.
     /// </summary>
-    public static IReadOnlyDictionary<string, int> Positions(BatchGateStore store,
+    public static IReadOnlyDictionary<string, int> Positions(IBatchGateStateRecords store,
         IEnumerable<BatchGateManifest> formed, Func<string, string?> deferred,
         DateTimeOffset nowUtc, Func<string, int> maximumWait)
     {
@@ -56,7 +56,7 @@ public static class BatchGateFlightQueue
     /// close time of the first batch of its re-form chain. A batch re-formed on a
     /// moved base, or repacked from older formed batches, keeps their place.
     /// </summary>
-    public static DateTimeOffset QueuedSince(BatchGateStore store, BatchGateManifest manifest)
+    public static DateTimeOffset QueuedSince(IBatchGateStateRecords store, BatchGateManifest manifest)
     {
         var since = Earliest(manifest);
         var previous = manifest.ReformedFromBatchId;

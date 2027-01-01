@@ -39,6 +39,8 @@ internal sealed class SalvageRetentionSweeper
     private readonly Func<DateTime> _utcNow;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly Func<CancellationToken, Task>? _worktreeSweep;
+    private readonly Func<CancellationToken, Task>? _repositoryMaintenance;
+    private readonly ReadTarballIdentity _readIdentity;
     private SalvageSweepDto? _lastSweep;
     private SalvageStoreDto? _current;
 
@@ -51,7 +53,9 @@ internal sealed class SalvageRetentionSweeper
         Func<DateTime>? utcNow = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
         SemaphoreSlim? runAdmissionGate = null,
-        Func<CancellationToken, Task>? worktreeSweep = null)
+        Func<CancellationToken, Task>? worktreeSweep = null,
+        Func<CancellationToken, Task>? repositoryMaintenance = null,
+        ReadTarballIdentity? readIdentity = null)
     {
         _salvageDir = Path.GetFullPath(options.SalvageDir);
         _mode = options.SalvageRetentionMode;
@@ -68,6 +72,8 @@ internal sealed class SalvageRetentionSweeper
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
         _delay = delay ?? Task.Delay;
         _worktreeSweep = worktreeSweep;
+        _repositoryMaintenance = repositoryMaintenance;
+        _readIdentity = readIdentity ?? SalvageTarballIdentity.Read;
         _lastSweep = LoadLastSweep();
     }
 
@@ -112,6 +118,23 @@ internal sealed class SalvageRetentionSweeper
                         _log($"salvage-retention sweep failed; retrying next interval: {exception.Message}");
                     }
                 }
+                // Separate from the sweep above: it needs no Task Server, so an
+                // unreachable server must not keep a full disk from being cleaned.
+                if (_mode == ModeApply && _repositoryMaintenance is not null)
+                {
+                    try
+                    {
+                        await _repositoryMaintenance(shutdown);
+                    }
+                    catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    catch (Exception exception)
+                    {
+                        _log($"shared-repository-maintenance failed; retrying next interval: {OneLine(exception.Message)}");
+                    }
+                }
                 nextSweep = _utcNow() + _sweepInterval;
             }
             UpdateInventory(shutdown);
@@ -131,7 +154,7 @@ internal sealed class SalvageRetentionSweeper
         SalvageStoreDto store;
         try
         {
-            store = ToStore(SalvageTarballStore.Inventory(_salvageDir, ct));
+            store = ToStore(SalvageTarballStore.Inventory(_salvageDir, ct, forDeletion: false));
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -147,9 +170,11 @@ internal sealed class SalvageRetentionSweeper
     public async Task<SalvageSweepDto> SweepOnceAsync(CancellationToken ct)
     {
         var startedAt = _utcNow();
-        var inventory = SalvageTarballStore.Inventory(_salvageDir, ct);
+        var apply = _mode == ModeApply;
+        var inventory = SalvageTarballStore.Inventory(_salvageDir, ct, readIdentity: _readIdentity);
+        // A restored publication must wait for a fresh retention decision.
+        var failures = apply ? SalvageTarballStore.RestoreInterruptedClaims(_salvageDir, _log, ct) : 0;
         IReadOnlyList<SalvageRefRepository> repositories = _refs is null ? [] : await _refs.CollectAsync(ct);
-        var failures = 0;
         foreach (var failed in repositories.Where(repository => repository.Error is not null))
         {
             failures++;
@@ -171,10 +196,11 @@ internal sealed class SalvageRetentionSweeper
             cards,
             ActiveCardKeys(),
             _settings,
-            _utcNow());
+            _utcNow(),
+            startedAt);
 
         var protectedByActiveRun = decisions.Count(decision => decision.Reason == SalvageRetentionReason.KeepActiveRun);
-        var apply = _mode == ModeApply;
+        var withoutCreationTime = inventory.Tarballs.Count(entry => entry.MissingBirthTime);
         var tarballsEligible = 0;
         long tarballBytesEligible = 0;
         var tarballsDeleted = 0;
@@ -185,6 +211,7 @@ internal sealed class SalvageRetentionSweeper
         foreach (var decision in decisions.Where(item => item.Delete && item.Entry.Kind == SalvageEntryKind.Tarball))
         {
             var entry = decision.Entry;
+            if (entry.MissingBirthTime) continue;
             if (!apply)
             {
                 if (ActiveCardKeys().Contains(entry.CardKey!))
@@ -208,11 +235,15 @@ internal sealed class SalvageRetentionSweeper
                 }
                 tarballsEligible++;
                 tarballBytesEligible += entry.SizeBytes;
-                if (SalvageTarballStore.TryDelete(_salvageDir, entry, out var error))
+                if (SalvageTarballStore.TryDelete(_salvageDir, entry, out var error, readIdentity: _readIdentity))
                 {
                     tarballsDeleted++;
                     tarballBytesDeleted += entry.SizeBytes;
                     _log($"salvage-retention deleted kind=tarball entry={entry.Id} card={entry.CardKey} bytes={entry.SizeBytes} reason={SalvageRetentionPolicy.Slug(decision.Reason)}");
+                }
+                else if (error == SalvageTarballStore.MissingCreationTime)
+                {
+                    withoutCreationTime++;
                 }
                 else
                 {
@@ -289,6 +320,9 @@ internal sealed class SalvageRetentionSweeper
             }
         }
 
+        var skipReason = withoutCreationTime == 0
+            ? null
+            : $"kept {withoutCreationTime} {(withoutCreationTime == 1 ? "tarball" : "tarballs")} because {SalvageTarballStore.MissingCreationTime}";
         var sweep = new SalvageSweepDto(
             startedAt,
             _utcNow(),
@@ -303,9 +337,10 @@ internal sealed class SalvageRetentionSweeper
             refsEligible,
             refsDeleted,
             protectedByActiveRun,
-            failures);
+            failures,
+            skipReason);
         var kept = decisions
-            .Where(decision => !decision.Delete)
+            .Where(decision => !decision.Delete && !decision.Entry.MissingBirthTime)
             .GroupBy(decision => SalvageRetentionPolicy.Slug(decision.Reason))
             .OrderBy(group => group.Key, StringComparer.Ordinal)
             .Select(group => $"{group.Key}:{group.Count()}");
@@ -316,7 +351,7 @@ internal sealed class SalvageRetentionSweeper
             $"bytesEligible={sweep.TarballBytesEligible} refs={sweep.RefsInspected} " +
             $"refsEligible={sweep.RefsEligible} refsDeleted={sweep.RefsDeleted} " +
             $"protectedByActiveRun={sweep.ProtectedByActiveRun} failures={sweep.Failures} " +
-            $"kept=[{string.Join(',', kept)}]");
+            $"kept=[{string.Join(',', kept)}]" + (skipReason is null ? "" : $" {skipReason}"));
         RecordSweep(sweep);
         return sweep;
     }

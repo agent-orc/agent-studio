@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -26,6 +27,7 @@ public sealed class WikiCacheFillGitSpawnTests : IDisposable
     private readonly ProjectDocsService _docs;
     private readonly WorkbenchCatalogueService _workbenches;
     private readonly CapturingLogger<ProjectDocsService> _log = new();
+    private readonly FakeTimeProvider _clock = new(DateTimeOffset.Parse("2026-12-14T08:00:00Z"));
 
     public WikiCacheFillGitSpawnTests(ITestOutputHelper output)
     {
@@ -65,7 +67,8 @@ public sealed class WikiCacheFillGitSpawnTests : IDisposable
         var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, _config);
         _scanner = new TaskScannerService(_config, NullLogger<TaskScannerService>.Instance, summary);
         _registry = new ProjectRegistry(_config, NullLogger<ProjectRegistry>.Instance);
-        _git = new GitService(NullLogger<GitService>.Instance, _scanner, _config, registry: _registry);
+        _git = new GitService(NullLogger<GitService>.Instance, _scanner, _config, registry: _registry,
+            timeProvider: _clock);
         _workbenches = new WorkbenchCatalogueService(_scanner, _registry, _git);
         _docs = new ProjectDocsService(_scanner, _registry, _log, _git, _workbenches);
     }
@@ -77,7 +80,7 @@ public sealed class WikiCacheFillGitSpawnTests : IDisposable
         var first = _docs.GetWikiTreeResult(ProjectName);
 
         // The live fills are minutes apart: let every short-TTL probe expire.
-        _git.ExpireShortLivedProbesForTesting();
+        _clock.Advance(GitReadCache.LongestProbeTtl + TimeSpan.FromSeconds(1));
         var spawns = SpawnsDuring(() => _docs.InvalidateWikiContent(
             ProjectName, WikiContentCache.InvalidationSource.Watcher));
         var second = _docs.GetWikiTreeResult(ProjectName);

@@ -13,12 +13,22 @@ that origin.
 |---|---|---|
 | Task or epic card | `/?task=AGT-1234` | Public task key |
 | All Projects Board | `/#/board` | Global workspace scope |
+| Workspaces | `/#/workspaces` | Every registry workspace, independent of the header's workspace scope |
 | Activity Feed | `/#/feed` | Global workspace scope |
+| Decisions | `/#/decisions` | Global workspace scope with optional view suffix |
 | Dossier overview | `/#/workbenches[?<document-view-query>]` | Global workspace scope plus optional view state |
 | Project Hub overview | `/#/projects/PROJ-002` | Immutable project registry id |
 | Project Hub rail | `/#/projects/PROJ-002/<rail-key>` | Project id plus documented rail key |
 | Project Dossier overview | `/#/projects/PROJ-002/workbenches[?<document-view-query>]` | Project id plus optional view state |
 | Project Dossier detail | `/#/projects/PROJ-002/workbenches/<dossier-id>` | Project id plus catalogued Dossier id |
+| Team page, tab Work | `/#/workspace/team[?workspace=<workspace-id>]` | Optional workspace registry ID |
+| Team page, tab People | `/#/workspace/team?tab=people[&workspace=<workspace-id>]` | Fixed tab name plus optional workspace registry ID |
+| Team page, tab Manage | `/#/workspace/team?tab=manage[&workspace=<workspace-id>]` | Fixed tab name plus optional workspace registry ID |
+| Agent roles | `/#/workspace/team/roles[?workspace=<workspace-id>]` | Optional workspace registry ID |
+| Project Goals page | `/#/workspace/team/goals%3APROJ-002` | Project registry ID |
+| Goal | `/#/workspace/team/goals%3APROJ-002?focus=AGT-G1` | Project registry ID plus public Goal key |
+| Goal page | `/#/goals/PROJ-002/AGT-G1` | Project registry ID plus public Goal key |
+| Focus graph | `/#/projects/PROJ-002/graph?focus=goal%3AAGT-G1&depth=3` | Project ID plus graph object ID and view options |
 | Project Wiki page | `/#/projects/PROJ-002/wiki?page=concepts%2Foverview.md` | Project id plus repository-relative page path |
 | Project Wiki folder | `/#/projects/PROJ-002/wiki?folder=concepts` | Project id plus repository-relative folder path |
 | Workspace settings home | `/#/workspace/settings` | Global route |
@@ -39,13 +49,22 @@ optional `q`, `sort`, and `dir` fields. Supported sort values are `status`,
 `dossier` wins over browser session state. Without it, each global or project
 scope restores its own session state and writes that state back into the URL.
 
+### Decisions
+
+`/#/decisions` opens Needs decision. The other views have explicit `/log`,
+`/changes` and `/activity` suffixes. The legacy `/#/decision-desk` path
+opens the same Needs decision view. A link to either entry path with both
+`decisionProject` and `decisionReceipt` opens the Decision log and loads
+the specified project receipt. Individual decision record links use
+`/#/decisions/<id>`.
+
 ### Documents board
 
 A `board` query parameter selects the board on either Documents overview
 route. Use `board=1` for the default board, or percent-encode an inner query.
 Its keys are `q` for title or key, `check=1` for Only check, and `rows=kind`
 for one row per kind. Repeat `kind`, `area`, `facet`, or `owner` for
-multiple selections. Use kind, tag, and persona ids. `none` selects documents
+multiple selections. Use kind, tag, and team member ids. `none` selects documents
 without a kind or owner in the respective group. The board and the list can
 carry their query parameters together, joined by `&`. Without `board`,
 Documents opens the list with its existing `dossier` query or session state.
@@ -53,13 +72,49 @@ Documents opens the list with its existing `dossier` query or session state.
 For example, the workspace board filtered to plans and research is
 `/#/workbenches?board=kind%3Dplan%26kind%3Dresearch`.
 
+### Project Goals
+
+Percent-encode `goals:<project-id>` as one path segment after
+`/#/workspace/team/`. Use `focus=<goal-key>` to open the project's Goals
+page and focus the heading of a matching Outcome or Guardrail after it
+loads. A goal in the archive opens on the tab Archive. The `focus` value is the public key, such as `AGT-G1`. For graph
+links, use a graph object ID such as `goal:AGT-G1`.
+
+Omitting `focus`, passing a blank value, or naming a key absent from the
+loaded list opens the Goals page without focusing a Goal.
+
+The page of one goal (AGT-5288) is `/#/goals/<project>/<goal-key>`, each part
+one percent-encoded path segment. `<project>` is the registry ID, display name
+or short code, as the goal API accepts; links that Studio writes use the
+project as the Goals page names it. An unknown key shows "Goal <key> was not
+found." on the page. Links of the form `?focus=<goal-key>` keep opening the
+Goals list with that goal selected. The optional
+`workspace=<workspace-id>` route query carries the workspace context when
+available. For local projects without a registry ID, Studio can use the
+project display name in the encoded path segment. Use the registry ID for
+shareable links whenever available.
+
+### Focus graph
+
+Use `/#/graph` to choose a project or `/#/projects/<id>/graph` to open a
+project directly. The graph route carries the focus object, depth, sizing
+metric, filters and overflow page. Encode object IDs and filter values using
+the [focus graph contract](focus-graph.md). The reader also accepts a
+project-name slug for local projects without a registry ID.
+
 ### Project Chat
 
-Opening a project also opens the existing Orchestrator Chat push-side-sheet by
-default, after the project route resolves. This does not create a `/chat` route:
-the URL continues to name the visible Board or Project Hub surface. A saved
-per-user opt-out, sheet visibility, pin, width, transcript scroll, and composer
-draft are transient browser state and do not belong in a shared URL.
+The Chat workspace opens at `/#/chat`. The contextual project dock keeps
+the URL of the visible Board or Project Hub. The standard project-entry
+preference can open the dock on initial project entry. Navigating away or
+reloading closes it. Dock width, pin, transcript scroll and composer draft
+are browser state and stay outside shared URLs.
+
+### Style system
+
+Owner and operator sessions can open the in-shell token and design-rule
+reference at `/#/style-system`. Other sessions are routed to `/#/overview`.
+The component catalogue remains served at `/catalogue/index.html`.
 
 ## How an agent forms a link
 
@@ -70,6 +125,8 @@ draft are transient browser state and do not belong in a shared URL.
    `GET /api/workspaces`, then append `/#/projects/<id>` and, when needed, the
    rail key.
 4. Percent-encode Wiki page and folder paths as query parameter values.
+5. For a Goal, use the project ID from step 3 and the `items[].key` from
+   `GET /api/projects/{projectName}/goals` to form the [Goal link](#project-goals).
 
 Examples:
 
@@ -78,6 +135,7 @@ https://studio.example.net/?task=AGT-1234
 https://studio.example.net/#/projects/PROJ-002
 https://studio.example.net/#/projects/PROJ-002/pipeline
 https://studio.example.net/#/projects/PROJ-002/wiki?page=concepts%2Frouting.md
+https://studio.example.net/#/workspace/team/goals%3APROJ-002?focus=AGT-G1
 https://studio.example.net/#/workbenches?dossier=q%3Drouting%26sort%3DupdatedAt%26dir%3Ddesc
 ```
 

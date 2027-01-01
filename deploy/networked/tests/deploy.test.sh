@@ -101,9 +101,12 @@ case "$action" in
     esac ;;
   engine_switch) printf '{"switched":true}\n' ;;
   coding_install) printf '{"installed":true,"releaseId":"coding-%s"}\n' "$2" ;;
+  runtime_readers)
+    # AGT-5032: studio-op get /api/operator/runtime-compatibility/readers --json
+    printf '{"ok":true,"command":"get","answer":{"catalogReadable":true,"readers":[{"role":"studio","instance":"studio","release":"untagged","revision":"%s","integrity":null,"source":"build","resolved":true},{"role":"runner","instance":"kori-review-2/old","release":"review-old","revision":"%s","integrity":null,"source":"review-lease","resolved":true}]}}\n' "$1" "$FAKE_PREVIOUS" ;;
   runtime_catalog)
     printf '%s\n' "$3" >"$FAKE_LOG.catalog"
-    printf '{"records":[],"pruned":[],"removedArchives":[],"catalogSha256":"%s"}\n' "$digest" ;;
+    printf '{"records":[],"pruned":[],"removedArchives":[],"catalogSha256":"%s","retention":{"status":"applied","held":[],"observedReaders":[],"rollback":{"owner":"%s","commit":"%s","apiDigest":"%s","artifacts":[{"role":"runner","release":"review-old","archive":"%s.zip"}]},"retained":[],"retired":[]}}\n' "$digest" "$(printf 'd%.0s' {1..32})" "$FAKE_PREVIOUS" "$digest" "$digest" ;;
   review_recreate) printf '{"recreated":true}\n' ;;
   recovery_observation)
     printf '{"source":"observed","commit":"%s","checkedAtUtc":"%s","runnerMode":"auto","strategy":"sequential","dispatchRejections":0,"reattachments":["attempt-1"],"firstClaims":["claim-1"],"firstPostMergeReceipt":null}\n' "$1" "$(date -u +%FT%T.%NZ)" ;;
@@ -160,6 +163,7 @@ commands['review_recreate'].append('{previous}')
 commands['engine_switch'].append('{commit}')
 commands['prepare_images'] = cmd('prepare_images', '{host_id}', '{image_plan}')
 commands['runtime_catalog'] = cmd('runtime_catalog', '{commit}', '{host}', '{runtime_catalog}')
+commands['runtime_readers'] = cmd('runtime_readers', '{commit}')
 for action in ('host_drain', 'host_status', 'host_resume'):
     commands[action] = cmd(action, '{commit}', '{host}', '{client_id}')
 hosts = [{'id': role, 'role': role, 'target': role} for role in ('server', 'gate', 'engine', 'coding', 'review')]
@@ -346,6 +350,15 @@ assert [(r['role'], r['release'], r.get('integrity')) for r in spec['readers']] 
     ('runner', 'review-review', 'registry.example/review@sha256:' + 'b' * 64)]
 assert record['switch']['gateRelease'] == record['commit']
 assert record['runtimeCatalog']['catalogSha256'] == 'b' * 64
+# AGT-5032: retention is bound to the installation, the observed cohort and the exact rollback release.
+assert spec['installation'] == 'fake-production'
+assert spec['retention']['rollback'] == {'commit': os.environ['FAKE_PREVIOUS'], 'apiDigest': 'b' * 64}
+assert [r['instance'] for r in spec['retention']['cohort']] == ['studio', 'kori-review-2/old']
+catalog = record['runtimeCatalog']
+assert catalog['status'] == 'applied' and catalog['unresolvedReaders'] == []
+assert [r['instance'] for r in catalog['observedReaders']] == ['studio', 'kori-review-2/old']
+assert catalog['retention']['rollback']['artifacts'] == [{'role': 'runner', 'release': 'review-old', 'archive': 'b' * 64 + '.zip'}]
+assert actions.index('runtime_readers') < actions.index('runtime_catalog') < actions.index('resume')
 PY
 
 if bash "$root/deploy.sh" rollback "$commit" --manifest "$MANIFEST" --journal "$scratch/deploy.json" --dry-run; then

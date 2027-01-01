@@ -1,8 +1,10 @@
-import { createHash, createHmac } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { setTheme } from '../helpers/theme';
+import { ownerWithSecondFactor } from '../helpers/step-up';
+import { totp } from '../helpers/totp';
 
 /**
  * AGT-3670: the Reviewer role on the networked-https profile, a networked
@@ -14,24 +16,6 @@ import { setTheme } from '../helpers/theme';
 const resultDir = join(process.env.JOB_RESULTS_DIR ?? 'test-results', 'reviewer-role');
 const projectName = 'Agent Studio Worktree';
 const note = 'The header is still loud. Use the quiet tone from the style guide, then deliver again.';
-
-function base32(secret: string): Buffer {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  let bits = '';
-  for (const char of secret.replace(/=+$/, '').toUpperCase()) bits += alphabet.indexOf(char).toString(2).padStart(5, '0');
-  const bytes: number[] = [];
-  for (let index = 0; index + 8 <= bits.length; index += 8) bytes.push(parseInt(bits.slice(index, index + 8), 2));
-  return Buffer.from(bytes);
-}
-
-/** RFC 6238 code, the same algorithm the authenticator app uses. */
-function totp(secret: string, at = Date.now()): string {
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(at / 30_000)));
-  const digest = createHmac('sha1', base32(secret)).update(counter).digest();
-  const offset = digest[digest.length - 1] & 0x0f;
-  return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0');
-}
 
 interface Card { id: string; key: string; folderPath: string; state: string }
 
@@ -78,11 +62,7 @@ test('a Reviewer is invited, sends a Human Review card back with a note, and acc
   const ownerHeaders = { 'X-CSRF-Token': (await bootstrap.json()).csrfToken as string, 'Sec-Fetch-Site': 'same-origin' };
   // Real TLS: the Secure, host-only session cookie is in the browser context.
   expect((await page.context().cookies()).map(cookie => cookie.name)).toContain('__Host-agentstudio-session');
-  const factor = await page.request.post('/api/auth/totp/start', { headers: ownerHeaders });
-  expect(factor.ok(), await factor.text()).toBeTruthy();
-  const confirmed = await page.request.post('/api/auth/totp/confirm', { headers: ownerHeaders,
-    data: { code: totp((await factor.json()).secret) } });
-  expect(confirmed.ok(), await confirmed.text()).toBeTruthy();
+  const { recoveryCodes } = await ownerWithSecondFactor(page.request, ownerHeaders);
   const owner: APIRequestContext = page.request;
 
   // A networked Studio runs cards on remote runners; the sent-back card waits for one.
@@ -140,6 +120,12 @@ test('a Reviewer is invited, sends a Human Review card back with a note, and acc
       .toContainText('Reviews and accepts cards in Human Review.');
     await shootThemes(page, 'owner-invite-reviewer', () => invite.scrollIntoViewIfNeeded());
     await invite.getByTestId('access-invite-submit').click();
+    // Nobody is invited before the second factor; the form stays behind the dialog.
+    const stepUp = page.getByRole('dialog', { name: 'Confirm this change' });
+    await expect(stepUp.getByTestId('step-up-action'))
+      .toHaveText(`You confirm: invite rui.reviewer with the role Reviewer in ${projectName}.`);
+    await stepUp.getByLabel('Authenticator or recovery code').fill(recoveryCodes.pop()!);
+    await stepUp.getByRole('button', { name: 'Confirm', exact: true }).click();
     await expect(invite.getByTestId('access-invite-link')).toContainText('/?invite=');
     inviteLink = (await invite.getByTestId('access-invite-link-value').textContent())!.trim();
     await expect(access.getByTestId('access-user-rui.reviewer')).toContainText('Invited');

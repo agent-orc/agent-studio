@@ -102,9 +102,10 @@ export declare class NotificationStackComponent {
 }
 /**
  * The viewport y below which a below-toolbar toast may sit: under the task
- * tab bar (`studio-tabbar`, which carries the toolbar), and under the card's
- * refusal banner and the open override form while they are on screen. Null
- * when no tab bar renders.
+ * header (`task-header`, which carries the task's actions since AGT-5021; the
+ * older `studio-tabbar` still counts), and under the card's refusal banner and
+ * the open override form while they are on screen. A header scrolled out of
+ * view docks the toast at the top. Null when neither bar renders.
  */
 export declare function toolbarDockTop(root: ParentNode, viewportHeight: number): number | null;
 ```
@@ -112,7 +113,7 @@ export declare function toolbarDockTop(root: ParentNode, viewportHeight: number)
 ## components/async-feedback/loading-surface/loading-surface.component.d.ts
 
 ```ts
-export type LoadingSurfaceKind = 'board' | 'task-detail' | 'list';
+export type LoadingSurfaceKind = 'board' | 'task-detail' | 'list' | 'rows';
 /** Skeleton feedback that stays hidden for fast (<200 ms) loads. */
 export declare class LoadingSurfaceComponent {
     readonly kind: import("@angular/core").InputSignal<LoadingSurfaceKind>;
@@ -378,12 +379,14 @@ export declare class EmptyStateComponent {
 ## components/error-dialog/error-dialog.component.d.ts
 
 ```ts
-import { ErrorDialogState } from '../../models/error-dialog.model';
+import { ErrorDialogRefusalOverride, ErrorDialogState } from '../../models/error-dialog.model';
 /**
  * Error overlay used by the global ErrorDialogService. The parent
  * watches `errorDialog.activeError()` and renders this component when
  * an error is present. An expected refusal (AGT-3624) renders its plain
  * sentence and next action, with the raw payload behind Technical details.
+ * A refusal with an override (AGT-5128) offers it in place behind a
+ * one-line written reason; the caller's request answers in plain words.
  */
 export declare class ErrorDialogComponent {
     readonly error: import("@angular/core").InputSignal<ErrorDialogState>;
@@ -394,7 +397,19 @@ export declare class ErrorDialogComponent {
     readonly openCliConfig: import("@angular/core").OutputEmitterRef<void>;
     /** Technical details of a refusal start collapsed. */
     readonly technicalOpen: import("@angular/core").WritableSignal<boolean>;
+    /** AGT-5128: the override of the shown refusal; its form state resets with it. */
+    readonly override: import("@angular/core").Signal<ErrorDialogRefusalOverride | null>;
+    readonly overrideOpen: import("@angular/core").WritableSignal<boolean>;
+    readonly overrideReason: import("@angular/core").WritableSignal<string>;
+    readonly overrideBusy: import("@angular/core").WritableSignal<boolean>;
+    readonly overrideError: import("@angular/core").WritableSignal<string | null>;
+    readonly overrideReasonUsable: import("@angular/core").Signal<boolean>;
+    private readonly injector;
     constructor();
+    openOverride(): void;
+    /** Sends the override once per click; a short reason or a request in flight sends nothing. */
+    submitOverride(event?: Event): Promise<void>;
+    private send;
 }
 ```
 
@@ -592,6 +607,8 @@ export declare class MenuComponent implements OnDestroy {
         y: number;
     } | null>;
     readonly placement: import("@angular/core").InputSignal<MenuPlacement>;
+    /** `start` keeps the panel under the first letter of a trigger that stands inside a text. */
+    readonly alignment: import("@angular/core").InputSignal<"start" | "auto">;
     readonly testIdPrefix: import("@angular/core").InputSignal<string>;
     readonly minWidth: import("@angular/core").InputSignal<number | null>;
     readonly ariaLabel: import("@angular/core").InputSignal<string | null>;
@@ -822,6 +839,8 @@ export interface PaneTabDef {
     readonly emoji?: string;
     /** Numeric badge shown after the label (e.g. evidence count). */
     readonly badge?: number | string | null;
+    /** Keeps the badge's room while its number is not known, so the next tabs do not move when it appears. */
+    readonly badgeSlot?: boolean;
     /** Disables the button but keeps it in the strip. */
     readonly disabled?: boolean;
     /** Stable test hook; falls back to no `data-testid`. */
@@ -840,6 +859,8 @@ export interface PaneTabDef {
     readonly modifier?: string;
 }
 export type PaneTabsVariant = 'header' | 'pill';
+/** What a header strip does with tabs that do not fit: collect them in a menu, or scroll inside itself. */
+export type PaneTabsOverflow = 'menu' | 'scroll';
 /**
  * Shared tab control used by panes that surface multiple sub-views in a
  * single header. Two visual variants:
@@ -871,6 +892,8 @@ export declare class PaneTabsComponent implements AfterViewInit, OnDestroy {
     readonly panelId: import("@angular/core").InputSignal<string>;
     /** Minimum readable width reserved for each inline tab. */
     readonly minimumTabWidth: import("@angular/core").InputSignal<number>;
+    /** Handling of header tabs that do not fit the strip. */
+    readonly overflow: import("@angular/core").InputSignal<PaneTabsOverflow>;
     readonly tabChange: import("@angular/core").OutputEmitterRef<string>;
     readonly overflowOpen: import("@angular/core").WritableSignal<boolean>;
     readonly overflowAnchor: import("@angular/core").WritableSignal<HTMLElement | null>;
@@ -888,6 +911,8 @@ export declare class PaneTabsComponent implements AfterViewInit, OnDestroy {
     ngOnDestroy(): void;
     private scheduleMeasurement;
     private measureTabs;
+    /** Bring the active tab into the scrolling strip without moving any outer scroller. */
+    private revealActiveTab;
     trackTab(_index: number, tab: PaneTabDef): string;
     tabClass(tab: PaneTabDef): Record<string, boolean>;
     onClick(tab: PaneTabDef): void;
@@ -1166,6 +1191,43 @@ export declare class SegmentedControlComponent<T extends string | number = strin
 }
 ```
 
+## components/setting-group/setting-group.component.d.ts
+
+```ts
+/**
+ * AGT-5459: one group of the project settings, a heading and one card below it.
+ * The card holds `<sui-setting-row>` elements with a thin line between them.
+ * An element marked `settingGroupAside` sits at the end of the heading line.
+ */
+export declare class SettingGroupComponent {
+    readonly heading: import("@angular/core").InputSignal<string>;
+    /** One sentence for the whole group; a single setting explains itself in its row. */
+    readonly description: import("@angular/core").InputSignal<string>;
+    readonly headingId: string;
+}
+```
+
+## components/setting-row/setting-row.component.d.ts
+
+```ts
+/**
+ * AGT-5459: one row in the card of a `<sui-setting-group>`. The label and one
+ * muted sentence stand left, the projected control right; below 768 px the
+ * control follows the sentence over the full width. `block` keeps the content
+ * below the label at every width, for tables, code and lists. Text that needs
+ * markup or a live region goes into an element marked `settingHint`.
+ */
+export declare class SettingRowComponent {
+    readonly label: import("@angular/core").InputSignal<string>;
+    readonly hint: import("@angular/core").InputSignal<string>;
+    /** Id of the projected control; the label then names it. */
+    readonly controlId: import("@angular/core").InputSignal<string>;
+    /** Where an inherited value comes from. */
+    readonly source: import("@angular/core").InputSignal<string>;
+    readonly block: import("@angular/core").InputSignal<boolean>;
+}
+```
+
 ## components/sidesheet/sidesheet.component.d.ts
 
 ```ts
@@ -1227,7 +1289,8 @@ export declare const STATUS_TONE_ICONS: Readonly<Record<StatusTone, StudioIconNa
  * tinted from the `--studio-status-*` tokens. The icon is decorative
  * (`aria-hidden`); the label is the accessible text. An optional `detail`
  * becomes a tooltip and makes the indicator focusable so keyboard users can
- * read it too. `compact` drops the tinted chip for dense rows and tables.
+ * read it too. Without `wrap` the label stays on one line; when it is cut off,
+ * the tooltip shows the full text. `compact` drops the tinted chip for dense rows and tables.
  *
  *   <app-status-indicator tone="success" label="Connected" />
  *
@@ -1292,20 +1355,26 @@ export declare class AppTooltipDirective implements OnDestroy {
     readonly appTooltip: import("@angular/core").InputSignal<string | null>;
     readonly appTooltipTestId: import("@angular/core").InputSignal<string | null>;
     readonly appTooltipDelay: import("@angular/core").InputSignal<number>;
+    /** Element whose text the tooltip shows first while that text is cut off. */
+    readonly appTooltipOverflow: import("@angular/core").InputSignal<HTMLElement | null>;
     readonly appTooltipLinks: import("@angular/core").InputSignal<readonly {
         label: string;
         href: string;
     }[]>;
+    private readonly parentHint;
     private readonly host;
     private readonly document;
     private readonly tooltipId;
     private showTimer;
     private hideTimer;
     private overlay;
+    onFocusIn(event: FocusEvent): void;
     scheduleShow(): void;
     onFocusOut(event: FocusEvent): void;
     hide(): void;
     ngOnDestroy(): void;
+    /** Measured on demand, so a label needs no observer to follow its width. */
+    private content;
     private show;
     private readonly position;
     private addDescription;
@@ -1644,6 +1713,28 @@ export interface ErrorDialogRefusal {
     sentence: string;
     /** What the operator can do next. */
     nextAction: string;
+    /** AGT-5128: an override the dialog offers in place, with a written reason. */
+    override?: ErrorDialogRefusalOverride | null;
+}
+/**
+ * AGT-5128: an action that resolves the refusal with a written reason, such
+ * as archiving a card whose delivery is not integrated. The caller owns the
+ * request; the dialog owns the reason field and its feedback.
+ */
+export interface ErrorDialogRefusalOverride {
+    /** Button that opens the reason field, e.g. "Archive anyway". */
+    actionLabel: string;
+    /** Label of the one-line reason field. */
+    reasonPrompt: string;
+    /** Button that sends the override. */
+    submitLabel: string;
+    /** The server's minimum reason length; a shorter trimmed reason sends nothing. */
+    minReasonLength: number;
+    /**
+     * Sends the override with the trimmed reason. Resolves null on success,
+     * which closes the dialog, or one plain sentence explaining the refusal.
+     */
+    submit: (reason: string) => Promise<string | null>;
 }
 export interface ErrorDialogOptions {
     title?: string;
@@ -1686,6 +1777,8 @@ export * from './components/resizable-splitter/resizable-splitter.directive';
 export * from './components/row/row.component';
 export * from './components/section-header/section-header.component';
 export * from './components/segmented-control/segmented-control.component';
+export * from './components/setting-group/setting-group.component';
+export * from './components/setting-row/setting-row.component';
 export * from './components/sidesheet/sidesheet.component';
 export * from './components/status-indicator/status-indicator.component';
 export * from './components/studio-icon/studio-icon.component';

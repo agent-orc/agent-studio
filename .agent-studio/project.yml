@@ -7,8 +7,8 @@ commands:
   prepare: .agent-studio/prepare
   build:
     - dotnet build agent-taskboard.sln --no-restore
-    - bash scripts/check-release-build.sh
     - bash scripts/npm-frontend.sh run build
+    - bash scripts/check-release-build.sh
   test:
     - node tools/studio-op/tools-contract.mjs
     - dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
@@ -18,12 +18,14 @@ commands:
     - dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter Category!=MachineBound
     - dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build --filter Category!=MachineBound
     - bash scripts/npm-frontend.sh run test:ci
+    # AGT-5030: release image record and both k8s overlays (pinned kustomize and kubeconform).
+    - bash deploy/k8s/tests/k8s-package.test.sh
   lint:
     - bash scripts/npm-frontend.sh run lint
     - node scripts/lint-repository.mjs
 testSuites:
   # Base suite (AGT-3966): every merge-window run executes these after
-  # commands.build (solution build, release build check, frontend build); a
+  # commands.build (solution build, frontend build, release build check); a
   # path outside every area selects them alone. Together they must finish
   # within about ten minutes on the run host. How to choose them: see
   # "Base suite" in docs/system/domains/pipeline.md.
@@ -41,29 +43,31 @@ testSuites:
     command: bash scripts/base-product-start.sh
   - id: tools-contract
     category: routine
-    expectedDurationSeconds: 30
+    expectedDurationSeconds: 95
     command: node tools/studio-op/tools-contract.mjs
+  - id: k8s-package
+    category: routine
+    expectedDurationSeconds: 60
+    command: bash deploy/k8s/tests/k8s-package.test.sh
   - id: backend-routine
     category: routine
-    expectedDurationSeconds: 1440
-    # Measured on the gate host, see "Sharded test suites in the gate" in docs/system/domains/pipeline.md.
-    shards: 4
+    expectedDurationSeconds: 600
     command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
   - id: backend-isolated-routine
     category: routine
-    expectedDurationSeconds: 30
+    expectedDurationSeconds: 10
     command: dotnet test backend.Isolated.Tests/OrchestratorApi.Isolated.Tests.csproj --no-build --filter Category!=MachineBound
   - id: runner-routine
     category: routine
-    expectedDurationSeconds: 90
+    expectedDurationSeconds: 420
     command: dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build --filter Category!=MachineBound
   - id: task-server-routine
     category: routine
-    expectedDurationSeconds: 150
+    expectedDurationSeconds: 450
     command: dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter Category!=MachineBound
   - id: orchestrator-engine-routine
     category: routine
-    expectedDurationSeconds: 10
+    expectedDurationSeconds: 35
     command: dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build --filter Category!=MachineBound
   # Coverage runs outside review gates (Dossier test-acceleration B11): the
   # collector made the same backend tests 1.7-2.5x slower on agent-runner-01.
@@ -83,6 +87,28 @@ testSuites:
     category: routine
     expectedDurationSeconds: 360
     command: bash scripts/npm-frontend.sh run test:ci
+  # Nightly suites (AGT-5505): the tests that start real processes, without the
+  # tests that measure durations. Every .NET test project with such tests needs
+  # one (NightlySuiteGuardTests). The nightly run gives them the same memory
+  # reservation as the routine suites; `stages` cannot name them, because their
+  # commands must not appear in `commands`. TestSessionTimeout is the time limit
+  # of a suite: 40 minutes in milliseconds.
+  - id: backend-nightly
+    category: nightly
+    expectedDurationSeconds: 1750
+    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "Category=MachineBound&Measurement!=true" -- RunConfiguration.TestSessionTimeout=2400000
+  - id: runner-nightly
+    category: nightly
+    expectedDurationSeconds: 60
+    command: dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build --filter "Category=MachineBound&Measurement!=true" -- RunConfiguration.TestSessionTimeout=2400000
+  - id: task-server-nightly
+    category: nightly
+    expectedDurationSeconds: 160
+    command: dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter "Category=MachineBound&Measurement!=true" -- RunConfiguration.TestSessionTimeout=2400000
+  - id: operations-server-nightly
+    category: nightly
+    expectedDurationSeconds: 10
+    command: dotnet test operations-server.Tests/OperationsServer.Tests.csproj --no-build --filter "Category=MachineBound&Measurement!=true" -- RunConfiguration.TestSessionTimeout=2400000
   # Readers of the Studio checkout's execution definition. Selected by merge-window-checks.json.
   - id: backend-project-definition
     category: merge-window
@@ -92,6 +118,10 @@ testSuites:
     category: merge-window
     expectedDurationSeconds: 20
     command: dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build --filter "(Category!=MachineBound)&FullyQualifiedName~CoverageRunTests"
+  - id: task-server-route-baseline
+    category: merge-window
+    expectedDurationSeconds: 30
+    command: dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter "FullyQualifiedName~NamingContractRouteBaselineTests|FullyQualifiedName~RequestDelegateGeneratorCoverageTests"
   # Writes coverage/frontend/lcov.info for the scheduled coverage run (AGT-3074).
   - id: frontend-coverage
     category: release
@@ -129,24 +159,29 @@ testSuites:
 stages:
   - id: solution-build
     kind: build
+    parallelGroup: build
     command: dotnet build agent-taskboard.sln --no-restore
-    memory: 1 GiB
-  - id: release-build
-    kind: build
-    command: bash scripts/check-release-build.sh
-    memory: 1 GiB
+    memory: 6 GiB
   - id: frontend-build
     kind: build
+    parallelGroup: build
     command: bash scripts/npm-frontend.sh run build
     memory: 16 GiB
     environment:
       GOMEMLIMIT: 8GiB
+  - id: release-build
+    kind: build
+    parallelGroup: build
+    command: bash scripts/check-release-build.sh
+    memory: 1 GiB
   - id: tools-contract
     kind: test
+    parallelGroup: suites
     command: node tools/studio-op/tools-contract.mjs
     memory: 1 GiB
   - id: backend-tests
     kind: test
+    parallelGroup: suites
     command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
     memory: 16 GiB
     measuredFloor: 4 GiB
@@ -154,6 +189,7 @@ stages:
     measurementGroup: backend-routine
   - id: backend-isolated-tests
     kind: test
+    parallelGroup: suites
     command: dotnet test backend.Isolated.Tests/OrchestratorApi.Isolated.Tests.csproj --no-build --filter Category!=MachineBound
     memory: 16 GiB
     measuredFloor: 4 GiB
@@ -161,6 +197,7 @@ stages:
     measurementGroup: backend-isolated-routine
   - id: runner-tests
     kind: test
+    parallelGroup: suites
     command: dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build --filter Category!=MachineBound
     memory: 16 GiB
     measuredFloor: 4 GiB
@@ -168,6 +205,7 @@ stages:
     measurementGroup: runner-routine
   - id: task-server-tests
     kind: test
+    parallelGroup: suites
     command: dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter Category!=MachineBound
     memory: 16 GiB
     measuredFloor: 4 GiB
@@ -175,6 +213,7 @@ stages:
     measurementGroup: task-server-routine
   - id: orchestrator-engine-tests
     kind: test
+    parallelGroup: suites
     command: dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build --filter Category!=MachineBound
     memory: 16 GiB
     measuredFloor: 4 GiB
@@ -182,14 +221,25 @@ stages:
     measurementGroup: orchestrator-engine-routine
   - id: frontend-tests
     kind: test
+    parallelGroup: suites
     command: bash scripts/npm-frontend.sh run test:ci
+    memory: 12 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: frontend-unit
+  - id: k8s-package-tests
+    kind: test
+    parallelGroup: suites
+    command: bash deploy/k8s/tests/k8s-package.test.sh
     memory: 1 GiB
   - id: frontend-lint
     kind: lint
+    parallelGroup: lint
     command: bash scripts/npm-frontend.sh run lint
     memory: 2 GiB
   - id: repository-lint
     kind: lint
+    parallelGroup: lint
     command: node scripts/lint-repository.mjs
     memory: 1 GiB
 cachePaths:

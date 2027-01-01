@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { api } from '../helpers/api';
 import { createJob } from '../helpers/jobs';
+import { openPane } from '../helpers/task-panes';
 
 interface WatchPath { path: string; name?: string }
 
@@ -38,6 +39,7 @@ test.describe('Detail view — 3-pane layout + Git view', () => {
 
       // Show Git via the toolbar.
       await gitToggle.click();
+      await openPane(page, 'changes');
       await expect(page.getByTestId('pane-git')).toBeVisible();
 
       // Hide the prompt pane.
@@ -46,13 +48,14 @@ test.describe('Detail view — 3-pane layout + Git view', () => {
 
       // Reload — visibility must persist via localStorage.
       await page.reload();
-      await expect(page.getByTestId('pane-protocol')).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('task-header')).toBeVisible({ timeout: 10_000 });
+      await openPane(page, 'changes');
       await expect(page.getByTestId('pane-git')).toBeVisible();
       await expect(page.getByTestId('pane-prompt')).toHaveCount(0);
 
       // Restore prompt for the next user — leaves localStorage in a sane state.
       await page.getByTestId('pane-toggle-prompt').click();
-      await page.getByTestId('pane-toggle-git').click();
+      await openPane(page, 'changes');
     } finally {
       await api(`/api/tasks/${encodeURIComponent(job.id)}?watchPath=${encodeURIComponent(watchPath)}`, { method: 'DELETE' });
     }
@@ -81,7 +84,7 @@ test.describe('Detail view — 3-pane layout + Git view', () => {
       });
 
       // Open the git pane — this triggers the initial load.
-      await page.getByTestId('pane-toggle-git').click();
+      await openPane(page, 'changes');
       await expect(page.getByTestId('pane-git')).toBeVisible();
 
       // Wait for the initial load to complete.
@@ -116,7 +119,7 @@ test.describe('Detail view — 3-pane layout + Git view', () => {
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
       await expect(page.getByTestId('pane-protocol')).toBeVisible({ timeout: 10_000 });
 
-      await page.getByTestId('pane-toggle-git').click();
+      await openPane(page, 'changes');
       await expect(page.getByTestId('pane-git')).toBeVisible();
 
       // Either we get a file count (repo dirty) or "Working tree clean" / "Not a

@@ -1,0 +1,10 @@
+.mention-chip {
+  padding-inline: var(--studio-spacing-1);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius-sm);
+  background: var(--studio-bg-selected);
+  color: var(--studio-accent);
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+.mention-chip:hover { text-decoration: underline; }

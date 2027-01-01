@@ -1,0 +1,77 @@
+<section class="card" aria-labelledby="round-setup-today" data-testid="round-setup-today">
+  <header class="head">
+    <h2 id="round-setup-today">Run of today</h2>
+    @if (started(); as words) { <p class="quiet">{{ words }} A click on a skill opens it below.</p> }
+  </header>
+
+  @if (scale(); as axis) {
+    <div class="axis" aria-hidden="true">
+      <span class="axis__times">
+        @for (tick of axis.ticks; track tick.minute) { <i [style.left.%]="tick.minute / axis.minutes * 100">{{ tick.label }}</i> }
+      </span>
+      <span>Skills</span>
+      <span class="axis__tokens">Tokens</span>
+    </div>
+    <ul class="rows">
+      @for (row of rows(); track row.id) {
+        <li class="row" [attr.data-testid]="'round-setup-run-' + row.id">
+          <a class="who" [attr.href]="row.href">
+            @if (row.picture; as picture) { <img [src]="picture" alt="" width="32" height="32" /> }
+            <span><b>{{ row.name }}</b>@if (row.title) {<small>{{ row.title }}</small>}</span>
+          </a>
+          <div class="time">
+            <span class="track">
+              @if (row.bar; as bar) {
+                <i class="track__bar" [class.track__bar--failed]="row.failure" [style.left.%]="bar.start" [style.width.%]="bar.width"></i>
+              }
+              <small class="track__text" [style.left.%]="row.bar ? row.bar.start + row.bar.width : 0">{{ row.time }}</small>
+            </span>
+            @if (row.spoken) { <span class="quiet time__exact">{{ row.spoken }}</span> }
+            @if (row.failure; as reason) {
+              <p class="reason"><app-status-indicator tone="danger" label="Failed" [compact]="true" /> <span data-testid="round-setup-reason">{{ reason }}</span></p>
+            }
+          </div>
+          <div class="chips">
+            @for (chip of row.chips; track chip.name) {
+              @if (chip.known) {
+                <button type="button" class="chip" [class.chip--open]="chip.name === openSkill()" [attr.data-testid]="'round-setup-chip-' + row.id + '-' + chip.name"
+                        [attr.aria-label]="'Open the skill ' + chip.name" (click)="skillChosen.emit(chip.name)">{{ chip.name }}</button>
+              } @else { <span class="chip chip--plain">{{ chip.name }}</span> }
+            }
+          </div>
+          <span class="tokens">{{ row.tokens }}<span class="tokens__word"> tokens</span></span>
+          <div class="again">
+            @if (row.writes) {
+              <app-status-indicator tone="running" [label]="row.waits ? 'Waits' : 'Writing'" [compact]="true" [testId]="'round-setup-writes-' + row.id" />
+            } @else {
+              <button type="button" class="btn" [attr.data-testid]="'round-setup-again-' + row.id" [appPendingButton]="asked() === row.id" pendingLabel="Starting"
+                      [attr.aria-label]="'Write again: ' + row.name" (click)="writeAgain(row.id, row.name)">Write again</button>
+            }
+            @if (row.again) { <small class="quiet">{{ row.again }}</small> }
+          </div>
+          @if (row.againFailure; as reason) {
+            <p class="answer reason"><app-status-indicator tone="danger" label="Failed again" [compact]="true" /> <span>{{ reason }}</span></p>
+          }
+          @if (refused(); as refusal) {
+            @if (refusal.instanceId === row.id) { <p class="answer problem" role="alert" data-testid="round-setup-refused">{{ refusal.sentence }}</p> }
+          }
+        </li>
+      }
+    </ul>
+  } @else if (setup.runs().state === 'ready') {
+    <p class="empty" data-testid="round-setup-no-run">Nobody has written today yet.</p>
+  } @else {
+    <app-setup-part-note [state]="setup.runs().state" (retry)="setup.retry('runs')" />
+  }
+</section>
+
+@if (over(); as run) {
+  <app-dialog title="Weekly budget too low" size="sm" testid="round-setup-over" (closeRequest)="over.set(null)" (backdropClick)="over.set(null)">
+    <p class="over">{{ run.who }} needs about {{ run.needed }} tokens to write again. {{ run.left }} are left this week.
+      This run could exceed the budget by {{ run.extra }} tokens.</p>
+    <div footer class="over__actions">
+      <button type="button" class="btn btn--ghost" data-testid="round-setup-over-cancel" (click)="over.set(null)">Cancel</button>
+      <button type="button" class="btn btn--primary" data-testid="round-setup-over-allow" (click)="writeAgain(run.instanceId, run.who, true)">Exceed budget once</button>
+    </div>
+  </app-dialog>
+}

@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using AgentStudio.OrchestrationDecisions;
 using System.Diagnostics;
 using System.Text;
@@ -265,6 +266,8 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
     /// </summary>
     internal const string AspectInfraCrashReasonPrefix = "aspect-verdict infra crash: ";
 
+    private readonly StudioDecisionStore? _decisionRecords;
+
     public ReviewDecisionOrchestrator(
         TaskScannerService scanner,
         TaskStateMachine stateMachine,
@@ -308,7 +311,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         ReportContentReviewService? reportReview = null,
         AgentStudio.Quota.WorkspaceQuotaService? workspaceQuota = null,
         V1ReviewExecutorRegistry? blockerExecutors = null,
-        IHttpClientFactory? blockerHttpClients = null)
+        IHttpClientFactory? blockerHttpClients = null, StudioDecisionStore? decisionRecords = null)
     {
         _scanner = scanner;
         _stateMachine = stateMachine;
@@ -353,6 +356,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         _workspaceQuota = workspaceQuota;
         _blockerExecutors = blockerExecutors;
         _blockerHttpClients = blockerHttpClients;
+        _decisionRecords = decisionRecords;
         _reportReview = reportReview
             ?? new ReportContentReviewService(aspectRunner, configuration, projectSettings, attemptAuthority,
                 pipelineLog: pipelineLog);
@@ -371,11 +375,12 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
     }
 
     private async Task<(string Response, StepModelUsage Usage, string Cli)> RunReviewDecisionAsync(
-        string prompt, TaskInfo task, string project, CancellationToken ct)
+        string prompt, TaskInfo task, string project, CancellationToken ct, string? promptTemplate = null)
     {
         var settings = PipelineTypeSettings.ForTask(_projectSettings?.Get(project), task);
         var step = PipelineCatalogue.FindStep(PipelineCatalogue.OrchestratorDecisionStepId)!;
         var (route, source) = PipelineStepModelDefaults.ResolveRoute(settings, step, _configuration);
+        var versionRun = StartReviewRunVersions(project, task.Id, promptTemplate, route.CliType, route.Model, route.ThinkingLevel);
         const string usageSource = AgentStudio.AdHoc.AdHocUsageSources.ReviewDecision;
         var request = new CliOneShotRequest(route.CliType, route.Model, prompt)
         {
@@ -423,7 +428,17 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             _usage, usageSource, route.Model, callUsage, sw.ElapsedMilliseconds,
             ok, cliType: cli, project: project, jobId: task.Id, thinkingLevel: route.ThinkingLevel);
         RecordRateLimitedCall();
-        return (response, StepModelUsage.From(callUsage, route.Model, route.ThinkingLevel, source), cli);
+        if (versionRun is not null && callUsage?.Model is { Length: > 0 } usedModel)
+            try
+            {
+                _decisionRecords!.AddRunVersions(versionRun, [StudioVersionIdentity.Model(cli, usedModel,
+                    callUsage.ThinkingLevel ?? route.ThinkingLevel)]);
+            }
+            catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
+            {
+                _logger.LogWarning(ex, "Review decision run model could not be stored for {Project}/{JobId}", project, task.Id);
+            }
+        return (response, StepModelUsage.From(callUsage, route.Model, route.ThinkingLevel, source) with { VersionRun = versionRun }, cli);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -1130,6 +1145,23 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         }
     }
 
+    private static ReviewDecisionRecord? LatestBackfillDecision(
+        string workspace, TaskInfo job,
+        Dictionary<string, IReadOnlyDictionary<string, ReviewDecisionRecord>> decisionsByProject)
+    {
+        if (!decisionsByProject.TryGetValue(job.ProjectName, out var latest))
+        {
+            try { latest = ReviewDecisionLog.ReadLatestByJob(workspace, job.ProjectName); }
+            catch (Exception ex)
+            {
+                SilentCatch.Note(ex, "ReviewDecisionOrchestrator: backfill journal unavailable");
+                latest = new Dictionary<string, ReviewDecisionRecord>();
+            }
+            decisionsByProject[job.ProjectName] = latest;
+        }
+        return latest.GetValueOrDefault(job.Id);
+    }
+
     /// <summary>
     /// One-shot boot-sweep backfill for the "concern tags bleiben kleben" bug.
     /// Scans <c>4-auto-review</c> and <c>5-human-review</c> and, for every card
@@ -1150,7 +1182,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             return;
         }
 
-        var decisionsByProject = new Dictionary<string, IReadOnlyList<ReviewDecisionRecord>>(StringComparer.OrdinalIgnoreCase);
+        var decisionsByProject = new Dictionary<string, IReadOnlyDictionary<string, ReviewDecisionRecord>>(StringComparer.OrdinalIgnoreCase);
         var cleaned = 0;
 
         foreach (var job in jobs)
@@ -1160,18 +1192,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             if (job.Tags.Count == 0 || !job.Tags.Any(TagDriftRule.IsAspectConcernTag)) continue;
             if (string.IsNullOrWhiteSpace(job.ProjectName)) continue;
 
-            if (!decisionsByProject.TryGetValue(job.ProjectName, out var records))
-            {
-                try { records = ReviewDecisionLog.ReadAll(workspace, job.ProjectName); }
-                catch { records = Array.Empty<ReviewDecisionRecord>(); }
-                decisionsByProject[job.ProjectName] = records;
-            }
-
-            ReviewDecisionRecord? latest = null;
-            for (var i = records.Count - 1; i >= 0; i--)
-            {
-                if (records[i].JobId == job.Id) { latest = records[i]; break; }
-            }
+            var latest = LatestBackfillDecision(workspace, job, decisionsByProject);
 
             // AC2 gate: only touch cards the orchestrator accepted, with no
             // active outcome issue. accept-with-concerns is preserved because we
@@ -1220,7 +1241,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             return;
         }
 
-        var decisionsByProject = new Dictionary<string, IReadOnlyList<ReviewDecisionRecord>>(StringComparer.OrdinalIgnoreCase);
+        var decisionsByProject = new Dictionary<string, IReadOnlyDictionary<string, ReviewDecisionRecord>>(StringComparer.OrdinalIgnoreCase);
         var cleaned = 0;
 
         foreach (var job in jobs)
@@ -1236,18 +1257,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             var accepted = job.State == TaskStates.Completed;
             if (!accepted)
             {
-                if (!decisionsByProject.TryGetValue(job.ProjectName, out var records))
-                {
-                    try { records = ReviewDecisionLog.ReadAll(workspace, job.ProjectName); }
-                    catch { records = Array.Empty<ReviewDecisionRecord>(); }
-                    decisionsByProject[job.ProjectName] = records;
-                }
-
-                ReviewDecisionRecord? latest = null;
-                for (var i = records.Count - 1; i >= 0; i--)
-                {
-                    if (records[i].JobId == job.Id) { latest = records[i]; break; }
-                }
+                var latest = LatestBackfillDecision(workspace, job, decisionsByProject);
                 accepted = latest?.Kind == ReviewDecisionKind.AcceptAsDone;
             }
             if (!accepted) continue;
@@ -1503,7 +1513,8 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         string cli;
         try
         {
-            (response, decisionUsage, cli) = await RunReviewDecisionAsync(prompt, pending.Job, entry.Name, ct);
+            (response, decisionUsage, cli) = await RunReviewDecisionAsync(prompt, pending.Job, entry.Name, ct,
+                "orchestrator-review-decision.md");
         }
         catch (Exception ex)
         {
@@ -1566,6 +1577,9 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             : entry.RepositoryPath;
         var stored = ConceptWorkbenchStore.Read(current.FolderPath);
         ConceptWorkbenchReview review;
+        // Only a review that read the placed Dossier is a concept review result. A missing
+        // placement record or an unavailable repository is a real failure and escalates.
+        var reviewed = false;
         if (stored is null)
         {
             review = new ConceptWorkbenchReview(
@@ -1584,6 +1598,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
                 repositoryRoot,
                 stored.RepoRelativeDirectory,
                 current.Key ?? current.Id);
+            reviewed = true;
         }
 
         var projectSettings = _projectSettings?.Get(entry.Name);
@@ -1593,30 +1608,53 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             ProjectPipelineOrder.Apply(PipelineCatalogue.Concept, settings),
             entry.Name,
             current.Id);
-        ConceptSightReviewHandoff.Record(_pipelineLog, _chatLog, _logger, current, review, stored);
-        if (review.IsComplete)
+        ConceptSightReviewHandoff.Record(_pipelineLog, _chatLog, _logger, current, review, stored,
+            awaitReviewWithGaps: reviewed);
+        if (review.IsComplete || reviewed)
             _scanner.InvalidateCache(changedPath: SteerPendingMarker.PathFor(current.FolderPath));
 
-        if (!review.IsComplete)
+        if (!review.IsComplete && !reviewed)
         {
             _pipelineLog?.Complete(
                 current.FolderPath,
                 pendingStepReason: "Concept review failed: " + review.Summary);
-            var reason = HumanReviewEscalation.FormatReason(
-                HumanReviewEscalationCategories.AutoReviewEscalation,
-                "Concept review failed: " + review.Summary);
             _chatLog.AppendSupervisor(
                 current,
                 "escalate",
-                $"Concept review found an incomplete or uncontained Dossier. {review.Summary} Promoted to {TaskStates.Escalated}.");
+                $"Concept review could not read the Dossier. {review.Summary} Promoted to {TaskStates.Escalated}.");
             var failedMove = GuardedMoveJob(
                 current.Id, TaskStates.Escalated, entry.Path,
-                transitionCause: LaneChangeCauses.Escalated, transitionDetail: "concept-review-failed");
+                transitionCause: LaneChangeCauses.Escalated, transitionDetail: "concept-review-failed",
+                reason: HumanReviewEscalation.FormatReason(
+                    HumanReviewEscalationCategories.AutoReviewEscalation,
+                    "Concept review failed: " + review.Summary));
             if (failedMove.Status != MoveJobStatus.Success)
             {
                 _logger.LogWarning(
                     "Concept review could not move {Project}/{JobId} to Escalated: {Status} {Message}",
                     entry.Name, current.Id, failedMove.Status, failedMove.Message);
+            }
+            return Task.CompletedTask;
+        }
+
+        // AGT-5018 (owner decision E3): a concept review result never escalates. A review
+        // with gaps waits in Human review with its findings on the sight-review marker,
+        // where the owner sends a follow-up round or accepts the concept.
+        if (!review.IsComplete)
+        {
+            _chatLog.AppendSupervisor(
+                current,
+                "concept-review",
+                $"Concept review found an incomplete or uncontained Dossier. {review.Summary} The concept waits in {TaskStates.HumanReview} for its concept review.");
+            var gapsMove = GuardedMoveJob(
+                current.Id, TaskStates.HumanReview, entry.Path,
+                transitionCause: LaneChangeCauses.ReviewVerdict, transitionDetail: "concept-review-gaps",
+                reason: "Concept review found gaps: " + review.Summary);
+            if (gapsMove.Status != MoveJobStatus.Success)
+            {
+                _logger.LogWarning(
+                    "Concept review could not move {Project}/{JobId} to concept review: {Status} {Message}",
+                    entry.Name, current.Id, gapsMove.Status, gapsMove.Message);
             }
             return Task.CompletedTask;
         }
@@ -1824,7 +1862,8 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             var prompt = BuildNoCompletionSignalPrompt(entry, pending, workspace);
             try
             {
-                var (response, usage, cli) = await RunReviewDecisionAsync(prompt, pending.Job, entry.Name, ct);
+                var (response, usage, cli) = await RunReviewDecisionAsync(prompt, pending.Job, entry.Name, ct,
+                    "orchestrator-no-completion-signal.md");
                 using var decisionScope = DecisionModelContext.Use(usage);
 
                 var verdict = ReviewDecisionParsing.ParseDecision(response);
@@ -2461,6 +2500,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         {
             ResultsInventory = resultsInventory,
             ChangedPaths = changedPaths,
+            RepositoryPath = string.IsNullOrWhiteSpace(entry.RepositoryPath) ? entry.RootPath : entry.RepositoryPath,
             CardMode = cardMode,
             AcceptanceScope = RequirementAcceptanceScope.Describe(
                 current.AcceptanceScope,
@@ -2685,8 +2725,8 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             var action = applied?.State == TaskStates.Ready
                 ? AgentStudio.OrchestrationDecisions.TransitionAction.ReturnToReady
                 : AgentStudio.OrchestrationDecisions.TransitionAction.Escalate;
-            var reason = ReviewDecisionLog.ReadAll(workspace, entry.Name)
-                .LastOrDefault(record => record.JobId == current.Id)?.Reason
+            var reason = ReviewDecisionLog.ReadLatestByJob(workspace, entry.Name)
+                .GetValueOrDefault(current.Id)?.Reason
                 ?? buildGateResult?.Reason ?? string.Empty;
             _orchestration.RecordMonolithDecision(run.RunId, action.ToString(), reason);
         }
@@ -2711,7 +2751,8 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             .Where(id => PipelineStepConfigResolver.ShouldRun(settings, $"aspect-{id}", conditionContext)
                 && (!string.Equals(id, "visual-review", StringComparison.OrdinalIgnoreCase)
                     || changedPaths is null
-                    || VisualReviewEvidence.IsFrontendVisualChange(changedPaths)))
+                    || VisualReviewEvidence.IsFrontendVisualChange(changedPaths)
+                    || LocalVisualScreenshotEvidence.ReadDesign(current.FolderPath) is not null))
             .ToList();
         var scopedReview = PlanLocalScopedReview(current, entry, enabledAspects, projectSettings);
         enabledAspects = scopedReview.RunAspects.ToList();
@@ -2805,6 +2846,49 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             var merged = report.Verdicts.Concat(scopedReview.CarriedVerdicts).ToArray();
             report = AspectRunReport.From(merged);
             RecordLocalCarriedAspects(current.FolderPath, scopedReview);
+        }
+
+        if (_aspectRunner.DesignDecisions is not null && _git is not null && aspectSubject.Sha is { } designSha)
+        {
+            string? CurrentRevision() => FindLiveGateTask(current.Id, entry) is { State: TaskStates.AutoReview } live
+                && ResolveBuildTestGateSubject(live, entry.Path) == aspectSubject ? designSha : null;
+
+            var repository = _git.ResolveRepoRoot(current);
+            var integrationRef = TaskIntegrationBranch.Resolve(
+                current, _projectSettings?.Get(entry.Name)?.IntegrationBranch ?? "develop");
+            var baseRef = repository is null ? null : _git.ResolveIntegrationBranch(repository, integrationRef);
+            var ruleChange = await _aspectRunner.DecideRuleChangesAsync(
+                current, designSha, repository, baseRef, changedPaths, _git, CurrentRevision, ct);
+            var verdicts = new List<AspectVerdict>(report.Verdicts.Count);
+            foreach (var verdict in report.Verdicts)
+                verdicts.Add(await _aspectRunner.DecideVisualConcernsAsync(
+                    current, designSha, repository, verdict, CurrentRevision, ct));
+            if (CurrentRevision() is null) return;
+
+            var designBlock = verdicts.Any(verdict => verdict.Aspect == "visual-review" && verdict.Status == AspectStatus.Block)
+                && report.Verdicts.Any(verdict => verdict.Aspect == "visual-review" && verdict.Status == AspectStatus.Concerns);
+            if (ruleChange is { Choice: DesignReviewDecisions.ChangesRequired } && DesignReviewDecisions.Blocks(ruleChange))
+            {
+                verdicts.Add(new AspectVerdict(DesignReviewDecisions.RuleChange, AspectStatus.Block,
+                    $"Design decision {ruleChange.Id} requires changes.", ruleChange.Reasons ?? "", null)
+                {
+                    EvidenceChecked = DesignReviewDecisions.DirectoryPath,
+                    Missing = ruleChange.Reasons,
+                });
+                designBlock = true;
+            }
+            report = AspectRunReport.From(verdicts);
+            if (designBlock && !report.HasInfraFailure)
+            {
+                var loopBreak = MonolithTransitionAdapter.ReissueLoopBreakerEvaluate(
+                    CountReissuesInCurrentChain(ReviewDecisionLog.ReadAll(workspace, entry.Name), current.Id),
+                    ConfiguredMaxReissues(entry.Name), emptyFollowupDiff: false, stateAcceptable: false);
+                if (loopBreak.Action == ReissueLoopBreaker.LoopBreakAction.Escalate)
+                    EscalateOnLoopBreak(workspace, entry, current, report, loopBreak, repeatedBlock: null);
+                else
+                    await ReissueOnBlockAsync(workspace, entry, pending, current, report, repeatedBlock: null, ct);
+                return;
+            }
         }
 
         if (ReviewConcernRoundStore.Read(current.FolderPath) is { StillOpen: true } usedConcernRound)
@@ -3673,7 +3757,8 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             task.CreationSource == "review-budget-follow-up"
             && string.Equals(task.Title, title, StringComparison.Ordinal));
         var findings = string.Join("\n\n", report.Verdicts
-            .Where(verdict => verdict.Status != AspectStatus.Pass)
+            .Where(verdict => verdict.Status != AspectStatus.Pass
+                && !ReviewContentClaimPolicy.IsRefuted(verdict.ReviewClassification))
             .Select(verdict => $"### {verdict.Aspect}: {verdict.Summary}\n\n{verdict.Body}"));
         if (created is null)
         {
@@ -7144,14 +7229,22 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
     internal static string BuildTestGateFailureIdentity(BuildTestGateResult result)
         => $"attempt={result.AttemptChainId ?? "missing"};subject={result.ExpectedSha ?? "missing"};gate={result.GateId};fingerprint={result.FailureFingerprint ?? "missing"}";
 
-    private static string BuildBuildTestGateFollowUp(
+    /// <summary>
+    /// A known failed declared stage names its own command; without one the
+    /// follow-up keeps the Studio build commands (REV-5).
+    /// </summary>
+    internal static string BuildBuildTestGateFollowUp(
         BuildTestGateResult result,
         AgentStudio.OrchestrationDecisions.CouncilReviewReaction? councilReaction = null)
     {
-        var commands = result.RanFrontendBuild
+        var failedStage = FailedGateStage.From(result);
+        var commands = failedStage is not null
+            ? "that command"
+            : result.RanFrontendBuild
             ? "`dotnet build backend/OrchestratorApi.csproj` and `npm run build` from `frontend/`"
             : "`dotnet build backend/OrchestratorApi.csproj`";
         var buildFollowUp = "Auto-review re-opened this task because the deterministic build/test gate failed. " +
+            (failedStage?.Sentence ?? "") +
             "Do not rely on the previous self-reported Success. Fix only the current task diff, " +
             $"run {commands}, and end with [[TASK_DONE]] once the gate is green.\n\n" +
             "Truncated build/test output:\n" +
@@ -7691,22 +7784,12 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         if (DateTime.UtcNow - lastWriteUtc < TimeSpan.FromMinutes(graceMinutes))
             return null;
 
-        IReadOnlyList<ReviewDecisionRecord> records;
-        try { records = ReviewDecisionLog.ReadAll(workspace, project); }
+        ReviewDecisionRecord? latest;
+        try { latest = ReviewDecisionLog.ReadLatestByJob(workspace, project).GetValueOrDefault(info.Id); }
         catch { return null; }
 
-        ReviewDecisionRecord? latest = null;
-        var currentEpoch = OperatorReviewRequeueService.ReadEpoch(info.FolderPath);
-        for (var i = records.Count - 1; i >= 0; i--)
-        {
-            if (records[i].JobId == info.Id
-                && IsInAttemptEpoch(records[i], currentEpoch))
-            {
-                latest = records[i];
-                break;
-            }
-        }
-        if (latest == null) return null;
+        if (latest is null || !IsInAttemptEpoch(latest, OperatorReviewRequeueService.ReadEpoch(info.FolderPath)))
+            return null;
 
         // Operator authority (AGT-2260): a verdict recorded BEFORE the card's
         // current review-cycle epoch has already had its move - and someone
@@ -8092,6 +8175,28 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             movedFolderPath);
     }
 
+    /// <summary>
+    /// AGT-4975: a review decision call stores the versions it knows when it starts. The
+    /// returned run id travels with the decision model scope into the decision record.
+    /// </summary>
+    private string? StartReviewRunVersions(string project, string job, string? template, string? cli, string? model,
+        string? thinking)
+    {
+        if (_decisionRecords?.Capture is not { } capture) return null;
+        var run = StudioRunIds.Review(project, job, Guid.NewGuid().ToString("N"));
+        var now = DateTime.UtcNow;
+        try
+        {
+            _decisionRecords.StartRun(run, capture.Run(project, template, cli, model, thinking, now), now);
+            return run;
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
+        {
+            _logger.LogWarning(ex, "Review decision run versions could not be stored for {Project}/{JobId}", project, job);
+            return null;
+        }
+    }
+
     private string BuildPrompt(WatchPathEntry entry, PendingDecision pending, string workspace)
     {
         var (taskBody, recentLog) = LoadTaskContext(pending);
@@ -8136,7 +8241,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             AttemptEpoch = record.AttemptEpoch
                 ?? OperatorReviewRequeueService.ReadEpoch(epochFolder),
         };
-        ReviewDecisionLog.Append(workspace, record);
+        ReviewDecisionLog.Append(workspace, record, _decisionRecords);
         var result = _workspaceArtifactCommits?.TryCommitRunBoundary(
             workspace,
             record.JobId,

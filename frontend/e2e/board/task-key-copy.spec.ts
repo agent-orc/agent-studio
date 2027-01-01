@@ -1,6 +1,8 @@
+import { checkStudioHint } from '../helpers/studio-hint';
 import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
 import path from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT = 'Task key copy';
 const WATCH_PATH = '/fixtures/task-key-copy';
@@ -19,6 +21,7 @@ const task = {
   key: TASK_KEY,
   displayKey: TASK_KEY,
   title: TITLE,
+  waitingReason: 'Waiting for an available runner.',
   state: '2-ready',
   order: 1,
   agent: 'codex',
@@ -72,6 +75,7 @@ async function installRoutes(page: Page): Promise<void> {
         archive: [],
       });
     }
+    if (normalizedPath.endsWith('/workbenches')) return json(route, { items: [] });
     if (normalizedPath.endsWith('/artifacts')) {
       return json(route, { jobId: JOB_ID, files: [] });
     }
@@ -111,6 +115,31 @@ async function installRoutes(page: Page): Promise<void> {
         error: null,
       });
     }
+    if (normalizedPath === `/api/tasks/${JOB_ID}/core`) {
+      return json(route, {
+        ...task, projectId: PROJECT, kind: 'task', taskType: 'chore', lane: task.state, mode: 'coding',
+        state: 'ready', order: 1, released: false, coreVersion: '1', runtimeVersion: '1',
+        pins: { modelExplicit: false, thinkingLevelExplicit: false, allowWebAccess: false, noBranchExpected: false },
+        actions: { canEdit: true, canMove: true, canDelete: true, canContinue: true },
+        blocking: { dependencyBlocked: false, dependencyState: 'ready', dependencies: [], dependsOn: [], blockedBy: [] },
+        runtime: { location: 'none', leaseState: 'none' },
+        statusSummary: { state: 'missing', originalBytes: 0 },
+        prompt: { state: 'ready', text: 'Fixture brief.', originalBytes: 14 },
+        timeline: { state: 'missing', events: [], originalBytes: 0 },
+      });
+    }
+    if (normalizedPath.startsWith(`/api/tasks/${JOB_ID}/details/`)) {
+      const resource = normalizedPath.slice(normalizedPath.lastIndexOf('/') + 1);
+      const facts: Record<string, unknown> = {
+        overview: task,
+        documents: { name: url.searchParams.get('name'), markdown: 'Task key copy fixture.', summaryState: null },
+        review: { reviewProjection: null, evidence: [] },
+        skills: { receipts: [], unreadable: [] },
+      };
+      const data = facts[resource] ?? {};
+      return json(route, { id: JOB_ID, taskKey: task.taskKey, projectId: PROJECT, attemptId: null,
+        coreVersion: '1', resource, version: '1', computedAt: task.createdAt, state: 'ready', data, reason: null });
+    }
     const detailId = /^\/api\/v1\/projects\/[^/]+\/tasks\/([^/]+)$/.exec(normalizedPath)?.[1];
     if (detailId && [JOB_ID, TASK_KEY].includes(detailId)) {
       return json(route, {
@@ -140,6 +169,7 @@ async function installRoutes(page: Page): Promise<void> {
     if (url.pathname.startsWith('/api/cli/')) return json(route, { snapshots: [], sessions: [] });
     return json(route, []);
   });
+  await stubMockedStudioSession(page, { auth: false });
 }
 
 test.describe('Task key click-to-copy', () => {
@@ -164,12 +194,12 @@ test.describe('Task key click-to-copy', () => {
     await setTheme(page, 'light');
 
     const cardKey = card.getByTestId('task-card-key');
-    await expect(cardKey).toHaveAttribute('title', 'Click to copy');
+    await checkStudioHint(cardKey, 'Click to copy', 'card');
     await cardKey.click();
 
     await expect(card.getByTestId('task-card-key-copy-feedback')).toHaveText('✓ Copied');
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(TASK_KEY);
-    await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first()).toBeVisible();
+    await expect(page.locator('[data-testid="studio-board"]').first()).toBeVisible();
     const boardScreenshot = screenshotPath(testInfo, 'task-key-copy-board-feedback-light.png');
     await card.screenshot({ path: boardScreenshot });
     await testInfo.attach('task-key-copy-board-feedback-light.png', {
@@ -181,12 +211,12 @@ test.describe('Task key click-to-copy', () => {
     await expect(page.getByTestId('studio-task')).toBeVisible({ timeout: 15_000 });
     await setTheme(page, 'dark');
 
-    const detailHeader = page.getByTestId('overview-title-block');
-    const detailKey = detailHeader.getByTestId('overview-title-key');
-    await expect(detailKey).toHaveAttribute('title', 'Click to copy');
+    const detailHeader = page.getByTestId('task-header');
+    const detailKey = detailHeader.getByRole('button', { name: 'Copy task key ' + TASK_KEY });
 
+    await expect(detailKey).toBeVisible();
+    await checkStudioHint(page.getByTestId('card-waiting-reason'), task.waitingReason, 'waiting-card');
     await detailKey.click();
-
     await expect(detailKey).toContainText('Copied', { timeout: 1_500 });
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(TASK_KEY);
     await expect(page.getByTestId('studio-task')).toBeVisible();

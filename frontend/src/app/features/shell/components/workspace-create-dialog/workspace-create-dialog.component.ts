@@ -4,7 +4,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { DialogComponent } from '@studio/ui/components/dialog/dialog.component';
 import { TaskService } from '../../../../services/task.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
-import { WorkspaceManagerService } from '../../state/workspace-manager.service';
+import { WorkspaceManagerService } from '../../../../core/workspace/workspace-manager.service';
 
 /**
  * Modal form for "+ Add workspace". Mounted once at the shell behind a

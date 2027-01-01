@@ -71,7 +71,12 @@ public sealed record PromptEnrichmentBlock
 
 public sealed record PromptRuleReceipt(
     string Id, string? Version, string Source, string SourcePath, string? DigestSha256,
-    string Decision, string Reason);
+    string Decision, string Reason)
+{
+    /// <summary>The data-repository file version of a project rule file (AGT-4983); null for other sources.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? FileVersion { get; init; }
+}
 
 public sealed record PromptRuleWarning(string Code, string SourcePath, string Message);
 

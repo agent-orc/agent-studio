@@ -68,8 +68,10 @@ public static class ProjectAccessAuthorization
     /// (the persisted board).
     /// </summary>
     public static bool ShowsProject(HttpContext context, string? projectName, ProjectRegistry registry)
-        => context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
-           || Allows(human.User, projectName, registry);
+        => ShowsProject((AccessViewer)context, projectName, registry);
+
+    internal static bool ShowsProject(AccessViewer viewer, string? projectName, ProjectRegistry registry)
+        => viewer.Human is not { } human || Allows(human.User, projectName, registry);
 
     /// <summary>
     /// Membership guard for body-addressed task-set mutations (reorder,
@@ -86,9 +88,11 @@ public static class ProjectAccessAuthorization
         HttpContext context,
         IEnumerable<string?> taskProjects,
         ProjectRegistry? registry = null)
+        => AllowsTasks((AccessViewer)context, taskProjects, registry);
+
+    private static bool AllowsTasks(AccessViewer viewer, IEnumerable<string?> taskProjects, ProjectRegistry? registry)
     {
-        if (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human)
-            return true;
+        if (viewer.Human is not { } human) return true;
         var user = human.User;
         if (HasUnrestrictedProjectAccess(user)) return true;
         foreach (var project in taskProjects)
@@ -111,9 +115,12 @@ public static class ProjectAccessAuthorization
         IEnumerable<string?> taskProjects,
         string permission,
         ProjectRegistry? registry = null)
+        => AllowsTasks((AccessViewer)context, taskProjects, permission, registry);
+
+    internal static bool AllowsTasks(AccessViewer viewer, IEnumerable<string?> taskProjects, string permission,
+        ProjectRegistry? registry = null)
     {
-        if (context.Items[AccessSecurityMiddleware.RequestAccessItem] is not RequestAccess access)
-            return AllowsTasks(context, taskProjects, registry);
+        if (viewer.Access is not { } access) return AllowsTasks(viewer, taskProjects, registry);
         foreach (var project in taskProjects)
             if (!access.AllowsProject(permission, project)) return false;
         return true;
@@ -137,9 +144,12 @@ public static class ProjectAccessAuthorization
     /// and the local profile without a principal is the local operator.
     /// </summary>
     public static bool HasOperatorAuthority(HttpContext context)
-        => context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
+        => HasOperatorAuthority((AccessViewer)context);
+
+    private static bool HasOperatorAuthority(AccessViewer viewer)
+        => viewer.Access is { } access
             ? access.HasOperatorAuthority
-            : context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
+            : viewer.Human is not { } human
               || human.User.Role is StudioRoles.Owner or StudioRoles.Operator;
 
     /// <summary>
@@ -152,9 +162,12 @@ public static class ProjectAccessAuthorization
     /// profile) the operator authority fallback decides.
     /// </summary>
     public static bool HoldsCardOverride(HttpContext context, string? project)
-        => context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
+        => HoldsCardOverride((AccessViewer)context, project);
+
+    internal static bool HoldsCardOverride(AccessViewer viewer, string? project)
+        => viewer.Access is { } access
             ? access.HoldsInProject(IamPermissions.ProjectCardsOverride, project)
-            : HasOperatorAuthority(context);
+            : HasOperatorAuthority(viewer);
 
     /// <summary>
     /// The role a decision card's <c>role:</c> or <c>owner</c> decider is

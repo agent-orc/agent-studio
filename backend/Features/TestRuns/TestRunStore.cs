@@ -36,6 +36,9 @@ public sealed class TestRunStore
             var file = Read(projectId);
             if (file.Runs.Any(item => string.Equals(item.Id, run.Id, StringComparison.OrdinalIgnoreCase)))
                 throw new TestRunValidationException($"Test run '{run.Id}' already exists.");
+            // Assign the default from the same snapshot that receives the new run.
+            if (run.PlannedOrder == 0)
+                run = run with { PlannedOrder = file.Runs.Count == 0 ? 1 : file.Runs.Max(item => item.PlannedOrder) + 1 };
             file.Runs.Add(run);
             Write(projectId, file);
             return run;

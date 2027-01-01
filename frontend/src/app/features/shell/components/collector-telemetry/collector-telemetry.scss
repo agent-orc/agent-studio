@@ -1,0 +1,71 @@
+@use '../../../../../styles/mixins' as m;
+
+@include m.action-buttons;
+
+.collector-telemetry,
+.collector-telemetry__section {
+  display: grid;
+  gap: var(--studio-spacing-2);
+}
+
+.collector-telemetry {
+  padding-block: var(--studio-spacing-4);
+  border-bottom: 1px solid var(--studio-border);
+  font-variant-numeric: tabular-nums;
+}
+
+.collector-telemetry h3,
+.collector-telemetry h4,
+.collector-telemetry p {
+  margin: var(--studio-spacing-0);
+}
+
+.collector-telemetry__section {
+  padding-block: var(--studio-spacing-2);
+}
+
+.collector-telemetry__actions,
+.collector-telemetry__row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+}
+
+.collector-telemetry__row {
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+  padding-block: var(--studio-spacing-2);
+  border-bottom: 1px solid var(--studio-border);
+}
+
+.collector-telemetry__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  align-items: end;
+  gap: var(--studio-spacing-2);
+}
+
+.collector-telemetry > header {
+  justify-content: space-between;
+}
+
+.collector-telemetry__fields button,
+.collector-telemetry__section > button {
+  justify-self: start;
+}
+
+.collector-telemetry a {
+  color: var(--studio-link-ink);
+}
+
+.collector-telemetry input,
+.collector-telemetry select {
+  @include m.form-control('sm');
+
+  width: 100%;
+}
+
+.collector-telemetry label {
+  @include m.form-field;
+}

@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Formats.Tar;
 using AgentStudio.Secrets;
 using AgentStudio.Pipeline;
+using AgentStudio.StudioData;
+using AgentStudio.TaskServer.Contracts.GitHubApp;
 
 namespace AgentStudio.Management;
 
@@ -83,6 +85,9 @@ public sealed class BackupCollector(BackupCatalog catalog, BackupWritePause paus
                         var source = options.Sources.Single(source => source.Name == declared.Name);
                         RequireSourceDirectory(source);
                         var symlinksBefore = stats.Symlinks;
+                        var dataHead = $"{StudioDataGit.RelativeRoot}/.git/HEAD";
+                        var hasStudioData = source.Name == BackupOptions.WorkspaceSource &&
+                            File.Exists(Path.Combine(source.Path, dataHead));
                         var checkouts = source.Projects ? CheckoutRoots(source.Path) : [];
                         var roots = new List<string> { source.Path };
                         if (source.Projects)
@@ -92,6 +97,8 @@ public sealed class BackupCollector(BackupCatalog catalog, BackupWritePause paus
                         foreach (var root in roots)
                             Walk(writer, request, source, root, checkouts, contents, stats, ReleaseWhenOverdue, cancellationToken);
                         RequireSourceDirectory(source);
+                        if (hasStudioData && !contents.Any(entry => entry.Path == $"{source.Name}/{dataHead}"))
+                            throw new BackupException("backup-studio-data-missing", "The Studio data Git repository was not captured.");
                         if (source.Name == "operations" && stats.Unreadable.Any(entry => entry.Path == "operations"
                                 || entry.Path.StartsWith("operations/", StringComparison.Ordinal)))
                             throw new BackupException("backup-operations-unreadable",
@@ -116,11 +123,16 @@ public sealed class BackupCollector(BackupCatalog catalog, BackupWritePause paus
                 sha256 = hashing.Hash();
                 file.Flush(flushToDisk: true);
             }
+            var record = new BackupRecord(request.Id, fileName, request.CreatedAt.ToString("O"), sizeBytes, sha256,
+                request.Key.Id, request.SecretKeyId, contents.Count, contents.Sum(entry => entry.Size), stats.ToConsistency());
+            // Catalog readers require the final archive. Publish it only once both sidecars exist.
+            catalog.WriteChecksum(record);
+            catalog.Save(record);
             File.Move(partial, final);
+            return record;
         }
         catch
         {
-            if (File.Exists(partial)) File.Delete(partial);
             catalog.ClearInterrupted();
             throw;
         }
@@ -128,12 +140,6 @@ public sealed class BackupCollector(BackupCatalog catalog, BackupWritePause paus
         {
             if (Directory.Exists(catalog.StagingDirectory)) Directory.Delete(catalog.StagingDirectory, recursive: true);
         }
-
-        var record = new BackupRecord(request.Id, fileName, request.CreatedAt.ToString("O"), sizeBytes, sha256,
-            request.Key.Id, request.SecretKeyId, contents.Count, contents.Sum(entry => entry.Size), stats.ToConsistency());
-        catalog.Save(record);
-        catalog.WriteChecksum(record);
-        return record;
     }
 
     private (BackupManifest Manifest, IReadOnlyList<(string Member, string Path)> Bundles) BuildManifest(BackupCollectRequest request)
@@ -262,7 +268,7 @@ public sealed class BackupCollector(BackupCatalog catalog, BackupWritePause paus
                 stats.Count(capture, member);
                 if (capture.Kind == BackupCaptureKind.Vanished) continue;
                 BackupCredentialInventory.RejectPlaintextTotp(member, spool, request.SecretKeyId);
-                BackupArchive.WriteFile(writer, member, spool, file.LastWriteTimeUtc, UnixMode(full));
+                BackupArchive.WriteFile(writer, member, spool, file.LastWriteTimeUtc, capture.Mode);
                 contents.Add(new(member, capture.Length, capture.Sha256, capture.Kind.ToString()));
                 File.Delete(spool);
             }
@@ -272,7 +278,39 @@ public sealed class BackupCollector(BackupCatalog catalog, BackupWritePause paus
                 var full = child.FullName;
                 var relative = Relative(full);
                 if (excluded.Contains(full) || IsExcluded(relative, excludes)) continue;
+                if (relative.StartsWith(HostedRepositoryCredentials.DirectoryName + "/", StringComparison.Ordinal)
+                    && child.Name.Contains(".git.creating-", StringComparison.Ordinal)) continue;
                 if (checkouts.Any(checkout => PathComparer.Equals(checkout.Root, full))) continue;
+                if (archiveRoot is null && source.Name == BackupOptions.WorkspaceSource
+                    && relative.StartsWith(HostedRepositoryCredentials.DirectoryName + "/", StringComparison.Ordinal)
+                    && relative.EndsWith(".git", StringComparison.Ordinal)
+                    && File.Exists(Path.Combine(full, "HEAD")))
+                {
+                    var snapshot = Path.Combine(catalog.StagingDirectory, "hosted-git-" + Guid.NewGuid().ToString("N"));
+                    try
+                    {
+                        var cloned = BackupCheckouts.Git(directory,
+                            ["clone", "--mirror", "--no-local", "--", full, snapshot]);
+                        if (!cloned.Success)
+                            throw new BackupException("backup-hosted-git-failed", cloned.StandardError.Trim());
+                        File.Copy(Path.Combine(full, "config"), Path.Combine(snapshot, "config"), overwrite: true);
+                        File.Copy(Path.Combine(full, "hooks", "pre-receive"),
+                            Path.Combine(snapshot, "hooks", "pre-receive"), overwrite: true);
+                        if (!OperatingSystem.IsWindows())
+                            File.SetUnixFileMode(Path.Combine(snapshot, "hooks", "pre-receive"),
+                                File.GetUnixFileMode(Path.Combine(full, "hooks", "pre-receive")));
+                        Walk(writer, request, source, snapshot, checkouts, contents, stats,
+                            releaseWhenOverdue, cancellationToken, relative);
+                        if (stats.Unsettled.Any(member => member.StartsWith(source.Name + "/" + relative + "/", StringComparison.Ordinal))
+                            || stats.Unreadable.Any(member => member.Path.StartsWith(source.Name + "/" + relative + "/", StringComparison.Ordinal)))
+                            throw new BackupException("backup-hosted-git-incomplete", "A hosted Git repository could not be captured completely.");
+                    }
+                    finally
+                    {
+                        if (Directory.Exists(snapshot)) Directory.Delete(snapshot, recursive: true);
+                    }
+                    continue;
+                }
                 if (archiveRoot is null && !source.Projects && child.Name == ".git")
                 {
                     var snapshot = Path.Combine(catalog.StagingDirectory, "git-" + Guid.NewGuid().ToString("N"));
@@ -338,9 +376,6 @@ public sealed class BackupCollector(BackupCatalog catalog, BackupWritePause paus
                || full.StartsWith(parent + Path.DirectorySeparatorChar, OperatingSystem.IsWindows()
                    ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
     }
-
-    private static UnixFileMode? UnixMode(string path)
-        => OperatingSystem.IsWindows() ? null : File.GetUnixFileMode(path);
 
     private static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 

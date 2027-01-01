@@ -1,0 +1,65 @@
+// Flat admin grammar (AGT-5393): hairline tables, tabular numbers, one
+// composition bar. Waits stay neutral; the lane wait carries the warning tone.
+:host {
+  display: block;
+  min-width: 0;
+  --lane-review-slot: color-mix(in srgb, var(--studio-fg-dim) 50%, var(--studio-bg-elevated));
+  --lane-review-runs: var(--studio-accent);
+  --lane-wait: var(--studio-accent-warn);
+  --lane-check: var(--studio-accent-6);
+  --lane-merge: var(--studio-accent-3);
+}
+
+.lane { color: var(--studio-fg); font-variant-numeric: tabular-nums; margin-top: var(--studio-spacing-4); }
+.lane__title { margin: 0 0 var(--studio-spacing-1); color: var(--studio-fg-muted); font-size: var(--studio-compat-type-6); font-weight: 650; }
+.lane__subtitle { margin: var(--studio-spacing-4) 0 var(--studio-spacing-2); color: var(--studio-fg-muted); font-size: var(--studio-compat-type-6); font-weight: 600; }
+.lane__intro { margin: 0 0 var(--studio-spacing-3); color: var(--studio-fg-dim); font-size: var(--studio-compat-type-6); }
+
+.lane__metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: var(--studio-spacing-3); }
+.lane__metric { display: grid; align-content: start; gap: var(--studio-spacing-1); padding-block: var(--studio-spacing-3); border-block: 1px solid var(--studio-border); }
+.lane__metric span { color: var(--studio-fg-dim); font-size: var(--studio-compat-type-6); }
+.lane__metric strong { color: var(--studio-fg-strong); font-size: var(--studio-compat-type-66); line-height: 1.2; }
+.lane__metric small { color: var(--studio-fg-muted); font-size: var(--studio-compat-type-1); line-height: 1.35; }
+
+.lane__bar { display: flex; height: 10px; margin: var(--studio-spacing-3) 0; overflow: hidden; border-radius: var(--studio-radius-sm); background: var(--studio-border); }
+.lane__segment { min-width: 2px; }
+.lane__swatch { display: inline-block; width: 10px; height: 10px; margin-right: var(--studio-spacing-2); border-radius: var(--studio-radius-sm); vertical-align: -1px; }
+.lane-fill--reviewSlotWait { background: var(--lane-review-slot); }
+.lane-fill--reviewRuns { background: var(--lane-review-runs); }
+.lane-fill--laneWait { background: var(--lane-wait); }
+.lane-fill--ownCheck { background: var(--lane-check); }
+.lane-fill--mergePush { background: var(--lane-merge); }
+
+.lane__scroll { overflow-x: auto; }
+.lane__table { border-collapse: collapse; width: 100%; font-size: var(--studio-compat-type-6); }
+.lane__table th, .lane__table td { padding: var(--studio-spacing-2); border-bottom: 1px solid var(--studio-border); text-align: right; white-space: nowrap; }
+.lane__table th:first-child { text-align: left; }
+.lane__table thead th { color: var(--studio-fg-dim); font-weight: 600; }
+.lane__table--longest :is(th, td):nth-child(3), .lane__table--longest :is(th, td):nth-child(4) { text-align: left; }
+
+.lane__share { display: flex; align-items: center; justify-content: flex-end; gap: var(--studio-spacing-2); }
+.lane__share-bar { display: inline-block; width: 64px; height: 6px; border-radius: var(--studio-radius-sm); background: var(--studio-border); overflow: hidden; }
+.lane__share-bar span { display: block; height: 100%; background: var(--lane-wait); }
+
+.lane__task { padding: 0; border: 0; background: none; color: var(--studio-accent-strong); font: inherit; cursor: pointer; }
+.lane__task:hover { text-decoration: underline; }
+.lane__task:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+.lane__card-title { display: block; max-width: 280px; overflow: hidden; text-overflow: ellipsis; color: var(--studio-fg-dim); font-weight: 400; }
+.lane__holder-label { display: none; }
+.lane__empty { margin: var(--studio-spacing-3) 0; color: var(--studio-fg-dim); font-size: var(--studio-compat-type-6); }
+
+@media (max-width: 640px) {
+  .lane__card-title { max-width: 240px; }
+  .lane__share-bar { width: 40px; }
+  // The share and total matter more on a phone than the card count, which desktop keeps.
+  .lane__cards { display: none; }
+  .lane__table th, .lane__table td { padding-inline: var(--studio-spacing-1); }
+
+  // On a phone each long wait stacks, so what held it stays in view without scrolling.
+  .lane__table--longest thead { display: none; }
+  .lane__table--longest tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--studio-spacing-1) var(--studio-spacing-2); padding-block: var(--studio-spacing-2); border-bottom: 1px solid var(--studio-border); }
+  .lane__table--longest th, .lane__table--longest td { padding: 0; border-bottom: 0; white-space: normal; text-align: left; }
+  .lane__table--longest td:nth-child(2) { text-align: right; }
+  .lane__holder-label { display: inline; }
+  .lane__table--longest td:nth-child(3), .lane__table--longest td:nth-child(4) { grid-column: 1 / -1; color: var(--studio-fg-dim); }
+}

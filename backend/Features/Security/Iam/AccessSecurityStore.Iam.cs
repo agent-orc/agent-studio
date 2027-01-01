@@ -54,7 +54,7 @@ public sealed partial class AccessSecurityStore
 
     /// <summary>
     /// The decision subject and the bindings that apply to it, direct and
-    /// through groups. A disabled or unknown service account has none.
+    /// through groups. Disabled users and service accounts have no effective bindings.
     /// </summary>
     public (IamSubject Subject, IReadOnlyList<RoleBinding> Bindings) PrincipalBindings(IamPrincipalKind kind, string principalId)
     {
@@ -64,6 +64,8 @@ public sealed partial class AccessSecurityStore
             var subject = kind == IamPrincipalKind.ServiceAccount
                 ? IamSubject.ForServiceAccount(principalId)
                 : UserSubjectLocked(state, principalId);
+            if (kind == IamPrincipalKind.User && !state.Users.Any(user => user.Id == principalId && !user.Disabled))
+                return (subject, []);
             if (kind == IamPrincipalKind.ServiceAccount
                 && !state.ServiceAccounts.Any(account => account.Id == principalId && account.DisabledAt is null))
                 return (subject, []);
@@ -251,8 +253,9 @@ public sealed partial class AccessSecurityStore
         }
     }
 
-    public StudioGroup UpdateGroup(string id, UpdateGroupRequest request, string actingUserId)
+    public StudioGroup UpdateGroup(string id, UpdateGroupRequest request, HumanPrincipal owner)
     {
+        var actingUserId = owner.User.Id;
         lock (_gate)
         {
             var next = Copy(StateLocked());
@@ -269,6 +272,10 @@ public sealed partial class AccessSecurityStore
             };
             CommitIamLocked(next, next.RoleBindings.ToList(),
                 next.Groups.Select(candidate => candidate.Id == id ? updated : candidate).ToList(), actingUserId);
+            if (AccessWideningPolicy.GroupMembers(group, updated, next.RoleBindings)
+                || (OwnerProtectionLocked(owner) && next.RoleBindings.Any(binding => binding.PrincipalId == group.Id)
+                    && group.Members.Except(updated.Members, StringComparer.Ordinal).Any()))
+                ConsumeStepUpLocked(next, owner, StepUpActions.GroupMembersAdd, "Verify a second factor before adding members to a group that carries a role.");
             SaveLocked(next);
             AppendIamAudit(actingUserId, "group.update", "group", id, new
             {
@@ -297,8 +304,9 @@ public sealed partial class AccessSecurityStore
 
     // --- Role bindings -----------------------------------------------------
 
-    public RoleBinding AddBinding(IamBindingRequest request, string actingUserId)
+    public RoleBinding AddBinding(IamBindingRequest request, HumanPrincipal owner)
     {
+        var actingUserId = owner.User.Id;
         lock (_gate)
         {
             var next = Copy(StateLocked());
@@ -309,13 +317,14 @@ public sealed partial class AccessSecurityStore
                 throw new SecurityOperationException(409, "binding-exists", "This role binding already exists.");
             var binding = NewBinding(request.PrincipalKind, request.PrincipalId, grant, IamBindingSources.Manual, actingUserId);
             CommitIamLocked(next, [.. next.RoleBindings, binding], next.Groups.ToList(), actingUserId);
+            ConsumeStepUpLocked(next, owner, StepUpActions.RoleBindingAdd, "Verify a second factor before giving a role.");
             SaveLocked(next);
             AuditBindings(actingUserId, "binding.add", [binding]);
             return binding;
         }
     }
 
-    public void RemoveBinding(string id, string actingUserId)
+    public void RemoveBinding(string id, string actingUserId, HumanPrincipal? actor = null)
     {
         lock (_gate)
         {
@@ -323,6 +332,13 @@ public sealed partial class AccessSecurityStore
             var binding = next.RoleBindings.FirstOrDefault(candidate => candidate.Id == id)
                 ?? throw new SecurityOperationException(404, "binding-not-found", "Role binding not found.");
             CommitIamLocked(next, next.RoleBindings.Where(candidate => candidate.Id != id).ToList(), next.Groups.ToList(), actingUserId);
+            if (next.Users.FirstOrDefault(user => user.Id == actingUserId) is { } user && ProtectionEnabled(next, user))
+            {
+                if (actor is null || actor.User.Id != actingUserId)
+                    throw new SecurityOperationException(403, "authentication-required", "Sign in to remove a role.");
+                if (OwnerProtectionLocked(actor))
+                    ConsumeStepUpLocked(next, actor, StepUpActions.RoleBindingRemove, "Verify a second factor before removing this role.");
+            }
             SaveLocked(next);
             AuditBindings(actingUserId, "binding.remove", [binding]);
         }
@@ -330,8 +346,9 @@ public sealed partial class AccessSecurityStore
 
     // --- Service accounts --------------------------------------------------
 
-    public ServiceAccount CreateServiceAccount(CreateServiceAccountRequest request, string actingUserId)
+    public ServiceAccount CreateServiceAccount(CreateServiceAccountRequest request, HumanPrincipal owner)
     {
+        var actingUserId = owner.User.Id;
         var name = ValidateName(request.Name, "service account");
         var description = ValidateDescription(request.Description);
         var grants = (request.Bindings ?? []).Select(grant => ValidateGrant(IamPrincipalKind.ServiceAccount, grant)).ToList();
@@ -348,6 +365,8 @@ public sealed partial class AccessSecurityStore
             };
             var bindings = grants.Select(grant =>
                 NewBinding(IamPrincipalKind.ServiceAccount, account.Id, grant, IamBindingSources.Manual, actingUserId)).ToList();
+            if (bindings.Count > 0)
+                ConsumeStepUpLocked(next, owner, StepUpActions.ServiceAccountCreate, "Verify a second factor before creating a service account with a role.");
             next.ServiceAccounts.Add(account);
             next.RoleBindings.AddRange(bindings);
             SaveLocked(next);
@@ -358,8 +377,9 @@ public sealed partial class AccessSecurityStore
     }
 
     public (ServiceAccount Account, ServiceAccountToken Token, string Secret) CreateServiceAccountToken(
-        string id, CreateServiceAccountTokenRequest request, string? actingUserId = null)
+        string id, CreateServiceAccountTokenRequest request, HumanPrincipal owner)
     {
+        var actingUserId = owner.User.Id;
         var tokenName = ValidateTokenName(request.Name);
         lock (_gate)
         {
@@ -369,9 +389,9 @@ public sealed partial class AccessSecurityStore
             if (IsOperatorAgent(account))
                 throw new SecurityOperationException(409, "operator-agent-account",
                     "An operator agent holds only Owner-started sessions; start a session instead.");
-            if (account.Origin == ServiceAccountOrigins.Persona)
-                throw new SecurityOperationException(409, "persona-account",
-                    "A persona principal holds only platform-minted occurrence sessions.");
+            if (account.Origin == ServiceAccountOrigins.TeamMember)
+                throw new SecurityOperationException(409, "team-member-account",
+                    "A team member principal holds only platform-minted occurrence sessions.");
             if (account.Origin == ServiceAccountOrigins.ApiToken)
                 throw new SecurityOperationException(409, "api-token-account",
                     "A migrated API token keeps its single token; issue a new API token instead.");
@@ -379,6 +399,7 @@ public sealed partial class AccessSecurityStore
             var expiresAt = request.ExpiresAt ?? now + DefaultServiceAccountTokenLifetime;
             if (expiresAt <= now || expiresAt > now + MaxServiceAccountTokenLifetime)
                 throw new SecurityOperationException(400, "invalid-expiry", "Token expiry must be in the future and at most one year away.");
+            ConsumeStepUpLocked(next, owner, StepUpActions.ServiceAccountTokenCreate, "Verify a second factor before creating a service account token.");
             var (token, secret) = NewServiceAccountToken("sat", tokenName, now, expiresAt);
             var updated = account with { Tokens = [.. account.Tokens, token] };
             next.ServiceAccounts[next.ServiceAccounts.IndexOf(account)] = updated;
@@ -428,8 +449,9 @@ public sealed partial class AccessSecurityStore
     /// Issues a Studio API token: a service account with one <c>api.*</c>
     /// token and the bindings of the legacy role and projects it was asked for.
     /// </summary>
-    public (StudioApiToken Token, string Secret) CreateApiToken(CreateApiTokenRequest request, string creatorId)
+    public (StudioApiToken Token, string Secret) CreateApiToken(CreateApiTokenRequest request, HumanPrincipal owner)
     {
+        var creatorId = owner.User.Id;
         if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Trim().Length > MaxTokenNameLength)
             throw new SecurityOperationException(400, "invalid-name", "Token name must be 1 to 100 characters.");
         if (request.Role is not StudioRoles.Operator and not StudioRoles.Viewer)
@@ -446,6 +468,7 @@ public sealed partial class AccessSecurityStore
         lock (_gate)
         {
             var next = Copy(StateLocked());
+            ConsumeStepUpLocked(next, owner, StepUpActions.ApiTokenCreate, "Verify a second factor before creating an API token.");
             var (token, secret) = NewServiceAccountToken("api", request.Name.Trim(), now, expiresAt);
             var account = new ServiceAccount
             {
@@ -613,8 +636,8 @@ public sealed partial class AccessSecurityStore
         var backup = Path.Combine(SecurityFolder, $"access-state.v{fromVersion}.{stamp}.json");
         for (var attempt = 2; File.Exists(backup); attempt++)
             backup = Path.Combine(SecurityFolder, $"access-state.v{fromVersion}.{stamp}-{attempt}.json");
-        File.Copy(StatePath, backup);
-        RestrictPermissions(backup);
+        // AGT-5348: flushed like the state itself; an empty snapshot would stop the next start.
+        WriteOwnerOnly(backup, File.ReadAllBytes(StatePath));
         return backup;
     }
 
@@ -779,7 +802,7 @@ public sealed partial class AccessSecurityStore
     /// account, token, or legacy role, and when (injected clock).
     /// </summary>
     private void AppendIamAudit(string? actingUserId, string action, string targetKind, string targetId, object? details,
-        string? sessionId = null, DateTime? replayableEventAt = null)
+        string? sessionId = null, DateTime? replayableEventAt = null, string? timelineActor = null)
     {
         Directory.CreateDirectory(SecurityFolder);
         var file = Path.Combine(SecurityFolder, IamAuditFileName);
@@ -799,7 +822,7 @@ public sealed partial class AccessSecurityStore
                 && ControlPlaneAuditLog.TrySplit(entry.Raw, out var body, out var hash) && ControlPlaneAuditLog.Sha256Hex(body) == hash, 1).Count != 0)
             return;
         ControlPlaneAudit.Append(new ControlPlaneAuditRecord(
-            ControlPlaneAuditStreams.Iam, actingUserId is null ? "system" : AgentStudio.Shared.TimelineActors.Human(actingUserId),
+            ControlPlaneAuditStreams.Iam, timelineActor ?? (actingUserId is null ? "system" : AgentStudio.Shared.TimelineActors.Human(actingUserId)),
             action, "ok", $"{targetKind}:{targetId}", Session: sessionId, Details: legacy, At: timestamp,
             ParameterDigest: digest));
     }

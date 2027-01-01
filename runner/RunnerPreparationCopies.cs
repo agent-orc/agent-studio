@@ -211,10 +211,14 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(5));
         try
         {
+            // Contexts from before the Codex plugin settings still hold their
+            // catalog. Clear them without delaying the daemon start.
+            await Task.Run(() => cleanContexts.PruneRegenerable(RunnerCleanContexts.PruneBudget, stop), stop);
             while (await timer.WaitForNextTickAsync(stop))
             {
                 Sweep(startup: false);
-                await cleanContexts.SweepAsync(DateTimeOffset.UtcNow, stop);
+                cleanContexts.PruneRegenerable(RunnerCleanContexts.PruneBudget, stop);
+                cleanContexts.Sweep(DateTimeOffset.UtcNow, stop);
             }
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }

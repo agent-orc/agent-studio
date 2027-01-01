@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace AgentStudio.TaskServer.Contracts;
 
@@ -116,32 +117,75 @@ public static class ReviewLibraryStepPolicy
         ReviewPlanDto plan,
         IReadOnlyList<ReviewCommandEvidenceDto> evidence,
         string? outcome = null)
+        => FirstMismatch(plan, evidence, outcome) is null;
+
+    /// <summary>
+    /// Why <see cref="ValidReport"/> refuses a report: the first required step
+    /// without evidence, or the first evidence item that differs from its leased
+    /// step. Null exactly when the report is valid.
+    /// </summary>
+    public static ReviewStepMismatchDto? FirstMismatch(
+        ReviewPlanDto plan,
+        IReadOnlyList<ReviewCommandEvidenceDto> evidence,
+        string? outcome = null)
     {
-        if (string.Equals(outcome, "Pass", StringComparison.OrdinalIgnoreCase)
-            && (plan.Commands.Where(command => command.Required).Any(command =>
-                    !evidence.Any(item => item.Phase == "verification"
-                        && item.WorkspaceRole == "candidate" && item.StepId == command.StepId))
-                || (plan.Preparation ?? []).Any(command =>
-                    !evidence.Any(item => item.Phase == "preparation"
-                        && item.WorkspaceRole == "candidate" && item.StepId == command.StepId))))
-            return false;
+        if (string.Equals(outcome, "Pass", StringComparison.OrdinalIgnoreCase))
+        {
+            var missingCommand = plan.Commands.FirstOrDefault(command =>
+                command.Required && !HasCandidateEvidence(evidence, "verification", command.StepId));
+            if (missingCommand is not null) return new(missingCommand.StepId, Phase: "verification");
+            if (MissingPreparationStep(plan, evidence) is { } missingPreparation)
+                return new(missingPreparation, Phase: "preparation");
+        }
         foreach (var item in evidence)
         {
             var expected = item.Phase == "preparation"
                 ? (plan.Preparation ?? []).FirstOrDefault(command => command.StepId == item.StepId)?.LibraryStep
                 : plan.Commands.FirstOrDefault(command => command.StepId == item.StepId)?.LibraryStep;
-            if (expected is null || !Matches(item.LibraryStep, expected)
-                || !string.Equals(item.ExpectedResultSha, expected.InputSubjectSha,
-                    StringComparison.OrdinalIgnoreCase)
-                || (item.WorkspaceRole == "candidate"
-                    && !string.Equals(item.HeadBefore, expected.InputSubjectSha,
-                        StringComparison.OrdinalIgnoreCase))
-                || (item.Budget is { } budget
-                    && budget.LimitMs > expected.TimeoutSeconds * 1000L))
-                return false;
+            var field = expected is null ? "stepId"
+                : DifferingField(item.LibraryStep, expected) is { } stepField ? stepField
+                : !string.Equals(item.ExpectedResultSha, expected.InputSubjectSha,
+                    StringComparison.OrdinalIgnoreCase) ? "expectedResultSha"
+                : item.WorkspaceRole == "candidate"
+                  && !string.Equals(item.HeadBefore, expected.InputSubjectSha,
+                      StringComparison.OrdinalIgnoreCase) ? "headBefore"
+                : item.Budget is { } budget
+                  && budget.LimitMs > expected.TimeoutSeconds * 1000L ? "budget.limitMs"
+                : null;
+            if (field is not null) return new(item.StepId, Field: field);
         }
-        return true;
+        return null;
     }
+
+    /// <summary>
+    /// The first planned preparation step a complete report lacks. A report
+    /// lacks none when the executor skipped the whole preparation because every
+    /// tool step was reused from a verification receipt (AGT-5474).
+    /// </summary>
+    public static string? MissingPreparationStep(
+        ReviewPlanDto plan, IReadOnlyList<ReviewCommandEvidenceDto> evidence)
+    {
+        var missing = (plan.Preparation ?? []).FirstOrDefault(command =>
+            !HasCandidateEvidence(evidence, "preparation", command.StepId));
+        return missing is null || PreparationSkippedForReuse(plan, evidence) ? null : missing.StepId;
+    }
+
+    private static bool PreparationSkippedForReuse(
+        ReviewPlanDto plan, IReadOnlyList<ReviewCommandEvidenceDto> evidence)
+    {
+        if (evidence.Any(item => item.Phase == "preparation")) return false;
+        var tools = plan.Commands.Where(command => !ReviewCommandKinds.IsAgent(command.ExecutionKind)).ToArray();
+        var results = evidence.Where(item => item.Phase == "verification" && item.WorkspaceRole == "candidate"
+            && tools.Any(command => command.StepId == item.StepId)).ToArray();
+        return results.Length > 0
+               && results.All(item => !string.IsNullOrWhiteSpace(item.VerifyReusedFromAttemptId))
+               && tools.Where(command => command.Required)
+                   .All(command => results.Any(item => item.StepId == command.StepId));
+    }
+
+    private static bool HasCandidateEvidence(
+        IReadOnlyList<ReviewCommandEvidenceDto> evidence, string phase, string stepId)
+        => evidence.Any(item => item.Phase == phase && item.WorkspaceRole == "candidate" && item.StepId == stepId);
 
     private static IEnumerable<ReviewLibraryStepDto> Steps(ReviewPlanDto plan)
         => plan.Commands.Select(command => command.LibraryStep)
@@ -168,7 +212,8 @@ public static class ReviewLibraryStepPolicy
             ? ReviewAspectBudgetDefaults.CeilingSeconds
             : command.TimeoutSeconds;
         return Create(command.StepId, sha, limit, capabilities,
-            JsonSerializer.Serialize(ConfiguredCommand(command) with { LibraryStep = null }));
+            // Scheduling metadata must round-trip through v1 workers that omit VerifyKind.
+            JsonSerializer.Serialize(ConfiguredCommand(command) with { LibraryStep = null, VerifyKind = null }));
     }
 
     // The library digest binds the authored command. A claim-scoped routing
@@ -242,16 +287,31 @@ public static class ReviewLibraryStepPolicy
     }
 
     private static bool Matches(ReviewLibraryStepDto? supplied, ReviewLibraryStepDto expected)
-        => supplied is not null
-           && supplied.Id == expected.Id
-           && supplied.Version == expected.Version
-           && supplied.Digest == expected.Digest
-           && supplied.InputSubjectSha == expected.InputSubjectSha
-           && supplied.TimeoutSeconds == expected.TimeoutSeconds
-           && supplied.Slot == expected.Slot
-           && supplied.MaxDotNetCpuCount == expected.MaxDotNetCpuCount
-           && supplied.RequiredCapabilities.SequenceEqual(expected.RequiredCapabilities, StringComparer.Ordinal);
+        => DifferingField(supplied, expected) is null;
+
+    private static string? DifferingField(ReviewLibraryStepDto? supplied, ReviewLibraryStepDto expected)
+        => supplied is null ? "libraryStep"
+            : supplied.Id != expected.Id ? "libraryStep.id"
+            : supplied.Version != expected.Version ? "libraryStep.version"
+            : supplied.Digest != expected.Digest ? "libraryStep.digest"
+            : supplied.InputSubjectSha != expected.InputSubjectSha ? "libraryStep.inputSubjectSha"
+            : supplied.TimeoutSeconds != expected.TimeoutSeconds ? "libraryStep.timeoutSeconds"
+            : supplied.Slot != expected.Slot ? "libraryStep.slot"
+            : supplied.MaxDotNetCpuCount != expected.MaxDotNetCpuCount ? "libraryStep.maxDotNetCpuCount"
+            : !supplied.RequiredCapabilities.SequenceEqual(expected.RequiredCapabilities, StringComparer.Ordinal)
+                ? "libraryStep.requiredCapabilities"
+            : null;
 }
+
+/// <summary>
+/// The <c>detail</c> of a <c>review-step-digest-mismatch</c> refusal: a step whose
+/// evidence differs names the <paramref name="Field"/>, a step without evidence
+/// names the <paramref name="Phase"/> it is missing from. No reported value is included.
+/// </summary>
+public sealed record ReviewStepMismatchDto(
+    string StepId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Field = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Phase = null);
 
 /// <summary>One toolchain key of the review library and how a host proves it.</summary>
 public sealed record ReviewToolchainRequirement(

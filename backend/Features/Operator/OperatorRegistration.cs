@@ -27,7 +27,7 @@ internal static class OperatorRegistration
         registrations.AddSingleton(sp => new OperatorDecisionLog(
             OperatorDecisionOptions.Folder(sp.GetRequiredService<IConfiguration>()),
             sp.GetRequiredService<OperatorDecisionOptions>().Retention, sp.GetRequiredService<TimeProvider>(),
-            sp.GetService<ILogger<OperatorDecisionLog>>()));
+            sp.GetService<ILogger<OperatorDecisionLog>>(), sp.GetRequiredService<DecisionRecords.StudioDecisionStore>()));
         registrations.AddSingleton(sp => new WatcherLeaseService(
             OperatorDecisionOptions.Folder(sp.GetRequiredService<IConfiguration>()),
             sp.GetRequiredService<OperatorDecisionOptions>(), sp.GetRequiredService<OperatorDecisionLog>(),
@@ -38,6 +38,20 @@ internal static class OperatorRegistration
         registrations.AddSingleton<CodingCapacityService>();
         registrations.AddSingleton<CodingCapacityWaitReader>();
         registrationOrder.Add(1230, () => registrations.AddSingleton<IOperatorDecisionFactSource>(sp => sp.GetRequiredService<CodingCapacityService>()));
+        // AGT-5469: the green-deploy release runs in the sweep of the publisher below.
+        registrations.AddSingleton<GreenDeployReleases>();
+        registrationOrder.Add(1235, () =>
+        {
+            registrations.AddSingleton<IAiOperatorEffect, GreenDeployReleaseEffect>();
+            registrations.AddSingleton<IOperatorDecisionFactSource>(sp => new PendingReleaseFactSource(
+                () => sp.GetRequiredService<TaskScannerService>().TryGetPublishedBoard(),
+                targets => sp.GetRequiredService<TaskListGitProjectionCache>().ReadDependencyIntegration(targets),
+                project => sp.GetRequiredService<ProjectSettingsService>().Get(project).IntegrationBranch,
+                card => sp.GetRequiredService<TimelineLog>().ReadAll(card.FolderPath)
+                    .LastOrDefault(row => row.Kind == TimelineEventKinds.LaneChanged
+                        && row.Details?.GetValueOrDefault("to") == TaskStates.Completed)?.Ts,
+                card => sp.GetRequiredService<GreenDeployReleases>().HoldReason(card)));
+        });
         registrationOrder.Add(1240, () =>
         {
             registrations.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorOverlapFactSource(
@@ -100,8 +114,12 @@ internal static class OperatorRegistration
         });
         registrationOrder.Add(1330, () => registrations.AddSingleton<IOperatorDecisionFactSource, OperatorIntegrationConflictHoldFactSource>());
         registrationOrder.Add(1340, () => registrations.AddSingleton<IOperatorDecisionFactSource, OperatorReviewHostDriftFactSource>());
+        registrationOrder.Add(1345, () => registrations.AddSingleton<IOperatorDecisionFactSource, OperatorProviderSignInFactSource>());
         registrationOrder.Add(1350, () => registrations.AddSingleton<IOperatorDecisionFactSource, OperatorHostDiskFactSource>());
+        registrationOrder.Add(1355, () => registrations.AddSingleton<IOperatorDecisionFactSource, OperatorServerCheckoutFactSource>());
         registrations.AddSingleton<OperatorPressureReader>();
+        registrations.AddSingleton<OperatorNowReader>();
+        registrations.AddSingleton<OperatorCardBriefReader>();
         // Resolved per read: the deploy fact titles a job by the Deploy area's names (AGT-3987).
         registrationOrder.Add(1370, () =>
         {
@@ -125,10 +143,11 @@ internal static class OperatorRegistration
                         StringComparison.OrdinalIgnoreCase)), cardId, null) is [var task, ..]
                     ? OperatorDecisionFacts.CardKey(task) : null,
                 () => sp.GetRequiredService<ProjectRegistry>().List().Where(project => !project.Archived)
-                    .Select(project => (project.DisplayName, sp.GetRequiredService<AgentStudio.Personas.LineGuardianStore>().Read(project.Id))),
+                    .Select(project => (project.DisplayName, sp.GetRequiredService<AgentStudio.TeamMembers.LineGuardianStore>().Read(project.Id))),
                 cardState: (project, cardId) => sp.GetRequiredService<TaskScannerService>().TryGetPublishedBoard()?.Live is { } live
                     && TaskScannerService.FindMatches(live.Where(task => string.Equals(task.ProjectName, project,
-                        StringComparison.OrdinalIgnoreCase)), cardId, null) is [var task, ..] ? task.State : null));
+                        StringComparison.OrdinalIgnoreCase)), cardId, null) is [var task, ..] ? task.State : null,
+                boardReady: () => sp.GetRequiredService<TaskScannerService>().TryGetPublishedBoard() is not null));
         });
         registrationOrder.Add(1400, () =>
         {
@@ -140,6 +159,8 @@ internal static class OperatorRegistration
         registrations.AddSingleton<OperatorAttentionDismissals>();
         registrations.AddSingleton<OperatorAttentionReadModel>();
         registrations.AddSingleton<DecisionDeskReadModel>();
+        registrations.AddSingleton<DecisionBriefList>();
+        registrations.AddSingleton<SubAppReviews>();
         registrations.AddSingleton<DecisionDeskPersonSteps>();
         registrations.AddSingleton<DecisionDeskGapTransfer>();
         registrations.AddSingleton<DecisionDeskReceiptStore>();
@@ -148,5 +169,17 @@ internal static class OperatorRegistration
         registrations.AddSingleton<OperatorDecisionPublisher>();
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(1410, () => registrations.AddHostedService(sp => sp.GetRequiredService<OperatorDecisionPublisher>()));
+        registrations.AddSingleton<ProjectBriefStore>();
+        registrations.AddSingleton<ProjectBriefReader>();
+        registrations.AddSingleton<ProjectBriefCollector>();
+        if (!publicDemoExecutionProfile)
+            registrationOrder.Add(1417, () => registrations.AddHostedService<ProjectBriefWorker>());
+        registrations.AddSingleton<ServerBackupSource>();
+        registrations.AddSingleton<ServerHistoryStore>();
+        registrations.AddSingleton<ServersBriefReader>();
+        registrations.AddSingleton<ServerHistoryCollector>();
+        if (!publicDemoExecutionProfile)
+            registrationOrder.Add(1418, () => registrations.AddHostedService<ServerHistoryWorker>());
+        registrations.AddOperatorPush(publicDemoExecutionProfile, registrationOrder);
     }
 }

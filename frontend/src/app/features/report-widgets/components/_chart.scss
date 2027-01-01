@@ -1,0 +1,24 @@
+// Shared by the nine chart forms. The surface behind a chart can be set by its host.
+$surface: var(--chart-surface, var(--studio-bg-surface));
+
+@mixin host {
+  display: block;
+  min-width: 0;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  line-height: 1.3;
+}
+
+/// One value that can take the pointer and the focus.
+@mixin point {
+  [data-chart-point]:focus-visible {
+    outline: 2px solid var(--studio-accent);
+    outline-offset: 1px;
+  }
+}
+
+@mixin figure {
+  color: var(--studio-fg-strong);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}

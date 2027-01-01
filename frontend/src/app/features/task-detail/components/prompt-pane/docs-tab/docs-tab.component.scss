@@ -1,0 +1,196 @@
+@use '../../../../../../styles/lane-tone';
+@use '../../../../../../styles/mixins' as m;
+
+:host { display: block; }
+
+.desc-meta-bar {
+  padding: var(--studio-spacing-2) var(--studio-spacing-3) var(--studio-spacing-0);
+}
+
+.desc-meta {
+  display: flex;
+  align-items: baseline;
+  gap: var(--studio-spacing-0);
+  margin: var(--studio-spacing-0);
+  padding: var(--studio-spacing-0);
+  font-size: var(--studio-font-size-sm);
+  color: var(--studio-fg-dim);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.desc-meta__id {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  font-size: var(--studio-font-size-sm);
+  color: var(--studio-fg-strong);
+}
+.meta-row__sep {
+  opacity: 0.5;
+  margin-inline: var(--studio-compat-space-2);
+  color: var(--studio-fg-muted);
+  user-select: none;
+}
+.desc-meta__time {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--studio-font-size-sm);
+}
+.desc-meta__state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--studio-spacing-1);
+  font-weight: 600;
+  font-size: var(--studio-compat-type-6);
+  padding: var(--studio-compat-space-4) var(--studio-spacing-2);
+  border-radius: var(--studio-compat-radius-2);
+  background: var(--studio-bg-hover);
+
+  // AGT-2715: one tone per lane, resolved from data-lane-tone. This used to
+  // be a per-state colour map maintained here, which is why the chip and the
+  // Result header could disagree about a lane's colour.
+  @include lane-tone.vars;
+
+  color: var(--lane-tone-fg);
+}
+.desc-meta__state-dot {
+  font-size: var(--studio-compat-type-100);
+  line-height: 1;
+}
+
+/* Spacer so the tabs stay flush-left and the maximize/hide buttons
+
+// flip per theme — no separate dark/light override block is needed.
+
+/*
+ * Blog-style timeline of task extensions written by Extend mode. Each
+ * entry sits under the editable prompt and is read-only: editing the
+ * original task remains the way to amend the spec, while extensions are
+ * append-only history.
+ */
+.prompt-history {
+  margin-top: var(--studio-compat-space-8);
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-compat-space-3);
+}
+
+.prompt-history__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-compat-space-4);
+  border-top: 1px dashed var(--studio-border);
+  padding-top: var(--studio-compat-space-5);
+}
+
+.prompt-history__title {
+  @include m.type-label;
+  color: var(--studio-fg-strong);
+}
+
+.prompt-history__hint {
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-compat-type-11);
+}
+
+.prompt-history__entry {
+  border-radius: var(--studio-compat-radius-3);
+  border: 1px solid color-mix(in srgb, var(--severity-pass) 28%, transparent);
+  background: color-mix(in srgb, var(--severity-pass) 8%, transparent);
+  padding: var(--studio-compat-space-5) var(--studio-compat-space-3);
+}
+
+.prompt-history__entry-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--studio-compat-space-5);
+  margin-bottom: var(--studio-compat-space-2);
+}
+
+.prompt-history__badge {
+  font-family: var(--font-mono, monospace);
+  font-size: var(--studio-compat-type-18);
+  padding: var(--studio-compat-space-4) var(--studio-compat-space-2);
+  border-radius: var(--studio-compat-radius-6);
+  background: color-mix(in srgb, var(--severity-pass) 18%, transparent);
+  color: var(--severity-pass);
+  letter-spacing: 0.04em;
+}
+
+.prompt-history__time {
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-compat-type-18);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Typography for the history entry body comes from the global
+ * `.markdown-body` / `.markdown-body--dense` class. */
+
+/*
+ * Compact title-revision timeline rendered above the editable prompt.
+ * One row per recorded rename ("old → new" + UTC timestamp). The
+ * current title lives on the kanban card / detail header; this list
+ * only shows what it used to be.
+ */
+.title-history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-compat-space-2);
+  margin-bottom: var(--studio-compat-space-3);
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+  border-radius: var(--studio-compat-radius-5);
+  border: 1px dashed var(--studio-border);
+  background: var(--studio-bg-hover);
+}
+
+.title-history__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-compat-space-4);
+}
+
+.title-history__title {
+  @include m.type-label;
+  color: var(--studio-fg-strong);
+}
+
+.title-history__hint {
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-compat-type-18);
+}
+
+.title-history__list {
+  list-style: none;
+  margin: var(--studio-spacing-0);
+  padding: var(--studio-spacing-0);
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-1);
+}
+
+.title-history__entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--studio-compat-space-2);
+  font-size: var(--studio-compat-type-13);
+  color: var(--studio-fg);
+}
+
+.title-history__time {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-compat-type-18);
+  font-variant-numeric: tabular-nums;
+  min-width: 11ch;
+}
+
+.title-history__from {
+  color: var(--studio-fg-dim);
+  text-decoration: line-through;
+}
+
+.title-history__arrow {
+  color: var(--studio-fg-muted);
+}
+
+.title-history__to {
+  color: var(--studio-fg-strong);
+}

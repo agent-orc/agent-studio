@@ -5,6 +5,8 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { OrchestratorSideSheetComponent } from './orchestrator-side-sheet.component';
+import { of } from 'rxjs';
+import { ChatArtifactsService } from '../../../../services/chat-artifacts.service';
 
 /**
  * MC-2 (Concept §4) unit coverage for the navigation-following context and
@@ -35,9 +37,25 @@ describe('OrchestratorSideSheetComponent · navigation context + pin', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideRouter([]),
+        // AGT-5168: the artifact panel's list read is not part of these flows.
+        { provide: ChatArtifactsService, useValue: { list: () => of({ project: '', folder: '', items: [] }) } },
       ],
     }).compileComponents();
     return TestBed.createComponent(OrchestratorSideSheetComponent);
+  }
+
+  // CH-10: the composer model service reads the chat model allow-list once.
+  function flushChatModelAllowList(http: HttpTestingController) {
+    for (const request of http.match('/api/runner/orchestrator-chat/model-allow-list')) {
+      request.flush({ entries: [], default: { cliType: 'claude', model: 'claude-opus-5-5', thinkingLevel: 'low' } });
+    }
+  }
+
+  // CH-6: opening a context and every turn end read its follow-up queue.
+  function flushFollowUps(http: HttpTestingController) {
+    for (const request of http.match(request => request.url.endsWith('/orchestrator-chat/follow-ups'))) {
+      request.flush({ contextKey: '', items: [], runningTurnId: null });
+    }
   }
 
   // AGT-2970: the chat usage header reads the project's chat-metadata default.
@@ -137,7 +155,7 @@ describe('OrchestratorSideSheetComponent · navigation context + pin', () => {
 
     for (const text of ['Why is status.md relevant?', 'What does it say now?']) {
       await c.onSubmit({ text, attachments: [] } as never);
-      const send = http.expectOne(route);
+      const send = http.expectOne(`${route}/turns`);
       expect(send.request.method).toBe('POST');
       expect(send.request.body.navigationContext).toMatchObject({
         currentPage: 'task-detail',
@@ -161,7 +179,15 @@ describe('OrchestratorSideSheetComponent · navigation context + pin', () => {
       });
       expect(send.request.body.contextEnvelope.capturedAt)
         .toBe(send.request.body.navigationContext.viewportTimestamp);
-      send.flush({ project: 'Quality Studio', reply: { id: 'reply', role: 'orchestrator', text: 'ok' } });
+      send.flush({ contextKey: 'task:Quality Studio/QS-54', turnId: `turn-${text.length}`, status: 'running' });
+      http.expectOne(request => request.url === `${route}/turns/turn-${text.length}/events`).flush({
+        contextKey: 'task:Quality Studio/QS-54', turnId: `turn-${text.length}`, status: 'completed', lastSeq: 1,
+        droppedEvents: 0,
+        events: [{
+          type: 'turn.finished', contextKey: 'task:Quality Studio/QS-54', turnId: `turn-${text.length}`, seq: 1,
+          at: '2026-12-14T08:00:01Z', label: 'Answer ready', status: 'completed', replyTurnId: 'reply',
+        }],
+      });
 
       const read = http.expectOne(route);
       expect(read.request.method).toBe('GET');
@@ -173,6 +199,8 @@ describe('OrchestratorSideSheetComponent · navigation context + pin', () => {
       sessions.flush({ sessions: [] });
     }
     flushChatMetadataDefault(http, 'Quality Studio');
+    flushFollowUps(http);
+    flushChatModelAllowList(http);
     http.verify();
   });
 
@@ -209,6 +237,8 @@ describe('OrchestratorSideSheetComponent · navigation context + pin', () => {
     });
 
     expect(c.contextSessions().map(session => session.contextKey)).toContain(contextKey);
+    flushFollowUps(http);
+    flushChatModelAllowList(http);
     http.verify();
   });
 
@@ -325,6 +355,8 @@ describe('OrchestratorSideSheetComponent · navigation context + pin', () => {
     expect(c.turns().map((t) => t.text)).toEqual(['task thread']);
     expect(c.contextSessions().map((session) => session.contextKey))
       .toContain('task:demo-project/AGT-1916');
+    flushFollowUps(http);
+    flushChatModelAllowList(http);
     http.verify();
   });
 
@@ -343,6 +375,8 @@ describe('OrchestratorSideSheetComponent · navigation context + pin', () => {
     const sessions = http.expectOne('/api/v1/studio/orchestrator/sessions');
     expect(sessions.request.method).toBe('GET');
     sessions.flush({ sessions: [] });
+    flushFollowUps(http);
+    flushChatModelAllowList(http);
     http.verify();
   });
 });

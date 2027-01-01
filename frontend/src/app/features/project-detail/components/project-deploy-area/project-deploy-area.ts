@@ -6,9 +6,12 @@ import { ProjectDeployOverviewComponent } from '../project-deploy-overview/proje
 import { ProjectDeployReleasesComponent } from '../project-deploy-releases/project-deploy-releases';
 import { ProjectDeployPipelineComponent } from '../project-deploy-pipeline/project-deploy-pipeline';
 import { ProjectInstanceDeploySectionComponent } from '../project-instance-deploy-section/project-instance-deploy-section';
+import { ProjectBetaReleaseComponent } from '../project-beta-release/project-beta-release';
+import { ProjectQuickChangeFigureComponent } from '../project-quick-change-figure/project-quick-change-figure';
 import { ProjectDeployHistoryComponent } from '../project-deploy-history/project-deploy-history';
 import { DeployRunDrawerComponent, type DeployRunActionState } from '../deploy-run-drawer/deploy-run-drawer';
 import { ProjectPipelinePanelComponent } from '../project-pipeline-panel/project-pipeline-panel.component';
+import { QuickWishComponent } from '../../../quick-wish';
 import { EnvironmentHealthPanelComponent } from '../../../environment-health';
 import { ProjectEnvironmentOverviewComponent } from '../project-environment-overview/project-environment-overview.component';
 import { ProjectOperationsComponent } from '../project-operations/project-operations';
@@ -33,9 +36,7 @@ import { serverCheckoutMissing } from '../../../server-checkout/server-checkout.
 import type { ProjectEnvironments } from '../../../../models/project-overview.model';
 import {
   DEPLOY_CLOCK, artifactReleaseLookups, buildDeployRuns, buildEnvironmentCards,
-  environmentNames,
-  ready,
-  ALL_DEPLOY_RUNS,
+  environmentNames, ready, ALL_DEPLOY_RUNS,
   type DeployPanel, type DeployRunAction,
   type Deployment,
   type DeploymentLogLine, type EnvironmentStatus,
@@ -46,7 +47,6 @@ import {
 import { DEPLOY_LIVE_REFRESH_MS, deployInFlight, deploymentEnvironment, deployNotices, deployRunConfirmation, intoPanel,
   isProductionRun, pageItems } from '../../state/deploy-area-reads';
 import { DeployAreaSecrets, missingSecretsPrompt } from './deploy-area-secrets';
-
 export type DeployView = 'overview' | 'releases' | 'pipeline' | 'flow' | 'history' | 'steps' | 'runbooks' | 'operations' | 'telemetry' | 'secrets' | 'tools';
 
 const IDLE: DeployRunActionState = { busy: null, error: null };
@@ -55,11 +55,12 @@ const IDLE: DeployRunActionState = { busy: null, error: null };
   standalone: true,
   providers: [ProjectDeployEnvironmentActions, DeployRollbackFlow],
   imports: [
-    ProjectDeployOverviewComponent, ProjectDeployReleasesComponent, ProjectDeployPipelineComponent,
+    QuickWishComponent, ProjectDeployOverviewComponent, ProjectDeployReleasesComponent, ProjectDeployPipelineComponent,
     ProjectDeployHistoryComponent, DeployRunDrawerComponent, ProjectDeploymentPanelComponent, RollbackOfferComponent,
     ProjectPipelinePanelComponent, EnvironmentHealthPanelComponent, ProjectEnvironmentOverviewComponent, ProjectInstanceDeploySectionComponent,
     ProjectOperationsComponent, HostedDataPanelComponent, ManagedDatabasesPanelComponent, ProjectSecretsPageComponent, LoadingSurfaceComponent,
-    ProjectTelemetryTokensComponent, FlowHealthPageComponent, LocalOwnerDialogComponent, PendingButtonDirective,
+    ProjectTelemetryTokensComponent, FlowHealthPageComponent, LocalOwnerDialogComponent, PendingButtonDirective, ProjectBetaReleaseComponent,
+    ProjectQuickChangeFigureComponent,
   ],
   templateUrl: './project-deploy-area.html',
   styleUrl: './project-deploy-area.scss',
@@ -286,11 +287,10 @@ export class ProjectDeployAreaComponent {
     const run = this.selectedRun();
     if (!run) return;
     const production = isProductionRun(run, ready(this.statusPanel()), ready(this.environmentPanel()));
+    if (production && this.localOwner.missing() && (action === 'approve' || action === 'reject'))
+      return this.localOwner.run('Production approval needs the owner account.', () => this.act(action, reason));
     if ((action === 'cancel' && run.state === 'running') || action === 'abort' ||
-      (production && (action === 'approve' || action === 'reject')) || this.secrets.approvalGap(action).length) {
-      // The server lets only a signed-in Owner or Maintainer decide production; ask for the account first.
-      if (production && this.localOwner.missing() && (action === 'approve' || action === 'reject'))
-        return this.localOwner.run('Production approval needs the owner account.', () => this.act(action, reason));
+      (production && (action === 'reject' || action === 'approve' && !run.approvalRequest)) || this.secrets.approvalGap(action).length) {
       if (!window.confirm(`${deployRunConfirmation(action, run, this.knownReleases())}${missingSecretsPrompt(this.secrets.approvalGap(action))}`)) return;
     }
     const project = this.projectName();

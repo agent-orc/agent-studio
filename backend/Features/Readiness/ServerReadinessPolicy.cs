@@ -47,7 +47,14 @@ public static class ServerReadinessPolicy
             if (project.Refs.CheckoutExists)
                 checks.Add(DataFolder(project.Checkout, facts.RunsInContainer, ReadinessScopes.Project, project.Name));
             checks.Add(RepositoryVisibility(project));
-            checks.Add(AppCoverage(project.Name, facts.App));
+            checks.Add(project.HostedRepositoryExists is { } exists
+                ? Line("app-coverage", "Hosted by Studio", ReadinessScopes.Project, project.Name,
+                    !exists ? ReadinessStates.Fail : project.HostedRepositoryReachable ? ReadinessStates.Pass : ReadinessStates.Warn,
+                    !exists ? "The hosted repository is missing." : project.HostedRepositoryReachable
+                        ? "The hosted repository exists and a host verified Git access."
+                        : "The hosted repository exists. Waiting for a host to verify Git access.",
+                    "Check the hosted repository and the host's repository preflight.")
+                : AppCoverage(project.Name, facts.App));
             var branch = IntegrationBranch(project);
             checks.Add(branch.Check);
             if (branch.Branch is { } resolved) checks.Add(IntegrationLane(project, resolved));

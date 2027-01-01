@@ -10,9 +10,216 @@ using Xunit;
 
 namespace TaskServer.Tests;
 
-public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture) : IClassFixture<InitializedStoreFixture>
+public abstract class TaskServerStoreTestBase(InitializedStoreFixture fixture) : IClassFixture<InitializedStoreFixture>
 {
-    private readonly InitializedStoreFixture _fixture = fixture;
+    private protected readonly InitializedStoreFixture _fixture = fixture;
+
+    private protected static Task AcceptSonnet55Async(TaskServerStore store, DateTime now)
+        => store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            "runner-a", "instance-a", CapabilityProtocol.CurrentSchemaVersion, now, 900, 2,
+            [
+                new(CapabilityProtocol.CliExecution("claude"), "cli-execution", Version: "2.1.293"),
+                new(CapabilityProtocol.ModelAcceptance("claude", ClaudeCliRelease.Sonnet55),
+                    "model-acceptance", "ready", CredentialGeneration: "login-1",
+                    CredentialObservedAt: now, ProbeSequence: 2),
+            ]), "runner-a", default);
+
+    private protected sealed class RejectCodingQuota : IWorkspaceQuotaAdmission
+    {
+        public Task<WorkspaceQuotaVerdict> AdmitAsync(string projectId, CancellationToken ct)
+            => Task.FromResult(new WorkspaceQuotaVerdict(false, "Workspace quota reached."));
+    }
+
+    private protected sealed class SwitchableQuota(WorkspaceQuotaVerdict verdict) : IWorkspaceQuotaAdmission
+    {
+        public WorkspaceQuotaVerdict Verdict { get; set; } = verdict;
+        public List<string> Asked { get; } = [];
+        public Task<WorkspaceQuotaVerdict> AdmitAsync(string projectId, CancellationToken ct)
+        {
+            Asked.Add(projectId);
+            return Task.FromResult(Verdict);
+        }
+    }
+
+    private protected sealed class BlockingQuota : IWorkspaceQuotaAdmission
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<WorkspaceQuotaVerdict> Release { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<WorkspaceQuotaVerdict> AdmitAsync(string projectId, CancellationToken ct)
+        {
+            Entered.TrySetResult();
+            return Release.Task;
+        }
+    }
+
+    private protected sealed class RecordingQuotaEvents : ITaskServerEventPublisher
+    {
+        public List<TaskServerOperationalEvent> Published { get; } = [];
+        public Task PublishAsync(TaskServerOperationalEvent message, CancellationToken ct)
+        {
+            Published.Add(message);
+            return Task.CompletedTask;
+        }
+    }
+
+    private protected static Task<RunnerCapabilitySnapshotDto> AdvertiseModelsAsync(
+        TaskServerStore store, ManualTimeProvider clock, long generation, long probeSequence,
+        params (string Provider, string Model, string Status)[] models)
+        => AdvertiseModelsAsync(store, clock, generation, probeSequence, TimeSpan.Zero, models);
+
+    private protected static Task<RunnerCapabilitySnapshotDto> AdvertiseModelsAsync(
+        TaskServerStore store, ManualTimeProvider clock, long generation, long probeSequence,
+        TimeSpan runnerClockOffset, params (string Provider, string Model, string Status)[] models)
+        => store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            "runner-a", "instance-a", 2, clock.GetUtcNow().UtcDateTime, 180, generation,
+            models.Select(item => new AdvertisedCapabilityDto(
+                CapabilityProtocol.ModelAcceptance(item.Provider, item.Model),
+                "model-acceptance", item.Status, CredentialGeneration: "login-1",
+                CredentialObservedAt: clock.GetUtcNow().UtcDateTime + runnerClockOffset,
+                ProbeSequence: probeSequence)).ToArray()), "runner-a", default);
+
+    private protected static Task CompleteWithModelRefusalAsync(
+        TaskServerStore store, ClaimResponse claim, string idempotency)
+        => CompleteWithModelRefusalAsync(
+            store, claim.Run!.RunId, claim.Lease!.LeaseId, claim.Lease.Fence, idempotency);
+
+    private protected static async Task CompleteWithModelRefusalAsync(
+        TaskServerStore store, string runId, string leaseId, long fence, string idempotency)
+    {
+        const string frame = """
+            {"type":"turn.failed","error":{"type":"invalid_request_error","message":"The gpt-6-sol model is not supported when using Codex with a ChatGPT account","status":400}}
+            """;
+        var decision = ExecutionOutcomeAdapter.Classify(new ExecutionRawFacts(
+            runId, ExecutionAttemptKind.Coding, ProviderTerminalEvent: frame,
+            ExitCode: 1, DurableOutputState: DurableOutputState.Missing,
+            EffectiveCliType: "codex", EffectiveModel: "gpt-6-sol", EffectiveThinkingLevel: "medium"));
+        Assert.Equal(ExecutionOutcomeKind.ProviderRejectedRequest, decision.Outcome);
+        await store.CompleteRunAsync(runId,
+            new CompleteRunRequest("runner-a", "instance-a", leaseId,
+                fence, decision.Outcome.ToString(),
+                IdempotencyKey: $"completion:{runId}:{idempotency}",
+                Sequence: 1, OutcomeDecision: decision), "runner-a", default);
+    }
+
+    private protected static async Task HoldPrimaryOnRunnerAAsync(TaskServerStore store, string model)
+    {
+        var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+        Assert.Equal("claimed", claim.Status);
+        var frame = $$$"""
+            {"type":"turn.failed","error":{"type":"invalid_request_error","message":"The {{{model}}} model is not supported when using Codex with a ChatGPT account","status":400}}
+            """;
+        var decision = ExecutionOutcomeAdapter.Classify(new ExecutionRawFacts(
+            claim.Run!.RunId, ExecutionAttemptKind.Coding, ProviderTerminalEvent: frame,
+            ExitCode: 1, DurableOutputState: DurableOutputState.Missing,
+            EffectiveCliType: "codex", EffectiveModel: model, EffectiveThinkingLevel: "high"));
+        await store.CompleteRunAsync(claim.Run.RunId,
+            new CompleteRunRequest("runner-a", "instance-a", claim.Lease!.LeaseId,
+                claim.Lease.Fence, decision.Outcome.ToString(),
+                IdempotencyKey: $"completion:{claim.Run.RunId}:model-refusal",
+                Sequence: 1, OutcomeDecision: decision), "runner-a", default);
+        Assert.Contains(await store.ListEventsAsync(claim.Run.RunId, 0, default),
+            item => item.Kind == "execution.model-capability-held");
+    }
+
+    private protected static ExecutionOutcomeDecision ProviderRefusalDecision(string runId, string model)
+    {
+        const string frame = """
+            {"type":"turn.failed","error":{"type":"error","error":{"type":"invalid_request_error","code":"unsupported_parameter","message":"The access_programs parameter is not enabled for this organization.","param":"access_programs.cyber"},"status":400}}
+            """;
+        return ExecutionOutcomeAdapter.Classify(new ExecutionRawFacts(
+            runId,
+            ExecutionAttemptKind.Coding,
+            ProviderTerminalEvent: frame,
+            ExitCode: 1,
+            DurableOutputState: DurableOutputState.Published,
+            DurableOutputReference: "refs/heads/runner/salvage/AGT-2874",
+            EffectiveCliType: "codex",
+            EffectiveModel: model,
+            EffectiveThinkingLevel: "high"));
+    }
+
+    private protected static ResultHandoffRequest Handoff(string runId, LeaseDto lease, long sequence)
+    {
+        var envelope = new ImmutableResultEnvelope(
+            "repo-project",
+            runId,
+            new string('1', 40),
+            new string('2', 40),
+            FencedGitRefs.ImmutableResult(runId, lease.Fence, new string('2', 40)),
+            null,
+            new string('3', 64));
+        var digest = ResultEnvelopeDigest.Compute(envelope);
+        return new ResultHandoffRequest(
+            lease.RunnerId,
+            lease.InstanceId,
+            lease.LeaseId,
+            lease.Fence,
+            sequence,
+            $"handoff:{runId}:{digest}",
+            digest,
+            envelope);
+    }
+
+    private protected static TaskServerStore Store(
+        string dataDirectory,
+        TimeProvider? clock = null,
+        int resultRetentionDays = 30)
+        => new(
+            Options.Create(new TaskServerOptions
+            {
+                DataDirectory = dataDirectory,
+                ResultRetentionDays = resultRetentionDays,
+            }),
+            clock ?? TimeProvider.System);
+
+    private protected static RegisterRunnerRequest Runner(string instance)
+        => new(
+            "runner",
+            "host-a",
+            instance,
+            "1.0.0",
+            TaskServerProtocol.Current,
+            [ReviewCapabilities.CodingExecutor]);
+
+    private protected static void AssertCanOpenExclusively(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        Assert.True(stream.CanRead);
+        Assert.True(stream.CanWrite);
+    }
+
+    private protected static long Scalar(SqliteConnection connection, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return Convert.ToInt64(command.ExecuteScalar());
+    }
+
+    private protected static void CopyDirectory(string source, string destination)
+    {
+        Directory.CreateDirectory(destination);
+        foreach (var file in Directory.EnumerateFiles(source))
+            File.Copy(file, Path.Combine(destination, Path.GetFileName(file)));
+        foreach (var directory in Directory.EnumerateDirectories(source))
+            CopyDirectory(directory, Path.Combine(destination, Path.GetFileName(directory)));
+    }
+
+    private protected static async Task<(WorkspaceDto Workspace, ProjectDto Project, TaskDto Task)> SeedReadyTaskAsync(TaskServerStore store)
+    {
+        var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Workspace"), "test", default);
+        var project = await store.CreateProjectAsync(new CreateProjectRequest(workspace.WorkspaceId, "Project", "TS"), "test", default);
+        var task = await store.CreateTaskAsync(project.ProjectId, new CreateTaskRequest("Task", "Do the work", "2-ready"), "test", default);
+        return (workspace, project, task);
+    }
+}
+
+public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture) : TaskServerStoreTestBase(fixture)
+{
+}
+
+public sealed class TaskServerModelAdmissionStoreTests(InitializedStoreFixture fixture) : TaskServerStoreTestBase(fixture)
+{
     [Fact]
     public async Task Expired_Claude_sign_in_refunds_the_round_and_only_holds_that_provider_until_a_canary_passes()
     {
@@ -127,10 +334,14 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
                 EffectiveThinkingLevel: "medium",
                 ModelCapacityRetryAttempts: ExecutionOutcomeAdapter.MaxModelCapacityRetryAttempts));
             Assert.Equal(ExecutionOutcomeKind.TransientModelCapacity, decision.Outcome);
+            var captured = new SessionContinuationLedgerEntry(
+                claim.Run.RunId, task.TaskKey, "codex", "repo", "tree", "branch",
+                null, null, null, null, $"thread-{round}", "fresh-run", null, false, 0,
+                null, null, null, null, null, clock.GetUtcNow().UtcDateTime, Model: model, ThinkingLevel: "medium");
             await store.CompleteRunAsync(claim.Run.RunId, new CompleteRunRequest(
                 "runner-a", "instance-a", claim.Lease!.LeaseId, claim.Lease.Fence,
                 decision.Outcome.ToString(),
-                IdempotencyKey: $"capacity-{round}", Sequence: 1, OutcomeDecision: decision,
+                IdempotencyKey: $"capacity-{round}", Sequence: 1, OutcomeDecision: decision, SessionContinuation: captured,
                 SalvageBranch: $"refs/heads/agent-studio/salvage/capacity-{round}",
                 SalvageCommitSha: new string((char)('a' + round), 40)), "test", default);
         }
@@ -146,6 +357,7 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         Assert.Equal("claimed", equivalent.Status);
         Assert.Equal("claude", equivalent.ModelFallback?.CliType);
         Assert.Equal(expectedEquivalent, equivalent.ModelFallback?.To);
+        Assert.Null(equivalent.PreviousSession);
     }
 
     [Theory]
@@ -195,16 +407,6 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         Assert.Equal("claude", affectedHost.ModelFallback?.CliType);
         Assert.Equal(expectedEquivalent, affectedHost.ModelFallback?.To);
     }
-
-    private static Task AcceptSonnet55Async(TaskServerStore store, DateTime now)
-        => store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
-            "runner-a", "instance-a", CapabilityProtocol.CurrentSchemaVersion, now, 900, 2,
-            [
-                new(CapabilityProtocol.CliExecution("claude"), "cli-execution", Version: "2.1.293"),
-                new(CapabilityProtocol.ModelAcceptance("claude", ClaudeCliRelease.Sonnet55),
-                    "model-acceptance", "ready", CredentialGeneration: "login-1",
-                    CredentialObservedAt: now, ProbeSequence: 2),
-            ]), "runner-a", default);
 
     [Fact]
     public async Task Haiku55_low_capacity_falls_back_to_accepted_Haiku45_at_low_effort()
@@ -310,12 +512,6 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
             new ClaimRequest("runner-a", "instance-a"), "test", default)).Status);
     }
 
-    private sealed class RejectCodingQuota : IWorkspaceQuotaAdmission
-    {
-        public Task<WorkspaceQuotaVerdict> AdmitAsync(string projectId, CancellationToken ct)
-            => Task.FromResult(new WorkspaceQuotaVerdict(false, "Workspace quota reached."));
-    }
-
     [Fact]
     public async Task Unconfigured_meter_claims_without_quota_events_and_reports_admission_off()
     {
@@ -414,39 +610,10 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         meter.Release.SetResult(new WorkspaceQuotaVerdict(true, null));
         await refresh.WaitAsync(TimeSpan.FromSeconds(30));
     }
+}
 
-    private sealed class SwitchableQuota(WorkspaceQuotaVerdict verdict) : IWorkspaceQuotaAdmission
-    {
-        public WorkspaceQuotaVerdict Verdict { get; set; } = verdict;
-        public List<string> Asked { get; } = [];
-        public Task<WorkspaceQuotaVerdict> AdmitAsync(string projectId, CancellationToken ct)
-        {
-            Asked.Add(projectId);
-            return Task.FromResult(Verdict);
-        }
-    }
-
-    private sealed class BlockingQuota : IWorkspaceQuotaAdmission
-    {
-        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public TaskCompletionSource<WorkspaceQuotaVerdict> Release { get; } =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public Task<WorkspaceQuotaVerdict> AdmitAsync(string projectId, CancellationToken ct)
-        {
-            Entered.TrySetResult();
-            return Release.Task;
-        }
-    }
-
-    private sealed class RecordingQuotaEvents : ITaskServerEventPublisher
-    {
-        public List<TaskServerOperationalEvent> Published { get; } = [];
-        public Task PublishAsync(TaskServerOperationalEvent message, CancellationToken ct)
-        {
-            Published.Add(message);
-            return Task.CompletedTask;
-        }
-    }
+public sealed class TaskServerContinuationStoreTests(InitializedStoreFixture fixture) : TaskServerStoreTestBase(fixture)
+{
     [Fact]
     public async Task Steering_feedback_rebuilds_the_same_command_and_attempt_in_all_read_views_after_restart()
     {
@@ -1040,6 +1207,8 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         var next = await restarted.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default, principal);
         Assert.Equal("session-1", next.PreviousSession?.CapturedSessionId);
         Assert.Equal(120, next.PreviousSession?.TotalTokens);
+        Assert.False(next.PreviousSession?.RouteOrigin?.IsFallback);
+        Assert.Equal("claude", next.PreviousSession?.RouteOrigin?.CardRoute.CliType);
         Assert.Equal(delta.DeliverySha, next.MechanicalDelta?.DeliverySha);
         Assert.Equal(delta.ConflictPaths, next.MechanicalDelta?.ConflictPaths);
         Assert.Equal("pending-mechanical-continuation", next.MechanicalFreshRoute?.Reason);
@@ -1170,7 +1339,10 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         Assert.Equal(CodexRoutingPolicy.StandardModel, claim.MechanicalFreshRoute?.Model);
         Assert.Equal(expectedThinking, claim.MechanicalFreshRoute?.ThinkingLevel);
     }
+}
 
+public sealed class TaskServerPreparationStoreTests(InitializedStoreFixture fixture) : TaskServerStoreTestBase(fixture)
+{
     [Fact]
     public async Task Releasing_a_dead_runner_attempt_returns_its_progress_task_to_ready()
     {
@@ -1218,6 +1390,8 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
                     Detail: "fatal: not a git repository"), "runner-a", default);
             var current = await store.GetTaskAsync(project.ProjectId, task.TaskId, default);
             Assert.Equal(attempt == 3 ? "5e-escalated" : "2-ready", current!.State);
+            Assert.Equal(attempt, current.RemoteClaimFailure?.Attempts);
+            Assert.Equal("fatal: not a git repository", current.RemoteClaimFailure?.Reason);
         }
 
         var next = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
@@ -1233,6 +1407,7 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         await store.UpdateTaskAsync(project.ProjectId, task.TaskId,
             new UpdateTaskRequest(null, null, "2-ready", escalated.Version), "operator", default);
         Assert.Empty(await store.ListRunnerInfrastructureFailuresAsync(default));
+        Assert.Null((await store.GetTaskAsync(project.ProjectId, task.TaskId, default))!.RemoteClaimFailure);
         var retried = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
         Assert.Equal("claimed", retried.Status);
         await store.ReleaseLeaseAsync(retried.Run!.RunId,
@@ -1240,6 +1415,54 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
                 retried.Lease.Fence, failureCode,
                 Detail: "fatal: not a git repository"), "runner-a", default);
         Assert.Equal("2-ready", (await store.GetTaskAsync(project.ProjectId, task.TaskId, default))!.State);
+    }
+
+    /// <summary>AGT-5478: the run id and the checkout path differ on every attempt; the defect is the same.</summary>
+    [Fact]
+    public async Task Failures_that_differ_only_in_card_run_and_path_spend_one_budget()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        var (_, project, task) = await SeedReadyTaskAsync(store);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        var detail = "";
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+            detail = $"fatal: Unable to create '/srv/worktrees/AGT-{attempt}/index.lock' for run_{attempt}a2b3c4d5e6f7081";
+            await store.ReleaseLeaseAsync(claim.Run!.RunId, new LeaseReleaseRequest("runner-a", "instance-a",
+                claim.Lease!.LeaseId, claim.Lease.Fence, "runner-environment-preparation-failed", Detail: detail), "runner-a", default);
+        }
+
+        Assert.Equal("5e-escalated", (await store.GetTaskAsync(project.ProjectId, task.TaskId, default))!.State);
+        var failure = Assert.Single(await store.ListRunnerInfrastructureFailuresAsync(default));
+        Assert.Equal((3, detail), (failure.Attempts, failure.LastError));
+    }
+
+    [Fact]
+    public async Task An_expired_sign_in_wait_returns_the_task_and_leaves_its_failure_budget_unchanged()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        var (_, project, task) = await SeedReadyTaskAsync(store);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+
+        const string failed = "runner-environment-preparation-failed";
+        string[] outcomes = [failed, AgentStudio.TaskServer.Contracts.RunnerWire.RunCapacityWaitReasons.Expired, failed, failed];
+        for (var run = 0; run < outcomes.Length; run++)
+        {
+            var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+            Assert.Equal("claimed", claim.Status);
+            await store.ReleaseLeaseAsync(claim.Run!.RunId,
+                new LeaseReleaseRequest("runner-a", "instance-a", claim.Lease!.LeaseId,
+                    claim.Lease.Fence, outcomes[run], Detail: "fatal: not a git repository"), "runner-a", default);
+            // The wait neither counts as a failure nor resets the count: the third failure escalates.
+            Assert.Equal(run == 3 ? "5e-escalated" : "2-ready",
+                (await store.GetTaskAsync(project.ProjectId, task.TaskId, default))!.State);
+        }
+        Assert.Equal(3, Assert.Single(await store.ListRunnerInfrastructureFailuresAsync(default)).Attempts);
     }
 
     [Fact]
@@ -1455,7 +1678,10 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         Assert.Contains(audit, record => record.Action == "run.revoked" && record.TargetId == third.Run!.RunId);
         Assert.DoesNotContain(audit, record => record.Action == "lease.released" && record.TargetId == third.Run!.RunId);
     }
+}
 
+public sealed class TaskServerMigrationStoreTests(InitializedStoreFixture fixture) : TaskServerStoreTestBase(fixture)
+{
     [Fact]
     public async Task Schema_migration_is_recorded_and_a_newer_store_fails_closed()
     {
@@ -1743,7 +1969,10 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
             """;
         Assert.Equal(1L, (long)(await column.ExecuteScalarAsync())!);
     }
+}
 
+public sealed class TaskServerPersistenceStoreTests(InitializedStoreFixture fixture) : TaskServerStoreTestBase(fixture)
+{
     [Fact]
     public async Task Backup_initialization_does_not_quarantine_live_authority()
     {
@@ -2046,7 +2275,10 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
             AssertCanOpenExclusively(store.DatabasePath);
         });
     }
+}
 
+public sealed class TaskServerLegacyImportStoreTests(InitializedStoreFixture fixture) : TaskServerStoreTestBase(fixture)
+{
     [Fact]
     public async Task Legacy_migration_rehearses_inventory_freeze_import_integrity_and_evidence_git_preservation()
     {
@@ -2680,7 +2912,10 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
             AssertCanOpenExclusively(store.DatabasePath);
         });
     }
+}
 
+public sealed class TaskServerRunDeliveryStoreTests(InitializedStoreFixture fixture) : TaskServerStoreTestBase(fixture)
+{
     [Fact]
     public async Task Result_push_events_bind_to_the_fenced_run_and_replay_through_project_cursor()
     {
@@ -2905,7 +3140,10 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         Assert.Equal(ExecutionRecoveryAction.WaitForCapabilityRecovery, timeline.OutcomeDecision.RecoveryAction);
         Assert.Equal("HTTP 401 Missing bearer authentication", timeline.OutcomeDecision.RawFacts.StdErr);
     }
+}
 
+public sealed class TaskServerModelCapabilityStoreTests(InitializedStoreFixture fixture) : TaskServerStoreTestBase(fixture)
+{
     [Fact]
     public async Task Provider_rejection_with_salvage_returns_task_ready_on_declared_sibling_route()
     {
@@ -3074,6 +3312,7 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
     [InlineData(CodexCliRelease.Gpt61Terra)]
     [InlineData(CodexCliRelease.Gpt62Sol)]
     [InlineData(CodexCliRelease.Gpt62Astra)]
+    [InlineData(CodexCliRelease.Gpt63Astra)]
     public async Task Version_gated_codex_claim_below_cli_floor_reports_version_instead_of_account(string model)
     {
         using var temp = _fixture.CreateDirectory();
@@ -3096,8 +3335,39 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         var refusal = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
         Assert.Equal("empty", refusal.Status);
         Assert.Contains($"This CLI version does not offer {model}", refusal.Message);
-        Assert.Contains("codex-cli 0.155.0 requires 0.166.0", refusal.Message);
+        Assert.Contains($"codex-cli 0.155.0 requires {CodexCliRelease.MinimumVersionForModel(model)}", refusal.Message);
         Assert.DoesNotContain("login", refusal.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("0.177.0", "empty")]
+    [InlineData("0.177.4", "claimed")]
+    public async Task Gpt63Astra_pin_is_claimed_only_by_a_host_at_or_above_codex_cli_0177_1(
+        string installed, string expected)
+    {
+        using var temp = _fixture.CreateDirectory();
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch.AddDays(1));
+        var store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        var (_, project, task) = await SeedReadyTaskAsync(store);
+        await store.SetTaskCliTypeAsync(project.ProjectId, task.TaskId,
+            new SetTaskCliTypeRequest("codex", 0), "operator", default);
+        await store.SetTaskModelAsync(project.ProjectId, task.TaskId,
+            new SetTaskModelRequest(CodexCliRelease.Gpt63Astra, 1), "operator", default);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        // Even a stale "ready" acceptance from a too-old CLI must not admit the model.
+        await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            "runner-a", "instance-a", 2, clock.GetUtcNow().UtcDateTime, 180, 1,
+            [
+                new(CapabilityProtocol.CliExecution("codex"), "cli-execution", Version: installed),
+                new(CapabilityProtocol.ModelAcceptance("codex", CodexCliRelease.Gpt63Astra), "model-acceptance", "ready",
+                    CredentialGeneration: "login-1", CredentialObservedAt: clock.GetUtcNow().UtcDateTime, ProbeSequence: 1),
+            ]), "runner-a", default);
+
+        var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+        Assert.Equal(expected, claim.Status);
+        if (expected == "claimed") Assert.Equal(task.TaskId, claim.Task?.TaskId);
+        else Assert.Contains($"codex-cli {installed} requires 0.177.1 or newer", claim.Message);
     }
 
     [Theory]
@@ -3186,7 +3456,7 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         Assert.Contains("verifying model-acceptance:codex:gpt-6-sol", pending.Message);
         Assert.DoesNotContain("reset", pending.Message, StringComparison.OrdinalIgnoreCase);
 
-        clock.Advance(TimeSpan.FromMinutes(3));
+        clock.Advance(TimeSpan.FromMinutes(10));
         var refused = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
         Assert.Equal("empty", refused.Status);
         Assert.Contains("Host capability missing on", refused.Message);
@@ -3400,45 +3670,6 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         Assert.Equal("accepted", (await AcceptAsync(await ReportAsync(), "accept-recovered")).Status);
     }
 
-    private static Task<RunnerCapabilitySnapshotDto> AdvertiseModelsAsync(
-        TaskServerStore store, ManualTimeProvider clock, long generation, long probeSequence,
-        params (string Provider, string Model, string Status)[] models)
-        => AdvertiseModelsAsync(store, clock, generation, probeSequence, TimeSpan.Zero, models);
-
-    private static Task<RunnerCapabilitySnapshotDto> AdvertiseModelsAsync(
-        TaskServerStore store, ManualTimeProvider clock, long generation, long probeSequence,
-        TimeSpan runnerClockOffset, params (string Provider, string Model, string Status)[] models)
-        => store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
-            "runner-a", "instance-a", 2, clock.GetUtcNow().UtcDateTime, 180, generation,
-            models.Select(item => new AdvertisedCapabilityDto(
-                CapabilityProtocol.ModelAcceptance(item.Provider, item.Model),
-                "model-acceptance", item.Status, CredentialGeneration: "login-1",
-                CredentialObservedAt: clock.GetUtcNow().UtcDateTime + runnerClockOffset,
-                ProbeSequence: probeSequence)).ToArray()), "runner-a", default);
-
-    private static Task CompleteWithModelRefusalAsync(
-        TaskServerStore store, ClaimResponse claim, string idempotency)
-        => CompleteWithModelRefusalAsync(
-            store, claim.Run!.RunId, claim.Lease!.LeaseId, claim.Lease.Fence, idempotency);
-
-    private static async Task CompleteWithModelRefusalAsync(
-        TaskServerStore store, string runId, string leaseId, long fence, string idempotency)
-    {
-        const string frame = """
-            {"type":"turn.failed","error":{"type":"invalid_request_error","message":"The gpt-6-sol model is not supported when using Codex with a ChatGPT account","status":400}}
-            """;
-        var decision = ExecutionOutcomeAdapter.Classify(new ExecutionRawFacts(
-            runId, ExecutionAttemptKind.Coding, ProviderTerminalEvent: frame,
-            ExitCode: 1, DurableOutputState: DurableOutputState.Missing,
-            EffectiveCliType: "codex", EffectiveModel: "gpt-6-sol", EffectiveThinkingLevel: "medium"));
-        Assert.Equal(ExecutionOutcomeKind.ProviderRejectedRequest, decision.Outcome);
-        await store.CompleteRunAsync(runId,
-            new CompleteRunRequest("runner-a", "instance-a", leaseId,
-                fence, decision.Outcome.ToString(),
-                IdempotencyKey: $"completion:{runId}:{idempotency}",
-                Sequence: 1, OutcomeDecision: decision), "runner-a", default);
-    }
-
     [Fact]
     public async Task Held_primary_model_does_not_hide_a_provider_refusal_sibling_route()
     {
@@ -3511,44 +3742,10 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         Assert.Equal("claimed", claim.Status);
         Assert.Equal("gpt-5.6-sol", claim.ContinuationIntent?.Model);
     }
+}
 
-    private static async Task HoldPrimaryOnRunnerAAsync(TaskServerStore store, string model)
-    {
-        var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
-        Assert.Equal("claimed", claim.Status);
-        var frame = $$$"""
-            {"type":"turn.failed","error":{"type":"invalid_request_error","message":"The {{{model}}} model is not supported when using Codex with a ChatGPT account","status":400}}
-            """;
-        var decision = ExecutionOutcomeAdapter.Classify(new ExecutionRawFacts(
-            claim.Run!.RunId, ExecutionAttemptKind.Coding, ProviderTerminalEvent: frame,
-            ExitCode: 1, DurableOutputState: DurableOutputState.Missing,
-            EffectiveCliType: "codex", EffectiveModel: model, EffectiveThinkingLevel: "high"));
-        await store.CompleteRunAsync(claim.Run.RunId,
-            new CompleteRunRequest("runner-a", "instance-a", claim.Lease!.LeaseId,
-                claim.Lease.Fence, decision.Outcome.ToString(),
-                IdempotencyKey: $"completion:{claim.Run.RunId}:model-refusal",
-                Sequence: 1, OutcomeDecision: decision), "runner-a", default);
-        Assert.Contains(await store.ListEventsAsync(claim.Run.RunId, 0, default),
-            item => item.Kind == "execution.model-capability-held");
-    }
-
-    private static ExecutionOutcomeDecision ProviderRefusalDecision(string runId, string model)
-    {
-        const string frame = """
-            {"type":"turn.failed","error":{"type":"error","error":{"type":"invalid_request_error","code":"unsupported_parameter","message":"The access_programs parameter is not enabled for this organization.","param":"access_programs.cyber"},"status":400}}
-            """;
-        return ExecutionOutcomeAdapter.Classify(new ExecutionRawFacts(
-            runId,
-            ExecutionAttemptKind.Coding,
-            ProviderTerminalEvent: frame,
-            ExitCode: 1,
-            DurableOutputState: DurableOutputState.Published,
-            DurableOutputReference: "refs/heads/runner/salvage/AGT-2874",
-            EffectiveCliType: "codex",
-            EffectiveModel: model,
-            EffectiveThinkingLevel: "high"));
-    }
-
+public sealed class TaskServerCompletionStoreTests(InitializedStoreFixture fixture) : TaskServerStoreTestBase(fixture)
+{
     [Fact]
     public async Task Needs_input_completion_persists_question_and_salvage_branch_and_routes_to_human_review()
     {
@@ -4078,7 +4275,10 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         Assert.Equal(0, pendingBeforeAdoption);
         Assert.Equal(0, pendingAfterAdoption);
     }
+}
 
+public sealed class TaskServerReconciliationStoreTests(InitializedStoreFixture fixture) : TaskServerStoreTestBase(fixture)
+{
     [Fact]
     public async Task Invariant_reconciliation_schedules_orphan_process_termination()
     {
@@ -4459,80 +4659,6 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
                 GateItems: [new string('x', 8 * 1024)]),
             "runner-a",
             default));
-    }
-
-    private static ResultHandoffRequest Handoff(string runId, LeaseDto lease, long sequence)
-    {
-        var envelope = new ImmutableResultEnvelope(
-            "repo-project",
-            runId,
-            new string('1', 40),
-            new string('2', 40),
-            FencedGitRefs.ImmutableResult(runId, lease.Fence, new string('2', 40)),
-            null,
-            new string('3', 64));
-        var digest = ResultEnvelopeDigest.Compute(envelope);
-        return new ResultHandoffRequest(
-            lease.RunnerId,
-            lease.InstanceId,
-            lease.LeaseId,
-            lease.Fence,
-            sequence,
-            $"handoff:{runId}:{digest}",
-            digest,
-            envelope);
-    }
-
-    private static TaskServerStore Store(
-        string dataDirectory,
-        TimeProvider? clock = null,
-        int resultRetentionDays = 30)
-        => new(
-            Options.Create(new TaskServerOptions
-            {
-                DataDirectory = dataDirectory,
-                ResultRetentionDays = resultRetentionDays,
-            }),
-            clock ?? TimeProvider.System);
-
-    private static RegisterRunnerRequest Runner(string instance)
-        => new(
-            "runner",
-            "host-a",
-            instance,
-            "1.0.0",
-            TaskServerProtocol.Current,
-            [ReviewCapabilities.CodingExecutor]);
-
-    private static void AssertCanOpenExclusively(string path)
-    {
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-        Assert.True(stream.CanRead);
-        Assert.True(stream.CanWrite);
-    }
-
-    private static long Scalar(SqliteConnection connection, string sql)
-    {
-        using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        return Convert.ToInt64(command.ExecuteScalar());
-    }
-
-    private static void CopyDirectory(string source, string destination)
-    {
-        Directory.CreateDirectory(destination);
-        foreach (var file in Directory.EnumerateFiles(source))
-            File.Copy(file, Path.Combine(destination, Path.GetFileName(file)));
-        foreach (var directory in Directory.EnumerateDirectories(source))
-            CopyDirectory(directory, Path.Combine(destination, Path.GetFileName(directory)));
-    }
-
-    private static async Task<(WorkspaceDto Workspace, ProjectDto Project, TaskDto Task)> SeedReadyTaskAsync(TaskServerStore store)
-    {
-        var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Workspace"), "test", default);
-        var project = await store.CreateProjectAsync(new CreateProjectRequest(workspace.WorkspaceId, "Project", "TS"), "test", default);
-        var task = await store.CreateTaskAsync(project.ProjectId, new CreateTaskRequest("Task", "Do the work", "2-ready"), "test", default);
-        return (workspace, project, task);
     }
 }
 

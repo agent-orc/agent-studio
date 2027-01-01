@@ -18,6 +18,7 @@ using Xunit.Abstractions;
 
 namespace AgentStudio.Tests;
 
+[Trait("Category", "Guard")]
 public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared, ITestOutputHelper output) : IClassFixture<PublicDemoHostFixture>, IDisposable
 {
     private readonly string _workspace = Path.Combine(
@@ -57,23 +58,6 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
     }
 
     [Fact]
-    public void Unknown_security_profile_refuses_server_startup()
-    {
-        using var probe = new UnobservedTaskExceptionProbe();
-        // The executable entry point observes Main's task directly. A failed
-        // WebApplicationFactory boot also faults its private host-start tasks.
-        var start = typeof(Program).Assembly.EntryPoint!.CreateDelegate<Action<string[]>>();
-        var error = Assert.Throws<InvalidOperationException>(() => start([
-            "--environment=Test", $"--TaskRepository={_workspace}", "--Security:Profile=public-demo-typo",
-            // If validation ever accepts the typo, prevent the test from serving requests.
-            "--urls=invalid",
-        ]));
-
-        Assert.Contains("Unsupported Security:Profile", error.Message, StringComparison.Ordinal);
-        probe.AssertNoLeak("public-demo-typo");
-    }
-
-    [Fact]
     public void Startup_inventory_rejects_executable_route_without_public_demo_expectation()
     {
         var builder = WebApplication.CreateBuilder();
@@ -88,6 +72,39 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
 
         Assert.Contains("lack a public-demo expectation", error.Message, StringComparison.Ordinal);
         Assert.Contains("/new-executable-route", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Route_list_difference_names_only_the_added_route()
+    {
+        var routeList = File.ReadAllLines(Path.Combine(RepositoryRoot.Find(), RouteListFile));
+        var app = WebApplication.CreateBuilder().Build();
+        app.MapPost("/api/example", () => Results.Ok())
+            .WithMetadata(new ExecutionRouteMetadata(ExecutionAdmissionPath.Start));
+        var added = ExecutionRouteLines(((IEndpointRouteBuilder)app).DataSources
+            .SelectMany(source => source.Endpoints).OfType<RouteEndpoint>());
+        var extended = routeList.Concat(added).Order(StringComparer.Ordinal).ToArray();
+
+        Assert.Null(DescribeRouteListDifference(routeList, routeList));
+        var additional = DescribeRouteListDifference(routeList, extended)!.Split('\n');
+        Assert.Equal("+ POST /api/example | Start", Assert.Single(additional, line => line.StartsWith("+ ", StringComparison.Ordinal)));
+        Assert.DoesNotContain(additional, line => line.StartsWith("- ", StringComparison.Ordinal));
+        Assert.Contains(additional, line => line.Contains(RouteListCapture + "=1", StringComparison.Ordinal));
+
+        var missing = DescribeRouteListDifference(extended, routeList)!.Split('\n');
+        Assert.Equal("- POST /api/example | Start", Assert.Single(missing, line => line.StartsWith("- ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Route_list_difference_limits_the_lines_and_rejects_duplicates_and_wrong_order()
+    {
+        var lines = Enumerable.Range(10, 25).Select(index => $"GET /api/{index} | Preview").ToArray();
+
+        var difference = DescribeRouteListDifference([], lines)!.Split('\n');
+        Assert.Equal(20, difference.Count(line => line.StartsWith("+ ", StringComparison.Ordinal)));
+        Assert.Contains("5 more additional lines", difference);
+        Assert.Contains("+ " + lines[0], DescribeRouteListDifference(lines, [lines[0], .. lines]), StringComparison.Ordinal);
+        Assert.Contains("ordinal order", DescribeRouteListDifference([.. lines.Reverse()], lines), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -171,91 +188,23 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         Assert.Contains(allRoutes, route => route.RoutePattern.RawText == "/api/auth/invite/accept");
         Assert.Contains(allRoutes, route => route.RoutePattern.RawText == "/api/tasks/{jobId}/preview-comments");
         // Security inventory tripwire: adding, removing, or reclassifying an
-        // executable endpoint requires an explicit update to this matrix.
-        // AGT-2817 added POST /api/projects/{projectId}/delivery-claims/reconcile
-        // on the Review path: it is the acceptance-rail audit that repairs the
-        // integration records of already reviewed deliveries, the same admission
-        // path its sibling POST /api/projects/{projectId}/completed-lane/audit
-        // carries. The two read-only delivery-claim reports stay unmarked,
-        // like every other GET that only re-derives git state.
-        // AGT-3001 added GET /api/cli/quota/history on Preview: read-only
-        // quota history is denied in public demo like GET /api/cli/quota.
-        // Decision-card decide, reopen, and prose migration are execution mutations on Start.
-        // The revoked-reference post step and older-brief decision are
-        // execution mutations and must remain in the denial inventory.
-        // Project model migration is an operator-triggered Preview mutation.
-        // AGT-3072 added POST /api/attempts/checkpoint: an operator-forced authority
-        // checkpoint writes the store, so it is an execution mutation and denied.
-        // AGT-3063 added POST /api/runner/orchestrator-decisions/claim (Claim) and
-        // POST /api/runner/orchestrator-decisions/complete (Continue): runner hosts
-        // claim and complete shadow model decision jobs, so both are denied.
-        // AGT-3055 added the claimed batch gate under /api/v1/gates: claims (Claim),
-        // attempts/{attemptId}/renew and /phase (Continue), /report and /containment
-        // (PostStep). Gate hosts drive suites through them, so all five are denied.
-        // AGT-3181 preview feedback queues a same-card continuation, so it is
-        // denied on the Continue path before form data or attachments are read.
-        // AGT-3175 adds one Start route for new projects from a template.
-        // AGT-3176 added the gate release handoff on Start. It records the
-        // artifact digest and queues stage, so public demo must deny it.
-        // AGT-3201 (BD-1) added deploy runs: deploy a release, redeploy and
-        // rollback on Start; approve, reject and cancel a run on Continue.
-        // AGT-3264 adds guided-failure intervention on Continue.
-        // AGT-3221 added the project.yml schema 2 migration confirm on PostStep:
-        // it commits and pushes project.yml through the managed repository write.
-        // AGT-3233 streams deploy-host step messages and renews its fenced lease
-        // through PostStep routes.
-        // AGT-3068 adds three rule mutations (Continue) and one host occurrence (Start),
-        // and maps the engine decision-job (Start) and receipt (Continue) routes in
-        // every profile.
-        // AGT-3177 adds workspace quota admission (Claim), quota views/audit
-        // (Preview), and quota settings/owner overrides (Start).
-        // AGT-3824 adds per-card budget reads (Preview) and settings (Start).
-        // AGT-3229 adds a run-target claim, an observed-state report, a
-        // removal confirmation, and a domain-suffix settings mutation.
-        // AGT-3239 added the operator candidate verification record on PostStep:
-        // it appends immutable integrated-verified evidence after a passed suite.
-        // AGT-3274 added the authenticated deploy artifact route on Claim.
-        // The local-only PTY _probe route is absent from the public-demo route set.
-        // AGT-3247 added three Runbooks routes (one Start, two Continue).
-        // AGT-3313 added the release suite verdict record on PostStep.
-        // AGT-3394 adds the structure library refresh on Preview.
-        // AGT-3565 adds Review results on PostStep: it runs the missing
-        // requirement-fit review of a report card, a model call public demo denies.
-        // AGT-3670 adds accept (Start) and send back (Continue) decisions.
-        // AGT-3652 adds the content-only re-review against the current brief
-        // (Review): it runs a model call public demo denies.
-        // PT-4 adds persona lease claim and completion. Both execute a persona
-        // occurrence and must receive the same typed public-demo denial.
-        // AGT-3762 adds combined one-shot create, claim, and completion. All
-        // three execute model work through runner hosts and receive that denial.
-        // AGT-3877 adds an owner-confirmed managed database deletion on Start.
-        // Provisioning runs through the existing run-target claim and report routes.
-        // AGT-3878 adds managed database operations (backup, verification restore,
-        // restore) on Start and the Owner's approve and reject of a production
-        // restore on Continue.
-        // F5 of the playthrough adds the deploy-step form confirm on PostStep: like the
-        // schema 2 migration it commits and pushes project.yml; its preview writes nothing.
-        // AGT-3891 adds the integration release action on Start: it records a
-        // release of the gated integration tip and queues the Staging run, the
-        // same effect as the gate release handoff, so public demo denies it.
-        // H5 of the playthrough adds the deploy host's container supervision: the
-        // container target read on Claim and the observed Docker state on PostStep.
-        // Like the run-target routes they serve host work, so public demo denies both.
-        // AGT-4306 adds Decision Desk accept and accept-with-reason on Start,
-        // and send-back on Continue.
-        // Commissioning a Ready research card also crosses Start admission.
-        // AGT-4499 adds replanning of a queued review attempt on Review.
-        // AGT-4308 adds two accept-and-move-gap actions on Start.
-        // AGT-4298 adds the failure recovery observation on PostStep.
-        // AGT-4440 adds the runner model invocation relay on Continue.
-        // AGT-4790 adds the operator pending-completion recovery on PostStep: it
-        // settles or closes a run attempt from server evidence, so public demo
-        // denies it. Its GET pending-completions list stays unmarked like the
-        // other read-only attempt projections.
-        // The review verify receipt routes (fd44f424) add two runner routes on Continue.
-        // AGT-4727 adds the brief check evaluation on Preview: one model call,
-        // like title generation and prompt enhancement.
-        Assert.Equal(184, routes.Count);
+        // executable endpoint changes its line in the checked-in route list.
+        var routeLines = ExecutionRouteLines(routes);
+        var routeListPath = Path.Combine(RepositoryRoot.Find(), RouteListFile);
+        if (Environment.GetEnvironmentVariable(RouteListCapture) == "1")
+        {
+            File.WriteAllLines(routeListPath, routeLines);
+            return;
+        }
+
+        var routeList = File.ReadAllLines(routeListPath);
+        var routeListDifference = DescribeRouteListDifference(routeList, routeLines);
+        Assert.True(routeListDifference is null, routeListDifference);
+        Assert.Contains(routes, route => route.RoutePattern.RawText == "/api/runner/project-chat/progress"
+            && route.Metadata.GetMetadata<ExecutionRouteMetadata>()?.Path == ExecutionAdmissionPath.Continue);
+        Assert.Contains(routes, route => route.RoutePattern.RawText == "/api/bench/runs/"
+            && route.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods.Contains("POST")
+            && route.Metadata.GetMetadata<ExecutionRouteMetadata>()?.Path == ExecutionAdmissionPath.Start);
         foreach (var (method, admissionPath) in new[]
         {
             ("GET", ExecutionAdmissionPath.Preview),
@@ -312,6 +261,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/deploy/jobs/{project}/{jobId}/log", ExecutionAdmissionPath.PostStep),
             ("/api/deploy/jobs/{project}/{jobId}/renew", ExecutionAdmissionPath.PostStep),
             ("/api/projects/{projectName}/deploy/releases/{releaseId}/deployments", ExecutionAdmissionPath.Start),
+            ("/api/projects/{projectName}/deploy/deployments/{deploymentId}/release-checks/{kind}", ExecutionAdmissionPath.Start),
             ("/api/projects/{projectName}/deploy/environments/{environmentId}/redeploy", ExecutionAdmissionPath.Start),
             ("/api/projects/{projectName}/deploy/environments/{environmentId}/rollback", ExecutionAdmissionPath.Start),
             ("/api/projects/{projectName}/deploy/deployments/{deploymentId}/approve", ExecutionAdmissionPath.Continue),
@@ -341,19 +291,60 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/workspaces/{workspaceId}/decision-rules/versions/{versionId}/rollback", ExecutionAdmissionPath.Continue),
             ("/api/v1/orchestration/host-decisions", ExecutionAdmissionPath.Start),
             ("/api/v1/orchestration/decision-jobs", ExecutionAdmissionPath.Start),
-            ("/api/workspaces/{id}/personas/{personaId}/research-card", ExecutionAdmissionPath.Start),
+            ("/api/workspaces/{id}/team-members/{teamMemberId}/research-card", ExecutionAdmissionPath.Start),
+            ("/api/workspaces/{id}/team-members/{memberId}/presentation/samples", ExecutionAdmissionPath.Chat),
             ("/api/runner/model-calls/invocations", ExecutionAdmissionPath.Continue),
-            ("/api/runner/personas/claim", ExecutionAdmissionPath.Claim),
-            ("/api/runner/personas/complete", ExecutionAdmissionPath.Continue),
+            ("/api/runner/team-members/claim", ExecutionAdmissionPath.Claim),
+            ("/api/runner/team-members/complete", ExecutionAdmissionPath.Continue),
+            ("/api/runner/team-members/history", ExecutionAdmissionPath.Continue),
+            ("/api/runner/team-members/tool-use", ExecutionAdmissionPath.Continue),
             ("/api/v1/one-shot-jobs", ExecutionAdmissionPath.Start),
             ("/api/v1/one-shot-jobs/claim", ExecutionAdmissionPath.Claim),
-            ("/api/v1/one-shot-jobs/complete", ExecutionAdmissionPath.Continue)
+            ("/api/v1/one-shot-jobs/capacity", ExecutionAdmissionPath.Continue),
+            ("/api/v1/one-shot-jobs/complete", ExecutionAdmissionPath.Continue),
+            ("/api/runner/project:{projectId}/orchestrator-chat/recipient", ExecutionAdmissionPath.Chat),
+            ("/api/runner/task:{projectId}/{taskKey}/orchestrator-chat/recipient", ExecutionAdmissionPath.Chat),
+            ("/api/runner/workbench:{projectId}/{workbenchKey}/orchestrator-chat/recipient", ExecutionAdmissionPath.Chat),
+            ("/api/runner/project:{projectId}/orchestrator-chat/opinions/preview", ExecutionAdmissionPath.Chat),
+            ("/api/runner/project:{projectId}/orchestrator-chat/opinions", ExecutionAdmissionPath.Chat),
+            ("/api/runner/project:{projectId}/orchestrator-chat/opinions/ask", ExecutionAdmissionPath.Chat),
+            ("/api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/opinions/preview", ExecutionAdmissionPath.Chat),
+            ("/api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/opinions", ExecutionAdmissionPath.Chat),
+            ("/api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/opinions/ask", ExecutionAdmissionPath.Chat),
+            ("/api/runner/workbench:{projectId}/{scopeKey}/orchestrator-chat/opinions/preview", ExecutionAdmissionPath.Chat),
+            ("/api/runner/workbench:{projectId}/{scopeKey}/orchestrator-chat/opinions", ExecutionAdmissionPath.Chat),
+            ("/api/runner/workbench:{projectId}/{scopeKey}/orchestrator-chat/opinions/ask", ExecutionAdmissionPath.Chat),
+            ("/api/runner/project:{projectId}/orchestrator-chat/lookups", ExecutionAdmissionPath.Chat),
+            ("/api/runner/project:{projectId}/orchestrator-chat/lookups/{id}/stop", ExecutionAdmissionPath.Chat),
+            ("/api/runner/project:{projectId}/orchestrator-chat/proposals/{proposalId}/approve", ExecutionAdmissionPath.Start),
+            ("/api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/proposals/{proposalId}/approve", ExecutionAdmissionPath.Start),
+            ("/api/runner/workbench:{projectId}/{scopeKey}/orchestrator-chat/proposals/{proposalId}/approve", ExecutionAdmissionPath.Start),
+            ("/api/runner/project:{projectId}/orchestrator-chat/follow-ups", ExecutionAdmissionPath.Chat),
+            ("/api/runner/task:{projectId}/{taskKey}/orchestrator-chat/follow-ups", ExecutionAdmissionPath.Chat),
+            ("/api/runner/workbench:{projectId}/{workbenchKey}/orchestrator-chat/follow-ups", ExecutionAdmissionPath.Chat),
+            ("/api/runner/project:{projectId}/orchestrator-chat/follow-ups/{followUpId}/send-now", ExecutionAdmissionPath.Chat),
+            ("/api/runner/task:{projectId}/{taskKey}/orchestrator-chat/follow-ups/{followUpId}/send-now", ExecutionAdmissionPath.Chat),
+            ("/api/runner/workbench:{projectId}/{workbenchKey}/orchestrator-chat/follow-ups/{followUpId}/send-now", ExecutionAdmissionPath.Chat),
+            ("/api/runner/project:{projectId}/orchestrator-chat/follow-ups/steer", ExecutionAdmissionPath.Chat),
+            ("/api/runner/task:{projectId}/{taskKey}/orchestrator-chat/follow-ups/steer", ExecutionAdmissionPath.Chat),
+            ("/api/runner/workbench:{projectId}/{workbenchKey}/orchestrator-chat/follow-ups/steer", ExecutionAdmissionPath.Chat),
         })
         {
             var route = Assert.Single(routes, candidate =>
                 candidate.RoutePattern.RawText?.TrimEnd('/') == routePath);
             Assert.Equal(admissionPath, route.Metadata.GetMetadata<ExecutionRouteMetadata>()!.Path);
             Assert.Contains("POST", route.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods);
+        }
+        foreach (var context in new[] { "project:{projectId}", "task:{projectId}/{taskKey}", "workbench:{projectId}/{workbenchKey}" })
+        {
+            var followUpRoutes = routes.Where(route => route.RoutePattern.RawText ==
+                $"/api/runner/{context}/orchestrator-chat/follow-ups/{{followUpId}}").ToArray();
+            Assert.Equal(
+                new[] { "DELETE", "PUT" },
+                followUpRoutes.SelectMany(route => route.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods)
+                    .OrderBy(method => method, StringComparer.Ordinal));
+            Assert.All(followUpRoutes, route => Assert.Equal(ExecutionAdmissionPath.Chat,
+                route.Metadata.GetMetadata<ExecutionRouteMetadata>()!.Path));
         }
         var artifactRoute = Assert.Single(routes, route =>
             route.RoutePattern.RawText == "/api/deploy/jobs/{project}/{jobId}/artifact");
@@ -367,6 +358,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         Assert.Contains("PUT", receiptRoute.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods);
         foreach (var (routePath, method, admissionPath) in new[]
         {
+            ("/api/projects/{projectName}/dossiers/{id}", "DELETE", ExecutionAdmissionPath.Start),
             ("/api/projects/{projectName}/run-target-domain-suffixes", "PUT", ExecutionAdmissionPath.Start),
             ("/api/deploy/run-targets/{hostId}/desired-state", "GET", ExecutionAdmissionPath.Claim),
             ("/api/deploy/run-targets/{hostId}/observed-state", "POST", ExecutionAdmissionPath.PostStep),
@@ -393,18 +385,10 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
                 .Distinct()
                 .OrderBy(path => path));
         Assert.Equal(
-            new Dictionary<ExecutionAdmissionPath, int>
-            {
-                [ExecutionAdmissionPath.Claim] = 15,
-                [ExecutionAdmissionPath.Start] = 45,
-                [ExecutionAdmissionPath.Continue] = 43,
-                [ExecutionAdmissionPath.Review] = 11,
-                [ExecutionAdmissionPath.Chat] = 9,
-                [ExecutionAdmissionPath.Preview] = 34,
-                [ExecutionAdmissionPath.PostStep] = 27,
-            },
+            routeList.GroupBy(line => Enum.Parse<ExecutionAdmissionPath>(line[(line.LastIndexOf(" | ", StringComparison.Ordinal) + 3)..]))
+                .ToDictionary(group => group.Key, group => group.Count()),
             routes.GroupBy(route => route.Metadata.GetMetadata<ExecutionRouteMetadata>()!.Path)
-                .ToDictionary(group => group.Key, group => group.Count()));
+                .ToDictionary(group => group.Key, group => group.Sum(route => RouteMethods(route).Count)));
 
         foreach (var route in routes)
         {
@@ -414,7 +398,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             Assert.Equal(execution.Path, expectation!.Path);
             Assert.Equal(ExecutionAdmissionPolicy.ExecutionDisabledCode, expectation.ExpectedCode);
 
-            var methods = route.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods ?? ["GET"];
+            var methods = RouteMethods(route);
             foreach (var method in methods)
             {
                 using var request = new HttpRequestMessage(
@@ -437,6 +421,56 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
                     body.RootElement.GetProperty("admissionPath").GetString());
             }
         }
+    }
+
+    private const string RouteListFile = "backend.Tests/Fixtures/execution-routes.txt";
+    private const string RouteListCapture = "EXECUTION_ROUTES_CAPTURE";
+
+    private static IReadOnlyList<string> RouteMethods(RouteEndpoint route) =>
+        route.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods ?? ["GET"];
+
+    private static string[] ExecutionRouteLines(IEnumerable<RouteEndpoint> routes) =>
+        routes.SelectMany(route => RouteMethods(route).Select(method =>
+                $"{method} {route.RoutePattern.RawText} | {route.Metadata.GetMetadata<ExecutionRouteMetadata>()!.Path}"))
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+    /// <summary>Returns null when the checked-in list matches the registered routes, otherwise the failure message.</summary>
+    private static string? DescribeRouteListDifference(string[] expected, string[] actual)
+    {
+        if (expected.SequenceEqual(actual, StringComparer.Ordinal)) return null;
+
+        const int limit = 20;
+        var message = new List<string> { $"The registered execution routes differ from {RouteListFile}." };
+        void Add(string title, string sign, string[] lines)
+        {
+            if (lines.Length == 0) return;
+            message.Add($"{title}:");
+            message.AddRange(lines.Take(limit).Select(line => $"{sign} {line}"));
+            if (lines.Length > limit) message.Add($"{lines.Length - limit} more {title.ToLowerInvariant()}");
+        }
+
+        var missing = Without(expected, actual);
+        var additional = Without(actual, expected);
+        Add("Missing lines", "-", missing);
+        Add("Additional lines", "+", additional);
+        if (missing.Length + additional.Length == 0) message.Add("The lines are the same but not in ordinal order.");
+        message.Add($"For an intentional route change, rerun {nameof(PublicDemoExecutionProfileTests)} "
+            + $"with {RouteListCapture}=1 and review the fixture diff.");
+        return string.Join('\n', message);
+    }
+
+    // Unlike Except, this keeps duplicates, so a route registered twice is reported.
+    private static string[] Without(string[] lines, string[] other)
+    {
+        var remaining = other.GroupBy(line => line, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+        return lines.Where(line =>
+        {
+            if (remaining.GetValueOrDefault(line) == 0) return true;
+            remaining[line]--;
+            return false;
+        }).ToArray();
     }
 
     private static IReadOnlyList<RouteEndpoint> ExecutionRoutes(IServiceProvider services) =>

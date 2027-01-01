@@ -23,7 +23,9 @@ export type TriageActionIntent =
   | { kind: 'start' }
   | { kind: 'stop' }
   | { kind: 'editPrompt' }
-  | { kind: 'showActivity' };
+  | { kind: 'showActivity' }
+  /** AGT-5029: mark the card to run alone in its project (`on`), or allow parallel runs again. */
+  | { kind: 'exclusive'; on: boolean };
 
 export interface TriageActionPayload {
   /** Stable id (e.g. 'mark-done') for testid + telemetry. */

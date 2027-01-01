@@ -4,7 +4,7 @@
  * runs = the core run; other = reviews, drift, analysis and tools. An unpriced
  * share is stated next to the priced amount, never folded into a zero.
  */
-import { formatTokenCostUsd } from '../tokens/token-cost-tooltip.util';
+import { formatTokenCostUsd } from '../../domain/tokens/token-cost-tooltip.util';
 import type { DecisionCostBucket, DecisionCostRollup } from './models/task-pipeline.model';
 
 export interface DecisionCostSummaryVm {

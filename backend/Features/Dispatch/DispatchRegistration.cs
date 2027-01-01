@@ -8,6 +8,7 @@ public static class DispatchRegistration
     public static IServiceCollection AddDispatch(this IServiceCollection services)
     {
         services.AddSingleton<DispatchStore>();
+        services.AddSingleton<ProviderFitRegistry>();
         services.AddSingleton<DispatchWaveService>();
         services.AddSingleton<IDispatchRecutDrafting, DispatchRecutDrafting>();
         services.AddSingleton<DispatchRecutService>();
@@ -26,6 +27,7 @@ public static class DispatchRegistration
         app.MapDispatchRecutEndpoints();
         app.MapDispatchWaveEndpoints();
         app.MapDispatchReviewEndpoints();
+        app.MapProviderFitEndpoints();
         app.MapGet("/api/projects/{project}/dispatch/mode", (string project,
             TaskScannerService scanner, ProjectSettingsService settings, HttpContext context, ProjectRegistry projects) =>
         {
@@ -46,7 +48,7 @@ public static class DispatchRegistration
             return Results.Ok(new { mode = settings.Get(project).DispatchMode });
         }).RequireStudioRole(StudioRoles.Owner).RequirePermission(IamPermissions.WorkspaceAdminister);
 
-        app.MapGet("/api/projects/{project}/dispatch/personas", (string project, HttpContext context,
+        app.MapGet("/api/projects/{project}/dispatch/team-members", (string project, HttpContext context,
             TaskScannerService scanner, ProjectRegistry projects, DispatchStore store) =>
         {
             var entry = scanner.GetWatchPaths().FirstOrDefault(e => e.Name.Equals(project, StringComparison.OrdinalIgnoreCase));

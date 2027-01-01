@@ -56,7 +56,7 @@ public static class RuntimeAssetContracts
     public const string QualityPath = ".quality/agent-studio.json";
     public const string PromptRuleFolder = ".agent-studio/prompt-rules";
     public const string PlatformPromptRulePattern = "backend/Policies/prompt-rules/*.md";
-    public const string PersonaPattern = "backend/Policies/personas/*.persona.json";
+    public const string TeamMemberPattern = "backend/Policies/team-members/*.team-member.json";
 
     public static readonly RuntimeAssetContract Project = new(ProjectPreparationPaths.Definition, [1, 2],
         [new("project.commands", "commands")],
@@ -77,8 +77,8 @@ public static class RuntimeAssetContracts
     public static readonly RuntimeAssetContract MergeWindowChecks = new(MergeWindowChecksPath, [1], [],
         [new("Post-merge runner", RuntimeAssetSource.Checkout, "Pinned integration tip", "Applicable merge-window plan")]);
 
-    public static readonly RuntimeAssetContract Persona = new(PersonaPattern, [1], [new("persona.operations", "operations")],
-        [new("Built-in persona catalogue", RuntimeAssetSource.EmbeddedResource, "Installed Studio assembly", "Construction of that catalogue")]);
+    public static readonly RuntimeAssetContract TeamMember = new(TeamMemberPattern, [1], [new("team-member.operations", "operations")],
+        [new("Built-in team member catalogue", RuntimeAssetSource.EmbeddedResource, "Installed Studio assembly", "Construction of that catalogue")]);
 
     public static readonly RuntimeAssetContract RunbookSource = new("deploy/runbooks/<step>.sh", [1],
         [new(PortableScriptCapabilities.BoundRunbook, "script digest binding")],
@@ -90,11 +90,17 @@ public static class RuntimeAssetContracts
             "Private snapshot matching the approved script digests", "Claimed runbook")]);
 
     public static readonly RuntimeAssetContract ProjectPromptRule = new(PromptRuleFolder + "/*.md", [1], [],
-        [new("Prompt enrichment", RuntimeAssetSource.Checkout, "Planner's configured project repository", "Skip the unreadable rule and record a warning")]);
+        [new("Prompt enrichment", RuntimeAssetSource.Checkout, "Legacy files in the configured project repository until the project's rules migrate to the Studio data repository (AGT-4983)", "Skip the unreadable rule and record a warning")]);
 
     public static readonly RuntimeAssetContract PlatformPromptRule = new(PlatformPromptRulePattern, [1], [],
         [new("Prompt enrichment", RuntimeAssetSource.EmbeddedResource, "Installed Studio assembly", "Reject host startup")]);
 
+    public static readonly RuntimeAssetContract BenchKitManifest = new("kit/<version>/**", [1], [],
+        [new("Benchmark creation", RuntimeAssetSource.GitBlob, "Manifest and listed file bytes at the resolved kit ref", "Requested benchmark run")]);
+
+    public static readonly RuntimeAssetContract BenchReviewedFile = new("<benchmark-project>/<file>", [1], [],
+        [new("Benchmark file check", RuntimeAssetSource.GitBlob, "Bounded file bytes at the reviewed deployment commit", "Phase check result")]);
+
     public static IReadOnlyList<RuntimeAssetContract> All { get; } =
-        [Project, Quality, Review, MergeWindowChecks, Persona, RunbookSource, Runbook, ProjectPromptRule, PlatformPromptRule];
+        [Project, Quality, Review, MergeWindowChecks, TeamMember, RunbookSource, Runbook, ProjectPromptRule, PlatformPromptRule, BenchKitManifest, BenchReviewedFile];
 }

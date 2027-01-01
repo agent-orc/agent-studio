@@ -1,0 +1,60 @@
+{
+  "lastAcceptedSequence": 7,
+  "pendingReport": null,
+  "work": [
+    {
+      "acceptance": {
+        "status": "accepted",
+        "permitId": "permit-fixture-1",
+        "run": {
+          "runId": "run-fixture-1",
+          "taskId": "task-fixture-1",
+          "status": "running",
+          "runnerId": "runner-fixture",
+          "fence": 3,
+          "createdAt": "2026-12-09T10:00:00Z",
+          "startedAt": "2026-12-09T10:00:05Z",
+          "finishedAt": null
+        },
+        "task": {
+          "taskId": "task-fixture-1",
+          "projectId": "project-fixture",
+          "taskKey": "AGT-5002",
+          "title": "Pin the naming contracts",
+          "state": "3-progress",
+          "version": 4,
+          "createdAt": "2026-12-09T09:00:00Z",
+          "updatedAt": "2026-12-09T10:00:00Z",
+          "body": "Sanitized prompt"
+        },
+        "lease": {
+          "leaseId": "lease-fixture-1",
+          "runId": "run-fixture-1",
+          "taskId": "task-fixture-1",
+          "runnerId": "runner-fixture",
+          "instanceId": "instance-fixture",
+          "fence": 3,
+          "acquiredAt": "2026-12-09T10:00:00Z",
+          "expiresAt": "2026-12-09T10:02:00Z",
+          "status": "active"
+        },
+        "offlineAuthorityDeadline": "2026-12-09T10:02:00Z",
+        "postProcessingPlan": [
+          {
+            "stepExecutionId": "step-fixture-1",
+            "runId": "run-fixture-1",
+            "stepId": "post-worktree-containment",
+            "eligibleRunnerId": "runner-fixture",
+            "status": "available"
+          }
+        ]
+      },
+      "phase": "running",
+      "acceptedAt": "2026-12-09T10:00:00Z",
+      "lastActivityAt": "2026-12-09T10:01:00Z",
+      "processId": null,
+      "slotPending": false,
+      "settled": false
+    }
+  ]
+}

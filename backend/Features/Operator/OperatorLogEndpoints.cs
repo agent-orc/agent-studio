@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AgentStudio.Magazine;
+using AgentStudio.Goals;
 using AgentStudio.Registry;
 using AgentStudio.Security;
 using AgentStudio.Tasks;
@@ -30,7 +31,7 @@ public static class OperatorLogEndpoints
             DispatchCaseAsync(context, new(project, "hold", caseId, body))).RequirePermission(IamPermissions.ProjectCardsWrite);
 
         app.MapPost("/api/operator/log", async (HttpContext context, OperatorLogRequest request,
-            OperatorCoordinationStore store, ProjectRegistry projects, CancellationToken ct) =>
+            OperatorCoordinationStore store, ProjectRegistry projects, GoalService goals, CancellationToken ct) =>
         {
             if (!CanWrite(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
             if (string.IsNullOrWhiteSpace(request.Project))
@@ -41,6 +42,10 @@ public static class OperatorLogEndpoints
             if (request.Project == "*" && context.Items[AccessSecurityMiddleware.HumanPrincipalItem]
                     is not HumanPrincipal { User.Role: StudioRoles.Owner })
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
+            if (request.GoalKeys is { Count: > 0 } keys &&
+                (request.Kind?.Trim().ToLowerInvariant() != "decided" ||
+                    !goals.ValidDecisionGoals(request.Project.Trim(), keys)))
+                return Results.BadRequest(new { error = "Goal keys must name goals of the project of a decision." });
             try { return Results.Ok(await store.AppendAsync(OperatorEndpoints.Actor(context), request, ct)); }
             catch (ArgumentException exception) { return Results.BadRequest(new { error = exception.Message }); }
         }).RequirePermission(IamPermissions.ProjectCardsWrite);

@@ -2,7 +2,7 @@ using System.Text.Json;
 using AgentStudio.Cli;
 using AgentStudio.Dispatch;
 using AgentStudio.OrchestrationDecisions;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Shared;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -15,10 +15,10 @@ public sealed class DispatchRecutDraftingTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "packer-drafting-" + Guid.NewGuid().ToString("N"));
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 11, 26, 12, 0, 0, TimeSpan.Zero));
-    private PersonaActivationV1 Activation()
+    private TeamMemberActivationV1 Activation()
     {
-        var d = new PersonaCatalogue().Find("packer")!.Descriptor;
-        return new(d.Id, PersonaSources.Catalogue, PersonaStates.Shadow, 1, d.Revision, PersonaDescriptorDigest.Compute(d), d,
+        var d = new TeamMemberCatalogue().Find("packer")!.Descriptor;
+        return new(d.Id, TeamMemberSources.Catalogue, TeamMemberStates.Shadow, 1, d.Revision, TeamMemberDescriptorDigest.Compute(d), d,
             new(null, null, null), d.Attributes, d.Budget, d.Scope, ["observe", "dispatch.shadow.record"],
             _clock.GetUtcNow().UtcDateTime, "owner", _clock.GetUtcNow().UtcDateTime.AddDays(1), null, null, []);
     }
@@ -31,33 +31,33 @@ public sealed class DispatchRecutDraftingTests : IDisposable
             new("p", "wave", [], [], [], false), plan, originals, new Dictionary<string, DispatchRecutText>(),
             new Dictionary<string, string>(), []);
     }
-    private DispatchRecutDrafting Drafter(PersonaSchedulingService ledger, Model model, PersonaActivationV1 a,
-        PersonaItemStore? items = null)
+    private DispatchRecutDrafting Drafter(TeamMemberSchedulingService ledger, Model model, TeamMemberActivationV1 a,
+        TeamMemberItemStore? items = null)
     {
         Directory.CreateDirectory(_root);
         File.WriteAllText(Path.Combine(_root, "workspace.json"), JsonSerializer.Serialize(
-            new PersonaWorkspaceStateV1(1, "workspace", [a], []), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
-        var activations = new PersonaActivationStore(_root, new(), null!, _ => "workspace", _clock);
+            new TeamMemberWorkspaceStateV1(1, "workspace", [a], []), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        var activations = new TeamMemberActivationStore(_root, new(), null!, _ => "workspace", _clock);
         return new(ledger, activations, new CliOneShotRegistry([model]), new ConfigurationBuilder().Build(),
-            _clock, NullLogger<DispatchRecutDrafting>.Instance, items ?? new PersonaItemStore((string?)null));
+            _clock, NullLogger<DispatchRecutDrafting>.Instance, items ?? new TeamMemberItemStore((string?)null));
     }
 
     [Fact]
     public async Task One_model_call_drafts_the_whole_recut_and_usage_is_charged_to_Packer()
     {
         var a = Activation();
-        var ledger = new PersonaSchedulingService((string?)null);
+        var ledger = new TeamMemberSchedulingService((string?)null);
         var model = new Model();
-        var items = new PersonaItemStore((string?)null);
+        var items = new TeamMemberItemStore((string?)null);
         var now = _clock.GetUtcNow().UtcDateTime;
-        var proposal = items.Upsert("workspace", a.PersonaId, "packer", "previous",
-            new(PersonaItemKinds.Proposal, "Split by folder", "Use one folder per card.", "p", [],
+        var proposal = items.Upsert("workspace", a.TeamMemberId, "packer", "previous",
+            new(TeamMemberItemKinds.Proposal, "Split by folder", "Use one folder per card.", "p", [],
                 2, 2, .5, "folder-cuts"), 0, now);
         items.RecordDecision("workspace", proposal.Id, "rejected", "Keep shared files together.", now, actor: "owner");
         var draft = await Drafter(ledger, model, a, items).DraftAsync(Receipt(), default);
         Assert.Equal(1, model.Calls);
         Assert.Contains("Keep shared files together.", model.Prompt);
-        var log = ledger.ReadLog("workspace", PersonaActivationStore.InstanceKey("workspace", a.PersonaId), null, 50);
+        var log = ledger.ReadLog("workspace", TeamMemberActivationStore.InstanceKey("workspace", a.TeamMemberId), null, 50);
         Assert.Equal(["run-end", "run-start"], log.Entries.Select(row => row.Event.Kind));
         Assert.Equal(["package:0"], log.Entries[0].Event.OutputIds);
         Assert.Contains(proposal.Id, log.Entries[1].Event.SourceIds);
@@ -65,7 +65,7 @@ public sealed class DispatchRecutDraftingTests : IDisposable
         Assert.Equal("Shared fix", draft["package:0"].Title);
         Assert.Contains("Acceptance criteria for A", draft["package:0"].Prompt);
         Assert.Contains("Acceptance criteria for B", draft["package:0"].Prompt);
-        Assert.Equal(120, ledger.Budget("workspace", _clock.GetUtcNow().UtcDateTime, null, [a]).Personas["packer"].UsedTokens);
+        Assert.Equal(120, ledger.Budget("workspace", _clock.GetUtcNow().UtcDateTime, null, [a]).TeamMembers["packer"].UsedTokens);
         Assert.True((await Drafter(ledger, model, a).DraftAsync(Receipt(), default))["package:0"].Stub);
         Assert.Equal(1, model.Calls);
     }
@@ -75,9 +75,9 @@ public sealed class DispatchRecutDraftingTests : IDisposable
     {
         var model = new Model();
         foreach (var a in new[] { Activation() with { Allowance = Activation().Allowance with { TokensPerWeek = 0 } },
-            Activation() with { State = PersonaStates.Paused } })
+            Activation() with { State = TeamMemberStates.Paused } })
         {
-            var draft = await Drafter(new PersonaSchedulingService((string?)null), model, a).DraftAsync(Receipt(), default);
+            var draft = await Drafter(new TeamMemberSchedulingService((string?)null), model, a).DraftAsync(Receipt(), default);
             Assert.True(draft["package:0"].Stub);
             Assert.Contains("finding:A", draft["package:0"].Prompt);
             Assert.Contains("Acceptance criteria for B", draft["package:0"].Prompt);
@@ -90,12 +90,12 @@ public sealed class DispatchRecutDraftingTests : IDisposable
     {
         var path = Path.Combine(_root, "ledger");
         var a = Activation() with { Allowance = Activation().Allowance with { TokensPerWeek = 20_000 } };
-        var ledger = new PersonaSchedulingService(path);
+        var ledger = new TeamMemberSchedulingService(path);
         var now = _clock.GetUtcNow().UtcDateTime;
         Assert.True(ledger.ReserveRecut("workspace", "one", "p", now, [a], 16_000));
-        Assert.False(new PersonaSchedulingService(path).ReserveRecut("workspace", "one", "p", now, [a], 16_000));
-        Assert.False(new PersonaSchedulingService(path).ReserveRecut("workspace", "two", "p", now, [a], 16_000));
-        Assert.Equal(16_000, new PersonaSchedulingService(path).Budget("workspace", now, null, [a]).UsedTokens);
+        Assert.False(new TeamMemberSchedulingService(path).ReserveRecut("workspace", "one", "p", now, [a], 16_000));
+        Assert.False(new TeamMemberSchedulingService(path).ReserveRecut("workspace", "two", "p", now, [a], 16_000));
+        Assert.Equal(16_000, new TeamMemberSchedulingService(path).Budget("workspace", now, null, [a]).UsedTokens);
     }
 
     private sealed class Model : ICliOneShot

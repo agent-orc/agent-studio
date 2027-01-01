@@ -14,7 +14,7 @@ public sealed class LocalModelContinuationTests
     {
         var pending = new ModelFallbackInfo("gpt-6-sol", targetModel,
             reason, targetCli, "medium");
-        var requested = ProjectRunner.RequestedRoute("codex", "gpt-6-sol", "medium", pending);
+        var requested = CodingRoutePolicy.RequestedRoute("codex", "gpt-6-sol", "medium", pending);
         Assert.Equal((targetCli, targetModel, "medium"), requested);
 
         var admission = new QuotaAdmissionPlan(QuotaAdmissionOutcome.LaunchPrimary,

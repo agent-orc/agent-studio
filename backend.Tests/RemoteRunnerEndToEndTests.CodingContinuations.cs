@@ -9,6 +9,7 @@ using System.Net;
 using System.Diagnostics;
 using AgentStudio.TestSupport;
 using AgentStudio.Pipeline;
+using AgentStudio.Tasks;
 
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -115,10 +116,14 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.NotNull(mutations.SavePendingIntent(TaskKey, ContinueModes.Continue,
             "Second fix round", "operator", null, _watchPath));
         var reviewedRef = Contract.FencedGitRefs.ImmutableResult("run-old-delivery", 1, oldSha);
+        // The base belongs to the queued second round, so it is younger than the
+        // running lease. AGT-4472: a completion may replace only an older base.
+        var activeLease = factory.Services.GetRequiredService<AttemptAuthorityService>()
+            .GetRun(active.Lease!.AttemptId!)!.Lease!;
         Assert.True(AgentStudio.Runner.ContinuationBaseStore.Save(
             Path.Combine(_watchPath, TaskStates.Ready, TaskKey),
             AgentStudio.Runner.ReviewFixRoundBase.Decide(
-                "rev-old-delivery", reviewedRef, oldSha, clock.GetUtcNow().UtcDateTime)!));
+                "rev-old-delivery", reviewedRef, oldSha, activeLease.AcquiredAt.AddSeconds(1))!));
         var newSha = new string('b', 40);
         var lateCompletion = await client.CompleteRunAsync(new RRemoteComplete(
             active.TaskKey!, active.Lease!.LeaseId, active.Lease.FencingToken,
@@ -213,9 +218,12 @@ public sealed partial class RemoteRunnerEndToEndTests
     [Fact]
     public async Task Remote_claim_stashes_follow_up_and_start_hash_consumes_it_into_run_history()
     {
-        const string prompt = "Continue with the operator-approved recovery.";
         SeedTask(TaskStates.Ready, TaskKey, "Remote follow-up", "Original prompt.");
         var readyFolder = Path.Combine(_watchPath, TaskStates.Ready, TaskKey);
+        DeliveryFailureEvidence.RecordGate(readyFolder,
+            new(BuildTestGateVerdict.Fail, 1, 10, "", "red", false, false));
+        var prompt = DeliveryFailureEvidence.Append(readyFolder, "Continue with the operator-approved recovery.");
+        Assert.Contains(DeliveryFailureEvidence.RelativePath, prompt);
         File.WriteAllText(
             Path.Combine(readyFolder, "pending-intent.json"),
             JsonSerializer.Serialize(new PendingIntent
@@ -226,6 +234,9 @@ public sealed partial class RemoteRunnerEndToEndTests
                 SavedReason = FollowUpQueueReasons.RemoteExecution,
                 Author = "human:owner",
             }));
+        DeliveryFailureEvidence.RecordGate(readyFolder,
+            new(BuildTestGateVerdict.Ok, 0, 10, "", "green", true, false));
+        Assert.True(File.Exists(Path.Combine(readyFolder, DeliveryFailureEvidence.RelativePath)));
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
@@ -238,6 +249,8 @@ public sealed partial class RemoteRunnerEndToEndTests
 
         Assert.Equal(RClaimStatus.Claimed, claim.Status);
         Assert.Equal("Remote follow-up", claim.RunSpec?.TaskTitle);
+        var evidence = await client.ReadTaskAttachmentAsync(TaskKey, "gate-failure.md", 4096, CancellationToken.None);
+        Assert.Contains("red", Encoding.UTF8.GetString(evidence));
         Assert.Equal(prompt, claim.RunSpec!.FollowUp!.Prompt);
         Assert.Equal(claim.Lease!.AttemptId, claim.RunSpec.FollowUp.ClaimId);
         var progressFolder = Path.Combine(_watchPath, TaskStates.Progress, TaskKey);
@@ -245,7 +258,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.True(File.Exists(Path.Combine(progressFolder, "pending-intent.consumed.json")));
 
         var renew = await client.RenewLeaseAsync(new RHeartbeat(
-            TaskKey,
+            claim.TaskKey!,
             claim.Lease!.LeaseId,
             claim.Lease.FencingToken,
             RunnerId,
@@ -256,6 +269,7 @@ public sealed partial class RemoteRunnerEndToEndTests
 
         Assert.True(renew.Granted, renew.Message);
         Assert.False(File.Exists(Path.Combine(progressFolder, "pending-intent.consumed.json")));
+        Assert.False(File.Exists(Path.Combine(progressFolder, DeliveryFailureEvidence.RelativePath)));
         var startedRun = Assert.Single(
             factory.Services.GetRequiredService<TaskSessionLog>()
                 .ReadSessionEvents(TaskKey, _watchPath),
@@ -298,7 +312,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         var leases = factory.Services.GetRequiredService<RunLeaseService>();
         var originalExpiry = leases.Peek(lease.TaskKey).Lease!.ExpiresAt;
         var heartbeat = new RHeartbeat(
-            TaskKey, lease.LeaseId, lease.FencingToken, RunnerId,
+            claim.TaskKey!, lease.LeaseId, lease.FencingToken, RunnerId,
             RequestedTtlSeconds: 600,
             AttemptId: lease.AttemptId,
             AuthorityEpoch: lease.AuthorityEpoch,
@@ -400,7 +414,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.Equal(claim.Lease!.AttemptId, claim.RunSpec!.FollowUp!.ClaimId);
 
         var release = await client.ReleaseLeaseAsync(new RRelease(
-            TaskKey,
+            claim.TaskKey!,
             claim.Lease.LeaseId,
             claim.Lease.FencingToken,
             RunnerId,

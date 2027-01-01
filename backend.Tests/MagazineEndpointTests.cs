@@ -66,8 +66,11 @@ public sealed class MagazineEndpointTests : IClassFixture<MagazineEndpointTests.
             Assert.Equal(1, json.RootElement.GetProperty("revision").GetInt32());
             Assert.Equal(scope, json.RootElement.GetProperty("scope").GetString());
             Assert.Equal("markdown", json.RootElement.GetProperty("bodyFormat").GetString());
+            var cited = Assert.Single(json.RootElement.GetProperty("sources").EnumerateArray(),
+                source => source.GetProperty("kind").GetString() == "decision");
+            Assert.Equal("DEC-AGT-17", cited.GetProperty("ref").GetString());
             Assert.StartsWith("human:", json.RootElement.GetProperty("author").GetProperty("principal").GetString(), StringComparison.Ordinal);
-            Assert.Equal("Editor", json.RootElement.GetProperty("author").GetProperty("persona").GetString());
+            Assert.Equal("Editor", json.RootElement.GetProperty("author").GetProperty("teamMember").GetString());
         }
 
         var missingIfMatch = await _host.Send("PUT", path, Article("Decision notes", "Again.", "## Again\n"), _host.OwnerSession);
@@ -185,7 +188,7 @@ public sealed class MagazineEndpointTests : IClassFixture<MagazineEndpointTests.
             Assert.Equal(2, json.RootElement.GetProperty("currentRevision").GetInt32());
             Assert.Equal(96, json.RootElement.GetProperty("leadImportance").GetInt32());
             Assert.Equal(96, json.RootElement.GetProperty("items")[0].GetProperty("importance").GetInt32());
-            Assert.Equal("Security editor", json.RootElement.GetProperty("author").GetProperty("persona").GetString());
+            Assert.Equal("Security editor", json.RootElement.GetProperty("author").GetProperty("teamMember").GetString());
         }
 
         var list = await _host.Send("GET", "/api/magazine?scope=" + scope, null, _host.OwnerSession);
@@ -392,13 +395,14 @@ public sealed class MagazineEndpointTests : IClassFixture<MagazineEndpointTests.
         => new(id, "Synthetic finding", importance, "The change affects the next review.",
             ["Two checks are pending.", "references/check-summary.txt"], "Review the pending checks.", importance > 90);
 
-    private static MagazineUpsertRequest Report(string title, string persona, IReadOnlyList<MagazineEditorialItem> items)
-        => new(title, "Synthetic report.", "## Findings\n", "report", persona, [new("card", "AGT-0001")], Items: items);
+    private static MagazineUpsertRequest Report(string title, string teamMember, IReadOnlyList<MagazineEditorialItem> items)
+        => new(title, "Synthetic report.", "## Findings\n", "report", teamMember, [new("card", "AGT-0001")], Items: items);
 
     private static object Article(string title, string summary, string body) => new
     {
-        title, summary, body, kind = "decision-brief", persona = "Editor",
-        sources = new[] { new { kind = "card", @ref = "AGT-3714" }, new { kind = "batch", @ref = "batch-17" } },
+        title, summary, body, kind = "decision-brief", teamMember = "Editor",
+        sources = new[] { new { kind = "card", @ref = "AGT-3714" }, new { kind = "batch", @ref = "batch-17" },
+            new { kind = "decision", @ref = "DEC-AGT-17" } },
     };
 
     private static string? Error(Reply reply)
@@ -426,10 +430,11 @@ public sealed class MagazineEndpointTests : IClassFixture<MagazineEndpointTests.
 
         public Host() : this(null) { }
 
-        internal Host(Action<IServiceCollection>? configureServices)
+        internal Host(Action<IServiceCollection>? configureServices, Action<string>? seedWorkspace = null)
         {
             Directory.CreateDirectory(Workspace);
-            _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            seedWorkspace?.Invoke(Workspace);
+            _factory = new TestHostFactory().WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Test");
                 builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
@@ -500,7 +505,7 @@ public sealed class MagazineEndpointTests : IClassFixture<MagazineEndpointTests.
         }
 
         public async Task<Reply> Send(string method, string path, object? body, Session? session = null, string? bearer = null,
-            string? ifMatch = null)
+            string? ifMatch = null, string? ifNoneMatch = null)
         {
             using var request = new HttpRequestMessage(new HttpMethod(method), path);
             if (body is not null) request.Content = JsonContent.Create(body);
@@ -512,6 +517,7 @@ public sealed class MagazineEndpointTests : IClassFixture<MagazineEndpointTests.
             }
             if (bearer is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
             if (ifMatch is not null) request.Headers.TryAddWithoutValidation("If-Match", ifMatch);
+            if (ifNoneMatch is not null) request.Headers.TryAddWithoutValidation("If-None-Match", ifNoneMatch);
             using var response = await _client.SendAsync(request);
             return new Reply(response.StatusCode, await response.Content.ReadAsStringAsync(), response.Headers.ETag?.Tag)
             {

@@ -19,14 +19,15 @@ public sealed class LocalRunClaimAdapter(
     internal SemaphoreSlim StopGate(string taskKey) => leases.LocalStopGate(taskKey);
 
     public RunLeaseResponse TryAcquire(string taskKey, Action onAuthorityLost,
-        TaskInfo? card = null, string? branch = null)
+        TaskInfo? card = null, string? branch = null, string? cliType = null)
     {
         var request = new RunLeaseAcquireRequest(
             taskKey, identity.RunnerId, identity.RunnerName, identity.Hostname,
             Environment.ProcessId, identity.BackendName, RequestedTtlSeconds: 120,
             RepositoryId: $"local:{taskKey}", IdempotencyKey: $"local:{identity.RunnerId}:{Guid.NewGuid():N}");
-        var result = card is null ? leases.TryAcquire(request)
-            : leases.GuardClaim(card, branch ?? "", () => leases.TryAcquire(request));
+        var use = cliType is null ? null : Use(cliType);
+        var result = card is null ? leases.TryAcquire(request, null, use)
+            : leases.GuardClaim(card, branch ?? "", () => leases.TryAcquire(request, null, use));
         if (!result.Granted || result.Lease is null) return result;
         var stop = new CancellationTokenSource();
         if (!_held.TryAdd(taskKey, new HeldRun(result.Lease, stop)))
@@ -38,6 +39,11 @@ public sealed class LocalRunClaimAdapter(
         _ = RenewUntilReleasedAsync(taskKey, result.Lease, stop.Token, onAuthorityLost);
         return result;
     }
+
+    internal string? ClaudeRefusal(string cliType) => leases.ClaudeRefusal(Use(cliType));
+
+    // The backend names no account for its own CLI sign-in.
+    private static ProviderLeaseUse Use(string cliType) => new(CliTypes.Normalize(cliType), SignIn: null);
 
     /// <summary>Observe a stop only for this local attempt and fence before the next step starts.</summary>
     public bool StopRequested(string taskKey)

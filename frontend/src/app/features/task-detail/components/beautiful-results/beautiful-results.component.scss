@@ -118,12 +118,6 @@
   font-size: var(--studio-compat-type-5);
   font-family: var(--font-mono, monospace);
   word-break: break-all;
-
-  &::before {
-    content: '🖼';
-    filter: grayscale(1);
-    opacity: 0.7;
-  }
 }
 
 /* The lightbox UI moved to the shared `app-media-lightbox` mounted at

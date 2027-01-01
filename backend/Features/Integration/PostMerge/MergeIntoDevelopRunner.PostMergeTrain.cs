@@ -14,9 +14,11 @@ public sealed partial class MergeIntoDevelopRunner
     /// card at a time (<see cref="PostMergeTrainSearch"/>). Each member's
     /// decision is written beside the card; the member's own integration then
     /// reuses the compile when its merge reproduces the planned tree, or runs its
-    /// own compile-only gate when it does not. Returns null when nothing was
-    /// planned: another strategy, a single waiting card, or a head the current
-    /// train already decided.
+    /// own compile-only gate when it does not. A covered head whose train no
+    /// longer proves its merge (<see cref="ProveByTrain"/>) gets a new train with
+    /// every waiting card. Returns null when nothing was planned: another
+    /// strategy, a single waiting card, a head whose train still proves it, or a
+    /// head that turned its train red.
     /// </summary>
     public async Task<PostMergeTrainPlan?> PlanPostMergeTrainAsync(
         string project,
@@ -48,10 +50,9 @@ public sealed partial class MergeIntoDevelopRunner
         }
         if (members.Count < 2) return null;
         var head = PostMergeTrainEntryStore.Read(members[0].JobFolderPath);
-        if (head is not null
-            && string.Equals(head.DeliverySha, members[0].DeliverySha, StringComparison.OrdinalIgnoreCase)
-            && head.Status is PostMergeTrainStatuses.Covered or PostMergeTrainStatuses.CompileRed)
-            return null;
+        if (head is not null && !string.Equals(head.DeliverySha, members[0].DeliverySha, StringComparison.OrdinalIgnoreCase))
+            head = null;
+        if (head is { Status: PostMergeTrainStatuses.CompileRed }) return null;
 
         var key = BranchLockKey(project, branch);
         var mergeLock = _mergeGates.GetOrAdd(key, static _ => new SemaphoreSlim(1, 1));
@@ -61,9 +62,22 @@ public sealed partial class MergeIntoDevelopRunner
         {
             var baseSha = _git.GetBranchTip(developerRoot, _git.IntegrationBaseRef(developerRoot, branch));
             if (string.IsNullOrWhiteSpace(baseSha)) return null;
+            string? replacedBecause = null;
+            if (head is { Status: PostMergeTrainStatuses.Covered })
+            {
+                var landing = _git.VirtualMerge(developerRoot, baseSha, members[0].DeliverySha,
+                    $"Post-merge train check: {members[0].JobId}");
+                var proof = landing.TreeSha is { } landingTree
+                    ? ProveByTrain(developerRoot, head, landingTree)
+                    : PostMergeTrainProof.No(landing.Error ?? "the merge could not be laid out");
+                if (proof.Proven) return null;
+                replacedBecause = proof.Reason;
+            }
             var profile = BuildProfileFor(project);
             var trainId = "train-" + Guid.NewGuid().ToString("N")[..12];
             var startedAt = _gateTime.GetUtcNow();
+            var combinedStep = true;
+            string? noBuildReason = null;
             var plan = await PostMergeTrainSearch.RunAsync(
                 trainId,
                 baseSha,
@@ -77,20 +91,27 @@ public sealed partial class MergeIntoDevelopRunner
                 async (sha, jobIds) =>
                 {
                     _git.PinPostMergeTrain(developerRoot, branch, sha);
+                    // Only the first step holds every member; the steps of the
+                    // red search always compile.
+                    if (combinedStep
+                        && PostMergeTrainProof.DocumentsOnly(_git.ChangedPathsBetweenTrees(developerRoot, baseSha, sha))
+                            is { } documents)
+                    {
+                        noBuildReason = $"no build ran: the train changes only documents ({documents} files)";
+                        return (true, noBuildReason, false);
+                    }
+                    combinedStep = false;
                     var (timeout, timeoutSource) = ResolveGateTimeout(project, _preDevelopTimeout);
                     var changed = _git.ChangedPathsAgainstMergeBase(developerRoot, baseSha, sha) ?? [];
                     var captureBuild = IntegrationBackendGuardCheck.IsEnabled(_configuration)
                         && IntegrationBackendGuardCheck.AppliesTo(developerRoot, changed);
+                    // AGT-5337: the train holds the merge lock, so its compile
+                    // gets the integration gate's queue cap.
                     var gate = await compileGate.RunAsync(
-                        new BuildTestGateRequest(developerRoot, sha, "merge-into-develop-train-compile")
+                        IntegrationGateRequest(developerRoot, sha, IntegrationCompilePlan.TrainExecutor, project,
+                            members[0].JobId, null, branch, timeoutSource, holdsLane: true) with
                         {
-                            Project = project,
-                            JobId = members[0].JobId,
-                            Lane = TaskStates.Completed,
                             TestExecution = TestExecutionFor(project),
-                            SubjectRef = branch,
-                            TimeoutBudgetSource = timeoutSource,
-                            InfrastructureTimeout = ResolveGateInfrastructureTimeout(),
                             CaptureBackendGuardBuild = captureBuild,
                             DisableVerdictCache = captureBuild,
                         },
@@ -103,18 +124,28 @@ public sealed partial class MergeIntoDevelopRunner
                     _logger.LogInformation(
                         "post-merge-train compile project={Project} train={TrainId} sha={Sha} members={Members} verdict={Verdict} reason={Reason}",
                         project, trainId, sha, string.Join(",", jobIds), gate.Verdict, gate.Reason);
-                    return (PreDevelopBuildGate.IsGreen(gate), gate.Reason,
-                        gate.FailureKind == BuildTestGateFailureKind.Environment);
+                    return PostMergeTrainSearch.CompileOutcome(PreDevelopBuildGate.IsGreen(gate), gate);
                 },
                 startedAt).ConfigureAwait(false);
+            if (noBuildReason is not null)
+                plan = plan with
+                {
+                    Entries = plan.Entries.Select(entry => entry.Status == PostMergeTrainStatuses.Covered
+                        ? entry with { Reason = noBuildReason, CompileCount = 0 }
+                        : entry with { CompileCount = 0 }).ToArray(),
+                };
             foreach (var entry in plan.Entries)
             {
                 var member = members.First(item => item.JobId == entry.JobId);
                 PostMergeTrainEntryStore.Write(member.JobFolderPath, entry);
             }
+            if (replacedBecause is not null)
+                _logger.LogInformation(
+                    "post-merge-train replanned project={Project} train={TrainId} reason={Reason}",
+                    project, head!.TrainId, replacedBecause);
             _logger.LogInformation(
                 "post-merge-train planned project={Project} train={TrainId} base={Base} members={Members} compiles={Compiles} decisions={Decisions}",
-                project, trainId, baseSha, plan.Entries.Count, plan.Compiles.Count,
+                project, trainId, baseSha, plan.Entries.Count, noBuildReason is null ? plan.Compiles.Count : 0,
                 string.Join(",", plan.Entries.Select(entry => $"{entry.JobId}:{entry.Status}")));
             return plan;
         }
@@ -151,19 +182,35 @@ public sealed partial class MergeIntoDevelopRunner
     }
 
     /// <summary>
-    /// The card's covered train entry when its own merge result has exactly the
-    /// tree the train compiled and merges the delivery the train planned.
+    /// The card's train entry with the proof for its own merge result; null
+    /// when the card has no covered entry or that entry does not prove the tree.
     /// </summary>
-    private PostMergeTrainEntry? TrainCompileFor(string repoRoot, string jobFolderPath, string gatedSha)
+    private (PostMergeTrainEntry Entry, PostMergeTrainProof Proof)? TrainCompileFor(
+        string repoRoot, string jobFolderPath, string gatedSha)
     {
-        var entry = PostMergeTrainEntryStore.Read(jobFolderPath);
-        if (entry is not { Status: PostMergeTrainStatuses.Covered, MergedTreeSha: { } plannedTree, CompiledSha: not null })
+        if (PostMergeTrainEntryStore.Read(jobFolderPath) is not { } entry
+            || _git.GetCommitTree(repoRoot, gatedSha) is not { } tree)
             return null;
-        var tree = _git.GetCommitTree(repoRoot, gatedSha);
-        var delivery = _git.GetSecondParent(repoRoot, gatedSha);
-        return string.Equals(tree, plannedTree, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(delivery, entry.DeliverySha, StringComparison.OrdinalIgnoreCase)
-            ? entry : null;
+        var proof = ProveByTrain(repoRoot, entry, tree);
+        return proof.Proven ? (entry, proof) : null;
+    }
+
+    /// <summary>
+    /// AGT-5433: whether a train entry proves <paramref name="tree"/>. A compile
+    /// result belongs to a tree, not to a commit: the entry proves the planned
+    /// tree, and any tree that differs from it only in added or modified documents.
+    /// </summary>
+    private PostMergeTrainProof ProveByTrain(string repoRoot, PostMergeTrainEntry entry, string tree)
+    {
+        if (entry is not { Status: PostMergeTrainStatuses.Covered, MergedTreeSha: { } plannedTree, CompiledSha: not null })
+            return PostMergeTrainProof.No("the train did not cover this card");
+        if (string.Equals(tree, plannedTree, StringComparison.OrdinalIgnoreCase))
+            return new(true, "the merged tree is the planned tree", 0);
+        var changes = _git.ChangedPathsBetweenTrees(repoRoot, plannedTree, tree);
+        if (changes is null) return PostMergeTrainProof.No("git could not compare the merged tree with the planned tree");
+        return PostMergeTrainProof.DocumentsOnly(changes) is { } documents
+            ? new(true, $"since then only documents changed ({documents} files)", documents)
+            : PostMergeTrainProof.No($"the merged tree differs from the planned tree in more than added or modified documents ({changes.Count} files)");
     }
 
     /// <summary>

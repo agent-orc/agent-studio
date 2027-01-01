@@ -6,14 +6,14 @@
       <span class="context__divider" aria-hidden="true">/</span>
       <code data-testid="url-preview-branch">{{ context.branch || 'Branch unavailable' }}</code>
       <code class="context__sha" data-testid="url-preview-head"
-            [title]="context.headSha || 'HEAD unavailable'">{{ context.headShortSha || 'No HEAD' }}</code>
+            tabindex="0" [appTooltip]="context.headSha || 'HEAD unavailable'">{{ context.headShortSha || 'No HEAD' }}</code>
       @if (context.isDirty) {
         <app-status-indicator class="context__badge" tone="warning" label="Uncommitted" [compact]="true" testId="url-preview-uncommitted" />
       }
     </div>
 
     <div class="context__integration" data-testid="url-preview-integration"
-         [title]="context.error || integration().label">
+         tabindex="0" [appTooltip]="context.error || integration().label">
       <span class="context__label">Integration</span>
       <app-status-indicator class="context__integration-state" [tone]="integration().tone" [label]="integration().label"
                             [compact]="true" testId="url-preview-integration-state" />

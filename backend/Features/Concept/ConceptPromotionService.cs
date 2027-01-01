@@ -1,6 +1,8 @@
 using System.Text.Json.Nodes;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
+using AgentStudio.Tasks;
 using AgentStudio.Git;
 using AgentStudio.Shared;
 
@@ -113,6 +115,8 @@ public sealed class ConceptPromotionService
         lock (_gate)
         {
             var previous = ConceptPromotionRecoveryStore.Read(source.FolderPath);
+            var alreadyRecorded = SpawnedTaskLedger.Read(source.FolderPath, _logger)
+                .Select(record => record.Reason).ToHashSet(StringComparer.Ordinal);
             ConceptPromotionRecoveryStore.Write(source.FolderPath, new ConceptPromotionRecovery
             {
                 Reasons = (previous?.Reasons ?? []).Concat(spawns.Select(spawn => spawn.Reason))
@@ -125,6 +129,9 @@ public sealed class ConceptPromotionService
                     State = _scanner.FindJob(card.JobId, source.WatchPath)?.State,
                 })
                 .ToList();
+            RewriteSiblingReferences(source, plan, created.Where(card =>
+                !alreadyRecorded.Contains(ReasonFor(plan.Source.RepoRelativePath, card.ItemIndex!.Value))
+                || previous?.Phase == "creating-cards").ToList());
             ConceptPromotionRecoveryStore.Write(source.FolderPath, GetRecovery(source, "cards-recorded"));
             FailurePoint?.Invoke("after-cards-recorded");
             RecordPromotionStep(source, created.Count);
@@ -220,18 +227,20 @@ public sealed class ConceptPromotionService
 
     /// <summary>
     /// Promotes one proposal that is not in the Dossier's implementation list,
-    /// such as an accepted persona proposal, through the same spawn ledger.
+    /// such as an accepted team member proposal, through the same spawn ledger.
     /// The reason keys the ledger, so a repeated accept returns the same card.
     /// </summary>
     public PromotedConceptTask PromoteProposal(
-        TaskInfo source, PromoteConceptResponse plan, ConceptImplementationTask item, string reason)
+        TaskInfo source, PromoteConceptResponse plan, ConceptImplementationTask item, string? triggeredBy, string reason,
+        TaskImprovement? improvement = null)
     {
         var request = CodingRequest(plan.Source, item) with
         {
+            TriggeredBy = triggeredBy,
             Dossier = TaskDossierProvenance.FromImplementation(plan.Source.RepoRelativePath, item, 0)
                 with { ImplementationIndex = null },
         };
-        return CreateCards(source, [new ConceptCardSpawn(reason, request, ExternalCardKeys: item.ExternalDependsOn)]).Single();
+        return CreateCards(source, [new ConceptCardSpawn(reason, request, ExternalCardKeys: item.ExternalDependsOn, Improvement: improvement)]).Single();
     }
 
     // The Dossier lifecycle follows concept acceptance, never card creation.
@@ -373,14 +382,14 @@ public sealed class ConceptPromotionService
                 var recovered = _scanner.FindJob(childId, source.WatchPath);
                 if (recovered is not null && recovered.CreationSource != spawn.Reason)
                     throw new InvalidOperationException("The promotion child identity belongs to another card.");
-                var jobId = recovered?.Id ?? _mutations.CreateJob(ApplyRoute(source, spawn.Request) with
+                var jobId = recovered?.Id ?? _mutations.CreatePromotedCard(ApplyRoute(source, spawn.Request) with
                 {
                     Id = childId,
                     CreationSource = spawn.Reason,
                     Title = title,
                     WatchPath = source.WatchPath,
                     Dossier = spawn.Request.Dossier ?? source.Dossier,
-                });
+                }, spawn.Improvement);
                 // Another promotion request may have created the stable child
                 // while this call waited for the task create lock.
                 if (jobId is null)
@@ -428,6 +437,51 @@ public sealed class ConceptPromotionService
             }
         }
         return promoted;
+    }
+
+    private void RewriteSiblingReferences(TaskInfo source, PromoteConceptResponse plan,
+        IReadOnlyList<PromotedConceptTask> cards)
+    {
+        var promoted = WithPromotedSlices(source, plan).Promoted;
+        foreach (var card in cards)
+        {
+            var item = plan.Items[card.ItemIndex!.Value];
+            if (item.Decision is not null) continue;
+            var siblings = promoted.Where(sibling => sibling.ItemIndex != card.ItemIndex
+                    && !string.IsNullOrWhiteSpace(sibling.TaskKey)
+                    && !string.IsNullOrWhiteSpace(plan.Items[sibling.ItemIndex!.Value].Id))
+                .ToDictionary(sibling => plan.Items[sibling.ItemIndex!.Value].Id!,
+                    sibling => sibling.TaskKey!, StringComparer.Ordinal);
+            if (siblings.Count == 0) continue;
+
+            var task = _scanner.FindJob(card.JobId, source.WatchPath)
+                ?? throw new IOException("The implementation card is unavailable for brief rewriting.");
+            var prompt = _scanner.ReadJobFile(task.Id, "prompt.md", task.WatchPath)
+                ?? throw new IOException("The implementation card brief is unavailable for rewriting.");
+            var rewrittenPrompt = ReplaceSliceReferences(prompt, siblings);
+            if (rewrittenPrompt != prompt && !_mutations.UpdateJobFile(task.Id, "prompt.md", rewrittenPrompt, task.WatchPath))
+                throw new IOException("The implementation card brief could not be rewritten.");
+            FailurePoint?.Invoke("after-brief-rewritten");
+            if (task.Summary is { } summary)
+            {
+                var rewrittenSummary = ReplaceSliceReferences(summary, siblings);
+                if (rewrittenSummary != summary && _mutations.WriteJobSummary(task.Id, rewrittenSummary, task.WatchPath)
+                        .Status != TaskJsonWriteStatus.Persisted)
+                    throw new IOException("The implementation card summary could not be rewritten.");
+            }
+        }
+    }
+
+    private static string WholeIdentifier(string pattern) => $@"(?<![\w-])(?:{pattern})(?![\w-])";
+
+    private static string ReplaceSliceReferences(string text, IReadOnlyDictionary<string, string> siblings)
+    {
+        // Match already expanded references first so a retry never expands their ids again.
+        var expanded = siblings.Select(pair => Regex.Escape($"{pair.Value} ({pair.Key})"));
+        var ids = siblings.Keys.OrderByDescending(id => id.Length).Select(Regex.Escape);
+        var pattern = WholeIdentifier(string.Join("|", expanded.Concat(ids)));
+        return Regex.Replace(text, pattern, match => siblings.TryGetValue(match.Value, out var key)
+            ? $"{key} ({match.Value})" : match.Value);
     }
 
     private string ResolveExternalKey(string key, TaskInfo source)
@@ -570,6 +624,28 @@ public sealed class ConceptPromotionService
         ConceptSourceDocument source,
         ConceptImplementationTask item)
     {
+        var brief = item.PromptMarkdown.Trim();
+        const string whyHeading = @"^## Why[ \t]*\r?$";
+        if (new[] { "Goal", "Do", "Acceptance" }.All(heading =>
+                Regex.IsMatch(brief, $@"^## {heading}[ \t]*\r?$", RegexOptions.Multiline)))
+        {
+            var why = Regex.Match(brief, whyHeading, RegexOptions.Multiline);
+            var selected = source.Decisions.Where(decision => decision.OperatorSelected
+                && !string.IsNullOrWhiteSpace(decision.Id)
+                && Regex.IsMatch(brief, WholeIdentifier(Regex.Escape(decision.Id))))
+                .GroupBy(decision => decision.Id)
+                .Select(group => $"- Operator-selected decision {group.First().Label} [{group.Key}]: "
+                    + string.Join(", ", group.Select(option => $"{option.OptionLabel} [{option.OptionId}]")))
+                .ToList();
+            if (why.Success && selected.Count > 0)
+            {
+                var newline = brief.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+                brief = brief.Insert(why.Index + why.Length - (why.Value.EndsWith('\r') ? 1 : 0),
+                    newline + newline + string.Join(newline, selected) + newline);
+            }
+            return brief;
+        }
+
         var decisions = source.Decisions.Count == 0
             ? "The Dossier has no machine-readable decision options. Follow its written recommendations."
             : string.Join("\n", source.Decisions.Select(decision =>
@@ -603,4 +679,4 @@ public sealed class ConceptPromotionService
 /// </summary>
 public sealed record ConceptCardSpawn(
     string Reason, CreateTaskRequest Request, IReadOnlyList<string>? DependsOnReasons = null,
-    IReadOnlyList<string>? ExternalCardKeys = null);
+    IReadOnlyList<string>? ExternalCardKeys = null, TaskImprovement? Improvement = null);

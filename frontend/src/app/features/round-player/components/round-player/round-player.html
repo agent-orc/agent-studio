@@ -1,0 +1,26 @@
+<section class="round-player" aria-label="Spoken morning round" data-testid="round-player">
+  @if (host.ready()) {
+    <div class="controls">
+      <div class="controls__buttons">
+        <!-- One button for both, so that the keyboard focus stays when the round starts, stops or ends. -->
+        <button type="button" class="btn btn--primary controls__play" [attr.data-testid]="host.playing() ? 'round-stop' : 'round-play'" (click)="toggle()">
+          @if (host.playing()) { Stop } @else { Play the round <span class="controls__time">{{ clockText(total()) }}</span> }
+        </button>
+        <button type="button" class="btn" data-testid="round-next" [attr.aria-disabled]="!host.playing()" (click)="next()">Next</button>
+        @if (clock(); as clock) {
+          <p class="controls__clock" data-testid="round-clock">{{ clockText(clock.elapsed) }} of {{ clockText(clock.total) }}</p>
+        }
+      </div>
+      <label class="time">
+        <span class="time__label">Time I have</span>
+        <output class="time__value" data-testid="round-time-value">{{ clockText(chosen()) }}</output>
+        <input class="time__slider" type="range" data-testid="round-time" aria-label="Time I have" [attr.aria-valuetext]="spokenTime(chosen())"
+               [min]="range().min" [max]="range().max" [step]="step" [value]="chosen()" (input)="choose($event)" />
+      </label>
+    </div>
+    @if (host.problem(); as problem) { <p class="problem" role="alert" data-testid="round-problem">{{ problem }}</p> }
+    @if (host.speaker()) { <app-round-speaker [names]="names()" [portraits]="portraits()" /> }
+  } @else {
+    <app-round-notice [read]="host.read()" [project]="project()" [members]="members()" [names]="names()" (retry)="host.retry()" />
+  }
+</section>

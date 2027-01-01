@@ -5,9 +5,8 @@
       [href]="route()"
       (click)="open($event)"
       [attr.aria-label]="ariaLabel()"
-      [appTooltip]="tooltipLabel()"
-      [appTooltipTestId]="testId() + '-tooltip'"
-      [appTooltipDelay]="300"
+      [appGraphPreview]="preview()"
+      [previewTestId]="testId() + '-tooltip'"
     >
       <ng-container [ngTemplateOutlet]="body"></ng-container>
     </a>

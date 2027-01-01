@@ -17,6 +17,53 @@ public sealed class QuotaAwareOneShotRegistryTests : IDisposable
         Path.GetTempPath(), "quota-one-shot-" + Guid.NewGuid().ToString("N"));
     private readonly DateTime _now = new(2026, 9, 8, 7, 0, 0, DateTimeKind.Utc);
 
+    [Theory]
+    [InlineData(10, true, "claude")]
+    [InlineData(100, true, "codex")]
+    [InlineData(10, false, "codex")]
+    public async Task Summary_dispatch_uses_the_admitted_dial_rung_and_records_it(
+        double claudeUsed, bool acceptsClaude, string expectedCli)
+    {
+        Directory.CreateDirectory(_root);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build();
+        var cache = new QuotaCacheStore(config, NullLogger<QuotaCacheStore>.Instance);
+        cache.Write([Snapshot(CliTypes.Claude, claudeUsed), Snapshot(CliTypes.Codex, 10)]);
+        var projects = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
+        var clock = new FixedTimeProvider(_now);
+        var ledger = new LoggingModelSelectionLedger(NullLogger<LoggingModelSelectionLedger>.Instance, config, clock);
+        var policy = new ModelSelectionPolicyStore(config, projects, ledger);
+        Assert.Equal("token-economy", policy.Get().Consumers["one-shot"].Route);
+        var selection = new ModelSelectionService(
+            new QuotaService(NullLogger<QuotaService>.Instance, [], config, cache),
+            new CliQuotaCapsService(NullLogger<CliQuotaCapsService>.Instance, config),
+            new CliQuotaFallbackService(config, NullLogger<CliQuotaFallbackService>.Instance),
+            new CliQuotaWaitPolicyService(NullLogger<CliQuotaWaitPolicyService>.Instance, config),
+            projects, clock, ledger: ledger, policy: policy);
+        var claude = new RecordingOneShot(CliTypes.Claude);
+        var codex = new RecordingOneShot(CliTypes.Codex);
+        var registry = new CliOneShotRegistry(acceptsClaude ? [claude, codex] : [codex], modelSelection: selection);
+        var result = await registry.Require(CliTypes.Codex).RunAsync(new(CliTypes.Codex, "caller-default", "summary")
+            { StepId = "post-summary-assessment" });
+        Assert.True(result.Ok, result.Error);
+        var sent = Assert.Single(claude.Requests.Concat(codex.Requests));
+        var dial = TokenEconomy.EffortDial.Default;
+        var pick = dial.Pick(dial.DefaultPosition, "summary",
+            expectedCli == CliTypes.Claude ? TokenEconomy.DialCli.Claude : TokenEconomy.DialCli.Codex);
+        Assert.Equal(expectedCli, sent.CliType);
+        Assert.Equal(pick.Rung.ModelId, sent.Model);
+        Assert.Equal(pick.Rung.Effort.ToString().ToLowerInvariant(), sent.ThinkingLevel);
+        var eventId = Assert.IsType<string>(result.QuotaAdmission?.SelectionEventId);
+        var entry = Assert.Single(new ModelSelectionLedger(config, clock).Query(eventId: eventId).Events);
+        Assert.Equal("post-summary-assessment", entry.StepId);
+        Assert.Equal(sent.Model, entry.To!.Model);
+        Assert.Equal("summary", entry.EffortDial!.WorkClass);
+        Assert.Equal(dial.DefaultPosition, entry.EffortDial.Position);
+        Assert.Equal(pick.Rung.Id, entry.EffortDial.Rung);
+        Assert.Equal(typeof(TokenEconomy.EffortDial).Assembly.GetName().Version!.ToString(3),
+            entry.EffortDial.LibraryVersion);
+    }
+
     [Fact]
     public async Task A_report_step_hard_pin_waits_using_its_own_pipeline_settings()
     {
@@ -102,7 +149,7 @@ public sealed class QuotaAwareOneShotRegistryTests : IDisposable
         Assert.True(result.Ok);
         Assert.Equal(QuotaAdmissionOutcome.LaunchFallback, result.QuotaAdmission?.Outcome);
         Assert.Equal(CliTypes.Codex, result.EffectiveCliType);
-        Assert.Equal(ModelIds.Gpt6Sol, result.EffectiveModel);
+        Assert.Equal(ModelIds.Gpt62Sol, result.EffectiveModel);
         Assert.Equal("medium", result.EffectiveThinkingLevel);
         Assert.Equal("quota-cap", result.QuotaAdmission?.ModelFallback?.Reason);
         Assert.Equal("Weekly", result.QuotaAdmission?.ModelFallback?.Window);
@@ -110,14 +157,14 @@ public sealed class QuotaAwareOneShotRegistryTests : IDisposable
         Assert.Empty(claude.Requests);
         var dispatched = Assert.Single(codex.Requests);
         Assert.Equal(CliTypes.Codex, dispatched.CliType);
-        Assert.Equal(ModelIds.Gpt6Sol, dispatched.Model);
+        Assert.Equal(ModelIds.Gpt62Sol, dispatched.Model);
         Assert.Equal("medium", dispatched.ThinkingLevel);
         Assert.Equal(CliTypes.Claude, configured.CliType);
         Assert.Equal(ModelIds.ClaudeSonnet5, configured.Model);
         var ledger = new ModelSelectionLedger(new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build());
         var selection = Assert.Single(ledger.Query(provider: CliTypes.Codex, project: "quota-test",
-            consumer: source, rule: "quota-cap", from: ModelIds.ClaudeSonnet5, to: ModelIds.Gpt6Sol).Events);
+            consumer: source, rule: "quota-cap", from: ModelIds.ClaudeSonnet5, to: ModelIds.Gpt62Sol).Events);
         Assert.Equal(CliTypes.Claude, selection.From?.CliType);
     }
 

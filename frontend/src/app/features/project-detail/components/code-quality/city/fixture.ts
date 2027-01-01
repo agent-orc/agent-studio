@@ -1,0 +1,20 @@
+import type { SourceFile } from '../quality-data';
+export const file = (patch: Partial<SourceFile> = {}): SourceFile => ({
+  path: 'src/A.cs',
+  feature: 'A',
+  part: 'core',
+  isTestFile: false,
+  changes: 10,
+  repairs: 0,
+  lines: 400,
+  branches: 81,
+  usedByCount: 15,
+  uses: [],
+  longestMethodLines: 10,
+  mostBranchesInMethod: 3,
+  deepestNesting: 2,
+  duplicateLines: 0,
+  directTestCount: 2,
+  coverage: { lines: { covered: 74, total: 100 } },
+  ...patch,
+});

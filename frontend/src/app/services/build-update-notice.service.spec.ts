@@ -39,6 +39,11 @@ describe('BuildUpdateNoticeService', () => {
     });
   }
 
+  /** The one read that tells a quick interface change from an old tab. */
+  function version(interfaceCommit: string | null = null, commit = backendSha): void {
+    requests.expectOne('/api/system/version').flush({ commit, interfaceCommit }, { headers: { [BUILD_SHA_HEADER]: commit } });
+  }
+
   it('shows no notice for matching identities', () => {
     apiResponse(frontendSha);
     expect(notifications.notifications()).toHaveLength(0);
@@ -47,20 +52,57 @@ describe('BuildUpdateNoticeService', () => {
   it('shows one persistent reload notice for repeated mismatching API responses', () => {
     apiResponse(backendSha);
     apiResponse(backendSha);
+    expect(notifications.notifications()).toHaveLength(0);
+    version();
+    apiResponse(backendSha);
+    requests.verify();
     expect(notifications.notifications()).toHaveLength(1);
     expect(notifications.notifications()[0].message).toBe('Agent Studio was updated – reload to continue');
     expect(notifications.notifications()[0].durationMs).toBe(0);
     expect(notifications.notifications()[0].actions?.[0].label).toBe('Reload');
   });
 
+  it('retires the old version check when reconnect finds the current build', () => {
+    apiResponse(backendSha);
+    const old = requests.expectOne('/api/system/version');
+    notice.checkAfterReconnect();
+    requests.expectOne('/healthz').flush('ok', { headers: { [BUILD_SHA_HEADER]: frontendSha } });
+    if (!old.cancelled) old.flush({ commit: backendSha }, { headers: { [BUILD_SHA_HEADER]: backendSha } });
+    expect(notifications.notifications()).toHaveLength(0);
+    requests.verify();
+  });
+
   it('shows the notice again after a reconnect following dismissal', () => {
     apiResponse(backendSha);
+    version();
     notifications.dismiss(notifications.notifications()[0].id);
     apiResponse(backendSha);
     expect(notifications.notifications()).toHaveLength(0);
 
     notice.checkAfterReconnect();
     requests.expectOne('/healthz').flush('ok', { headers: { [BUILD_SHA_HEADER]: backendSha } });
+    version();
+    expect(notifications.notifications()).toHaveLength(1);
+  });
+
+  it('stays quiet on a quick interface change until another server runs', () => {
+    apiResponse(backendSha);
+    version(frontendSha);
+    apiResponse(backendSha);
+    notice.checkAfterReconnect();
+    requests.expectOne('/healthz').flush('ok', { headers: { [BUILD_SHA_HEADER]: backendSha } });
+    requests.verify();
+    expect(notifications.notifications()).toHaveLength(0);
+
+    const next = 'c'.repeat(40);
+    apiResponse(next);
+    version(null, next);
+    expect(notifications.notifications()).toHaveLength(1);
+  });
+
+  it('shows the notice when another quick change is live', () => {
+    apiResponse(backendSha);
+    version('d'.repeat(40));
     expect(notifications.notifications()).toHaveLength(1);
   });
 
@@ -78,6 +120,7 @@ describe('BuildUpdateNoticeService', () => {
       statusText: 'Unavailable',
       headers: { [BUILD_SHA_HEADER]: backendSha },
     });
+    requests.expectOne('/api/system/version').flush('Unavailable', { status: 503, statusText: 'Unavailable' });
     expect(notifications.notifications()).toHaveLength(1);
   });
 });

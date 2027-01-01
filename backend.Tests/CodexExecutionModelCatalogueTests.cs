@@ -8,6 +8,20 @@ public sealed class CodexExecutionModelCatalogueTests
     private static readonly DateTime Now = new(2026, 11, 28, 10, 0, 0, DateTimeKind.Utc);
 
     [Fact]
+    public void One_shot_checks_model_acceptance_across_fresh_open_hosts()
+    {
+        var codex = Host("ready", Now, Capability(CapabilityProtocol.CliExecution(CliTypes.Codex)),
+            Capability(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt62Sol)));
+        var claude = Host("stale", Now.AddMinutes(-4),
+            Capability(CapabilityProtocol.CliExecution(CliTypes.Claude), version: "2.1.293"),
+            Capability(CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeHaiku55)));
+        var accepts = CodexExecutionModelCatalogue.OneShotAcceptance([codex, claude], Now);
+        Assert.True(accepts!(CliTypes.Codex, ModelIds.Gpt62Sol));
+        Assert.False(accepts(CliTypes.Claude, ModelIds.ClaudeHaiku55));
+        Assert.False(accepts(CliTypes.Codex, ModelIds.Gpt62Astra));
+    }
+
+    [Fact]
     public void Fleet_advertisements_drive_availability_and_keep_older_pins_selectable()
     {
         var coding = Host("coding", Now,
@@ -30,6 +44,23 @@ public sealed class CodexExecutionModelCatalogueTests
         Assert.True(superseded.Available);
         Assert.False(superseded.Deprecated);
         Assert.Contains("Superseded", superseded.AvailabilityNote);
+    }
+
+    [Fact]
+    public void Gpt63Astra_is_an_advertised_pin_that_is_not_superseded_and_not_the_default()
+    {
+        var host = Host("coding", Now,
+            Capability("cli-execution:codex", models: [ModelIds.Gpt62Sol]),
+            Capability("model-acceptance:codex:gpt-6.3-astra"));
+
+        var catalogue = CodexExecutionModelCatalogue.Build([host], Now);
+
+        var astra = Assert.Single(catalogue.Models, model => model.Id == ModelIds.Gpt63Astra);
+        Assert.True(astra.Available);
+        Assert.False(astra.IsDefault);
+        Assert.Null(astra.AvailabilityNote);
+        Assert.Equal(["low", "medium", "high", "xhigh", "max", "ultra"], astra.ThinkingLevels);
+        Assert.Equal(ModelIds.Gpt62Sol, Assert.Single(catalogue.Models, model => model.IsDefault).Id);
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import * as path from 'path';
+import { openPipeline } from '../helpers/task-panes';
 
 /**
  * Pipeline workbench state evidence (ASS-1914).
@@ -305,6 +306,7 @@ async function load(page: Page, state: string, body: () => unknown) {
   await installRoutes(page, state, body);
   await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
   await dismissErrorDialog(page);
+  await openPipeline(page);
   const pipeline = page.getByTestId('overview-pipeline');
   await expect(pipeline).toBeVisible({ timeout: 10_000 });
   return pipeline;
@@ -330,6 +332,7 @@ test.describe('Pipeline workbench state evidence', () => {
     // Nothing has run -> every section defaults collapsed and shows no step rows.
     const expanded = page.locator('[data-testid="overview-pipeline-phase"][aria-expanded="true"]');
     await expect(expanded).toHaveCount(0);
+    await openPipeline(page);
     await expect(page.getByTestId('overview-pipeline-step')).toHaveCount(0);
     await expandAllPipelineSections(page);
     await expect(page.getByTestId('pipeline-step-toggle-pre-model-qualification')).toBeVisible();

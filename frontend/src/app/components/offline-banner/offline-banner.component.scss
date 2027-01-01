@@ -1,43 +1,18 @@
-.offline-banner {
-  position: fixed;
-  top: var(--studio-header-nav-h);
-  left: 0;
-  right: 0;
-  z-index: 4000;
-  pointer-events: none;
-  display: flex;
-  align-items: center;
-  gap: var(--studio-spacing-3, var(--studio-spacing-3));
-  padding: var(--studio-spacing-2, var(--studio-spacing-2)) var(--studio-spacing-4, var(--studio-spacing-4));
-  font-size: var(--studio-font-size-md);
-  line-height: 1.4;
-  color: var(--notify-error-icon-fg, var(--studio-compat-ink-10));
-  background: var(--notify-error-tint, var(--studio-compat-surface-6));
-  border-bottom: 2px solid var(--notify-error-border, var(--studio-compat-border-12));
-  backdrop-filter: blur(4px);
-  box-shadow: var(--studio-compat-elevation-5);
-  animation: offline-banner-in var(--studio-compat-duration-7) ease-out;
-}
+:host { flex: 0 0 auto; }
 
-.offline-banner__text {
-  color: var(--studio-text, inherit);
+.offline-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  padding: var(--studio-spacing-2) var(--studio-spacing-4);
+  font-size: var(--studio-font-size-sm);
+  line-height: 1.4;
+  color: var(--studio-text-primary);
+  background: var(--notify-error-tint);
+  border-bottom: 1px solid var(--notify-error-border);
 }
 
 .offline-banner__state {
   flex: 0 0 auto;
-}
-
-@keyframes offline-banner-in {
-  from { transform: translateY(-100%); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .offline-banner {
-    animation: none;
-  }
-}
-
-@media (max-width: 720px) {
-  .offline-banner { top: var(--studio-header-phone-h); }
 }

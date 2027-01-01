@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace AgentStudio.Tests;
 
@@ -12,12 +14,135 @@ public sealed class GitBranchRetentionBareRemoteTests : IDisposable
     private readonly string _tempDir = Path.Combine(
         Path.GetTempPath(), "git-retention-bare-" + Guid.NewGuid().ToString("N"));
 
-    public GitBranchRetentionBareRemoteTests() => Directory.CreateDirectory(_tempDir);
+    private readonly ITestOutputHelper _output;
+
+    public GitBranchRetentionBareRemoteTests(ITestOutputHelper output)
+    {
+        _output = output;
+        Directory.CreateDirectory(_tempDir);
+    }
 
     public void Dispose()
     {
         try { Directory.Delete(_tempDir, recursive: true); }
         catch { }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MixedAncestryKeepsTheSameRunDecisions(bool dryRun)
+    {
+        var (repo, retention, tips) = SetupMixedAncestryRepository(4);
+        var report = retention.RunOnce(dryRun);
+        var project = Assert.Single(report.Projects);
+
+        Assert.Null(project.Error);
+        Assert.Equal("origin/develop", project.DevelopRef);
+        Assert.Equal("origin/main", project.MainRef);
+        Assert.Equal(0, report.StaleWorktreesPruned);
+        Assert.Equal(dryRun ? 0 : 1, report.DeletedCount);
+        Assert.Equal(dryRun ? 4 : 3, report.KeptCount);
+        Assert.Equal(
+            new[]
+            {
+                ("task/both", tips.Both, BranchRetentionDecision.Delete, !dryRun),
+                ("task/develop-only", tips.Develop, BranchRetentionDecision.NotMergedIntoMain, false),
+                ("task/main-only", tips.Main, BranchRetentionDecision.NotMergedIntoDevelop, false),
+                ("task/neither-003", tips.Neither, BranchRetentionDecision.NotMergedIntoDevelop, false)
+            },
+            project.Actions.Select(action => (action.Branch, action.TipSha, action.Decision, action.Deleted)));
+        Assert.Equal(dryRun, Run(repo, ["show-ref", "--verify", "--quiet", "refs/heads/task/both"]).Code == 0);
+    }
+
+    [Theory]
+    [InlineData("refs/heads/task/second", BranchRetentionDecision.ChangedBeforeDelete)]
+    [InlineData("refs/remotes/origin/develop", BranchRetentionDecision.NotMergedIntoDevelop)]
+    public void DeletionRechecksTipsAfterTheMergedRefsWereRead(string movedRef, BranchRetentionDecision expected)
+    {
+        var (repo, _, tips) = SetupMixedAncestryRepository(4);
+        RunGit(repo, "branch", "task/second", tips.Both);
+        var unrelatedTip = RunGitOut(repo, "commit-tree", "HEAD^{tree}", "-m", "unrelated history").Trim();
+        Assert.NotEmpty(unrelatedTip);
+        var retention = CreateRetention(repo, new BranchDeletionLogger(() =>
+            RunGit(repo, "update-ref", movedRef, unrelatedTip)));
+
+        using var telemetry = GitProcessTelemetry.BeginRequest("test/retention", NullLogger.Instance, includeNested: true);
+        var report = retention.RunRepository("Demo", repo, Now, retentionDays: 7);
+
+        Assert.Null(report.Error);
+        Assert.True(Assert.Single(report.Actions, action => action.Branch == "task/both").Deleted);
+        var second = Assert.Single(report.Actions, action => action.Branch == "task/second");
+        Assert.Equal(expected, second.Decision);
+        Assert.False(second.Deleted);
+        Assert.Equal(movedRef == "refs/remotes/origin/develop" ? tips.Both : unrelatedTip,
+            RunGitOut(repo, "rev-parse", "refs/heads/task/second").Trim());
+        var (_, commands, _) = GitProcessTelemetry.CurrentRunEvidence();
+        if (movedRef == "refs/remotes/origin/develop")
+            Assert.Contains("merge-basex1=", commands);
+        else
+            Assert.DoesNotContain("merge-base", commands);
+    }
+
+    [Fact]
+    public void DryRunAncestryProcessCountDoesNotGrowWithBranchCount()
+    {
+        var small = MeasureDryRun(50);
+        var large = MeasureDryRun(200);
+
+        Assert.Equal(small, large);
+        Assert.InRange(large, 2, 4);
+    }
+
+    private int MeasureDryRun(int branches)
+    {
+        var (_, retention, _) = SetupMixedAncestryRepository(branches);
+
+        using var telemetry = GitProcessTelemetry.BeginRequest("test/retention", NullLogger.Instance, includeNested: true);
+        var timer = Stopwatch.StartNew();
+        var report = Assert.Single(retention.RunOnce(dryRun: true).Projects);
+        timer.Stop();
+        var (spawns, commands, _) = GitProcessTelemetry.CurrentRunEvidence();
+        _output.WriteLine($"{branches} branches: {timer.ElapsedMilliseconds} ms, {spawns} Git processes [{commands}]");
+
+        Assert.Null(report.Error);
+        Assert.Equal(branches, report.Actions.Count);
+        Assert.Single(report.Actions, action => action.Decision == BranchRetentionDecision.Delete);
+
+        return commands.Split(", ", StringSplitOptions.RemoveEmptyEntries)
+            .Select(command => command.Split('=')[0])
+            .Where(command => command.StartsWith("for-each-refx", StringComparison.Ordinal)
+                || command.StartsWith("merge-basex", StringComparison.Ordinal))
+            .Sum(command => int.Parse(command[(command.LastIndexOf('x') + 1)..],
+                System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    private (string Repo, GitBranchRetentionService Retention, (string Both, string Develop, string Main, string Neither) Tips)
+        SetupMixedAncestryRepository(int branches)
+    {
+        var fixture = Path.Combine(_tempDir, $"mixed-{branches}");
+        Directory.CreateDirectory(fixture);
+        var (repo, _) = InitBareRemoteRepository(fixture);
+        Commit(repo, "seed.txt", "seed", "common tip", old: true);
+        var both = RunGitOut(repo, "rev-parse", "HEAD").Trim();
+        RunGit(repo, "branch", "task/both");
+        RunGit(repo, "checkout", "-q", "-b", "develop");
+        Commit(repo, "develop.txt", "develop", "develop tip", old: true);
+        var develop = RunGitOut(repo, "rev-parse", "HEAD").Trim();
+        RunGit(repo, "branch", "task/develop-only");
+        RunGit(repo, "checkout", "-q", "main");
+        Commit(repo, "main.txt", "main", "main tip", old: true);
+        var main = RunGitOut(repo, "rev-parse", "HEAD").Trim();
+        RunGit(repo, "branch", "task/main-only");
+        RunGit(repo, "checkout", "-q", "--detach", both);
+        Commit(repo, "unmerged.txt", "unmerged", "unmerged tip", old: true);
+        var neither = RunGitOut(repo, "rev-parse", "HEAD").Trim();
+        for (var index = 3; index < branches; index++)
+            RunGit(repo, "branch", $"task/neither-{index:D3}", neither);
+        RunGit(repo, "checkout", "-q", "main");
+        RunGit(repo, "push", "-q", "origin", "main", "develop");
+
+        return (repo, CreateRetention(repo), (both, develop, main, neither));
     }
 
     [Fact]
@@ -228,14 +353,7 @@ public sealed class GitBranchRetentionBareRemoteTests : IDisposable
 
     private (string Repo, string Bare, GitBranchRetentionService Retention) SetupBareRemoteRepository()
     {
-        var bare = Path.Combine(_tempDir, "origin.git");
-        var repo = Path.Combine(_tempDir, "repo");
-        RunGit(_tempDir, "init", "-q", "--bare", bare);
-        RunGit(_tempDir, "init", "-q", "-b", "main", repo);
-        RunGit(repo, "config", "user.email", "test@example.com");
-        RunGit(repo, "config", "user.name", "test");
-        RunGit(repo, "config", "commit.gpgsign", "false");
-        RunGit(repo, "remote", "add", "origin", bare);
+        var (repo, bare) = InitBareRemoteRepository(_tempDir);
 
         // Create main and develop with seed commits
         Commit(repo, "README.md", "seed", "seed", old: true);
@@ -292,24 +410,43 @@ public sealed class GitBranchRetentionBareRemoteTests : IDisposable
         Commit(repo, "quarantine.txt", "quarantine", "rejected delivery", old: false);
         RunGit(repo, "push", "-q", "-u", "origin", "agent-studio/quarantine/runner/task/attempt1/ghi789");
 
+        return (repo, bare, CreateRetention(repo));
+    }
+
+    private static (string Repo, string Bare) InitBareRemoteRepository(string fixture)
+    {
+        var bare = Path.Combine(fixture, "origin.git");
+        var repo = Path.Combine(fixture, "repo");
+        RunGit(fixture, "init", "-q", "--bare", bare);
+        RunGit(fixture, "init", "-q", "-b", "main", repo);
+        RunGit(repo, "config", "user.email", "test@example.com");
+        RunGit(repo, "config", "user.name", "test");
+        RunGit(repo, "config", "commit.gpgsign", "false");
+        RunGit(repo, "remote", "add", "origin", bare);
+
+        return (repo, bare);
+    }
+
+    private GitBranchRetentionService CreateRetention(string repo, ILogger<GitService>? gitLogger = null)
+    {
         var configuration = Configuration(repo);
-        var git = GitFor(configuration, out var scanner);
+        var git = GitFor(configuration, out var scanner, gitLogger);
         var registry = new AgentStudio.Registry.ProjectRegistry(
             configuration, NullLogger<AgentStudio.Registry.ProjectRegistry>.Instance);
-        var retention = new GitBranchRetentionService(
+        registry.EnsureProjectForStorage(configuration["WatchPaths:0:Path"]!, "Demo", DefaultWorkspace.Id);
+        return new GitBranchRetentionService(
             git,
             registry,
             configuration,
             NullLogger<GitBranchRetentionService>.Instance,
             new MockTimeProvider(Now),
             tasks: scanner, attempts: NewAuthority(configuration));
-        return (repo, bare, retention);
     }
 
     private IConfiguration Configuration(string repo)
         => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["TaskRepository"] = Path.Combine(_tempDir, "task-repository"),
+            ["TaskRepository"] = Path.Combine(Path.GetDirectoryName(repo)!, "task-repository"),
             ["WatchPaths:0:Name"] = "Demo",
             ["WatchPaths:0:RootPath"] = repo,
             ["WatchPaths:0:RepositoryPath"] = repo,
@@ -326,13 +463,13 @@ public sealed class GitBranchRetentionBareRemoteTests : IDisposable
     }
 
     private static GitService GitFor(
-        IConfiguration configuration, out TaskScannerService scanner)
+        IConfiguration configuration, out TaskScannerService scanner, ILogger<GitService>? logger = null)
     {
         var summary = new SummaryGenerationService(
             NullLogger<SummaryGenerationService>.Instance, configuration);
         scanner = new TaskScannerService(
             configuration, NullLogger<TaskScannerService>.Instance, summary);
-        return new GitService(NullLogger<GitService>.Instance, scanner, configuration);
+        return new GitService(logger ?? NullLogger<GitService>.Instance, scanner, configuration);
     }
 
     private static void Commit(string repo, string path, string content, string message, bool old)
@@ -381,6 +518,20 @@ public sealed class GitBranchRetentionBareRemoteTests : IDisposable
         var error = process.StandardError.ReadToEnd();
         process.WaitForExit(15_000);
         return (output, error, process.ExitCode);
+    }
+
+    private sealed class BranchDeletionLogger(Action afterFirstDeletion) : ILogger<GitService>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Information;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (formatter(state, exception).StartsWith("Deleted branch task/both at ", StringComparison.Ordinal))
+                afterFirstDeletion();
+        }
     }
 
     private sealed class MockTimeProvider : TimeProvider

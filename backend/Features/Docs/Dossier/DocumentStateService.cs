@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Infrastructure.Persistence;
 
 namespace AgentStudio.Docs;
@@ -25,7 +25,7 @@ public sealed record SetDocumentKindRequest
 /// <summary>Body of <c>PUT /api/projects/{project}/workbenches/{id}/people</c>: replace-all.</summary>
 public sealed record SetDocumentPeopleRequest
 {
-    /// <summary>One persona id, or null to clear the owner.</summary>
+    /// <summary>One team member id, or null to clear the owner.</summary>
     public string? Owner { get; init; }
     public List<string> Contributors { get; init; } = [];
 }
@@ -45,7 +45,7 @@ public sealed record DocumentStateResult(
 
 /// <summary>
 /// The hand-set document facts (Owner decisions E2, E4, E8, E14): the state of
-/// record with its reason, the kind, and the owner persona with its
+/// record with its reason, the kind, and the owner team member with its
 /// contributors. Every write takes the descriptor's gate, re-reads it, swaps
 /// the whole JSON atomically and commits the one path, like the tag and review
 /// writes. A state move writes the kind's state and the system status of its
@@ -58,19 +58,19 @@ public sealed class DocumentStateService
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates = new(StringComparer.Ordinal);
 
     private readonly WorkbenchCatalogueService _catalogue;
-    private readonly PersonaCatalogue _personas;
+    private readonly TeamMemberCatalogue _teamMembers;
     private readonly ManagedRepositoryMutationService _mutations;
     private readonly IAtomicJsonFileWriter _writer;
 
     public DocumentStateService(
         WorkbenchCatalogueService catalogue,
-        PersonaCatalogue personas,
+        TeamMemberCatalogue teamMembers,
         GitService git,
         IAtomicJsonFileWriter? writer = null,
         ManagedRepositoryMutationService? mutations = null)
     {
         _catalogue = catalogue;
-        _personas = personas;
+        _teamMembers = teamMembers;
         _writer = writer ?? new AtomicJsonFileWriter();
         _mutations = mutations ?? new ManagedRepositoryMutationService(git);
     }
@@ -91,7 +91,7 @@ public sealed class DocumentStateService
                 return null;
             Apply(snapshot, kind, target, body.Reason, body.Actor);
             return null;
-        });
+        }, snapshot => GoalDocumentPolicy.IsArchived(snapshot.Item) ? GoalDocumentPolicy.Refusal(_catalogue, snapshot) : null);
     }
 
     public DocumentStateResult SetKind(string projectName, string id, SetDocumentKindRequest body)
@@ -114,7 +114,7 @@ public sealed class DocumentStateService
             var note = $"Kind {from ?? "unset"} -> {kind}: {body.Reason.Trim()}";
             Apply(snapshot, kind, target, note, body.Actor);
             return null;
-        });
+        }, snapshot => GoalDocumentPolicy.Refusal(_catalogue, snapshot));
     }
 
     public DocumentStateResult SetPeople(string projectName, string id, SetDocumentPeopleRequest body)
@@ -124,11 +124,11 @@ public sealed class DocumentStateService
             .Select(contributor => contributor?.Trim() ?? "")
             .ToList();
         var unknown = contributors.Prepend(owner)
-            .Where(persona => persona != null && _personas.Find(persona) == null)
+            .Where(teamMember => teamMember != null && _teamMembers.Find(teamMember) == null)
             .ToList();
         if (unknown.Count > 0)
-            return Failure(id, $"Unknown persona {string.Join(", ", unknown.Select(persona => $"'{persona}'"))}. "
-                + "Use a persona id from backend/Policies/personas.");
+            return Failure(id, $"Unknown team member {string.Join(", ", unknown.Select(teamMember => $"'{teamMember}'"))}. "
+                + "Use a team member id from backend/Policies/team-members.");
         if (contributors.Count > MaxContributors)
             return Failure(id, $"A document has at most {MaxContributors} contributors.");
         if (contributors.Distinct(StringComparer.Ordinal).Count() != contributors.Count
@@ -181,13 +181,16 @@ public sealed class DocumentStateService
     /// One gated read-modify-write. <paramref name="change"/> edits the fresh
     /// descriptor and returns a refusal, or null to persist; a change that
     /// leaves the descriptor as it was is answered as idempotent without a write.
+    /// <paramref name="goalRule"/> names why the changed descriptor breaks a rule
+    /// of goal documents; it runs again under the repository gate.
     /// </summary>
     private DocumentStateResult Write(
         string projectName,
         string id,
         string operation,
         string commitSubject,
-        Func<WorkbenchMutationSnapshot, DocumentStateResult?> change)
+        Func<WorkbenchMutationSnapshot, DocumentStateResult?> change,
+        Func<WorkbenchMutationSnapshot, string?>? goalRule = null)
     {
         var initial = _catalogue.ResolveCanonicalForMutation(projectName, id);
         if (initial == null)
@@ -207,6 +210,8 @@ public sealed class DocumentStateService
             if (refusal != null) return refusal;
             if (snapshot.Descriptor.ToJsonString() == before)
                 return Result(snapshot, snapshot.Revision, idempotent: true);
+            if (goalRule?.Invoke(snapshot) is { } broken)
+                return Failure(id, broken, GoalDocumentPolicy.ErrorCode);
             var mutation = _mutations.Execute(
                 projectName,
                 snapshot.Root,
@@ -216,7 +221,7 @@ public sealed class DocumentStateService
                 () => _writer.Write(snapshot.DescriptorPath, RepositoryTextLayout.IndentedJsonFor(
                     snapshot.DescriptorPath, snapshot.Descriptor)),
                 precondition: () => Unchanged(snapshot)
-                    ? null
+                    ? goalRule?.Invoke(snapshot)
                     : "The descriptor changed while the write was being applied.");
             if (mutation.PreconditionFailed)
                 return Failure(id, mutation.Error ?? "The document changed before the write.", "stale-revision");

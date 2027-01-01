@@ -6,7 +6,7 @@ namespace AgentStudio.Tests;
 // clock-independent: the pure policy receives an explicit now; fixture instants meet only each other.
 
 /// <summary>
-/// DS-3 (Dossier docs/dispatcher-personas): the five starter strategies of
+/// DS-3 (Dossier docs/dispatcher-team-members): the five starter strategies of
 /// <see cref="DispatchPlanPolicy"/> on small fixtures, and the hard
 /// constraints every strategy keeps: pins and urgent first within a priority
 /// class, dependsOn, exclusive runs, the slot count and the hold bounds.
@@ -29,6 +29,68 @@ public sealed class DispatchPlanPolicyTests
     };
 
     // ---------------------------------------------------------------- hard constraints
+
+    private static AgentStudio.Cli.QuotaOutlookWindow QuotaWindow(DateTimeOffset reset)
+        => new("claude", "account", "weekly", 95, reset.UtcDateTime, 2, 98, 98, 3, 95, 3, null, "fresh", 1);
+
+    [Theory]
+    [MemberData(nameof(AllStrategies))]
+    public void Quota_hints_follow_pins_urgent_and_priority_and_expire_at_reset(string strategy)
+    {
+        var facts = Facts([
+            Card("AGT-1", minutes: 1, readOnly: true), Card("AGT-2", minutes: 2, readOnly: true), Card("AGT-3", minutes: 3, readOnly: true),
+            Card("AGT-4", minutes: 4, urgent: true, readOnly: true), Card("AGT-5", minutes: 5, order: 1, readOnly: true),
+            Card("AGT-6", minutes: 6, priorityClass: -1, readOnly: true), Card("AGT-7", minutes: 7, priorityClass: 1, readOnly: true)
+        ], freeSlots: 7);
+        var reset = Now.AddHours(2);
+        var hinted = facts with { QuotaOrderHints = [
+            new("AGT-1", QuotaWindow(reset), "use-before-reset", reset),
+            new("AGT-3", QuotaWindow(Now), "use-before-reset", Now),
+            new("AGT-7", QuotaWindow(reset), "use-before-reset", reset)
+        ] };
+        Assert.Equal(["AGT-6", "AGT-5", "AGT-4", "AGT-1", "AGT-3", "AGT-2", "AGT-7"],
+            Plan(strategy, hinted).Admitted);
+        var baseline = Plan(strategy, facts);
+        Assert.Equal(baseline.Order, Plan(strategy, facts with { QuotaOrderHints = [], QuotaHolds = [] }).Order);
+        Assert.Equal(baseline.Order, Plan(strategy, hinted with { NowUtc = reset }).Order);
+    }
+
+    [Theory]
+    [MemberData(nameof(AllStrategies))]
+    public void Quota_hold_skips_admission_respects_share_cap_and_renews_once(string strategy)
+    {
+        var reset = Now.AddHours(30);
+        var facts = Facts([
+            Card("AGT-1", minutes: 4, readOnly: true), Card("AGT-2", minutes: 3, readOnly: true),
+            Card("AGT-3", minutes: 2, urgent: true, readOnly: true), Card("AGT-4", minutes: 1, order: 1, readOnly: true)
+        ], freeSlots: 4) with { QuotaHolds = [
+            new("AGT-1", QuotaWindow(reset), reset, "round-1"),
+            new("AGT-2", QuotaWindow(reset), reset, "round-1"),
+            new("AGT-3", QuotaWindow(reset), reset, "round-1"),
+            new("AGT-4", QuotaWindow(reset), reset, "round-1")
+        ] };
+        var first = Plan(strategy, facts);
+        var hold = Assert.Single(first.Holds);
+        Assert.Equal("AGT-1", hold.CardKey);
+        Assert.Equal(DispatchReasonCodes.QuotaNearLimit, hold.ReasonCode);
+        Assert.Contains("claude weekly reset", hold.WaitsFor);
+        Assert.Equal(Now.AddHours(24), hold.ExpiresAtUtc);
+        Assert.Equal(["AGT-4", "AGT-3", "AGT-2"], first.Admitted);
+        var renewed = Plan(strategy, facts with { NowUtc = hold.ExpiresAtUtc, ActiveHolds = [hold] });
+        var renewal = Assert.Single(renewed.Holds);
+        Assert.Equal((1, reset), (renewal.Renewals, renewal.ExpiresAtUtc));
+        var released = Plan(strategy, facts with { NowUtc = reset, ActiveHolds = [renewal] });
+        Assert.Empty(released.Holds);
+        Assert.Contains("AGT-1", released.Admitted);
+        Assert.Contains(released.Releases, release => release.CardKey == "AGT-1");
+
+        var nextReset = reset.AddHours(2);
+        var exhausted = Plan(strategy, facts with { NowUtc = reset, ActiveHolds = [renewal],
+            QuotaHolds = [new("AGT-1", QuotaWindow(nextReset), nextReset, "round-2")] });
+        Assert.Empty(exhausted.Holds);
+        Assert.Contains(new DispatchRelease("AGT-1", DispatchReasonCodes.HoldLimitReached, true), exhausted.Releases);
+        Assert.Contains("AGT-1", exhausted.Admitted);
+    }
 
     [Theory]
     [MemberData(nameof(AllStrategies))]
@@ -263,7 +325,7 @@ public sealed class DispatchPlanPolicyTests
         Assert.Empty(plan.Holds);
         Assert.Empty(plan.DependenciesToAdd);
         Assert.Empty(plan.ExclusiveMarks);
-        Assert.Equal("queue-keeper", plan.Persona);
+        Assert.Equal("queue-keeper", plan.TeamMember);
     }
 
     [Fact]
@@ -459,7 +521,7 @@ public sealed class DispatchPlanPolicyTests
         var ledger = new DispatchLedgerSummary([], [],
             [new DispatchSourceHistory("playthrough", 18.8), new DispatchSourceHistory("review-findings", 1.3)]);
 
-        var plan = Plan(DispatchStrategies.LedgerLearned, Facts(cards, freeSlots: 0, ledger: ledger, persona: "historian-1"));
+        var plan = Plan(DispatchStrategies.LedgerLearned, Facts(cards, freeSlots: 0, ledger: ledger, teamMember: "historian-1"));
         Assert.Equal(new DispatchDependencyEdge("AGT-3", "AGT-2", "dispatch:historian-1", DispatchReasonCodes.ChainDenseSource),
             Assert.Single(plan.DependenciesToAdd));
     }
@@ -527,7 +589,7 @@ public sealed class DispatchPlanPolicyTests
         Assert.Equal(
             [("lane-entry-v1", "queue-keeper"), ("one-per-area-v1", "area-warden"), ("file-overlap-v1", "surveyor"),
              ("ledger-learned-v1", "historian"), ("package-then-chain-v1", "packer")],
-            DispatchStrategies.Catalogue.Select(definition => (definition.Id, definition.Persona)));
+            DispatchStrategies.Catalogue.Select(definition => (definition.Id, definition.TeamMember)));
         foreach (var definition in DispatchStrategies.Catalogue)
         {
             var strategy = DispatchStrategies.Starter(definition.Id);
@@ -613,7 +675,7 @@ public sealed class DispatchPlanPolicyTests
     private static DispatchFacts Facts(IReadOnlyList<DispatchReadyCard> ready, int freeSlots,
         DispatchInFlightCard[]? inFlight = null, DispatchLedgerSummary? ledger = null,
         DispatchOverlapWindow window = DispatchOverlapWindow.InFlight, DispatchHold[]? activeHolds = null,
-        string[]? activeMarks = null, string[]? decisionRequested = null, string? persona = null)
+        string[]? activeMarks = null, string[]? decisionRequested = null, string? teamMember = null)
         => new("agent-studio", Now, ready, inFlight ?? [], freeSlots, ledger ?? DispatchLedgerSummary.Empty, [Hub],
-            window, activeHolds, activeMarks, decisionRequested, persona);
+            window, activeHolds, activeMarks, decisionRequested, teamMember);
 }

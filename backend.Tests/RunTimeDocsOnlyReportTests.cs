@@ -122,6 +122,24 @@ public sealed class RunTimeDocsOnlyReportTests : IDisposable
         Assert.Equal(1, report.ExcludedCards);
     }
 
+    [Fact]
+    public void ChangeSize_UsesFullDeliveryCountWithoutClassifyingShortenedPaths()
+    {
+        var fixture = Setup();
+        var git = new GitService(NullLogger<GitService>.Instance, fixture.Scanner, new ConfigurationBuilder().Build());
+        var report = RunTimeBreakdownTests.Report("Pass");
+        report = report with { Workspace = report.Workspace with
+        {
+            DeliveryChangedPaths = ["README.md"],
+            OriginalDeliveryChangedPathCount = 3673,
+        }};
+        var size = RemoteReviewChangeSizeMeter.Measure(git, null, report,
+            new AgentStudio.Shared.ReviewSubjectDto("s", "r", "result", "run", "", "", [], T0), T0);
+        Assert.Equal(RemoteReviewChangeSize.ReportPathsSource, size.Source);
+        Assert.Equal(3673, size.ChangedPathCount);
+        Assert.Null(size.DocsOnly);
+    }
+
     [Fact, Trait("Category", "MachineBound")]
     public void ChangeSize_RecordsTheDocsOnlyClassOfTheMeasuredDiff()
     {

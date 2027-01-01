@@ -74,7 +74,10 @@ public sealed partial class RemoteRunnerEndToEndTests
             TaskStates.AutoReview,
             TaskKey,
             "Run the remote pipeline",
-            "Execute one tool gate and one semantic aspect on the review host.");
+            "Execute one tool gate and one semantic aspect on the review host.",
+            // The result equals its base. AGT-2920 lets a card without an
+            // integrated delivery reach Human Review only when it needs none.
+            requiresIntegration: false);
 
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
@@ -147,6 +150,8 @@ public sealed partial class RemoteRunnerEndToEndTests
             "pipeline parity review host",
             "review-executor",
             CancellationToken.None);
+        await AdvertiseCheckoutReadAsync(http, reviewRunnerId, "review-host:pipeline-parity",
+            factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime);
         var claim = await client.ClaimReviewAsync(
             new Contract.ReviewClaimRequest(
                 reviewRunnerId,
@@ -163,7 +168,8 @@ public sealed partial class RemoteRunnerEndToEndTests
             _ => { });
         await workspace.PrepareAsync(client, CancellationToken.None);
         var evidence = await workspace.ExecutePlanAsync(CancellationToken.None);
-        var report = await client.ReportReviewAsync(
+        var report = await ReportReviewUntilSettledAsync(
+            http,
             claim.Attempt!.AttemptId,
             new Contract.ReviewReportRequest(
                 claim.Lease!.ExecutorId,
@@ -193,16 +199,18 @@ public sealed partial class RemoteRunnerEndToEndTests
         // call returns. Wait on the timeline entries specifically: they are
         // the last thing ProjectAsync writes, after the pipeline steps and
         // aspect files, so their presence orders-after everything else below.
+        // It writes them one by one, so wait for both steps asserted here.
         // A transient IOException (e.g. racing this same request's own lane
         // move) sends a projection through one 5s-backoff retry, so the
         // budget here is longer than WaitUntilAsync's default 10s.
         var timelineLog = factory.Services.GetRequiredService<TimelineLog>();
         await WaitUntilAsync(
-            () => timelineLog.ReadAll(humanFolder).Any(item =>
-                item.Kind == TimelineEventKinds.PostStepFinished
-                && item.RunId == created.ReviewAttempt!.AttemptId
-                && item.Details?["pipelineStepId"] == PipelineCatalogue.BuildTestGateStepId),
-            () => "Evidence projection did not record the tool-gate timeline entry before the wait budget expired.",
+            () => timelineLog.ReadAll(humanFolder).Where(item =>
+                    item.Kind == TimelineEventKinds.PostStepFinished
+                    && item.RunId == created.ReviewAttempt!.AttemptId).ToArray() is { } finished
+                && finished.Any(item => item.Details?["pipelineStepId"] == PipelineCatalogue.BuildTestGateStepId)
+                && finished.Any(item => item.Details?["stepId"] == "aspect-code-quality"),
+            () => "Evidence projection did not record both step timeline entries before the wait budget expired.",
             attempts: 400);
 
         var pipeline = factory.Services.GetRequiredService<PipelineExecutionLog>().Read(humanFolder)!;
@@ -252,16 +260,26 @@ public sealed partial class RemoteRunnerEndToEndTests
     {
         const string reviewRunnerId = "review-runner-restart";
         const int reviewCount = 6;
+        const int hostCores = 2 * (reviewCount + 1);
+        static Runner::AgentRunner.ReviewPlaneBudgetProbe PlaneBudget() =>
+            new(() => hostCores, () => "max 100000", () => "throttled_usec 0");
         var origin = await SeedOriginAsync();
         var resultSha = (await GitAsync(origin, "rev-parse", "refs/heads/main")).StdOut.Trim();
         var release = Path.Combine(_workspace, "release-review-command");
 
         using var factory = BuildFactory();
         using var httpOne = factory.CreateClient();
+        // The server hands a new review host the baseline of two slots and caps
+        // it at one review per two cores. This drill needs all six reviews in
+        // flight, with room for a seventh slot on the replacement host.
+        factory.Services.GetRequiredService<IConfiguration>()[
+            "AutoReviewQueueAdaptiveParallelism:BaselineParallelism"] =
+            reviewCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
         var repositoryId = Contract.RepositoryIdentityContract.FromUrl(origin)!;
         var reviews = new List<(string TaskKey, string Marker, string AttemptId)>();
-        for (var index = 1; index <= reviewCount; index++)
+        for (var index = 1; index <= reviewCount; index++) SeedReview(index);
+        void SeedReview(int index)
         {
             var taskKey = $"{TaskKey}-{index:D2}";
             var marker = Path.Combine(_workspace, $"review-command-marker-{index:D2}.txt");
@@ -270,7 +288,9 @@ public sealed partial class RemoteRunnerEndToEndTests
                 taskKey,
                 $"Adopt review {index} across daemon restart",
                 "Run both review commands once.",
-                order: index);
+                order: index,
+                // The result equals its base, so the review owns no merge (AGT-2920).
+                requiresIntegration: false);
             var run = authority.AcquireRun(
                 taskKey,
                 repositoryId,
@@ -342,19 +362,25 @@ public sealed partial class RemoteRunnerEndToEndTests
             options,
             firstClient,
             firstLogs.Enqueue,
-            telemetryProbe: (activeSlots, _) => IdleHostTelemetry(activeSlots));
+            telemetryProbe: (activeSlots, _) => IdleHostTelemetry(activeSlots) with { CpuCores = hostCores },
+            planeBudgetProbe: PlaneBudget())
+        {
+            AdmissionEnvelopeProbe = () => Runner::AgentRunner.WorkerResourceEnvelope.Compute(
+                hostCores, codingSlots: 0, reviewSlots: options.HostMaxParallelism),
+        };
         var firstRun = firstDaemon.RunAsync(firstStop.Token);
 
         // Each detached worker is a separate dotnet process. Seeing the first
         // checkpoint from every slot proves that all six reviews are running
-        // concurrently and parked inside their second command at shutdown.
+        // concurrently and parked inside their second command at shutdown. The
+        // budget also covers the daemon's startup probes on a busy host.
         await WaitUntilAsync(
             () => reviews.All(review =>
                 TryReadAllLines(review.Marker) is { } lines
                 && lines.SequenceEqual(["first"])),
             () => "not all first review commands completed; daemon log:\n"
                   + string.Join("\n", firstLogs),
-            attempts: 1200);
+            attempts: 2400);
         var firstSlots = new RReviewStateStore(options.StateDir).LoadAll();
         Assert.Equal(reviewCount, firstSlots.Count);
         Assert.Equal(reviewCount, firstSlots.Select(slot => slot.ProcessId).Distinct().Count());
@@ -379,11 +405,17 @@ public sealed partial class RemoteRunnerEndToEndTests
                 "detached worker left running for replacement adoption",
                 StringComparison.Ordinal)));
 
+        // One more review waits. The server never grants more than six slots, so
+        // the ceiling holds it while the adopted six run. Once they release their
+        // slots, only the busy-host signal can keep the replacement from claiming it.
+        SeedReview(reviewCount + 1);
+        var waiting = reviews[^1];
+        reviews.Remove(waiting);
+        factory.Services.GetRequiredService<AgentStudio.Tasks.TaskIndexCache>().ForceRefresh();
+
         using var httpTwo = factory.CreateClient();
         var replacementOptions = ReviewRunnerOptions(
             reviewRunnerId,
-            // Leave one nominal slot so the busy-host admission signal, not
-            // the capacity ceiling, proves that no fresh claim can slip in.
             hostMaxParallelism: reviewCount + 1,
             claimMaxLoadPerCore: double.Epsilon);
         var secondLogs = new System.Collections.Concurrent.ConcurrentQueue<string>();
@@ -394,6 +426,8 @@ public sealed partial class RemoteRunnerEndToEndTests
             options: replacementOptions,
             runnerInstanceId: "review-host:generation-2");
         using var secondStop = new CancellationTokenSource();
+        var released = false;
+        var freeSlotSamples = 0;
         // Deterministic busy-host telemetry: this daemon must adopt the
         // persisted review but keep NEW claims closed by the load gate. One
         // full load per core is at or above the epsilon threshold on any host;
@@ -403,7 +437,16 @@ public sealed partial class RemoteRunnerEndToEndTests
             replacementOptions,
             secondClient,
             secondLogs.Enqueue,
-            telemetryProbe: (activeSlots, _) => BusyHostTelemetry(activeSlots));
+            telemetryProbe: (activeSlots, _) =>
+            {
+                if (Volatile.Read(ref released) && activeSlots == 0) Interlocked.Increment(ref freeSlotSamples);
+                return BusyHostTelemetry(activeSlots, hostCores);
+            },
+            planeBudgetProbe: PlaneBudget())
+        {
+            AdmissionEnvelopeProbe = () => Runner::AgentRunner.WorkerResourceEnvelope.Compute(
+                hostCores, codingSlots: 0, reviewSlots: replacementOptions.HostMaxParallelism),
+        };
         var secondRun = secondDaemon.RunAsync(secondStop.Token);
 
         await WaitUntilAsync(
@@ -422,10 +465,12 @@ public sealed partial class RemoteRunnerEndToEndTests
             attempts: 1200);
         await WaitUntilAsync(
             () => secondLogs.Any(line => line.Contains(
-                "review slot admission closed: load/core",
+                "review slot admission closed: ",
                 StringComparison.Ordinal)),
-            "load admission did not close while the persisted review continued",
+            () => "admission did not close while the persisted reviews continued; daemon log:\n"
+                  + string.Join("\n", secondLogs),
             attempts: 600);
+        Volatile.Write(ref released, true);
         await File.WriteAllTextAsync(release, "continue");
         // From here every step rides on the detached worker process plus a
         // daemon poll plus server-side moves; each observation gets the same
@@ -447,10 +492,17 @@ public sealed partial class RemoteRunnerEndToEndTests
                   + string.Join("\n", secondLogs),
             attempts: 240,
             delayMs: 500);
+        await WaitUntilAsync(
+            () => Volatile.Read(ref freeSlotSamples) >= 2,
+            () => "replacement daemon took no admission decision with free slots; daemon log:\n"
+                  + string.Join("\n", secondLogs),
+            attempts: 600);
 
         secondStop.Cancel();
         await secondRun.WaitAsync(TimeSpan.FromSeconds(10));
 
+        Assert.Equal(AttemptLifecycleState.Pending, authority.GetReview(waiting.AttemptId)!.State);
+        Assert.Null(TryReadAllLines(waiting.Marker));
         Assert.All(reviews, review =>
         {
             Assert.Equal(["first", "second"], File.ReadAllLines(review.Marker));
@@ -813,6 +865,13 @@ public sealed partial class RemoteRunnerEndToEndTests
             () => "first review command did not complete; daemon log:\n" + string.Join("\n", firstLogs),
             attempts: 1200);
         var slot = Assert.Single(new RReviewStateStore(options.StateDir).LoadAll());
+        // The command writes its marker before the worker saves the checkpoint.
+        // The kill under test comes after that save, during the second command.
+        await WaitUntilAsync(
+            () => Runner::AgentRunner.DurableReviewProcess.Attach(slot).ReadProgress()
+                is { CompletedStepIds.Count: 1 },
+            () => "first review command was not checkpointed; daemon log:\n" + string.Join("\n", firstLogs),
+            attempts: 1200);
         var fence = slot.Claim.Lease!.Fence;
         firstStop.Cancel();
         await first.WaitAsync(TimeSpan.FromSeconds(30));

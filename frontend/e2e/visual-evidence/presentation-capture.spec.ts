@@ -2,6 +2,8 @@ import { test, expect, type Page, type TestInfo } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme, type Theme } from '../helpers/theme';
+import { openPane, openPaneTab } from '../helpers/task-panes';
+import { openProjectsPage } from '../helpers/studio-nav';
 
 /**
  * Deterministic 16:9 presentation stills over the isolated ADR-0056 demo
@@ -185,7 +187,7 @@ async function openDemoTask(page: Page): Promise<void> {
   const card = page.locator(TASK_CARD).filter({ hasText: 'DEMO-5' }).first();
   await card.scrollIntoViewIfNeeded();
   await card.click();
-  await expect(page.getByTestId('pane-protocol')).toBeVisible();
+  await expect(page.getByTestId('task-header')).toBeVisible();
 }
 
 async function openDecisionTask(page: Page): Promise<void> {
@@ -199,9 +201,10 @@ async function openDecisionTask(page: Page): Promise<void> {
 
 async function openProjectHub(page: Page): Promise<void> {
   await openBoard(page);
-  const row = page.getByTestId(`studio-explorer-project-${DEMO_APP}`);
-  await expect(row).toBeVisible();
-  await row.getByRole('button', { name: 'Open Deck' }).click();
+  // AGT-5388: the project page opens from the Projects page portfolio.
+  const projects = await openProjectsPage(page);
+  await projects.getByTestId('work-projects-filter').fill(DEMO_APP);
+  await projects.getByRole('button', { name: `Open project ${DEMO_APP}`, exact: true }).click();
   await expect(page.getByTestId('project-shell-rail-token-usage')).toBeVisible({ timeout: 60_000 });
 }
 
@@ -217,7 +220,7 @@ test('presentation still 02 - task execution detail', async ({ page }, testInfo)
 
 test('presentation still 03 - review evidence', async ({ page }, testInfo) => {
   await openDemoTask(page);
-  await page.getByTestId('prompt-tab-code-review').click();
+  await openPaneTab(page, 'code-review');
   const review = page.getByRole('button', { name: /Export flow is ready for human review/ });
   await expect(review).toBeVisible();
   await review.click();
@@ -227,7 +230,7 @@ test('presentation still 03 - review evidence', async ({ page }, testInfo) => {
 
 test('presentation still 04 - orchestrator conversation', async ({ page }, testInfo) => {
   await openBoard(page);
-  await page.getByTestId('studio-titlebar-chat').click();
+  await page.getByTestId('orch-side-sheet-toggle').click();
   await expect(page.getByTestId('orch-side-sheet')).toBeVisible();
   await expect(page.getByTestId('orchestrator-conversation')).toContainText('MVP walkthrough');
   await captureBoth(page, testInfo, '04', 'orchestrator-conversation');
@@ -262,10 +265,10 @@ test('presentation still 07 - landing board hero', async ({ page }, testInfo) =>
 
 test('presentation still 08 - landing task decision detail', async ({ page }, testInfo) => {
   await openDecisionTask(page);
-  await page.getByTestId('prompt-tab-evidence').click();
+  await openPaneTab(page, 'evidence');
   await expect(page.getByTestId('evidence-view')).toBeVisible();
   await expect(page.getByTestId('screenshot-source').filter({ hasText: 'real' })).toBeVisible();
-  await page.getByTestId('inspector-tab-protocol').click();
+  await openPane(page, 'result');
   await expect(page.getByTestId('decision-surface')).toBeVisible();
   await expect(page.getByTestId('decision-surface-title')).toContainText('Release the reports export?');
   await captureBoth(page, testInfo, '08', 'landing-task-detail', TASK_DETAIL_ANNOTATIONS);
@@ -275,7 +278,7 @@ test('presentation still 08 - landing task decision detail', async ({ page }, te
 // gallery scene without changing the existing board and decision shots.
 test('presentation still 08c - activity artifact gallery', async ({ page }, testInfo) => {
   await openDemoTask(page);
-  await page.getByTestId('inspector-tab-activity').click();
+  await openPane(page, 'runs');
   const gallery = page.getByTestId('conversation-artifact-gallery');
   await expect(gallery).toBeVisible();
   await expect(gallery.getByTestId('artifact-gallery-thumbnail')).toHaveCount(8);

@@ -44,6 +44,7 @@ public sealed partial class ProjectRegistry
     private readonly ILogger<ProjectRegistry> _logger;
     private readonly IAtomicJsonFileWriter _fileWriter;
     private readonly object _gate = new();
+    private readonly object _settingsUpdateGate = new();
     private readonly bool _networked;
     private readonly TimeProvider _clock;
     private ProjectsFile _state = new();
@@ -154,7 +155,7 @@ public sealed partial class ProjectRegistry
                 return project with
                 {
                     RepositoryPath = row.RepositoryPath is null ? project.RepositoryPath : ValidateRepositoryPath(row.RepositoryPath),
-                    RootPath = row.RootPath is null ? project.RootPath : ValidateRootPath(row.RootPath),
+                    RootPath = row.RootPath is null ? project.RootPath : ValidateRootPath(row.RootPath, requireCheckout: false),
                     StorageLocation = row.StorageLocation ?? project.StorageLocation,
                 };
             }).ToList();
@@ -480,6 +481,18 @@ public sealed partial class ProjectRegistry
     }
 
     /// <summary>
+    /// Orders settings saves across the registry, name-keyed settings store and
+    /// live runner. Keep the existing per-project URL gate for mutations that
+    /// also change checkout authority.
+    /// </summary>
+    internal T CoordinateSettingsUpdate<T>(string id, Func<T> update)
+    {
+        lock (_settingsUpdateGate)
+        lock (UrlOperationGate(id))
+            return update();
+    }
+
+    /// <summary>
     /// Applies all editable project basics as one registry mutation. Every
     /// supplied value is normalized and validated before the record is
     /// replaced and <c>projects.json</c> is written once. Stable identity and
@@ -535,6 +548,11 @@ public sealed partial class ProjectRegistry
             ? ValidateRootPath(update.ClearRootPath == true ? null : update.RootPath)
             : null;
 
+        var updateSubfolder = update.RepositorySubfolder != null || update.ClearRepositorySubfolder == true;
+        var subfolder = RepositorySubfolder.Normalize(update.ClearRepositorySubfolder == true ? null : update.RepositorySubfolder);
+        if (updateSubfolder && updateRootPath)
+            throw new ArgumentException("Send either rootPath or repositorySubfolder, not both.", nameof(update.RepositorySubfolder));
+
         var updateRepositoryUrl = update.RepositoryUrl != null || update.ClearRepositoryUrl == true;
         var repositoryUrl = updateRepositoryUrl
             ? ValidateRepositoryUrl(update.ClearRepositoryUrl == true ? null : update.RepositoryUrl)
@@ -585,8 +603,14 @@ public sealed partial class ProjectRegistry
                 ModelDefault = updateModelDefault ? modelDefault : current.ModelDefault,
                 Archived = update.Archived ?? current.Archived,
             };
+            if (updateSubfolder)
+                updated = string.IsNullOrWhiteSpace(updated.RepositoryPath)
+                    ? updated with { PendingRepositorySubfolder = subfolder }
+                    : updated with { RootPath = RepositorySubfolder.Resolve(updated.RepositoryPath, subfolder), PendingRepositorySubfolder = null };
+            updated = RepositorySubfolder.Settle(updated);
             if (_networked && actor?.Role != StudioRoles.Owner
                 && (!string.Equals(current.RepositoryPath, updated.RepositoryPath, StringComparison.Ordinal)
+                    || !string.Equals(current.PendingRepositorySubfolder, updated.PendingRepositorySubfolder, StringComparison.Ordinal)
                     || !string.Equals(current.RootPath, updated.RootPath, StringComparison.Ordinal)))
                 throw new UnauthorizedAccessException("owner-required");
 
@@ -595,6 +619,52 @@ public sealed partial class ProjectRegistry
             ReplaceProjectAndAuditLocked(current, updated, next, actor);
             _logger.LogInformation("project-registry-basics-updated id={Id}", id);
             return updated;
+        }
+    }
+
+    /// <summary>
+    /// Attaches a newly provisioned Studio repository after the dedicated create
+    /// permission was checked. This boundary cannot change an existing origin
+    /// or select an arbitrary checkout on behalf of an operator.
+    /// </summary>
+    internal void AttachHostedRepository(ProjectRecord expected, string url, string checkout, string actorId, string actorName,
+        Action configureSettings)
+    {
+        ValidateRepositoryUrl(url);
+        ValidateRepositoryPath(checkout);
+        EnsureLoaded();
+        lock (UrlOperationGate(expected.Id))
+        lock (_gate)
+        {
+            var index = _state.Projects.FindIndex(project => project.Id == expected.Id);
+            if (index < 0) throw new KeyNotFoundException("The project no longer exists.");
+            var current = _state.Projects[index];
+            var origin = RemoteProjectRepositoryResolver.ResolveRepositoryUrl(current);
+            if (current.Archived || current.WorkspaceId != expected.WorkspaceId || current.DisplayName != expected.DisplayName
+                || origin is null && current.RootPath is not null
+                || origin is not null && origin != url
+                || current.RepositoryPath is not null && current.RepositoryPath != checkout)
+                throw new InvalidOperationException("The project repository registration changed during creation.");
+            // Settings are durable before the registration becomes visible to claimers.
+            // If registry persistence fails, a retry reuses the repository and checkout.
+            configureSettings();
+            if (origin == url && current.RepositoryPath == checkout) return;
+            // A subfolder chosen for another repository does not exist in the new one.
+            var updated = current with
+            {
+                RepositoryPath = checkout, Urls = ApplyRepositoryUrl(current.Urls, url), PendingRepositorySubfolder = null,
+            };
+            var next = _state.Projects.ToList();
+            next[index] = updated;
+            var audit = _state.RepositoryAudit.ToList();
+            audit.Add(new ProjectRepositoryAuditEvent(_clock.GetUtcNow().UtcDateTime,
+                current.Id, actorId, actorName, origin, url)
+            {
+                CandidatesBefore = RepositoryCandidates(current),
+                CandidatesAfter = RepositoryCandidates(updated),
+            });
+            ReplaceStateAndPersistLocked(_state with { Projects = next, RepositoryAudit = audit });
+            _logger.LogInformation("project-hosted-repository-attached id={Id} actor={Actor}", current.Id, actorId);
         }
     }
 
@@ -683,8 +753,21 @@ public sealed partial class ProjectRegistry
     public ProjectRecord SetRepositoryPath(string id, string? repositoryPath)
     {
         var trimmed = ValidateRepositoryPath(repositoryPath);
-        return MutateLocked(id, p => p with { RepositoryPath = trimmed },
+        return MutateLocked(id, p => RepositorySubfolder.Settle(p with { RepositoryPath = trimmed }),
             trimmed == null ? "repository-path-cleared" : "repository-path-set");
+    }
+
+    internal ProjectRecord RegisterServerCheckout(ProjectRecord expected, string checkout)
+    {
+        var path = ValidateRepositoryPath(checkout);
+        return MutateLocked(expected.Id, current =>
+        {
+            if (!string.IsNullOrWhiteSpace(current.RepositoryPath)
+                || RemoteProjectRepositoryResolver.ResolveRepositoryUrl(current) != RemoteProjectRepositoryResolver.ResolveRepositoryUrl(expected))
+                throw new InvalidOperationException("The project repository registration changed during checkout.");
+            var settled = RepositorySubfolder.Settle(current with { RepositoryPath = path });
+            return string.IsNullOrWhiteSpace(settled.RootPath) ? settled with { RootPath = path } : settled;
+        }, "server-checkout-registered");
     }
 
     /// <summary>
@@ -813,20 +896,17 @@ public sealed partial class ProjectRegistry
     }
 
     /// <summary>
-    /// Set (or clear, with null) the project's CLI working directory. Same
-    /// validation as <see cref="SetRepositoryPath"/> minus the git-checkout
-    /// requirement: unlike a repository path, a working directory can
-    /// legitimately be a subfolder of the checkout (e.g. Runbook's
-    /// <c>&lt;repo&gt;/App</c>) rather than the checkout root itself.
+    /// Set or clear the working directory for legacy imports and checkout setup.
+    /// The project settings mutation validates Git containment for new values.
     /// </summary>
     public ProjectRecord SetRootPath(string id, string? rootPath)
     {
-        var trimmed = ValidateRootPath(rootPath);
+        var trimmed = ValidateRootPath(rootPath, requireCheckout: false);
         return MutateLocked(id, p => p with { RootPath = trimmed },
             trimmed == null ? "root-path-cleared" : "root-path-set");
     }
 
-    internal static string? ValidateRootPath(string? rootPath)
+    internal static string? ValidateRootPath(string? rootPath, bool requireCheckout = true)
     {
         var trimmed = string.IsNullOrWhiteSpace(rootPath) ? null : rootPath.Trim();
         if (trimmed != null)
@@ -844,8 +924,21 @@ public sealed partial class ProjectRegistry
             if (!Directory.Exists(trimmed))
                 throw new ArgumentException(
                     $"rootPath does not exist: {trimmed}", nameof(rootPath));
+            if (requireCheckout && !HasGitCheckoutAncestor(trimmed))
+                throw new ArgumentException(
+                    "rootPath must be inside a git checkout (no .git found)", nameof(rootPath));
         }
         return trimmed;
+    }
+
+    private static bool HasGitCheckoutAncestor(string path)
+    {
+        for (var directory = new DirectoryInfo(path); directory is not null; directory = directory.Parent)
+        {
+            var marker = Path.Combine(directory.FullName, ".git");
+            if (Directory.Exists(marker) || File.Exists(marker)) return true;
+        }
+        return false;
     }
 
     internal static string ValidateDisplayName(string? displayName)
@@ -1167,7 +1260,7 @@ public sealed partial class ProjectRegistry
             .ToArray();
 
     /// <summary>F45b hook: append a fully-formed record (used by the CRUD endpoints).</summary>
-    internal ProjectRecord Append(ProjectRecord record, StudioUser? actor = null)
+    internal ProjectRecord Append(ProjectRecord record, StudioUser? actor = null, Action? configureSettings = null)
     {
         ArgumentNullException.ThrowIfNull(record);
         if (!ProjIdFormat.IsMatch(record.Id))
@@ -1192,6 +1285,8 @@ public sealed partial class ProjectRegistry
                 {
                     CandidatesAfter = RepositoryCandidates(record)
                 });
+            // Publish only after configuration succeeds, and after checking name and id ownership.
+            configureSettings?.Invoke();
             ReplaceStateAndPersistLocked(_state with { Projects = [.. _state.Projects, record], RepositoryAudit = audit });
             return record;
         }

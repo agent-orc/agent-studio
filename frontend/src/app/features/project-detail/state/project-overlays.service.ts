@@ -5,7 +5,7 @@ import {
   ProjectRailKey,
   toProjectSlug,
 } from '../components/project-shell/project-shell.config';
-import { routeSegmentOf, withRouteSegment } from '../../../services/url-hash.util';
+import { routeSegmentOf, withRouteSegment } from '../../../core/navigation/url-hash.util';
 
 /**
  * Cycle 9g project-detail feature service: open/close state + URL-hash
@@ -266,7 +266,7 @@ export class ProjectOverlaysService {
       }
       return;
     }
-    const railKey: ProjectRailKey = railRaw === 'deployment' ? 'deploy' : (isProjectRailKey(railRaw) ? railRaw : DEFAULT_PROJECT_RAIL_KEY);
+    const railKey: ProjectRailKey = railRaw === 'test-quality' || railRaw === 'test-runs' ? 'builds-tests' : railRaw === 'deployment' ? 'deploy' : (isProjectRailKey(railRaw) ? railRaw : DEFAULT_PROJECT_RAIL_KEY);
     if (this.projectShellName() !== match.name) this.projectShellName.set(match.name);
     if (this.projectShellRail() !== railKey) this.projectShellRail.set(railKey);
   }

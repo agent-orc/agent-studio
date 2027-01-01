@@ -9,6 +9,7 @@ import {
   inject,
   input,
   output,
+  signal,
 } from '@angular/core';
 import { TaskService } from '../../../../services/task.service';
 import { ShellAccessService } from '../../../../services/shell-access.service';
@@ -17,9 +18,8 @@ import {
   setVisibleInterval,
   type VisibleIntervalHandle,
 } from '../../../../utils/visible-interval';
-import { UsageCockpitService, UsageAlarmStatusComponent, buildCliChipView, buildCostChipView, findWindow, formatUsedPct } from '../../../usage-cockpit';
-import type { UsageCli } from '../../../usage-cockpit';
-import { usageCliKey, usageCliName } from '../../../usage-cockpit/usage-detail.util';
+import { UsageCockpitService, UsageAlarmStatusComponent, buildCliChipView, buildCostChipView, findWindow, formatUsedPct, costAmount, expiredSubscription, orderByAccount, usageFooterNote, type UsageCli } from '../../../usage-cockpit';
+import { usageCliKey, usageCliName, usageShortNames } from '../../../usage-cockpit/usage-detail.util';
 import { ProviderAuthStatusService } from '../../../remote-hosts/services/provider-auth-status.service';
 import {
   claimLoadGateLabel,
@@ -30,37 +30,25 @@ import {
   ReviewQueueService,
 } from '../../../remote-hosts';
 
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
+import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { StatusbarItemComponent } from '../statusbar-item/statusbar-item.component';
 import { CrashRecoveryPromptComponent } from '../crash-recovery-prompt/crash-recovery-prompt.component';
-import { summarizeStatusBarHostLoad, summarizeStatusBarSlotsByRole } from './status-bar-host-load';
+import { describePlaneHosts, formatRunningLabel, summarizeStatusBarHostLoad, summarizeStatusBarSlotsByRole } from './status-bar-host-load';
 import { describeStatusBarReviewLane, summarizeStatusBarReviewLane } from './status-bar-review-lane';
-import { withRouteSegment } from '../../../../services/url-hash.util';
+import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
 import { browserTimeZone, formatZonedTime } from '../../../../services/usage-time.util';
 import { injectUsageClock } from '../../../usage-cockpit/usage-clock';
 import { nameWithVisibleText } from '@studio/ui/utils/accessible-name';
 
 const HOST_LOAD_REFRESH_MS = 30_000;
 
-export function formatRunningLabel(
-  local: number,
-  remote: number,
-  codingSlotCeiling: number | null = null,
-  connectedRemoteHosts = 0,
-): string {
-  const hasRemotePlane = remote > 0 || connectedRemoteHosts > 0;
-  const remoteLabel = remote > 0
-    ? `remote ${remote}${codingSlotCeiling !== null ? `/${codingSlotCeiling}` : ''}`
-    : 'remote idle';
-  if (local > 0) return hasRemotePlane ? `${local} local · ${remoteLabel}` : `${local} local`;
-  return hasRemotePlane ? remoteLabel : 'local idle';
-}
-
 @Component({
   selector: 'app-status-bar',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
-  imports: [UsageAlarmStatusComponent, StatusbarItemComponent, CrashRecoveryPromptComponent],
+  imports: [UsageAlarmStatusComponent, StatusbarItemComponent, CrashRecoveryPromptComponent, AppTooltipDirective, StudioIconComponent],
   templateUrl: './status-bar.html',
   styleUrl: './status-bar.scss',
 })
@@ -75,15 +63,38 @@ export class StatusBarComponent implements OnInit, OnDestroy {
   constructor() { this.usage.connect(inject(DestroyRef)); }
 
   private readonly usageClock = injectUsageClock();
-  readonly visibleUsageClis = computed(() => (this.usage.snapshot()?.clis ?? []).filter(cli =>
-    cli.subscriptionKey || cli.probeFailedAt || cli.windows.some(window => window.usedPct !== null)
-    || (this.usage.snapshot()?.runs ?? []).some(run => run.effectiveCli === cli.cliId)));
+  readonly detailsOpen = signal(false);
+
+  private readonly footerClis = computed(() => {
+    const snapshot = this.usage.snapshot();
+    return (snapshot?.clis ?? []).filter(cli =>
+      cli.subscriptionKey || cli.probeFailedAt || cli.windows.some(window => window.usedPct !== null)
+      || snapshot?.runs?.some(run => run.effectiveCli === cli.cliId));
+  });
+  readonly staleUsageClis = computed(() => this.footerClis().filter(cli => expiredSubscription(cli, this.usageClock())));
+  readonly visibleUsageClis = computed(() => {
+    const stale = new Set(this.staleUsageClis());
+    return orderByAccount(this.footerClis().filter(cli => !stale.has(cli)));
+  });
+  private readonly shortNames = computed(() => usageShortNames(this.visibleUsageClis()));
+  /** One sentence behind the single note icon; `null` when every value is complete and current. */
+  readonly usageNote = computed(() => usageFooterNote(
+    this.usage.snapshot()?.cost ?? null, this.costView().state, this.staleUsageClis().length));
+  readonly weeklyQuotaAvailable = computed(() => this.visibleUsageClis()
+    .some(cli => findWindow(cli.windows, 'weekly')?.usedPct != null));
+
+  closeDetails(stale: HTMLButtonElement): void {
+    this.detailsOpen.set(false);
+    stale.focus();
+  }
+
   readonly usageKey = usageCliKey;
   usageView(cli: UsageCli) {
     const timeZone = browserTimeZone();
     const now = this.usageClock();
     const view = buildCliChipView(cli.cliId, cli, timeZone, now, [], [], this.usage.readFailed());
-    const name = usageCliName(cli, this.usage.snapshot()?.clis ?? []);
+    const account = usageCliName(cli, this.usage.snapshot()?.clis ?? []);
+    const name = this.shortNames().get(usageCliKey(cli)) ?? account;
     const windows = this.footerWindows(cli, timeZone, now, view.weekly.tag, view.fable.tag);
     const age = view.state === 'stale' || cli.probeFailedAt ? this.age(cli.fetchedAt) : '';
     const ariaLabel = nameWithVisibleText([
@@ -92,10 +103,11 @@ export class StatusBarComponent implements OnInit, OnDestroy {
       cli.probeFailedAt ? 'Probe failed' : '', age,
     ].join(' '), view.ariaLabel);
     const tooltip = [
-      name, view.detail, ...windows.map(window => `${window.text}: ${window.reset}`),
+      account, view.detail, ...windows.map(window => `${window.text}: ${window.reset}`),
       view.state === 'stale' ? 'Refresh the usage source or check the provider connection in Execution Hosts.' : 'Open provider settings.',
     ].join('\n');
-    return { name, state: view.state, windows, age, ariaLabel, tooltip };
+    const weekly = formatUsedPct(findWindow(cli.windows, 'weekly')?.usedPct);
+    return { name, account, state: view.state, windows, weekly, ariaLabel, tooltip };
   }
 
   private footerWindows(cli: UsageCli, timeZone: string, now: number, weeklyTag: string, fableTag: string) {
@@ -118,7 +130,8 @@ export class StatusBarComponent implements OnInit, OnDestroy {
       return { id: window.id, text: `${tag} ${formatUsedPct(window.usedPct)}`, reset: resetText ? `resets ${resetText}` : 'reset unknown' };
     });
   }
-  costView() { return buildCostChipView(this.usage.snapshot()?.cost ?? null, Date.now(), [], this.usage.readFailed()); }
+  readonly costView = computed(() => buildCostChipView(this.usage.snapshot()?.cost ?? null, this.usageClock(), [], this.usage.readFailed()));
+  readonly costText = costAmount;
   age(iso: string | null | undefined): string {
     const elapsed = this.usageClock() - Date.parse(iso ?? '');
     if (!Number.isFinite(elapsed) || elapsed < 0) return 'age unknown';
@@ -143,6 +156,13 @@ export class StatusBarComponent implements OnInit, OnDestroy {
   }
 
   readonly projectNames = input<string[]>([]);
+
+  /** AGT-5403: the counters appear together, once each of their sources answered or failed. */
+  protected readonly boardKnown = computed(() => this.jobService.boardRead.loadedAt() !== null);
+  protected readonly runnerKnown = computed(() => this.jobService.runnerRead.loadedAt() !== null);
+  protected readonly planesSettled = computed(() =>
+    [this.jobService.boardRead, this.jobService.runnerRead, this.remoteHosts.slotsRead, this.reviewQueue.read]
+      .every(read => read.state() !== 'not-loaded'));
 
   readonly openUsageDetail = output<{ section: 'cli' | 'cost'; cliId: string | null }>();
 
@@ -247,7 +267,7 @@ export class StatusBarComponent implements OnInit, OnDestroy {
   readonly reviewTooltip = computed(() => {
     const snap = this.reviewSnapshot();
     const base = `${describeStatusBarReviewLane(this.reviewLane())} `
-      + this.planeHostDetail('Review', this.slotsByRole().review);
+      + describePlaneHosts('Review', this.slotsByRole().review);
     if (snap?.isStagnant) {
       return `${base} Warning: the review queue has not drained for >${snap.stagnantThresholdMinutes} minutes.`;
     }
@@ -329,7 +349,7 @@ export class StatusBarComponent implements OnInit, OnDestroy {
         : coding.active === truth.remote
           ? ` Board leases and host telemetry agree on ${truth.remote} remote ${truth.remote === 1 ? 'run' : 'runs'}.`
           : ` Host telemetry reports ${coding.active} active remote coding slots while the board reports ${truth.remote} remote runs.`;
-    const hostDetail = this.planeHostDetail('Remote coding', coding);
+    const hostDetail = describePlaneHosts('Remote coding', coding);
     const load = this.hostLoad();
     if (!load) return `${execution}${comparison} ${hostDetail} Execution host load is unavailable.`;
 
@@ -347,23 +367,6 @@ export class StatusBarComponent implements OnInit, OnDestroy {
 
   autoTooltip(): string {
     return `${this.autoCount()} of ${this.projectCount()} project(s) have auto-pickup enabled.`;
-  }
-
-  private planeHostDetail(
-    label: string,
-    plane: ReturnType<typeof summarizeStatusBarSlotsByRole>['coding'],
-  ): string {
-    if (plane.hostCount === 0) return `${label} host detail is unavailable.`;
-    const count = `${plane.hostCount} ${plane.hostCount === 1 ? 'host' : 'hosts'} connected`;
-    const hosts = plane.hosts.map(host => {
-      const utilization = host.active === null
-        ? 'slot usage unavailable'
-        : host.ceiling === null
-          ? `${host.active} busy`
-          : `${host.active}/${host.ceiling} slots busy`;
-      return `${host.name}: ${utilization}`;
-    }).join('; ');
-    return `${label}: ${count}. ${hosts}.`;
   }
 
   navigateToExecutionHosts(): void {

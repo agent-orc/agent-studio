@@ -68,6 +68,36 @@ public class ClaudeModelDiscoveryTests
         Assert.Equal("medium", available.DefaultThinkingLevel);
     }
 
+    [Theory]
+    [InlineData("Claude Opus 5.6", ModelIds.ClaudeOpus56)]
+    [InlineData("Claude Sonnet 5.6", ModelIds.ClaudeSonnet56)]
+    public void Claude56_IsListedWithFiveEffortLevelsFromClaudeCode21354(string label, string id)
+    {
+        var parsed = ClaudeModelDiscovery.ParsePickerSnapshot($"Select Model\n> {label} (selected)");
+
+        var old = Assert.Single(ClaudeModelDiscovery.Reconcile(parsed, "2.1.353 (Claude Code)"), m => m.Id == id);
+        Assert.False(old.Available);
+        Assert.False(old.IsDefault);
+        Assert.Contains("2.1.354", old.AvailabilityNote);
+
+        var current = Assert.Single(ClaudeModelDiscovery.Reconcile(parsed, "2.1.354 (Claude Code)"), m => m.Id == id);
+        Assert.True(current.Available);
+        Assert.Equal(["low", "medium", "high", "xhigh", "max"], current.ThinkingLevels);
+        Assert.Equal("medium", current.DefaultThinkingLevel);
+        Assert.Equal(1_000_000, ModelMetadataRegistry.ContextWindowFor(id));
+        Assert.Equal(128_000, ModelMetadataRegistry.Find(id)?.MaximumOutputTokens);
+        Assert.Equal(id, ModelMetadataRegistry.NormalizeForCli(CliTypes.Claude, id.Replace("5-6", "5.6")));
+    }
+
+    [Fact]
+    public void Opus56_IsTheRegistryDefaultClaudeModel()
+    {
+        Assert.True(ModelMetadataRegistry.Find(ModelIds.ClaudeOpus56)?.IsDefault);
+        Assert.False(ModelMetadataRegistry.Find(ModelIds.ClaudeOpus55)?.IsDefault);
+        Assert.True(ModelMetadataRegistry.Find(ModelIds.ClaudeOpus55)?.Available);
+        Assert.True(ModelMetadataRegistry.Find(ModelIds.ClaudeSonnet55)?.Available);
+    }
+
     [Fact]
     public void Sonnet55_IsUnavailableUntilClaudeCode21284DiscoversIt()
     {

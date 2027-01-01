@@ -1,0 +1,60 @@
+<app-workspace-view title="Wiki" testid="workspace-wiki">
+  <ng-container meta>
+    The wiki pages of {{ projectNames().length }} {{ projectNames().length === 1 ? 'project' : 'projects' }} in {{ scopeLabel() }},
+    most recently changed first. A page opens in its project's wiki.
+  </ng-container>
+  <ng-container controls>
+    <app-filter-select label="Project" allLabel="All projects" testid="workspace-wiki-project-filter"
+                       [options]="projectOptions()" [value]="activeProject()" (valueChange)="project.set($event)" />
+  </ng-container>
+
+  @if (failed().length) {
+    <p class="workspace-wiki__status" role="alert" data-testid="workspace-wiki-failed">
+      Could not read the wiki of {{ failed().join(', ') }}.
+      <button type="button" class="studio-button studio-button--secondary" (click)="reload()">Reload</button>
+    </p>
+  }
+
+  @if (!reads()) {
+    <app-loading-surface kind="list" label="Loading wiki pages…" />
+  } @else {
+    <section class="workspace-wiki__section" aria-labelledby="workspace-wiki-pages-title">
+      <h2 id="workspace-wiki-pages-title" class="workspace-wiki__title">Recently changed pages</h2>
+      <app-data-grid label="Recently changed wiki pages" testId="workspace-wiki-pages" [columns]="columns" [rows]="rows()"
+                     [rowId]="rowId" [rowLabel]="rowLabel" [rowTestId]="rowTestId" [selectable]="true" (rowSelect)="open($event)">
+        <ng-template appGridCell="page" [appGridCellOf]="rows()" let-row>
+          <span class="workspace-wiki__page">{{ row.title }}</span>
+          <span class="workspace-wiki__path">{{ row.relPath }}</span>
+        </ng-template>
+        <ng-template appGridCell="project" [appGridCellOf]="rows()" let-row>
+          <span data-testid="workspace-wiki-page-project">{{ row.project }}</span>
+        </ng-template>
+        <ng-template appGridCell="subject" [appGridCellOf]="rows()" let-row>
+          <span class="workspace-wiki__subject">{{ row.subject }}</span>
+          <span class="workspace-wiki__path">{{ row.author }} · {{ row.shortSha }}</span>
+        </ng-template>
+        <ng-template appGridCell="changed" [appGridCellOf]="rows()" let-row>{{ row.authorDateUtc | date: 'd MMM y, HH:mm' }}</ng-template>
+        <p gridEmpty class="workspace-wiki__status" data-testid="workspace-wiki-empty">
+          @if (activeProject()) { No wiki page of this project has a recorded change. } @else { No wiki page in this workspace has a recorded change. }
+        </p>
+      </app-data-grid>
+    </section>
+
+    <section class="workspace-wiki__section" aria-labelledby="workspace-wiki-projects-title">
+      <h2 id="workspace-wiki-projects-title" class="workspace-wiki__title">Project wikis</h2>
+      <app-data-grid label="Project wikis" testId="workspace-wiki-projects" [columns]="projectColumns" [rows]="projectRows()"
+                     [rowId]="projectRowId" [rowTestId]="projectRowTestId">
+        <ng-template appGridCell="lastChange" [appGridCellOf]="projectRows()" let-row>
+          @if (row.state === 'failed') { Not readable }
+          @else if (row.state === 'missing') { No wiki folder }
+          @else if (row.lastChange) { {{ row.lastChange | date: 'd MMM y, HH:mm' }} }
+          @else { No recorded change }
+        </ng-template>
+        <ng-template appGridCell="open" [appGridCellOf]="projectRows()" let-row>
+          <button type="button" class="studio-button studio-button--ghost" data-testid="workspace-wiki-open-project"
+                  [attr.data-project]="row.project" (click)="openProject(row.project)">Open wiki</button>
+        </ng-template>
+      </app-data-grid>
+    </section>
+  }
+</app-workspace-view>

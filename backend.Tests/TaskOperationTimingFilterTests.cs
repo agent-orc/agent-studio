@@ -112,6 +112,38 @@ public sealed class TaskOperationTimingFilterTests
         Assert.Contains("\"workspaceScans\":0", timing, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("/api/tasks/{jobId}/move")]
+    [InlineData("/api/tasks/{jobId}/continue")]
+    [InlineData("/api/tasks/{jobId}/attention")]
+    public async Task CardMoveRoutes_LogTheirBreakdown(string route)
+    {
+        // AGT-5318: these routes logged breakdown=null, so a ten-second move
+        // named no part of its time.
+        var logger = new CapturingLogger();
+        var filter = new TaskOperationTimingFilter(logger, Configuration(sampleEvery: 0));
+        var http = BoardRequest(route);
+        http.Request.Method = "POST";
+
+        await filter.InvokeAsync(new DefaultEndpointFilterInvocationContext(http), _ =>
+        {
+            using (TaskSwitchTrace.Span("lock.claim-gate")) { }
+            using (TaskSwitchTrace.Span("move.lane-write"))
+            using (TaskSwitchTrace.Span("move.board-projection")) { }
+            using (TaskSwitchTrace.Span("move.deferred-enqueue")) { }
+            return ValueTask.FromResult<object?>(Results.Ok());
+        });
+
+        var timing = Assert.Single(logger.Lines, line => line.Contains("task-operation-timing", StringComparison.Ordinal));
+        Assert.DoesNotContain("breakdown=null", timing, StringComparison.Ordinal);
+        Assert.DoesNotContain("breakdown=\"\"", timing, StringComparison.Ordinal);
+        Assert.Contains("lock.claim-gate", timing, StringComparison.Ordinal);
+        Assert.Contains("move.lane-write", timing, StringComparison.Ordinal);
+        Assert.Contains("move.board-projection", timing, StringComparison.Ordinal);
+        Assert.Contains("move.deferred-enqueue", timing, StringComparison.Ordinal);
+        Assert.Contains("\"gitSpawns\"", timing, StringComparison.Ordinal);
+    }
+
     private static IConfiguration Configuration(int sampleEvery)
         => new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>

@@ -57,6 +57,9 @@ public sealed record RunTimeLoadPressureRow(
 
 public sealed record RunTimeCpu(int Runs, double? P50Seconds, double? P90Seconds, double? MeanSeconds, int? P50QuotaPercent);
 
+public sealed record RunTimeWorkerResources(string Kind, string Host, int TotalRuns, RunTimeCpu Cpu,
+    int MemoryRuns, long? P50MemoryPeakBytes, long? P90MemoryPeakBytes, double? MeanMemoryPeakBytes);
+
 public sealed record RunTimeReviewSummary(
     int Reviews,
     double? P50WallSeconds,
@@ -93,7 +96,10 @@ public sealed record ProjectRunTimeResponse(
     RunTimeCpu Cpu,
     RunTimeReviewSummary Review,
     RunTimeIntegrationSummary Integration,
-    IReadOnlyList<RunTimeGroupRow> Groups);
+    IReadOnlyList<RunTimeGroupRow> Groups)
+{
+    public IReadOnlyList<RunTimeWorkerResources> WorkerResources { get; init; } = [];
+}
 
 /// <summary>Response of <c>GET /api/projects/{project}/cycle-time/run-time/tasks/{taskKey}</c>: one card's attempts.</summary>
 public sealed record ProjectRunTimeTaskResponse(string Project, string TaskKey, DateTime CapturedAt,
@@ -193,15 +199,6 @@ public static class RunTimeReport
             }
         }
 
-        var cpuRuns = coding.Where(r => r.CpuSeconds is not null).ToList();
-        var cpuSorted = Sorted(cpuRuns.Select(r => r.CpuSeconds!.Value));
-        var quotas = cpuRuns.Where(r => r.CpuQuotaPercent is not null).Select(r => (double)r.CpuQuotaPercent!.Value).OrderBy(v => v).ToList();
-        var cpu = new RunTimeCpu(cpuRuns.Count,
-            cpuSorted.Count == 0 ? null : Round(CycleTimeStatistics.Median(cpuSorted)),
-            cpuSorted.Count == 0 ? null : Round(CycleTimeStatistics.Percentile(cpuSorted, 0.9)),
-            cpuSorted.Count == 0 ? null : Round(cpuSorted.Average()),
-            quotas.Count == 0 ? null : (int)CycleTimeStatistics.Median(quotas));
-
         var reviewWall = Sorted(reviews.Where(r => r.HasCommandEvents).Select(r => r.WallSeconds));
         var aspectUnion = Sorted(reviews.Where(r => r.AspectUnionSeconds is not null).Select(r => r.AspectUnionSeconds!.Value));
         var withSums = reviews.Where(r => r.CategorySums is not null).ToList();
@@ -240,7 +237,36 @@ public static class RunTimeReport
         }
 
         return new ProjectRunTimeResponse(project, window, now, since, until, RunTimeClassifier.Version, coverage,
-            composition, days, checks, loadRows, pressure, cpu, review, integrationSummary, groups);
+            composition, days, checks, loadRows, pressure, CpuSummary(coding), review, integrationSummary, groups)
+        {
+            WorkerResources = coding.Concat(reviews)
+                .GroupBy(row => row.Kind)
+                .SelectMany(kind => kind.GroupBy(row => string.IsNullOrWhiteSpace(row.Host) ? "unknown" : row.Host,
+                        StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(host => host.Key, StringComparer.OrdinalIgnoreCase)
+                    .Select(host => Resources(kind.Key, host))).ToList(),
+        };
+    }
+
+    private static RunTimeWorkerResources Resources(string kind, IGrouping<string, RunTimeBreakdown> attempts)
+    {
+        var peaks = Sorted(attempts.Where(r => r.MemoryPeakBytes is > 0).Select(r => (double)r.MemoryPeakBytes!.Value));
+        return new(kind, attempts.Key, attempts.Count(), CpuSummary(attempts), peaks.Count,
+            peaks.Count == 0 ? null : (long)CycleTimeStatistics.Median(peaks),
+            peaks.Count == 0 ? null : (long)CycleTimeStatistics.Percentile(peaks, 0.9),
+            peaks.Count == 0 ? null : peaks.Average());
+    }
+
+    private static RunTimeCpu CpuSummary(IEnumerable<RunTimeBreakdown> attempts)
+    {
+        var cpuRuns = attempts.Where(r => r.CpuSeconds is > 0 and < double.PositiveInfinity).ToList();
+        var cpuSorted = Sorted(cpuRuns.Select(r => r.CpuSeconds!.Value));
+        var quotas = Sorted(cpuRuns.Where(r => r.CpuQuotaPercent is not null).Select(r => (double)r.CpuQuotaPercent!.Value));
+        return new RunTimeCpu(cpuRuns.Count,
+            cpuSorted.Count == 0 ? null : CycleTimeStatistics.Median(cpuSorted),
+            cpuSorted.Count == 0 ? null : CycleTimeStatistics.Percentile(cpuSorted, 0.9),
+            cpuSorted.Count == 0 ? null : cpuSorted.Average(),
+            quotas.Count == 0 ? null : (int)CycleTimeStatistics.Median(quotas));
     }
 
     private static RunTimeComposition Compose(string kind, IReadOnlyList<RunTimeBreakdown> attempts)

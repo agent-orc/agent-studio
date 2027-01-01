@@ -1,0 +1,116 @@
+<section class="workspaces" data-testid="work-workspaces" aria-label="Workspaces">
+  <app-first-load [read]="registry" kind="list" label="workspaces">
+    @if (tiles().length) {
+      <div class="workspaces__sum" data-testid="work-workspaces-sum">
+        <span class="workspaces__sum-label">All workspaces</span>
+        <app-first-load [read]="board" kind="line" label="card counts of all workspaces">
+          <span><strong>{{ totals().running }}</strong> running</span>
+          <span><strong>{{ totals().review }}</strong> in review</span>
+          <span><strong>{{ totals().decisions }}</strong> open {{ totals().decisions === 1 ? 'decision' : 'decisions' }}</span>
+          <span><strong>{{ totals().escalated }}</strong> escalated</span>
+        </app-first-load>
+      </div>
+      <ul class="workspaces__grid">
+        @for (tile of tiles(); track tile.id) {
+          <li class="workspace" data-testid="work-workspace-tile" [attr.data-workspace]="tile.id">
+            <header class="workspace__head">
+              <h2 class="workspace__title">
+                <button type="button" class="workspace__open" data-testid="work-workspace-open" (click)="openWorkspace(tile.id)">{{ tile.name }}</button>
+              </h2>
+              @if (tile.current) { <app-status-indicator tone="info" label="Current" testId="work-workspace-current" /> }
+              <span class="workspace__count" data-testid="work-workspace-project-count">
+                {{ tile.projects.length }} active {{ tile.projects.length === 1 ? 'project' : 'projects' }}
+              </span>
+            </header>
+
+            <div class="workspace__figures">
+              <app-first-load [read]="board" [label]="'card counts of ' + tile.name">
+                <dl class="figures">
+                  <div class="figures__item">
+                    <dt>Running</dt>
+                    <dd data-testid="work-workspace-running">{{ tile.running }}</dd>
+                  </div>
+                  <div class="figures__item">
+                    <dt>In review</dt>
+                    <dd data-testid="work-workspace-review">{{ tile.review }}</dd>
+                  </div>
+                  <div class="figures__item">
+                    <dt>Open decisions</dt>
+                    <dd>
+                      @if (operator()) {
+                        <button type="button" class="figures__link" data-testid="work-workspace-decisions"
+                                [attr.aria-label]="tile.decisions + (tile.decisions === 1 ? ' open decision in ' : ' open decisions in ') + tile.name"
+                                (click)="openDecisions(tile.id)">{{ tile.decisions }}</button>
+                      } @else {
+                        <span data-testid="work-workspace-decisions">{{ tile.decisions }}</span>
+                      }
+                    </dd>
+                  </div>
+                  <div class="figures__item">
+                    <dt>Escalated</dt>
+                    <dd [class.figures__acute]="tile.escalated > 0" data-testid="work-workspace-escalated">{{ tile.escalated }}</dd>
+                  </div>
+                  <div class="figures__item">
+                    <dt>Completed ({{ completedDays }}d)</dt>
+                    <dd data-testid="work-workspace-completed">{{ tile.completed }}</dd>
+                  </div>
+                </dl>
+              </app-first-load>
+            </div>
+
+            <p class="workspace__goals" data-testid="work-workspace-goals">
+              <span class="workspace__goals-label">Goals</span>
+              @if (tile.goals; as goals) {
+                <span>{{ goals.open }} open</span>
+                @if (goals.withProblem) {
+                  <app-status-indicator tone="warning" [label]="goals.withProblem + ' with a problem'" />
+                } @else if (goals.open) {
+                  <span class="workspace__muted">none with a problem</span>
+                }
+              } @else if (tile.goals === null) {
+                <span class="workspace__muted" role="status">Goals not available</span>
+                <button type="button" class="workspace__retry" [attr.aria-label]="'Try again: goals of ' + tile.name"
+                        data-testid="work-workspace-goals-retry" (click)="retryGoals()">Try again</button>
+              } @else {
+                <span class="workspace__pending" role="status" [attr.aria-label]="'Loading goals of ' + tile.name"
+                      data-testid="work-workspace-goals-pending"></span>
+              }
+            </p>
+
+            @if (tile.projects.length) {
+              <ul class="workspace__projects" [id]="'workspace-projects-' + tile.id" [attr.aria-label]="'Projects of ' + tile.name">
+                @for (project of tile.projects; track project.id; let index = $index) {
+                  @if (index < visibleProjects || isExpanded(tile.id)) {
+                    <li>
+                      <button type="button" class="workspace__project" data-testid="work-workspace-project"
+                              [attr.data-project]="project.name" (click)="openProject(project.name)">
+                        <span class="workspace__code">{{ project.shortCode }}</span>
+                        <span class="workspace__project-name">{{ project.name }}</span>
+                        <span class="workspace__running" [class.workspace__muted]="!project.running">
+                          @if (boardKnown()) { {{ project.running }} running } @else { <span class="workspace__pending workspace__pending--count"></span> }
+                        </span>
+                      </button>
+                    </li>
+                  }
+                }
+              </ul>
+              @if (tile.projects.length > visibleProjects) {
+                <button type="button" class="workspace__more" data-testid="work-workspace-show-all"
+                        [attr.aria-expanded]="isExpanded(tile.id)" [attr.aria-controls]="'workspace-projects-' + tile.id"
+                        (click)="toggleProjects(tile.id)">
+                  <app-disclosure-marker [open]="isExpanded(tile.id)" />
+                  {{ isExpanded(tile.id) ? 'Show fewer' : 'Show all' }}
+                  <span class="workspace__muted">{{ tile.projects.length }} projects</span>
+                </button>
+              }
+            } @else {
+              <p class="workspace__muted workspace__none">No active projects.</p>
+            }
+          </li>
+        }
+      </ul>
+    } @else {
+      <p class="workspace__muted" data-testid="work-workspaces-empty">No workspaces yet. Create one in Workspace settings.</p>
+    }
+  </app-first-load>
+</section>

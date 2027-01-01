@@ -59,13 +59,14 @@ public sealed partial class RemoteRunnerEndToEndTests
         const string artifactDigest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         const string reviewRunnerId = "review-runner-e2e";
         const string reviewInstance = "review-host:4243";
-        SeedTask(TaskStates.Progress, TaskKey, "Remote review plane", "Build and verify.");
+        SeedTask(TaskStates.Progress, TaskKey, "Remote review plane", "Build and verify.", publicKey: TaskKey);
 
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var coding = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await coding.RegisterAsync(ProjectName, "service", ct);
+        StartInProgress(factory, TaskKey);
         var lease = await coding.AcquireLeaseAsync(
             new RAcquire(TaskKey, RunnerId, ProjectName, "coding-host", 4242, "codex"), ct);
         Assert.True(lease.Granted);
@@ -133,17 +134,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.True(compatible!.Supported);
         Assert.Contains("review-plane", compatible.Server.Capabilities!);
 
-        var registration = await http.PutAsJsonAsync(
-            $"/api/v1/runners/{reviewRunnerId}",
-            new Contract.RegisterRunnerRequest(
-                reviewRunnerId,
-                "review-host",
-                reviewInstance,
-                "1.0.0",
-                Contract.TaskServerProtocol.Current,
-                ReviewExecutorCapabilities),
-            ct);
-        registration.EnsureSuccessStatusCode();
+        await RegisterReviewExecutorAsync(http, reviewRunnerId, reviewInstance);
 
         using var reviewClient = new RClient(
             http,
@@ -179,7 +170,7 @@ public sealed partial class RemoteRunnerEndToEndTests
             "v1-review-concern",
             "Pass",
             null,
-            "Code quality found one actionable concern.",
+            "Requirement fit found one actionable concern.",
             new Contract.ReviewWorkspaceProofDto(
                 claim.Subject.RepositoryId,
                 resultSha,
@@ -200,15 +191,21 @@ public sealed partial class RemoteRunnerEndToEndTests
                 new Dictionary<string, string>()),
             SealedPlanEvidence(claim),
             [],
-            [new Contract.ReviewVerdictDto(
-                "code-quality",
-                "concerns",
-                "RemoteAspectVerdict",
-                "Dead assertion in backend.Tests/FooTests.cs.",
-                "backend.Tests/FooTests.cs",
-                "Remove the dead assertion.")],
+            [
+                // A code-quality concern is advisory and starts no fix round, so
+                // the concern that spends the round comes from requirement fit.
+                .. PassingPlanVerdicts(claim).Where(verdict => verdict.Aspect != "requirement-fit"),
+                new Contract.ReviewVerdictDto(
+                    "requirement-fit",
+                    "concerns",
+                    "RemoteAspectVerdict",
+                    "Dead assertion in backend.Tests/FooTests.cs.",
+                    "backend.Tests/FooTests.cs",
+                    "Remove the dead assertion."),
+            ],
             claim.Lease.AuthorityEpoch);
-        var concernReport = await reviewClient.ReportReviewAsync(
+        var concernReport = await ReportReviewUntilSettledAsync(
+            http,
             claim.Attempt.AttemptId,
             reportRequest,
             ct);
@@ -225,7 +222,8 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.Equal(1, usedRound.Used);
         Assert.True(usedRound.StillOpen);
 
-        var duplicate = await reviewClient.ReportReviewAsync(
+        var duplicate = await ReportReviewUntilSettledAsync(
+            http,
             claim.Attempt.AttemptId,
             reportRequest,
             ct);
@@ -322,8 +320,9 @@ public sealed partial class RemoteRunnerEndToEndTests
             Commands = SealedPlanEvidence(secondClaim),
             Verdicts =
             [
+                .. PassingPlanVerdicts(secondClaim).Where(verdict => verdict.Aspect != "requirement-fit"),
                 new Contract.ReviewVerdictDto(
-                    "code-quality",
+                    "requirement-fit",
                     "pass",
                     "RemoteAspectVerdict",
                     "The dead assertion is gone.",
@@ -331,7 +330,11 @@ public sealed partial class RemoteRunnerEndToEndTests
                     "none"),
             ],
         };
-        var passReport = await reviewClient.ReportReviewAsync(
+        // The reconciler moves the waiting card on within a second (AGT-3428: this
+        // repository defines no verify commands). Stopped, it cannot race the reads below.
+        await factory.Services.GetRequiredService<DeliveryChainReconciler>().StopAsync(ct);
+        var passReport = await ReportReviewUntilSettledAsync(
+            http,
             secondClaim.Attempt.AttemptId,
             passRequest,
             ct);
@@ -388,6 +391,15 @@ public sealed partial class RemoteRunnerEndToEndTests
         await GitAsync(repository, "config", "user.name", "Remote Integration Test");
         await GitAsync(repository, "config", "user.email", "remote-integration@example.invalid");
         await GitAsync(repository, "checkout", "-b", "delivery-work", "origin/develop");
+        // AGT-3428: a repository without checks merges only when its definition says so.
+        Directory.CreateDirectory(Path.Combine(repository, ".agent-studio"));
+        await File.WriteAllTextAsync(Path.Combine(repository, ".agent-studio", "project.yml"),
+            "schemaVersion: 1\nstack: [custom]\ncommands:\n  prepare: .agent-studio/prepare\n"
+            + "  build: []\n  test: []\n  lint: []\n");
+        await File.WriteAllTextAsync(Path.Combine(repository, ".agent-studio", "prepare"), "#!/bin/sh\nset -eu\n");
+        await GitAsync(repository, "add", ".agent-studio");
+        await GitAsync(repository, "commit", "-m", "chore: declare that no checks apply");
+        await GitAsync(repository, "push", "origin", "HEAD:develop");
         var baseSha = (await GitAsync(repository, "rev-parse", "origin/develop")).StdOut.Trim();
         await File.WriteAllTextAsync(
             Path.Combine(repository, "remote-immediate.txt"),
@@ -416,6 +428,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var coding = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await coding.RegisterAsync(deliveryProject, "service", ct);
+        StartInProgress(factory, TaskKey);
         var lease = await coding.AcquireLeaseAsync(
             new RAcquire(canonicalTaskKey, RunnerId, deliveryProject, "coding-host", 4242, "codex"), ct);
         Assert.True(lease.Granted);
@@ -460,14 +473,8 @@ public sealed partial class RemoteRunnerEndToEndTests
         var reportRequest = PassingV1ReviewReport(claim, "immediate-integration-review") with
         {
             Summary = "All applicable Remote gates passed; build/test is not applicable.",
-            Verdicts =
-            [
-                new Contract.ReviewVerdictDto(
-                    "completion",
-                    "pass",
-                    "Verified",
-                    "The immutable delivery is complete."),
-            ],
+            Commands = SealedPlanEvidence(claim),
+            Verdicts = PassingPlanVerdicts(claim),
         };
         reportRequest = reportRequest with
         {
@@ -479,15 +486,20 @@ public sealed partial class RemoteRunnerEndToEndTests
             },
         };
 
-        var report = await reviewClient.ReportReviewAsync(
-            claim.Attempt!.AttemptId,
-            reportRequest,
-            ct);
-        Assert.Equal(TaskStates.HumanReview, report.TaskState);
+        var report = await ReportReviewUntilSettledAsync(http, claim.Attempt!.AttemptId, reportRequest, ct);
+        Assert.True(report.TaskState == TaskStates.HumanReview, JsonSerializer.Serialize(report));
         var reviewed = scanner.FindJob(canonicalTaskKey, _watchPath)!;
+        // AGT-2996: the merge lands on the Studio integration lane and then on
+        // origin; it never creates or moves the checkout's own develop branch.
+        async Task<string> IntegratedTipAsync()
+        {
+            var line = factory.Services.GetRequiredService<GitService>()
+                .IntegrationBaseRef(repository, "develop");
+            return (await GitAsync(repository, "rev-parse", line)).StdOut.Trim();
+        }
         var ancestry = await GitAsync(
             repository,
-            ["merge-base", "--is-ancestor", resultSha, "develop"],
+            ["merge-base", "--is-ancestor", resultSha, await IntegratedTipAsync()],
             allowFailure: true);
         var branches = await GitAsync(repository, "branch", "--all", "--verbose");
         Assert.True(
@@ -501,8 +513,8 @@ public sealed partial class RemoteRunnerEndToEndTests
         var integration = Assert.Single(
             factory.Services.GetRequiredService<TaskIntegrationStatusService>()
                 .BuildLookup([reviewed]).Values);
-        // AGT-2849: immediate integration merges into the local integration
-        // branch and hands the origin push to its own worker. Whether that push
+        // AGT-2849: immediate integration merges into the integration lane and
+        // hands the origin push to its own worker. Whether that push
         // has already landed at this instant is a race, so the assertion is the
         // one that is actually decided here - the delivery is merged - and the
         // exact verdict is integrated or merged-locally accordingly.
@@ -549,18 +561,16 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.Equal(RemoteDeliverySettlementStage.LaneSettled, settlement.Stage);
         Assert.Equal("develop", settlement.IntegrationBranch);
 
-        var developBeforeAcceptance = (await GitAsync(repository, "rev-parse", "develop")).StdOut.Trim();
+        var developBeforeAcceptance = await IntegratedTipAsync();
         var pipelineBeforeAcceptance = factory.Services.GetRequiredService<PipelineExecutionLog>()
             .Read(reviewed.FolderPath)!.Steps.Single(step =>
                 step.StepId == PipelineCatalogue.MergeIntoDevelopStepId);
         var accepted = await factory.Services.GetRequiredService<TaskTransitionService>()
             .MoveAsync(canonicalTaskKey, TaskStates.Completed, _watchPath, ct);
-        Assert.Equal(MoveJobStatus.Success, accepted.Status);
+        Assert.True(accepted.Status == MoveJobStatus.Success, $"{accepted.Status}: {accepted.Message}");
         var completedTask = scanner.FindJob(canonicalTaskKey, _watchPath)!;
         Assert.Equal(TaskStates.Completed, completedTask.State);
-        Assert.Equal(
-            developBeforeAcceptance,
-            (await GitAsync(repository, "rev-parse", "develop")).StdOut.Trim());
+        Assert.Equal(developBeforeAcceptance, await IntegratedTipAsync());
         var pipelineAfterAcceptance = factory.Services.GetRequiredService<PipelineExecutionLog>()
             .Read(completedTask.FolderPath)!.Steps.Single(step =>
                 step.StepId == PipelineCatalogue.MergeIntoDevelopStepId);

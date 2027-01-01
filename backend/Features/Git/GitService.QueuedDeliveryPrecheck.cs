@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 
 namespace AgentStudio.Git;
 
@@ -28,8 +27,6 @@ public sealed record QueuedDeliveryPrecheck(
 
 public partial class GitService
 {
-    private const string AppendOnlyRegistryDirectory = ".agent-studio/append-only-registries";
-
     /// <summary>
     /// AGT-4657: decides, without a checkout, an index, a fetch or a ref
     /// update, whether the lane merge of <paramref name="deliverySha"/> into
@@ -37,7 +34,7 @@ public partial class GitService
     /// It follows the lane's stages in <see cref="MergeRefIntoIntegrationCore"/>:
     /// a delivery with merge commits takes the net-change replay; a linear one
     /// takes the direct merge, the mechanical merge (rerere and registered
-    /// append-only union) and the commit-by-commit replay. Git writes only
+    /// append-only or row-list files) and the commit-by-commit replay. Git writes only
     /// unreferenced tree and commit objects. Whenever a later lane stage could
     /// still resolve the conflict and this check cannot prove otherwise, the
     /// verdict is <see cref="QueuedDeliveryPrecheckVerdict.Undecided"/>, so no
@@ -128,7 +125,7 @@ public partial class GitService
 
     private sealed record MergeTreeOutcome(string Tree, IReadOnlyList<string> Files);
 
-    private static (MergeTreeOutcome Outcome, int Code) MergeTreeNames(
+    private (MergeTreeOutcome Outcome, int Code) MergeTreeNames(
         string repoRoot, string integrationTip, string deliverySha, string? mergeBase)
     {
         var arguments = new List<string> { "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z" };
@@ -141,7 +138,7 @@ public partial class GitService
             fields.Skip(1).Distinct(StringComparer.Ordinal).ToArray()), code);
     }
 
-    private static bool? HasPathAt(string repoRoot, string sha, string path)
+    private bool? HasPathAt(string repoRoot, string sha, string path)
     {
         var (_, _, code) = RunGitArgs(repoRoot, "cat-file", "-e", $"{sha}:{path}");
         return code switch { 0 => true, 128 => false, _ => null };
@@ -207,30 +204,13 @@ public partial class GitService
 
     private IReadOnlyList<string>? RegisteredAppendOnlyPaths(string repoRoot, string revision)
     {
-        if (ListFilesAtCommit(repoRoot, revision, AppendOnlyRegistryDirectory) is not { } files) return null;
+        if (ListFilesAtCommit(repoRoot, revision, AppendOnlyRegistry.DirectoryPath) is not { } files) return null;
         var rules = files.Where(file => file.EndsWith(".json", StringComparison.Ordinal)).ToArray();
         if (rules.Length == 0) return [];
         var contents = ReadFilesAtRevision(repoRoot, revision, rules);
         if (contents.Failure is not null) return null;
-        var paths = new List<string>();
-        foreach (var text in contents.Files.Values)
-        {
-            if (text is null) continue;
-            try
-            {
-                if (JsonSerializer.Deserialize<AppendOnlyRegistry>(text, AppendOnlyRegistryJson)?.Path is { Length: > 0 } path)
-                    paths.Add(path);
-            }
-            catch (JsonException ex)
-            {
-                // The lane ignores an unreadable rule as well; it registers nothing.
-                AgentStudio.Shared.SilentCatch.Note(ex, "GitService: unreadable append-only registration for the queued conflict precheck");
-            }
-        }
-        return paths;
+        return AppendOnlyRegistry.Registered(contents.Files.Values.OfType<string>()).Keys.ToArray();
     }
-
-    private static readonly JsonSerializerOptions AppendOnlyRegistryJson = new(JsonSerializerDefaults.Web);
 
     /// <summary>
     /// The conflict id <c>git rerere</c> records for one file (rerere.c,

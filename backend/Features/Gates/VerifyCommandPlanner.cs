@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Xml.Linq;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Gates;
@@ -130,8 +131,8 @@ public sealed record VerifyPlan(IReadOnlyList<VerifyCommand> Commands, string So
 ///   <item>Otherwise an explicit <see cref="BuildProfile"/> can supply build and test commands.</item>
 ///   <item>Otherwise the commands are auto-discovered from the repo layout: a
 ///     <c>.sln</c>/<c>.slnx</c>/<c>.csproj</c> at the repo root yields bare
-///     <c>dotnet build</c> + <c>dotnet test</c> (auto-discovery, no hardcoded
-///     project path); a <c>package.json</c> (root or one level deep) yields
+///     <c>dotnet build</c> and, when tests exist or cannot be determined,
+///     <c>dotnet test</c> (no hardcoded project path); a <c>package.json</c> (root or one level deep) yields
 ///     <c>npm run build</c> / <c>npm test</c> / <c>npm run lint</c> for whichever
 ///     of those scripts the manifest actually declares. A repo with both gets
 ///     both.</item>
@@ -413,8 +414,13 @@ public static class VerifyCommandPlanner
         // a root `dotnet build` cannot pick it and we must not pretend it can.
         if (HasDotNetEntryPoint(repositoryPath, trackedFiles))
         {
-            cmds.Add(new VerifyCommand(VerifyEcosystem.DotNet, VerifyCommandKind.Build, "", "dotnet build"));
-            cmds.Add(new VerifyCommand(VerifyEcosystem.DotNet, VerifyCommandKind.Test, "", "dotnet test"));
+            var hasTests = DiscoverDotNetTests(repositoryPath, trackedFiles);
+            cmds.Add(new VerifyCommand(VerifyEcosystem.DotNet, VerifyCommandKind.Build, "", "dotnet build")
+            {
+                SelectionReason = hasTests == false ? "dotnet test omitted: no test projects found in the .NET entry point." : null,
+            });
+            if (hasTests != false)
+                cmds.Add(new VerifyCommand(VerifyEcosystem.DotNet, VerifyCommandKind.Test, "", "dotnet test"));
         }
 
         // Node: derive whichever of build / test / lint scripts the manifest
@@ -433,6 +439,101 @@ public static class VerifyCommandPlanner
         }
 
         return cmds;
+    }
+
+    /// <summary>
+    /// False only when every project of the root target is readable and has no
+    /// test markers. Unknown targets keep the historical test command.
+    /// </summary>
+    private static bool? DiscoverDotNetTests(string repositoryPath, IReadOnlySet<string>? trackedFiles)
+    {
+        try
+        {
+            var root = Path.GetFullPath(repositoryPath);
+            var target = DotNetBuiltProjects.DiscoveredTarget(root);
+            if (target is null || !IsTracked(target)
+                || DotNetBuiltProjects.ProjectsOf(target) is not { Count: > 0 } projects)
+                return null;
+
+            var unknown = false;
+            foreach (var project in projects)
+            {
+                if (!IsTracked(project) || !File.Exists(project))
+                {
+                    unknown = true;
+                    continue;
+                }
+
+                var files = TestSelectionPlanner.ImportedBuildFiles(Path.GetDirectoryName(project)!, root)
+                    .Append(project);
+                // Central package versions alone do not add a package reference.
+                // A PackageReference in central props is still a reference.
+                var directory = new DirectoryInfo(Path.GetDirectoryName(project)!);
+                while (directory is not null)
+                {
+                    var path = Path.Combine(directory.FullName, "Directory.Packages.props");
+                    if (File.Exists(path))
+                    {
+                        files = files.Append(path);
+                        break;
+                    }
+                    if (directory.FullName == root) break;
+                    directory = directory.Parent;
+                }
+
+                foreach (var file in files.Where(IsTracked))
+                {
+                    var doc = XDocument.Load(file);
+                    if (doc.Root?.Name.LocalName != "Project")
+                    {
+                        unknown = true;
+                        continue;
+                    }
+                    foreach (var element in doc.Descendants())
+                    {
+                        if (element.Name.LocalName == "IsTestProject")
+                        {
+                            if (bool.TryParse(element.Value.Trim(), out var isTest))
+                            {
+                                if (isTest) return true;
+                            }
+                            else
+                                unknown = true;
+                        }
+                        if (element.Name.LocalName == "PackageReference")
+                        {
+                            var package = element.Attribute("Include")?.Value;
+                            if (package is not null && (package.Equals("Microsoft.NET.Test.Sdk", StringComparison.OrdinalIgnoreCase)
+                                || package.Equals("Microsoft.Testing.Platform", StringComparison.OrdinalIgnoreCase)
+                                || package.Equals("Microsoft.Testing.Platform.MSBuild", StringComparison.OrdinalIgnoreCase)))
+                                return true;
+                            if (package?.Contains("$(", StringComparison.Ordinal) == true)
+                                unknown = true;
+                        }
+                        // Arbitrary imports may supply test properties or packages.
+                        if (element.Name.LocalName == "Import") unknown = true;
+                    }
+                    if (doc.Root.Attribute("Sdk")?.Value.StartsWith("MSTest.Sdk", StringComparison.OrdinalIgnoreCase) == true)
+                        return true;
+                }
+            }
+
+            return unknown ? null : false;
+
+            bool IsTracked(string path)
+            {
+                var relative = Path.GetRelativePath(root, path);
+                return !Path.IsPathRooted(relative) && relative != ".."
+                    && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                    && TrackedRepositoryFiles.Contains(trackedFiles, relative);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException
+                                   or ArgumentException or NotSupportedException)
+        {
+            SilentCatch.Note(ex, "VerifyCommandPlanner: dotnet test-project probe");
+            return null;
+        }
     }
 
     /// <summary>

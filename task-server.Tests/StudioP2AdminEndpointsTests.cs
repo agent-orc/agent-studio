@@ -4,21 +4,18 @@ using System.Security.Cryptography;
 using System.Text;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace TaskServer.Tests;
 
-public sealed class StudioP2AdminEndpointsTests
+public sealed class StudioP2AdminEndpointsTests(StudioClassFixture fixture) : IClassFixture<StudioClassFixture>
 {
     [Fact]
     public async Task Orchestrator_config_upsert_round_trips_and_refreshes_updated_at()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new P2AdminApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
 
         var first = await client.PutAsJsonAsync(
@@ -40,8 +37,7 @@ public sealed class StudioP2AdminEndpointsTests
     [Fact]
     public async Task Prompt_override_lifecycle_covers_upsert_preview_rebaseline_review_review_all_and_delete()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new P2AdminApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         const string name = "system-prompt";
 
@@ -112,8 +108,7 @@ public sealed class StudioP2AdminEndpointsTests
     [Fact]
     public async Task Preview_review_and_rebaseline_on_an_unknown_prompt_return_404()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new P2AdminApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
 
         var preview = await client.PostAsJsonAsync(
@@ -130,8 +125,7 @@ public sealed class StudioP2AdminEndpointsTests
     [Fact]
     public async Task Component_routing_resolves_known_prefixes_and_falls_back_to_unclassified()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new P2AdminApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
 
         var bus = await client.PostAsJsonAsync(
@@ -157,8 +151,7 @@ public sealed class StudioP2AdminEndpointsTests
     [Fact]
     public async Task Prompt_enhance_and_title_generate_dispatch_fenced_studio_operations()
     {
-        using var temp = new TempDirectory();
-        await using var factory = new P2AdminApiFactory(temp.Path);
+        var factory = fixture.Factory;
         using var client = Client(factory);
         var store = factory.Services.GetRequiredService<TaskServerStore>();
 
@@ -188,18 +181,4 @@ public sealed class StudioP2AdminEndpointsTests
         return client;
     }
 
-    private sealed class P2AdminApiFactory(string dataDirectory) : WebApplicationFactory<Program>
-    {
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            builder.UseEnvironment("Testing");
-            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
-                new Dictionary<string, string?>
-                {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
-                    ["TaskServer:ListenUrl"] = string.Empty,
-                    ["TaskServer:RetentionSchedulerEnabled"] = "false",
-                }));
-        }
-    }
 }

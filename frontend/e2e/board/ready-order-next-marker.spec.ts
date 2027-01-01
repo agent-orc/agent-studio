@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-3587 (walkthrough AGT-3561, finding F12): one truthful Ready order.
@@ -79,6 +80,7 @@ async function installRoutes(page: Page, cards: Card[]): Promise<void> {
     queuedJobIds: laneOrder(cards).filter((card) => card.project === project).map((card) => card.id),
   });
   await page.route('**/api/**', (route) => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', (route) => json(route, {
     profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   }));
@@ -100,7 +102,7 @@ async function installRoutes(page: Page, cards: Card[]): Promise<void> {
   await page.route('**/api/environment**', (route) => json(route, {
     isDev: false, devTools: { updateStableEnabled: false, deleteE2EJobsEnabled: false },
   }));
-  await page.route('**/api/projects/settings', (route) => json(route, Object.fromEntries(
+  await page.route('**/api/projects/settings*', (route) => json(route, Object.fromEntries(
     [APP, PLATFORM].map((name) => [name, { laneSortStrategies: { '2-ready': 'lane-entry' } }]),
   )));
   await page.route(/\/api\/v1\/studio\/runner\/status(\?|$)/, (route) => json(route, {
@@ -122,7 +124,6 @@ async function openBoard(page: Page, cards: Card[]): Promise<void> {
   await page.setViewportSize({ width: 1600, height: 960 });
   await page.clock.setFixedTime(new Date(NOW));
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '1');
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
       v: 1,
       tabs: [{ kind: 'board', projectName: '__all__' }],

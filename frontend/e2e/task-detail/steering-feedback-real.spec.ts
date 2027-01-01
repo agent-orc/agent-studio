@@ -4,6 +4,7 @@ import { test, expect } from '../fixtures/dev-backend';
 import { api } from '../helpers/api';
 import { createJob, getJobDetail } from '../helpers/jobs';
 import { setTheme } from '../helpers/theme';
+import { openPaneTab } from '../helpers/task-panes';
 
 interface WatchPath { name: string; path: string }
 interface Lease {
@@ -23,7 +24,7 @@ test('durable stop receipt stays correlated in task status, timeline and operato
     const id = `e2e-steering-feedback-${Date.now()}`;
     let lease: Lease | null = null;
     await createJob({ id, title: 'Correlated steering feedback', watchPath: watch.path,
-      targetState: '2-ready', fixture: false });
+      targetState: '3-progress', fixture: false });
     try {
       const detail = await getJobDetail(id, watch.path);
       const taskKey = (detail.info as typeof detail.info & { taskKey: string }).taskKey;
@@ -77,11 +78,11 @@ test('durable stop receipt stays correlated in task status, timeline and operato
         await setTheme(page, theme);
         await expect(page.locator('html')).toHaveAttribute('data-studio-theme', theme);
         await page.screenshot({ path: join(results, `steering-task-status--${theme}--real.png`), fullPage: true });
-        await page.getByTestId('prompt-tab-timeline').click();
+        await openPaneTab(page, 'timeline');
         await expect(page.getByTestId('timeline-list')).toContainText('Stop requested');
         await expect(page.getByTestId('timeline-list')).not.toContainText('Remote stop requested');
         await page.screenshot({ path: join(results, `steering-timeline--${theme}--real.png`), fullPage: true });
-        await page.getByTestId('prompt-tab-overview').click();
+        await openPaneTab(page, 'overview');
       }
       await page.goto('/#/feed');
       const stopRow = page.getByTestId('orchestrator-feed-entry').filter({ hasText: 'stop: requested' }).first();

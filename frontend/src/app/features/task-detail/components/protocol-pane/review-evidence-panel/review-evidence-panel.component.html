@@ -1,17 +1,36 @@
 <section class="evidence-panel" data-testid="review-evidence-panel">
   <header class="evidence-panel__header">
     <h3 class="evidence-panel__title">
-      <span class="evidence-panel__icon" aria-hidden="true">🔎</span>
       Review evidence
     </h3>
     @if (entries().length > 0) {
       <span class="evidence-panel__count" data-testid="review-evidence-count">
-        {{ entries().length }} {{ entries().length === 1 ? 'finding' : 'findings' }}
+        @if (earlier()) {
+          {{ entries().length }} {{ entries().length === 1 ? 'evidence item' : 'evidence items' }}
+        } @else {
+          {{ entries().length }} {{ entries().length === 1 ? 'finding' : 'findings' }}
+        }
       </span>
     }
   </header>
 
-  @if (entries().length === 0) {
+  @if (earlier(); as round) {
+    <div class="earlier" data-testid="earlier-findings">
+      <div class="earlier__summary">
+        <strong>{{ round.total }} earlier {{ round.total === 1 ? 'finding' : 'findings' }}:</strong>
+        <span>{{ round.counts }}</span>
+      </div>
+      @if (round.unchecked.length) {
+        <ul class="evidence-list">
+          @for (finding of round.unchecked; track finding.id) {
+            <li>{{ finding.subject || finding.id }} · {{ finding.reason || 'Reason unavailable' }}</li>
+          }
+        </ul>
+      }
+    </div>
+  }
+
+  @if (entries().length === 0 && !earlier()) {
     <div class="evidence-panel__empty" data-testid="review-evidence-empty">
       No review findings recorded.
       <span class="evidence-panel__empty-hint">
@@ -19,7 +38,7 @@
         <code>results/review-evidence.jsonl</code>.
       </span>
     </div>
-  } @else {
+  } @else if (entries().length > 0) {
     <ul class="evidence-list">
       @for (e of sorted(); track e.id) {
         <li class="evidence-row"
@@ -98,14 +117,14 @@
               @for (a of textArtifacts(e); track a) {
                 <li class="evidence-row__ref evidence-row__ref--artifact"
                     [attr.data-testid]="'review-evidence-artifact-' + e.id">
-                  <span class="evidence-row__ref-icon" aria-hidden="true">{{ refIcon(a) }}</span>
+                  <span class="evidence-row__ref-icon" aria-hidden="true">@if (refIcon(a); as icon) { <app-icon [name]="icon" /> } @else { 〈〉 }</span>
                   <code>{{ a }}</code>
                 </li>
               }
               @for (f of textFileRefs(e); track f) {
                 <li class="evidence-row__ref evidence-row__ref--file"
                     [attr.data-testid]="'review-evidence-fileref-' + e.id">
-                  <span class="evidence-row__ref-icon" aria-hidden="true">{{ refIcon(f) }}</span>
+                  <span class="evidence-row__ref-icon" aria-hidden="true">@if (refIcon(f); as icon) { <app-icon [name]="icon" /> } @else { 〈〉 }</span>
                   <code>{{ f }}</code>
                 </li>
               }

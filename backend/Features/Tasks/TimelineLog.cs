@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Caching.Memory;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.Infrastructure.Persistence;
@@ -27,7 +27,7 @@ namespace AgentStudio.Tasks;
 /// callers do not have today.
 /// </para>
 /// </summary>
-public sealed class TimelineLog : IDisposable
+public sealed class TimelineLog : IDisposable, AgentStudio.Diagnostics.IBoundedCacheOwner
 {
     private static readonly JsonSerializerOptions WriteOpts = new()
     {
@@ -41,44 +41,67 @@ public sealed class TimelineLog : IDisposable
         PropertyNameCaseInsensitive = true,
     };
 
-    // Keep only the events used by weekly hold reporting, bounded across all cards.
-    private readonly MemoryCache _integrationWaitHistory = new(new MemoryCacheOptions { SizeLimit = 100_000 });
-    private sealed record WaitHistoryStamp(long Length, DateTime Written, DateTime Created);
-    private sealed record WaitHistorySnapshot(WaitHistoryStamp Stamp, IReadOnlyList<TimelineEvent> Events);
+    /// <summary>
+    /// Limits of the results derived per card (AGT-5681): one result per card
+    /// and derivation, mostly under one kilobyte. The four derivations over
+    /// about 5,600 cards keep some 22,000 results.
+    /// </summary>
+    internal const long DefaultDerivedBudgetBytes = 64L * 1024 * 1024;
+    internal const int DefaultDerivedEntries = 131_072;
+
+    private static readonly LogDerivation<TimelineEvent, IReadOnlyList<TimelineEvent>> IntegrationWaits =
+        Selection("integration-waits", e =>
+            e.Kind is TimelineEventKinds.IntegrationQuarantineWait or TimelineEventKinds.IntegrationSucceeded
+            || e.Kind == TimelineEventKinds.LaneChanged && e.Details?.GetValueOrDefault("to") == TaskStates.Archive);
+
+    /// <summary>One lane change of a card. <c>From</c> and <c>To</c> are null when the event does not name them.</summary>
+    internal readonly record struct LaneMove(DateTime At, string? From, string? To);
+
+    /// <summary>The lane changes of one card in ledger order, without the text and other details of the events.</summary>
+    internal static readonly LogDerivation<TimelineEvent, IReadOnlyList<LaneMove>> LaneMoves = new("lane-moves",
+        events => events.Where(e => e.Kind == TimelineEventKinds.LaneChanged)
+            .Select(e => new LaneMove(e.Ts, e.Details?.GetValueOrDefault("from"), e.Details?.GetValueOrDefault("to")))
+            .ToArray(),
+        moves => 24 + moves.Sum(move => 80L + 2 * ((move.From?.Length ?? 0) + (move.To?.Length ?? 0))));
+
+    private readonly LogDerivedCache _derived;
+
+    /// <summary>The events weekly hold reporting uses, kept while the ledger is unchanged.</summary>
+    internal IReadOnlyList<TimelineEvent> ReadIntegrationWaitHistory(string jobFolderPath,
+        [CallerFilePath] string callerFile = "", [CallerMemberName] string callerMember = "")
+        => ReadDerived(jobFolderPath, IntegrationWaits, callerFile, callerMember);
 
     /// <summary>
-    /// Reuse wait receipts while the ledger is unchanged. File metadata also detects
-    /// writes from other readers or processes; a moved card has a different path.
-    /// A read racing an append is returned but never cached under the newer stamp.
+    /// A result derived from the ledger of one card, kept until the ledger
+    /// file changes (AGT-5681). It equals the derivation of a fresh
+    /// <see cref="ReadAll"/>. A background pass over many cards uses this:
+    /// together their parsed ledgers do not fit in the log cache.
     /// </summary>
-    internal IReadOnlyList<TimelineEvent> ReadIntegrationWaitHistory(string jobFolderPath)
+    internal TResult ReadDerived<TResult>(string jobFolderPath, LogDerivation<TimelineEvent, TResult> derivation,
+        [CallerFilePath] string callerFile = "", [CallerMemberName] string callerMember = "")
+        => string.IsNullOrWhiteSpace(jobFolderPath)
+            ? derivation.Derive([])
+            : _derived.Get(Path.GetFullPath(TaskPaths.TimelineLog(jobFolderPath)), derivation,
+                () => ReadAll(jobFolderPath, callerFile, callerMember));
+
+    /// <summary>A derivation that keeps the events <paramref name="matches"/> selects, in ledger order.</summary>
+    internal static LogDerivation<TimelineEvent, IReadOnlyList<TimelineEvent>> Selection(
+        string name, Func<TimelineEvent, bool> matches)
+        => new(name, events => Array.AsReadOnly(events.Where(matches).ToArray()),
+            events => events.Sum(EstimatedBytes));
+
+    // UTF-16 text plus the headers of the event, its strings and its details.
+    // A stored null overrides the non-null defaults of the record.
+    private static long EstimatedBytes(TimelineEvent evt)
     {
-        if (string.IsNullOrWhiteSpace(jobFolderPath)) return [];
-        var path = Path.GetFullPath(TaskPaths.TimelineLog(jobFolderPath));
-        var stamp = Stamp(path);
-        if (stamp is null)
-        {
-            _integrationWaitHistory.Remove(path);
-            return [];
-        }
-        if (_integrationWaitHistory.TryGetValue<WaitHistorySnapshot>(path, out var cached) && cached!.Stamp == stamp)
-            return cached.Events;
-        var events = Array.AsReadOnly(ReadAll(jobFolderPath).Where(e =>
-            e.Kind is TimelineEventKinds.IntegrationQuarantineWait or TimelineEventKinds.IntegrationSucceeded
-            || e.Kind == TimelineEventKinds.LaneChanged && e.Details?.GetValueOrDefault("to") == TaskStates.Archive).ToArray());
-        if (stamp == Stamp(path))
-            _integrationWaitHistory.Set(path, new WaitHistorySnapshot(stamp, events),
-                new MemoryCacheEntryOptions { Size = Math.Max(1, events.Count), SlidingExpiration = TimeSpan.FromMinutes(10) });
-        return events;
+        return 200 + 2 * (Text(evt.Kind) + Text(evt.Actor) + Text(evt.Summary) + Text(evt.RunId)
+                + Text(evt.PayloadRef) + Text(evt.DelegatedBy))
+            + (evt.Details?.Sum(pair => 80 + 2 * (Text(pair.Key) + Text(pair.Value))) ?? 0);
+
+        static long Text(string? value) => value?.Length ?? 0;
     }
 
-    private static WaitHistoryStamp? Stamp(string path)
-    {
-        var file = new FileInfo(path);
-        return file.Exists ? new(file.Length, file.LastWriteTimeUtc, file.CreationTimeUtc) : null;
-    }
-
-    public void Dispose() => _integrationWaitHistory.Dispose();
+    public void Dispose() => _derived.Clear();
 
     private readonly ILogger<TimelineLog> _logger;
 
@@ -86,12 +109,50 @@ public sealed class TimelineLog : IDisposable
 
     private readonly AppendOnlyLogCache _logCache;
 
+    private long _version;
+
+    /// <summary>
+    /// Advances after every append through this log and after every watched
+    /// change of a timeline file. It covers all cards; a reader that needs to
+    /// know which card changed compares the files.
+    /// </summary>
+    internal long Version => Interlocked.Read(ref _version);
+
+    /// <summary>Watcher hook for timeline writes that do not pass <see cref="Append(string, TimelineEvent)"/>.</summary>
+    internal void NotePathChanged(string path)
+    {
+        if (string.Equals(Path.GetFileName(path), TaskPaths.TimelineLogFileName, StringComparison.OrdinalIgnoreCase))
+            Interlocked.Increment(ref _version);
+    }
+
     public TimelineLog(ILogger<TimelineLog> logger, AgentStudio.Management.StructureHistoryBuffer? structure = null,
         AppendOnlyLogCache? logCache = null)
+        : this(logger, structure, logCache, new LogDerivedCache(DefaultDerivedBudgetBytes, DefaultDerivedEntries))
+    {
+    }
+
+    internal TimelineLog(ILogger<TimelineLog> logger, AgentStudio.Management.StructureHistoryBuffer? structure,
+        AppendOnlyLogCache? logCache, LogDerivedCache derived)
     {
         _logger = logger;
         _structure = structure;
         _logCache = logCache ?? new AppendOnlyLogCache();
+        _derived = derived;
+    }
+
+    /// <summary>
+    /// The log cache for the memory monitor (AGT-5414). The host shares one
+    /// cache with the orchestrator journal, so only this owner reports it.
+    /// </summary>
+    public IEnumerable<AgentStudio.Diagnostics.BoundedCacheReading> BoundedCaches()
+    {
+        var cache = _logCache.Statistics();
+        yield return new AgentStudio.Diagnostics.BoundedCacheReading(nameof(AppendOnlyLogCache), "logs",
+            cache.Entries, cache.UsedBytes, cache.BudgetBytes, null,
+            "the append-only JSONL log, read from the start of its window",
+            cache.Hits, cache.Misses, cache.Evictions).WithCallers(_logCache.Callers());
+        yield return AgentStudio.Diagnostics.BoundedCacheReading.Of(nameof(TimelineLog), "derived", _derived,
+            "the card's timeline through AppendOnlyLogCache");
     }
 
     /// <summary>
@@ -138,6 +199,7 @@ public sealed class TimelineLog : IDisposable
             }
             else
                 DurableJsonlProjection.AppendOnce(path, evt, matchesReceipt, WriteOpts, ReadOpts);
+            Interlocked.Increment(ref _version);
             if (evt.Kind == TimelineEventKinds.IntegrationSucceeded)
                 _structure?.Add(new(evt.Ts, "task timeline", "delivery-integrated", Path.GetFileName(jobFolderPath)));
             return true;
@@ -167,21 +229,28 @@ public sealed class TimelineLog : IDisposable
     /// (AGT-4796).
     /// </para>
     /// </summary>
-    public List<TimelineEvent> ReadAll(string jobFolderPath)
-        => ReadRecent(jobFolderPath, BoundedFileRead.LedgerBytes);
+    public List<TimelineEvent> ReadAll(string jobFolderPath,
+        [CallerFilePath] string callerFile = "", [CallerMemberName] string callerMember = "")
+        => ReadRecent(jobFolderPath, BoundedFileRead.LedgerBytes, callerFile, callerMember);
 
-    internal List<TimelineEvent> ReadRecent(string jobFolderPath, int maxBytes)
-        => ReadRecent(jobFolderPath, maxBytes, out _);
+    internal List<TimelineEvent> ReadRecent(string jobFolderPath, int maxBytes,
+        [CallerFilePath] string callerFile = "", [CallerMemberName] string callerMember = "")
+        => ReadRecent(jobFolderPath, maxBytes, new CacheCaller(callerFile, callerMember), out _);
 
-    internal IEnumerable<TimelineEvent> ReadLaneHistory(string jobFolderPath)
+    internal IEnumerable<TimelineEvent> ReadLaneHistory(string jobFolderPath,
+        [CallerFilePath] string callerFile = "", [CallerMemberName] string callerMember = "") =>
+        ReadHistory(jobFolderPath, row => row.Kind is TimelineEventKinds.PromptCreated or TimelineEventKinds.LaneChanged,
+            callerFile, callerMember);
+
+    internal IEnumerable<TimelineEvent> ReadHistory(string jobFolderPath, Func<TimelineEvent, bool> matches,
+        [CallerFilePath] string callerFile = "", [CallerMemberName] string callerMember = "")
     {
-        static bool IsLaneEvent(TimelineEvent row) =>
-            row.Kind is TimelineEventKinds.PromptCreated or TimelineEventKinds.LaneChanged;
 
         try
         {
-            var recent = ReadRecent(jobFolderPath, BoundedFileRead.LedgerBytes, out var truncated);
-            return truncated ? ReadFullHistory() : recent.Where(IsLaneEvent);
+            var recent = ReadRecent(jobFolderPath, BoundedFileRead.LedgerBytes,
+                new CacheCaller(callerFile, callerMember), out var truncated);
+            return truncated ? ReadFullHistory() : recent.Where(matches);
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -195,7 +264,7 @@ public sealed class TimelineLog : IDisposable
             if (stream is null) yield break;
             using var reader = new StreamReader(stream);
             while (reader.ReadLine() is { } line)
-                if (ParseEvent(line) is { } row && IsLaneEvent(row))
+                if (ParseEvent(line) is { } row && matches(row))
                     yield return row;
         }
 
@@ -214,7 +283,7 @@ public sealed class TimelineLog : IDisposable
         }
     }
 
-    private List<TimelineEvent> ReadRecent(string jobFolderPath, int maxBytes, out bool truncated)
+    private List<TimelineEvent> ReadRecent(string jobFolderPath, int maxBytes, CacheCaller caller, out bool truncated)
     {
         truncated = false;
         if (string.IsNullOrWhiteSpace(jobFolderPath)) return [];
@@ -226,7 +295,7 @@ public sealed class TimelineLog : IDisposable
             _logCache.Forget(key);
             return [];
         }
-        var read = _logCache.Read(key, [new LogPart(path)], maxBytes, ParseEvent);
+        var read = _logCache.Read(key, [new LogPart(path)], maxBytes, ParseEvent, caller);
         truncated = read.Truncated;
         if (truncated && maxBytes == BoundedFileRead.LedgerBytes)
             _logger.LogWarning(

@@ -1,24 +1,11 @@
-using System.Diagnostics;
 using System.Globalization;
+using AgentStudio.Security;
 
 namespace AgentRunner;
 
 /// <summary>
-/// Kills processes left running under a review or coding work root with no
-/// daemon watching them any more - the general net for the cases every
-/// attempt-scoped reap misses: a worker that crashed after its own workspace
-/// directory was already removed (the process keeps a "(deleted)" cwd forever,
-/// invisible to any cwd-prefix scan) or one whose record predates this hygiene
-/// pass entirely. Runs at daemon startup and on the same periodic cadence as
-/// workspace retention, independent of any per-attempt bookkeeping (AGT-2759).
-/// <para>
-/// AGT-2820 (2026-09-15) widened it past the agent CLIs. On agent-runner-01 four
-/// <c>sh -lc dotnet test ...</c> trees sat at <c>ppid=1</c> with a deleted cwd
-/// and 0.0% CPU, the oldest for 6.6 hours, each one still occupying the review
-/// slot it was launched from; the same host carried 26 orphaned MSBuild worker
-/// nodes, the oldest idle for eight days. Neither shape was a <c>claude</c> or a
-/// <c>codex</c> process, so the old binary allow-list stepped over all of them.
-/// </para>
+/// Reaps stranded processes in runner work roots and old, reparented processes
+/// whose working directories were deleted outside those roots.
 /// </summary>
 public static class CliOrphanSweep
 {
@@ -32,6 +19,7 @@ public static class CliOrphanSweep
     private const string MsBuildNodeMarker = "/nodemode:";
 
     private const int InitPid = 1;
+    private static readonly TimeSpan DeletedCwdMinimumAge = TimeSpan.FromHours(2);
 
     /// <param name="protectedPaths">
     /// Workspace roots the daemon still owns. A durable worker survives a daemon
@@ -46,132 +34,113 @@ public static class CliOrphanSweep
     {
         if (!OperatingSystem.IsLinux() || !Directory.Exists("/proc")) return 0;
 
-        var roots = workRootPaths
-            .Where(Directory.Exists)
-            .Select(root => Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar))
-            .ToArray();
-        if (roots.Length == 0) return 0;
+        return SweepProcesses(
+            Directory.EnumerateDirectories("/proc"), workRootPaths, maxAge, log, protectedPaths, DateTime.UtcNow);
+    }
 
-        var protectedRoots = (protectedPaths ?? [])
-            .Where(path => !string.IsNullOrWhiteSpace(path))
-            .Select(path => Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar))
-            .ToArray();
+    internal static int SweepProcesses(
+        IEnumerable<string> processDirectories,
+        IReadOnlyList<string> workRootPaths,
+        TimeSpan maxAge,
+        Action<string> log,
+        IEnumerable<string>? protectedPaths,
+        DateTime now)
+    {
+        if (BuildNodeSweep.ReadUid("/proc/self") is not { } ownUid) return 0;
 
-        var now = DateTime.UtcNow;
+        var roots = NormalizeRoots(workRootPaths.Where(Directory.Exists));
+        var protectedRoots = NormalizeRoots(protectedPaths ?? []);
         var ownPid = Environment.ProcessId;
         var reaped = 0;
-        foreach (var procDir in Directory.EnumerateDirectories("/proc"))
+        foreach (var procDir in processDirectories)
         {
-            if (!int.TryParse(Path.GetFileName(procDir), out var pid) || pid == ownPid)
+            if (!int.TryParse(Path.GetFileName(procDir), out var pid)
+                || pid <= InitPid || pid == ownPid)
                 continue;
 
-            string comm;
-            try { comm = File.ReadAllText(Path.Combine(procDir, "comm")).Trim(); }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                continue;
-            }
-
-            string? cwd;
             try
             {
-                cwd = new DirectoryInfo(Path.Combine(procDir, "cwd"))
-                    .ResolveLinkTarget(returnFinalTarget: true)?.FullName;
+                var cwd = new DirectoryInfo(Path.Combine(procDir, "cwd"))
+                    .ResolveLinkTarget(returnFinalTarget: false)?.FullName;
+                if (cwd is null) continue;
+
+                var deleted = cwd.EndsWith(DeletedSuffix, StringComparison.Ordinal);
+                var normalizedCwd = deleted ? cwd[..^DeletedSuffix.Length] : cwd;
+                var inWorkRoot = IsUnder(normalizedCwd, roots);
+                if ((!inWorkRoot && !deleted) || IsUnder(normalizedCwd, protectedRoots))
+                    continue;
+
+                var status = File.ReadAllLines(Path.Combine(procDir, "status"));
+                if (BuildNodeSweep.StatusField(status, "Uid:") != ownUid) continue;
+
+                var command = File.ReadAllText(Path.Combine(procDir, "cmdline")).Replace('\0', ' ').Trim();
+                if (command.Length == 0 || command.Contains("app-server", StringComparison.Ordinal))
+                    continue;
+
+                var parentPid = BuildNodeSweep.StatusField(status, "PPid:");
+                if (BuildNodeSweep.StartTime(pid) is not { } startedAt) continue;
+
+                var age = now - startedAt;
+                var reason = ReapReason(procDir, inWorkRoot, deleted, normalizedCwd, parentPid, ownPid,
+                    command, age, maxAge);
+                if (reason is null) continue;
+
+                // Signal only the process that passed the ownership and workspace checks.
+                if (!ProcessSignalGuard.TryKillSingle(pid, $"cli-orphan-sweep pid={pid}", startedAt, log))
+                    continue;
+
+                reaped++;
+                log(
+                    $"cli-process-reaped pid={pid} " +
+                    $"age={age.TotalSeconds.ToString("F0", CultureInfo.InvariantCulture)}s " +
+                    $"attempt=orphan command=\"{CredentialRedactor.Redact(command).ReplaceLineEndings(" ")}\" " +
+                    $"reason=\"{reason}\"");
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                continue;
+                // A process may disappear or change credentials while we inspect it.
             }
-            if (cwd is null) continue;
-
-            var deleted = cwd.EndsWith(DeletedSuffix, StringComparison.Ordinal);
-            var normalizedCwd = deleted ? cwd[..^DeletedSuffix.Length] : cwd;
-            if (!IsUnder(normalizedCwd, roots)) continue;
-            if (IsUnder(normalizedCwd, protectedRoots)) continue;
-
-            var reason = ReapReason(procDir, comm, deleted, normalizedCwd, maxAge, now);
-            if (reason is null) continue;
-            if (TryReap(pid, reason, log)) reaped++;
         }
         return reaped;
     }
 
-    /// <summary>
-    /// Why this process is garbage, or null when it is not. Three shapes, in
-    /// order of certainty: its workspace is already gone, it is an orphaned
-    /// MSBuild node, or it is a tracked agent CLI past the maximum review budget.
-    /// </summary>
     private static string? ReapReason(
         string procDir,
-        string comm,
-        bool deletedCwd,
+        bool inWorkRoot,
+        bool deleted,
         string cwd,
-        TimeSpan maxAge,
-        DateTime now)
+        int? parentPid,
+        int ownPid,
+        string command,
+        TimeSpan age,
+        TimeSpan maxAge)
     {
-        if (deletedCwd)
+        if (inWorkRoot && deleted)
             return $"cwd was already removed ({cwd})";
 
-        if (IsOrphanedMsBuildNode(procDir))
+        if (!inWorkRoot)
+        {
+            return (parentPid == InitPid || parentPid == ownPid) && age >= DeletedCwdMinimumAge
+                ? $"reparented process with a deleted cwd ({cwd}) exceeded the {DeletedCwdMinimumAge.TotalHours:F0}h limit"
+                : null;
+        }
+
+        if (parentPid == InitPid && command.Contains(MsBuildNodeMarker, StringComparison.Ordinal))
             return $"orphaned MSBuild worker node under {cwd}";
 
-        if (!TrackedBinaries.Contains(comm, StringComparer.Ordinal)) return null;
-        var age = AgeOf(procDir, now);
-        return age is { } value && value >= maxAge
-            ? $"age {value.TotalHours:F1}h exceeded the {maxAge.TotalHours:F0}h maximum review budget"
+        var comm = File.ReadAllText(Path.Combine(procDir, "comm")).Trim();
+        return TrackedBinaries.Contains(comm, StringComparer.Ordinal) && age >= maxAge
+            ? $"age {age.TotalHours:F1}h exceeded the {maxAge.TotalHours:F0}h orphan CLI budget"
             : null;
     }
 
-    private static bool IsOrphanedMsBuildNode(string procDir)
-    {
-        try
-        {
-            var cmdline = File.ReadAllText(Path.Combine(procDir, "cmdline")).Replace('\0', ' ');
-            if (!cmdline.Contains(MsBuildNodeMarker, StringComparison.Ordinal)) return false;
-            var status = File.ReadAllLines(Path.Combine(procDir, "status"));
-            var parent = status.FirstOrDefault(line => line.StartsWith("PPid:", StringComparison.Ordinal));
-            return parent is not null
-                   && int.TryParse(parent["PPid:".Length..].Trim(), out var ppid)
-                   && ppid == InitPid;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
-
-    private static TimeSpan? AgeOf(string procDir, DateTime now)
-    {
-        if (!int.TryParse(Path.GetFileName(procDir), out var pid)) return null;
-        try
-        {
-            using var process = Process.GetProcessById(pid);
-            return now - process.StartTime.ToUniversalTime();
-        }
-        catch (Exception exception) when (exception is ArgumentException
-                                          or InvalidOperationException
-                                          or System.ComponentModel.Win32Exception)
-        {
-            return null;
-        }
-    }
+    private static string[] NormalizeRoots(IEnumerable<string> paths)
+        => paths.Where(path => !string.IsNullOrWhiteSpace(path))
+            .Select(path => Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar))
+            .ToArray();
 
     private static bool IsUnder(string candidate, IReadOnlyList<string> roots)
         => roots.Any(root =>
             string.Equals(candidate, root, StringComparison.Ordinal)
             || candidate.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal));
-
-    private static bool TryReap(int pid, string reason, Action<string> log)
-    {
-        var age = AgeOf(Path.Combine("/proc", pid.ToString(CultureInfo.InvariantCulture)), DateTime.UtcNow);
-        // AGT-2870: the pid was parsed out of /proc, so it goes through the
-        // shared guard, which refuses the broadcast pids and this daemon itself.
-        if (!ProcessSignalGuard.TryKillTree(pid, $"cli-orphan-sweep pid={pid}", log: log))
-            return false;
-        log(
-            $"cli-process-reaped pid={pid} " +
-            $"age={(age is { } value ? value.TotalSeconds.ToString("F0", CultureInfo.InvariantCulture) : "unknown")}s " +
-            $"attempt=orphan reason=\"{reason}\"");
-        return true;
-    }
 }

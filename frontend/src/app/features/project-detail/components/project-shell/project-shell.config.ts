@@ -25,10 +25,12 @@ export type ProjectRailKey =
   | 'project-graph'
   | 'drift'
   | 'uxui'
-  | 'test-quality'
+  | 'builds-tests'
+  | 'code-quality'
   | 'quality-studio'
   | 'token-usage'
   | 'cycle-time'
+  | 'improvements'
   | 'agent-activity'
   | 'observability'
   | 'steering'
@@ -42,6 +44,12 @@ export type ProjectRailKey =
   | 'audits'
   | 'proposals'
   | 'settings'
+  | 'settings/general'
+  | 'settings/repository'
+  | 'settings/agents'
+  | 'settings/execution'
+  | 'settings/review'
+  | 'settings/deploy'
   | 'settings-defaults'
   | 'settings-overrides'
   | 'ownership-routing'
@@ -58,8 +66,8 @@ export interface ProjectRailItem {
   description: string;
   /** Empty-state copy for the placeholder body. */
   empty: string;
-  /** Glyph used in the placeholder panel header. */
-  icon: string;
+  /** Glyph before the title in the placeholder panel header; optional decoration. */
+  icon?: string;
   /** SVG glyph used by the shared tree-row navigation control. */
   railIcon?: StudioIconName | null;
   /**
@@ -70,6 +78,19 @@ export interface ProjectRailItem {
   parent?: ProjectRailKey;
   /** Whether selecting the row routes to a panel. Defaults to true. */
   navigable?: boolean;
+}
+
+/** A top-level rail entry plus any tree-expandable children beneath it. */
+export interface ProjectRailNode {
+  item: ProjectRailItem;
+  children: readonly ProjectRailItem[];
+}
+
+/** A collapsible main segment of the rail with its top-level nodes. */
+export interface ProjectRailGroupView {
+  id: ProjectRailGroup;
+  label: string;
+  nodes: readonly ProjectRailNode[];
 }
 
 export const PROJECT_RAIL_ITEMS: readonly ProjectRailItem[] = [
@@ -90,8 +111,8 @@ export const PROJECT_RAIL_ITEMS: readonly ProjectRailItem[] = [
   },
   {
     key: 'magazine', group: 'insight', label: 'Magazine', panelTitle: 'Magazine',
-    description: 'Articles by agents and personas about this project',
-    empty: 'Agents and personas write this magazine as work changes.', icon: '▤', railIcon: 'book',
+    description: 'Articles by agents and team members about this project',
+    empty: 'Agents and team members write this magazine as work changes.', icon: '▤', railIcon: 'book',
   },
   {
     key: 'project-urls',
@@ -175,9 +196,18 @@ export const PROJECT_RAIL_ITEMS: readonly ProjectRailItem[] = [
     icon: '◷',
     railIcon: 'activity',
   },
+  {
+    key: 'improvements',
+    group: 'insight',
+    label: 'Improvements',
+    panelTitle: 'Improvements',
+    description: 'Where the time goes, which cards change it, and what helped',
+    empty: 'The first list appears tomorrow morning.',
+    railIcon: 'activity',
+  },
 
   // ---- QUALITY: what guards the project ----
-  // Per mockup order: Security · Test Quality · Audits & Checks.
+  // Per mockup order: Security · Builds & tests · Audits & Checks.
   {
     key: 'quality-studio',
     group: 'quality',
@@ -199,12 +229,12 @@ export const PROJECT_RAIL_ITEMS: readonly ProjectRailItem[] = [
     railIcon: 'warn',
   },
   {
-    key: 'test-quality',
+    key: 'builds-tests',
     group: 'quality',
-    label: 'Test Quality',
-    panelTitle: 'Test Quality',
-    description: 'Backend tests, end-to-end tests, tuning runs, coverage, and source-code perspective',
-    empty: 'Test Quality placeholder. Run history and coverage views land in a later slice.',
+    label: 'Builds & tests',
+    panelTitle: 'Builds & tests',
+    description: 'Full checks, test history and repair cards',
+    empty: 'The first full check fills this page.',
     icon: '✓',
     railIcon: 'check',
   },
@@ -256,7 +286,6 @@ export const PROJECT_RAIL_ITEMS: readonly ProjectRailItem[] = [
     panelTitle: 'Wiki',
     description: 'Browse the project wiki: categories, Markdown pages, HTML pages, and accumulated learnings',
     empty: 'No pages found. Once the project has a wiki, its categories and rendered pages appear here.',
-    icon: '📚',
     railIcon: 'book',
   },
   {
@@ -270,7 +299,6 @@ export const PROJECT_RAIL_ITEMS: readonly ProjectRailItem[] = [
     panelTitle: 'Agent Docs',
     description: 'Instruction files agents read on their own (AGENTS.md and the agent-facing domain docs), with human summary and drift warnings',
     empty: 'No agent-doc inventory yet. The slice lists AGENTS.md, frontend/AGENTS.md, README, ROADMAP, the task contract, the skills lookup, and the ADR archive.',
-    icon: '🧭',
     railIcon: 'file',
   },
   {
@@ -278,7 +306,7 @@ export const PROJECT_RAIL_ITEMS: readonly ProjectRailItem[] = [
     group: 'context',
     label: 'Instructions',
     panelTitle: 'Instructions',
-    description: 'Everything agents read: prompts and overrides, skills, agent docs and persona charters, with owner and release history.',
+    description: 'Everything agents read: prompts and overrides, skills, agent docs and team member charters, with owner and release history.',
     empty: 'Prompts shell — navigation only. Step 2 (T5b) moves the prompt-admin surface here unchanged: registry inventory, source/override matrix, and coverage.',
     icon: '✎',
     railIcon: 'file',
@@ -362,7 +390,8 @@ export const PROJECT_RAIL_PARENT_KEYS: readonly ProjectRailKey[] = Array.from(
 // project-level Deploy and Operations areas instead of the Deck rail.
 const RAIL_KEY_SET = new Set<string>([
   ...PROJECT_RAIL_ITEMS.map(i => i.key),
-  'deploy', 'operations', 'studio-releases', 'releases', 'pipeline', 'observability',
+  'settings/general', 'settings/repository', 'settings/agents', 'settings/execution', 'settings/review', 'settings/deploy',
+  'code-quality', 'deploy', 'operations', 'studio-releases', 'releases', 'pipeline', 'observability',
 ]);
 
 export function isProjectRailKey(value: string | null | undefined): value is ProjectRailKey {
@@ -384,15 +413,21 @@ export interface ProjectSectionTarget {
  * Run steps view), and `observability` opens Operations.
  */
 export function resolveProjectSection(section: string | null | undefined): ProjectSectionTarget {
+  if (section === 'test-quality' || section === 'test-runs') return { rail: 'builds-tests', deployView: 'overview' };
   if (section === 'deploy' || section === 'deployment' || section === 'pipeline') {
     return { rail: 'deploy', deployView: section === 'pipeline' ? 'steps' : 'overview' };
   }
+  if (section === 'settings-defaults') return { rail: 'settings/agents', deployView: 'overview' };
+  if (section === 'settings-overrides') return { rail: 'settings/review', deployView: 'overview' };
   if (section === 'observability') return { rail: 'operations', deployView: 'overview' };
   return { rail: isProjectRailKey(section) ? section : DEFAULT_PROJECT_RAIL_KEY, deployView: 'overview' };
 }
 
 /** Canonical user-facing label for a Deck rail section. */
 export function projectRailLabel(section: string | null | undefined): string {
+  if (section === 'test-quality' || section === 'test-runs') return 'Builds & tests';
+  if (section?.startsWith('settings/')) return 'Settings';
+  if (section === 'code-quality') return 'Code quality';
   if (section === 'studio-releases') return 'Releases';
   if (section === 'releases') return 'Release pages';
   if (section === 'deploy' || section === 'deployment' || section === 'pipeline') return 'Deploy';

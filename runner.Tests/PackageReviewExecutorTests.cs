@@ -20,7 +20,11 @@ public sealed class PackageReviewExecutorTests : IDisposable
     private string Origin => Path.Combine(_root, "origin.git");
     private string Seed => Path.Combine(_root, "seed");
 
-    public void Dispose() => ResilientDirectory.TryDelete(_root);
+    public void Dispose()
+    {
+        HostSourceCacheMaintenance.StopAsync(CacheRoot).GetAwaiter().GetResult();
+        ResilientDirectory.TryDelete(_root);
+    }
 
     [Fact]
     public async Task Stacks_members_on_the_integration_tip_with_their_own_commits_and_hunk_owners()

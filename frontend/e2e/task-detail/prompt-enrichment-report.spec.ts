@@ -1,6 +1,7 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import * as path from 'node:path';
+import { openPaneTab } from '../helpers/task-panes';
 
 const JOB_ID = 'prompt-enrichment-fixture';
 const WATCH_PATH = '/fixtures/prompt-enrichment';
@@ -317,7 +318,7 @@ for (const theme of ['light', 'dark'] as const) {
         `/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`,
       );
 
-      await page.getByTestId('inspector-tab-task').click();
+      await openPaneTab(page, 'prompt');
       const prompt = page.getByTestId('task-tab-prompt');
       const report = page.getByTestId('enrichment-report');
       await expect(prompt).toContainText('Community-Layer ausrollen');
@@ -389,7 +390,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.goto(
         `/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`,
       );
-      await page.getByTestId('inspector-tab-task').click();
+      await openPaneTab(page, 'prompt');
       await expect(page.getByTestId('enrichment-report-toggle')).toHaveAttribute(
         'aria-expanded',
         'true',

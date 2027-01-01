@@ -42,7 +42,7 @@ export class CodexSignInDialogComponent implements OnDestroy {
       untracked(() => this.reset());
       return;
     }
-    const key = `${request.hostId}|${request.sshTarget}|${request.baselineAdvertisedAt ?? ''}`;
+    const key = `${request.hostId}|${request.sshTarget}|${request.baselineAdvertisedAt ?? ''}|${request.codexEntryId ?? ''}`;
     if (this.launchedKey === key) return;
     this.launchedKey = key;
     untracked(() => this.launch(request));
@@ -82,7 +82,9 @@ export class CodexSignInDialogComponent implements OnDestroy {
     this.copyLabel.set('Copy code');
     this.phase.set('starting');
     this.detail.set(`Starting a host-owned Codex device sign-in on ${request.hostName}…`);
-    this.providerAuth.startDeviceLogin(request.hostId, 'codex', request.runnerId).subscribe({
+    (request.codexEntryId === undefined
+      ? this.providerAuth.startDeviceLogin(request.hostId, 'codex', request.runnerId)
+      : this.providerAuth.startDeviceLogin(request.hostId, 'codex', request.runnerId, request.codexEntryId)).subscribe({
       next: session => {
         this.session.set(session);
         this.detail.set('Waiting for the execution host to start Codex…');
@@ -123,6 +125,12 @@ export class CodexSignInDialogComponent implements OnDestroy {
       return;
     }
 
+    if (request.codexEntryId !== undefined) {
+      this.notifications.success('The execution host verified this Codex sign-in.', 'Codex sign-in complete');
+      this.dialog.refreshHosts();
+      this.close();
+      return;
+    }
     this.phase.set('verifying');
     this.detail.set('Codex confirmed the login. Waiting for a fresh runner provider probe…');
     this.polling = this.providerAuth.waitForFreshProbe(

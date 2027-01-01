@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Check page - editorial direction</title>
+<style>
+  /* Check page for the design-editorial skill. One quiz question with
+     progress. A real product self-hosts its two woff2 families; this page
+     uses system stacks so it opens offline. */
+  :root {
+    color-scheme: light dark;
+    --paper: #fbfcfd;
+    --ink: #16181d;
+    --ink-soft: #4a505c;      /* 7.9:1 on paper */
+    --rule: #d9dde3;
+    --field: #ffffff;
+    --field-border: #767d8a;  /* 4.0:1 on paper, UI part */
+    --accent: #1d4ed8;        /* 6.5:1 on paper */
+    --accent-ink: #ffffff;
+
+    --font-text: "Iowan Old Style", "Charter", "Source Serif 4", Georgia, serif;
+    --font-head: "Inter", "Helvetica Neue", "Segoe UI", Arial, sans-serif;
+
+    /* Type scale, ratio 1.25 on a 18 px base. Six steps, nothing else. */
+    --step--1: 0.889rem;   /* 16 */
+    --step-0: 1.125rem;    /* 18 */
+    --step-1: 1.406rem;    /* 22.5 */
+    --step-2: 1.758rem;    /* 28 */
+    --step-3: 2.197rem;    /* 35 */
+    --step-4: 2.747rem;    /* 44 */
+
+    --space: 8px;
+    --measure: 66ch;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #121418;
+      --ink: #eceef2;
+      --ink-soft: #aeb4bf;    /* 8.9:1 on paper */
+      --rule: #2c313a;
+      --field: #181b20;
+      --field-border: #8a919d;
+      --accent: #8fb0ff;      /* 8.6:1 on paper */
+      --accent-ink: #0d1530;
+    }
+  }
+  @media (max-width: 600px) {
+    :root { --step-0: 1.0625rem; --step-3: 1.758rem; --step-4: 2.197rem; }
+  }
+
+  * { box-sizing: border-box; }
+  html { font-size: 100%; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: var(--step-0)/1.6 var(--font-text);
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); text-underline-offset: 3px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+  .masthead {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: calc(var(--space) * 3) calc(var(--space) * 3);
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: calc(var(--space) * 2);
+    font: 600 var(--step--1)/1.4 var(--font-head);
+    border-bottom: 1px solid var(--rule);
+  }
+  .masthead .title { letter-spacing: 0.01em; }
+  .masthead nav a { color: var(--ink-soft); text-decoration: none; margin-left: calc(var(--space) * 3); }
+  .masthead nav a:hover { color: var(--ink); text-decoration: underline; }
+
+  .page {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: calc(var(--space) * 8) calc(var(--space) * 3) calc(var(--space) * 12);
+    display: grid;
+    grid-template-columns: minmax(0, var(--measure)) minmax(0, 1fr);
+    column-gap: calc(var(--space) * 8);
+  }
+
+  .progress {
+    grid-column: 1;
+    font: 500 var(--step--1)/1.4 var(--font-head);
+    color: var(--ink-soft);
+    margin: 0 0 calc(var(--space) * 5);
+  }
+  .progress-label { display: flex; justify-content: space-between; margin-bottom: var(--space); }
+  .progress-label strong { color: var(--ink); font-weight: 600; }
+  .progress-track { height: 2px; background: var(--rule); }
+  .progress-bar { height: 2px; width: 25%; background: var(--accent); transition: width 240ms ease-out; }
+
+  .kicker {
+    font: 600 var(--step--1)/1.4 var(--font-head);
+    color: var(--ink-soft);
+    margin: 0 0 calc(var(--space) * 2);
+  }
+  h1 {
+    font: 700 var(--step-4)/1.12 var(--font-head);
+    letter-spacing: -0.015em;
+    margin: 0 0 calc(var(--space) * 4);
+  }
+  .question { grid-column: 1; grid-row: 2; }
+  .question p { margin: 0 0 calc(var(--space) * 3); }
+
+  figure { margin: calc(var(--space) * 5) 0; }
+  figcaption { font: var(--step--1)/1.5 var(--font-head); color: var(--ink-soft); margin-top: var(--space); }
+  .tokens { display: flex; flex-wrap: wrap; gap: 4px; font: 500 var(--step-0)/1 var(--font-head); }
+  .tokens span { padding: 6px 8px; border-bottom: 2px solid var(--rule); }
+  .tokens span.next { border-bottom-color: var(--accent); color: var(--ink-soft); }
+
+  label {
+    display: block;
+    font: 600 var(--step--1)/1.4 var(--font-head);
+    margin: calc(var(--space) * 5) 0 var(--space);
+  }
+  .hint { font: var(--step--1)/1.5 var(--font-head); color: var(--ink-soft); margin: 0 0 calc(var(--space) * 1.5); }
+  textarea {
+    width: 100%;
+    min-height: 168px;
+    padding: calc(var(--space) * 2);
+    font: var(--step-0)/1.6 var(--font-text);
+    color: var(--ink);
+    background: var(--field);
+    border: 1px solid var(--field-border);
+    border-radius: 2px;
+    resize: vertical;
+  }
+  textarea:focus-visible { outline-offset: 2px; }
+
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--space) * 3);
+    margin-top: calc(var(--space) * 3);
+    font: var(--step--1)/1.4 var(--font-head);
+  }
+  button {
+    min-height: 48px;
+    padding: 0 calc(var(--space) * 3);
+    font: 600 var(--step--1)/1 var(--font-head);
+    color: var(--accent-ink);
+    background: var(--accent);
+    border: 0;
+    border-radius: 2px;
+    cursor: pointer;
+  }
+  button:hover { filter: brightness(1.08); }
+  .actions a { min-height: 44px; display: inline-flex; align-items: center; }
+
+  aside {
+    grid-column: 2;
+    grid-row: 2;
+    font: var(--step--1)/1.6 var(--font-head);
+    color: var(--ink-soft);
+    border-top: 1px solid var(--rule);
+    padding-top: calc(var(--space) * 2);
+    align-self: start;
+    margin-top: calc(var(--space) * 13);
+  }
+  aside h2 { font: 600 var(--step--1)/1.4 var(--font-head); color: var(--ink); margin: 0 0 var(--space); }
+  aside p { margin: 0 0 calc(var(--space) * 2); }
+
+  @media (max-width: 900px) {
+    .page { grid-template-columns: minmax(0, 1fr); padding-top: calc(var(--space) * 5); }
+    .question, aside { grid-column: 1; grid-row: auto; }
+    aside { margin-top: calc(var(--space) * 6); }
+    .masthead nav a:not(:last-child) { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+  }
+</style>
+</head>
+<body>
+  <header class="masthead">
+    <span class="title">Token by Token</span>
+    <nav aria-label="Main"><a href="#">Lesson</a><a href="#">Notepad</a><a href="#">Progress</a></nav>
+  </header>
+
+  <main class="page">
+    <div class="progress" role="group" aria-label="Quiz progress">
+      <div class="progress-label"><span>Chapter 2 &middot; Prediction</span><strong>Question 2 of 8</strong></div>
+      <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="8" aria-valuenow="2" aria-label="2 of 8 questions answered">
+        <div class="progress-bar"></div>
+      </div>
+    </div>
+
+    <article class="question" aria-labelledby="q-title">
+      <p class="kicker">Free-text question</p>
+      <h1 id="q-title">Why does the model write one token at a time?</h1>
+      <p>A language model never sees a whole answer in advance. It reads everything written so far, computes a probability for every token in its vocabulary, and picks one. Then the chosen token becomes part of the input for the next step.</p>
+
+      <figure>
+        <div class="tokens" aria-hidden="true"><span>The</span><span>cat</span><span>sat</span><span>on</span><span>the</span><span class="next">&hellip;</span></div>
+        <figcaption>Figure 1. Each step adds exactly one token; the next one depends on all tokens before it.</figcaption>
+      </figure>
+
+      <p>Explain in your own words why this step-by-step process makes a long answer slower than a short one, and what that means for the cost of a reply.</p>
+
+      <form onsubmit="event.preventDefault()">
+        <label for="answer">Your answer</label>
+        <p class="hint" id="answer-hint">Two to four sentences are enough. Your notes stay in the notepad.</p>
+        <textarea id="answer" aria-describedby="answer-hint">Each new token needs a full pass through the model, because it depends on every token before it.</textarea>
+        <div class="actions">
+          <button type="submit">Check answer</button>
+          <a href="#">Skip for now</a>
+        </div>
+      </form>
+    </article>
+
+    <aside aria-label="Margin note">
+      <h2>From the lesson</h2>
+      <p>A token is a piece of text, often a word or part of a word. English text averages about four characters per token.</p>
+      <p><a href="#">Reread &ldquo;What is a token?&rdquo;</a></p>
+    </aside>
+  </main>
+</body>
+</html>

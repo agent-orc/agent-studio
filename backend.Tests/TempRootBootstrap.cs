@@ -22,9 +22,10 @@ internal static class TempRootBootstrap
     internal static void RedirectTempRoot()
     {
         TestTempRoot.Redirect();
+        NetworkCloneGuard.Install();
         // Observe faulted tasks before the first host boots and between host
-        // lifetimes. Fixtures can detect their own unobserved exceptions with
-        // UnobservedTaskExceptionProbe.
+        // lifetimes. A test that must detect a leaked task forces collections and
+        // lives in backend.Isolated.Tests (UnobservedTaskExceptionProbe).
         AgentStudio.Diagnostics.ProcessGlobalTaskSafety.EnsureUnobservedTaskExceptionsAreObserved();
         var removed = LauncherListenerEnvironment.Strip(
             Environment.GetEnvironmentVariables(),

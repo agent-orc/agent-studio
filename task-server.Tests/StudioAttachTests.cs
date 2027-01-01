@@ -18,7 +18,7 @@ namespace TaskServer.Tests;
 /// (gate 4). The connector side of the same contract is covered by
 /// backend.Tests ConnectorSecurityPolicyTests and ConnectorNegativeMatrixTests.
 /// </summary>
-public sealed class StudioAttachTests
+public sealed class StudioAttachTests(StudioAttachTests.AttachFixture fixture) : IClassFixture<StudioAttachTests.AttachFixture>
 {
     private const string StudioToken = "studio-attach-token-0000000000000000000000000001";
     private const string EngineToken = "engine-attach-token-0000000000000000000000000001";
@@ -75,8 +75,7 @@ public sealed class StudioAttachTests
     [Fact]
     public async Task Studio_principal_attaches_with_the_negotiated_api_and_hub_versions()
     {
-        using var temp = new TempDirectory();
-        await using var factory = Factory(temp.Path);
+        var factory = fixture.Server;
         using var studio = Client(factory, StudioToken);
 
         var response = await studio.PostAsJsonAsync("/api/v1/protocol/attach", Offer());
@@ -97,8 +96,7 @@ public sealed class StudioAttachTests
     [InlineData("invalid-attach-token-000000000000000000000000000")]
     public async Task Absent_or_invalid_bearer_cannot_attach(string? token)
     {
-        using var temp = new TempDirectory();
-        await using var factory = Factory(temp.Path);
+        var factory = fixture.Server;
         using var client = Client(factory, token);
 
         var response = await client.PostAsJsonAsync("/api/v1/protocol/attach", Offer());
@@ -111,8 +109,7 @@ public sealed class StudioAttachTests
     [Fact]
     public async Task Runner_credential_is_refused_as_a_studio_attach()
     {
-        using var temp = new TempDirectory();
-        await using var factory = Factory(temp.Path);
+        var factory = fixture.Server;
         using var studio = Client(factory, StudioToken);
         var issued = await studio.PostAsJsonAsync(
             "/api/v1/management/principals",
@@ -141,8 +138,7 @@ public sealed class StudioAttachTests
         string expectedCode,
         string expectedReasonFragment)
     {
-        using var temp = new TempDirectory();
-        await using var factory = Factory(temp.Path);
+        var factory = fixture.Server;
         // The attach itself is exempt from the protocol header gate, so a
         // mismatched connector learns why instead of a bare 426.
         using var studio = Client(factory, StudioToken, protocolHeader: maximumApi.ToString());
@@ -163,8 +159,7 @@ public sealed class StudioAttachTests
     [Fact]
     public async Task Protocol_status_advertises_the_studio_hub_at_its_mapped_path()
     {
-        using var temp = new TempDirectory();
-        await using var factory = Factory(temp.Path);
+        var factory = fixture.Server;
         using var studio = Client(factory, StudioToken);
 
         var protocol = await studio.GetFromJsonAsync<ProtocolRangeDto>("/api/v1/protocol");
@@ -198,10 +193,26 @@ public sealed class StudioAttachTests
         return client;
     }
 
-    private sealed class AttachFactory(
+    public sealed class AttachFixture : IAsyncLifetime
+    {
+        private readonly TempDirectory _data = new();
+        internal AttachFactory Server { get; }
+
+        public AttachFixture() => Server = Factory(_data.Path);
+
+        public Task InitializeAsync() => Task.CompletedTask;
+
+        public async Task DisposeAsync()
+        {
+            try { await Server.DisposeAsync(); }
+            finally { _data.Dispose(); }
+        }
+    }
+
+    internal sealed class AttachFactory(
         string dataDirectory,
         IReadOnlyDictionary<string, string?> overrides)
-        : WebApplicationFactory<Program>
+        : InitializedTaskServerFactory(dataDirectory)
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -210,7 +221,7 @@ public sealed class StudioAttachTests
             {
                 var values = new Dictionary<string, string?>
                 {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
+                    ["TaskServer:DataDirectory"] = DataDirectory,
                     ["TaskServer:ListenUrl"] = string.Empty,
                 };
                 foreach (var (key, value) in overrides)

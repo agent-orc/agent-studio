@@ -94,9 +94,10 @@ public sealed class KubernetesJobExecutor(IKubernetesJobRuntime runtime, Kuberne
             throw new InvalidOperationException("Typed result export requires the restricted local launcher.");
         settings.Validate();
         WorkContainerLaunchPlanner.Validate(attempt, image);
-        if (!attempt.RepositorySource.StartsWith("https://github.com/", StringComparison.Ordinal)
-            || !attempt.RepositorySource.EndsWith(".git", StringComparison.Ordinal))
-            throw new ArgumentException("Kubernetes work needs a canonical GitHub HTTPS source.");
+        if (!AgentStudio.TaskServer.Contracts.GitHubApp.HostedRepositoryCredentials.IsRepositoryUrl(attempt.RepositorySource)
+            && (!attempt.RepositorySource.StartsWith("https://github.com/", StringComparison.Ordinal)
+                || !attempt.RepositorySource.EndsWith(".git", StringComparison.Ordinal)))
+            throw new ArgumentException("Kubernetes work needs a canonical repository source.");
         var name = JobName(attempt);
         var memory = _readMemory();
         var precheck = KubernetesJobAdmissionPolicy.Decide(grant, 0, memory, budgetSettings);

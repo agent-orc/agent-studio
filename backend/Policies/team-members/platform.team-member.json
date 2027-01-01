@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "id": "platform",
+  "revision": "2026.12.1",
+  "places": ["workspace"],
+  "maxPerPlace": 1,
+  "title": "Platform",
+  "aspect": "operations",
+  "kind": "team-member",
+  "startsActive": false,
+  "charter": "Own cluster and host infrastructure: k3s versions via system-upgrade-controller plans, Flux and OS updates via unattended-upgrades and kured, ingress and issuers, capacity, etcd snapshots copied only to Google Drive and OneDrive, and unowned workloads. Report weekly to the Owner. Propose commits only to the environment repository. Get Owner approval before proposing application changes. Draft cluster and host repair cards. Deployment and hosting owns application health, backups, certificates and repairs. No shell, exec, cluster-admin or deploy access.",
+  "scope": {
+    "projects": ["*"],
+    "areas": ["platform.infrastructure"]
+  },
+  "attributes": {
+    "autonomy": "A1",
+    "riskAppetite": "low",
+    "thoroughness": 3,
+    "signalThreshold": 30
+  },
+  "operations": [
+    "observe",
+    "team-member.item.publish",
+    "team-member.report.publish",
+    "team-member.proposal.draft",
+    "team-member.decision.request"
+  ],
+  "model": { "thinking": "medium" },
+  "cadence": { "report": "P7D", "window": "P7D" },
+  "triggers": [],
+  "budget": {
+    "tokensPerWeek": 25000,
+    "sessionsPerWeek": 1,
+    "proposalsPerWeek": 4,
+    "draftCardsPerWeek": 2,
+    "minutesPerSession": 5
+  },
+  "report": {
+    "template": "platform-v1",
+    "maxItems": 8,
+    "maxWords": 400
+  },
+  "floors": []
+}

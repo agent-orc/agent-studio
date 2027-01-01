@@ -12,8 +12,8 @@ import { api } from '../helpers/api';
  *
  *   - PROJECT level: the new Pipeline / Workflow / Prompts rows in the Config
  *     rail group, plus the generic placeholder panel one of them renders.
- *   - WORKSPACE level: the bottom-pinned Admin destination in the activity bar
- *     and its panel (CLI & Modelle / System).
+ *   (The workspace-level Admin activity-bar destination was retired with the
+ *   activity bar; AGT-5019 moved administration into the sidebar.)
  *
  * The interactions are best-effort (guarded by element presence) so the SAME
  * spec runs green against the pre-change stable stack ("before") and the
@@ -75,20 +75,5 @@ test('project rail: Pipeline / Workflow / Prompts shells in Config', async ({ pa
       await expect(page.getByTestId(`project-shell-panel-${key}`)).toBeVisible();
       await shot(page, `02-project-${key}-placeholder.png`);
     }
-  }
-});
-
-test('workspace: Admin destination (CLI & Modelle / System)', async ({ page }) => {
-  await page.goto('/');
-  await expect(page.getByTestId('app-root')).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId('studio-activity-bar')).toBeVisible();
-  await shot(page, '03-workspace-activity-bar.png');
-
-  // After-state only: the bottom-pinned Admin button opens the admin panel.
-  const adminBtn = page.getByTestId('studio-ab-admin');
-  if (await adminBtn.count()) {
-    await adminBtn.click();
-    await expect(page.getByTestId('studio-admin-panel')).toBeVisible();
-    await shot(page, '04-workspace-admin-panel.png');
   }
 });

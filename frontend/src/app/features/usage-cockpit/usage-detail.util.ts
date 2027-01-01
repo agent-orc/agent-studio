@@ -21,7 +21,7 @@ import {
   stateWording,
   type UsageChipState,
 } from './usage-chip.util';
-import { LEDGER_SCOPE_KEYS, kvValueOf, routeSegmentOf } from '../../services/url-hash.util';
+import { ledgerHref, type UsageLedgerRange, type UsageLedgerScope } from '../../core/navigation/usage-ledger-hash';
 
 /**
  * Pure view models for the usage detail popover and sheet (HUC-S3,
@@ -43,6 +43,8 @@ export const UNKNOWN = 'Unknown';
 
 /** Section the detail opens at. Every other section stays reachable. */
 export type UsageDetailFocus = ({ kind: 'cli' } & UsageCliIdentity) | { kind: 'capacity' } | { kind: 'cost' };
+/** A footer usage entry asks the shell to open the usage detail on one section. */
+export interface UsageDetailRequest { section: 'cli' | 'cost' | 'details'; cliId: string | null; }
 
 export interface UsageCliIdentity {
   cliId: string;
@@ -69,6 +71,22 @@ export function usageCliName(cli: UsageCliIdentity, accounts: readonly UsageCliI
     return `${provider} · subscription ${label}${length < key.length ? '…' : ''}`;
   }
   return accounts.filter(account => sameText(account.cliId, cli.cliId)).length > 1 ? `${provider} · local` : provider;
+}
+
+/**
+ * Short footer names by `usageCliKey`: the provider alone, or numbered when it
+ * has several accounts. Numbers follow the account identity, never the order
+ * of the response, so they survive a refresh. The unkeyed account comes first.
+ */
+export function usageShortNames(accounts: readonly UsageCliIdentity[]): ReadonlyMap<string, string> {
+  const names = new Map<string, string>();
+  for (const account of accounts) {
+    const siblings = accounts.filter(other => sameText(other.cliId, account.cliId)).map(usageCliKey).sort();
+    const key = usageCliKey(account);
+    const provider = cliDisplayName(account.cliId);
+    names.set(key, siblings.length > 1 ? `${provider} ${siblings.indexOf(key) + 1}` : provider);
+  }
+  return names;
 }
 
 export interface UsageInstantView {
@@ -114,68 +132,17 @@ export function formatCountdown(iso: string | null | undefined, now: number): st
 // ---------------------------------------------------------- ledger links
 
 /** Re-export the registered hash keys for usage-detail callers. */
-export { LEDGER_SCOPE_KEYS } from '../../services/url-hash.util';
+export { LEDGER_SCOPE_KEYS } from '../../core/navigation/url-hash.util';
 
-export type UsageLedgerRange = 'today' | 'week';
-
-export interface UsageLedgerScope {
-  workspaceId: string;
-  range: UsageLedgerRange;
-  /** Local-calendar boundary as a UTC instant, inclusive. */
-  fromUtc: string;
-  /** Local-calendar boundary as a UTC instant, exclusive. */
-  toUtc: string;
-  /** `null` for the whole workspace; `unattributed` for the unattributed bucket. */
-  projectId?: string | null;
-  /** Workspace IANA zone the range was computed in. */
-  timeZone?: string | null;
-}
+/** Ledger hash codec; owned by core navigation so workspace settings can read it (F03). */
+export { ledgerHref } from '../../core/navigation/usage-ledger-hash';
+export type { UsageLedgerRange, UsageLedgerScope } from '../../core/navigation/usage-ledger-hash';
 
 /** Ledger project scope of the unattributed bucket. */
 export const UNATTRIBUTED_KEY = 'unattributed';
 
 /** CLI pages that already exist in the token-usage settings section. */
 const CLI_ACCOUNT_PAGES = new Set(['claude', 'codex']);
-
-/**
- * Hash link into the workspace token ledger of workspace settings. Key-value
- * segments preserve the workspace and the local-calendar range as UTC
- * instants. The ledger is workspace-wide, so the link always lands on the
- * workspace page and the settings rail highlights that page (AGT-3794-F14).
- */
-export function ledgerHref(scope: UsageLedgerScope): string {
-  const segments = [
-    `/workspace/settings/tokens`,
-    `${LEDGER_SCOPE_KEYS.workspace}=${encodeURIComponent(scope.workspaceId)}`,
-    `${LEDGER_SCOPE_KEYS.range}=${scope.range}`,
-    `${LEDGER_SCOPE_KEYS.from}=${encodeURIComponent(scope.fromUtc)}`,
-    `${LEDGER_SCOPE_KEYS.to}=${encodeURIComponent(scope.toUtc)}`,
-  ];
-  if (scope.timeZone) segments.push(`${LEDGER_SCOPE_KEYS.zone}=${encodeURIComponent(scope.timeZone)}`);
-  if (scope.projectId) segments.push(`${LEDGER_SCOPE_KEYS.project}=${encodeURIComponent(scope.projectId)}`);
-  return `#${segments.join('&')}`;
-}
-
-/** Reads a ledger scope from a hash; `null` unless workspace, range and both boundaries are present. */
-export function ledgerScopeFromHash(hash: string): UsageLedgerScope | null {
-  if (!routeSegmentOf(hash)?.startsWith('/workspace/settings/tokens')) return null;
-  const read = (key: string): string | null => {
-    const encoded = kvValueOf(hash, key);
-    if (encoded == null) return null;
-    try { return decodeURIComponent(encoded); } catch { return null; }
-  };
-  const workspaceId = read(LEDGER_SCOPE_KEYS.workspace);
-  const range = read(LEDGER_SCOPE_KEYS.range);
-  const fromUtc = read(LEDGER_SCOPE_KEYS.from);
-  const toUtc = read(LEDGER_SCOPE_KEYS.to);
-  if (!workspaceId || (range !== 'today' && range !== 'week') || !fromUtc || !toUtc) return null;
-  if (!Number.isFinite(Date.parse(fromUtc)) || !Number.isFinite(Date.parse(toUtc))) return null;
-  return {
-    workspaceId, range, fromUtc, toUtc,
-    projectId: read(LEDGER_SCOPE_KEYS.project),
-    timeZone: read(LEDGER_SCOPE_KEYS.zone),
-  };
-}
 
 /** The CLI account page (quota windows and burn) of the token-usage settings; `null` when none exists. */
 export function cliAccountHref(cliId: string): string | null {
@@ -458,8 +425,11 @@ function projectNameMap(cost: UsageCostProjection | null | undefined): Map<strin
   return new Map((cost?.projects ?? []).filter(p => p.projectId).map(p => [p.projectId!, p.name]));
 }
 
+const USD_DECIMAL = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 2 });
+
 function cents(value: number): number {
-  return Math.round(value * 100);
+  // Round the decimal amount before scaling. Multiplication can turn 1.005 into 100.49999999999999.
+  return Math.round(Number(USD_DECIMAL.format(value)) * 100);
 }
 
 function centsText(value: number): string {

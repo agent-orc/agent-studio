@@ -48,6 +48,19 @@ export interface InstanceRelease {
   components: Record<string, string>;
 }
 
+interface ProdPromotionView {
+  holdDecisionId: string | null;
+  held: boolean;
+  decisionId: string | null;
+  releaseId: string | null;
+  choice: string | null;
+  mode: string | null;
+  reason: string | null;
+  canManageHold: boolean;
+  expired: boolean;
+  rolloutOutcome?: string | null;
+}
+
 export interface InstanceDeployView {
   projectId: string;
   environmentId: string;
@@ -59,6 +72,7 @@ export interface InstanceDeployView {
   developCommit: string | null;
   factsComputedAtUtc: string | null;
   stalledAfterMinutes: number;
+  promotion?: ProdPromotionView | null;
 }
 
 export function shortCommit(sha: string | null | undefined): string {

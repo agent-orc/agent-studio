@@ -1,6 +1,11 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.CliHosting;
+using AgentStudio.TaskServer.Contracts;
+using CodingAgentRunner;
+using CodingAgentRunner.Abstractions;
+using CodingAgentRunner.Execution;
 
 namespace AgentStudio.Cli;
 
@@ -8,7 +13,9 @@ namespace AgentStudio.Cli;
 /// Stateless Codex equivalent of <see cref="ClaudeOneShot"/>. Pipeline steps
 /// use this adapter when their project override selects <c>cliType=codex</c>.
 /// Prompts are piped through stdin and the JSONL protocol is reduced to the
-/// final agent message plus the <c>turn.completed</c> usage frame.
+/// final agent message plus the <c>turn.completed</c> usage frame. Callers
+/// that set <see cref="CliOneShotRequest.OutputLineObserver"/> also receive
+/// each JSONL line while the process runs.
 /// </summary>
 public sealed class CodexOneShot : ICliOneShot
 {
@@ -46,39 +53,81 @@ public sealed class CodexOneShot : ICliOneShot
                 "Remote runner required: host Codex one-shot execution is disabled in the networked profile.",
                 requestedAt, DateTime.UtcNow);
         var timeout = request.Timeout ?? DefaultTimeout;
-        var executable = GenericCliExecutionService.ResolveExecutable(_configuration["CodexCli:Path"] ?? "codex");
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(timeout);
+
         using var capture = _modelCalls?.Start(request, request.Prompt, CliTypes.Codex);
         Process? process = null;
+        ProviderProcessLease? admission = null;
+        CliCleanContextLease? cleanContext = null;
         string? imageDirectory = null;
         try
         {
+            admission = await ProviderProcessAdmission.ForHost(
+                log: message => _logger.LogInformation("{Message}", message)).AcquireAsync(CliTypes.Codex,
+                request.RequiresHeavyProcess, reason => _logger.LogInformation("Codex capacity wait: {Reason}", reason), ct);
+            timeoutCts.CancelAfter(timeout);
             var imagePaths = MaterializeInlineImages(request.InlineImages, out imageDirectory);
-            var psi = BuildStartInfo(executable, request, imagePaths);
-            process = HostCliSpawnGuard.Start(psi, !SecurityProfiles.IsLocal(_configuration), CliTypes.Codex);
-            if (process == null)
-                return Record(request, CliOneShotResult.SpawnFailure("Process.Start returned null", requestedAt, DateTime.UtcNow));
+            var psi = BuildStartInfo(request, imagePaths);
+            if ((request.Lookup?.CodexHome ?? admission.SourceHome) is { } sourceHome)
+            {
+                if (request.RequiresHeavyProcess)
+                {
+                    var runner = new CliRunner(new CliOptions { CodexPath = psi.FileName });
+                    cleanContext = runner.Get(CliTypes.Codex).AcquireCleanContext(sourceHome);
+                    TaskCleanContextStore.BindCodexCredential(sourceHome, cleanContext.TempHome);
+                    foreach (var pair in cleanContext.EnvOverrides) psi.Environment[pair.Key] = pair.Value;
+                }
+                else psi.Environment["CODEX_HOME"] = sourceHome;
+            }
+            async Task<(int ExitCode, string Stdout, string Stderr)?> ExecuteAsync()
+            {
+                process = HostCliSpawnGuard.Start(psi, !SecurityProfiles.IsLocal(_configuration), CliTypes.Codex);
+                if (process == null)
+                    return null;
 
-            capture?.Started();
-            var stdoutTask = capture is null ? process.StandardOutput.ReadToEndAsync(timeoutCts.Token)
-                : capture.ReadOutputAsync(process.StandardOutput, timeoutCts.Token);
-            var stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
-            await process.StandardInput.WriteAsync(request.Prompt.AsMemory(), timeoutCts.Token).ConfigureAwait(false);
-            await process.StandardInput.FlushAsync(timeoutCts.Token).ConfigureAwait(false);
-            process.StandardInput.Close();
+                capture?.Started();
+                var observer = request.OutputLineObserver;
+                var stdoutTask = capture is not null
+                    ? capture.ReadOutputAsync(process.StandardOutput, timeoutCts.Token, onLine: observer)
+                    : observer is not null
+                        ? ModelInvocationCapture.ReadLinesAsync(process.StandardOutput, observer, timeoutCts.Token)
+                        : process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+                var stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
+                await process.StandardInput.WriteAsync(request.Prompt.AsMemory(), timeoutCts.Token).ConfigureAwait(false);
+                await process.StandardInput.FlushAsync(timeoutCts.Token).ConfigureAwait(false);
+                process.StandardInput.Close();
 
-            await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
-            var stdout = await stdoutTask.ConfigureAwait(false);
-            var stderr = await stderrTask.ConfigureAwait(false);
-            var result = ParseOutput(process.ExitCode, stdout, stderr, request.Model, requestedAt, DateTime.UtcNow,
-                _usageParser, _modelRegistry);
+                await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+                var stdout = await stdoutTask.ConfigureAwait(false);
+                var stderr = await stderrTask.ConfigureAwait(false);
+                return (process.ExitCode, stdout, stderr);
+            }
+
+            var mayRetry = true;
+            CliOneShotResult result;
+            while (true)
+            {
+                timeoutCts.Token.ThrowIfCancellationRequested();
+                var credential = request.Lookup?.CodexHome is null ? admission.CaptureCodexCredential() : null;
+                if (await ExecuteAsync() is not { } output)
+                    return Record(request, CliOneShotResult.SpawnFailure("Codex process startup returned no process", requestedAt, DateTime.UtcNow));
+                if (credential?.ShouldRetry(output.ExitCode, output.Stdout, output.Stderr, mayRetry,
+                        outcome => _logger.LogInformation("{Outcome}", outcome)) != true)
+                {
+                    result = ParseOutput(output.ExitCode, output.Stdout, output.Stderr, request.Model, requestedAt,
+                        DateTime.UtcNow, _usageParser, _modelRegistry);
+                    break;
+                }
+                mayRetry = false;
+                process?.Dispose();
+                process = null;
+            }
             if (!result.Ok)
             {
                 _logger.LogWarning(
-                    "codex_one_shot_failed source={Source} job={JobId} model={Model} exit={ExitCode} error={Error}",
-                    request.Source, request.JobId, request.Model, result.ExitCode, result.Error);
+                    "codex_one_shot_failed source={Source} job={JobId} model={Model} exit={ExitCode}",
+                    request.Source, request.JobId, request.Model, result.ExitCode);
             }
             else
             {
@@ -93,12 +142,14 @@ public sealed class CodexOneShot : ICliOneShot
         catch (OperationCanceledException)
         {
             capture?.Finish(ct.IsCancellationRequested ? "cancelled" : "failed");
-            var reason = !ct.IsCancellationRequested && timeoutCts.IsCancellationRequested
+            var timedOut = !ct.IsCancellationRequested && timeoutCts.IsCancellationRequested;
+            var reason = timedOut
                 ? $"timeout after {timeout.TotalSeconds:F0}s"
                 : "cancelled";
             AgentStudio.Diagnostics.CliKillAudit.Trace(process, "CodexOneShot timeout/cancel (entireProcessTree)");
             try { process?.Kill(entireProcessTree: true); } catch (Exception ex) { SilentCatch.Note(ex, "CodexOneShot: best-effort kill"); }
-            return Record(request, CliOneShotResult.SpawnFailure(reason, requestedAt, DateTime.UtcNow));
+            return Record(request, CliOneShotResult.SpawnFailure(reason, requestedAt, DateTime.UtcNow) with
+                { Cause = timedOut ? ProviderCallCauses.TimedOut : ProviderCallCauses.Stopped });
         }
         catch (Exception ex)
         {
@@ -112,9 +163,18 @@ public sealed class CodexOneShot : ICliOneShot
         }
         finally
         {
+            if (process is not null) await process.WaitForExitAsync(CancellationToken.None);
             process?.Dispose();
+            cleanContext?.Dispose();
+            admission?.Dispose();
             TryDeleteImageDirectory(imageDirectory);
         }
+    }
+
+    private ProcessStartInfo BuildStartInfo(CliOneShotRequest request, IReadOnlyList<string> imagePaths)
+    {
+        var executable = GenericCliExecutionService.ResolveExecutable(_configuration["CodexCli:Path"] ?? "codex");
+        return BuildStartInfo(executable, request, imagePaths);
     }
 
     internal static ProcessStartInfo BuildStartInfo(
@@ -137,9 +197,10 @@ public sealed class CodexOneShot : ICliOneShot
         };
         psi.ArgumentList.Add("exec");
         psi.ArgumentList.Add("--experimental-json");
-        if (string.Equals(request.Source, "orchestrator-chat", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(request.Source, "orchestrator-chat", StringComparison.OrdinalIgnoreCase)
+            || request.Source == AdHocUsageSources.ToneSample)
         {
-            // Chat is a read-only Q&A surface and may legitimately run from a
+            // Chat, also the tone samples of a member, is a read-only Q&A surface and may legitimately run from a
             // non-repository fallback directory. Git trust is not a useful
             // boundary here, while the default Codex gate rejects the turn
             // before the model can answer.
@@ -161,6 +222,9 @@ public sealed class CodexOneShot : ICliOneShot
             psi.ArgumentList.Add(imagePath);
         }
         psi.ArgumentList.Add("-");
+        // AGT-5165: an artifact chat turn runs in its scratch folder, the only writable place.
+        if (request.ArtifactScratch is { } scratch)
+            AgentStudio.TaskServer.Contracts.ChatArtifactSandbox.Narrow(CliTypes.Codex, psi.ArgumentList, scratch, psi.WorkingDirectory);
         return psi;
     }
 
@@ -174,7 +238,7 @@ public sealed class CodexOneShot : ICliOneShot
         directory = Path.Combine(Path.GetTempPath(), $"agent-studio-codex-images-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         var paths = new List<string>();
-        foreach (var image in images.Take(8))
+        foreach (var image in images.Take(VisualReviewEvidence.MaximumImages))
         {
             var bytes = Convert.FromBase64String(image.Base64);
             if (bytes.Length == 0 || bytes.Length > 10 * 1024 * 1024) continue;

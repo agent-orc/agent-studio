@@ -53,24 +53,24 @@ public sealed class MagazineStoreTests : IDisposable
     }
 
     [Fact]
-    public void Persona_and_role_ids_are_saved_while_legacy_authors_stay_readable()
+    public void TeamMember_and_role_ids_are_saved_while_legacy_authors_stay_readable()
     {
         var store = Store();
-        var first = store.Upsert(Project, "people", Article("one") with { Persona = "Aster" }, "agent:orchestrator", null).Article;
+        var first = store.Upsert(Project, "people", Article("one") with { TeamMember = "Aster" }, "agent:orchestrator", null).Article;
         var folder = Path.Combine(store.Root, "project-PROJ-002", "people");
         foreach (var file in new[] { Path.Combine(folder, MagazineStore.HeadFileName),
             Path.Combine(folder, MagazineStore.RevisionFolderName, "000001.json") })
         {
             var json = JsonNode.Parse(File.ReadAllText(file))!;
             if (json["authors"] is JsonArray authors)
-                foreach (var author in authors) { author!.AsObject().Remove("personaId"); author.AsObject().Remove("roleId"); }
+                foreach (var author in authors) { author!.AsObject().Remove("teamMemberId"); author.AsObject().Remove("roleId"); }
             if (json["author"] is JsonObject revisionAuthor)
-            { revisionAuthor.Remove("personaId"); revisionAuthor.Remove("roleId"); }
+            { revisionAuthor.Remove("teamMemberId"); revisionAuthor.Remove("roleId"); }
             json.AsObject().Remove("items");
             json.AsObject().Remove("leadImportance");
             File.WriteAllText(file, json.ToJsonString());
         }
-        Assert.Null(first.Author.PersonaId);
+        Assert.Null(first.Author.TeamMemberId);
         var legacy = store.Get(Project, "people")!;
         Assert.Null(legacy.Author.RoleId);
         Assert.Empty(legacy.Items);
@@ -79,13 +79,13 @@ public sealed class MagazineStoreTests : IDisposable
 
         var second = store.Upsert(Project, "people", Article("two") with
         {
-            Persona = "Aster", PersonaId = "persona-aster", RoleId = "editor",
+            TeamMember = "Aster", TeamMemberId = "team-member-aster", RoleId = "editor",
         }, "agent:orchestrator", first.Revision).Article;
 
-        Assert.Equal(("Aster", "persona-aster", "editor"),
-            (second.Author.Persona, second.Author.PersonaId, second.Author.RoleId));
+        Assert.Equal(("Aster", "team-member-aster", "editor"),
+            (second.Author.TeamMember, second.Author.TeamMemberId, second.Author.RoleId));
         Assert.Equal(2, second.Authors.Count);
-        Assert.Null(store.Get(Project, "people", 1)!.Author.PersonaId);
+        Assert.Null(store.Get(Project, "people", 1)!.Author.TeamMemberId);
         Assert.Equal("editor", store.Get(Project, "people")!.Author.RoleId);
     }
 

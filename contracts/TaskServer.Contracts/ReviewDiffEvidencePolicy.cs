@@ -23,6 +23,12 @@ public static class ReviewDiffEvidencePolicy
                         ["reviewer block lacked a complete review-material citation"]),
                 }
                 : verdict;
+        if (verdict.CitedPriorFinding is { } prior && ReviewFindingIdentity.CitesPriorFile(verdict.EvidenceChecked, prior))
+            return verdict with
+            {
+                Diagnosis = new DeliveryFailureDiagnosisResult(DeliveryFailureDiagnosis.Product, 1,
+                    ["reviewer confirmed an open defect in the delivery", verdict.EvidenceChecked!]),
+            };
         if (CitesChangedPath(verdict.EvidenceChecked, changedPaths))
             return verdict with
             {

@@ -22,6 +22,7 @@ public sealed class GitIndexRunSelectionGuardTests
         + @"\s*\.\s*First(?:OrDefault)?\s*\(\s*\)";
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RunCompleted_waiters_must_select_a_qualified_completion()
     {
         var root = CSharpSourceScanner.RepoRoot();

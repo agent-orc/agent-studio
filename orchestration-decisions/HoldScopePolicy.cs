@@ -2,9 +2,9 @@ using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.OrchestrationDecisions;
 
-/// <summary>Covering folders match the immediate directory. Suite areas include descendants.</summary>
+/// <summary>Covering folders match the immediate directory, never its subfolders.</summary>
 public sealed record RedTestHoldScope(IReadOnlyList<string> CoveringFolders, IReadOnlyList<string> Files,
-    IReadOnlyList<string> SuiteAreas);
+    bool Fallback = false);
 public sealed record RedTestHold(RedTestHoldScope Scope, string RepairCardId,
     string? AttributedRevertCardId = null, IReadOnlyList<string>? OwnerExemptCardIds = null);
 
@@ -15,50 +15,66 @@ public static class HoldScopePolicy
         => quarantines.Where(entry => entry.Kind == "held" && TestQuarantineLifecyclePolicy.Active(entry, now))
             .Select(entry =>
             {
-                var scope = Create(entry.TestFile ?? "", entry.CoveringFolders,
-                    entry.ConfirmedSuspectPaths, entry.SuiteAreas);
+                // The scope is derived again at every evaluation, so an entry stored with
+                // suite areas before AGT-5392 is held on the narrow fallback scope.
+                var scope = Create(entry.TestFile ?? "", entry.CoveringFolders, entry.ConfirmedSuspectPaths);
                 return new TestQuarantineHoldFact(entry.Id, entry.Test, entry.Card, scope.CoveringFolders,
-                    scope.Files.Where(path => path.Length > 0).ToArray(), scope.SuiteAreas, entry.ExpiresAtUtc,
-                    entry.AttributedRevertCardId, entry.OwnerExemptCardIds);
+                    scope.Files, [], entry.ExpiresAtUtc, entry.AttributedRevertCardId, entry.OwnerExemptCardIds)
+                    { FallbackScope = scope.Fallback };
             }).ToArray();
+
+    /// <summary>The active holds of a project state, with the awaited check its server projected on them.</summary>
+    public static IReadOnlyList<TestQuarantineHoldFact> ActiveHolds(PostMergeProjectState? state, DateTimeOffset now)
+        => state is null ? [] : ActiveHolds(state.Quarantines, now).Select(hold => hold with
+            { AwaitedCheck = state.Holds.FirstOrDefault(item => item.QuarantineId == hold.QuarantineId)?.AwaitedCheck }).ToArray();
 
     public static string? IntegrationBlock(IReadOnlyCollection<string> changedPaths,
         IReadOnlyList<TestQuarantineHoldFact> holds, string cardId, IReadOnlyList<string>? aliases = null)
     {
         foreach (var fact in holds)
         {
-            var hold = new RedTestHold(new(fact.CoveringFolders, fact.Files, fact.SuiteAreas),
+            var hold = new RedTestHold(new(fact.CoveringFolders, fact.Files),
                 fact.RepairCardId, fact.AttributedRevertCardId, fact.OwnerExemptCardIds);
             if ((aliases ?? []).Append(cardId).Any(id => MayIntegrate(changedPaths, [hold], id))) continue;
-            var path = changedPaths.First(path => Overlaps(path, hold.Scope));
-            var folder = fact.SuiteAreas.FirstOrDefault(area => area.Length == 0 || path == area || path.StartsWith(area + "/", StringComparison.Ordinal))
-                ?? fact.CoveringFolders.FirstOrDefault(folder => path.StartsWith(folder + "/", StringComparison.Ordinal))
-                ?? path;
-            return $"Quarantine {fact.QuarantineId}: {fact.Test} holds {(folder.Length == 0 ? "repository (suite area unavailable)" : folder)}; repair {fact.RepairCardId}.";
+            var path = Normalize(changedPaths.First(path => Overlaps(path, hold.Scope)));
+            var held = fact.Files.Contains(path, StringComparer.Ordinal) ? path : FolderOf(path);
+            return $"Quarantine {fact.QuarantineId}: {fact.Test} holds {(held.Length == 0 ? "repository root" : held)}; repair {fact.RepairCardId}."
+                + (fact.AwaitedCheck is { } check ? " " + check : "");
         }
         return null;
     }
 
     public static RedTestHoldScope Create(string testFile, IReadOnlyCollection<string> coveringFolders,
-        IReadOnlyCollection<string> confirmedSuspectPaths, IReadOnlyCollection<string> suiteAreas)
+        IReadOnlyCollection<string> confirmedSuspectPaths)
     {
         var folders = coveringFolders.Select(Normalize).Distinct(StringComparer.Ordinal).ToArray();
         var fallback = UsesSuiteAreaFallback(folders);
-        return new(fallback ? [] : folders,
-            confirmedSuspectPaths.Append(testFile).Select(Normalize).Distinct(StringComparer.Ordinal).ToArray(),
-            fallback ? suiteAreas.Select(Normalize).Distinct(StringComparer.Ordinal).ToArray() : []);
+        testFile = Normalize(testFile);
+        var files = confirmedSuspectPaths.Select(Normalize).Append(testFile)
+            .Where(path => path.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
+        if (!fallback) return new(folders, files);
+        return new(testFile.Length == 0 ? [] : [FolderOf(testFile)], files, Fallback: true);
     }
 
     /// <summary>
     /// RT-3: a test file that names no repository type, or types in more than
-    /// <see cref="RedTestTriageBounds.MaximumCoveringFolders"/> folders, is held on
-    /// its test project's area instead.
+    /// <see cref="RedTestTriageBounds.MaximumCoveringFolders"/> folders, has no clear
+    /// area. Since AGT-5392 such a hold covers only the test file, the folder of the
+    /// test file without its subfolders and the confirmed suspect paths; the area of
+    /// the whole test project no longer holds anything. The post-merge run still
+    /// covers every change, and the integration gate log records the fallback
+    /// quarantines that did not prove a passing delivery (<see cref="UnprovenByFallback"/>).
     /// </summary>
     public static bool UsesSuiteAreaFallback(IReadOnlyCollection<string> coveringFolders)
     {
         var distinct = coveringFolders.Select(Normalize).Distinct(StringComparer.Ordinal).Count();
         return distinct == 0 || distinct > RedTestTriageBounds.MaximumCoveringFolders;
     }
+
+    /// <summary>The quarantined tests of active fallback holds; a gate passed while they were quarantined did not prove the delivery.</summary>
+    public static IReadOnlyList<string> UnprovenByFallback(IReadOnlyList<TestQuarantineHoldFact> holds)
+        => holds.Where(hold => hold.FallbackScope).Select(hold => $"{hold.Test}@{hold.QuarantineId}")
+            .Distinct(StringComparer.Ordinal).ToArray();
 
     public static bool MayIntegrate(IReadOnlyCollection<string> changedPaths,
         IReadOnlyCollection<RedTestHold> holds, string cardId)
@@ -77,11 +93,14 @@ public static class HoldScopePolicy
     private static bool Overlaps(string path, RedTestHoldScope scope)
     {
         path = Normalize(path);
-        var slash = path.LastIndexOf('/');
-        var directory = slash < 0 ? "" : path[..slash];
         return scope.Files.Contains(path, StringComparer.Ordinal)
-            || scope.CoveringFolders.Contains(directory, StringComparer.Ordinal)
-            || scope.SuiteAreas.Any(area => area.Length == 0 || path == area || path.StartsWith(area + "/", StringComparison.Ordinal));
+            || scope.CoveringFolders.Contains(FolderOf(path), StringComparer.Ordinal);
+    }
+
+    private static string FolderOf(string path)
+    {
+        var slash = path.LastIndexOf('/');
+        return slash < 0 ? "" : path[..slash];
     }
 
     private static string Normalize(string path) => path.Replace('\\', '/').TrimEnd('/');

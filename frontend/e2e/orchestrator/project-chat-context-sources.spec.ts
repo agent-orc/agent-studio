@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { installOrchestratorChatBootstrap } from '../helpers/orchestrator-chat-bootstrap';
 import { setTheme } from '../helpers/theme';
+import { installStreamedTurnBridge } from '../helpers/streamed-chat-turns';
 
 const PROJECT = 'context-fixture';
 const RESULTS = resolve(process.env.JOB_RESULTS_DIR ?? resolve(process.cwd(), '..', 'results', 'AGT-2573'));
@@ -96,6 +97,7 @@ async function installContextFixtures(page: Page) {
     );
     await json(route, { project: PROJECT, reply: turns.at(-1) });
   });
+  await installStreamedTurnBridge(page);
   return captured;
 }
 

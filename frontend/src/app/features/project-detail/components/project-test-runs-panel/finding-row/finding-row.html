@@ -1,0 +1,59 @@
+@let row = item();
+<div class="line">
+  <button type="button" class="link name" (click)="history.emit()">{{ row.test }}</button>
+  <app-status-indicator [tone]="row.open ? 'warning' : 'success'" [label]="row.judgment" />
+</div>
+<div class="line meta">
+  {{ row.suite }} · {{ row.redCount }} red
+  <button type="button" class="link" (click)="check.emit()">Last failure {{ row.lastRed | date:'d MMM, HH:mm' }}</button>
+  <div class="strip" role="img" [attr.aria-label]="'Recent checks, oldest first: ' + row.recent.join(', ')">
+    @for (outcome of row.recent; track $index) {
+      <span [attr.data-result]="outcome" [appTooltip]="outcome">{{ outcome === 'passed' ? '✓' : outcome === 'failed' ? '×' : '·' }}</span>
+    }
+  </div>
+</div>
+@if (row.message) { <p class="message">{{ row.message }}</p> }
+<div class="line">
+  <span>Cause: {{ row.cause || 'Not recorded' }}</span>
+  <span>Who takes it: {{ row.takenBy || 'Unassigned' }}</span>
+  @if (row.card) {
+    <a [href]="'#/tasks/' + row.card" [appTooltip]="row.cardTitle || row.card">{{ row.card }}</a>
+  } @else { <span>No card</span> }
+</div>
+@if (row.mutedUntil) {
+  <p>Muted until {{ row.mutedUntil | date:'d MMM y, HH:mm' }}. This test still runs.</p>
+}
+@if (row.open && (write() || mute())) {
+  <div class="line actions">
+    @if (write()) {
+      @if (!row.takenBy) {
+        <button type="button" class="studio-button studio-button--secondary" [disabled]="!!pending()" [appPendingButton]="pending() === 'take'" pendingLabel="Taking…"
+                (click)="act('take')">Take it</button>
+      }
+      @if (draft() === null) {
+        <button type="button" class="studio-button studio-button--secondary" [disabled]="!!pending()" (click)="draft.set(row.cause || '')">Record the cause</button>
+      }
+      @if (!row.card) {
+        <button type="button" class="studio-button studio-button--secondary" [disabled]="!!pending()" [appPendingButton]="pending() === 'card'" pendingLabel="Creating card…"
+                (click)="act('card')">Create card</button>
+      }
+    }
+    @if (mute() && !row.mutedUntil) {
+      <button type="button" class="studio-button studio-button--ghost" [disabled]="!!pending() || !row.card"
+              [appPendingButton]="pending() === 'mute'" pendingLabel="Muting…"
+                (click)="act('mute')">Mute for a week</button>
+      @if (!row.card) { <small>Create a card first to mute this test.</small> }
+    }
+  </div>
+  @if (draft() !== null && write()) {
+    <label>Cause
+      <textarea [readOnly]="pending() === 'cause'" rows="3" maxlength="2000" [value]="draft()" (input)="draft.set($any($event.target).value)"></textarea>
+    </label>
+    <div class="line">
+      <button type="button" class="studio-button studio-button--primary" [disabled]="!draft()?.trim() || !!pending()" [appPendingButton]="pending() === 'cause'" pendingLabel="Saving…"
+                (click)="act('cause')">Save cause</button>
+      <button type="button" class="studio-button studio-button--ghost" [disabled]="!!pending()" (click)="draft.set(null)">Cancel</button>
+    </div>
+  }
+  @if (error()) { <p role="alert">{{ error() }}</p> }
+}

@@ -1,0 +1,56 @@
+<section class="minutes" data-testid="morning-round-minutes" [attr.aria-busy]="answers.sending()">
+  @switch (answers.state()) {
+    @case ('ready') {
+      <h2 #title class="minutes__title" tabindex="-1" data-testid="morning-round-minutes-title">{{ headline() }}</h2>
+      <p class="minutes__lead">{{ lead() }}</p>
+      @if (rows().length) {
+        <ul class="rows" aria-label="Decisions">
+          @for (entry of rows(); track entry.id) {
+            <li class="row" data-testid="morning-round-minutes-row" [attr.data-occurrence]="entry.id" [attr.data-result]="entry.row.result?.kind">
+              <img class="row__face" [src]="portraitOf(entry.stop.seat)" [alt]="seatLabel(entry.stop.seat)" width="44" height="44" />
+              <p class="row__question">{{ entry.title }}</p>
+              <div class="row__answer">
+                @if (entry.chosen) {
+                  <p class="row__chosen">{{ entry.chosen }}</p>
+                  @if (entry.consequence) { <p class="row__text">{{ entry.consequence }}</p> }
+                } @else {
+                  <p class="row__text">{{ entry.row.waiting ? 'No answer yet' : 'Already answered' }}</p>
+                }
+                @if (entry.message) { <p class="row__failure" data-testid="morning-round-failure">{{ entry.message }}</p> }
+              </div>
+              <div class="row__state">
+                @if (entry.state; as state) { <app-status-indicator testId="morning-round-result" [tone]="state.tone" [label]="state.label" [wrap]="true" /> }
+                @if (entry.action && !answers.sending()) {
+                  <a class="btn" [class.btn--ghost]="entry.action === 'Change'" data-testid="morning-round-change" [href]="entry.stop.href"
+                     [attr.aria-label]="entry.action + ': ' + entry.title" (click)="want(entry.row)">{{ entry.action }}</a>
+                }
+              </div>
+            </li>
+          }
+        </ul>
+      }
+      @if (confirming(); as waiting) {
+        <div #factor class="factor" role="group" tabindex="-1" aria-labelledby="morning-round-factor" data-testid="morning-round-factor">
+          <div>
+            <h3 class="factor__title" id="morning-round-factor">{{ confirmTitle() }}</h3>
+            <p>{{ titleOf(waiting) }} <strong>{{ chosenText(waiting) }}</strong></p>
+            @if (refused()) { <p class="factor__refused" role="alert">The confirmation did not cover this answer, so it was not sent. Please confirm again.</p> }
+          </div>
+          <app-owner-step-up class="touch-size" [purpose]="confirmTarget()" codeLabel="Confirm" inputTestId="morning-round-factor-code" (verified)="confirmed()" />
+        </div>
+      }
+      @if (canSend()) {
+        <div class="send">
+          <p class="row__text">Studio asks for your second factor after sending, one answer at a time, where an answer requires it.</p>
+          <button type="button" class="btn" [class.btn--primary]="!confirming()" data-testid="morning-round-send" [disabled]="!answers.toSend().length || answers.sending()"
+                  [appPendingButton]="answers.sending()" pendingLabel="Sending…" (click)="send()">{{ sendLabel() }}</button>
+        </div>
+      }
+    }
+    @case ('loading') { <p class="row__text" aria-busy="true">Loading the questions</p> }
+    @default {
+      <h2 class="minutes__title">The questions could not be read</h2>
+      <p><button type="button" class="btn" (click)="round.retry()">Try again</button></p>
+    }
+  }
+</section>

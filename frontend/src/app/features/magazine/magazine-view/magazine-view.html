@@ -79,7 +79,17 @@
         <h2>Sources</h2>
         @if (current.sources.length) {
           <ul>@for (source of current.sources; track source.kind + source.ref) {
-            <li>@if (sourceResolved(source)) { <button type="button" (click)="sourceLink(source)">{{ source.ref }}</button> } @else { {{ source.ref }} }<span>{{ source.kind }}</span></li>
+            @let record = source.kind === 'decision' ? decisionSources().get(source.ref) : null;
+            <li [class.magazine__decision-source]="record">
+              @if (record) {
+                <app-decision-summary [record]="record" />
+              } @else {
+                @if (sourceResolved(source)) {
+                  <button type="button" (click)="sourceLink(source)">{{ source.ref }}</button>
+                } @else { {{ source.ref }} }
+                <span>{{ source.kind }}</span>
+              }
+            </li>
           }</ul>
         } @else { <p>No sources cited.</p> }
       </section>
@@ -109,7 +119,7 @@
     }
     @if (busy()) { <sui-loading-surface kind="list" label="Loading articles…" /> }
     @else if (error()) { <p>Magazine could not be loaded.</p> }
-    @else if (!articles().length) { <div class="magazine__empty" data-testid="magazine-empty"><h2>No articles yet</h2><p>This magazine gathers living summaries and decisions. Agents and personas write and refresh its articles as work changes.</p></div> }
+    @else if (!articles().length) { <div class="magazine__empty" data-testid="magazine-empty"><h2>No articles yet</h2><p>This magazine gathers living summaries and decisions. Agents and team members write and refresh its articles as work changes.</p></div> }
     @else {
       <p class="magazine__scale magazine__list-scale">Lead importance is the highest finding score. Scores range from 0 to 100.</p>
       <div class="magazine__list" data-testid="magazine-list">

@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Text;
 using System.Text.RegularExpressions;
 using Porta.Pty;
@@ -48,17 +49,24 @@ public sealed class PtySession : IAsyncDisposable
 
     private readonly IPtyConnection _conn;
     private readonly StringBuilder _buffer = new();
+    private readonly TerminalScreen _screen;
     private readonly object _bufferLock = new();
     private readonly Task _readLoop;
+    private readonly TaskCompletionSource<int> _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal int? ExitCode => _exited.Task.IsCompletedSuccessfully ? _exited.Task.Result : null;
+    internal bool Ended => _readLoop.IsCompleted && ExitCode is not null;
     private readonly CancellationTokenSource _cts = new();
     private DateTime _lastByteAt = DateTime.UtcNow;
     private volatile bool _disposed;
 
     public int Pid => _conn.Pid;
 
-    private PtySession(IPtyConnection conn)
+    private PtySession(IPtyConnection conn, int cols, int rows)
     {
         _conn = conn;
+        _screen = new TerminalScreen(cols, rows);
+        conn.ProcessExited += (_, e) => _exited.TrySetResult(e.ExitCode);
+        if (conn.WaitForExit(0)) _exited.TrySetResult(conn.ExitCode);
         _readLoop = Task.Run(ReadLoopAsync);
     }
 
@@ -108,12 +116,14 @@ public sealed class PtySession : IAsyncDisposable
             Environment = env,
         };
         var conn = await PtyProvider.SpawnAsync(options, ct);
-        return new PtySession(conn);
+        return new PtySession(conn, cols, rows);
     }
 
     private async Task ReadLoopAsync()
     {
         var buf = new byte[8192];
+        var decoder = Encoding.UTF8.GetDecoder();
+        var chars = new char[Encoding.UTF8.GetMaxCharCount(buf.Length)];
         try
         {
             while (!_cts.IsCancellationRequested)
@@ -125,7 +135,9 @@ public sealed class PtySession : IAsyncDisposable
                 if (n <= 0) break;
                 lock (_bufferLock)
                 {
-                    AppendBounded(_buffer, Encoding.UTF8.GetString(buf, 0, n), MaxBufferChars);
+                    var decoded = decoder.GetChars(buf, 0, n, chars, 0);
+                    AppendBounded(_buffer, new string(chars, 0, decoded), MaxBufferChars);
+                    _screen.Write(chars.AsSpan(0, decoded));
                     _lastByteAt = DateTime.UtcNow;
                 }
             }
@@ -162,9 +174,12 @@ public sealed class PtySession : IAsyncDisposable
         while (DateTime.UtcNow < deadline)
         {
             ct.ThrowIfCancellationRequested();
+            // Observe reader completion before taking the final snapshot.
+            var ended = Ended;
             var snap = SnapshotStripped();
             var m = pattern.Match(snap);
             if (m.Success) return m;
+            if (ended) return null;
             await Task.Delay(100, ct);
         }
         return null;
@@ -202,6 +217,18 @@ public sealed class PtySession : IAsyncDisposable
         raw = OscRegex.Replace(raw, "");
         raw = EscRegex.Replace(raw, "");
         return raw;
+    }
+
+    /// <summary>What the terminal shows now. <see cref="ClearBuffer"/> does not change it.</summary>
+    internal string RenderedScreen()
+    {
+        lock (_bufferLock) return _screen.Render();
+    }
+
+    internal async Task AcceptClaudeFolderTrustAsync(CancellationToken ct)
+    {
+        if (await ClaudeFolderTrust.AcceptAsync(SnapshotRaw, ClearBuffer, SendKeysAsync, () => ExitCode, ct))
+            await WaitForIdleAsync(idleMs: 1500, timeoutMs: 6000, ct);
     }
 
     public void ClearBuffer()

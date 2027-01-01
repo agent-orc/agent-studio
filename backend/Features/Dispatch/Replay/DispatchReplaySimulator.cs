@@ -3,7 +3,7 @@ using AgentStudio.Runner;
 
 namespace AgentStudio.Dispatch;
 
-/// <summary>Offline event simulation. All persona admission decisions come from the decision library.</summary>
+/// <summary>Offline event simulation. All team member admission decisions come from the decision library.</summary>
 public static class DispatchReplaySimulator
 {
     public static DispatchReplayReport Run(DispatchReplayWave wave, DispatchReplayOptions options)
@@ -23,7 +23,7 @@ public static class DispatchReplaySimulator
         { WaveStart = wave.Start };
         report = report with { Limitations = report.Limitations.Concat(wave.Assumptions).ToArray() };
         var keys = wave.Cards.Select(card => card.Ready.Key).ToArray();
-        var raw = rows.Select(row => new DispatchReviewRaw(DispatchStrategies.Find(row.Strategy)!.Persona,
+        var raw = rows.Select(row => new DispatchReviewRaw(DispatchStrategies.Find(row.Strategy)!.TeamMember,
             row.Strategy, "replay", keys.Length, keys, new Dictionary<string, double?>
             {
                 ["conflicts"] = row.ConflictsPer100, ["tokens"] = row.RoundsPerCard,
@@ -34,7 +34,7 @@ public static class DispatchReplaySimulator
             wave.Start.AddHours(bound.Makespan), raw), DispatchWeightRevision.Default, []);
         foreach (var row in rows)
         {
-            var scored = projection.Personas.Single(persona => persona.Raw.Strategy == row.Strategy);
+            var scored = projection.TeamMembers.Single(teamMember => teamMember.Raw.Strategy == row.Strategy);
             row.Scores = scored.Scores.Where(pair => pair.Value.HasValue)
                 .ToDictionary(pair => pair.Key, pair => pair.Value!.Value);
             row.ValuePlain = scored.PlainValue;

@@ -1,0 +1,119 @@
+{
+  "estimatedAt": "2026-12-19",
+  "method": "prose 4 and JSON 3 characters per token; reasoning tokens assumed per thinking level; prices from TokenEconomy 0.3.9 valid on 2026-12-19",
+  "promptCharacters": 8684,
+  "promptTokens": 2678,
+  "platformOverheadTokens": 2500,
+  "perCardTokens": 43,
+  "outputCharacters": 2965,
+  "envelope": {
+    "inputTokens": 8000,
+    "outputTokens": 2500
+  },
+  "choices": [
+    {
+      "id": "luna-medium",
+      "model": "gpt-6-luna",
+      "thinking": "medium",
+      "priceSource": "TokenEconomy 0.3.9, valid from 2026-10-20",
+      "inputTokens": 5178,
+      "outputTokens": 848,
+      "reasoningTokens": 1000,
+      "totalTokens": 7026,
+      "usdPerReport": 0.00144,
+      "usdPerCandidate": {
+        "typical": 0.00288,
+        "max": 0.00433
+      },
+      "tokensPerCandidate": {
+        "typical": 14052,
+        "max": 21078
+      },
+      "withinEnvelope": true,
+      "large": {
+        "cards": 40,
+        "inputTokens": 6511,
+        "usdPerReport": 0.00158,
+        "withinEnvelope": true
+      }
+    },
+    {
+      "id": "sol-medium",
+      "model": "gpt-6-sol",
+      "thinking": "medium",
+      "priceSource": "TokenEconomy 0.3.9, valid from 2026-10-20",
+      "inputTokens": 5178,
+      "outputTokens": 848,
+      "reasoningTokens": 1000,
+      "totalTokens": 7026,
+      "usdPerReport": 0.02884,
+      "usdPerCandidate": {
+        "typical": 0.05767,
+        "max": 0.08651
+      },
+      "tokensPerCandidate": {
+        "typical": 14052,
+        "max": 21078
+      },
+      "withinEnvelope": true,
+      "large": {
+        "cards": 40,
+        "inputTokens": 6511,
+        "usdPerReport": 0.0315,
+        "withinEnvelope": true
+      }
+    },
+    {
+      "id": "haiku-low",
+      "model": "claude-haiku-5-5",
+      "thinking": "low",
+      "priceSource": "TokenEconomy 0.3.9, valid from its catalogue date; prompts above 100,000 tokens cost more",
+      "inputTokens": 5178,
+      "outputTokens": 848,
+      "reasoningTokens": 300,
+      "totalTokens": 6326,
+      "usdPerReport": 0.00109,
+      "usdPerCandidate": {
+        "typical": 0.00218,
+        "max": 0.00328
+      },
+      "tokensPerCandidate": {
+        "typical": 12652,
+        "max": 18978
+      },
+      "withinEnvelope": true,
+      "large": {
+        "cards": 40,
+        "inputTokens": 6511,
+        "usdPerReport": 0.00123,
+        "withinEnvelope": true
+      }
+    },
+    {
+      "id": "sonnet-medium",
+      "model": "claude-sonnet-5-5",
+      "thinking": "medium",
+      "priceSource": "TokenEconomy 0.3.9, valid from 2026-09-28",
+      "inputTokens": 5178,
+      "outputTokens": 848,
+      "reasoningTokens": 1000,
+      "totalTokens": 7026,
+      "usdPerReport": 0.02884,
+      "usdPerCandidate": {
+        "typical": 0.05767,
+        "max": 0.08651
+      },
+      "tokensPerCandidate": {
+        "typical": 14052,
+        "max": 21078
+      },
+      "withinEnvelope": true,
+      "large": {
+        "cards": 40,
+        "inputTokens": 6511,
+        "usdPerReport": 0.0315,
+        "withinEnvelope": true
+      }
+    }
+  ]
+}

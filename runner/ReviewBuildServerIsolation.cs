@@ -1,27 +1,9 @@
 namespace AgentRunner;
 
-/// <summary>
-/// Per-attempt build-server namespace for a fenced ReviewAttempt.
-///
-/// AGT-2831: the attempt workspace already roots every writable path under the
-/// attempt directory (<c>HOME</c>, <c>TMPDIR</c>, package caches), but the .NET
-/// build servers do not live under <c>TMPDIR</c> on Linux. Roslyn's
-/// <c>VBCSCompiler</c> listens on <c>/tmp/&lt;pipename&gt;</c>, where the pipe
-/// name is a hash of the compiler directory and the user name, and MSBuild's
-/// reusable worker nodes listen on <c>/tmp/MSBuild&lt;pid&gt;</c>. One host, one
-/// service account and one SDK therefore produce exactly one compiler server and
-/// one pool of reusable nodes no matter how many attempts run concurrently.
-///
-/// Those servers also outlive the attempt that started them: they inherit that
-/// attempt's working directory and keep it after the attempt root is deleted. A
-/// later attempt connects to the same socket, the server answers from a deleted
-/// tree, and the client blocks in a socket read - a <c>dotnet test</c> tree
-/// burning no CPU while it holds a review slot until the command budget expires.
-///
-/// The fix is to give every attempt its own, server-free build namespace rather
-/// than to share one: no reusable MSBuild nodes, no MSBuild server, no shared
-/// compilation. Compilation then happens in-process in the node that the attempt
-/// itself owns and dies with it.
+using AgentStudio.TaskServer.Contracts;
+
+/// <summary>Disables host-shared build servers in review environments.
+/// A command envelope enables its own named Roslyn server at launch.
 /// </summary>
 public static class ReviewBuildServerIsolation
 {
@@ -35,7 +17,7 @@ public static class ReviewBuildServerIsolation
     /// Read by MSBuild as a global property. <c>false</c> makes CoreCompile invoke
     /// <c>csc</c> directly instead of dispatching to the shared VBCSCompiler socket.
     /// </summary>
-    public const string DisableSharedCompilation = "UseSharedCompilation";
+    public const string DisableSharedCompilation = TestEnvelope.SharedCompilation;
 
     /// <summary>Attempt-local sink for MSBuild's debug and crash files.</summary>
     public const string MsBuildDebugPath = "MSBUILDDEBUGPATH";
@@ -67,6 +49,7 @@ public static class ReviewBuildServerIsolation
         IDictionary<string, string?> environment,
         string tempPath)
     {
+        environment.Remove(TestEnvelope.CompilationId);
         foreach (var (key, value) in Variables(tempPath)) environment[key] = value;
         return environment;
     }
@@ -79,5 +62,8 @@ public static class ReviewBuildServerIsolation
         => environment.TryGetValue(DisableNodeReuse, out var reuse) && reuse == "1"
            && environment.TryGetValue(DisableMsBuildServer, out var server) && server == "0"
            && environment.TryGetValue(DisableSharedCompilation, out var shared)
-           && string.Equals(shared, "false", StringComparison.OrdinalIgnoreCase);
+           && (string.Equals(shared, "false", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(shared, "true", StringComparison.OrdinalIgnoreCase)
+               && environment.TryGetValue(TestEnvelope.CompilationId, out var id)
+               && Guid.TryParseExact(id, "N", out _));
 }

@@ -1,233 +1,146 @@
 @use '../../../../../styles/mixins' as m;
 
 :host { display: block; }
+
 .ps-settings {
   display: flex;
   flex-direction: column;
-  gap: var(--studio-spacing-5);
+  gap: var(--studio-spacing-4);
 }
-.ps-settings__section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--studio-spacing-3);
-}
-/* Bounded quick-setup form. The accent tint is gone: Deck-Panel v1 keeps a
-   tinted surface for acute state, never for "important content". */
-.ps-settings__section--preview {
-  @include m.deck-panel;
-}
-.ps-settings__section-head {
-  display: flex;
-  flex-direction: column;
-  gap: var(--studio-spacing-1);
-}
-.ps-settings__section-title {
-  margin: 0;
-  font-size: var(--studio-compat-type-16);
-  font-weight: 600;
-  color: var(--studio-fg-strong);
-}
-.ps-settings__section-desc {
-  margin: 0;
-  color: var(--studio-fg-dim);
-  font-size: var(--studio-compat-type-12);
-  max-width: 64ch;
-}
-.ps-settings__cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: var(--studio-deck-panel-gap);
-}
-.ps-settings__execution-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: var(--studio-deck-panel-gap);
-  align-items: start;
-}
-.ps-settings__card {
-  @include m.deck-panel;
 
+.ps-settings__title {
+  margin: 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-compat-type-9);
+  font-weight: 600;
+}
+
+.ps-settings .ps-settings__note {
+  margin: 0;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+}
+
+// From 768 px the topics are tabs in the view bar of the shell.
+.ps-settings__topic-picker { display: none; }
+
+.ps-settings__content {
   display: flex;
   flex-direction: column;
-  gap: var(--studio-spacing-2);
-  color: var(--studio-fg);
-}
-.ps-settings__card--wiki-source {
-  border-color: var(--studio-wiki-source-card-border);
-  background: var(--studio-wiki-source-card-bg);
-  color: var(--studio-wiki-source-card-fg);
-}
-.ps-settings__card--wiki-source .ps-settings__card-desc { color: var(--studio-wiki-source-description-fg); }
-.ps-settings__card-head {
-  display: flex;
-  align-items: center;
-  gap: var(--studio-spacing-2);
-}
-.ps-settings__card-icon {
-  font-size: var(--studio-compat-type-39);
-  line-height: 1;
-}
-.ps-settings__card-title {
-  font-weight: 600;
-  color: var(--studio-fg-strong);
-  font-size: var(--studio-compat-type-8);
-}
-.ps-settings__badge {
-  margin-left: auto;
-  font-size: var(--studio-compat-type-15);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  padding: var(--studio-spacing-1) var(--studio-spacing-2);
-  border-radius: var(--studio-compat-radius-2);
-  border: 1px solid var(--studio-card-muted-border);
-  background: var(--studio-card-muted-bg);
-  color: var(--studio-fg-muted);
-}
-.ps-settings__card-desc {
+  gap: var(--studio-spacing-5);
+  min-width: 0;
   margin: 0;
-  color: var(--studio-fg-dim);
-  font-size: var(--studio-compat-type-12);
+  padding: 0;
+  border: 0;
 }
-.ps-settings__card-value {
-  display: flex;
+
+// A settings block that has nothing to show leaves no gap.
+.ps-settings__content > :empty { display: none; }
+
+.ps-settings__link-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: var(--studio-spacing-2);
+  gap: var(--studio-spacing-3);
+  padding: var(--studio-spacing-3) var(--studio-spacing-4);
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-md);
+  text-decoration: none;
+
+  & + & { border-top: 1px solid var(--studio-border); }
+  &:hover { background: var(--studio-bg-hover); }
+  &:first-child { border-radius: var(--studio-deck-panel-radius) var(--studio-deck-panel-radius) 0 0; }
+  &:last-child { border-radius: 0 0 var(--studio-deck-panel-radius) var(--studio-deck-panel-radius); }
+  &:only-child { border-radius: var(--studio-deck-panel-radius); }
+
+  &:focus-visible {
+    outline: 2px solid var(--studio-accent);
+    outline-offset: -2px;
+  }
+
+  app-studio-icon.ps-settings__arrow {
+    display: flex;
+    color: var(--studio-fg-muted);
+  }
+}
+
+/* Six basics and the missing step fit into one window without scrolling. */
+.ps-settings__link-row--compact { padding-block: var(--studio-spacing-2); }
+
+.ps-settings__checkout {
+  padding: var(--studio-spacing-3) var(--studio-spacing-4);
+
+  &[aria-current='location'] { background: var(--studio-nav-active-bg); }
+  &:focus { outline: none; }
+}
+
+.ps-settings__checkout + .ps-settings__link-row { border-top: 1px solid var(--studio-border); }
+
+.ps-settings__link-name {
+  color: var(--studio-fg-strong);
+  font-weight: 500;
+}
+
+.ps-settings .ps-settings__link-value {
+  color: var(--studio-fg-muted);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.ps-settings .ps-settings__link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--studio-accent-strong);
+  font: inherit;
+  font-size: var(--studio-font-size-sm);
+  text-decoration: underline;
+  cursor: pointer;
+
+  + .ps-settings__link { margin-left: var(--studio-spacing-3); }
+  &:hover { color: var(--studio-fg-strong); }
+
+  &:focus-visible {
+    outline: 2px solid var(--studio-accent);
+    outline-offset: 2px;
+  }
 }
 
 .ps-settings__caps {
+  margin: 0;
+  padding: 0;
   list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--studio-spacing-2);
-}
-.ps-settings__cap-cli {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--studio-spacing-2);
-}
-.ps-settings__cap-name {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--studio-spacing-1);
-  font-size: var(--studio-compat-type-7);
-  font-weight: 600;
-  color: var(--studio-fg);
-}
-.ps-settings__cap-windows {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--studio-spacing-2);
-}
-.ps-settings__cap-window {
-  font-size: var(--studio-compat-type-17);
-  color: var(--studio-fg-dim);
-  padding: var(--studio-spacing-1) var(--studio-spacing-2);
-  border-radius: var(--studio-compat-radius-7);
-  background: var(--studio-card-muted-bg);
-}
-.ps-settings__caps-empty {
-  margin: 0;
-  color: var(--studio-fg-muted);
-  font-size: var(--studio-compat-type-12);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
-.ps-settings__link {
-  align-self: flex-start;
-  background: transparent;
-  border: none;
-  padding: 0;
-  margin: 0;
-  color: var(--studio-accent, var(--studio-fg-strong));
-  cursor: pointer;
-  font: inherit;
-  font-size: var(--studio-compat-type-7);
-  text-decoration: underline;
-}
-.ps-settings__link:hover { color: var(--studio-fg-strong); }
+@media (width < 768px) {
+  .ps-settings__topic-picker {
+    display: grid;
+    gap: var(--studio-spacing-1);
+    color: var(--studio-fg-muted);
+    font-size: var(--studio-font-size-sm);
 
-/* AGT-1812: editable workspace-default orchestrator card */
-.ps-settings__badge--editable {
-  border-color: var(--studio-accent, var(--studio-border-strong));
-  color: var(--studio-accent, var(--studio-fg-strong));
+    select {
+      @include m.form-control;
+
+      width: 100%;
+    }
+  }
+
+  .ps-settings__link-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--studio-spacing-3);
+    row-gap: var(--studio-spacing-1);
+
+    app-studio-icon { grid-area: 1 / 2 / span 2; }
+  }
+
+  .ps-settings .ps-settings__link-value {
+    grid-column: 1;
+    text-align: left;
+  }
+
+  .ps-settings__caps { text-align: left; }
+  .ps-settings__link { align-self: flex-start; }
 }
-.ps-settings__orch-controls {
-  display: flex;
-  flex-direction: column;
-  gap: var(--studio-spacing-3);
-}
-.ps-settings__field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--studio-spacing-1);
-}
-.ps-settings__field-label {
-  font-size: var(--studio-compat-type-17);
-  font-weight: 600;
-  color: var(--studio-fg-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-}
-.ps-settings__card--wiki-source .ps-settings__field-label { color: var(--studio-wiki-source-label-fg); }
-.ps-settings__select {
-  font: inherit;
-  font-size: var(--studio-compat-type-26);
-  padding: var(--studio-spacing-1) var(--studio-spacing-2);
-  border-radius: var(--studio-compat-radius-7);
-  border: 1px solid var(--studio-card-muted-border);
-  background: var(--studio-card-muted-bg);
-  color: var(--studio-fg);
-}
-.ps-settings__select:disabled { opacity: 0.6; cursor: progress; }
-.ps-settings__select--wiki-source {
-  border-color: var(--studio-wiki-source-control-border);
-  background: var(--studio-wiki-source-control-bg);
-  color: var(--studio-wiki-source-control-fg);
-}
-.ps-settings__select--wiki-source:hover:not(:disabled) {
-  border-color: var(--studio-wiki-source-control-hover);
-}
-.ps-settings__select--wiki-source:focus-visible:not(:disabled) {
-  outline: 2px solid var(--studio-wiki-source-control-focus);
-  outline-offset: 1px;
-  border-color: var(--studio-wiki-source-control-focus);
-}
-.ps-settings__select--wiki-source:disabled {
-  opacity: 1;
-  border-color: var(--studio-wiki-source-disabled-border);
-  background: var(--studio-wiki-source-disabled-bg);
-  color: var(--studio-wiki-source-disabled-fg);
-  cursor: not-allowed;
-}
-.ps-settings__select--wiki-source option {
-  background: var(--studio-wiki-source-control-bg);
-  color: var(--studio-wiki-source-control-fg);
-}
-.ps-settings__error {
-  margin: 0;
-  color: var(--studio-danger, var(--studio-fg-strong));
-  font-size: var(--studio-compat-type-13);
-}
-.ps-settings__quota-wait-controls {
-  display: grid;
-  gap: var(--studio-spacing-3);
-}
-.ps-settings__number-field {
-  display: flex;
-  align-items: center;
-  gap: var(--studio-spacing-2);
-  color: var(--studio-fg-dim);
-  font-size: var(--studio-compat-type-12);
-}
-.ps-settings__number-field input {
-  width: 76px;
-  padding: var(--studio-spacing-1) var(--studio-spacing-2);
-  border: 1px solid var(--studio-card-muted-border);
-  border-radius: var(--studio-compat-radius-7);
-  background: var(--studio-card-muted-bg);
-  color: var(--studio-fg);
-  font: inherit;
-}
-.ps-settings__number-field input:disabled { opacity: 0.6; cursor: not-allowed; }

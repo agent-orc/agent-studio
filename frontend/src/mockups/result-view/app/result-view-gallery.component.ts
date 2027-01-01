@@ -15,7 +15,6 @@ function verdict(overrides: Partial<ProtocolVerdict> = {}): ProtocolVerdict {
     kind: 'ok',
     status: 'succeeded',
     signals: [],
-    emoji: '🟢',
     label: 'Success',
     detail: 'Last run completed successfully.',
     tooltip: 'from status.md Result line: Last run completed successfully.',
@@ -71,7 +70,7 @@ const CARDS: GalleryCard[] = [
       `# Status\n\n- Result: Blocked\n- Duration: 9 min\n- Files: 1\n- Tests: 3/8 passed\n\n## Overview\n- Problem: Migrate the runner to the new lease API.\n- Solution: Stopped at the lease-renewal race; needs a design decision.\n`,
       { taskType: 'feature' },
     ),
-    verdict: verdict({ kind: 'problem', status: 'failed', label: 'Blocked', emoji: '🔴', duration: '9 min' }),
+    verdict: verdict({ kind: 'problem', status: 'failed', label: 'Blocked', duration: '9 min' }),
   },
   {
     heading: 'feature - standard stacked layout',
@@ -122,7 +121,7 @@ const CARDS: GalleryCard[] = [
         ],
       },
     } as TaskDetail,
-    verdict: verdict({ kind: 'problem', status: 'failed', label: 'Pipeline failure', emoji: '🔴', duration: '49 min' }),
+    verdict: verdict({ kind: 'problem', status: 'failed', label: 'Pipeline failure', duration: '49 min' }),
   },
 ];
 

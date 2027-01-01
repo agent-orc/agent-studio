@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -45,6 +46,7 @@ public sealed class DecisionCardApplyTests : IDisposable
                     new ConceptImplementationTask
                     {
                         Title = "Release identity without lock file",
+                        Summary = "People summary: the release name comes from the manifest.",
                         PromptMarkdown = "Derive the release identity from the manifest instead of the lock file.",
                     },
                     new ConceptImplementationTask
@@ -209,9 +211,7 @@ public sealed class DecisionCardApplyTests : IDisposable
         Assert.Equal(DecisionApplyOutcomes.LinkedCards, entry.ApplyOutcome);
         Assert.Equal([impl.Key!], entry.AppliedTaskKeys);
         var record = ReadRecord(decisionKey);
-        Assert.Contains("- Applied: linked-cards", record);
-        Assert.Contains($"- Applied to: {impl.Key}", record);
-        Assert.Contains($"\"{impl.Key}\"", record); // receipt spawnedTaskKeys
+        Assert.Contains($"](/#/decisions/{decision.DecisionId})", record);
         Assert.Contains(h.ActivityFeed.Read(_watchPath),
             e => e.Summary == $"Decision applied: {decisionKey} updated {impl.Key}");
         Assert.Contains(new TimelineLog(NullLogger<TimelineLog>.Instance)
@@ -248,6 +248,40 @@ public sealed class DecisionCardApplyTests : IDisposable
         Assert.Contains("- Rationale: Use the manifest instead.", prompt);
         Assert.Equal(1, CountOf(prompt, $"## Decision {h.Scanner.FindJob(decisionId, _watchPath)!.Key}:"));
         Assert.Equal(TaskStates.Ready, h.Scanner.FindJob(implId, _watchPath)!.State);
+    }
+
+    [Fact]
+    public async Task An_own_answer_reaches_the_linked_card_and_a_later_choice_replaces_it()
+    {
+        var h = Build();
+        var implId = h.Mutations.CreateJob(new CreateTaskRequest
+        {
+            Title = "Stable release gate", WatchPath = _watchPath, TargetState = TaskStates.Preparation,
+            PromptMarkdown = "# Stable release gate\n\nImplement the release contract.\n",
+        })!;
+        var impl = h.Scanner.FindJob(implId, _watchPath)!;
+        var decisionId = h.Mutations.CreateJob(new CreateTaskRequest
+        {
+            Title = "Stable release contract", WatchPath = _watchPath, Kind = TaskKinds.Decision,
+            Decision = LockFileDecision(impl.Key!),
+        })!;
+
+        var own = await h.Decisions.DecideAsync(decisionId, _watchPath,
+            new DecideCardRequest { OwnAnswer = true, Rationale = "Ship both.\nDrop one in January." }, "alice");
+
+        Assert.Equal(DecisionApplyOutcomes.LinkedCards, own.Decision!.History[^1].ApplyOutcome);
+        Assert.Equal(TaskStates.Ready, h.Scanner.FindJob(implId, _watchPath)!.State);
+        var prompt = File.ReadAllText(Path.Combine(h.Scanner.FindJob(implId, _watchPath)!.FolderPath, "prompt.md"));
+        Assert.Contains("- Answer in the decider's own words:\n\n  > Ship both.\n  > Drop one in January.\n", prompt);
+        Assert.Contains("Plan the work from this answer; no listed option was chosen.", prompt);
+        Assert.DoesNotContain("Chosen option", prompt);
+
+        await h.Decisions.ReopenAsync(decisionId, _watchPath, new ReopenDecisionRequest { Note = "Changed" }, "alice");
+        await h.Decisions.DecideAsync(decisionId, _watchPath, new DecideCardRequest { OptionId = "a" }, "alice");
+
+        prompt = File.ReadAllText(Path.Combine(h.Scanner.FindJob(implId, _watchPath)!.FolderPath, "prompt.md"));
+        Assert.Contains("- Chosen option: a · Lock file", prompt);
+        Assert.DoesNotContain("Ship both.", prompt);
     }
 
     [Fact]
@@ -364,13 +398,14 @@ public sealed class DecisionCardApplyTests : IDisposable
         });
         Assert.Contains("Derive the release identity",
             File.ReadAllText(Path.Combine(created[0].FolderPath, "prompt.md")));
+        Assert.Equal("People summary: the release name comes from the manifest.", created[0].Summary);
+        Assert.Null(created[1].Summary);
         var ledger = AgentStudio.Pipeline.SpawnedTaskLedger.Read(
             h.Scanner.FindJob(decisionId, _watchPath)!.FolderPath);
         Assert.Equal(2, ledger.Count);
         Assert.All(ledger, row => Assert.StartsWith($"decision-apply:{decisionCard.Key}:", row.Reason));
         var record = ReadRecord(decisionCard.Key!);
-        Assert.Contains("- Applied: created-cards", record);
-        Assert.Contains($"- Applied to: {string.Join(", ", entry.AppliedTaskKeys)}", record);
+        Assert.Contains($"](/#/decisions/{entry.DecisionId})", record);
     }
 
     [Fact]
@@ -405,7 +440,8 @@ public sealed class DecisionCardApplyTests : IDisposable
         Assert.Equal(TaskStates.Completed, incomplete.State);
         Assert.Null(incomplete.Decision!.History[^1].ApplyOutcome);
         Assert.Equal(2, AgentStudio.Pipeline.SpawnedTaskLedger.Read(incomplete.FolderPath).Count);
-        Assert.Contains("- Applied: created-cards", ReadRecord(decisionKey));
+        var pointer = ReadRecord(decisionKey);
+        Assert.Contains($"](/#/decisions/{incomplete.Decision.DecisionId})", pointer);
 
         var retry = await h.Decisions.DecideAsync(decisionId, _watchPath,
             new DecideCardRequest { OptionId = "b", Rationale = "Use the manifest." }, "alice");
@@ -417,9 +453,8 @@ public sealed class DecisionCardApplyTests : IDisposable
         Assert.Equal(2, completed.History[^1].AppliedTaskKeys.Count);
         Assert.Equal(2, AgentStudio.Pipeline.SpawnedTaskLedger.Read(incomplete.FolderPath).Count);
         Assert.Equal(3, h.Scanner.ScanAllJobs().Count);
-        Assert.Contains("- Applied: created-cards", ReadRecord(decisionKey));
-        Assert.Contains($"- Applied to: {string.Join(", ", completed.History[^1].AppliedTaskKeys)}",
-            ReadRecord(decisionKey));
+        Assert.Equal(incomplete.Decision.DecisionId, completed.DecisionId);
+        Assert.Equal(pointer, ReadRecord(decisionKey));
     }
 
     [Fact]
@@ -570,9 +605,12 @@ public sealed class DecisionCardApplyTests : IDisposable
         Assert.Equal(MoveJobStatus.Failure, refused.Status);
     }
 
-    [Fact]
-    public async Task Decide_WhenLinkedCardMoveIsRefused_RecordsFailedApply_ThenSameChoiceFinishesTheMove()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Decide_WhenLinkedCardMoveIsRefused_RecordsFailedApply_ThenSameAnswerFinishesTheMove(bool ownAnswer)
     {
+        var answer = new DecideCardRequest { OptionId = ownAnswer ? null : "a", OwnAnswer = ownAnswer, Rationale = "Keep installs reproducible." };
         var h = Build();
         var implId = h.Mutations.CreateJob(new CreateTaskRequest
         {
@@ -596,8 +634,7 @@ public sealed class DecisionCardApplyTests : IDisposable
         h.Mutations.SetTaskReferences(implId,
             new TaskReferences { DependsOn = [new TaskDependencyReference(otherKey)] }, _watchPath);
 
-        Assert.Equal(DecisionCardStatus.Success, (await h.Decisions.DecideAsync(decisionId, _watchPath,
-            new DecideCardRequest { OptionId = "a", Rationale = "Keep installs reproducible." }, "alice")).Status);
+        Assert.Equal(DecisionCardStatus.Success, (await h.Decisions.DecideAsync(decisionId, _watchPath, answer, "alice")).Status);
 
         var held = h.Scanner.FindJob(implId, _watchPath)!;
         Assert.Equal(TaskStates.Preparation, held.State);
@@ -607,8 +644,10 @@ public sealed class DecisionCardApplyTests : IDisposable
 
         Assert.Equal(DecisionCardStatus.Success, (await h.Decisions.DecideAsync(otherId, _watchPath,
             new DecideCardRequest { OptionId = "a", Rationale = "Stable only." }, "alice")).Status);
-        var resumed = await h.Decisions.DecideAsync(decisionId, _watchPath,
-            new DecideCardRequest { OptionId = "a", Rationale = "Keep installs reproducible." }, "alice");
+        if (ownAnswer)
+            Assert.Equal(DecisionCardStatus.Conflict, (await h.Decisions.DecideAsync(decisionId, _watchPath,
+                answer with { Rationale = "Another text." }, "alice")).Status);
+        var resumed = await h.Decisions.DecideAsync(decisionId, _watchPath, answer, "alice");
 
         Assert.Equal(DecisionCardStatus.Success, resumed.Status);
         var moved = h.Scanner.FindJob(implId, _watchPath)!;
@@ -1089,7 +1128,7 @@ public sealed class DecisionCardApplyTests : IDisposable
         var apply = new DecisionApplyService(scanner, mutations, transitions, promotion,
             NullLogger<DecisionApplyService>.Instance);
         var decisions = new DecisionCardService(scanner, mutations, transitions, timeline,
-            NullLogger<DecisionCardService>.Instance, records, activityFeed, apply);
+            NullLogger<DecisionCardService>.Instance, records, activityFeed, new StudioDecisionStore(config, registry), apply);
         var requests = new DecisionCardRequests(scanner, mutations, NullLogger<DecisionCardRequests>.Instance);
         return new Harness(scanner, mutations, decisions, requests, promotion, states, activityFeed,
             clock => new DecisionReminderSweep(scanner, mutations, records, activityFeed, timeline,

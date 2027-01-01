@@ -1,5 +1,5 @@
 import type { CliType } from '../../../models/task.model';
-import type { RunnerProjectPreflight } from '../../../models/task.model';
+import type { HostCodingPause, RunnerProjectPreflight } from '../../../models/task.model';
 import type { HostReleaseDrift, HostReleaseIdentity } from './host-release-drift';
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 
@@ -42,6 +42,7 @@ export type HostActionKind =
   | 'pause-link'
   | 'resume-link'
   | 'drain'
+  | 'resume'
   | 'update-clis'
   | 'cancel-cli-update'
   | 'retire'
@@ -227,11 +228,13 @@ export interface RemoteHostCapabilityHealth {
   httpStatus?: number | null;
   request?: string | null;
   /** Typed provider condition. A ready transient state retains last-good admission. */
-  signal?: 'ok' | 'transient-auth-error' | 'rate-limited' | 'signed-out' | 'credentials-expiring' | 'binary-missing' | 'sign-in-expired' | 'interactive-sign-in-unsupported'
+  signal?: 'busy' | 'ok' | 'transient-auth-error' | 'rate-limited' | 'signed-out' | 'credentials-expiring' | 'binary-missing' | 'sign-in-expired' | 'interactive-sign-in-unsupported'
     | 'healthy' | 'indeterminate' | 'credential_invalid' | 'provider_incident' | 'quota_exhausted' | 'network_failure' | null;
   /** Negotiated credential-health-v2 fields. Older hosts omit them. */
   healthOutcome?: ProviderHealthOutcome | null;
   credentialHealth?: 'valid' | 'invalid' | 'unknown' | null;
+  placesInUse?: number | null;
+  placeLimit?: number | null;
   serviceAvailability?: 'available' | 'unavailable' | 'limited' | 'unknown' | null;
   /** Optional provider-reported credential expiry. Older runners omit it. */
   expiresAt?: string | null;
@@ -281,12 +284,14 @@ export interface ClaimLoadGate {
   sustainedSeconds: number;
   since: string | null;
   activeSlots: number;
-  /** AGT-4234: why a closed gate is closed; absent from older runners means load. */
-  reason?: 'load' | 'memory-available' | 'memory-pressure' | null;
+  /** AGT-4234: why a closed gate is closed; absent from older runners means load. An open gate has only `worker-throttled` (AGT-5623). */
+  reason?: 'load' | 'memory-available' | 'memory-pressure' | 'worker-throttled' | null;
   memoryAvailableBytes?: number | null;
   minimumMemoryAvailableBytes?: number | null;
   memoryPressureAvg10?: number | null;
   maximumMemoryPressureAvg10?: number | null;
+  /** AGT-5623: the worker, `<unit>/<cgroup>`, whose own memory limit explains the host's memory pressure. */
+  throttledWorker?: string | null;
 }
 
 export interface ReviewPlaneBudget {
@@ -507,6 +512,8 @@ export interface RemoteHost {
   lastReportAt?: string | null;
   activeTaskCount?: number;
   claimLoadGate?: ClaimLoadGate | null;
+  /** AGT-5478: no new coding work after failed environment preparations. */
+  codingPause?: HostCodingPause | null;
   oneShotClaimRoute?: OneShotClaimRouteCondition | null;
   availableSlots?: number;
   retireRequestedAt?: string | null;

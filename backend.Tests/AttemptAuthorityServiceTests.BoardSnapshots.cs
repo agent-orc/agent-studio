@@ -147,6 +147,27 @@ public sealed partial class AttemptAuthorityServiceTests
     }
 
     [Fact]
+    public void BranchRetentionVersionInvalidatesOnPublicationAfterFailedWrite()
+    {
+        var writer = new BoardSnapshotWriter();
+        var service = NewService(writer: writer);
+        var run = service.AcquireRun("AGT-1", "PROJ-1", null, "runner", "host", 120, "run").RunAttempt!;
+        var before = service.ReadBoardAuthoritySnapshot();
+        var renew = new AttemptWriteReference(run.AttemptId, run.LastFence, run.AuthorityEpoch, "renew");
+        writer.Fail = true;
+
+        Assert.Throws<IOException>(() => service.RenewRun(renew, "runner", 120));
+        Assert.Same(before, service.ReadBoardAuthoritySnapshot());
+
+        writer.Fail = false;
+        Assert.Equal(AttemptWriteStatus.Accepted, service.RenewRun(renew, "runner", 120).Status);
+        var after = service.ReadBoardAuthoritySnapshot();
+        Assert.True(after.BranchRetentionVersion > before.BranchRetentionVersion);
+        Assert.Equal(AttemptWriteStatus.Duplicate, service.RenewRun(renew, "runner", 120).Status);
+        Assert.Same(after, service.ReadBoardAuthoritySnapshot());
+    }
+
+    [Fact]
     public void BoardReviewSnapshot_tracks_committed_lease_changes_without_mutating_previous_reads()
     {
         var now = new DateTime(2026, 10, 4, 12, 0, 0, DateTimeKind.Utc);

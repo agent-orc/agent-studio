@@ -1,0 +1,21 @@
+@if (player.speaker(); as speaker) {
+  <article class="speaker" [attr.data-testid]="'round-speaker-' + speaker.member.roleId">
+    @if (portrait(); as source) {
+      <img class="speaker__face" data-testid="round-speaker-face" [src]="source" [style.--loudness]="loudness()"
+           width="160" height="160" [alt]="'Picture of ' + name()" (error)="missing.set(source)" />
+    }
+    <div class="speaker__who">
+      <h3 class="speaker__name" data-testid="round-speaker-name">{{ name() }}</h3>
+      @if (name() !== role().title) { <p class="speaker__role">{{ role().title }}</p> }
+    </div>
+    <div class="speaker__text" data-testid="round-speaker-text">
+      @for (part of earlier(); track $index) { <p class="speaker__earlier">{{ part.text }}</p> }
+      <p>@for (word of words(); track $index) {<span class="word" [class.word--now]="$index === marked()" [attr.data-now]="$index === marked() ? '' : null">{{ word.text }}</span>{{ ' ' }}}</p>
+    </div>
+    <div class="speaker__actions">
+      <!-- `aria-disabled` keeps the keyboard focus on a button that has just been used. -->
+      <button type="button" class="btn" data-testid="round-shorter" [attr.aria-disabled]="!speaker.canShorten" (click)="player.shorter()">Shorter</button>
+      <button type="button" class="btn" data-testid="round-more" [attr.aria-disabled]="!speaker.canExtend" (click)="player.more()">Tell me more</button>
+    </div>
+  </article>
+}

@@ -41,6 +41,9 @@ public sealed record BackupState(BackupRunRecord? LastRun, BackupRunRecord? Last
 public sealed class BackupCatalog(string directory)
 {
     public const string ArchiveSuffix = ".tar.gz.sbk";
+    internal const string IdPrefix = "studio-backup-";
+    internal const string IdDateFormat = "yyyyMMdd'T'HHmmss'Z'";
+    internal const int IdNonceBytes = 3;
     private const string StateFile = "backup-state.json";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
@@ -124,7 +127,16 @@ public sealed class BackupCatalog(string directory)
         if (System.IO.Directory.Exists(StagingDirectory)) System.IO.Directory.Delete(StagingDirectory, recursive: true);
         if (!System.IO.Directory.Exists(Directory)) return;
         foreach (var partial in System.IO.Directory.EnumerateFiles(Directory, "*" + ArchiveSuffix + ".partial"))
+        {
+            var id = Path.GetFileName(partial)[..^(ArchiveSuffix.Length + ".partial".Length)];
+            if (BackupAudit.ArchiveTarget(id) is not null && !File.Exists(ArchivePath(id)))
+            {
+                Delete(id);
+                foreach (var temporary in new[] { ChecksumPath(id) + ".tmp", RecordPath(id) + ".tmp" })
+                    if (File.Exists(temporary)) File.Delete(temporary);
+            }
             File.Delete(partial);
+        }
     }
 
     private static void WriteJson<T>(string path, T value)

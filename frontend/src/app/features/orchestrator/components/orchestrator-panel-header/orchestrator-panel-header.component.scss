@@ -170,3 +170,11 @@
     display: none;
   }
 }
+
+:host(.is-embedded) {
+  flex: 0 1 auto;
+}
+
+:host(.is-embedded) .panel-head__chats {
+  max-width: 100%;
+}

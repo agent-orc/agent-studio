@@ -1,0 +1,14 @@
+@if (targets().length) {
+  <div class="dkc" data-testid="decision-key-chips">
+    <span class="dkc__label">{{ label() }}</span>
+    <ul class="dkc__list">
+      @for (target of targets(); track target.id) {
+        <li>
+          <a class="dkc__key" [href]="'#/decisions/' + target.id" [appHoverInspector]="target"
+             data-testid="decision-key-chip" [attr.data-decision-key]="target.id"
+             (click)="$event.stopPropagation()">{{ target.id }}</a>
+        </li>
+      }
+    </ul>
+  </div>
+}

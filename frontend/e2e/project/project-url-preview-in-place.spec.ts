@@ -1,8 +1,10 @@
 import { expect, test } from '../fixtures/dev-backend';
+import type { Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { join, resolve } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { openProjectPage } from '../helpers/studio-nav';
 
 const PROJECT_NAME = 'Embed Demo';
 const PROJECT_ID = 'PROJ-995';
@@ -142,12 +144,8 @@ test('keeps start, settings, live output, and stop in the embed in both themes',
   await page.setViewportSize({ width: 1440, height: 900 });
   mkdirSync(shots, { recursive: true });
   await page.goto('/#');
-  const projectRow = page.getByTestId(`studio-explorer-project-${PROJECT_NAME}`);
-  await expect(projectRow).toBeVisible();
   await dismissDevErrorDialog(page);
-  const urlRow = page.getByTestId(`studio-explorer-project-url-${PROJECT_NAME}-${url.id}`);
-  if (!await urlRow.isVisible().catch(() => false)) await projectRow.click();
-  await urlRow.click();
+  await openEmbeddedPreview(page, url.id);
 
   const offline = page.getByTestId('url-preview-offline');
   const start = page.getByTestId('url-preview-start');
@@ -261,17 +259,20 @@ test('keeps start, settings, live output, and stop in the embed in both themes',
   profile = 'networked';
   processState = 'running';
   await page.reload();
-  const networkedProject = page.getByTestId(`studio-explorer-project-${PROJECT_NAME}`);
-  await expect(networkedProject).toBeVisible();
-  const networkedUrl = page.getByTestId(`studio-explorer-project-url-${PROJECT_NAME}-${url.id}`);
-  if (!await networkedUrl.isVisible().catch(() => false)) await networkedProject.click();
-  await networkedUrl.click();
+  await openEmbeddedPreview(page, url.id);
   const proxiedFrame = page.getByTestId('url-preview-frame');
   await expect(proxiedFrame).toHaveAttribute('src', `/api/projects/${PROJECT_ID}/urls/website/preview/`);
   await expect(proxiedFrame).not.toHaveAttribute('sandbox', /allow-same-origin/);
   await expect(page.getByTestId('url-preview-addr-input')).toBeDisabled();
   await proxiedFrame.screenshot({ path: join(shots, 'preview-networked-edge--mocked.png') });
 });
+
+/** Project page > Project URLs rail > the URL's embedded preview button. */
+async function openEmbeddedPreview(page: Page, urlId: string): Promise<void> {
+  await openProjectPage(page, PROJECT_NAME);
+  await page.getByTestId('project-shell-rail-project-urls').click();
+  await page.getByTestId(`project-urls-embed-${urlId}`).click();
+}
 
 function previewTask(key: string, state: string) {
   const id = key.toLowerCase();

@@ -55,7 +55,7 @@ public sealed partial class RemoteRunnerEndToEndTests
     public async Task Runner_drives_one_task_end_to_end_through_the_server_api()
     {
         SeedTask(TaskStates.Progress, TaskKey, "Remote runner smoke",
-            "Do the remote thing and stop.");
+            "Do the remote thing and stop.", publicKey: TaskKey);
         Assert.True(TaskJsonFile.UpdateField(
             Path.Combine(_watchPath, TaskStates.Progress, TaskKey),
             "requiresIntegration", false, NullLogger.Instance));
@@ -82,6 +82,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.Equal("Do the remote thing and stop.", prompt);
 
         // 1. Acquire the fenced lease → this runner may proceed, with a token.
+        StartInProgress(factory, TaskKey);
         var lease = await client.AcquireLeaseAsync(
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "claude"), ct);
         Assert.True(lease.Granted, $"lease not granted: {lease.Outcome} {lease.Message}");
@@ -222,7 +223,7 @@ public sealed partial class RemoteRunnerEndToEndTests
     public async Task Recognized_remote_task_done_uses_regular_runner_completion_not_external_completion()
     {
         const string resultSha = "589c462f589c462f589c462f589c462f589c462f";
-        SeedTask(TaskStates.Progress, TaskKey, "Remote done", "Make a trivial change.");
+        SeedTask(TaskStates.Progress, TaskKey, "Remote done", "Make a trivial change.", publicKey: TaskKey);
         File.Delete(Path.Combine(_watchPath, TaskStates.Progress, TaskKey, "status.md"));
 
         ReviewRepositoryCompatibilityFixture.Write(_watchPath, "futureCompletionField");
@@ -234,6 +235,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
 
+        StartInProgress(factory, TaskKey);
         var lease = await client.AcquireLeaseAsync(
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         Assert.True(lease.Granted);
@@ -368,7 +370,8 @@ public sealed partial class RemoteRunnerEndToEndTests
         ReviewRepositoryCompatibilityFixture.AssertRead(projection.CurrentReviewSubject.Plan!, "futureCompletionField");
         var duplicate = await client.CompleteRunAsync(completionRequest, ct);
         Assert.Equal(completion.ReviewAttemptId, duplicate!.ReviewAttemptId);
-        Assert.Equal("duplicate delivery", duplicate.Message);
+        // AGT-4545: a repeated completion is answered with the stored receipt.
+        Assert.Equal(JsonSerializer.Serialize(completion, ApiJson), JsonSerializer.Serialize(duplicate, ApiJson));
         var cardReceipt = JsonNode.Parse(File.ReadAllText(
             Path.Combine(_watchPath, TaskStates.AutoReview, TaskKey, "task.json")))!;
         var commandReceipts = cardReceipt["tokenSummary"]!["StatusCommandsByRun"]!.AsObject();
@@ -496,6 +499,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
         await client.RegisterAsync("Token Economy", "service", CancellationToken.None);
+        StartInProgress(factory, teKey, teWatchPath);
         var lease = await client.AcquireLeaseAsync(
             new RAcquire(teKey, RunnerId, "Token Economy", "hetzner-test", 4242, "codex"),
             CancellationToken.None);
@@ -662,7 +666,7 @@ public sealed partial class RemoteRunnerEndToEndTests
     public async Task Remote_result_finalization_exhaustion_is_typed_degraded_before_scaffold_fallback()
     {
         const string resultSha = "589c462f589c462f589c462f589c462f589c462f";
-        SeedTask(TaskStates.Progress, TaskKey, "Remote summary gap", "Make a trivial change.");
+        SeedTask(TaskStates.Progress, TaskKey, "Remote summary gap", "Make a trivial change.", publicKey: TaskKey);
         File.Delete(Path.Combine(_watchPath, TaskStates.Progress, TaskKey, "status.md"));
 
         var summaryOneShot = new StubSummaryOneShot(false);
@@ -671,6 +675,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
+        StartInProgress(factory, TaskKey);
         var lease = await client.AcquireLeaseAsync(
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         Assert.True(lease.Granted);
@@ -762,7 +767,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         // finished run was acknowledged as lost and requeued. A cancelled
         // summary must cost nothing but the summary.
         const string resultSha = "589c462f589c462f589c462f589c462f589c462f";
-        SeedTask(TaskStates.Progress, TaskKey, "Remote summary cancelled", "Make a trivial change.");
+        SeedTask(TaskStates.Progress, TaskKey, "Remote summary cancelled", "Make a trivial change.", publicKey: TaskKey);
         File.Delete(Path.Combine(_watchPath, TaskStates.Progress, TaskKey, "status.md"));
 
         var summaryOneShot = new CancellingSummaryOneShot(cancelledCalls: 3);
@@ -771,6 +776,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
+        StartInProgress(factory, TaskKey);
         var lease = await client.AcquireLeaseAsync(
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "claude"), ct);
         Assert.True(lease.Granted);
@@ -870,7 +876,7 @@ public sealed partial class RemoteRunnerEndToEndTests
     {
         const string resultSha = "589c462f589c462f589c462f589c462f589c462f";
         const string fenceBranch = "agent-studio/salvage/runner-e2e/AGT-RUNNER-E2E/run-1/fence-1/589c462f";
-        SeedTask(TaskStates.Progress, TaskKey, "Remote done without envelope", "Make a trivial change.");
+        SeedTask(TaskStates.Progress, TaskKey, "Remote done without envelope", "Make a trivial change.", publicKey: TaskKey);
 
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
@@ -878,6 +884,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         var ct = CancellationToken.None;
         await client.RegisterAsync(ProjectName, "service", ct);
 
+        StartInProgress(factory, TaskKey);
         var lease = await client.AcquireLeaseAsync(
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         Assert.True(lease.Granted);
@@ -954,13 +961,14 @@ public sealed partial class RemoteRunnerEndToEndTests
         const string resultSha = "589c462f589c462f589c462f589c462f589c462f";
         const string firstFence = "agent-studio/salvage/runner-e2e/AGT-RUNNER-E2E/run-1/fence-1/589c462f";
         const string secondFence = "agent-studio/salvage/runner-e2e/AGT-RUNNER-E2E/run-2/fence-2/589c462f";
-        SeedTask(TaskStates.Progress, TaskKey, "Repeated envelope failure", "Make a trivial change.");
+        SeedTask(TaskStates.Progress, TaskKey, "Repeated envelope failure", "Make a trivial change.", publicKey: TaskKey);
 
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
         await client.RegisterAsync(ProjectName, "service", CancellationToken.None);
 
+        StartInProgress(factory, TaskKey);
         var firstLease = await client.AcquireLeaseAsync(
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"),
             CancellationToken.None);
@@ -1000,6 +1008,7 @@ public sealed partial class RemoteRunnerEndToEndTests
             "release-after-first-envelope-failure"), CancellationToken.None);
         Assert.Equal("Released", release.Outcome);
 
+        StartInProgress(factory, TaskKey);
         var secondLease = await client.AcquireLeaseAsync(
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"),
             CancellationToken.None);

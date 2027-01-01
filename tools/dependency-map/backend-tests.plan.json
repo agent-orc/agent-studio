@@ -184,7 +184,7 @@
       "areas": [
         "Cli",
         "cli-hosting",
-        "Personas",
+        "TeamMembers",
         "Prompts",
         "Tokens",
         "Quota",
@@ -4401,9 +4401,9 @@
       "reason": "subject type AgentStudio.Dispatch.DispatchStore (Dispatch)"
     },
     {
-      "path": "backend.Tests/DispatcherPersonaTests.cs",
+      "path": "backend.Tests/DispatcherTeamMemberTests.cs",
       "project": "Orchestration",
-      "target": "backend.Tests/Orchestration/DispatcherPersonaTests.cs",
+      "target": "backend.Tests/Orchestration/DispatcherTeamMemberTests.cs",
       "area": "Dispatch",
       "score": 0.745,
       "lines": 185,
@@ -4845,10 +4845,10 @@
       "path": "backend.Tests/FleetOperatorTests.cs",
       "project": "Agents",
       "target": "backend.Tests/Agents/FleetOperatorTests.cs",
-      "area": "Personas",
+      "area": "TeamMembers",
       "score": 1,
       "lines": 174,
-      "reason": "Personas (Agents) has 100 % of feature-area references"
+      "reason": "Team members (Agents) has 100 % of feature-area references"
     },
     {
       "path": "backend.Tests/FleetPipelineScenarioTests.cs",
@@ -5727,10 +5727,10 @@
       "path": "backend.Tests/GuardianReviewTests.cs",
       "project": "Agents",
       "target": "backend.Tests/Agents/GuardianReviewTests.cs",
-      "area": "Personas",
+      "area": "TeamMembers",
       "score": 0.571,
       "lines": 240,
-      "reason": "subject type AgentStudio.Personas.GuardianReview (Personas)"
+      "reason": "subject type AgentStudio.TeamMembers.GuardianReview (Team members)"
     },
     {
       "path": "backend.Tests/HardHealthChecksTests.cs",
@@ -6033,10 +6033,10 @@
       "path": "backend.Tests/InstallationDutyTests.cs",
       "project": "Agents",
       "target": "backend.Tests/Agents/InstallationDutyTests.cs",
-      "area": "Personas",
+      "area": "TeamMembers",
       "score": 1,
       "lines": 141,
-      "reason": "Personas (Agents) has 100 % of feature-area references"
+      "reason": "Team members (Agents) has 100 % of feature-area references"
     },
     {
       "path": "backend.Tests/InstallationIssueTests.cs",
@@ -6051,19 +6051,19 @@
       "path": "backend.Tests/InstallationModelWatchTests.cs",
       "project": "Agents",
       "target": "backend.Tests/Agents/InstallationModelWatchTests.cs",
-      "area": "Personas",
+      "area": "TeamMembers",
       "score": 0.972,
       "lines": 94,
-      "reason": "subject type AgentStudio.Personas.InstallationModelWatch (Personas)"
+      "reason": "subject type AgentStudio.TeamMembers.InstallationModelWatch (Team members)"
     },
     {
       "path": "backend.Tests/InstallationOperationsDutyTests.cs",
       "project": "Agents",
       "target": "backend.Tests/Agents/InstallationOperationsDutyTests.cs",
-      "area": "Personas",
+      "area": "TeamMembers",
       "score": 0.806,
       "lines": 138,
-      "reason": "subject type AgentStudio.Personas.InstallationOperationsDuty (Personas)"
+      "reason": "subject type AgentStudio.TeamMembers.InstallationOperationsDuty (Team members)"
     },
     {
       "path": "backend.Tests/InstallationUpgradePolicyTests.cs",
@@ -7500,10 +7500,10 @@
       "path": "backend.Tests/OperatorDecisionBriefTests.cs",
       "project": "Agents",
       "target": "backend.Tests/Agents/OperatorDecisionBriefTests.cs",
-      "area": "Personas",
+      "area": "TeamMembers",
       "score": 0.985,
       "lines": 224,
-      "reason": "subject type AgentStudio.Personas.OperatorDecisionBrief (Personas)"
+      "reason": "subject type AgentStudio.TeamMembers.OperatorDecisionBrief (Team members)"
     },
     {
       "path": "backend.Tests/OperatorDecisionEndpointTests.cs",
@@ -7743,10 +7743,10 @@
       "path": "backend.Tests/OpsPostureTests.cs",
       "project": "Agents",
       "target": "backend.Tests/Agents/OpsPostureTests.cs",
-      "area": "Personas",
+      "area": "TeamMembers",
       "score": 1,
       "lines": 115,
-      "reason": "Personas (Agents) has 100 % of feature-area references"
+      "reason": "Team members (Agents) has 100 % of feature-area references"
     },
     {
       "path": "backend.Tests/OrchestrationEngineReadinessTests.cs",
@@ -8208,94 +8208,94 @@
       "reason": "Tasks (Tasks) has 100 % of feature-area references"
     },
     {
-      "path": "backend.Tests/PersonaActivationStoreTests.cs",
+      "path": "backend.Tests/TeamMemberActivationStoreTests.cs",
       "project": "Agents",
-      "target": "backend.Tests/Agents/PersonaActivationStoreTests.cs",
-      "area": "Personas",
+      "target": "backend.Tests/Agents/TeamMemberActivationStoreTests.cs",
+      "area": "TeamMembers",
       "score": 0.727,
       "lines": 482,
-      "reason": "subject type AgentStudio.Personas.PersonaActivationStore (Personas)"
+      "reason": "subject type AgentStudio.TeamMembers.TeamMemberActivationStore (Team members)"
     },
     {
-      "path": "backend.Tests/PersonaCatalogueTests.cs",
+      "path": "backend.Tests/TeamMemberCatalogueTests.cs",
       "project": "Agents",
-      "target": "backend.Tests/Agents/PersonaCatalogueTests.cs",
-      "area": "Personas",
+      "target": "backend.Tests/Agents/TeamMemberCatalogueTests.cs",
+      "area": "TeamMembers",
       "score": 1,
       "lines": 193,
-      "reason": "subject type AgentStudio.Personas.PersonaCatalogue (Personas)"
+      "reason": "subject type AgentStudio.TeamMembers.TeamMemberCatalogue (Team members)"
     },
     {
-      "path": "backend.Tests/PersonaEndpointsTests.cs",
+      "path": "backend.Tests/TeamMemberEndpointsTests.cs",
       "project": "Agents",
-      "target": "backend.Tests/Agents/PersonaEndpointsTests.cs",
-      "area": "Personas",
+      "target": "backend.Tests/Agents/TeamMemberEndpointsTests.cs",
+      "area": "TeamMembers",
       "score": 0.754,
       "lines": 1837,
-      "reason": "subject type AgentStudio.Personas.PersonaEndpoints (Personas)"
+      "reason": "subject type AgentStudio.TeamMembers.TeamMemberEndpoints (Team members)"
     },
     {
-      "path": "backend.Tests/PersonaManagerPolicyTests.cs",
+      "path": "backend.Tests/TeamMemberManagerPolicyTests.cs",
       "project": "Agents",
-      "target": "backend.Tests/Agents/PersonaManagerPolicyTests.cs",
-      "area": "Personas",
+      "target": "backend.Tests/Agents/TeamMemberManagerPolicyTests.cs",
+      "area": "TeamMembers",
       "score": 0.96,
       "lines": 112,
-      "reason": "subject type AgentStudio.Personas.PersonaManagerPolicy (Personas)"
+      "reason": "subject type AgentStudio.TeamMembers.TeamMemberManagerPolicy (Team members)"
     },
     {
-      "path": "backend.Tests/PersonaOccurrenceTests.cs",
+      "path": "backend.Tests/TeamMemberOccurrenceTests.cs",
       "project": "Agents",
-      "target": "backend.Tests/Agents/PersonaOccurrenceTests.cs",
-      "area": "Personas",
+      "target": "backend.Tests/Agents/TeamMemberOccurrenceTests.cs",
+      "area": "TeamMembers",
       "score": 0.973,
       "lines": 323,
-      "reason": "Personas (Agents) has 97 % of feature-area references"
+      "reason": "Team members (Agents) has 97 % of feature-area references"
     },
     {
-      "path": "backend.Tests/PersonaProposalLifecycleTests.cs",
+      "path": "backend.Tests/TeamMemberProposalLifecycleTests.cs",
       "project": "Agents",
-      "target": "backend.Tests/Agents/PersonaProposalLifecycleTests.cs",
-      "area": "Personas",
+      "target": "backend.Tests/Agents/TeamMemberProposalLifecycleTests.cs",
+      "area": "TeamMembers",
       "score": 0.667,
       "lines": 170,
-      "reason": "subject type AgentStudio.Personas.PersonaProposalLifecycle (Personas)"
+      "reason": "subject type AgentStudio.TeamMembers.TeamMemberProposalLifecycle (Team members)"
     },
     {
-      "path": "backend.Tests/PersonaResearchCardTests.cs",
+      "path": "backend.Tests/TeamMemberResearchCardTests.cs",
       "project": "Agents",
-      "target": "backend.Tests/Agents/PersonaResearchCardTests.cs",
-      "area": "Personas",
+      "target": "backend.Tests/Agents/TeamMemberResearchCardTests.cs",
+      "area": "TeamMembers",
       "score": 0.458,
       "lines": 150,
-      "reason": "subject type AgentStudio.Personas.PersonaResearchCard (Personas)"
+      "reason": "subject type AgentStudio.TeamMembers.TeamMemberResearchCard (Team members)"
     },
     {
-      "path": "backend.Tests/PersonaSchedulingTests.cs",
+      "path": "backend.Tests/TeamMemberSchedulingTests.cs",
       "project": "Agents",
-      "target": "backend.Tests/Agents/PersonaSchedulingTests.cs",
-      "area": "Personas",
+      "target": "backend.Tests/Agents/TeamMemberSchedulingTests.cs",
+      "area": "TeamMembers",
       "score": 0.979,
       "lines": 282,
-      "reason": "Personas (Agents) has 98 % of feature-area references"
+      "reason": "Team members (Agents) has 98 % of feature-area references"
     },
     {
-      "path": "backend.Tests/PersonaStatsProjectionTests.cs",
+      "path": "backend.Tests/TeamMemberStatsProjectionTests.cs",
       "project": "Agents",
-      "target": "backend.Tests/Agents/PersonaStatsProjectionTests.cs",
-      "area": "Personas",
+      "target": "backend.Tests/Agents/TeamMemberStatsProjectionTests.cs",
+      "area": "TeamMembers",
       "score": 1,
       "lines": 110,
-      "reason": "subject type AgentStudio.Personas.PersonaStatsProjection (Personas)"
+      "reason": "subject type AgentStudio.TeamMembers.TeamMemberStatsProjection (Team members)"
     },
     {
-      "path": "backend.Tests/PersonaValueTests.cs",
+      "path": "backend.Tests/TeamMemberValueTests.cs",
       "project": "Agents",
-      "target": "backend.Tests/Agents/PersonaValueTests.cs",
-      "area": "Personas",
+      "target": "backend.Tests/Agents/TeamMemberValueTests.cs",
+      "area": "TeamMembers",
       "score": 1,
       "lines": 127,
-      "reason": "Personas (Agents) has 100 % of feature-area references"
+      "reason": "Team members (Agents) has 100 % of feature-area references"
     },
     {
       "path": "backend.Tests/PhaseAwareWatchdogTests.cs",

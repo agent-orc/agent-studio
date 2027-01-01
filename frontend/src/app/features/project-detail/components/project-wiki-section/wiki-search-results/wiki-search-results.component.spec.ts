@@ -97,7 +97,7 @@ describe('WikiSearchResultsComponent', () => {
     expect(root.querySelector('[data-testid="wiki-search-count-ops"]')!.textContent!.trim()).toBe('1');
 
     // Groups follow the best score of their content; the root-level hit
-    // gathers under the synthetic "(Wurzel)" group because folder groups exist.
+    // gathers under the synthetic "(root)" group because folder groups exist.
     const order = [...tree.querySelectorAll('[data-testid^="wiki-search-group-"], [data-testid^="wiki-search-open-"]')]
       .map(node => node.getAttribute('data-testid'));
     expect(order).toEqual([
@@ -111,7 +111,7 @@ describe('WikiSearchResultsComponent', () => {
       'wiki-search-open-README.md',
     ]);
     const rootGroup = root.querySelector(`[data-testid="wiki-search-group-${WIKI_SEARCH_ROOT_GROUP_PATH}"]`)!;
-    expect(rootGroup.textContent).toContain('(Wurzel)');
+    expect(rootGroup.textContent).toContain('(root)');
     expect(root.querySelector(`[data-testid="wiki-search-count-${WIKI_SEARCH_ROOT_GROUP_PATH}"]`)!.textContent!.trim())
       .toBe('1');
     // The synthetic group tooltips as the wiki root, not as a real folder path.
@@ -217,7 +217,7 @@ describe('WikiSearchResultsComponent', () => {
 
     expect(root.querySelector('[data-testid="wiki-search-view-tree"]')!.getAttribute('aria-pressed'))
       .toBe('true');
-    expect(root.querySelector('[role="group"][aria-label="Darstellung der Suchtreffer"]')).toBeTruthy();
+    expect(root.querySelector('[role="group"][aria-label="Search results view"]')).toBeTruthy();
     expect(root.querySelector('[data-testid="wiki-search-view-list"]')!.getAttribute('aria-pressed')).toBe('false');
 
     root.querySelector<HTMLButtonElement>('[data-testid="wiki-search-view-list"]')!.click();

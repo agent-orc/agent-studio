@@ -1,0 +1,8 @@
+@use '../team-controls' as team;
+
+:host { display: grid; gap: var(--studio-spacing-2); min-width: 0; }
+.member-actions { @include team.actions; }
+.member-actions button { @include team.control; }
+.member-actions button:disabled { cursor: default; opacity: .5; }
+/* Capped so that a long message wraps here instead of moving the buttons below the name. */
+.member-error { max-width: 42ch; margin: 0; padding: var(--studio-spacing-2) var(--studio-spacing-3); border-radius: var(--studio-compat-radius-13); background: color-mix(in srgb, var(--studio-error) 10%, var(--studio-card-muted-bg)); color: var(--studio-text-primary); overflow-wrap: anywhere; }

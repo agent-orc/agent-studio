@@ -1,4 +1,4 @@
-import { routeSegmentOf } from '../../../services/url-hash.util';
+import { routeSegmentOf } from '../../../core/navigation/url-hash.util';
 import type { OperatorTier } from './standing-grant.model';
 
 /**
@@ -12,6 +12,19 @@ export type OperatorApprovalState = 'pending' | 'approved' | 'rejected' | 'used'
 /** The Owner's confirmation level an operator request waits at (AGT-4747); a click request needs no step-up. */
 export type OperatorConfirmationLevel = 'free' | 'click' | 'second-factor';
 export type InstructionSource = 'owner-chat' | 'card' | 'repository-file' | 'web-page' | 'log' | 'unstated';
+
+/**
+ * An approval in plain words (AGT-5467). The server writes it from the bound
+ * request and never from text of the agent.
+ */
+interface OperatorApprovalExplanation {
+  sentence: string;
+  effect: string;
+  /** A complete text, such as "Can be undone: yes, by moving the card back." */
+  undo: string;
+  /** What the person cannot see of the request, or null when all of it is shown. */
+  contentNotice: string | null;
+}
 
 export interface OperatorApproval {
   id: string;
@@ -45,6 +58,14 @@ export interface OperatorApproval {
   cancelReason: string | null;
   /** Missing from a server before AGT-4747; such a request is decided with a second factor. */
   level?: OperatorConfirmationLevel;
+  explanation: OperatorApprovalExplanation;
+}
+
+const APPROVAL_OCCURRENCE = 'operator-approval.pending|';
+
+/** The approval behind an attention item, or null when the item is something else. */
+export function approvalIdFromOccurrence(occurrenceId: string): string | null {
+  return occurrenceId.startsWith(APPROVAL_OCCURRENCE) ? occurrenceId.slice(APPROVAL_OCCURRENCE.length) : null;
 }
 
 /** One request of a bulk decision (`POST /api/auth/iam/operator-approvals/decide`): decided, or refused with its reason. */
@@ -100,6 +121,15 @@ export function isUntrustedSource(source: InstructionSource): boolean {
 
 export function approvalStateLabel(state: OperatorApprovalState): string {
   return STATE_LABELS[state] ?? state;
+}
+
+/** What the person confirms before a decision; every place that decides an approval shows the same sentence. */
+export function approvalDecisionSentence(targets: readonly OperatorApproval[], decision: 'approve' | 'reject'): string {
+  const verb = decision === 'approve' ? 'approve' : 'deny';
+  const titles = targets.map(approval => approval.operationTitle).join(', ');
+  return targets.length === 1
+    ? `You confirm: ${verb} ${titles} for ${targets[0].principalName ?? targets[0].principalId}: ${targets[0].explanation.sentence}.`
+    : `You confirm: ${verb} these ${targets.length} requests: ${titles}.`;
 }
 
 /** Pending requests first, oldest first so the next to expire leads; then decided ones, newest first. */

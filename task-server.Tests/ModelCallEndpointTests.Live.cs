@@ -11,13 +11,8 @@ using Xunit;
 
 namespace TaskServer.Tests;
 
-public sealed partial class ModelCallEndpointTests
+public sealed partial class ModelCallLiveEndpointTests : ModelCallEndpointTestBase
 {
-    private const string RunnerId = "ledger-runner";
-    private const string HostId = "ledger-host";
-    private const string InstanceId = "ledger-host:1";
-    private const string Ingress = "/api/v1/runners/" + RunnerId + "/model-calls/codex";
-
     [Fact]
     public async Task Codex_ingress_replays_after_restart_and_accepts_only_the_recorded_claim()
     {
@@ -194,8 +189,9 @@ public sealed partial class ModelCallEndpointTests
         var codexHome = Path.Combine(directory.Path, "codex");
         Directory.CreateDirectory(work);
         Directory.CreateDirectory(codexHome);
-        var seed = Environment.GetEnvironmentVariable("CODEX_HOME")
-            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+        // CODEX_HOME holds stand-in sign-ins in a test host, so the operator names the real folder.
+        var seed = Environment.GetEnvironmentVariable("STUDIO_CODEX_LEDGER_HOME");
+        Assert.False(string.IsNullOrWhiteSpace(seed), "Set STUDIO_CODEX_LEDGER_HOME to a signed-in Codex folder.");
         File.CreateSymbolicLink(Path.Combine(codexHome, "auth.json"), Path.Combine(seed, "auth.json"));
 
         const string promptMarker = "LEDGER_PRIVATE_PROMPT_FIXTURE";
@@ -270,7 +266,16 @@ public sealed partial class ModelCallEndpointTests
                 }));
     }
 
-    private static async Task<(ClaimResponse Claim, string Token, string Other)> SeedLiveClaimAsync(TaskServerStore store)
+}
+
+public abstract partial class ModelCallEndpointTestBase
+{
+    private protected const string RunnerId = "ledger-runner";
+    private protected const string HostId = "ledger-host";
+    private protected const string InstanceId = "ledger-host:1";
+    private protected const string Ingress = "/api/v1/runners/" + RunnerId + "/model-calls/codex";
+
+    private protected static async Task<(ClaimResponse Claim, string Token, string Other)> SeedLiveClaimAsync(TaskServerStore store)
     {
         var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Ledger"), "test", default);
         var project = await store.CreateProjectAsync(new CreateProjectRequest(workspace.WorkspaceId, "Ledger", "AGT"), "test", default);
@@ -292,15 +297,15 @@ public sealed partial class ModelCallEndpointTests
         return (claim, credential, other.ProjectId);
     }
 
-    private static CodexCallLaunch Manifest(ClaimResponse claim, long at) =>
+    private protected static CodexCallLaunch Manifest(ClaimResponse claim, long at) =>
         new(new string('e', 64), claim.Task!.ProjectId, claim.Run!.RunId, claim.Lease!.LeaseId,
             claim.Lease.InstanceId, HostId, claim.Lease.Fence, at, "0.166.0", new string('f', 64));
 
-    private static CodexCallEvent Response(int sequence, long at, char id) =>
+    private protected static CodexCallEvent Response(int sequence, long at, char id) =>
         new(sequence, new string(id, 64), new string(id, 64), new string('c', 64), at,
             "work", "work-item", "gpt-6.2-sol", "high", 100, 60, 10, 2);
 
-    private static async Task<CodexCallAck> SendAsync(HttpClient runner, CodexCallBatch batch)
+    private protected static async Task<CodexCallAck> SendAsync(HttpClient runner, CodexCallBatch batch)
     {
         using var result = await runner.PostAsJsonAsync(Ingress, batch);
         result.EnsureSuccessStatusCode();

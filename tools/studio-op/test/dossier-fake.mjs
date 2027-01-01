@@ -28,7 +28,7 @@ export function dossierRoutes(seed = []) {
 
   const view = dossier => ({
     id: dossier.id, key: dossier.key, title: dossier.title, summary: dossier.summary, status: dossier.status, valid: dossier.valid ?? true,
-    kind: dossier.kind, state: dossier.state, column: columnOf(dossier.kind, dossier.state, dossier.status), tags: dossier.tags,
+    kind: dossier.kind, kindLabel: KIND_MAP.kinds.find(item => item.id === dossier.kind)?.label ?? null, state: dossier.state, column: columnOf(dossier.kind, dossier.state, dossier.status), tags: dossier.tags,
     entryPath: `docs/${dossier.id}/${dossier.entryFormat === 'markdown' ? 'index.md' : 'index.html'}`, entryFormat: dossier.entryFormat,
     updatedAtUtc: '2026-12-07T10:00:00Z', lifecycleHistory: dossier.history, documentation: dossier.documentation,
     decisionEntries: dossier.decisionEntries,
@@ -58,6 +58,19 @@ export function dossierRoutes(seed = []) {
       const dossier = dossiers.get(`${decodeURIComponent(read[1])}/${decodeURIComponent(read[2])}`);
       if (!dossier) return send(404, { errorCode: 'not-found', error: `No Dossier ${decodeURIComponent(read[2])}.` }), true;
       return send(200, { dossier: view(dossier), revision: dossier.revision, page: query.page === 'true' ? dossier.page : null }), true;
+    }
+    if (method === 'DELETE' && read) {
+      // CH-8: only a Draft is deleted, and only at the revision the caller read.
+      const id = decodeURIComponent(read[2]);
+      const dossier = dossiers.get(`${decodeURIComponent(read[1])}/${id}`);
+      if (!query.expectedRevision) return refuse(send, 428, 'revision-required', 'Send the Dossier revision.'), true;
+      if (!dossier) return refuse(send, 404, 'not-found', `No writable Dossier ${id}.`, { id }), true;
+      if (query.expectedRevision !== dossier.revision)
+        return refuse(send, 409, 'stale-revision', 'The Dossier changed since this revision.', { id, revision: dossier.revision }), true;
+      if (columnOf(dossier.kind, dossier.state, dossier.status) !== 'draft')
+        return refuse(send, 409, 'not-draft', `${dossier.key} ${id} is no longer a Draft; archive it with a move instead.`, { id }), true;
+      dossiers.delete(`${dossier.project}/${id}`);
+      return send(200, { ...answer(dossier), status: 'deleted', revision: null }), true;
     }
     const create = path.match(/^\/api\/projects\/([^/]+)\/dossiers$/);
     if (method === 'POST' && create) {

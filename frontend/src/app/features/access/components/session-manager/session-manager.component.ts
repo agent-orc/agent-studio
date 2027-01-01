@@ -1,10 +1,12 @@
+import { ConfirmingDevicesService } from '../../services/confirming-devices.service';
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { DatePipe } from '@angular/common';
-import { stepUpErrorCode, stepUpMessage } from '../../../../services/step-up-error';
+import { needsStepUp, stepUpMessage } from '../../../../services/step-up-error';
 import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, input, signal } from '@angular/core';
 import { DomSanitizer } from '@angular/platform-browser';
 import { firstValueFrom } from 'rxjs';
 import { AuthService, type AuthSessionSummary } from '../../../../services/auth.service';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../../models/step-up.model';
 import { createPasskey } from '../../../../services/webauthn';
 import { totpProvisioningUri, totpQrDataUrl } from '../../../../services/totp-provisioning';
 
@@ -18,10 +20,13 @@ import { totpProvisioningUri, totpQrDataUrl } from '../../../../services/totp-pr
 })
 export class SessionManagerComponent implements OnInit, OnDestroy {
   private readonly auth = inject(AuthService);
+  readonly devices = inject(ConfirmingDevicesService, { optional: true });
   private readonly sanitizer = inject(DomSanitizer);
   readonly userId = input<string | null>(null);
   readonly recoveryMode = input(false);
   readonly watchNotices = input(false);
+  /** False when another control (the desktop account menu) opens the panel. */
+  readonly showToggle = input(true);
   readonly open = signal(false);
   readonly busy = signal(false);
   readonly error = signal('');
@@ -38,6 +43,25 @@ export class SessionManagerComponent implements OnInit, OnDestroy {
   readonly pendingEnrollment = signal<'totp' | 'passkey' | null>(null);
   readonly enrollmentAuthorized = signal(false);
   readonly pendingRevocation = signal<{ id?: string } | null>(null);
+  /** The revocation or factor setup the dialog names and confirms. */
+  readonly revocation = computed<StepUpTarget | null>(() => {
+    const pending = this.pendingRevocation();
+    if (!pending) return null;
+    const session = this.sessions().find(entry => this.sessionId(entry) === pending.id);
+    return {
+      ...this.auth.revocationRequest(this.userId(), pending.id), action: STEP_UP_ACTIONS.sessionRevoke,
+      sentence: pending.id ? `You confirm: revoke the session on ${session?.device || 'an unknown device'}.`
+        : 'You confirm: revoke all other sessions of this user.',
+    };
+  });
+  readonly enrollment = computed<StepUpTarget | null>(() => {
+    const kind = this.pendingEnrollment();
+    return kind && {
+      ...this.auth.enrollmentRequest(kind),
+      action: kind === 'totp' ? STEP_UP_ACTIONS.authenticatorAdd : STEP_UP_ACTIONS.passkeyAdd,
+      sentence: `You confirm: add ${kind === 'totp' ? 'an authenticator' : 'a passkey'} to your account.`,
+    };
+  });
   private readonly noticed = new Set<string>();
   private poll: ReturnType<typeof setInterval> | null = null;
 
@@ -55,7 +79,10 @@ export class SessionManagerComponent implements OnInit, OnDestroy {
 
   async toggle(): Promise<void> {
     this.open.update(value => !value);
-    if (this.open()) await this.load();
+    if (this.open()) {
+      if (!this.userId()) void this.devices?.load();
+      await this.load();
+    } else this.devices?.pending.set(null);
   }
 
   async load(): Promise<void> {
@@ -108,6 +135,12 @@ export class SessionManagerComponent implements OnInit, OnDestroy {
 
   sessionId(session: AuthSessionSummary): string { return session.id ?? session.sessionId ?? ''; }
 
+  async completeConfirmedEnrollment(kind: 'totp' | 'passkey'): Promise<void> {
+    this.open.set(true);
+    this.pendingEnrollment.set(kind);
+    await this.confirmEnrollmentStepUp();
+  }
+
   async requestEnrollment(kind: 'totp' | 'passkey'): Promise<void> {
     if (this.auth.status()?.user?.hasFactor && !this.auth.status()?.recoveryEnrollmentAllowed
         && !this.enrollmentAuthorized()) {
@@ -139,7 +172,7 @@ export class SessionManagerComponent implements OnInit, OnDestroy {
     }
     catch (error) {
       if (this.stepUpExpired(error)) { this.pendingEnrollment.set('totp'); this.enrollmentAuthorized.set(false); }
-      this.error.set(this.stepUpExpired(error) ? 'Verify your current factor again.' : 'Authenticator setup could not start.');
+      this.error.set(this.stepUpExpired(error) ? 'Verify your current factor again.' : stepUpMessage(error, 'Authenticator setup could not start.'));
     }
     finally { this.busy.set(false); }
   }
@@ -179,12 +212,12 @@ export class SessionManagerComponent implements OnInit, OnDestroy {
     } catch (error) {
       if (this.stepUpExpired(error)) { this.pendingEnrollment.set('passkey'); this.enrollmentAuthorized.set(false); }
       this.error.set(this.stepUpExpired(error) ? 'Verify your current factor again.'
-        : error instanceof Error ? error.message : 'Passkey setup failed.');
+        : stepUpMessage(error, error instanceof Error ? error.message : 'Passkey setup failed.'));
     }
     finally { this.busy.set(false); }
   }
 
   private stepUpExpired(error: unknown): boolean {
-    return stepUpErrorCode(error) === 'step-up-required';
+    return needsStepUp(error);
   }
 }

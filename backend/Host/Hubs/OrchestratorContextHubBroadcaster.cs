@@ -5,7 +5,8 @@ namespace AgentStudio.Host;
 /// <summary>
 /// Publishes central Task Server context-store changes over the existing
 /// TaskHub connection. The context store remains authoritative; this event is
-/// only a refresh hint for connected Studio clients.
+/// only a refresh hint for connected Studio clients. Streamed chat turns also
+/// publish their step and text events here.
 /// </summary>
 public sealed class OrchestratorContextHubBroadcaster(
     IHubContext<TaskHub> hub,
@@ -42,6 +43,32 @@ public sealed class OrchestratorContextHubBroadcaster(
                 exception,
                 "TaskHub context refresh broadcast failed for {ContextKey}",
                 contextKey);
+        }
+    }
+
+    /// <summary>
+    /// Publishes one streamed chat turn event (CH-1) to the project's group.
+    /// The turn's in-memory event log stays authoritative; a client that
+    /// missed events replays them from the events route by sequence number.
+    /// </summary>
+    public async Task ChatTurnEventAsync(
+        string projectName,
+        AgentStudio.Runner.OrchestratorChatTurnEvent turnEvent,
+        CancellationToken ct)
+    {
+        try
+        {
+            await hub.Clients
+                .Group(TaskHub.ProjectGroup(projectName, projects))
+                .SendAsync("orchestratorChatTurnEvent", turnEvent, ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning(
+                exception,
+                "TaskHub chat turn event broadcast failed for {ContextKey} turn {TurnId} seq {Seq}",
+                turnEvent.ContextKey, turnEvent.TurnId, turnEvent.Seq);
         }
     }
 }

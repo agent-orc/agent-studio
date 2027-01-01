@@ -1,0 +1,106 @@
+# Compose service operations-agent. It has no health endpoint, so it carries
+# no HTTP probe; the kubelet restarts it when the process exits, as Compose's
+# restart policy does.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: operations-agent
+  annotations:
+    agent-studio/compose-services: operations-agent
+  labels:
+    app.kubernetes.io/name: operations-agent
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: operations-agent
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: operations-agent
+        agent-studio/data-volume: studio-data
+    spec:
+      serviceAccountName: agent-studio
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1654
+        runAsGroup: 1654
+        fsGroup: 1654
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  agent-studio/data-volume: studio-data
+      initContainers:
+        # Compose starts the agent after operations-bootstrap completed; here
+        # it waits for the agent token that the bootstrap writes.
+        - name: wait-for-credentials
+          image: ghcr.io/agent-orc/agent-operations-agent@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          command:
+            - sh
+            - -c
+            - until test -s /volume/operations/agent-secret/token; do echo 'waiting for the Operations bootstrap'; sleep 2; done
+          securityContext: &hardened
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          volumeMounts:
+            - name: studio-data
+              mountPath: /volume
+              readOnly: true
+      containers:
+        - name: operations-agent
+          image: ghcr.io/agent-orc/agent-operations-agent@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          env:
+            - name: OPERATIONS_URL
+              value: http://operations-server:5081
+            - name: OPERATIONS_ALLOW_PRIVATE_HTTP
+              value: "true"
+            - name: OPERATIONS_TOKEN_FILE
+              value: /run/operations/agent/token
+            - name: OPERATIONS_AGENT_ID
+              value: container-agent
+            - name: OPERATIONS_SPOOL_DIRECTORY
+              value: /var/lib/operations-agent/spool
+          securityContext: *hardened
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          volumeMounts:
+            - name: studio-data
+              subPath: operations/agent-data
+              mountPath: /var/lib/operations-agent
+            - name: studio-data
+              subPath: operations/agent-secret
+              mountPath: /run/operations/agent
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: studio-data
+          persistentVolumeClaim:
+            claimName: studio-data
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

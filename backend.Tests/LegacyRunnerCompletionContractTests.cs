@@ -350,8 +350,11 @@ public sealed class LegacyRunnerCompletionContractTests : IDisposable
                     new(Contract.CapabilityProtocol.RepositoryAccess, "source"),
                     new(Contract.CapabilityProtocol.Disk, "foundation"),
                     new(Contract.CapabilityProtocol.TaskServerConnectivity, "foundation"),
-                    new(Contract.CapabilityProtocol.CliExecution("claude"), "cli-execution", "ready"),
+                    new(Contract.CapabilityProtocol.CliExecution("claude"), "cli-execution", "ready",
+                        Version: Contract.ClaudeCliRelease.MinimumVersionForModel(Contract.ClaudeCliRelease.Opus56)),
                     new(Contract.CapabilityProtocol.ProviderAuthentication("claude"), "provider-auth", "ready"),
+                    new(Contract.CapabilityProtocol.ModelAcceptance("claude", Contract.ClaudeCliRelease.Opus56),
+                        "model-acceptance", "ready"),
                 ]),
             ct)).EnsureSuccessStatusCode();
     }
@@ -413,6 +416,7 @@ public sealed class LegacyRunnerCompletionContractTests : IDisposable
             .WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Test");
+                builder.WithoutAutomaticCheckout();
                 builder.ConfigureTestServices(services =>
                 {
                     // These requests own claim and completion state. Background
@@ -423,6 +427,7 @@ public sealed class LegacyRunnerCompletionContractTests : IDisposable
                     configuration.AddInMemoryCollection(new Dictionary<string, string?>
                     {
                         ["TaskRepository"] = _workspace,
+                        [AgentStudio.Cli.DemoQuotaSnapshots.ModeKey] = AgentStudio.Cli.DemoQuotaSnapshots.EmptyFixtureMode,
                         ["WatchPaths:0:Name"] = ProjectName,
                         ["WatchPaths:0:Path"] = _watchPath,
                         ["WatchPaths:0:RootPath"] = _watchPath,

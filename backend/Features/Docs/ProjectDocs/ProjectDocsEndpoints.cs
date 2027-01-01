@@ -113,8 +113,10 @@ public static class ProjectDocsEndpoints
         // Shared workspace-wide/project-scoped queue. Project filtering is a
         // query because both UI variants intentionally consume the identical
         // projection and ordering policy. Scoped network users only receive
-        // projects assigned to their account.
-        app.MapGet("/api/workbenches", (string? project, HttpContext context,
+        // projects assigned to their account. view=brief answers the small list
+        // of the phone view (AGT-5396) and view=index the references and counts
+        // every desktop page needs (AGT-5641); any other value keeps the full answer.
+        app.MapGet("/api/workbenches", (string? project, string? view, HttpContext context,
             WorkbenchCatalogueService workbenches,
             ProjectDocsService docs,
             AgentStudio.Registry.ProjectRegistry projects) =>
@@ -133,11 +135,16 @@ public static class ProjectDocsEndpoints
                     .Where(name => ProjectAccessAuthorization.Allows(human.User, name, projects))
                     .ToList();
             }
-            return Results.Ok(docs.GetWikiWorkbenchOverview(names, requested));
+            return view switch
+            {
+                "brief" => Results.Ok(docs.GetWikiWorkbenchBrief(names)),
+                "index" => Results.Ok(WorkbenchIndexResponse.From(docs.GetWikiWorkbenchOverview(names, requested))),
+                _ => Results.Ok(docs.GetWikiWorkbenchOverview(names, requested)),
+            };
         });
 
         app.MapGet("/api/projects/{projectName}/workbenches/{id}", (string projectName, string id, ProjectDocsService docs, DossierCardsService cards, WorkbenchRevisionRoundService revisions,
-            WorkbenchPromotionService promotions) =>
+            WorkbenchPromotionService promotions, DecisionCardStartService cardStarts, DecisionProgressService decisionProgress) =>
         {
             var item = docs.GetWikiWorkbenchCatalogue(projectName, includeHistory: true)?.Items
                 .FirstOrDefault(candidate => candidate.Id == id);
@@ -150,7 +157,7 @@ public static class ProjectDocsEndpoints
                 {
                     // The refreshed catalogue item carries the documentation
                     // projection of the same membership as the card list.
-                    Workbench = item ?? document.Workbench,
+                    Workbench = decisionProgress.Describe(projectName, cardStarts.Describe(projectName, item ?? document.Workbench)),
                     Cards = cards.List(projectName, document.Workbench),
                     RevisionCard = revisions.Target(projectName, document.Workbench.SourceTaskKeys),
                     RevisionRound = revisions.SettledRound(projectName, document),
@@ -158,6 +165,30 @@ public static class ProjectDocsEndpoints
                     States = DocumentLifecycleMap.StatesFor((item ?? document.Workbench).Kind),
                 });
         });
+
+        // AGT-5027: the HTML previews of a delivered Dossier for the Concept tab.
+        // The list names every .html file below the Dossier folder; the file
+        // route serves one file below it (and the styles, scripts and images it
+        // loads by relative path) with a sandbox policy, so agent-written HTML
+        // never runs with the Studio origin, framed or in a tab of its own.
+        app.MapGet("/api/projects/{projectName}/workbenches/{id}/previews",
+            (string projectName, string id, ProjectDocsService docs) =>
+            {
+                var previews = docs.ListWikiWorkbenchPreviews(projectName, id);
+                return previews == null
+                    ? Results.NotFound(new { error = "Dossier is not available in the selected Wiki source." })
+                    : Results.Ok(previews);
+            });
+
+        app.MapGet("/api/projects/{projectName}/workbenches/{id}/previews/{**relPath}",
+            (string projectName, string id, string relPath, HttpResponse response, ProjectDocsService docs) =>
+            {
+                var path = docs.ResolveWikiWorkbenchPreview(projectName, id, relPath);
+                if (path == null)
+                    return Results.NotFound(new { error = "File not found below the Dossier folder or path rejected" });
+                WorkbenchPreviewFiles.ApplyHeaders(response.Headers);
+                return Results.File(path, WorkbenchPreviewFiles.ContentTypeOf(path));
+            });
 
         app.MapGet("/api/projects/{projectName}/workbenches/{key}/references",
             (string projectName, string key, WorkbenchCatalogueService workbenches) =>
@@ -221,8 +252,12 @@ public static class ProjectDocsEndpoints
         app.MapPost("/api/projects/{projectName}/workbenches/{id}/decisions/confirm",
             async (string projectName, string id, ConfirmWorkbenchDecisionRequest body,
                 WorkbenchDecisionService decisions, ProjectDocsService docs,
-                WorkbenchRevisionRoundService revisions, CancellationToken ct) =>
+                WorkbenchRevisionRoundService revisions, DecisionCardStartService cardStarts,
+                HttpContext context, CancellationToken ct) =>
             {
+                // Saved answers start the cards that the chosen options name (AGT-5556).
+                if (body.Outcome == "record-only")
+                    return WorkbenchDecisionHttpResult(await cardStarts.ConfirmAsync(projectName, id, body, context, ct));
                 WorkbenchRevisionCard? card = null;
                 if (body.Outcome == "rework" && body.Confirmed)
                 {
@@ -257,11 +292,7 @@ public static class ProjectDocsEndpoints
         app.MapPost("/api/projects/{projectName}/workbenches/{id}/document",
             (string projectName, string id, DocumentWorkbenchRequest body,
                 WorkbenchLifecycleService lifecycle, ProjectDocsService docs) =>
-            {
-                var result = lifecycle.Document(projectName, id, body);
-                if (result.Success) docs.InvalidateWikiContent(projectName);
-                return WorkbenchLifecycleHttpResult(result);
-            });
+                DocumentWorkbench(projectName, id, body, lifecycle, docs));
 
         // The hand-set state of record (Owner decisions E2 and E14): a state of
         // the document's kind with a one-line reason. The system status of the
@@ -288,8 +319,8 @@ public static class ProjectDocsEndpoints
                 return DocumentStateHttpResult(result);
             });
 
-        // Replace-all write of the owner persona and the contributor personas,
-        // validated against the persona catalogue (Owner decision E8).
+        // Replace-all write of the owner team member and the contributor team members,
+        // validated against the team member catalogue (Owner decision E8).
         app.MapPut("/api/projects/{projectName}/workbenches/{id}/people",
             (string projectName, string id, SetDocumentPeopleRequest body,
                 DocumentStateService states, ProjectDocsService docs) =>
@@ -694,8 +725,21 @@ public static class ProjectDocsEndpoints
     internal static IResult DocumentStateHttpResult(DocumentStateResult result) =>
         result.Success ? Results.Ok(result)
         : result.ErrorCode == "not-found" ? Results.NotFound(result)
-        : result.ErrorCode is "stale-revision" or "write-failed" or "unsupported-schema" ? Results.Conflict(result)
+        : result.ErrorCode is "stale-revision" or "write-failed" or "unsupported-schema" or GoalDocumentPolicy.ErrorCode
+            ? Results.Conflict(result)
         : Results.BadRequest(result);
+
+    /// <summary>
+    /// The handler of <c>POST /api/projects/{projectName}/workbenches/{id}/document</c>.
+    /// Chat action proposals (CH-7) call it after the person approved.
+    /// </summary>
+    internal static IResult DocumentWorkbench(string projectName, string id, DocumentWorkbenchRequest body,
+        WorkbenchLifecycleService lifecycle, ProjectDocsService docs)
+    {
+        var result = lifecycle.Document(projectName, id, body);
+        if (result.Success) docs.InvalidateWikiContent(projectName);
+        return WorkbenchLifecycleHttpResult(result);
+    }
 
     internal static IResult WorkbenchLifecycleHttpResult(DocumentWorkbenchResult result)
     {

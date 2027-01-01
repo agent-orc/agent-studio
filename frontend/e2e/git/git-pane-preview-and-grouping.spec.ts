@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { api } from '../helpers/api';
 import { createJob } from '../helpers/jobs';
+import { openPane } from '../helpers/task-panes';
 
 interface WatchPath { path: string; name?: string }
 
@@ -120,8 +121,7 @@ test.describe('Git pane — preview, path disambiguation, and diff grouping (AGT
 
       await waitForDetailVisible(job.id, watchPath);
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
-      await expect(page.getByTestId('pane-protocol')).toBeVisible({ timeout: 10_000 });
-      await page.getByTestId('pane-toggle-git').dispatchEvent('click');
+      await openPane(page, 'changes', 10_000);
       await expect(page.getByTestId('pane-git')).toBeVisible();
 
       // (2) Path disambiguation: both README.md rows carry a parent-dir hint;

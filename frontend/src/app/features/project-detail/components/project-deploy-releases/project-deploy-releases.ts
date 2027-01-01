@@ -19,7 +19,7 @@ import {
 import { ProjectDeployDataService, serverMessage } from '../../services/project-deploy-data.service';
 import { DeploySecretGapsComponent } from '../deploy-secret-gaps/deploy-secret-gaps';
 import { releasePagesHref } from '../../../release-pages/release-page-links';
-import { studioProjectSlug } from '../../../../services/studio-project-slug.util';
+import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 
 /** Pre-delivery full-suite verdict (raw wire value) onto the shared tones; anything else stays neutral. */
@@ -33,6 +33,7 @@ const NEXT_RELEASE: Readonly<Record<IntegrationReleaseStatus['state'], { tone: S
   unconfigured: { tone: 'neutral', label: 'No environments' },
   'promotion-train': { tone: 'info', label: 'Promotion train' },
   'waiting-for-gate': { tone: 'running', label: 'Waiting for the gate' },
+  'waiting-for-quick-changes': { tone: 'running', label: 'Waiting for quick changes' },
   ready: { tone: 'info', label: 'Ready to release' },
   released: { tone: 'success', label: 'Tip released' },
   blocked: { tone: 'warning', label: 'Blocked' },

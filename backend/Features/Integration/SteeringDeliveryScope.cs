@@ -1,6 +1,6 @@
 using AgentStudio.Git;
 using AgentStudio.OrchestrationDecisions;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Runner;
 using AgentStudio.Security;
 using AgentStudio.Tasks;
@@ -44,7 +44,7 @@ internal sealed class GitSteeringDeliveryDiff(GitService git, ILogger<GitSteerin
 /// before every task-branch merge. The diff is rename-aware, so both sides of
 /// a rename and every deleted path are checked against the live grant.
 /// </summary>
-public sealed class SteeringDeliveryScope(SteeringCaseLedger ledger, PersonaActivationStore activations,
+public sealed class SteeringDeliveryScope(SteeringCaseLedger ledger, TeamMemberActivationStore activations,
     AccessSecurityStore security, TaskScannerService scanner, ISteeringDeliveryDiff diff, PipelineExecutionLog pipelineLog,
     TimelineLog timeline, ILogger<SteeringDeliveryScope> logger)
 {
@@ -130,11 +130,11 @@ public sealed class SteeringDeliveryScope(SteeringCaseLedger ledger, PersonaActi
             logger.LogWarning(ex, "Steering: the case ledger of workspace {Workspace} is unreadable", workspace);
             return ([], false);
         }
-        var activation = activations.List(workspace).Personas.FirstOrDefault(row => row.Id == SteeringPolicy.Id)?.Activation;
+        var activation = activations.List(workspace).TeamMembers.FirstOrDefault(row => row.Id == SteeringPolicy.Id)?.Activation;
         if (record is not { State: SteeringCaseStates.Created } || record.CardId != card.Id
             || activation is not { Steering: { } scope } || activation.ActivationRevision != record.ActivationRevision
             || scope.ProjectId != record.ProjectId
-            || security.FindPersonaPrincipal(workspace, activation.InstanceId ?? activation.PersonaId) is not { } principal)
+            || security.FindTeamMemberPrincipal(workspace, activation.InstanceId ?? activation.TeamMemberId) is not { } principal)
             return ([], false);
 
         var allowed = record.AllowedPaths.Where(scope.AllowedPaths.Contains).ToArray();

@@ -174,6 +174,7 @@ export async function stubPilotOwner(page: Page, options: { empty?: boolean } = 
     socket.onClose(() => { if (heartbeat) clearInterval(heartbeat); });
   });
   await page.route('**/api/auth/status', route => json(route, status));
+  await page.route('**/api/auth/confirming-devices', route => json(route, { devices: [], hasSecurityKey: false, requests: [] }));
   await page.route('**/api/v1/studio/auth/status', route => json(route, status));
   await page.route('**/api/auth/sessions', route => json(route, [
     { id: 'session-mara', device: 'Firefox on Linux', address: 'Office network', createdAt: day('2026-11-24'), lastUseAt: day('2026-11-24'), current: true },

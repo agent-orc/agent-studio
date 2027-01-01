@@ -1,3 +1,4 @@
+import { readRunnerCapabilities, serviceRole } from './read-runner-capabilities';
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { Observable, of, tap } from 'rxjs';
@@ -26,6 +27,7 @@ import type { RunHostStatus } from '../../../models/run-host.model';
 import { ProviderAuthStatusService } from './provider-auth-status.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { AuthSessionState } from '../../../services/auth.service';
+import { ReadStatus } from '../../../utils/first-load';
 
 function sameRelease(left: HostReleaseIdentity | null | undefined,
   right: HostReleaseIdentity | null | undefined): boolean {
@@ -88,6 +90,8 @@ export class RemoteHostsService {
   readonly hosts = signal<RemoteHost[]>([]);
   readonly loading = signal<boolean>(false);
   readonly error = signal<string | null>(null);
+  /** Whether the runners' slots in `hosts` come from an answer (AGT-5403); the seed is not one. */
+  readonly slotsRead = new ReadStatus(() => this.refresh());
   readonly identityDiagnostics = signal<readonly ClientSummary[]>([]);
   /** The release every host row is measured against (AGT-2826). */
   readonly stableRelease = signal<StableReleaseIdentity | null>(null);
@@ -175,6 +179,7 @@ export class RemoteHostsService {
     preserveLongTelemetry = false,
   ): void {
     if (!this.http) {
+      this.slotsRead.fail();
       this.hosts.update(hosts => hosts.map(host => ({ ...host, liveDataState: 'error' })));
       this.loading.set(false);
       return;
@@ -253,6 +258,7 @@ export class RemoteHostsService {
       },
       error: error => {
         this.identityDiagnostics.set([]);
+        this.slotsRead.fail();
         this.hosts.update(hosts => hosts.map(host => ({ ...host, liveDataState: 'error' })));
         this.loading.set(false);
         this.error.set('Live host status is temporarily unavailable.');
@@ -286,10 +292,19 @@ export class RemoteHostsService {
     });
   }
 
+  // A slow poll may finish after a later refresh has already reported a different fleet.
+  private capabilityPoll = 0;
+  private settledCapabilityPoll = 0;
+  private readonly lastPollBeforeCliConfirmation = new Map<string, number>();
+
   private hydrateCapabilityRegistry(standalone = false): void {
     if (!this.http) return;
-    this.http.get<TaskServerRunnerCapabilitySnapshot[]>('/api/v1/management/remote-hosts').subscribe({
+    if (this.capabilityPoll === this.settledCapabilityPoll) this.lastPollBeforeCliConfirmation.clear();
+    const poll = ++this.capabilityPoll;
+    readRunnerCapabilities(this.http).subscribe({
       next: response => {
+        if (poll < this.settledCapabilityPoll) return;
+        this.settledCapabilityPoll = poll;
         const snapshots = standalone ? (response ?? []).filter(snapshot => snapshot.instanceId
           && Number.isFinite(Date.parse(snapshot.lastSeenAt))) : response;
         if (standalone) {
@@ -330,6 +345,8 @@ export class RemoteHostsService {
               && (!capability.isFresh || capability.healthState !== 'healthy' || capability.advertisedStatus !== 'ready'));
             const reviewPlaneAlarm = snapshot.telemetry?.reviewPlane?.sustainedThrottling === true;
             const hostDraining = snapshot.hostAdmission.admissionState !== 'open';
+            const staleForCli = current.capacityHostId === snapshot.hostId
+              && poll <= (this.lastPollBeforeCliConfirmation.get(snapshot.hostId) ?? 0);
             const telemetryAt = snapshot.telemetry ? Date.parse(snapshot.telemetry.observedAt) : Number.NaN;
             const telemetryFresh = snapshot.telemetry && Number.isFinite(telemetryAt)
               && now - telemetryAt <= RemoteHostsService.DEGRADED_CLIENT_MS
@@ -342,7 +359,7 @@ export class RemoteHostsService {
                 ? standalone ? 'offline' : current.status
                 : capabilityDegraded || reviewPlaneAlarm
                   ? 'degraded'
-                  : current.status === 'offline' ? 'online' : current.status;
+                  : standalone || current.status === 'offline' ? 'online' : current.status;
             const stats = telemetryFresh && snapshot.telemetry
               ? telemetryStats(snapshot.telemetry)
               : status === 'offline' ? null : current.stats;
@@ -361,7 +378,7 @@ export class RemoteHostsService {
               ...current,
               name: snapshot.name,
               serviceRole: serviceRole(snapshot),
-              status,
+              status: staleForCli ? current.status : status,
               ...(standalone ? { liveDataState: 'ready' as const } : {}),
               lastHeartbeatAt: snapshot.lastSeenAt,
               ...mergeCapabilityRelease(current, snapshot),
@@ -377,7 +394,7 @@ export class RemoteHostsService {
               gitPushDetail: gitWorkflowPush?.detail ?? gitPush?.detail ?? current.gitPushDetail,
               gitPushCheckedAt:
                 gitWorkflowPush?.advertisedAt ?? gitPush?.advertisedAt ?? current.gitPushCheckedAt,
-              hostAdmission: snapshot.hostAdmission,
+              hostAdmission: staleForCli ? current.hostAdmission : snapshot.hostAdmission,
               capacityHostId: snapshot.hostId,
               runtimeCapacity: snapshot.runtimeCapacity ?? current.runtimeCapacity ?? null,
               effectiveMaxParallelism:
@@ -395,7 +412,7 @@ export class RemoteHostsService {
               reviewsLost: snapshot.reviewsLost ?? 0,
               reviewRestarts: snapshot.reviewRestarts ?? [],
               installedClis: snapshot.installedClis ?? current.installedClis ?? [],
-              cliUpdate: snapshot.cliUpdate ?? current.cliUpdate ?? null,
+              cliUpdate: staleForCli ? current.cliUpdate : snapshot.cliUpdate ?? current.cliUpdate ?? null,
               runtimeCapacityAppliedAt:
                 snapshot.runtimeCapacityAppliedAt !== undefined
                   ? snapshot.runtimeCapacityAppliedAt
@@ -420,9 +437,12 @@ export class RemoteHostsService {
           }
           return projected;
         });
+        this.slotsRead.succeed();
         this.log('capabilities-hydrated', { runners: snapshots?.length ?? 0 });
       },
       error: error => {
+        if (poll < this.settledCapabilityPoll) return;
+        this.settledCapabilityPoll = poll;
         if (standalone) {
           this.hosts.update(hosts => hosts.map(host => ({ ...host, liveDataState: 'error' })));
           this.loading.set(false);
@@ -431,6 +451,7 @@ export class RemoteHostsService {
           this.hydrateNetworkedMonolithRunners();
           return;
         }
+        this.slotsRead.fail();
         this.log('capabilities-hydrate-failed', { message: error?.message ?? 'unknown' });
       },
     });
@@ -487,8 +508,12 @@ export class RemoteHostsService {
           }, client, client.kind === 'retired' ? 'retired'
             : client.drainRequestedAt ? 'draining' : statusFor(client.lastSeenAt, now));
         })]);
+        this.slotsRead.succeed();
       },
-      error: error => this.log('monolith-runners-hydrate-failed', { message: error?.message ?? 'unknown' }),
+      error: error => {
+        this.slotsRead.fail();
+        this.log('monolith-runners-hydrate-failed', { message: error?.message ?? 'unknown' });
+      },
     });
   }
 
@@ -661,29 +686,46 @@ export class RemoteHostsService {
     this.postAction(id, 'drain', `/api/clients/${encodeURIComponent(this.clientId(id))}/drain`);
   }
 
+  /** End a drain or a pause after failed preparations: the host takes new work again. */
+  resume(id: string): void {
+    this.postAction(id, 'resume', `/api/clients/${encodeURIComponent(this.clientId(id))}/resume`);
+  }
+
   updateClis(id: string): void {
-    const host = this.hosts().find(item => item.id === id);
-    const hostId = host?.capacityHostId;
-    if (!host || !hostId || host.busyAction || !this.http) return;
-    this.patch(id, item => ({ ...item, busyAction: 'update-clis' }));
-    this.http.post<NonNullable<RemoteHost['cliUpdate']>>(
-      `/api/v1/management/remote-hosts/${encodeURIComponent(hostId)}/cli-update`, {},
-    ).subscribe({
-      next: update => this.patch(id, item => ({ ...item, cliUpdate: update, busyAction: null, status: 'draining' })),
-      error: error => this.actionFailed(id, error),
-    });
+    this.cliAction(id, 'update-clis');
   }
 
   cancelCliUpdate(id: string): void {
-    const host = this.hosts().find(item => item.id === id);
-    const hostId = host?.capacityHostId;
-    if (!host || !hostId || host.busyAction || !this.http) return;
-    this.patch(id, item => ({ ...item, busyAction: 'cancel-cli-update' }));
+    this.cliAction(id, 'cancel-cli-update');
+  }
+
+  private cliAction(id: string, action: 'update-clis' | 'cancel-cli-update'): void {
+    const hostId = this.hosts().find(item => item.id === id)?.capacityHostId;
+    if (!hostId || !this.http || this.hosts().some(item => item.capacityHostId === hostId && item.busyAction)) return;
+
+    // The coding and review roles share one host drain and one CLI update.
+    const patchRoles = (apply: (role: RemoteHost) => RemoteHost) =>
+      this.hosts.update(hosts => hosts.map(role => role.capacityHostId === hostId ? apply(role) : role));
+    patchRoles(role => ({ ...role, busyAction: action }));
+    const cancel = action === 'cancel-cli-update';
     this.http.post<NonNullable<RemoteHost['cliUpdate']>>(
-      `/api/v1/management/remote-hosts/${encodeURIComponent(hostId)}/cli-update/cancel`, {},
+      `/api/v1/management/remote-hosts/${encodeURIComponent(hostId)}/cli-update${cancel ? '/cancel' : ''}`, {},
     ).subscribe({
-      next: update => this.patch(id, item => ({ ...item, cliUpdate: update, busyAction: null, status: 'online' })),
-      error: error => this.actionFailed(id, error),
+      next: update => {
+        // Reads already in flight can still carry the previous admission and CLI state.
+        if (this.capabilityPoll > this.settledCapabilityPoll) {
+          this.lastPollBeforeCliConfirmation.set(hostId, this.capabilityPoll);
+        }
+        patchRoles(role => {
+          const status = cancel && role.status === 'draining' ? 'online'
+            : !cancel && role.status === 'online' ? 'draining' : role.status;
+          return { ...role, cliUpdate: update, busyAction: null, status };
+        });
+      },
+      error: error => {
+        patchRoles(role => role.busyAction === action ? { ...role, busyAction: null } : role);
+        this.reportActionFailure(id, error);
+      },
     });
   }
 
@@ -871,6 +913,10 @@ export class RemoteHostsService {
 
   private actionFailed(id: string, error: unknown): void {
     this.patch(id, host => ({ ...host, busyAction: null }));
+    this.reportActionFailure(id, error);
+  }
+
+  private reportActionFailure(id: string, error: unknown): void {
     this.error.set('The host lifecycle change could not be saved. Nothing was changed.');
     this.log('action-failed', { hostId: id, message: (error as { message?: string })?.message ?? 'unknown' });
   }
@@ -932,6 +978,7 @@ function projectClient(host: RemoteHost, client: ClientSummary, status: RemoteHo
     daemonState: status === 'offline' || status === 'retired' ? 'stopped' : client.runnerDaemonState ?? 'running',
     lastClaimAt: client.runnerLastClaimAt ?? null, activeTaskCount: client.runnerActiveSlots ?? 0,
     availableSlots: client.runnerAvailableSlots ?? 0, retireRequestedAt: client.retireRequestedAt ?? null,
+    codingPause: status === 'retired' ? null : client.codingPause ?? null,
     ...clientCapacity(host, client),
   };
 }
@@ -985,13 +1032,6 @@ function clientCapacity(host: RemoteHost, client: ClientSummary): Partial<Remote
 
 function isRunnerIdentity(client: ClientSummary): boolean {
   return client.kind === 'retired' || !!client.runnerGitStatus || /runner|host/i.test(`${client.id} ${client.displayName}`);
-}
-
-function serviceRole(snapshot: TaskServerRunnerCapabilitySnapshot): RemoteHost['serviceRole'] {
-  if (snapshot.capabilities.some(capability => capability.key === 'integration-executor')) return 'integration';
-  if (snapshot.capabilities.some(capability => capability.key === 'executor:review')) return 'review';
-  if (snapshot.capabilities.some(capability => capability.key === 'executor:coding')) return 'coding';
-  return /review/i.test(`${snapshot.runnerId} ${snapshot.name}`) ? 'review' : 'runner';
 }
 
 function mergeRecentTelemetry(

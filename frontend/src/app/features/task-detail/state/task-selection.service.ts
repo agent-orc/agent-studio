@@ -1,5 +1,5 @@
 import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
-import { Observable, Subscription, timeout } from 'rxjs';
+import { EMPTY, Observable, Subscription, expand, retry, switchMap, timeout, timer } from 'rxjs';
 import { TaskDetail, TaskInfo, TaskState } from '../../../models/task.model';
 import { TaskService } from '../../../services/task.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
@@ -17,11 +17,12 @@ import {
 } from './task-url';
 import { ProjectLookupService } from '../../../services/project-lookup.service';
 import { TaskSectionAccessService } from '../../../services/task-section-access.service';
-import { parseStudioRoute } from '../../studio-shell/services/studio-route';
+import { parseStudioRoute } from '../../../core/navigation/studio-route';
+import { subTabsOfPane } from '../../../core/navigation/task-detail-pane';
 import { taskCoreKey, type TaskCore, type TaskCoreResult, type TaskDocumentData, type TaskResource,
   type ResourceName, type TaskUsageData, type TaskReviewData, type TaskHistoryData,
   type TaskGitData, type TaskOverviewData } from '../../../models/task-core.model';
-import { emptyDetail, idleResources, type ResourcePhase, type ResourceStates } from './task-resource-states';
+import { emptyDetail, idleResources, nextResourceState, type ResourcePhase, type ResourceStates } from './task-resource-states';
 
 export interface TaskDetailLoadError {
   taskLabel: string;
@@ -290,11 +291,14 @@ export class TaskSelectionService {
   private activeAttempt: string | null = null;
   /** The full detail read is the acceptance authority for the current core. */
   private acceptanceDetail: { taskKey: string; integration: TaskInfo['integration'] } | null = null;
-  private acceptanceReadVersion = 0;
+  private acceptanceRequest?: Subscription;
+  private pageEvidenceVisible = false;
   private expandedTab: string | null = null;
 
   /** Monotonic event consumed by the studio shell when Back returns to a non-task URL. */
   readonly browserRouteCleared = signal(0);
+  /** The task whose detail was closed last (Back, Escape, delete, lane cleared); a new object per close. */
+  readonly detailClosed = signal<{ taskKey: string | null } | null>(null);
 
   /**
    * True while a navigation fetch (pager step, board click, post-mutation
@@ -512,7 +516,8 @@ export class TaskSelectionService {
     return {
       ...base, id: core.id, taskKey: core.taskKey, key: core.key,
       watchPath: core.watchPath, folderPath: core.folderPath,
-      title: core.title, summary: core.summary ?? null, projectName: core.projectName, state: core.lane,
+      title: core.title, summary: core.summary ?? null,
+      shortVersion: core.shortVersion ?? null, shortVersionGenerated: core.shortVersionGenerated ?? false, goal: core.goal ?? null, projectName: core.projectName, state: core.lane,
       archiveState: core.archiveState, enteredLaneAt: core.enteredLaneAt,
       order: core.order, mode: core.mode as TaskInfo['mode'],
       kind: core.kind as TaskInfo['kind'], released: core.released,
@@ -527,12 +532,13 @@ export class TaskSelectionService {
       // Detail-only facts come from enrichment reads, never from the clicked
       // card. Human Review integration comes from the fresh full-detail read.
       ...(preserveDetails ? {} : {
+        designDecisions: null,
         ...(core.lane === TaskState.HumanReview ? { integration: null } : {}),
         decision: null, planningSpawn: null, conceptDossier: null,
         olderBriefDelivery: null, relatedWikiPages: [], creationSource: undefined,
         completionClaim: null, parkedBlocker: null, needsInput: null,
         reviewProjection: null, provenance: null, references: undefined, waitsOn: null,
-        acceptanceAttemptGap: null, waitingReason: null, transitiveWaiters: null, briefCheck: null,
+        acceptanceAttemptGap: null, waitingReason: null, plainReason: null, transitiveWaiters: null, briefCheck: null, quick: null,
       }),
     };
   }
@@ -672,10 +678,17 @@ export class TaskSelectionService {
   }
 
   private loadAcceptanceDetail(core: TaskCore, project: string, token: number): void {
-    const readVersion = ++this.acceptanceReadVersion;
-    const request = this.withDetailTimeout(this.jobService.getFreshDetail(core.id, project)).subscribe({
+    this.acceptanceRequest?.unsubscribe();
+    const read = () => this.withDetailTimeout(this.jobService.getFreshDetail(core.id, project));
+    const request = read().pipe(
+      // A team verdict can settle without changing the card's core generation.
+      // Recheck only while this card is selected and still waiting.
+      expand(detail => detail?.info?.taskKey === core.taskKey && detail.info.designDecisions?.some(item => item.blocksAcceptance)
+        && this.isCurrent(token, core)
+        ? timer(30_000).pipe(switchMap(() => read().pipe(retry({ delay: 30_000 })))) : EMPTY),
+    ).subscribe({
       next: detail => {
-        if (!detail?.info || readVersion !== this.acceptanceReadVersion || !this.isCurrent(token, core)
+        if (!detail?.info || !this.isCurrent(token, core)
           || detail.info.taskKey !== core.taskKey) return;
         this.acceptanceDetail = { taskKey: core.taskKey, integration: detail.info.integration };
         // AGT-3845: the acceptance read carries the review projection too, so
@@ -685,12 +698,12 @@ export class TaskSelectionService {
         const selected = this.selected();
         if (selected) {
           this.selected.set({ ...selected, info: { ...selected.info,
-            integration: detail.info.integration,
+            integration: detail.info.integration, designDecisions: detail.info.designDecisions,
             commit: detail.info.commit, commits: detail.info.commits, ...review } });
         } else {
           const preview = this.detailPreview();
           if (preview) this.detailPreview.set({ ...preview,
-            integration: detail.info.integration,
+            integration: detail.info.integration, designDecisions: detail.info.designDecisions,
             commit: detail.info.commit, commits: detail.info.commits, ...review });
         }
       },
@@ -698,6 +711,7 @@ export class TaskSelectionService {
         // Keep acceptance held. A later core refresh retries the authority read.
       },
     });
+    this.acceptanceRequest = request;
     this.activeRequests.push(request);
   }
 
@@ -707,7 +721,7 @@ export class TaskSelectionService {
     for (const name of Object.keys(states) as ResourceName[]) {
       if (states[name].phase !== 'stale' || states[name].reason !== 'core-generation-changed') continue;
       if (name === 'documents') this.loadInitialDocuments(token);
-      else this.loadResource(name, name === 'review' && this.expandedTab === 'evidence');
+      else this.loadResource(name, name === 'review' && (this.pageEvidenceVisible || this.expandedTab === 'evidence'));
     }
   }
 
@@ -773,7 +787,7 @@ export class TaskSelectionService {
   }
 
   private setResourceState(name: ResourceName, phase: ResourcePhase, reason: string | null): void {
-    this.resourceStates.update(states => ({ ...states, [name]: { phase, reason } }));
+    this.resourceStates.update(states => ({ ...states, [name]: nextResourceState(states[name], phase, reason) }));
   }
 
   private loadInitialDocuments(token: number): void {
@@ -820,7 +834,8 @@ export class TaskSelectionService {
         // and the delivery-claim panel, which show without opening a tab on
         // cards in review, escalated, completed or waiting for input. Other
         // lanes load review only when its tab opens.
-        if (reviewFactsShownUpfront(info, core)) this.loadResource('review');
+        if (this.pageEvidenceVisible) this.loadResource('review', true);
+        else if (reviewFactsShownUpfront(info, core)) this.loadResource('review');
         // AGT-3704: the Human Review Accept reads its integration verdict from
         // the Git resource, and the Git pane is closed by default.
         if (core.lane === TaskState.HumanReview) this.loadResource('git');
@@ -985,6 +1000,12 @@ export class TaskSelectionService {
     }, TaskSelectionService.WARMING_RETRY_MS);
   }
 
+  /** The desktop page shows its evidence alongside the brief. */
+  setPageEvidenceVisible(visible: boolean): void {
+    this.pageEvidenceVisible = visible;
+    if (visible && this.selected() && this.selectedCore()) this.loadResource('review', true);
+  }
+
   /**
    * History and review evidence load only when their tab is expanded. The
    * expanded tab is remembered, so a task switch, a new core generation or a
@@ -1011,7 +1032,7 @@ export class TaskSelectionService {
       this.conflictReloads = 0;
       if (core) this.refreshCore(this.openDetailToken, core);
     } else if (name === 'documents') this.retryDocuments();
-    else this.loadResource(name, name === 'review' && this.expandedTab === 'evidence');
+    else this.loadResource(name, name === 'review' && (this.pageEvidenceVisible || this.expandedTab === 'evidence'));
   }
 
   /**
@@ -1237,6 +1258,7 @@ export class TaskSelectionService {
     // pressed `j` then immediately Esc) drops its `selected.set` and
     // the panel does not pop back open after we close it.
     this.openDetailToken++;
+    const closedTaskKey = this.selected()?.info.taskKey ?? this.detailPreview()?.taskKey ?? null;
     this.cancelRequests();
     this.selectedCore.set(null);
     this.detailLoading.set(false);
@@ -1247,6 +1269,7 @@ export class TaskSelectionService {
     this.browserHistoryTaskKey = null;
     this.pager.clear();
     clearTaskUrl('push');
+    this.detailClosed.set({ taskKey: closedTaskKey });
   }
 
   /**
@@ -1379,7 +1402,7 @@ export class TaskSelectionService {
     }
 
     const route = parseStudioRoute(currentUrl.hash);
-    this.expandedTab = route?.kind === 'task' ? route.tab : null;
+    this.expandedTab = route?.kind === 'task' ? route.subTab ?? subTabsOfPane(route.pane)[0] ?? null : null;
     const token = ++this.openDetailToken;
     this.prepareDetailLoad(() => this.restoreFromUrl(fromPopState));
     this.cancelRequests();

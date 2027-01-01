@@ -1,9 +1,5 @@
 import { laneName } from '../../../../models/lane-presentation';
-import type {
-  CycleTimeAggregate,
-  CycleTimeStageKey,
-  CycleTimeWindow,
-} from '../../models/project-cycle-time.model';
+import type { CycleTimeWindow } from '../../models/project-cycle-time.model';
 
 /**
  * Compact duration for dense tables: `42s`, `3.5m`, `2.1h`, `1.4d`. One unit,
@@ -87,38 +83,4 @@ export function matrixLevel(count: number, max: number): number {
   if (count <= 0 || max <= 0) return 0;
   const ratio = Math.sqrt(count) / Math.sqrt(max);
   return Math.min(4, Math.max(1, Math.ceil(ratio * 4)));
-}
-
-export interface CompositionSegment {
-  stage: CycleTimeStageKey;
-  label: string;
-  /** Median seconds of the stage over the tasks where it occurred. */
-  seconds: number;
-  /** Share of the bar, 0..100, over the sum of the segment medians. */
-  percent: number;
-  highlighted: boolean;
-  count: number;
-  p90: number | null;
-}
-
-/**
- * Stacked-bar composition from the stage aggregates: one segment per additive
- * stage with a median, in lane order. Stages that never occurred are omitted so
- * the bar does not render empty slivers. The widths use the sum of the segment
- * medians as the reference; medians are not additive, so the bar reads as a
- * relative profile, not as the lead-time median.
- */
-export function compositionSegments(aggregates: readonly CycleTimeAggregate[]): CompositionSegment[] {
-  const stages = aggregates.filter(a => a.kind === 'stage' && a.p50 !== null && a.p50 > 0 && a.count > 0);
-  const total = stages.reduce((sum, a) => sum + (a.p50 ?? 0), 0);
-  if (total <= 0) return [];
-  return stages.map(a => ({
-    stage: a.stage as CycleTimeStageKey,
-    label: a.label,
-    seconds: a.p50 ?? 0,
-    percent: ((a.p50 ?? 0) / total) * 100,
-    highlighted: a.highlighted,
-    count: a.count,
-    p90: a.p90,
-  }));
 }

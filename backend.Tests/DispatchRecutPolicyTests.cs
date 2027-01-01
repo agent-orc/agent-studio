@@ -16,6 +16,7 @@ public sealed class DispatchRecutPolicyTests
         => DispatchRecutPolicy.Plan(new("p", "w", cards, ["hub.cs"], [], true));
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("DP", 16)]
     [InlineData("IN", 13)]
     [InlineData("RV", 14)]

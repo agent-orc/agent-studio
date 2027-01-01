@@ -1,48 +1,50 @@
 <div class="cli-contracts" data-testid="cli-contracts-panel">
   <p class="cli-contracts__explainer" data-testid="cli-contracts-explainer">
-    This read-only registry comes from <code>GET /api/cli/contracts</code>. It
-    shows which native signal each CLI adapter treats as turn completed or
-    failed, and where its usage summary is read from. It is an introspection
-    and honesty layer, not configuration.
+    The read-only registry from <code>GET /api/cli/contracts</code> reports the signals each CLI adapter uses.
+    Use it for diagnosis. It is not configuration.
   </p>
 
   @if (errorMsg(); as err) {
-    <div class="cli-contracts__error" data-testid="cli-contracts-error">{{ err }}</div>
-  }
-
-  @if (loading() && contracts().length === 0) {
-    <div class="cli-contracts__empty">Loading contracts…</div>
-  }
-
-  @for (c of contracts(); track c.cliType) {
-    <article class="cli-contracts__card"
-             [attr.data-cli]="c.cliType"
-             [attr.data-testid]="'cli-contract-card-' + c.cliType">
-      <header class="cli-contracts__head">
-        <span class="cli-contracts__icon" aria-hidden="true">{{ icon(c.cliType) }}</span>
-        <span class="cli-contracts__name">{{ label(c.cliType) }}</span>
-        @let detection = completionDetection(c.typed);
-        <app-status-indicator class="cli-contracts__detection"
-                              [tone]="detection.tone"
-                              [label]="detection.label"
-                              [compact]="true"
-                              [testId]="'cli-contract-typed-' + c.cliType" />
-      </header>
-
-      <dl class="cli-contracts__grid">
-        <dt>Transport</dt>
-        <dd>{{ c.transport }}</dd>
-        <dt>Session start</dt>
-        <dd>{{ c.sessionStartSignal }}</dd>
-        <dt>Completion</dt>
-        <dd class="cli-contracts__signal">{{ c.completionSignal }}</dd>
-        <dt>Failure</dt>
-        <dd>{{ c.failureSignal }}</dd>
-        <dt>Usage source</dt>
-        <dd>{{ c.usageSource }}</dd>
-      </dl>
-
-      <p class="cli-contracts__notes">{{ c.notes }}</p>
-    </article>
+    <p role="alert" data-testid="cli-contracts-error">{{ err }}</p>
+  } @else if (loading() && contracts().length === 0) {
+    <app-loading-surface label="Reading completion contracts" />
+  } @else if (contracts().length === 0) {
+    <p>No completion contracts reported.</p>
+  } @else {
+    <div class="cli-contracts__scroll">
+      <table aria-label="CLI completion contracts">
+        <thead>
+          <tr>
+            <th scope="col">CLI</th>
+            <th scope="col">Transport</th>
+            <th scope="col">Session start</th>
+            <th scope="col">Completion</th>
+            <th scope="col">Failure</th>
+            <th scope="col">Usage source</th>
+            <th scope="col">Detection</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (c of contracts(); track c.cliType) {
+            @let detection = completionDetection(c.typed);
+            <tr [attr.data-cli]="c.cliType" [attr.data-testid]="'cli-contract-card-' + c.cliType">
+              <th scope="row">
+                {{ label(c.cliType) }}
+                @if (c.notes) { <small>{{ c.notes }}</small> }
+              </th>
+              <td>{{ c.transport }}</td>
+              <td>{{ c.sessionStartSignal }}</td>
+              <td>{{ c.completionSignal }}</td>
+              <td>{{ c.failureSignal }}</td>
+              <td>{{ c.usageSource }}</td>
+              <td>
+                <app-status-indicator [tone]="detection.tone" [label]="detection.label" [compact]="true"
+                                      [testId]="'cli-contract-typed-' + c.cliType" />
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
   }
 </div>

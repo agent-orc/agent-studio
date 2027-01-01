@@ -10,7 +10,7 @@ Observation covers how the Studio watches itself and the projects it builds: wat
 
 | Topic | Today |
 |---|---|
-| Watcher sweep | One hosted sweep every 300 s with five model-free probes. Only the operational stall probe runs unless `Watcher:Enabled` is true (default false). |
+| Watcher sweep | One hosted sweep every 300 s with six model-free probes. Only the operational stall probe runs unless `Watcher:Enabled` is true (default false). |
 | Stall interventions | Default mode `observe`, which writes "would do" receipts. In `act` mode, each action has its own switch and the operator can undo it. |
 | Telemetry | OTLP/HTTP intake for metrics, logs and traces. Data lives in one built-in SQLite store per project environment. |
 | Health checks | The control plane probes declared environments (default every 60 s), records incidents and can call an incident webhook. |
@@ -23,9 +23,10 @@ Observation covers how the Studio watches itself and the projects it builds: wat
 
 | Part | What it does | Code |
 |---|---|---|
-| Probes | `operational-stalls`, `integration-failure-repetition`, `lane-integration-contradiction`, `hygiene-descriptor` and `quota-probe-silence-drift` read existing records. None makes a network call, runs a model or changes state. | [Probes](../../../backend/Features/Watcher/Probes/IWatcherSignalProbe.cs) |
-| Cases | Observations become durable cases keyed by an evidence fingerprint. A case that persists for 2 sweeps becomes ready for a proposal. Repeats are suppressed for 14 days. | [WatcherHostedService](../../../backend/Features/Watcher/WatcherHostedService.cs) |
+| Probes | `operational-stalls`, `integration-failure-repetition`, `lane-integration-contradiction`, `hygiene-descriptor`, `quota-probe-silence-drift` and `cache-without-effect` read existing records or readings. None makes a network call, runs a model or changes state. | [Probes](../../../backend/Features/Watcher/Probes/IWatcherSignalProbe.cs) |
+| Cases | Observations become durable cases keyed by an evidence fingerprint. A case that persists for 2 sweeps becomes ready for a proposal; the analysis model call runs only when the proposal budget allows a draft. A case keeps its episode start while it stays open. A sweep in which every probe ran resolves the cases it no longer reports, and a resolved case whose signal returns reopens as a new episode with a new Problem entry that names the earlier proposal card. Repeats are suppressed for 14 days. | [WatcherHostedService](../../../backend/Features/Watcher/WatcherHostedService.cs) |
 | Proposals | A ready case becomes a proposal card, or a comment on an open one, through the task API. A contingent caps this (default 10 proposals and 20 model calls per day). | [WatcherOptions](../../../backend/Features/Watcher/WatcherOptions.cs) |
+| Contradiction rule | `lane-integration-contradiction` reports a completed or auto-review card whose integration status is `conflict-skipped`, or `no-branch` when the card has a commit or a result reference (result SHA or delivery ref). More than 5 such cards with the same status in one project give one case that lists them. When the probe stops reporting a case, the sweep resolves it and archives its undecided draft if nobody edited, renamed or moved it; the proposal records the outcome `withdrawn`. A returning finding reopens the case (AGT-5320). | [TaskIntegrationSignalProbes](../../../backend/Features/Watcher/Probes/TaskIntegrationSignalProbes.cs) |
 | Operational stalls | Detected stall kinds include `host-offline`, `host-overload`, `memory-pressure`, `idle-capacity`, `fleet-claim-stall`, `claim-refusal`, `batch-gate-stuck`, `lane-stall` and `deploy-drift`, plus provider auth and rate-limit failures. | [OperationalStallDetector](../../../backend/Features/Watcher/OperationalStallDetector.cs) |
 | AI Operator receipts | Every decision on a stall leaves a receipt: what was observed, what was done, why, before and after, and how to undo it. The `StallIntervention:Mode` setting is `off`, `observe` or `act`. Each receipt records whether the monolith or the engine decided (AGT-3207). | [StallInterventionContracts](../../../backend/Features/Watcher/Interventions/StallInterventionContracts.cs) |
 | Supervisor checks | Hard health checks run every 10 s per project. They append advisories to `logs/meta/<project>/observations.jsonl` and write a heartbeat file. | [HardHealthCheckHostedService](../../../backend/Features/Supervisor/HardHealthCheckHostedService.cs) |
@@ -96,11 +97,14 @@ Each layer keeps its own truth: the raw telemetry or file, the correlated case, 
 | `POST /api/telemetry/otlp/v1/{metrics,logs,traces}` | OTLP/HTTP intake. Each request needs an ingest token. |
 | `GET /api/projects/{p}/environments/{env}/telemetry/{metrics,logs,traces}` | Query an environment's telemetry. `.../tokens` manages ingest tokens. |
 | `GET /api/environment/health`, `/api/projects/{p}/environments/health` | Return the health check state. |
-| `GET /api/runner/orchestrator-feed` | Returns the workspace feed. |
+| `GET /api/runner/orchestrator-feed` | Returns the workspace feed with shortened texts. Sends an `ETag`; the same value in `If-None-Match` gives 304 without a body. |
+| `GET /api/runner/orchestrator-feed/entry` | Returns one feed entry with its full text (`project`, `ts`, `topic`, optional `textId`). |
 | `GET /api/operator/decisions/stream`, `POST /api/operator/watcher/lease` | The decision stream and the lease that `studio-op watch --decisions` holds. |
 | `GET /api/diagnostics/api-stalls`, `/api-memory`, `/last-crash`, `/memory-footprint`, `POST /api/diagnostics/cpu-sample` | Studio self-diagnostics. |
 | `GET /api/auth/audit/route-usage` (`.csv`) | Route usage report. `?unusedOnly=true` lists unused routes. |
 | `scripts/api-stall-load/run.sh` | Measured load run for API stall and memory investigations. |
+| `scripts/api-stall-load/caller-measurement.sh` | Log reads per background caller before and after AGT-5681, on a generated project. |
+| `scripts/api-stall-load/card-writes.sh` | Response and stage times of move, attention and continue on a generated board of 2,800 cards (AGT-5691). |
 
 ## Limits and known gaps
 

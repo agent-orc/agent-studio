@@ -268,6 +268,9 @@ public record IntakeConstraintSelection
     /// <summary>Deterministic selection priority. Lower values are selected first.</summary>
     public int Priority { get; init; } = 100;
     public List<string> Areas { get; init; } = [];
+    /// <summary>The data-repository file version of a project rule (AGT-4983); null for other sources.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? FileVersion { get; init; }
 }
 
 /// <summary>One scheduled or completed check inside a <see cref="LifecycleSnapshot"/>.</summary>

@@ -24,7 +24,7 @@ export interface DeployEnvironment {
  */
 export interface IntegrationReleaseStatus {
   project: string;
-  state: 'unconfigured' | 'promotion-train' | 'waiting-for-gate' | 'ready' | 'released' | 'blocked';
+  state: 'unconfigured' | 'promotion-train' | 'waiting-for-gate' | 'waiting-for-quick-changes' | 'ready' | 'released' | 'blocked';
   message: string;
   nextStep: string | null;
   commit: string | null;
@@ -110,6 +110,34 @@ export interface DeploymentStep {
   logRef: string;
 }
 
+export type DeployClass = 'K1' | 'K2' | 'K3';
+
+interface DeployApprovalDetails {
+  commitSha: string;
+  cardKeys: string[];
+  evidence: { greenCheck: string; stageRunId: string | null; backupIds: string[] };
+}
+
+interface ReleaseCheckResult {
+  kind: 'load-test' | 'security-scan';
+  hostname: string;
+  outcome: 'passed' | 'failed';
+  startedAtUtc: string;
+  finishedAtUtc: string;
+  image: string;
+  probeImage?: string | null;
+  error?: string | null;
+  load?: {
+    limits: { virtualUsers: number; requestsPerSecond: number; durationSeconds: number };
+    p95Milliseconds: number; errorRate: number; requests: number; droppedIterations: number;
+  } | null;
+  security?: {
+    high: number; medium: number; low: number; informational: number;
+    findings: { severity: string; name: string }[];
+    siblingProbe?: { cookiesRejected: boolean; mutationRejected: boolean; sessionPreserved: boolean } | null;
+  } | null;
+}
+
 export interface Deployment {
   id: string;
   releaseId: string;
@@ -126,6 +154,15 @@ export interface Deployment {
   failedStep?: string | null;
   interventionDecidedBy?: string | null;
   interventionDecision?: string | null;
+  /** The team member responsible for the run, normally the project's Release manager (AGT-5140). */
+  responsibleMemberId?: string | null;
+  responsibleMemberName?: string | null;
+  deployClass?: DeployClass | null;
+  automaticApproval?: boolean;
+  approvedAtUtc?: string | null;
+  approvalRequest?: DeployApprovalDetails | null;
+  deployedHostnames?: string[];
+  releaseChecks?: ReleaseCheckResult[];
 }
 
 export interface EnvironmentStatus {
@@ -299,6 +336,13 @@ export interface DeployRun {
   failedStep?: string | null;
   interventionDecidedBy?: string | null;
   interventionDecision?: string | null;
+  responsibleMemberName?: string | null;
+  deployClass?: DeployClass | null;
+  automaticApproval?: boolean;
+  approvedAt?: string | null;
+  approvalRequest?: DeployApprovalDetails | null;
+  deployedHostnames?: string[];
+  releaseChecks?: ReleaseCheckResult[];
   steps: DeployRunStep[];
 }
 
@@ -511,6 +555,13 @@ export function buildDeployRuns(deployments: readonly Deployment[], names: Reado
     state: runState(item.state),
     requestedBy: item.requestedBy,
     approvedBy: item.approvedBy,
+    responsibleMemberName: item.responsibleMemberName,
+    deployClass: item.deployClass,
+    automaticApproval: item.automaticApproval,
+    approvedAt: item.approvedAtUtc,
+    approvalRequest: item.approvalRequest,
+    deployedHostnames: item.deployedHostnames,
+    releaseChecks: item.releaseChecks,
     createdAt: item.createdAtUtc,
     startedAt: item.startedAtUtc,
     finishedAt: item.finishedAtUtc,

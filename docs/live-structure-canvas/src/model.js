@@ -1,4 +1,4 @@
-// Facts, recorded deltas and persona view specifications for the AGT-3955
+// Facts, recorded deltas and team member view specifications for the AGT-3955
 // prototype. Roles only: no host names, addresses or people.
 // Real facts from the card and the code are marked `real`; every other value
 // is illustrative and modelled on the installation.
@@ -94,7 +94,7 @@
   };
 
   // Stateful data locations with backup coverage. Classes are the facts' hints
-  // from the code (see the Dossier inventory); the persona may weigh them differently.
+  // from the code (see the Dossier inventory); the team member may weigh them differently.
   const dataLocations = [
     { id: 'dl-workspace-git', node: 'c-api', label: 'Workspace repository, committed part', detail: 'Task folders, receipts, reviews, prompts', sizeGb: 31, cls: 'must', real: true,
       copies: [{ kind: 'git-remote', target: 'ext-github', at: '2026-11-17T21:38:00Z', offHost: true, verified: 'push acknowledged' }], source: 'workspace-repository-lifecycle.md' },
@@ -129,7 +129,7 @@
     backups: [], generatedAt: AS_OF,
   };
 
-  // Open problems pinned to nodes. Facts come from the APIs; the persona groups and ranks them.
+  // Open problems pinned to nodes. Facts come from the APIs; the team member groups and ranks them.
   const warnings = [
     { id: 'w-backup-workspace-local', node: 'c-api', kind: 'backup', severity: 'bad', title: 'No copy of the workspace local state',
       what: '.security and attempt authority are excluded from git and from every backup.', blocks: 'Recovery of users, tokens, sealed secrets and attempt history after a disk loss.',
@@ -195,10 +195,10 @@
     { t: 24.0, ops: [{ op: 'link', link: 'l-tunnel', set: { state: 'down' } }, { op: 'patch', node: 'c-gate', set: { health: 'unknown' } },
       { op: 'patch', node: 'c-review-1', set: { health: 'unknown' } }, { op: 'patch', node: 'c-review-2', set: { health: 'unknown' } }, { op: 'patch', node: 'c-review-3', set: { health: 'unknown' } },
       { op: 'warn', add: { id: 'w-tunnel', node: 'c-forwarder', kind: 'link', severity: 'bad', title: 'Tunnel down', what: 'No heartbeat from the home lab since the last probe.', blocks: '1 review and every gate run wait.', next: 'Reconnect the link; check the forwarder.', source: 'link supervisor' } }] },
-    { t: 26.0, ops: [{ op: 'assess', persona: 'reliability-engineer', spec: 'reliability-v2' }] },
+    { t: 26.0, ops: [{ op: 'assess', teamMember: 'reliability-engineer', spec: 'reliability-v2' }] },
     { t: 31.0, ops: [{ op: 'link', link: 'l-tunnel', set: { state: 'up' } }, { op: 'patch', node: 'c-gate', set: { health: 'ok' } },
       { op: 'patch', node: 'c-review-1', set: { health: 'ok' } }, { op: 'patch', node: 'c-review-2', set: { health: 'ok' } }, { op: 'patch', node: 'c-review-3', set: { health: 'warn' } },
-      { op: 'warn', remove: 'w-tunnel' }, { op: 'assess', persona: 'reliability-engineer', spec: 'reliability' }] },
+      { op: 'warn', remove: 'w-tunnel' }, { op: 'assess', teamMember: 'reliability-engineer', spec: 'reliability' }] },
     { t: 33.0, ops: [{ op: 'inside', node: 'c-review-2', remove: 'card 101 review' }, { op: 'patch', node: 'c-review-2', set: { slots: [0, 1], cpu: 10 } },
       { op: 'work', card: 'card 101', kind: 'review', step: 'review passed', from: 'c-review-2', path: ['c-review-2', 'c-forwarder', 'c-api'] }] },
     { t: 35.0, ops: [{ op: 'inside', node: 'c-runner-a', add: { kind: 'coding', text: 'card 102 coding' } }, { op: 'patch', node: 'c-runner-a', set: { slots: [2, 2], cpu: 88 } }] },
@@ -207,12 +207,12 @@
     { t: 44.0, ops: [{ op: 'end' }] },
   ];
 
-  // Persona view specifications (structure-view-spec/v1). Produced by a model
+  // Team member view specifications (structure-view-spec/v1). Produced by a model
   // call from the facts named in factsUsed; validated before rendering.
   const specs = {
     'operations-warden': {
       schemaVersion: 'structure-view-spec/v1', id: 'ows-2026-11-17-2130', revision: 3,
-      persona: { id: 'operations-warden', role: 'operations', title: 'Operations warden' },
+      teamMember: { id: 'operations-warden', role: 'operations', title: 'Operations warden' },
       createdAt: '2026-11-17T21:30:00Z', model: { capabilityClass: 'balanced', id: 'claude-sonnet-5-5' }, confidence: 0.86,
       tokens: { input: 9400, output: 1100 },
       factsUsed: ['backups.overview@2026-11-17T21:30Z', 'structure.dataLocations@seq1838', 'structure.volumes@seq1838', 'capabilities.credentials@2026-11-17T21:25Z'],
@@ -237,7 +237,7 @@
     },
     'reliability-engineer': {
       schemaVersion: 'structure-view-spec/v1', id: 'rel-2026-11-17-2140', revision: 7,
-      persona: { id: 'reliability-engineer', role: 'reliability', title: 'Reliability engineer' },
+      teamMember: { id: 'reliability-engineer', role: 'reliability', title: 'Reliability engineer' },
       createdAt: '2026-11-17T21:40:00Z', model: { capabilityClass: 'balanced', id: 'claude-sonnet-5-5' }, confidence: 0.78,
       tokens: { input: 8200, output: 900 },
       factsUsed: ['structure@seq1840', 'links@seq1840', 'telemetry.hosts@2026-11-17T21:39Z', 'dispatch.rejections@2026-11-17T21:35Z', 'hostReleases@2026-11-17T21:30Z'],
@@ -256,7 +256,7 @@
     },
     'reliability-v2': {
       schemaVersion: 'structure-view-spec/v1', id: 'rel-2026-11-17-2146', revision: 8,
-      persona: { id: 'reliability-engineer', role: 'reliability', title: 'Reliability engineer' },
+      teamMember: { id: 'reliability-engineer', role: 'reliability', title: 'Reliability engineer' },
       createdAt: '2026-11-17T21:46:00Z', model: { capabilityClass: 'balanced', id: 'claude-sonnet-5-5' }, confidence: 0.9,
       tokens: { input: 8600, output: 700 }, trigger: 'link.down l-tunnel',
       factsUsed: ['links@seq1851', 'structure@seq1851', 'attention@2026-11-17T21:46Z'],
@@ -273,7 +273,7 @@
     // key and a node that does not exist. The renderer falls back to facts.
     invalid: {
       schemaVersion: 'structure-view-spec/v1', id: 'bad-1', revision: 1,
-      persona: { id: 'operations-warden', role: 'operations', title: 'Operations warden' },
+      teamMember: { id: 'operations-warden', role: 'operations', title: 'Operations warden' },
       createdAt: '2026-11-17T21:35:00Z', model: { capabilityClass: 'balanced', id: 'claude-sonnet-5-5' }, confidence: 0.7,
       factsUsed: ['backups.overview@2026-11-17T21:30Z'],
       headline: 'Backups <b>missing</b>', judgement: 'x', style: 'color: red',
@@ -281,13 +281,13 @@
     },
   };
 
-  const personas = [
+  const teamMembers = [
     { id: 'facts', title: 'Facts only', role: 'none' },
     { id: 'operations-warden', title: 'Operations warden', role: 'operations', spec: 'operations-warden' },
     { id: 'reliability-engineer', title: 'Reliability engineer', role: 'reliability', spec: 'reliability-engineer' },
   ];
 
-  const api = { AS_OF, GB, nodes, links, obs, volumes, dataLocations, backupOverview, warnings, inside, events, specs, personas };
+  const api = { AS_OF, GB, nodes, links, obs, volumes, dataLocations, backupOverview, warnings, inside, events, specs, teamMembers };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.LSCModel = api;
 })(typeof window !== 'undefined' ? window : globalThis);

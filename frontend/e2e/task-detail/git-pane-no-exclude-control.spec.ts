@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'path';
+import { openPane } from '../helpers/task-panes';
 
 /**
  * Evidence spec for the "remove Exclude-commit operator override" chore.
@@ -189,6 +190,7 @@ test.describe('Git pane — Exclude-commit override removed', () => {
   test('renders the commit chain with no exclude / include / add-commit controls', async ({ page }) => {
     await installRoutes(page);
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+    await openPane(page, 'changes');
     await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 10_000 });
 
     // Defensively dismiss any unrelated error-dialog overlay (e.g. a

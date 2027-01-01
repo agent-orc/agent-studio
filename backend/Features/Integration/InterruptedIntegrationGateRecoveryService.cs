@@ -44,6 +44,7 @@ public sealed class InterruptedIntegrationGateRecoveryService
     private readonly RemoteGateTransport? _remoteGate;
     private readonly AttemptAuthorityService? _attempts;
     private readonly IConfiguration? _configuration;
+    private readonly WorkspaceArtifactPushQueue? _workspacePushes;
     internal Action? AfterRollbackForTesting { get; set; }
     internal Action<string, RefMutationLeaseService.Lease>? AfterJournalsReadForTesting { get; set; }
     private readonly object _admissionLock = new();
@@ -67,12 +68,13 @@ public sealed class InterruptedIntegrationGateRecoveryService
         ILogger<InterruptedIntegrationGateRecoveryService> logger,
         RefMutationLeaseService? refMutationLeases = null,
         RemoteGateTransport? remoteGate = null, AttemptAuthorityService? attempts = null,
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null, WorkspaceArtifactPushQueue? workspacePushes = null)
     {
         _refMutationLeases = refMutationLeases ?? new RefMutationLeaseService();
         _remoteGate = remoteGate;
         _attempts = attempts;
         _configuration = configuration;
+        _workspacePushes = workspacePushes;
         _scanner = scanner;
         _git = git;
         _worktrees = worktrees;
@@ -303,6 +305,8 @@ public sealed class InterruptedIntegrationGateRecoveryService
             throw new IOException("Integration gate recovery lost its publication fence.");
         if (!Directory.Exists(repoRoot))
             throw new IOException("Integration gate recovery repository is unavailable; custody is retained.");
+        if (_git.RepairCheckoutIntegrity(repoRoot, ct) is { } damage)
+            throw new IOException(damage + "; integration gate custody is retained.");
         var fetched = _git.FetchIntegrationBranch(repoRoot, integrationBranch, ct);
         if (fetched.Outcome == IntegrationBranchSyncOutcome.Error)
             throw new IOException(fetched.Error ?? "Integration gate recovery could not refresh origin; custody is retained.");
@@ -422,6 +426,8 @@ public sealed class InterruptedIntegrationGateRecoveryService
         // releases the handoff, so develop is never held for a publication that
         // cannot finish.
         var settled = handoff.PublicationFailure is { } failure ? "publication-failed:" + failure
+            : MergeIntoDevelopRunner.ReadRuntimeCatalogWait(_pipelineLog.Read(item.JobFolderPath),
+                handoff.Delivery.ReviewedResultSha) is not null ? RuntimeAssetPublicationPolicy.CatalogWaiting
             : handoff.Replays >= IntegrationHandoffDecisions.MaxReplays ? "handoff-replays-exhausted" : null;
         if (settled is not null)
         {
@@ -690,12 +696,14 @@ public sealed class InterruptedIntegrationGateRecoveryService
     private List<OpenJournal> ReadOpenJournals()
     {
         var open = new List<OpenJournal>();
-        foreach (var job in _scanner.ScanAllJobsWithArchive())
+        var folders = _scanner.ScanAllJobsWithArchive().Select(job => job.FolderPath)
+            .Concat(_workspacePushes?.IntegrationFolders() ?? []);
+        foreach (var folder in folders)
         {
-            if (string.IsNullOrWhiteSpace(job.FolderPath)) continue;
-            if (IntegrationGateJournal.Read(job.FolderPath) is not { } journal) continue;
+            if (string.IsNullOrWhiteSpace(folder)) continue;
+            if (IntegrationGateJournal.Read(folder) is not { } journal) continue;
             if (string.IsNullOrWhiteSpace(journal.IntegrationBranch)) continue;
-            open.Add(new OpenJournal(job.FolderPath, journal));
+            open.Add(new OpenJournal(folder, journal));
         }
         return open;
     }

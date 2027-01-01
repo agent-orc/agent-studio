@@ -10,6 +10,10 @@ import { serverMessage } from './project-deploy-data.service';
 export class InstanceDeployDataService {
   private readonly http = inject(HttpClient);
 
+  prepareHold(projectName: string): Observable<{ id: string }> {
+    return this.http.post<{ id: string }>(`/api/projects/${encodeURIComponent(projectName)}/deploy/prod-hold`, {});
+  }
+
   /**
    * The running Studio instance when this is its source project. Any 404
    * means "not this project" or "route not on this server", and an answer

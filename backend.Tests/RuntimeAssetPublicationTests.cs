@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using AgentStudio.CliHosting.RuntimeAssets;
 using AgentStudio.Git;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Review;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tasks;
@@ -226,6 +227,130 @@ public sealed partial class RuntimeAssetPublicationTests : IDisposable
         Assert.Contains(ProjectDefinitionIssueText.CompatibilityRecovery, single.Error);
         Assert.Equal(baseline, Run(origin, "rev-parse", "develop"));
         Assert.Empty(Directory.GetFiles(receipts));
+    }
+
+    /// <summary>
+    /// AGT-5045, the TE-100 shape: the project's check script names more than 2 MiB of
+    /// website data. The readers only check those files for existence, so the fixture holds
+    /// them empty and they do not count against the input limit; their blob ids still key
+    /// the receipt.
+    /// </summary>
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Data_files_named_by_a_check_script_do_not_count_against_the_input_limit()
+    {
+        if (OperatingSystem.IsWindows()) return; // The release fixture is a portable sh executable.
+        var (repo, origin) = Repository("website");
+        var data = Enumerable.Range(0, 3).Select(index => $"website/data/matrix-{index}.json").ToArray();
+        var files = new Dictionary<string, string>
+        {
+            [ProjectPreparationPaths.Definition] = WebsiteDefinition("node scripts/check-website.mjs"),
+            [ProjectPreparationPaths.Script] = "#!/bin/sh\ntrue\n",
+            ["scripts/check-website.mjs"] = string.Concat(data.Select(path => $"await checkJson('{path}');\n")),
+        };
+        foreach (var path in data) files[path] = "[\"" + new string('x', 1024 * 1024) + "\"]";
+        Commit(repo, files, "website");
+        Run(repo, "push", "origin", "develop");
+        var candidate = Commit(repo, new() { [data[0]] = "[]" }, "smaller matrix");
+
+        var artifacts = _work.Directory("website-artifacts");
+        var receipts = _work.Directory("website-receipts");
+        var probeLog = Path.Combine(_work.Path, "website-probes");
+        var artifact = Path.Combine(artifacts, "studio.zip");
+        using (var archive = ZipFile.Open(artifact, ZipArchiveMode.Create))
+        using (var script = new StreamWriter(archive.CreateEntry("probe").Open()))
+        {
+            script.WriteLine("#!/bin/sh");
+            script.WriteLine($"echo probed >> {Quote(probeLog)}");
+            script.WriteLine("refuse() { echo \"{\\\"Compatible\\\":false,\\\"Detail\\\":\\\"$1\\\"}\"; exit 0; }");
+            foreach (var path in data)
+                script.WriteLine($"[ -f {path} ] && [ ! -s {path} ] || refuse 'unexpected {path}'");
+            script.WriteLine($"[ -s {ProjectPreparationPaths.Definition} ] && [ -s scripts/check-website.mjs ] || refuse 'content missing'");
+            script.WriteLine("""echo '{"Compatible":true,"Detail":null,"ProjectCheckedStrictly":true}'""");
+        }
+        File.WriteAllText(Path.Combine(artifacts, "catalog.json"), JsonSerializer.Serialize(new[]
+        {
+            new { role = "studio", release = "studio-test", revision = Revision, archive = "studio.zip",
+                sha256 = Hash(artifact), entryPoint = "probe" },
+        }));
+        var publication = new RuntimeAssetPublication(artifacts, receipts, _ => Task.FromResult(
+            new RuntimeReaderCohort([new("studio", "live", "studio-test", Revision, null, [])])),
+            typeof(GitService).Assembly);
+        var git = CreateGit(publication);
+
+        var published = await git.PushIntegrationBranchAsync(repo, "develop", approvedSha: candidate);
+
+        Assert.True(published.Success, published.Error);
+        Assert.Equal(candidate, Run(origin, "rev-parse", "develop"));
+        var receipt = File.ReadAllText(Assert.Single(Directory.GetFiles(receipts, "*.json")));
+        Assert.Contains("git-blob:" + Run(repo, "rev-parse", $"{candidate}:{data[1]}"), receipt);
+
+        var changed = Commit(repo, new() { [data[1]] = "[1]" }, "changed matrix");
+        var republished = await git.PushIntegrationBranchAsync(repo, "develop", approvedSha: changed);
+
+        Assert.True(republished.Success, republished.Error);
+        Assert.NotEqual(published.RuntimeCompatibilityReceipt, republished.RuntimeCompatibilityReceipt);
+        Assert.Equal(2, File.ReadAllLines(probeLog).Length);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Read_by_content_files_above_the_input_limit_refuse_publication_as_a_fixture_limit()
+    {
+        var (repo, origin) = Repository("oversized");
+        var baseline = Commit(repo, new() { ["README.md"] = "baseline" }, "baseline");
+        Run(repo, "push", "origin", "develop");
+        var scripts = new[] { 900, 800, 700, 600 }.Select((kib, index) => (Path: $"scripts/check-{index}.mjs", Kib: kib)).ToArray();
+        var files = new Dictionary<string, string>
+        {
+            [ProjectPreparationPaths.Definition] = WebsiteDefinition(scripts.Select(script => $"node {script.Path}").ToArray()),
+            [ProjectPreparationPaths.Script] = "#!/bin/sh\ntrue\n",
+        };
+        foreach (var script in scripts) files[script.Path] = "//" + new string('x', script.Kib * 1024) + "\n";
+        var candidate = Commit(repo, files, "oversized checks");
+        var total = files.Keys.Sum(path => long.Parse(Run(repo, "cat-file", "-s", $"{candidate}:{path}")));
+
+        var git = CreateGit();
+        var single = await git.PushIntegrationBranchAsync(repo, "develop", approvedSha: candidate);
+        var batch = git.PublishBatchCandidate(repo, "develop", baseline, candidate, default);
+
+        Assert.Equal(RuntimeAssetPublicationPolicy.FixtureLimitExceeded, single.Status);
+        Assert.False(RuntimeAssetPublicationPolicy.AwaitsCatalog(single.Status));
+        Assert.Equal(single.Status, batch.Status);
+        Assert.Equal(single.Error, batch.Error);
+        Assert.Equal($"Runtime asset fixture exceeds the input size limit: the files read by content total {total} bytes, "
+            + $"above the limit of {2 * 1024 * 1024} bytes. Largest: scripts/check-0.mjs ({900 * 1024 + 3} bytes), "
+            + $"scripts/check-1.mjs ({800 * 1024 + 3} bytes), scripts/check-2.mjs ({700 * 1024 + 3} bytes).", single.Error);
+        Assert.Equal(baseline, Run(origin, "rev-parse", "develop"));
+    }
+
+    private static string WebsiteDefinition(params string[] tests)
+        => "schemaVersion: 1\nstack: [node]\ncommands:\n  prepare: .agent-studio/prepare\n  test:\n"
+            + string.Concat(tests.Select(test => $"    - {test}\n"));
+
+    private (string Repo, string Origin) Repository(string name)
+    {
+        var repo = _work.Directory(name + "-source");
+        var origin = _work.Directory(name + "-origin.git");
+        Run(origin, "init", "--bare");
+        Run(repo, "init", "-b", "develop");
+        Run(repo, "config", "user.name", "Test");
+        Run(repo, "config", "user.email", "test@example.invalid");
+        Run(repo, "remote", "add", "origin", origin);
+        return (repo, origin);
+    }
+
+    private static string Commit(string repo, Dictionary<string, string> files, string message)
+    {
+        foreach (var (path, content) in files)
+        {
+            var full = Path.Combine(repo, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, content);
+        }
+        Run(repo, "add", ".");
+        Run(repo, "commit", "-m", message);
+        return Run(repo, "rev-parse", "HEAD");
     }
 
     private (string Repo, string Origin, string Baseline, string Candidate) Seed()

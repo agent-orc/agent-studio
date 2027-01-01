@@ -57,6 +57,28 @@ public sealed class PostMergeGateSchedulerTests : IDisposable
         Assert.Equal(1, authority.Cancelled);
     }
 
+    /// <summary>AGT-5583: a gate leaves the window to the dedicated host for as long as that host asks.</summary>
+    [Fact]
+    public async Task GateLeavesTheWindowToADedicatedHostUntilItsRequestExpires()
+    {
+        var (scheduler, project, store, authority) = Fixture(true, true);
+        var tip = new string('a', 40);
+        var work = new PostMergeGateWork(project.DisplayName, "develop", "window");
+        await scheduler.PlaceAsync(project, tip, work, default);
+        store.ObserveWindow(project.Id, new(tip, _clock.GetUtcNow().AddHours(-1), _clock.GetUtcNow(), 30, null));
+        store.WriteDedicatedRequest(project.Id, new("runner-1", "heavy-host", _clock.GetUtcNow()));
+
+        var placement = await scheduler.PlaceAsync(project, tip, work, default);
+        Assert.Equal(("run", "window waits for dedicated host heavy-host"), (placement.Executor, placement.Reason));
+        Assert.Equal(1, authority.Cancelled);
+        await scheduler.MaintainAsync(default);
+        Assert.Single(authority.Created);
+
+        _clock.Advance(TimeSpan.FromSeconds(301));
+        await scheduler.MaintainAsync(default);
+        Assert.Equal(2, authority.Created.Count);
+    }
+
     [Fact]
     public async Task NightlyUpgradesAQueuedWindowOnTheSameTip()
     {
@@ -178,6 +200,30 @@ public sealed class PostMergeGateSchedulerTests : IDisposable
 
         Assert.Equal("subject-1", reopened.Read(project.Id).GateSubjectId);
         Assert.Single(authority.Created);
+    }
+
+    [Fact]
+    public async Task GateMaintenanceKeepsNightlyDebtButDoesNotQueueAThirdOverdueStart()
+    {
+        var (scheduler, project, store, authority) = Fixture(true, true);
+        var tip = new string('a', 40);
+        RecordMeasurement(store, project, "prior", tip, "nightly", "green");
+        _clock.Advance(TimeSpan.FromHours(30));
+        var work = new PostMergeGateWork(project.DisplayName, "develop", "nightly");
+        await scheduler.PlaceAsync(project, tip, work, default);
+        for (var turn = 1; turn <= 2; turn++)
+        {
+            var id = store.Read(project.Id).GateSubjectId!;
+            RecordMeasurement(store, project, id, tip, "nightly", "inconclusive");
+            authority.Phase = GateStates.Cancelled;
+            await scheduler.MaintainAsync(default);
+        }
+
+        Assert.Equal(2, authority.Created.Count);
+        Assert.Equal(tip, store.Read(project.Id).NightlyRequiredTipSha);
+        Assert.Null(store.Read(project.Id).GateSubjectId);
+        await scheduler.PlaceAsync(project, tip, work with { Kind = "window" }, default);
+        Assert.Equal("window", authority.Created.Last().Plan.PostMerge!.Kind);
     }
 
     [Theory]
@@ -649,6 +695,20 @@ public sealed class PostMergeGateSchedulerTests : IDisposable
     public void PostMergeGrantProtectsAnIntegrationShare(int capacity, int occupied, string? activeKind, bool expected)
         => Assert.Equal(expected, AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.MayReservePostMergeGrant(
             capacity, occupied, activeKind is null ? [] : [activeKind]));
+
+    /// <summary>AGT-5701: a drain refuses every window except a check that runs on the host and is still in its custody.</summary>
+    [Theory]
+    [InlineData(false, false, false, false, false)]
+    [InlineData(false, true, true, true, false)]
+    [InlineData(true, false, false, false, true)]
+    [InlineData(true, false, true, false, true)]
+    [InlineData(true, false, false, true, true)]
+    [InlineData(true, true, false, false, true)]
+    [InlineData(true, true, true, false, false)]
+    [InlineData(true, true, false, true, false)]
+    public void DrainRefusesEveryWindowExceptTheRunningCheck(bool drained, bool runsCheck, bool ownsGrant, bool recovering, bool refused)
+        => Assert.Equal(refused, AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.DrainRefusesWindow(
+            drained, runsCheck, ownsGrant, recovering));
 
     private sealed class AdmissionServer(Func<GateClaimRequest, Task<GateClaimResponse>> claim,
         Func<string, Task<GateStatus?>>? status = null) : HttpMessageHandler

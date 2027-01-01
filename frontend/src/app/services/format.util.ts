@@ -1,5 +1,6 @@
 import { CliType, TaskMode } from '../models/task.model';
 import { laneName } from '../models/lane-presentation';
+import type { IconName } from '../models/icon-name';
 
 /**
  * Pure formatting helpers used by both the board and detail views.
@@ -65,27 +66,6 @@ export function formatCompactDateTime(dateStr: string): string {
   return `${day} ${time}`;
 }
 
-/**
- * Compact human-readable "time since" string for timestamps shown next to
- * job titles. `now` is passed in (not Date.now()) so the result is stable
- * within a change-detection cycle — source from `NowTickService`.
- */
-export function formatRelativeShort(dateStr: string, now: number): string {
-  const ms = now - new Date(dateStr).getTime();
-  if (ms < 0) return 'gerade';
-  const sec = Math.floor(ms / 1000);
-  if (sec < 60) return 'gerade';
-  const min = Math.floor(sec / 60);
-  if (min < 60) return `vor ${min} min`;
-  const hrs = Math.floor(min / 60);
-  if (hrs < 48) return `vor ${hrs} h`;
-  const days = Math.floor(hrs / 24);
-  if (days < 30) return `vor ${days} d`;
-  const months = Math.floor(days / 30);
-  if (months < 12) return `vor ${months} mo`;
-  return `vor ${Math.floor(months / 12)} y`;
-}
-
 export function formatDateTime(dateStr: string): string {
   return new Date(dateStr).toLocaleString('en-US', {
     year: 'numeric',
@@ -134,27 +114,24 @@ export function cliTypeLabel(t: CliType): string {
   }
 }
 
-// Distinct glyph per CLI so the cost overview, job preview cards, and
-// command-deck picker can be told apart at a glance. Choices echo each
-// vendor's mark: Anthropic burst (Claude), OpenAI knot (Codex),
-// Gemini zodiac (Gemini).
-export function cliTypeIcon(t: CliType): string {
+// Distinct icon per CLI so the cost overview and the CLI pickers can be told
+// apart at a glance: the Anthropic burst (Claude), code brackets (Codex) and
+// the Gemini sparkle. The name comes from `cliTypeLabel`.
+export function cliTypeIcon(t: CliType): IconName {
   switch (t) {
-    case 'claude':  return '✴️';
-    case 'codex':   return '🌀';
-    case 'gemini':  return '♊';
+    case 'claude':  return 'asterisk';
+    case 'codex':   return 'code';
+    case 'gemini':  return 'sparkles';
   }
 }
 
-// Single source of truth for the per-mode glyphs shown on kanban cards.
-// Kept in sync with the create-dialog mode picker so a card's badge matches
-// the icon the user chose at create time (💻 coding / 🗺️ planning / 🔍 research).
-export function taskModeIcon(mode: TaskMode): string {
+// One icon per mode for board cards and the task detail. The name comes from `taskModeLabel`.
+export function taskModeIcon(mode: TaskMode): IconName {
   switch (mode) {
-    case 'planning': return '🗺️';
-    case 'research': return '🔍';
-    case 'concept':  return '◈';
-    case 'coding':   return '💻';
+    case 'planning': return 'clipboard-list';
+    case 'research': return 'search';
+    case 'concept':  return 'file-text';
+    case 'coding':   return 'code';
   }
 }
 

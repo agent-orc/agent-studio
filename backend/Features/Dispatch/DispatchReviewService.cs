@@ -1,6 +1,6 @@
 using System.Globalization;
 using AgentStudio.OrchestrationDecisions;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Registry;
 using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
@@ -12,7 +12,7 @@ namespace AgentStudio.Dispatch;
 /// <summary>Collects durable evidence. Ranking has no authority to acquire or release a dispatch lease.</summary>
 public sealed class DispatchReviewService(DispatchStore store, WorkspaceSettingsService settings,
     TaskScannerService scanner, TimelineLog timeline, ProjectTokenLedger tokens,
-    PersonaSchedulingService occurrences, ProjectSettingsService projectSettings, TimeProvider time)
+    TeamMemberSchedulingService occurrences, ProjectSettingsService projectSettings, TimeProvider time)
 {
     public DispatchReviewProjection Review(string project, string workspace, string watchPath, string? window, string? weights)
     {
@@ -29,19 +29,19 @@ public sealed class DispatchReviewService(DispatchStore store, WorkspaceSettings
         }
         var projection = DispatchReviewScoring.Score(raw, revision, revisions);
         var lease = store.ReadLease(project);
-        var champion = lease?.Rollout?.Champion ?? lease?.Persona ?? "queue-keeper";
-        var championRow = projection.Personas.FirstOrDefault(r => r.Raw.Persona == champion);
+        var champion = lease?.Rollout?.Champion ?? lease?.TeamMember ?? "queue-keeper";
+        var championRow = projection.TeamMembers.FirstOrDefault(r => r.Raw.TeamMember == champion);
         var evidence = store.ReadCompetitionEvidence(project, from, to);
-        return projection with { Lease = lease, Competition = projection.Personas.Where(r => r.Raw.Persona != champion).Select(row =>
+        return projection with { Lease = lease, Competition = projection.TeamMembers.Where(r => r.Raw.TeamMember != champion).Select(row =>
         {
-            var observed = evidence.FirstOrDefault(e => e.Challenger == row.Raw.Persona);
-            var shadow = ShadowEvidence(project, row.Raw.Persona, row.Raw.Cards, from, to);
+            var observed = evidence.FirstOrDefault(e => e.Challenger == row.Raw.TeamMember);
+            var shadow = ShadowEvidence(project, row.Raw.TeamMember, row.Raw.Cards, from, to);
             var facts = new DispatchCompetitionFacts(championRow?.Value, row.Value,
                 shadow.Cards, shadow.Waves, observed?.AlternatingLiveWaves ?? 0,
                 observed?.AheadInEveryLiveWave ?? false, observed?.GuardCards ?? 0,
                 observed?.LiveConflictsPer100, observed?.BaselineShadowConflictsPer100, observed?.SameGuardCards ?? false)
             { GatePassed = row.GateMultiplier >= 1 };
-            return new DispatchReviewCompetition(champion, row.Raw.Persona, facts, MonolithTransitionAdapter.DispatchCompetition(facts));
+            return new DispatchReviewCompetition(champion, row.Raw.TeamMember, facts, MonolithTransitionAdapter.DispatchCompetition(facts));
         }).ToArray() };
     }
 
@@ -53,12 +53,12 @@ public sealed class DispatchReviewService(DispatchStore store, WorkspaceSettings
         var raw = settledWindow is null ? null : store.ReadAlternatingWindow(project, settledWindow);
         raw ??= Collect(project, workspace, watchPath, from, to, cards);
         var scored = DispatchReviewScoring.Score(raw, revisions[^1], revisions);
-        if (settledWindow is not null && scored.Personas.All(p => p.Value.HasValue))
+        if (settledWindow is not null && scored.TeamMembers.All(p => p.Value.HasValue))
             store.WriteAlternatingWindow(project, settledWindow, raw);
         return scored;
     }
 
-    internal (int Cards, int Waves) ShadowEvidence(string project, string persona, IReadOnlyList<string> cohort,
+    internal (int Cards, int Waves) ShadowEvidence(string project, string teamMember, IReadOnlyList<string> cohort,
         DateTimeOffset from, DateTimeOffset to)
     {
         var cards = scanner.ScanAllJobsWithArchive().Where(c => !c.Fixture
@@ -66,7 +66,7 @@ public sealed class DispatchReviewService(DispatchStore store, WorkspaceSettings
             .ToDictionary(c => c.Key ?? c.TaskKey);
         var starts = store.ReadRunDecisions(project).Where(r => r.Claimed && r.Admitted).GroupBy(r => r.Card)
             .ToDictionary(g => g.Key, g => g.Min(r => r.At));
-        var shadows = store.ReadShadow(project).Where(r => r.Shadow && r.Plan.Persona == persona && r.At >= from && r.At < to);
+        var shadows = store.ReadShadow(project).Where(r => r.Shadow && r.Plan.TeamMember == teamMember && r.At >= from && r.At < to);
         var observed = shadows.SelectMany(r => r.Plan.Order.Select(o => (o.CardKey, r.At)))
             .Where(pair => cards.ContainsKey(pair.CardKey)).Where(pair =>
             {
@@ -78,9 +78,14 @@ public sealed class DispatchReviewService(DispatchStore store, WorkspaceSettings
         return (observed.Length, observed.Select(key => cards[key].WaveId).OfType<string>().Distinct(StringComparer.Ordinal).Count());
     }
 
-    internal static DateTimeOffset? IntegratedAt(TaskInfo card, IReadOnlyList<TimelineEvent> events)
-        => events.Where(e => e.Kind == TimelineEventKinds.IntegrationSucceeded)
-            .Select(e => (DateTimeOffset?)new DateTimeOffset(DateTime.SpecifyKind(e.Ts, DateTimeKind.Utc))).Max()
+    /// <summary>The last integration receipt of one card, kept while its timeline is unchanged.</summary>
+    internal static readonly LogDerivation<TimelineEvent, DateTimeOffset?> LastIntegrationReceipt =
+        new("last-integration-receipt", events => events.Where(e => e.Kind == TimelineEventKinds.IntegrationSucceeded)
+            .Select(e => (DateTimeOffset?)new DateTimeOffset(DateTime.SpecifyKind(e.Ts, DateTimeKind.Utc))).Max(), _ => 24);
+
+    /// <summary>When a card was integrated: its last receipt, or for a card without one its integration records.</summary>
+    internal static DateTimeOffset? IntegratedAt(TaskInfo card, DateTimeOffset? lastReceipt)
+        => lastReceipt
             ?? card.IntegrationRecords.Where(r => r.Classification is IntegrationRecordClasses.IntegratedVerified
                 or IntegrationRecordClasses.IntegratedHistorical or IntegrationRecordClasses.CuratedMapping)
                 .Select(r => (DateTimeOffset?)new DateTimeOffset(DateTime.SpecifyKind(r.AcceptedAtUtc ?? r.RecordedAtUtc, DateTimeKind.Utc))).Max();
@@ -102,7 +107,7 @@ public sealed class DispatchReviewService(DispatchStore store, WorkspaceSettings
     }
 
     private sealed record CardEvidence(TaskInfo Card, TouchForecastV1 Forecast, TouchDelivery Delivery,
-        DateTimeOffset IntegratedAt, IReadOnlyList<TimelineEvent> Events, IReadOnlyList<RunRecord> Runs);
+        DateTimeOffset IntegratedAt, IReadOnlyList<TimelineLog.LaneMove> LaneMoves, IReadOnlyList<RunRecord> Runs);
 
     private DispatchReviewWindow Collect(string project, string workspace, string watchPath, DateTimeOffset from, DateTimeOffset to,
         IReadOnlySet<string>? cohortCards = null)
@@ -114,15 +119,15 @@ public sealed class DispatchReviewService(DispatchStore store, WorkspaceSettings
         {
             var forecast = store.Read(project, card.TaskKey);
             if (forecast is null || forecast.Deliveries.Count == 0) continue;
-            var events = timeline.ReadAll(card.FolderPath);
-            var integrated = IntegratedAt(card, events);
+            var integrated = IntegratedAt(card, timeline.ReadDerived(card.FolderPath, LastIntegrationReceipt));
             if (integrated is null || integrated < from || integrated >= to) continue;
             var delivery = forecast.Deliveries.Where(d => d.RecordedAt <= integrated).LastOrDefault() ?? forecast.Deliveries[^1];
-            cards.Add(new(card, delivery.Forecast ?? forecast, delivery, integrated.Value, events, TaskGitFactReads.Runs(card)));
+            cards.Add(new(card, delivery.Forecast ?? forecast, delivery, integrated.Value,
+                timeline.ReadDerived(card.FolderPath, TimelineLog.LaneMoves), TaskGitFactReads.Runs(card)));
         }
         var definitions = DispatchStrategies.Catalogue;
         if (cards.Count == 0)
-            return new(project, from, to, definitions.Select(d => new DispatchReviewRaw(d.Persona, d.Id, "replay", 0, [],
+            return new(project, from, to, definitions.Select(d => new DispatchReviewRaw(d.TeamMember, d.Id, "replay", 0, [],
                 DispatchWeightRevision.Default.Weights.Keys.ToDictionary(key => key, _ => (double?)null), null, true,
                 ["No integrated cards with recorded real files in this window."])).ToArray());
 
@@ -143,8 +148,8 @@ public sealed class DispatchReviewService(DispatchStore store, WorkspaceSettings
         var ledger = tokens.LoadSnapshot(project, watchPath);
         bool Matches(CardEvidence c, string? key) => key is not null && (key == c.Card.Id || key == c.Card.Key || key == c.Card.TaskKey);
         var accepted = cards.Where(c => c.Card.IntegrationRecords.Any(r => r.AcceptedAtUtc is { } at && at < to.UtcDateTime)
-            || c.Events.Any(e => e.Kind == TimelineEventKinds.LaneChanged && e.Ts < to.UtcDateTime
-                && e.Details?.GetValueOrDefault("to") is TaskStates.Completed or TaskStates.Archive)).ToArray();
+            || c.LaneMoves.Any(move => move.At < to.UtcDateTime
+                && move.To is TaskStates.Completed or TaskStates.Archive)).ToArray();
         var cardTokens = cards.ToDictionary(c => c.Card.TaskKey, c => ledger.Entries.Where(e => Matches(c, e.JobId))
             .Sum(e => e.TokenUsage is { } u ? (double)AgentStudio.Quota.WorkspaceQuotaPolicy.ModelTokens(
                 u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheCreationTokens) : 0));
@@ -166,32 +171,32 @@ public sealed class DispatchReviewService(DispatchStore store, WorkspaceSettings
         {
             var admission = store.ConflictAdmission(project, conflict);
             return admission is null ? conflict : conflict with { Card = admission.Card,
-                PersonaId = plans.GetValueOrDefault(admission.DecisionId)?.Plan.Persona };
+                TeamMemberId = plans.GetValueOrDefault(admission.DecisionId)?.Plan.TeamMember };
         }).Where(conflict => cards.Any(c => Matches(c, conflict.Card))).ToArray();
         var receipts = occurrences.Receipts(workspace).Where(r => r.Project == project && r.CreatedAtUtc >= from.UtcDateTime
             && r.CreatedAtUtc < to.UtcDateTime).ToArray();
         var admissions = store.ReadRunDecisions(project).Where(r => r.Claimed).GroupBy(r => r.Card)
             .ToDictionary(g => g.Key, g => g.OrderBy(r => r.At).First());
-        var identities = definitions.Select(d => (Persona: d.Persona, Strategy: d.Id))
-            .Concat(logs.Select(l => (Persona: l.PersonaId, Strategy: l.StrategyId))).Distinct().ToArray();
+        var identities = definitions.Select(d => (TeamMember: d.TeamMember, Strategy: d.Id))
+            .Concat(logs.Select(l => (TeamMember: l.TeamMemberId, Strategy: l.StrategyId))).Distinct().ToArray();
         var raw = new List<DispatchReviewRaw>();
         var observedRows = new List<DispatchReviewRaw>();
         foreach (var identity in identities)
         {
             var simulated = report.Strategies.FirstOrDefault(s => s.Strategy == identity.Strategy);
             if (simulated is null) continue;
-            var ownLogs = logs.Where(l => l.PersonaId == identity.Persona).ToArray();
+            var ownLogs = logs.Where(l => l.TeamMemberId == identity.TeamMember).ToArray();
             var dispatched = ownLogs.Where(l => plans.ContainsKey(l.DecisionId))
                 .SelectMany(l => plans[l.DecisionId].Plan.Admitted).Distinct(StringComparer.OrdinalIgnoreCase).Count();
             var admitted = cards.Where(c => admissions.TryGetValue(c.Card.Key ?? c.Card.TaskKey, out var a)
-                && plans.TryGetValue(a.DecisionId, out var p) && p.Plan.Persona == identity.Persona).ToArray();
+                && plans.TryGetValue(a.DecisionId, out var p) && p.Plan.TeamMember == identity.TeamMember).ToArray();
             // Only a fully attributed common cohort can be compared as observed live evidence.
             var live = admitted.Length == cards.Count;
-            var attributionComplete = conflicts.All(c => c.PersonaId is not null
+            var attributionComplete = conflicts.All(c => c.TeamMemberId is not null
                 || c.DispatchDecisionIds.TryGetValue(c.Card, out var decision) && decision is not null);
-            var failed = conflicts.Where(c => c.PersonaId == identity.Persona
+            var failed = conflicts.Where(c => c.TeamMemberId == identity.TeamMember
                 || c.DispatchDecisionIds.TryGetValue(c.Card, out var id) && id is not null
-                    && plans.TryGetValue(id, out var p) && p.Plan.Persona == identity.Persona)
+                    && plans.TryGetValue(id, out var p) && p.Plan.TeamMember == identity.TeamMember)
                 .Select(c => c.Card).Distinct().Count();
             var actualTokens = accepted.Sum(c => cardTokens[c.Card.TaskKey]);
             var actualConflictCards = conflicts.Select(c => c.Card).Distinct().Count();
@@ -207,7 +212,7 @@ public sealed class DispatchReviewService(DispatchStore store, WorkspaceSettings
             if (live && !attributionComplete) warning.Add("Some conflicts have unknown admitting decisions; observed conflict rate is unmeasured.");
             if (live && !roundsClassified) warning.Add("Some run rounds have no typed trigger; observed rework share is unmeasured.");
             if (ownLogs.Length == 0) warning.Add("No explanation log entries.");
-            var rating = store.ReadExplanationRatings(project).Where(r => r.Persona == identity.Persona
+            var rating = store.ReadExplanationRatings(project).Where(r => r.TeamMember == identity.TeamMember
                 && ownLogs.Any(l => l.Id == r.EntryId)).ToArray();
             var deterministic = ownLogs.Length == 0 ? (double?)null : ownLogs.Count(ExplanationPasses) / (double)ownLogs.Length;
             var ownerRating = rating.Length == 0 ? (double?)null : rating.Average(r => r.Score) / 100;
@@ -221,12 +226,12 @@ public sealed class DispatchReviewService(DispatchStore store, WorkspaceSettings
                 ["forecast"] = simulated.ForecastF1,
                 ["parallelism"] = live ? observedParallelism : simulated.Parallelism,
                 ["lead"] = lead.Length == cards.Count ? Median(lead) * (live ? 1 : simulated.MedianLeadTime / report.Strategies.First(r => r.Strategy == DispatchStrategies.LaneEntry).MedianLeadTime) : null,
-                ["ownCost"] = dispatched > 0 && receipts.Any(r => r.PersonaId == identity.Persona)
-                    ? 100.0 * receipts.Where(r => r.PersonaId == identity.Persona).Sum(r => r.Tokens) / dispatched : null,
+                ["ownCost"] = dispatched > 0 && receipts.Any(r => r.TeamMemberId == identity.TeamMember)
+                    ? 100.0 * receipts.Where(r => r.TeamMemberId == identity.TeamMember).Sum(r => r.Tokens) / dispatched : null,
                 ["explanation"] = deterministic.HasValue && ownerRating.HasValue ? 0.7 * deterministic + 0.3 * ownerRating : null,
             };
             var fileScores = cards.Select(c => F1(c.Forecast.ForecastFiles, c.Delivery.RealFiles)).ToArray();
-            var row = new DispatchReviewRaw(identity.Persona, identity.Strategy, live ? "live" : ownLogs.Any(l => l.Shadow) ? "shadow" : "replay", cards.Count, cohort, criteria,
+            var row = new DispatchReviewRaw(identity.TeamMember, identity.Strategy, live ? "live" : ownLogs.Any(l => l.Shadow) ? "shadow" : "replay", cards.Count, cohort, criteria,
                 fileScores.Average(), !live, warning)
             { AcceptedCards = accepted.Length, DeterministicExplanationPassRate = deterministic, OwnerExplanationRating = ownerRating };
             raw.Add(row);
@@ -235,7 +240,7 @@ public sealed class DispatchReviewService(DispatchStore store, WorkspaceSettings
                 var own = admitted.Select(c => c.Card.TaskKey).ToHashSet(StringComparer.Ordinal);
                 var ownAccepted = accepted.Where(c => own.Contains(c.Card.TaskKey)).ToArray();
                 var ownRuns = admitted.SelectMany(c => c.Runs).ToArray();
-                var ownReplay = DispatchReplaySimulator.Run(new(project, "observed:" + identity.Persona, from,
+                var ownReplay = DispatchReplaySimulator.Run(new(project, "observed:" + identity.TeamMember, from,
                     replayCards.Where(c => admitted.Any(a => (a.Card.Key ?? a.Card.TaskKey) == c.Ready.Key)).ToArray(),
                     projectSettings.Get(project).DispatchHubFiles ?? TouchForecast.DefaultHubFiles,
                     DispatchLedgerSummary.Empty, "delivery-forecasts"), new(slots));
@@ -262,14 +267,13 @@ public sealed class DispatchReviewService(DispatchStore store, WorkspaceSettings
                         .Append("Observed admissions are shown separately from the ranking because their cohort can differ from the common comparison set.").ToArray() });
             }
         }
-        return new DispatchReviewWindow(project, from, to, raw) { ObservedPersonas = observedRows };
+        return new DispatchReviewWindow(project, from, to, raw) { ObservedTeamMembers = observedRows };
     }
 
     private static double? LeadHours(CardEvidence card)
     {
-        var ready = card.Events.Where(e => e.Kind == TimelineEventKinds.LaneChanged
-                && e.Details?.GetValueOrDefault("to") == TaskStates.Ready && e.Ts <= card.IntegratedAt.UtcDateTime)
-            .Select(e => (DateTime?)e.Ts).Min()
+        var ready = card.LaneMoves.Where(move => move.To == TaskStates.Ready && move.At <= card.IntegratedAt.UtcDateTime)
+            .Select(move => (DateTime?)move.At).Min()
             ?? (card.Forecast.ReadyEntryAt == default ? (DateTime?)null : card.Forecast.ReadyEntryAt);
         return ready is null ? null : Math.Max(0, (card.IntegratedAt.UtcDateTime - ready.Value).TotalHours);
     }

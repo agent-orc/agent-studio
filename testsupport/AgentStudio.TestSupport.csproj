@@ -12,6 +12,13 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Backend-specific builders reference backend internals. They are linked
+         into the backend test assemblies (Backend/BackendTestSupport.props),
+         not compiled here. -->
+    <Compile Remove="Backend/**" />
+  </ItemGroup>
+
+  <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../contracts/TaskServer.Contracts/TaskServer.Contracts.csproj" />
     <PackageReference Include="xunit" Version="2.9.3" />

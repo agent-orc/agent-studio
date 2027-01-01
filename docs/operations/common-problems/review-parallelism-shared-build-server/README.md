@@ -12,7 +12,7 @@ affects:
   - runner/ReviewBuildServerIsolation.cs
   - runner/CommandProgressWatchdog.cs
   - /etc/agent-runner/runner-review.env
-related-tasks: [AGT-2831, AGT-2750, AGT-2759]
+related-tasks: [AGT-2831, AGT-2750, AGT-2759, AGT-5217]
 related-adrs: []
 ---
 
@@ -56,14 +56,17 @@ slow one, and no guard looked at whether the process tree was still doing work.
 **Workaround (superseded).** Reduce `RUNNER_MAX_PARALLELISM` for the review role.
 This trades throughput for safety and is no longer required.
 
-**Long-term (applied, AGT-2831).**
-1. `ReviewBuildServerIsolation` gives every attempt command - candidate,
-   baseline and dependency preparation alike - a server-free build namespace:
-   `MSBUILDDISABLENODEREUSE=1`, `DOTNET_CLI_USE_MSBUILD_SERVER=0`,
-   `UseSharedCompilation=false` and an attempt-local `MSBUILDDEBUGPATH`. The
-   compile then happens in-process in a node the attempt owns and dies with.
-   The fence always wins over the immutable plan: a plan can never re-enable a
-   host-shared server.
+**Long-term (applied, AGT-2831 and AGT-5217).**
+1. `ReviewBuildServerIsolation` disables reusable MSBuild nodes and the MSBuild
+   server, and supplies an attempt-local `MSBUILDDEBUGPATH`. Since AGT-5217,
+   each Linux `TestCommandEnvelope` enables shared compilation with a random
+   `SharedCompilationId`. Candidate, baseline, preparation, gate and
+   post-merge commands can reuse their own compiler process during the command.
+   The envelope overrides project declarations, and environments outside an
+   envelope keep `UseSharedCompilation=false`. At disposal, the envelope kills
+   remaining owned cgroup processes and locates the compiler by its exact
+   pipe-name argument and the current user, including on undelegated hosts.
+   Other platforms keep shared compilation disabled.
 2. `CommandProgressWatchdog` samples the command's whole process tree from
    `/proc` and kills it when it fails to burn at least one percent of one core
    within `RUNNER_REVIEW_NO_CPU_PROGRESS_SECONDS` (default 900). The attempt is

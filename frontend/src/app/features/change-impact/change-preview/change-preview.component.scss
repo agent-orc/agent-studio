@@ -1,0 +1,24 @@
+@use '../../../../styles/mixins' as m;
+
+@include m.action-buttons;
+
+:host { display: block; }
+
+.change-preview {
+  display: grid;
+  gap: var(--studio-spacing-3);
+}
+
+.change-preview:not(.change-preview--embedded) { @include m.deck-panel; }
+
+h3 { margin: 0; font-size: var(--studio-font-size-lg); }
+p { margin: 0; }
+
+.change-preview__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+  align-items: center;
+}
+
+.change-preview__note { color: var(--studio-text-muted); }

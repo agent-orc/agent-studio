@@ -129,7 +129,7 @@ public sealed class OrchestratorContextStoreTests
             Metadata: new OrchestratorChatMetadataDto(
                 "gpt-5.5", "medium", "thread-1", "runner-01",
                 user.CreatedAt, user.CreatedAt.AddSeconds(2), user.CreatedAt.AddSeconds(9),
-                700, 10, 90, 20, 0.01m, "USD", "TokenEconomy/0.3.5"));
+                700, 10, 90, 20, 0.01m, "USD", "TokenEconomy/0.3.5") { Status = "stopped" });
         await store.AppendOrchestratorContextTurnAsync(
             project.ProjectId,
             null,
@@ -153,6 +153,68 @@ public sealed class OrchestratorContextStoreTests
         Assert.Equal(2, context.TurnCount);
         Assert.Equal(700, context.CumulativeInputTokens);
         Assert.Equal(90, context.CumulativeOutputTokens);
+    }
+
+    [Fact]
+    public async Task Question_and_answer_turns_round_trip_and_replay_idempotently()
+    {
+        using var temp = new TempDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        var workspace = await store.CreateWorkspaceAsync(
+            new CreateWorkspaceRequest("Workspace"), "test", default);
+        var project = await store.CreateProjectAsync(
+            new CreateProjectRequest(workspace.WorkspaceId, "Agent Studio", "AGT"),
+            "test",
+            default);
+        var question = new OrchestratorChatQuestionDto("deploy-target", "Where should it run?",
+            [new("staging", "Staging", "Safe first stop.", true), new("production", "Production", null, false)],
+            AllowOther: true);
+        var askedAt = new DateTime(2026, 12, 21, 10, 0, 0, DateTimeKind.Utc);
+        var reply = new OrchestratorContextTurnDto(
+            "orch_q", askedAt, "orchestrator", "I need a target.",
+            Metadata: new OrchestratorChatMetadataDto("gpt-5.5", "medium", null, "runner-01",
+                null, null, null, null, null, null, null, null, null, null))
+        {
+            Question = question,
+            ArtifactTurn = true,
+            Artifacts = [new("pomodoro", 1, "prototype", null)],
+        };
+        var answer = new OrchestratorContextTurnDto(
+            "usr_a", askedAt.AddSeconds(1), "user", "Answer to question `deploy-target`: Staging (option `staging`)")
+        {
+            Answer = new("deploy-target", "staging", null),
+        };
+        foreach (var turn in new[] { reply, answer, reply, answer })
+            await store.AppendOrchestratorContextTurnAsync(
+                project.ProjectId, null, new AppendOrchestratorContextTurnRequest(turn), "test", default);
+
+        await Assert.ThrowsAsync<TaskServerConflictException>(() => store.AppendOrchestratorContextTurnAsync(
+            project.ProjectId, null,
+            new AppendOrchestratorContextTurnRequest(reply with { Question = question with { Options = question.Options.Take(1).Append(new("other", "Other", null, false)).ToArray() } }),
+            "test", default));
+        await Assert.ThrowsAsync<TaskServerConflictException>(() => store.AppendOrchestratorContextTurnAsync(
+            project.ProjectId, null,
+            new AppendOrchestratorContextTurnRequest(answer with { Answer = new("deploy-target", "production", null) }),
+            "test", default));
+
+        await Assert.ThrowsAsync<TaskServerConflictException>(() => store.AppendOrchestratorContextTurnAsync(
+            project.ProjectId, null,
+            new AppendOrchestratorContextTurnRequest(reply with { Artifacts = [new("pomodoro", 2, "prototype", null)] }),
+            "test", default));
+
+        var transcript = await store.ReadOrchestratorContextAsync(project.ProjectId, null, 20, "test", default);
+        Assert.Equal(2, transcript.Turns.Count);
+        Assert.Equal((true, false), (transcript.Turns[0].ArtifactTurn, transcript.Turns[1].ArtifactTurn));
+        Assert.Equal(reply.Artifacts, transcript.Turns[0].Artifacts);
+        Assert.Null(transcript.Turns[1].Artifacts);
+        var storedQuestion = transcript.Turns[0].Question!;
+        Assert.Equal((question.Id, question.Question, question.AllowOther),
+            (storedQuestion.Id, storedQuestion.Question, storedQuestion.AllowOther));
+        Assert.Equal(question.Options, storedQuestion.Options);
+        Assert.Null(transcript.Turns[0].MemberInstanceId);
+        Assert.Equal(answer.Answer, transcript.Turns[1].Answer);
+        Assert.Null(transcript.Turns[1].Question);
     }
 
     [Fact]
@@ -232,25 +294,151 @@ public sealed class OrchestratorContextStoreTests
             [new OrchestratorContextSourceReceiptDto(
                 "project:Agent Studio/state", "project-base", "v1", new string('c', 64),
                 "current", 40, 10, "included")]);
-        var replyResponse = await client.PostAsJsonAsync(
-            "/api/v1/orchestrator-contexts/projects/Agent%20Studio/turns",
-            new AppendOrchestratorContextTurnRequest(new OrchestratorContextTurnDto(
-                "http_reply", DateTime.UtcNow, "orchestrator", "The receipt is central.",
-                Receipt: receipt)));
+        var memberReply = new OrchestratorContextTurnDto(
+            "http_reply", DateTime.UtcNow, "orchestrator", "The receipt is central.",
+            Receipt: receipt with
+            {
+                Sources = [.. receipt.Sources,
+                    new("N-12", "note", "rev-1", null, "current", 42, 0, "included"),
+                    new("D-9", "decision", null, null, "current", 0, 0, "omitted-budget")],
+            })
+        {
+            MemberInstanceId = "member-1",
+            MemberHandle = "@avery-agt",
+            MemberName = "Avery",
+            MemberRole = "Reviewer",
+            RecipientReason = "handle",
+            RunId = $"team-member:{workspace.WorkspaceId}:chat:project:Agent Studio:http_user",
+            Decisions = [new("DEC-AGT-1", "upward-only", "@lead", null)],
+            Noted = new(workspace.WorkspaceId, "member-1", ["N-17", "N-20"]),
+            Verdict = new("Ship it.", "yes", "release"),
+            Mark = new("proven", [new("card", "AGT-31"), new("figure", "bugs")]),
+            Opinion = new("second-opinion", user.TurnId, "DEC-AGT-1", 2),
+            SendContext = """{"navigationContext":{"currentPage":"board"}}""",
+        };
+        var turnsPath = "/api/v1/orchestrator-contexts/projects/Agent%20Studio/turns";
+        using var invalidReceipt = await client.PostAsJsonAsync(turnsPath,
+            new AppendOrchestratorContextTurnRequest(memberReply with { Noted = memberReply.Noted! with { NoteIds = [] } }));
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, invalidReceipt.StatusCode);
+        using var replyResponse = await client.PostAsJsonAsync(turnsPath, new AppendOrchestratorContextTurnRequest(memberReply));
         replyResponse.EnsureSuccessStatusCode();
+        Assert.Equal(memberReply.RunId, (await replyResponse.Content.ReadFromJsonAsync<OrchestratorContextTurnDto>())!.RunId);
+        using var retry = await client.PostAsJsonAsync(turnsPath, new AppendOrchestratorContextTurnRequest(memberReply));
+        retry.EnsureSuccessStatusCode();
+        using var conflict = await client.PostAsJsonAsync(turnsPath,
+            new AppendOrchestratorContextTurnRequest(memberReply with { Decisions = [new("DEC-AGT-2", "upward-only", "@lead", null)] }));
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, conflict.StatusCode);
 
-        var transcript = await client.GetFromJsonAsync<OrchestratorContextTranscriptResponse>(
-            "/api/v1/orchestrator-contexts/projects/Agent%20Studio/turns");
+        using var receiptConflict = await client.PostAsJsonAsync(turnsPath,
+            new AppendOrchestratorContextTurnRequest(memberReply with { Noted = memberReply.Noted! with { NoteIds = ["N-31"] } }));
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, receiptConflict.StatusCode);
+
+        using var verdictConflict = await client.PostAsJsonAsync(turnsPath,
+            new AppendOrchestratorContextTurnRequest(memberReply with { Verdict = new("Wait.", "no") }));
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, verdictConflict.StatusCode);
+
+        using var markConflict = await client.PostAsJsonAsync(turnsPath,
+            new AppendOrchestratorContextTurnRequest(memberReply with { Mark = new("proven", [new("card", "AGT-32")]) }));
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, markConflict.StatusCode);
+
+        var transcript = await client.GetFromJsonAsync<OrchestratorContextTranscriptResponse>(turnsPath);
         Assert.Equal(2, transcript!.Turns.Count);
-        Assert.Equal(
-            user.TurnId,
-            Assert.Single(transcript.Turns, turn => turn.Receipt is not null).Receipt!.UserTurnId);
+        Assert.Null(transcript.Turns[0].MemberInstanceId);
+        var saved = Assert.Single(transcript.Turns, turn => turn.Receipt is not null);
+        Assert.Equal(memberReply with { Receipt = null, Decisions = null, Noted = null, Mark = null },
+            saved with { Receipt = null, Decisions = null, Noted = null, Mark = null });
+        Assert.Equal("proven", saved.Mark!.Mark);
+        Assert.Equal(memberReply.Mark!.Sources.ToArray(), saved.Mark.Sources.ToArray());
+        Assert.Equal(memberReply.Noted!.WorkspaceId, saved.Noted!.WorkspaceId);
+        Assert.Equal(memberReply.Noted.InstanceId, saved.Noted.InstanceId);
+        Assert.Equal(memberReply.Noted.NoteIds, saved.Noted.NoteIds);
+        Assert.Equal(memberReply.Decisions!.ToArray(), saved.Decisions!.ToArray());
+        Assert.Equal(user.TurnId, saved.Receipt!.UserTurnId);
+        Assert.Equal(memberReply.Receipt!.Sources.ToArray(), saved.Receipt.Sources.ToArray());
         var contexts = await client.GetFromJsonAsync<OrchestratorContextListResponse>(
             "/api/v1/orchestrator-contexts");
         Assert.Equal(2, contexts!.Contexts.Count);
         Assert.Equal(
             user.Body,
             Assert.Single(contexts.Contexts, context => context.Kind == OrchestratorContextKinds.Project).Summary);
+    }
+
+    [Fact]
+    public async Task Http_contract_reads_legacy_and_member_replies_from_sqlite()
+    {
+        const string memberFields = """
+            {
+                "memberInstanceId": "member-1",
+                "memberHandle": "@avery",
+                "memberName": "Avery",
+                "memberRole": "Reviewer",
+                "recipientReason": "Review scope",
+                "runId": "run-1",
+                "handover": {
+                    "fromInstanceId": "member-1",
+                    "toInstanceId": "member-2",
+                    "reason": "Needs design input",
+                    "summary": "Reviewed the proposal."
+                }
+            }
+            """;
+        using var temp = new TempDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Workspace"), "test", default);
+        var project = await store.CreateProjectAsync(
+            new CreateProjectRequest(workspace.WorkspaceId, "Agent Studio", "AGT"), "test", default);
+        var legacy = new OrchestratorContextTurnDto(
+            "studio_reply", new DateTime(2026, 12, 15, 10, 0, 0, DateTimeKind.Utc),
+            "orchestrator", "Studio reply");
+        var member = legacy with { TurnId = "member_reply", Body = "Member reply" };
+        foreach (var turn in new[] { legacy, member })
+            await store.AppendOrchestratorContextTurnAsync(
+                project.ProjectId, null, new AppendOrchestratorContextTurnRequest(turn), "test", default);
+
+        // Recreate the previous schema with both turn rows still in place.
+        await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "ALTER TABLE orchestrator_context_turns DROP COLUMN member_turn_json;";
+            await command.ExecuteNonQueryAsync();
+        }
+        var reopened = Store(temp.Path);
+        await reopened.InitializeAsync();
+
+        // Simulate a reply whose member fields were added after its original append hash.
+        await using (var connection = new SqliteConnection($"Data Source={reopened.DatabasePath};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE orchestrator_context_turns SET member_turn_json = $fields WHERE turn_id = $id;";
+            command.Parameters.AddWithValue("$fields", memberFields);
+            command.Parameters.AddWithValue("$id", member.TurnId);
+            Assert.Equal(1, await command.ExecuteNonQueryAsync());
+        }
+
+        await using var factory = new TaskServerFactory(temp.Path);
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
+        var turnsPath = $"/api/v1/orchestrator-contexts/projects/{project.ProjectId}/turns";
+        using var transcript = await client.GetFromJsonAsync<JsonDocument>(turnsPath);
+        var turns = transcript!.RootElement.GetProperty("turns");
+        Assert.Equal(2, turns.GetArrayLength());
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        Assert.Equal(legacy, turns[0].Deserialize<OrchestratorContextTurnDto>(json));
+        Assert.Equal(member.TurnId, turns[1].GetProperty("turnId").GetString());
+        Assert.Equal(member.Body, turns[1].GetProperty("body").GetString());
+        using var fixture = JsonDocument.Parse(memberFields);
+        foreach (var field in fixture.RootElement.EnumerateObject())
+        {
+            Assert.False(turns[0].TryGetProperty(field.Name, out _), field.Name);
+            Assert.True(JsonElement.DeepEquals(field.Value, turns[1].GetProperty(field.Name)), field.Name);
+        }
+
+        // Resubmitting the stored reply preserves the pre-upgrade append hash.
+        using var retry = await client.PostAsJsonAsync(turnsPath, new { turn = turns[1] });
+        retry.EnsureSuccessStatusCode();
     }
 
     [Fact]
@@ -634,7 +822,7 @@ public sealed class OrchestratorContextStoreTests
             clock ?? TimeProvider.System);
 
     private sealed class TaskServerFactory(string dataDirectory)
-        : WebApplicationFactory<Program>
+        : InitializedTaskServerFactory(dataDirectory)
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -642,7 +830,7 @@ public sealed class OrchestratorContextStoreTests
             builder.ConfigureAppConfiguration((_, configuration) =>
                 configuration.AddInMemoryCollection(new Dictionary<string, string?>
                 {
-                    ["TaskServer:DataDirectory"] = dataDirectory,
+                    ["TaskServer:DataDirectory"] = DataDirectory,
                     ["TaskServer:ListenUrl"] = string.Empty,
                 }));
         }

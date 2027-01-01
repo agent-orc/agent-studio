@@ -2,6 +2,7 @@ import { test, expect, type Page, type TestInfo } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { openProjectsPage } from '../helpers/studio-nav';
 
 /**
  * Screenshot tour of the core app surfaces against the seeded demo workspace
@@ -83,19 +84,18 @@ async function selectProject(page: Page, name: string): Promise<void> {
 }
 
 /**
- * Open the Deck via the explorer tree (not a hash deep-link — under
+ * Open the Deck from the Projects page portfolio (AGT-5388; not a hash
+ * deep-link: under
  * `ng serve`'s JIT build the project-detail feature is a lazy chunk and the
  * dev-server compiles it on demand on first hit, which can take well past
  * a hash-reconciliation race). Real clicks tolerate that first-hit compile
  * naturally because we just wait on the resulting DOM.
  */
 async function openProjectHub(page: Page, projectName: string): Promise<void> {
-  // The parent project row carries an always-visible inline "Open Project
-  // Hub" icon button (no separate testid, only an aria-label) — no need to
-  // expand the row's children first.
-  const projectRow = page.getByTestId(`studio-explorer-project-${projectName}`);
-  await expect(projectRow).toBeVisible({ timeout: 15_000 });
-  await projectRow.getByRole('button', { name: 'Open Deck' }).click();
+  const projects = await openProjectsPage(page);
+  await projects.getByTestId('work-projects-filter').fill(projectName);
+  await projects.getByRole('button', { name: `Open project ${projectName}`, exact: true }).click();
+  await expect(page.getByTestId('project-shell')).toBeVisible({ timeout: 60_000 });
   await dismissCrashRecoveryCards(page);
 }
 

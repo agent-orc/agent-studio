@@ -185,6 +185,30 @@ public sealed class ManagedDatabaseBackupTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
+    public void BenchmarkSql_IsFencedToTheRunningStageDatabase_AndReplaysTheHostReceipt()
+    {
+        var fixture = Build();
+        Deploy(fixture, "stage");
+        Observe(fixture, "orders", backups: []);
+        var id = Guid.NewGuid().ToString("N");
+        const string sql = "INSERT INTO progress VALUES (1);";
+        Assert.Throws<InvalidOperationException>(() => fixture.Service.QueueBenchmarkDatabaseOperation("demo", "production", id, "benchmark-seed", sql));
+        Assert.Equal(ManagedDatabaseOperationOutcome.Invalid, Request(fixture, "stage", "orders", new("benchmark-seed", null, null, null)).Outcome);
+        Assert.Equal("queued", fixture.Service.QueueBenchmarkDatabaseOperation("demo", "stage", id, "benchmark-seed", sql));
+        Assert.Equal("queued", fixture.Service.QueueBenchmarkDatabaseOperation("demo", "stage", id, "benchmark-seed", sql));
+        var operation = Assert.Single(fixture.Service.DesiredState("run-host").DatabaseOperations!);
+        Assert.Equal((id, "stage", "orders", "benchmark-seed", sql), (operation.Id, operation.EnvironmentId, operation.Name, operation.Kind, operation.BenchmarkSql));
+        Assert.Empty(fixture.Service.DesiredState("other-host").DatabaseOperations!);
+        Answer(fixture, "other-host", id, "orders", "succeeded");
+        Assert.Equal("queued", fixture.Service.QueueBenchmarkDatabaseOperation("demo", "stage", id, "benchmark-seed", sql));
+        Answer(fixture, "run-host", id, "orders", "succeeded");
+        Assert.Equal("succeeded", fixture.Service.QueueBenchmarkDatabaseOperation("demo", "stage", id, "benchmark-seed", sql));
+        Assert.Empty(fixture.Service.DesiredState("run-host").DatabaseOperations!);
+        Assert.Empty(View(fixture, "orders").Operations);
+    }
+
+    [Fact]
     public void ProductionRestore_ReachesTheHostOnlyAfterAnOwnersApproval()
     {
         var fixture = Build();

@@ -56,7 +56,7 @@ public static class SteeringCardReasons
 }
 
 /// <summary>
-/// Case-to-card rule of the Steering persona. One condition has at most one
+/// Case-to-card rule of the Steering team member. One condition has at most one
 /// linked card, repeats coalesce onto it, and a project area runs one
 /// experiment at a time. The rule creates or continues cards only; the
 /// Dispatcher, review, gates and integration keep every per-run decision.

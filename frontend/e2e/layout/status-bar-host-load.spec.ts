@@ -61,7 +61,7 @@ async function stubHostLoad(
       acquiredAt: now,
     },
   }));
-  // Post Processing cards (AGT-3589): the footer review entry counts these.
+  // Auto review cards (AGT-3589): the footer review entry counts these.
   const reviewActivity = new Date(Date.now() - 7 * 60_000).toISOString();
   const autoReview = Array.from({ length: postProcessing.reviewing + postProcessing.waiting + (postProcessing.integration ?? 0) }, (_, index) => ({
     ...baseTask(`review-${index + 1}`, 'review-project'),
@@ -382,7 +382,7 @@ test.describe('Status bar execution-host load companion signal', () => {
     await expect(review).toContainText('7 waiting');
     await review.hover();
     await expect(page.getByTestId('cac-tooltip')).toContainText(
-      'Post Processing holds 11 cards: 7 waiting for review, 4 under review.',
+      'Auto review holds 11 cards: 7 waiting for review, 4 under review.',
     );
     await expect(page.getByTestId('cac-tooltip')).toContainText(
       'Review: 1 host connected. agent-runner-review-01: 4/6 slots busy.',
@@ -401,7 +401,7 @@ test.describe('Status bar execution-host load companion signal', () => {
   // AGT-3589 (walkthrough F14): the footer read "review idle" while Post
   // Processing held ten cards, and those cards read "Between steps · Last
   // activity 0s ago". The empty auto-review queue below is that situation.
-  test('review entry counts waiting Post Processing cards and idle cards name the wait', async ({ page }) => {
+  test('review entry counts waiting Auto review cards and idle cards name the wait', async ({ page }) => {
     await stubHostLoad(page, 0, 0, 0, 0.8, [], { reviewing: 0, waiting: 10 });
     await page.route('**/api/runner/auto-review-queue', json({
       queueDepth: 0, activeJobs: 0, isStagnant: false, stagnantSince: null, stagnantThresholdMinutes: 20,
@@ -416,7 +416,7 @@ test.describe('Status bar execution-host load companion signal', () => {
     await expect(review).toHaveAttribute('data-signal-tone', 'mismatch');
     await review.hover();
     await expect(page.getByTestId('cac-tooltip')).toContainText(
-      'Post Processing holds 10 cards: 10 waiting for review, 0 under review.',
+      'Auto review holds 10 cards: 10 waiting for review, 0 under review.',
     );
 
     const current = page.getByTestId('task-live-current').first();

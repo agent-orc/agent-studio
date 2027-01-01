@@ -1,0 +1,86 @@
+@use '../../../../../../styles/mixins' as m;
+
+@include m.action-buttons;
+
+:host { display: block; }
+
+h3,
+p,
+ul { margin: 0; }
+
+.btn {
+  width: fit-content;
+  min-height: var(--studio-target-coarse-min);
+  font-family: inherit;
+  font-size: var(--studio-font-size-lg);
+}
+
+.item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--studio-spacing-2);
+  overflow-wrap: anywhere;
+}
+
+.item__question {
+  max-width: 62ch;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-mobile-small);
+  font-weight: 650;
+  line-height: 1.4;
+  white-space: pre-line;
+}
+
+.item__state,
+.item__note,
+.item__steps {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-mobile-small);
+}
+
+.item__state:empty { display: none; }
+
+.item__error {
+  max-width: 62ch;
+  font-size: var(--studio-mobile-small);
+}
+
+.item__more {
+  @include m.disclosure-control;
+
+  width: fit-content;
+  min-height: var(--studio-target-coarse-min);
+  margin-inline-start: calc(var(--studio-spacing-2) * -1);
+  font-size: var(--studio-mobile-small);
+
+  // The marker keeps its own height beside the larger text.
+  app-disclosure-marker { line-height: 0; }
+}
+
+.item__steps {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  padding-inline-start: var(--studio-spacing-4);
+  list-style: disc;
+}
+
+.item__text {
+  max-width: 62ch;
+  min-width: 0;
+  font-size: var(--studio-mobile-body);
+  line-height: 1.6;
+}
+
+.item__note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2) var(--studio-spacing-3);
+}
+
+.item__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+}

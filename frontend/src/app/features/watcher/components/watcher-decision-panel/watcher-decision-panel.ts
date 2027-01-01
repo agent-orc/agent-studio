@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { WatcherApiService } from '../../services/watcher-api.service';
@@ -38,7 +39,7 @@ export interface WatcherDecisionEntry {
 @Component({
   selector: 'app-watcher-decision-panel',
   standalone: true,
-  imports: [FormsModule, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, FormsModule, StatusIndicatorComponent],
   templateUrl: './watcher-decision-panel.html',
   styleUrl: './watcher-decision-panel.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

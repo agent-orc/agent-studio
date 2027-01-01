@@ -19,6 +19,49 @@ public sealed class ConceptPipelineTests : IDisposable
         try { Directory.Delete(_root, recursive: true); } catch { /* best effort */ }
     }
 
+    [Theory]
+    [InlineData("+| [Topic](../topic/) | Description |", true)]
+    [InlineData("+| [Topic](../topic/section/index.html) | Section: details |", true)]
+    [InlineData("+| Topic | [Dossier](../topic/index.html) |", false)]
+    [InlineData("+| [Title | Description](../topic/index.html) |", false)]
+    [InlineData(" \n+| [Topic](../topic/) | Description |\n | Topic | Start here |\n |---|---|", false)]
+    [InlineData("+| [Topic](../topic/) | Description |\n-| Old | Row |", false)]
+    [InlineData("+| [Other](../topic-other/index.html) | Description |", false)]
+    [InlineData("+| [Topic](../topic/%2e%2e/other/index.html) | Description |", false)]
+    [InlineData("+| [Topic](../topic/) | [Other](../topic/) |", false)]
+    [InlineData("+| [Topic](../topic/) | ![Image](../topic/image.png) |", false)]
+    [InlineData("+| [Topic](../topic/) | <b>HTML</b> |", false)]
+    [InlineData("+| [Topic](../topic/) | Text\\ |", false)]
+    [InlineData("+| [Topic](../topic/) | One | Two |", false)]
+    [InlineData("+| Text [Topic](../topic/) | Description |", false)]
+    [InlineData("+| [Topic](../topic/) | Description |\n+More text", false)]
+    [InlineData("+| Topic | No link |", false)]
+    [InlineData(" \n+| [Topic](../topic/) | Description |", false)]
+    public void Index_exception_requires_an_additive_table_diff_for_the_delivered_topic(string lines, bool allowed)
+    {
+        const string index = "docs/start/README.md";
+        string[] paths = ["docs/topic/index.html", index];
+        var diff = $"""
+            diff --git a/{index} b/{index}
+            index 1234567..abcdef0 100644
+            --- a/{index}
+            +++ b/{index}
+            @@ -2,1 +2,2 @@
+             | Existing | Row |
+            {lines}
+            """;
+
+        Assert.Null(ConceptWorkbenchContract.SingleDossierDirectory(paths));
+        var review = ConceptWorkbenchContract.ReviewContainment(paths, diff);
+        if (allowed)
+            Assert.Equal("docs/topic", review.RepoRelativeDirectory);
+        else
+        {
+            Assert.Null(review.RepoRelativeDirectory);
+            Assert.Contains(index, review.Summary);
+        }
+    }
+
     [Fact]
     public void Scaffold_ProducesReviewableWorkbenchDocument()
     {
@@ -140,6 +183,7 @@ public sealed class ConceptPipelineTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void ArticleTemplateExample_CarriesTheCanonicalBlocksVerbatim()
     {
         var templates = Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "docs", "app", "templates");
@@ -343,6 +387,8 @@ public sealed class ConceptPipelineTests : IDisposable
             Assert.Equal(TaskAcceptanceDeliveryModes.BoundedSlice,
                 created.AcceptanceScope!.DeliveryMode);
             Assert.Equal(created.Title, created.AcceptanceScope.Slice);
+            Assert.StartsWith("Implement the approved concept",
+                File.ReadAllText(Path.Combine(created.FolderPath, "prompt.md")));
             Assert.Contains(
                 "docs/delivery-flow/index.html",
                 File.ReadAllText(Path.Combine(created.FolderPath, "prompt.md")));
@@ -359,6 +405,77 @@ public sealed class ConceptPipelineTests : IDisposable
         Assert.NotEqual("decided", descriptor.RootElement.GetProperty("status").GetString());
         Assert.Equal(2, scanner.BuildPromoteConceptPlan(source.Id, taskStore)?.Items.Count);
         Assert.Empty(updates);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Promotion_PreservesSliceBriefAndRewritesSiblingReferences(bool failAfterBrief)
+    {
+        var (taskStore, config, scanner, _, mutations, source) = PublishConceptWithTwoSlices();
+        var plan = scanner.BuildPromoteConceptPlan(source.Id, taskStore)!;
+        const string brief = """
+            ## Goal
+            Build the API with entry second-slice and `second-slice`.
+
+            ## Why
+            Follow delivery-mode and leave uncreated-slice available.
+
+            ## Do
+            Integrate second-slice, keeping second-slice-extra intact.
+
+            ## Not in this card
+            UI implementation.
+
+            ## Acceptance
+            API is ready.
+            """;
+        plan = plan with
+        {
+            Items =
+            [
+                plan.Items[0] with { Id = "first-slice", PromptMarkdown = brief,
+                    Summary = "Use entry second-slice and `second-slice`, not second-slice-extra or uncreated-slice." },
+                plan.Items[1] with { Id = "second-slice", PromptMarkdown = brief.Replace("delivery-mode", "delivery-mode-extra") },
+                new() { Id = "uncreated-slice", Title = "Later slice", PromptMarkdown = "Later work." },
+            ],
+            Source = plan.Source with { Decisions =
+            [
+                new() { Id = "delivery-mode", Label = "Delivery mode", OptionId = "direct", OptionLabel = "Direct", OperatorSelected = true },
+                new() { Id = "unrelated", Label = "Unrelated", OptionId = "other", OperatorSelected = true },
+            ] },
+        };
+        var service = new ConceptPromotionService(scanner, mutations,
+            new ManagedRepositoryMutationService(new GitService(NullLogger<GitService>.Instance, scanner, config)),
+            new WorkbenchChangeNotifier(NullLogger<WorkbenchChangeNotifier>.Instance),
+            NullLogger<ConceptPromotionService>.Instance);
+        var request = new PromoteConceptRequest { ItemIndexes = [0, 1] };
+        if (failAfterBrief)
+        {
+            service.FailurePoint = point => { if (point == "after-brief-rewritten") throw new IOException("Injected failure"); };
+            Assert.Throws<IOException>(() => service.Promote(source, plan, request));
+            Assert.Equal("creating-cards", service.GetRecovery(source).Phase);
+            service.FailurePoint = null;
+        }
+        var result = service.Promote(source, plan, request);
+        var first = scanner.FindJob(result.Created[0].JobId, taskStore)!;
+        var second = scanner.FindJob(result.Created[1].JobId, taskStore)!;
+        var reference = $"{second.Key} (second-slice)";
+        var prompt = scanner.ReadJobFile(first.Id, "prompt.md", taskStore)!;
+        Assert.StartsWith("## Goal", prompt);
+        Assert.DoesNotContain("Implement the approved concept", prompt);
+        Assert.Contains($"entry {reference} and `{reference}`", prompt);
+        Assert.Contains($"entry {reference} and `{reference}`", first.Summary);
+        Assert.Contains("second-slice-extra", prompt);
+        Assert.Contains("uncreated-slice", prompt);
+        Assert.Contains("second-slice-extra or uncreated-slice", first.Summary);
+        Assert.Contains("## Why\n\n- Operator-selected decision Delivery mode [delivery-mode]: Direct [direct]", prompt);
+        Assert.DoesNotContain("Unrelated", prompt);
+        Assert.DoesNotContain("Operator-selected decision", scanner.ReadJobFile(second.Id, "prompt.md", taskStore));
+        Assert.Equal(2, SpawnedTaskLedger.Read(source.FolderPath).Count);
+        service.Promote(source, plan, request);
+        Assert.Equal(prompt, scanner.ReadJobFile(first.Id, "prompt.md", taskStore));
+        Assert.Equal(first.Summary, scanner.FindJob(first.Id, taskStore)!.Summary);
     }
 
     [Theory]
@@ -557,6 +674,67 @@ public sealed class ConceptPipelineTests : IDisposable
         Assert.Contains("implementationTasks[1].dependsOn names the later slice 'slice-3'. List every slice after the slices it depends on.", review.Findings);
         Assert.Contains("implementationTasks[2].dependsOn names unknown slice id 'slice-9'.", review.Findings);
         Assert.Contains("implementationTasks[3] id 'slice-1' is already used by implementationTasks[0].", review.Findings);
+    }
+
+    [Fact]
+    public void Review_ReportsAStringAcceptanceScopeAsAFindingOfThatEntry()
+    {
+        var directory = ConceptWorkbenchContract.CreateScaffold(
+            _root, "string-scope", "String scope", "Two slices.", "AGT-2358");
+        WriteImplementationTasks(directory, [Slice("slice-1", "Build store"), Slice("slice-2", "Build API")]);
+        var path = Path.Combine(directory, "workbench.json");
+        var descriptor = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        descriptor["implementationTasks"]![1]!["acceptanceScope"] = "One sentence instead of a bounded slice.";
+        File.WriteAllText(path, descriptor.ToJsonString());
+
+        var review = ConceptWorkbenchContract.ReviewDirectory(_root, "docs/string-scope", "AGT-2358");
+
+        Assert.False(review.IsComplete);
+        Assert.NotNull(review.Descriptor);
+        Assert.Null(review.Descriptor!.ImplementationTasks[1].AcceptanceScope);
+        Assert.Equal("Build API", review.Descriptor.ImplementationTasks[1].Title);
+        var finding = Assert.Single(review.Findings);
+        Assert.Equal("implementationTasks[1].acceptanceScope has an unsupported string shape; "
+            + ConceptImplementationTaskReader.AcceptanceScopeFixHint + ".", finding);
+        Assert.DoesNotContain(review.Findings, text => text.Contains("workbench.json is invalid"));
+    }
+
+    [Theory]
+    [InlineData("\"a sentence\"", "string")]
+    [InlineData("42", "number")]
+    [InlineData("[\"a\"]", "array")]
+    [InlineData("{\"deliveryMode\":\"bounded-slice\",\"slice\":\"s\",\"criteria\":\"not a list\"}", "object")]
+    public void ImplementationTaskReader_LeavesAMalformedScopeNullAndRefusesPromotion(string scope, string shape)
+    {
+        using var entry = JsonDocument.Parse(
+            $"{{\"title\":\"Build API\",\"promptMarkdown\":\"Deliver it.\",\"acceptanceScope\":{scope}}}");
+
+        var item = ConceptImplementationTaskReader.Read(
+            entry.RootElement, 3, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+        Assert.Null(item.AcceptanceScope);
+        Assert.Equal("Deliver it.", item.PromptMarkdown);
+        Assert.StartsWith($"implementationTasks[3].acceptanceScope has an unsupported {shape} shape;", item.AcceptanceScopeFinding);
+        // Promotion must not fall back to the title/prompt boundary for a malformed scope.
+        var error = Assert.Throws<InvalidDataException>(
+            () => DossierImplementationCardPolicy.AcceptanceScopeFor(item));
+        Assert.Contains(ConceptImplementationTaskReader.AcceptanceScopeFixHint, error.Message);
+    }
+
+    [Fact]
+    public void ImplementationTaskReader_KeepsAValidObjectScopeUnchanged()
+    {
+        using var entry = JsonDocument.Parse(
+            "{\"title\":\"Build API\",\"promptMarkdown\":\"Deliver it.\",\"acceptanceScope\":"
+            + "{\"deliveryMode\":\"bounded-slice\",\"slice\":\"API\",\"criteria\":[\"Endpoint answers\"]}}");
+
+        var item = ConceptImplementationTaskReader.Read(
+            entry.RootElement, 0, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+        Assert.Null(item.AcceptanceScopeFinding);
+        Assert.Equal("API", item.AcceptanceScope!.Slice);
+        Assert.Equal(["Endpoint answers"], item.AcceptanceScope.Criteria);
+        Assert.Equal("API", DossierImplementationCardPolicy.AcceptanceScopeFor(item).Slice);
     }
 
     [Fact]

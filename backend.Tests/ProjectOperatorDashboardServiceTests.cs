@@ -50,7 +50,7 @@ public sealed class ProjectOperatorDashboardServiceTests : IDisposable
         };
 
         var result = ProjectThroughputService.BuildSummary(
-            "Demo", tasks, task => events[task.Id], now);
+            "Demo", tasks, task => CompletionAnchors.Find(events[task.Id]), now);
 
         Assert.Equal(now, result.CapturedAt);
         Assert.Equal(2, result.CompletedLast24h);

@@ -94,8 +94,15 @@ the write path lives in one place and the wiki-path guard covers it.
 
 The same folder holds the area's Guide, `docs/areas/<area-id>/guide.md`
 (Owner decision E18, AGT-4789): what the product does today in the area,
-written by hand and owned by the area persona named in
+written by hand and owned by the area team member named in
 `docs/app/wiki-page-rules.json`. See [area guides](../../areas/README.md).
+
+### Tag that waits for the Owner
+
+The workspace registry has the tag `wait-for-owner`. A new version of Studio
+with a card that has this tag
+[starts only after the Owner has started it](../../operations/studio-versions.md#what-needs-the-owner).
+Only a person sets it. The `auto-tag` classifier does not get it as a choice.
 
 ## Where tags live
 
@@ -163,7 +170,7 @@ classification call. New eligible items are still classified.
 
 Classification accepts a JSON object in a Markdown fence or surrounded by
 prose and validates its exact four-field shape, answer size, identity,
-confidence and closed tag registry. Claude requests use a 512-token inference
+confidence and closed tag registry. Claude requests use a 4096-token inference
 limit and one tool-free turn. The validation outcome is logged separately from
 provider usage, including reasoning tokens when the provider reports them.
 
@@ -378,9 +385,14 @@ object with these fields:
 | Field | Schema |
 |---|---|
 | `runs[]` | `id`, `startedAt`, `status` (`running`, `reported`, or `failed`), `model`, `thinkingLevel`, `itemsReviewed`, `eligibleItems`, `textOffset`, `excerptLimit`, `globalUsage` (tag-id to count), `usageComplete`, `unreadable[]` (`project`, `kind` (`checkout`, `dossier`, `dossier-inventory`, `wiki`, or `wiki-inventory`), `id` (empty for a checkout or an inventory), `error`), `projectsWithoutCheckout[]`; these three are null when the run failed before the inventory capture finished; `retireProposalsSuppressed`, nullable `synthesisSkipped`, nullable `error`, `decisions[]` (decision ids), and `goldenSet` |
-| `decisions[]` | `id`, `cardId`, `proposal`, exact `changes[]` (`kind`, `project`, `id`, serialized `before`, serialized `after`), `status` (`pending`, `applying`, `partial`, `applied`, or `rejected`), and nullable `error` |
+| `decisions[]` | `id`, `cardId`, `proposal`, exact `changes[]` (`kind`, `project`, `id`, serialized `before`, serialized `after`), `status` (`pending`, `applying`, `partial`, `applied`, or `rejected`), nullable `error`, and the optional installation `decisionId` |
 | `itemsReviewedTotal` | Nullable rotation offset over eligible items, kept so that trimming `runs[]` does not reset the sample rotation |
 | `audit[]` | `at`, `decisionId`, `actor`, `outcome`, and `detail`; approval is written before mutations, every completed write is recorded, and partial/application outcomes are appended |
+
+An operator choice written through the maintenance decision route adds the
+[installation decision record](../contracts/decision-records.md) ID as
+`decisionId`. The report and decision response expose the same ID. The audit
+array's existing `decisionId` still refers to the maintenance report entry ID.
 
 Within a decision, `proposal` contains `kind`, `source`, `target`, `label`,
 `reason`, `evidence[]`, `area`, and `terms[]`; each term contains `term`,

@@ -31,12 +31,15 @@ public sealed class CliVersionPolicyTests
     }
 
     [Theory]
+    [InlineData(ModelIds.ClaudeOpus56, "claude-code", "2.1.353", "2.1.354")]
+    [InlineData(ModelIds.ClaudeSonnet56, "claude-code", "2.1.332", "2.1.354")]
     [InlineData(ModelIds.ClaudeOpus55, "claude-code", "2.1.270", "2.1.281")]
     [InlineData(ModelIds.Gpt6Sol, "codex-cli", "0.154.0", "0.155.0")]
     [InlineData(ModelIds.Gpt6Luna, "codex-cli", "0.154.0", "0.155.0")]
     [InlineData(ModelIds.Gpt61Sol, "codex-cli", "0.155.0", "0.166.0")]
     [InlineData(ModelIds.Gpt62Sol, "codex-cli", "0.165.0", "0.166.0")]
     [InlineData(ModelIds.Gpt62Astra, "codex-cli", "0.165.0", "0.166.0")]
+    [InlineData(ModelIds.Gpt63Astra, "codex-cli", "0.177.0", "0.177.1")]
     public void New_models_explain_the_required_cli_version(
         string modelId, string cliLabel, string installed, string minimum)
     {

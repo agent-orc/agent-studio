@@ -11,6 +11,12 @@ export interface DecisionEvidence<T> {
 }
 
 export interface DecisionLink { label: string; href: string }
+interface WaitingCard {
+  key: string;
+  link?: DecisionLink | null;
+  title?: string | null;
+  finished?: boolean;
+}
 export interface DecisionTaskLink { id: string; project: string }
 interface DecisionBriefLine { sentence?: string | null; source?: DecisionLink | null }
 export interface DecisionBrief {
@@ -34,7 +40,9 @@ export interface RecordedChoice {
   at?: string | null;
   effect?: string | null;
   effectReason?: string | null;
-  affectedCards?: { key: string; link?: DecisionLink | null }[];
+  affectedCards?: WaitingCard[];
+  /** The answer stands in `reason` in the person's own words; `optionIds` is empty then. */
+  ownAnswer?: boolean;
 }
 export interface GapTarget {
   key: string;
@@ -56,8 +64,19 @@ export interface GapFinding {
   target?: GapTarget | null;
   saved?: { targetTitle: string; work: string; criterion: string; reason: string } | null;
 }
+export interface DecisionCommit {
+  commit: TaskCommitInfo;
+  files: DecisionLink;
+  fileCount?: number;
+  author?: string | null;
+}
 export interface DecisionDelivery {
   cardRevision: string;
+  /** Full list sizes; the default answer lists at most 50 entries of each. */
+  totals?: {
+    results: number; commits: number; reviewAttempts: number; followUps: number;
+    gapFindings: number; gapTargets: number; evidence: number;
+  } | null;
   gapTransfer?: { findings: GapFinding[]; targets: GapTarget[] } | null;
   brief: {
     original: DecisionBrief;
@@ -69,7 +88,7 @@ export interface DecisionDelivery {
   };
   reviewSubject: DecisionEvidence<{ resultSha: string; runAttemptId: string }>;
   results: DecisionEvidence<{ path: string; sizeBytes: number; link: DecisionLink }[]>;
-  commits: DecisionEvidence<{ commit: TaskCommitInfo; files: DecisionLink }[]>;
+  commits: DecisionEvidence<DecisionCommit[]>;
   publication: DecisionEvidence<TaskDeliveryClaimAnswer>;
   integration: DecisionEvidence<TaskIntegrationStatus>;
   coveringProof: DecisionEvidence<TaskIntegrationVerification>;
@@ -79,6 +98,7 @@ export interface DecisionDelivery {
   stop?: {
     code: string;
     reason: string;
+    plainReason?: string;
     aspect?: string | null;
     runAttemptId?: string | null;
     reviewAttemptId?: string | null;
@@ -91,7 +111,7 @@ export interface DecisionDelivery {
 }
 
 export interface DecisionPersonStep {
-  kind: 'publication-proof' | 'persona-activation' | 'approval' | 'runner-principal'
+  kind: 'publication-proof' | 'team-member-activation' | 'approval' | 'runner-principal'
     | 'host-enrollment' | 'provider-sign-in' | 'host';
   status: 'required' | 'running' | 'waiting' | 'observed';
   title: string;
@@ -117,8 +137,9 @@ export interface DecisionDetail {
   question?: string | null;
   requester: DecisionEvidence<string>;
   whyNow: string;
+  plainReason?: string;
   observedAt?: string | null;
-  whatWaits: DecisionEvidence<{ key: string; link?: DecisionLink | null }[]>;
+  whatWaits: DecisionEvidence<WaitingCard[]>;
   noAnswerOutcome: DecisionEvidence<string>;
   noAnswerAt: DecisionEvidence<string>;
   options: DecisionOption[];
@@ -130,6 +151,8 @@ export interface DecisionDetail {
   decisionId?: string | null;
   decisionKind?: WorkbenchDecisionKind | null;
   requiredDecider?: string | null;
+  /** The decision takes an answer in the person's own words instead of an option. */
+  acceptsOwnAnswer?: boolean;
   cardRevision?: string | null;
   dossierRevision?: string | null;
   dossierFingerprint?: string | null;
@@ -143,10 +166,11 @@ export interface DecisionDetail {
 
 export interface DecisionDetailQuery {
   occurrenceId: string;
-  subjectKind: 'card' | 'attention' | 'dossier';
+  subjectKind: 'card' | 'attention' | 'dossier' | 'sub-app';
   subjectKey: string;
   project: string | null;
   decisionId?: string;
+  allEntries?: boolean;
 }
 
 export function decisionDetailQuery(item: OperatorAttentionItem, point?: DossierPoint | null): DecisionDetailQuery {
@@ -180,7 +204,7 @@ export function evidenceValue<T>(evidence?: DecisionEvidence<T> | null): T | nul
 
 export function evidenceHref(link: DecisionLink): string | null {
   if (/^\/api\//.test(link.href)) return link.href;
-  if (/^\/workspace\/settings\//.test(link.href)) return '#' + link.href;
+  if (/^\/(workspace\/settings|projects)\//.test(link.href)) return '#' + link.href;
   return null;
 }
 

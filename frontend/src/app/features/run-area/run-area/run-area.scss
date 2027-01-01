@@ -1,0 +1,10 @@
+:host { display: block; min-width: 0; }
+
+.run-area__denied {
+  margin: 0;
+  padding: var(--studio-spacing-5);
+  color: var(--studio-fg-muted);
+}
+
+.run-area__security,
+.run-area__infrastructure { padding: var(--studio-spacing-4); }

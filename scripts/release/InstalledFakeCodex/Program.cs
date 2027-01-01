@@ -3,7 +3,7 @@ using System.Text.Json;
 
 if (args is ["--version"])
 {
-    Console.WriteLine("codex-cli 0.172.0");
+    Console.WriteLine("codex-cli 0.177.4");
     return 0;
 }
 if (args is ["login", "status"])

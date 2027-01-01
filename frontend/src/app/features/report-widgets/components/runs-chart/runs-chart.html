@@ -1,0 +1,12 @@
+<div class="rows" [class.rows--large]="large()" [class.rows--stacked]="stacked()" [appChartPoints]="rows().length">
+  @for (row of rows(); track $index) {
+    <div class="row" [appChartPoint]="tips()[$index]" [appChartPointIndex]="$index" [appTooltipDelay]="0">
+      @if (large()) { <span class="row__name">{{ row.label }}</span> }
+      <span class="row__runs" [style.--per-line]="row.perLine">
+        @for (green of row.runs; track $index) { <i [class.red]="!green">{{ large() && !green ? '×' : '' }}</i> }
+      </span>
+      @if (large()) { <b class="row__red">{{ row.red }} red</b> }
+    </div>
+  }
+</div>
+@if (large()) { <app-chart-legend [entries]="legend" /> }

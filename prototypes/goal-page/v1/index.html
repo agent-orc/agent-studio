@@ -1,0 +1,1234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'unsafe-inline'; img-src 'self' data:">
+<title>Goal page: MemoWikis migration (prototype v1, example data)</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+
+  [hidden] { display: none !important; }
+
+  html, body { margin: 0; padding: 0; }
+
+  body {
+    min-height: 100vh;
+    background: var(--studio-bg-editor);
+    color: var(--studio-fg);
+    font-family: var(--font-ui);
+    font-size: var(--studio-font-size-md);
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, h3, p, ol, ul, dl, dd, figure { margin: 0; padding: 0; }
+  ol, ul { list-style: none; }
+
+  button, input, textarea, select { font: inherit; color: inherit; }
+
+  :focus-visible { outline: none; box-shadow: var(--studio-control-focus-ring); }
+
+  .mono { font-family: var(--font-mono); font-size: var(--studio-font-size-sm); }
+  .num { font-variant-numeric: tabular-nums; }
+  .muted { color: var(--studio-fg-muted); }
+
+  /* Uppercase only through the label class (DR-7). */
+  .studio-label {
+    color: var(--studio-fg-dim);
+    font-size: var(--studio-card-meta-size);
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    line-height: 1.2;
+    text-transform: uppercase;
+  }
+
+  .icon { width: 13px; height: 13px; flex: 0 0 auto; }
+
+  /* ---------------------------------------------------------------------
+     Status indicator: the look of app-status-indicator (DR-5). One tone per
+     state, icon plus visible label, quiet full-chip tint, no left stripe.
+     --------------------------------------------------------------------- */
+  .si {
+    --tone: var(--studio-status-neutral);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--studio-spacing-1);
+    min-width: 0;
+    max-width: 100%;
+    min-height: var(--studio-card-pill-height);
+    padding: 0 var(--studio-spacing-2);
+    border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent);
+    border-radius: var(--studio-card-pill-radius);
+    background: color-mix(in srgb, var(--tone) 4%, var(--studio-status-chip-surface));
+    color: var(--tone);
+    font-size: var(--studio-font-size-sm);
+    font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+    vertical-align: middle;
+  }
+  .si[data-tone='success'] { --tone: var(--studio-status-success); --compact: var(--studio-status-compact-success); }
+  .si[data-tone='warning'] { --tone: var(--studio-status-warning); --compact: var(--studio-status-compact-warning); }
+  .si[data-tone='danger'] { --tone: var(--studio-status-danger); --compact: var(--studio-status-compact-danger); }
+  .si[data-tone='info'] { --tone: var(--studio-status-info); --compact: var(--studio-status-compact-info); }
+  .si[data-tone='running'] { --tone: var(--studio-status-running); }
+  .si[data-tone='neutral'] { background: transparent; border-color: var(--studio-border-muted); }
+  .si--compact {
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--compact, var(--tone));
+    font-weight: 500;
+  }
+  .si--compact[data-tone='neutral'] { background: transparent; }
+  .si--wrap { white-space: normal; }
+
+  /* Lane word and tone from the lane tone tokens (DR-6), in the compact
+     indicator form used in dense rows. */
+  .lane { --tone: var(--lane-backlog); }
+  .lane[data-lane='ready'] { --tone: var(--lane-ready); }
+  .lane[data-lane='completed'] { --tone: var(--lane-completed); }
+  .lane[data-lane='escalated'] { --tone: var(--lane-escalated); }
+  .lane[data-lane='progress'] { --tone: var(--lane-progress); }
+  .lane[data-lane='human-review'] { --tone: var(--lane-human-review); }
+
+  /* ---------------------------------------------------------------------
+     Buttons and segmented control
+     --------------------------------------------------------------------- */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--studio-spacing-1);
+    min-height: var(--studio-shell-control-h);
+    padding: 0 var(--studio-spacing-3);
+    border: 1px solid var(--studio-border-strong);
+    border-radius: var(--studio-action-radius-sm);
+    background: var(--studio-card-bg);
+    color: var(--studio-fg-strong);
+    font-size: var(--studio-font-size-md);
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+  .btn:hover { background: var(--studio-bg-hover); border-color: var(--studio-fg-faint); }
+  .btn--primary {
+    border-color: var(--studio-accent);
+    background: var(--studio-accent);
+    color: var(--studio-on-accent);
+  }
+  .btn--primary:hover { background: var(--studio-accent-strong); border-color: var(--studio-accent-strong); }
+
+  .seg {
+    display: inline-flex;
+    padding: calc(var(--studio-spacing-1) / 2);
+    gap: calc(var(--studio-spacing-1) / 2);
+    border: 1px solid var(--studio-border);
+    border-radius: var(--studio-shell-radius-md);
+    background: var(--studio-bg-elevated);
+  }
+  .seg button {
+    min-height: var(--studio-action-height-sm);
+    padding: 0 var(--studio-spacing-3);
+    border: 0;
+    border-radius: var(--studio-shell-radius-sm);
+    background: transparent;
+    color: var(--studio-fg-muted);
+    font-size: var(--studio-font-size-sm);
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  .seg button:hover { color: var(--studio-fg-strong); }
+  .seg button[aria-pressed='true'] {
+    background: var(--studio-card-bg);
+    color: var(--studio-fg-strong);
+    box-shadow: 0 0 0 1px var(--studio-border-strong);
+  }
+
+  /* ---------------------------------------------------------------------
+     Top bar
+     --------------------------------------------------------------------- */
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--studio-spacing-2) var(--studio-spacing-4);
+    padding: var(--studio-spacing-3) var(--studio-spacing-5);
+    border-bottom: 1px solid var(--studio-border);
+    background: var(--studio-bg-surface);
+  }
+  .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-2); color: var(--studio-fg-muted); }
+  .crumbs strong { color: var(--studio-fg-strong); font-weight: 600; }
+  .crumbs .sep { color: var(--studio-fg-faint); }
+  .topbar__tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-3); }
+
+  /* ---------------------------------------------------------------------
+     Page grid: desktop U1, U2, then U3|U4, U5|U6+U7.
+     Phone: one column, U1, U4 and U2 first.
+     --------------------------------------------------------------------- */
+  .goal-page {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+    grid-template-areas:
+      'u1 u1'
+      'u2 u2'
+      'u3 u4'
+      'u5 u6'
+      'u5 u7';
+    grid-template-rows: auto auto auto auto 1fr;
+    gap: var(--studio-spacing-5) var(--studio-spacing-5);
+    padding: var(--studio-spacing-5);
+  }
+  #u1 { grid-area: u1; }
+  #u2 { grid-area: u2; }
+  #u3 { grid-area: u3; }
+  #u4 { grid-area: u4; }
+  #u5 { grid-area: u5; }
+  #u6 { grid-area: u6; }
+  #u7 { grid-area: u7; }
+
+  @media (max-width: 960px) {
+    .goal-page {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: 'u1' 'u4' 'u2' 'u3' 'u5' 'u6' 'u7';
+      grid-template-rows: none;
+      gap: var(--studio-spacing-4);
+      padding: var(--studio-spacing-4) var(--studio-spacing-3);
+    }
+    .topbar { padding: var(--studio-spacing-2) var(--studio-spacing-3); }
+    .seg button, .btn { min-height: var(--studio-target-coarse-min); }
+  }
+
+  /* ---------------------------------------------------------------------
+     Areas: heading outside the panel, one deck panel per area (DR-22).
+     --------------------------------------------------------------------- */
+  .area { display: flex; min-width: 0; flex-direction: column; gap: var(--studio-spacing-2); }
+  .area__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  }
+  .area__title { display: flex; align-items: baseline; gap: var(--studio-spacing-2); }
+  .area__title h2 { color: var(--studio-fg-strong); font-size: var(--studio-font-size-lg); font-weight: 650; }
+  .area-id {
+    padding: 0 var(--studio-spacing-1);
+    border: 1px solid var(--studio-border);
+    border-radius: var(--studio-shell-radius-sm);
+    color: var(--studio-fg-faint);
+    font-family: var(--font-mono);
+    font-size: var(--studio-card-meta-size);
+    font-weight: 600;
+  }
+  .area__meta { color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
+
+  .panel {
+    min-width: 0;
+    padding: var(--studio-deck-panel-inset);
+    border: 1px solid var(--studio-card-border);
+    border-radius: var(--studio-deck-panel-radius);
+    background: var(--studio-card-bg);
+  }
+  .panel--flush { padding: 0; overflow: hidden; }
+
+  .fine { color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
+
+  /* ---------------------------------------------------------------------
+     U1 header
+     --------------------------------------------------------------------- */
+  .u1 { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--studio-spacing-4) var(--studio-spacing-5); }
+  .u1__title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-2) var(--studio-spacing-3); }
+  .u1__title h1 { color: var(--studio-fg-strong); font-size: var(--studio-font-size-2xl); font-weight: 700; letter-spacing: -0.01em; }
+  .u1__actions { display: flex; align-items: flex-start; gap: var(--studio-spacing-2); }
+  .continues { grid-column: 1 / -1; display: flex; flex-direction: column; gap: var(--studio-spacing-1); }
+  .continues__text {
+    max-width: var(--studio-measure-prose);
+    color: var(--studio-fg-strong);
+    font-size: var(--studio-font-size-xl);
+    font-weight: 600;
+    line-height: 1.35;
+  }
+  .continues__text .key { font-family: var(--font-mono); font-size: var(--studio-font-size-lg); font-weight: 600; }
+  .rules { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-2) var(--studio-spacing-4); }
+  .rules__lead { color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
+  .facts {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: var(--studio-spacing-3) var(--studio-spacing-4);
+    padding-top: var(--studio-spacing-4);
+    border-top: 1px solid var(--studio-border-muted);
+  }
+  .facts div { display: flex; min-width: 0; flex-direction: column; gap: var(--studio-spacing-1); }
+  .facts dd { color: var(--studio-fg-strong); font-weight: 500; }
+  .facts dd .fine { display: block; font-weight: 400; }
+
+  @media (max-width: 960px) {
+    .u1 { grid-template-columns: minmax(0, 1fr); }
+    .u1__actions { order: 3; }
+    .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .continues__text { font-size: var(--studio-card-title-size); }
+    .rules { flex-direction: column; align-items: flex-start; gap: var(--studio-spacing-1); }
+  }
+
+  /* ---------------------------------------------------------------------
+     U2 milestone timeline: a dated track, today line, forecast slip.
+     --------------------------------------------------------------------- */
+  .track {
+    position: relative;
+    height: 172px;
+    margin: 0 var(--studio-spacing-2);
+  }
+  .track__axis {
+    position: absolute;
+    top: 76px;
+    right: 0;
+    left: 0;
+    height: 2px;
+    background: var(--studio-border-strong);
+  }
+  .track__done {
+    position: absolute;
+    top: 76px;
+    left: 0;
+    width: 30%;
+    height: 2px;
+    background: var(--studio-fg-faint);
+  }
+  .tick {
+    position: absolute;
+    top: 72px;
+    left: calc(var(--pos) * 1%);
+    width: 1px;
+    height: 10px;
+    background: var(--studio-border-strong);
+  }
+  .tick span {
+    position: absolute;
+    top: -18px;
+    left: 0;
+    transform: translateX(-50%);
+    color: var(--studio-fg-faint);
+    font-size: var(--studio-card-meta-size);
+    white-space: nowrap;
+  }
+  .today {
+    position: absolute;
+    top: 24px;
+    left: calc(var(--pos) * 1%);
+    width: 0;
+    height: 52px;
+    border-left: 1px dashed var(--studio-fg-muted);
+  }
+  .note {
+    position: absolute;
+    top: 8px;
+    left: calc(var(--pos) * 1%);
+    transform: translateX(-50%);
+    padding: 0 var(--studio-spacing-1);
+    background: var(--studio-card-bg);
+    color: var(--studio-fg-muted);
+    font-size: var(--studio-card-meta-size);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .note--today { color: var(--studio-fg-strong); }
+  .note--forecast { color: var(--studio-status-warning); }
+  .slip {
+    position: absolute;
+    top: 73px;
+    left: calc(var(--from) * 1%);
+    width: calc((var(--to) - var(--from)) * 1%);
+    height: 8px;
+    border: 1px dashed var(--studio-status-warning);
+    border-radius: var(--studio-shell-radius-sm);
+    background: color-mix(in srgb, var(--studio-status-warning) 14%, transparent);
+  }
+  .ghost {
+    position: absolute;
+    top: 71px;
+    left: calc(var(--pos) * 1%);
+    width: 12px;
+    height: 12px;
+    transform: translateX(-50%);
+    border: 1px dashed var(--studio-fg-faint);
+    border-radius: 50%;
+  }
+
+  .ms-list li { position: absolute; top: 64px; left: calc(var(--pos) * 1%); transform: translateX(-50%); }
+  .ms {
+    display: flex;
+    width: 212px;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--studio-spacing-1);
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: center;
+    cursor: pointer;
+  }
+  .ms__text {
+    display: flex;
+    width: 100%;
+    flex-direction: column;
+    gap: calc(var(--studio-spacing-1) / 2);
+    padding: var(--studio-spacing-1) var(--studio-spacing-2);
+    border: 1px solid transparent;
+    border-radius: var(--studio-shell-radius-md);
+    transition: background-color 160ms ease, border-color 160ms ease;
+  }
+  .ms:hover .ms__text { background: var(--studio-bg-hover); }
+  .ms[aria-pressed='true'] .ms__text { border-color: var(--studio-accent-border); background: var(--studio-nav-active-bg); }
+  .ms:focus-visible { box-shadow: none; }
+  .ms:focus-visible .ms__text { box-shadow: var(--studio-control-focus-ring); }
+  .ms__dot {
+    width: 24px;
+    height: 24px;
+    border: 2px solid var(--studio-fg-faint);
+    border-radius: 50%;
+    background: var(--studio-card-bg);
+    display: grid;
+    place-items: center;
+    color: var(--studio-on-accent);
+  }
+  .ms[data-state='reached'] .ms__dot { border-color: var(--studio-status-success); background: var(--studio-status-success); }
+  .ms[data-state='at-risk'] .ms__dot { border-color: var(--studio-status-warning); background: color-mix(in srgb, var(--studio-status-warning) 18%, var(--studio-card-bg)); color: var(--studio-status-warning); }
+  .ms[data-state='planned'] .ms__dot { border-color: var(--studio-fg-muted); }
+  .ms__dot .icon { width: 12px; height: 12px; }
+  .ms__name { color: var(--studio-fg-strong); font-weight: 650; }
+  .ms__name .mono { margin-right: var(--studio-spacing-1); }
+  .ms__when { color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
+  .ms__crit { color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
+
+  .ms-detail {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    gap: var(--studio-spacing-4) var(--studio-spacing-5);
+    margin-top: var(--studio-spacing-3);
+    padding-top: var(--studio-spacing-4);
+    border-top: 1px solid var(--studio-border-muted);
+  }
+  .ms-detail[hidden] { display: none; }
+  .ms-detail h3 { color: var(--studio-fg-strong); font-size: var(--studio-font-size-lg); font-weight: 650; }
+  .ms-detail__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-2) var(--studio-spacing-3); margin-bottom: var(--studio-spacing-2); }
+  .crit { display: flex; flex-direction: column; gap: var(--studio-spacing-2); }
+  .crit li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: var(--studio-spacing-2); }
+  .crit__box {
+    display: grid;
+    width: 16px;
+    height: 16px;
+    margin-top: calc(var(--studio-spacing-1) / 4);
+    place-items: center;
+    border: 1px solid var(--studio-border-strong);
+    border-radius: var(--studio-shell-radius-sm);
+    color: var(--studio-on-accent);
+  }
+  .crit li[data-done='true'] .crit__box { border-color: var(--studio-status-success); background: var(--studio-status-success); }
+  .crit__box .icon { width: 11px; height: 11px; }
+  .crit__ref { color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); white-space: nowrap; }
+  .moves { display: flex; flex-direction: column; gap: var(--studio-spacing-2); }
+  .moves li { display: flex; flex-direction: column; gap: 0; }
+
+  @media (max-width: 960px) {
+    .track { height: auto; margin: 0; }
+    .track__axis, .track__done, .tick, .today, .note, .slip, .ghost { display: none; }
+    .ms-list { position: relative; display: flex; flex-direction: column; gap: var(--studio-spacing-1); }
+    .ms-list::before {
+      content: '';
+      position: absolute;
+      top: var(--studio-spacing-4);
+      bottom: var(--studio-spacing-4);
+      left: 19px;
+      width: 2px;
+      background: var(--studio-border-strong);
+    }
+    .ms-list li { position: relative; top: auto; left: auto; transform: none; }
+    .ms {
+      display: grid;
+      width: 100%;
+      min-height: var(--studio-target-coarse-min);
+      grid-template-columns: auto minmax(0, 1fr);
+      align-items: center;
+      gap: 0 var(--studio-spacing-3);
+      padding: var(--studio-spacing-2);
+      text-align: left;
+    }
+    .ms { grid-template-areas: 'dot text'; border: 1px solid transparent; border-radius: var(--studio-shell-radius-md); }
+    .ms__dot { grid-area: dot; position: relative; }
+    .ms__text { grid-area: text; padding: 0; border: 0; }
+    .ms:hover, .ms:hover .ms__text, .ms[aria-pressed='true'] .ms__text { background: transparent; border-color: transparent; }
+    .ms:hover { background: var(--studio-bg-hover); }
+    .ms[aria-pressed='true'] { border-color: var(--studio-accent-border); background: var(--studio-nav-active-bg); }
+    .ms-detail { grid-template-columns: minmax(0, 1fr); }
+    .crit__ref { white-space: normal; }
+  }
+
+  /* ---------------------------------------------------------------------
+     U3 cards by milestone
+     --------------------------------------------------------------------- */
+  .group { border-top: 1px solid var(--studio-border-muted); transition: background-color 200ms ease; }
+  .group:first-child { border-top: 0; }
+  .group[data-selected='true'] { background: color-mix(in srgb, var(--studio-accent) 5%, var(--studio-card-bg)); }
+  .group__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--studio-spacing-1) var(--studio-spacing-3);
+    padding: var(--studio-spacing-3) var(--studio-spacing-4) var(--studio-spacing-2);
+  }
+  .group__head h3 { color: var(--studio-fg-strong); font-size: var(--studio-font-size-md); font-weight: 650; }
+  .group__head .count {
+    padding: 0 var(--studio-spacing-2);
+    border-radius: var(--studio-shell-radius-sm);
+    background: var(--studio-count-bg);
+    color: var(--studio-count-fg);
+    font-size: var(--studio-font-size-sm);
+    font-weight: 600;
+  }
+  summary.group__head { cursor: pointer; list-style: none; }
+  summary.group__head::-webkit-details-marker { display: none; }
+  /* Shared disclosure marker (DR-12): a chevron that turns when open. */
+  .disclosure { color: var(--studio-fg-muted); transition: transform 160ms ease; }
+  details[open] > summary .disclosure { transform: rotate(90deg); }
+
+  .rows { padding: 0 var(--studio-spacing-2) var(--studio-spacing-2); }
+  .row {
+    display: grid;
+    grid-template-columns: 76px minmax(0, 1fr) auto;
+    grid-template-areas: 'key title lane' 'key meta lane';
+    align-items: center;
+    gap: 0 var(--studio-spacing-3);
+    min-height: var(--studio-target-coarse-min);
+    padding: var(--studio-spacing-2);
+    border-radius: var(--studio-shell-radius-md);
+  }
+  .row:hover { background: var(--studio-bg-hover); }
+  .row__key { grid-area: key; align-self: start; padding-top: calc(var(--studio-spacing-1) / 4); color: var(--studio-fg-muted); }
+  .row__title { grid-area: title; color: var(--studio-fg-strong); font-weight: 500; }
+  .row__meta { grid-area: meta; color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
+  .row__lane { grid-area: lane; justify-self: end; text-align: right; }
+  .row__lane .fine { display: block; }
+  .empty { padding: 0 var(--studio-spacing-4) var(--studio-spacing-3); color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
+
+  @media (max-width: 960px) {
+    .row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'key lane' 'title title' 'meta meta'; gap: var(--studio-spacing-1) var(--studio-spacing-2); }
+  }
+
+  /* ---------------------------------------------------------------------
+     U4 problems and decisions
+     --------------------------------------------------------------------- */
+  .sub { padding: var(--studio-spacing-3) var(--studio-spacing-4); border-top: 1px solid var(--studio-border-muted); }
+  .sub:first-child { border-top: 0; }
+  .sub > .studio-label { display: block; margin-bottom: var(--studio-spacing-2); }
+  .items { display: flex; flex-direction: column; gap: var(--studio-spacing-3); }
+  .item { display: flex; flex-direction: column; gap: var(--studio-spacing-1); }
+  .item__line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-1) var(--studio-spacing-2); }
+  .item__title { color: var(--studio-fg-strong); font-weight: 600; }
+  .item__next { color: var(--studio-fg); font-size: var(--studio-font-size-sm); }
+  .item__next b { font-weight: 600; }
+  .acute {
+    margin: 0 calc(var(--studio-spacing-2) * -1);
+    padding: var(--studio-spacing-2);
+    border: 1px solid color-mix(in srgb, var(--studio-status-danger) 35%, var(--studio-card-border));
+    border-radius: var(--studio-shell-radius-md);
+    background: color-mix(in srgb, var(--studio-status-danger) 6%, var(--studio-card-bg));
+  }
+
+  /* ---------------------------------------------------------------------
+     U5 journal
+     --------------------------------------------------------------------- */
+  .journal__tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--studio-spacing-2); padding: var(--studio-spacing-3) var(--studio-spacing-4); border-bottom: 1px solid var(--studio-border-muted); }
+  .entries { padding: var(--studio-spacing-2) var(--studio-spacing-4) var(--studio-spacing-3); }
+  .day { padding: var(--studio-spacing-3) 0 var(--studio-spacing-1); color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); font-weight: 600; }
+  .day[hidden], .entry[hidden] { display: none; }
+  .entry {
+    display: grid;
+    grid-template-columns: 52px 20px minmax(0, 1fr);
+    gap: var(--studio-spacing-2);
+    padding: var(--studio-spacing-2) 0;
+    border-top: 1px solid var(--studio-border-muted);
+  }
+  .entry__time { color: var(--studio-fg-muted); font-family: var(--font-mono); font-size: var(--studio-font-size-sm); padding-top: calc(var(--studio-spacing-1) / 4); }
+  .entry__glyph { display: grid; place-items: start center; padding-top: calc(var(--studio-spacing-1) / 2); color: var(--studio-fg-muted); }
+  .entry[data-kind='report'] .entry__glyph { color: var(--studio-status-info); }
+  .entry__body { display: flex; min-width: 0; flex-direction: column; gap: calc(var(--studio-spacing-1) / 2); }
+  .entry__title { color: var(--studio-fg-strong); font-weight: 600; }
+  .entry__by { color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
+  .entry__text { color: var(--studio-fg); }
+  .no-entries { padding: var(--studio-spacing-4) 0; color: var(--studio-fg-muted); }
+
+  /* ---------------------------------------------------------------------
+     U6 team, U7 costs
+     --------------------------------------------------------------------- */
+  .kv { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: var(--studio-spacing-2) var(--studio-spacing-3); }
+  .kv dt { color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); padding-top: calc(var(--studio-spacing-1) / 4); }
+  .kv dd { color: var(--studio-fg-strong); min-width: 0; }
+  .kv dd .fine { display: block; }
+  .limits { display: flex; flex-direction: column; gap: var(--studio-spacing-1); }
+
+  .cost__figure { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--studio-spacing-1) var(--studio-spacing-2); }
+  .cost__figure strong { color: var(--studio-fg-strong); font-size: var(--studio-font-size-2xl); font-weight: 700; }
+  .meter { position: relative; height: 10px; margin: var(--studio-spacing-3) 0 var(--studio-spacing-5); border-radius: var(--studio-shell-radius-sm); background: var(--studio-chart-soft); }
+  .meter__fill { position: absolute; inset: 0 auto 0 0; width: calc(var(--pct) * 1%); border-radius: var(--studio-shell-radius-sm); background: var(--studio-chart-primary); }
+  .meter__mark { position: absolute; top: -4px; left: calc(var(--pct) * 1%); width: 2px; height: 18px; background: var(--studio-status-warning); }
+  .meter__mark span { position: absolute; top: 20px; left: 0; transform: translateX(-50%); color: var(--studio-status-warning); font-size: var(--studio-card-meta-size); font-weight: 600; white-space: nowrap; }
+  .ledger { width: 100%; border-collapse: collapse; font-size: var(--studio-font-size-sm); }
+  .ledger th, .ledger td { padding: var(--studio-spacing-1) 0; border-top: 1px solid var(--studio-border-muted); text-align: left; font-weight: 400; }
+  .ledger th { color: var(--studio-fg); }
+  .ledger td { color: var(--studio-fg-strong); text-align: right; font-variant-numeric: tabular-nums; }
+  .ledger tfoot th, .ledger tfoot td { color: var(--studio-fg-strong); font-weight: 650; border-top-color: var(--studio-border-strong); }
+
+  .stack { display: flex; flex-direction: column; gap: var(--studio-spacing-4); }
+
+  /* ---------------------------------------------------------------------
+     Pause dialog
+     --------------------------------------------------------------------- */
+  dialog {
+    width: min(440px, calc(100vw - var(--studio-spacing-5)));
+    padding: 0;
+    border: 1px solid var(--studio-border-strong);
+    border-radius: var(--studio-card-radius);
+    background: var(--studio-card-bg);
+    color: var(--studio-fg);
+  }
+  dialog::backdrop { background: var(--studio-scrim); }
+  dialog[open] { animation: dialog-in 160ms ease-out; }
+  .dialog__body { display: flex; flex-direction: column; gap: var(--studio-spacing-3); padding: var(--studio-spacing-5); }
+  .dialog__body h2 { color: var(--studio-fg-strong); font-size: var(--studio-card-title-size); font-weight: 650; }
+  .field { display: flex; flex-direction: column; gap: var(--studio-spacing-1); }
+  .field label { color: var(--studio-fg-strong); font-size: var(--studio-font-size-sm); font-weight: 600; }
+  .field textarea, .field input {
+    padding: var(--studio-spacing-2);
+    border: 1px solid var(--studio-border-strong);
+    border-radius: var(--studio-shell-radius-sm);
+    background: var(--studio-bg-surface);
+  }
+  .dialog__actions { display: flex; justify-content: flex-end; gap: var(--studio-spacing-2); padding-top: var(--studio-spacing-1); }
+
+  @keyframes dialog-in {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
+  }
+</style>
+</head>
+<body>
+
+<!-- Icons from app-studio-icon (24 px grid, stroke 2.25). -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-check" viewBox="0 0 24 24"><polyline points="5 12 10 17 19 7"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3 2 21h20z"/><line x1="12" y1="10" x2="12" y2="15"/><circle cx="12" cy="18" r="0.5" fill="currentColor"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16.5"/><circle cx="12" cy="7.5" r="0.5" fill="currentColor"/></symbol>
+    <symbol id="i-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" fill="currentColor" stroke="none"/><rect x="14" y="5" width="4" height="14" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><polygon points="7 5 19 12 7 19" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><polyline points="9 6 15 12 9 18"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4h11l-2 4 2 4H5"/></symbol>
+    <symbol id="i-message" viewBox="0 0 24 24"><path d="M4 5h16v12H9l-5 3V5z"/><line x1="7" y1="9" x2="17" y2="9"/><line x1="7" y1="13" x2="14" y2="13"/></symbol>
+    <symbol id="i-card" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><line x1="8" y1="10" x2="16" y2="10"/><line x1="8" y1="14" x2="13" y2="14"/></symbol>
+    <symbol id="i-scale" viewBox="0 0 24 24"><line x1="12" y1="4" x2="12" y2="20"/><line x1="5" y1="7" x2="19" y2="7"/><path d="M5 7l-3 6h6z"/><path d="M19 7l-3 6h6z"/><line x1="8" y1="20" x2="16" y2="20"/></symbol>
+  </defs>
+</svg>
+
+<header class="topbar">
+  <nav class="crumbs" aria-label="Breadcrumb">
+    <span>Work</span><span class="sep">/</span><span>Goals</span><span class="sep">/</span><strong>MemoWikis migration</strong>
+  </nav>
+  <div class="topbar__tools">
+    <span class="si" data-tone="info" title="Card keys, decision ids, dates and amounts are invented for this mockup.">
+      <svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-info"/></svg>
+      Example data, as of Wed 20 Jan 2027 16:10
+    </span>
+    <div class="seg" role="group" aria-label="Theme" data-seg="theme">
+      <button type="button" data-theme-choice="auto" aria-pressed="true">Auto</button>
+      <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+      <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+    </div>
+  </div>
+</header>
+
+<main class="goal-page">
+
+  <!-- U1 header -->
+  <section class="area" id="u1" aria-labelledby="u1-title">
+    <div class="panel u1">
+      <div class="u1__main">
+        <div class="u1__title">
+          <span class="area-id" title="Page area U1: header">U1</span>
+          <h1 id="u1-title">MemoWikis migration</h1>
+          <span class="mono muted">AGT-G10</span>
+          <span class="si si--compact" data-tone="neutral" title="Lifecycle" data-bind="lifecycle-chip">
+            <svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-circle"/></svg>
+            Active
+          </span>
+          <span class="si" data-tone="warning" data-bind="state-chip">
+            <svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-warn" data-bind="state-icon"/></svg>
+            <span data-bind="state">At risk</span>
+          </span>
+        </div>
+      </div>
+      <div class="u1__actions">
+        <button type="button" class="btn" data-action="pause" title="Owner only. Holds the goal's Ready cards from pickup.">
+          <svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25"><use href="#i-pause" data-bind="pause-icon"/></svg>
+          <span data-bind="pause-label">Pause goal</span>
+        </button>
+      </div>
+
+      <div class="continues">
+        <span class="studio-label">Continues when</span>
+        <p class="continues__text" data-bind="continues">M2 is moved, or <span class="key">MEMO-42</span> and <span class="key">MEMO-44</span> are accepted.</p>
+      </div>
+
+      <div class="rules" aria-label="State rules">
+        <span class="rules__lead">State rules in precedence order:</span>
+        <span class="si si--compact" data-tone="neutral" data-rule="q5"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-circle"/></svg><span>Paused: no</span></span>
+        <span class="si si--compact" data-tone="neutral"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-circle"/></svg>Waiting for owner: no card held</span>
+        <span class="si si--compact" data-tone="warning"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-warn"/></svg>At risk: M2 forecast 27 Jan, 5 days after its date</span>
+        <span class="si si--compact" data-tone="neutral"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-circle"/></svg>Stalled: no, MEMO-44 to Ready 3 h ago</span>
+        <span class="si si--compact" data-tone="neutral"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-circle"/></svg>Running: held back by the M2 risk</span>
+      </div>
+
+      <dl class="facts">
+        <div><dt class="studio-label">Measure</dt><dd>MemoWikis serves from the hosting cluster<span class="fine">Target date 19 Feb 2027</span></dd></div>
+        <div><dt class="studio-label">Next milestone</dt><dd>M2 due Fri 22 Jan<span class="fine">in 2 days, 1 of 3 criteria met</span></dd></div>
+        <div><dt class="studio-label">Owner</dt><dd>the owner<span class="fine">Pause, budget, achieve or drop</span></dd></div>
+        <div><dt class="studio-label">Team</dt><dd>operations<span class="fine">Responsible team</span></dd></div>
+        <div><dt class="studio-label">Team lead</dt><dd>Deployment and hosting<span class="fine">In shadow since 14 Jan</span></dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <!-- U2 milestone timeline -->
+  <section class="area" id="u2" aria-labelledby="u2-title">
+    <div class="area__head">
+      <div class="area__title"><span class="area-id">U2</span><h2 id="u2-title">Milestones</h2></div>
+      <p class="area__meta">4 milestones, 1 reached. Select one to see its criteria and cards.</p>
+    </div>
+    <div class="panel">
+      <div class="track" aria-hidden="false">
+        <div class="track__axis"></div>
+        <div class="track__done"></div>
+        <div class="tick" style="--pos: 12"><span>11 Jan</span></div>
+        <div class="tick" style="--pos: 26"><span>18 Jan</span></div>
+        <div class="tick" style="--pos: 40"><span>25 Jan</span></div>
+        <div class="tick" style="--pos: 54"><span>1 Feb</span></div>
+        <div class="tick" style="--pos: 68"><span>8 Feb</span></div>
+        <div class="tick" style="--pos: 82"><span>15 Feb</span></div>
+        <div class="tick" style="--pos: 96"><span>22 Feb</span></div>
+        <div class="ghost" style="--pos: 20" title="M2 was due 15 Jan before its move"></div>
+        <div class="note" style="--pos: 20">M2 was 15 Jan</div>
+        <div class="slip" style="--from: 34; --to: 44" title="Forecast slip of M2: 5 days"></div>
+        <div class="note note--forecast" style="--pos: 44">Forecast 27 Jan, +5 d</div>
+        <div class="today" style="--pos: 30"></div>
+        <div class="note note--today" style="--pos: 30">Today 20 Jan</div>
+
+        <ol class="ms-list">
+          <li style="--pos: 14">
+            <button type="button" class="ms" data-ms="M1" data-state="reached" aria-pressed="false">
+              <span class="ms__dot"><svg class="icon" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg></span>
+              <span class="ms__text">
+                <span class="ms__name"><span class="mono">M1</span>Server joins the cluster</span>
+              <span class="ms__when">Reached Tue 12 Jan, on time</span>
+              <span class="ms__crit">3 of 3 criteria · MS-31</span>
+              </span>
+            </button>
+          </li>
+          <li style="--pos: 34">
+            <button type="button" class="ms" data-ms="M2" data-state="at-risk" aria-pressed="true">
+              <span class="ms__dot"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-warn"/></svg></span>
+              <span class="ms__text">
+                <span class="ms__name"><span class="mono">M2</span>Stage runs with verified backup</span>
+              <span class="ms__when">Due Fri 22 Jan, moved once</span>
+              <span class="ms__crit">1 of 3 criteria · forecast 27 Jan</span>
+              </span>
+            </button>
+          </li>
+          <li style="--pos: 62">
+            <button type="button" class="ms" data-ms="M3" data-state="planned" aria-pressed="false">
+              <span class="ms__dot"></span>
+              <span class="ms__text">
+                <span class="ms__name"><span class="mono">M3</span>Production switch-over</span>
+              <span class="ms__when">Due Fri 5 Feb, planned</span>
+              <span class="ms__crit">0 of 4 criteria</span>
+              </span>
+            </button>
+          </li>
+          <li style="--pos: 90">
+            <button type="button" class="ms" data-ms="M4" data-state="planned" aria-pressed="false">
+              <span class="ms__dot"></span>
+              <span class="ms__text">
+                <span class="ms__name"><span class="mono">M4</span>Old host retired</span>
+              <span class="ms__when">Due Fri 19 Feb, planned</span>
+              <span class="ms__crit">0 of 2 criteria</span>
+              </span>
+            </button>
+          </li>
+        </ol>
+      </div>
+
+      <div class="ms-detail" data-ms-detail="M1" hidden>
+        <div>
+          <div class="ms-detail__head">
+            <h3>M1 · Rebuilt server joins the hosting cluster</h3>
+            <span class="si" data-tone="success"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg>Reached 12 Jan</span>
+          </div>
+          <ol class="crit">
+            <li data-done="true"><span class="crit__box"><svg class="icon" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg></span><span>Node is Ready in the hosting cluster</span><span class="crit__ref mono">MEMO-36</span></li>
+            <li data-done="true"><span class="crit__box"><svg class="icon" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg></span><span>MemoWikis image builds from the release commit</span><span class="crit__ref mono">MEMO-38</span></li>
+            <li data-done="true"><span class="crit__box"><svg class="icon" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg></span><span>Health probe green for 24 h</span><span class="crit__ref">checked by team lead, 12 Jan</span></li>
+          </ol>
+        </div>
+        <div class="stack">
+          <div><span class="studio-label">Chronicle</span><p>Proposed chronicle milestone <span class="mono">MS-31</span> on reach, 12 Jan 11:00.</p></div>
+          <div><span class="studio-label">Moves</span><p class="muted">Never moved.</p></div>
+        </div>
+      </div>
+
+      <div class="ms-detail" data-ms-detail="M2">
+        <div>
+          <div class="ms-detail__head">
+            <h3>M2 · Stage runs the release commit with a verified backup</h3>
+            <span class="si" data-tone="warning"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-warn"/></svg>At risk</span>
+          </div>
+          <ol class="crit">
+            <li data-done="true"><span class="crit__box"><svg class="icon" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg></span><span>Stage runs the release commit of the rebuilt server</span><span class="crit__ref mono">MEMO-41</span></li>
+            <li data-done="false"><span class="crit__box"></span><span>A backup restore on Stage is verified against a checksum</span><span class="crit__ref mono">MEMO-42</span></li>
+            <li data-done="false"><span class="crit__box"></span><span>Restore drill report names the restore time in minutes</span><span class="crit__ref mono">MEMO-44</span></li>
+          </ol>
+        </div>
+        <div class="stack">
+          <div>
+            <span class="studio-label">Forecast</span>
+            <p>27 Jan: 2 open cards times the median lead time of 2.4 days over the last 10 accepted goal cards.</p>
+          </div>
+          <div>
+            <span class="studio-label">Moves</span>
+            <ol class="moves">
+              <li><span>15 Jan to 22 Jan, moved 16 Jan 09:30 by the team lead</span><span class="fine">Reason: backup target not reachable.</span></li>
+            </ol>
+          </div>
+        </div>
+      </div>
+
+      <div class="ms-detail" data-ms-detail="M3" hidden>
+        <div>
+          <div class="ms-detail__head">
+            <h3>M3 · Production switch-over with owner approval</h3>
+            <span class="si" data-tone="neutral"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-circle"/></svg>Planned</span>
+          </div>
+          <ol class="crit">
+            <li data-done="false"><span class="crit__box"></span><span>Switch-over runbook reviewed</span><span class="crit__ref mono">MEMO-47</span></li>
+            <li data-done="false"><span class="crit__box"></span><span>Owner approves the switch-over window</span><span class="crit__ref mono">DEC-MEMO-7</span></li>
+            <li data-done="false"><span class="crit__box"></span><span>DNS TTL lowered to 300 s one day ahead</span><span class="crit__ref">no card yet</span></li>
+            <li data-done="false"><span class="crit__box"></span><span>Rollback to the old host rehearsed on Stage</span><span class="crit__ref">no card yet</span></li>
+          </ol>
+        </div>
+        <div class="stack">
+          <div><span class="studio-label">Forecast</span><p>Not computed until M2 is reached.</p></div>
+          <div><span class="studio-label">Moves</span><p class="muted">Never moved.</p></div>
+        </div>
+      </div>
+
+      <div class="ms-detail" data-ms-detail="M4" hidden>
+        <div>
+          <div class="ms-detail__head">
+            <h3>M4 · Old host retired</h3>
+            <span class="si" data-tone="neutral"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-circle"/></svg>Planned</span>
+          </div>
+          <ol class="crit">
+            <li data-done="false"><span class="crit__box"></span><span>Two weeks on the cluster without a rollback</span><span class="crit__ref">no card yet</span></li>
+            <li data-done="false"><span class="crit__box"></span><span>Final backup of the old host archived</span><span class="crit__ref">no card yet</span></li>
+          </ol>
+        </div>
+        <div class="stack">
+          <div><span class="studio-label">Decision</span><p><span class="mono">DEC-MEMO-5</span>: keep the old host until M4.</p></div>
+          <div><span class="studio-label">Moves</span><p class="muted">Never moved.</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- U3 cards by milestone -->
+  <section class="area" id="u3" aria-labelledby="u3-title">
+    <div class="area__head">
+      <div class="area__title"><span class="area-id">U3</span><h2 id="u3-title">Cards by milestone</h2></div>
+      <p class="area__meta">8 cards: 3 accepted, 1 escalated, 1 ready, 3 backlog</p>
+    </div>
+    <div class="panel panel--flush">
+      <details class="group" data-group="M1">
+        <summary class="group__head">
+          <svg class="icon disclosure" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chevron"/></svg>
+          <h3><span class="mono">M1</span> Rebuilt server joins the hosting cluster</h3>
+          <span class="count">2</span>
+          <span class="si si--compact" data-tone="success"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg>Reached</span>
+        </summary>
+        <ul class="rows">
+          <li class="row"><span class="row__key mono">MEMO-36</span><span class="row__title">Join the rebuilt server to the hosting cluster</span><span class="row__meta">Accepted 11 Jan · 1.9 d lead time</span><span class="row__lane"><span class="si si--compact lane" data-lane="completed"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg>Accepted</span></span></li>
+          <li class="row"><span class="row__key mono">MEMO-38</span><span class="row__title">Build the MemoWikis image from the release commit</span><span class="row__meta">Accepted 12 Jan · 2.6 d lead time</span><span class="row__lane"><span class="si si--compact lane" data-lane="completed"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg>Accepted</span></span></li>
+        </ul>
+      </details>
+
+      <div class="group" data-group="M2" data-selected="true">
+        <div class="group__head">
+          <h3><span class="mono">M2</span> Stage runs the release commit with a verified backup</h3>
+          <span class="count">3</span>
+          <span class="si si--compact" data-tone="warning"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-warn"/></svg>At risk</span>
+        </div>
+        <ul class="rows">
+          <li class="row"><span class="row__key mono">MEMO-41</span><span class="row__title">Stage deploy of the rebuilt server</span><span class="row__meta">Accepted 19 Jan 16:40 · criterion 1</span><span class="row__lane"><span class="si si--compact lane" data-lane="completed"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg>Accepted</span></span></li>
+          <li class="row"><span class="row__key mono">MEMO-42</span><span class="row__title">Verify the backup restore on Stage</span><span class="row__meta">Checksum mismatch on restore · criterion 2</span><span class="row__lane"><span class="si si--compact lane" data-lane="escalated"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-warn"/></svg>Escalated</span><span class="fine num">26 h</span></span></li>
+          <li class="row"><span class="row__key mono">MEMO-44</span><span class="row__title">Restore drill report</span><span class="row__meta">Waits for pickup · criterion 3</span><span class="row__lane"><span class="si si--compact lane" data-lane="ready"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-circle"/></svg>Ready</span><span class="fine num">3 h</span></span></li>
+        </ul>
+      </div>
+
+      <div class="group" data-group="M3">
+        <div class="group__head">
+          <h3><span class="mono">M3</span> Production switch-over with owner approval</h3>
+          <span class="count">1</span>
+        </div>
+        <ul class="rows">
+          <li class="row"><span class="row__key mono">MEMO-47</span><span class="row__title">Switch-over runbook</span><span class="row__meta">Created by the team lead 18 Jan · criterion 1</span><span class="row__lane"><span class="si si--compact lane" data-lane="backlog"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-circle"/></svg>Backlog</span><span class="fine num">2 d</span></span></li>
+        </ul>
+      </div>
+
+      <div class="group" data-group="M4">
+        <div class="group__head">
+          <h3><span class="mono">M4</span> Old host retired</h3>
+          <span class="count">0</span>
+        </div>
+        <p class="empty">No cards yet. The team lead proposes cards when M3 is reached.</p>
+      </div>
+
+      <div class="group" data-group="none">
+        <div class="group__head">
+          <h3>No milestone</h3>
+          <span class="count">2</span>
+        </div>
+        <ul class="rows">
+          <li class="row"><span class="row__key mono">MEMO-39</span><span class="row__title">Inventory the MemoWikis cron jobs</span><span class="row__meta">Linked to the goal by hand 13 Jan</span><span class="row__lane"><span class="si si--compact lane" data-lane="backlog"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-circle"/></svg>Backlog</span><span class="fine num">7 d</span></span></li>
+          <li class="row"><span class="row__key mono">MEMO-40</span><span class="row__title">Mail relay settings for the new host</span><span class="row__meta">Linked through Dossier memowikis-hosting</span><span class="row__lane"><span class="si si--compact lane" data-lane="backlog"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-circle"/></svg>Backlog</span><span class="fine num">6 d</span></span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- U4 problems and decisions -->
+  <section class="area" id="u4" aria-labelledby="u4-title">
+    <div class="area__head">
+      <div class="area__title"><span class="area-id">U4</span><h2 id="u4-title">Problems and decisions</h2></div>
+      <p class="area__meta">2 problems, 1 open decision</p>
+    </div>
+    <div class="panel panel--flush">
+      <div class="sub">
+        <span class="studio-label">Hard-limit escalations</span>
+        <p class="fine">None. A hard-limit escalation would stand first in this list.</p>
+      </div>
+      <div class="sub">
+        <span class="studio-label">Problems</span>
+        <ul class="items">
+          <li class="item acute">
+            <div class="item__line">
+              <span class="si" data-tone="danger"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-close"/></svg>Escalated</span>
+              <span class="item__title"><span class="mono">MEMO-42</span> Verify the backup restore on Stage</span>
+            </div>
+            <span class="fine">Since Tue 19 Jan 14:10 (26 h) · on it: Deployment and hosting</span>
+            <span class="item__next"><b>Next:</b> repair the backup target checksum, then retry the restore on Stage.</span>
+          </li>
+          <li class="item">
+            <div class="item__line">
+              <span class="si" data-tone="warning"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-warn"/></svg>Forecast late</span>
+              <span class="item__title"><span class="mono">M2</span> forecast 27 Jan, 5 days after 22 Jan</span>
+            </div>
+            <span class="fine">Since Tue 19 Jan 14:10 · on it: team lead</span>
+            <span class="item__next"><b>Next:</b> move M2 with a reason, or get MEMO-42 and MEMO-44 accepted.</span>
+          </li>
+          <li class="item">
+            <div class="item__line">
+              <span class="si si--compact" data-tone="neutral"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-circle"/></svg>Breached Guardrail: none</span>
+            </div>
+          </li>
+        </ul>
+      </div>
+      <div class="sub">
+        <span class="studio-label">Decisions</span>
+        <ul class="items">
+          <li class="item">
+            <div class="item__line">
+              <span class="si" data-tone="info"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-info"/></svg>Open</span>
+              <span class="item__title"><span class="mono">DEC-MEMO-7</span> Approve the switch-over window</span>
+            </div>
+            <span class="fine">Owner · open since Mon 18 Jan · needed by M3, holds no card yet</span>
+          </li>
+          <li class="item">
+            <div class="item__line">
+              <span class="si si--compact" data-tone="success"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg>Decided</span>
+              <span class="item__title"><span class="mono">DEC-MEMO-5</span> Keep the old host until M4</span>
+            </div>
+            <span class="fine">Owner, Thu 14 Jan</span>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- U5 journal -->
+  <section class="area" id="u5" aria-labelledby="u5-title">
+    <div class="area__head">
+      <div class="area__title"><span class="area-id">U5</span><h2 id="u5-title">Journal</h2></div>
+      <p class="area__meta" data-bind="journal-count">9 entries since 12 Jan</p>
+    </div>
+    <div class="panel panel--flush">
+      <div class="journal__tools">
+        <div class="seg" role="group" aria-label="Journal filter" data-seg="journal">
+          <button type="button" data-filter="all" aria-pressed="true">All</button>
+          <button type="button" data-filter="report" aria-pressed="false">Reports</button>
+          <button type="button" data-filter="decision" aria-pressed="false">Decisions</button>
+          <button type="button" data-filter="milestone" aria-pressed="false">Milestones</button>
+          <button type="button" data-filter="card" aria-pressed="false">Cards</button>
+        </div>
+        <span class="fine">Derived entries and team-lead reports</span>
+      </div>
+      <div class="entries" data-journal>
+        <p class="day" data-day>Wed 20 Jan</p>
+        <article class="entry" data-kind="card">
+          <span class="entry__time">13:10</span><span class="entry__glyph"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-card"/></svg></span>
+          <div class="entry__body"><span class="entry__title">MEMO-44 moved to Ready</span><span class="entry__by">Studio</span></div>
+        </article>
+        <article class="entry" data-kind="report">
+          <span class="entry__time">08:02</span><span class="entry__glyph"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-message"/></svg></span>
+          <div class="entry__body">
+            <span class="entry__title">Team-lead report (shadow)</span>
+            <span class="entry__text">Would request an owner decision to move M2 to 27 Jan. Took no action in shadow.</span>
+            <span class="entry__by">Deployment and hosting · 1 intended action, 0 taken · 0.74 USD</span>
+          </div>
+        </article>
+        <p class="day" data-day>Tue 19 Jan</p>
+        <article class="entry" data-kind="card">
+          <span class="entry__time">16:40</span><span class="entry__glyph"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-card"/></svg></span>
+          <div class="entry__body"><span class="entry__title">MEMO-41 accepted</span><span class="entry__by">the owner · M2 criterion 1 checked</span></div>
+        </article>
+        <article class="entry" data-kind="card">
+          <span class="entry__time">14:10</span><span class="entry__glyph"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-card"/></svg></span>
+          <div class="entry__body"><span class="entry__title">MEMO-42 escalated</span><span class="entry__text">Restore on Stage failed: backup archive checksum mismatch.</span><span class="entry__by">Studio</span></div>
+        </article>
+        <p class="day" data-day>Mon 18 Jan</p>
+        <article class="entry" data-kind="decision">
+          <span class="entry__time">10:15</span><span class="entry__glyph"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-scale"/></svg></span>
+          <div class="entry__body"><span class="entry__title">DEC-MEMO-7 opened: approve the switch-over window</span><span class="entry__by">team lead, for the owner</span></div>
+        </article>
+        <p class="day" data-day>Sat 16 Jan</p>
+        <article class="entry" data-kind="milestone">
+          <span class="entry__time">09:30</span><span class="entry__glyph"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-flag"/></svg></span>
+          <div class="entry__body"><span class="entry__title">M2 moved from 15 to 22 Jan</span><span class="entry__text">Reason: backup target not reachable.</span><span class="entry__by">team lead</span></div>
+        </article>
+        <p class="day" data-day>Thu 14 Jan</p>
+        <article class="entry" data-kind="decision">
+          <span class="entry__time">17:45</span><span class="entry__glyph"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-scale"/></svg></span>
+          <div class="entry__body"><span class="entry__title">DEC-MEMO-5 decided: keep the old host until M4</span><span class="entry__by">the owner</span></div>
+        </article>
+        <article class="entry" data-kind="report">
+          <span class="entry__time">08:00</span><span class="entry__glyph"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-message"/></svg></span>
+          <div class="entry__body"><span class="entry__title">Team lead started in shadow</span><span class="entry__by">Deployment and hosting · first run</span></div>
+        </article>
+        <p class="day" data-day>Tue 12 Jan</p>
+        <article class="entry" data-kind="milestone">
+          <span class="entry__time">11:00</span><span class="entry__glyph"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-flag"/></svg></span>
+          <div class="entry__body"><span class="entry__title">M1 reached, chronicle milestone MS-31 proposed</span><span class="entry__by">Studio · 3 of 3 criteria checked</span></div>
+        </article>
+        <p class="no-entries" data-empty hidden>No entries of this kind.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- U6 team and cadence -->
+  <section class="area" id="u6" aria-labelledby="u6-title">
+    <div class="area__head">
+      <div class="area__title"><span class="area-id">U6</span><h2 id="u6-title">Team and cadence</h2></div>
+      <span class="si" data-tone="info"><svg class="icon" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><use href="#i-info"/></svg>Shadow mode</span>
+    </div>
+    <div class="panel">
+      <dl class="kv">
+        <dt>Human owner</dt><dd>the owner</dd>
+        <dt>Responsible team</dt><dd>operations</dd>
+        <dt>Team lead</dt><dd>Deployment and hosting<span class="fine mono">deployment-hosting</span></dd>
+        <dt>Mode</dt><dd>Shadow since Thu 14 Jan<span class="fine">Reports only. The owner can switch to active from Thu 21 Jan.</span></dd>
+        <dt>Cadence</dt><dd>Daily 08:00 and on goal events<span class="fine">At most one event run per hour</span></dd>
+        <dt>Last run</dt><dd class="num">Wed 20 Jan 08:02<span class="fine">1 intended action, 0 taken</span></dd>
+        <dt>Next run</dt><dd class="num">Thu 21 Jan 08:00</dd>
+        <dt>Limits</dt>
+        <dd class="limits">
+          <span>Without the owner: up to 3 cards per run, 10 per day</span>
+          <span class="fine">Owner decides: budget, pause, production deploy, user-data restore</span>
+          <span class="fine">Never: firewall, production switch-over, purchases, credentials</span>
+        </dd>
+      </dl>
+    </div>
+  </section>
+
+  <!-- U7 costs -->
+  <section class="area" id="u7" aria-labelledby="u7-title">
+    <div class="area__head">
+      <div class="area__title"><span class="area-id">U7</span><h2 id="u7-title">Costs</h2></div>
+      <p class="area__meta">Goal account since 7 Jan</p>
+    </div>
+    <div class="panel">
+      <div class="cost__figure"><strong class="num">41.20 USD</strong><span class="muted">of 120 USD budget, 34 %</span></div>
+      <div class="meter" role="img" aria-label="41.20 of 120 USD spent, owner is asked at 80 percent">
+        <div class="meter__fill" style="--pct: 34.3"></div>
+        <div class="meter__mark" style="--pct: 80"><span>Owner asked at 96 USD</span></div>
+      </div>
+      <table class="ledger">
+        <tbody>
+          <tr><th scope="row"><span class="mono">MEMO-42</span> restore on Stage, 3 runs</th><td>18.10</td></tr>
+          <tr><th scope="row"><span class="mono">MEMO-41</span> Stage deploy, 2 runs</th><td>14.80</td></tr>
+          <tr><th scope="row">Team-lead runs, 7</th><td>5.10</td></tr>
+          <tr><th scope="row"><span class="mono">MEMO-44</span> restore drill, brief check</th><td>3.20</td></tr>
+        </tbody>
+        <tfoot>
+          <tr><th scope="row">Total, USD</th><td>41.20</td></tr>
+        </tfoot>
+      </table>
+      <p class="fine" style="margin-top: var(--studio-spacing-2)">2 unpriced entries are not in the total: local model calls without a price.</p>
+    </div>
+  </section>
+</main>
+
+<dialog id="pause-dialog" aria-labelledby="pause-title">
+  <form method="dialog" class="dialog__body">
+    <h2 id="pause-title">Pause MemoWikis migration</h2>
+    <p class="fine">Ready cards of this goal are held from pickup. Running cards finish. The team lead does not run while the goal is paused. Mockup: nothing is saved.</p>
+    <div class="field">
+      <label for="pause-reason">Reason</label>
+      <textarea id="pause-reason" rows="3" required>Wait for the backup target repair before more Stage work.</textarea>
+    </div>
+    <div class="field">
+      <label for="pause-until">Paused until (optional)</label>
+      <input id="pause-until" type="date" value="2027-01-25">
+    </div>
+    <div class="dialog__actions">
+      <button type="submit" class="btn" value="cancel" formnovalidate>Cancel</button>
+      <button type="submit" class="btn btn--primary" value="pause">Pause goal</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+  (function () {
+    var root = document.documentElement;
+
+    // Theme: Auto follows the system; Light and Dark force one theme.
+    document.querySelectorAll('[data-theme-choice]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        var choice = button.getAttribute('data-theme-choice');
+        if (choice === 'auto') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', choice);
+        pressOnly(button);
+      });
+    });
+
+    function pressOnly(button) {
+      button.parentElement.querySelectorAll('button').forEach(function (b) {
+        b.setAttribute('aria-pressed', String(b === button));
+      });
+    }
+
+    // Milestone selection: shows its criteria and marks its card group.
+    document.querySelectorAll('.ms').forEach(function (button) {
+      button.addEventListener('click', function () { selectMilestone(button.getAttribute('data-ms')); });
+    });
+
+    function selectMilestone(id) {
+      document.querySelectorAll('.ms').forEach(function (b) {
+        b.setAttribute('aria-pressed', String(b.getAttribute('data-ms') === id));
+      });
+      document.querySelectorAll('[data-ms-detail]').forEach(function (d) {
+        d.hidden = d.getAttribute('data-ms-detail') !== id;
+      });
+      document.querySelectorAll('[data-group]').forEach(function (g) {
+        var match = g.getAttribute('data-group') === id;
+        g.setAttribute('data-selected', String(match));
+        if (match && g.tagName === 'DETAILS') g.open = true;
+      });
+    }
+
+    // Journal filter.
+    var journal = document.querySelector('[data-journal]');
+    document.querySelectorAll('[data-filter]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        var kind = button.getAttribute('data-filter');
+        pressOnly(button);
+        var shown = 0;
+        var children = Array.prototype.slice.call(journal.children);
+        children.forEach(function (el) {
+          if (el.classList.contains('entry')) {
+            el.hidden = kind !== 'all' && el.getAttribute('data-kind') !== kind;
+            if (!el.hidden) shown++;
+          }
+        });
+        // A day heading shows when one of its entries shows.
+        children.forEach(function (el, i) {
+          if (!el.hasAttribute('data-day')) return;
+          var any = false;
+          for (var j = i + 1; j < children.length && !children[j].hasAttribute('data-day'); j++) {
+            if (children[j].classList.contains('entry') && !children[j].hidden) any = true;
+          }
+          el.hidden = !any;
+        });
+        journal.querySelector('[data-empty]').hidden = shown > 0;
+        document.querySelector('[data-bind="journal-count"]').textContent =
+          shown + (shown === 1 ? ' entry' : ' entries') + (kind === 'all' ? ' since 12 Jan' : ' shown');
+      });
+    });
+
+    // Pause and resume: shows the paused state rule Q5 locally; nothing is saved.
+    var dialog = document.getElementById('pause-dialog');
+    var paused = false;
+    var bind = function (name) { return document.querySelector('[data-bind="' + name + '"]'); };
+    var initialContinues = bind('continues').innerHTML;
+    document.querySelector('[data-action="pause"]').addEventListener('click', function () {
+      if (paused) { setPaused(false); return; }
+      if (typeof dialog.showModal === 'function') dialog.showModal(); else setPaused(true);
+    });
+    dialog.addEventListener('close', function () {
+      if (dialog.returnValue === 'pause') setPaused(true);
+    });
+
+    function setPaused(value) {
+      paused = value;
+      var chip = bind('state-chip');
+      chip.setAttribute('data-tone', value ? 'neutral' : 'warning');
+      bind('state-icon').setAttribute('href', value ? '#i-pause' : '#i-warn');
+      bind('state').textContent = value ? 'Paused' : 'At risk';
+      // The stored lifecycle becomes paused; the state chip already says so.
+      bind('lifecycle-chip').hidden = value;
+      bind('pause-icon').setAttribute('href', value ? '#i-play' : '#i-pause');
+      bind('pause-label').textContent = value ? 'Resume goal' : 'Pause goal';
+      var until = document.getElementById('pause-until').value;
+      bind('continues').innerHTML = value
+        ? 'the owner resumes the goal' + (until ? ', or on ' + formatDate(until) : '') + '.'
+        : initialContinues;
+      var rule = document.querySelector('[data-rule="q5"] span');
+      rule.textContent = value ? 'Paused: yes, by the owner' : 'Paused: no';
+    }
+
+    function formatDate(iso) {
+      var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      var parts = iso.split('-');
+      return Number(parts[2]) + ' ' + months[Number(parts[1]) - 1];
+    }
+  })();
+</script>
+</body>
+</html>

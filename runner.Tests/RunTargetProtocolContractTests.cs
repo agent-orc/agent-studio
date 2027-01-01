@@ -47,7 +47,9 @@ public sealed class RunTargetProtocolContractTests : IDisposable
         Assert.Equal(Artifact, observed.GetProperty("runningArtifact").GetString());
         // The fourth route, secret resolution, is used only for managed database credentials (AGT-3877).
         Assert.Contains("POST api/runner/workload-identity/app", RunTargetClient.RouteTemplates);
-        Assert.Equal(5, RunTargetClient.RouteTemplates.Count);
+        Assert.Contains("POST api/deploy/jobs/claim", RunTargetClient.RouteTemplates);
+        Assert.Contains("POST api/deploy/jobs/{project}/{jobId}/renew", RunTargetClient.RouteTemplates);
+        Assert.Equal(7, RunTargetClient.RouteTemplates.Count);
     }
 
     [Fact]
@@ -113,6 +115,7 @@ public sealed class RunTargetProtocolContractTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RunTargetSource_OpensNoListener_AndCallsNoHostBack()
     {
         var root = RepositoryRoot.Find();

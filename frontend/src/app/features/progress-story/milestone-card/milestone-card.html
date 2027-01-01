@@ -1,0 +1,95 @@
+@let m = milestone();
+<article class="ms" [class.ms--proposed]="m.state === 'proposed'" [class.ms--rejected]="m.state === 'rejected'"
+         data-testid="milestone-card" [attr.data-milestone]="m.id" [attr.data-state]="m.state"
+         [attr.aria-labelledby]="'milestone-title-' + m.id">
+  <header class="ms__head">
+    <div class="ms__facts">
+      <span class="ms__id">{{ m.id }}</span>
+      @if (showProject()) { <span class="ms__tag" data-testid="milestone-project">{{ m.project }}</span> }
+      <time class="ms__time" [attr.datetime]="m.createdAt" data-testid="milestone-time">{{ time(m.createdAt) }}</time>
+      <span class="ms__tag" data-testid="milestone-category">{{ category() }}</span>
+      <app-status-indicator [tone]="state().tone" [label]="state().label" [compact]="true" testId="milestone-state" />
+      @if (decidedBy(); as decider) {
+        <span class="ms__decider" data-testid="milestone-decided-by">Decided by <strong>{{ decider }}</strong></span>
+      }
+      @if (m.secondOpinion; as second) {
+        <span class="ms__decider" data-testid="milestone-second-opinion">Second opinion <strong>{{ second.by }}</strong>: {{ second.verdict }}</span>
+      }
+    </div>
+    <div class="ms__facts">
+      <span class="ms__usage" data-testid="milestone-usage">{{ usage() }}</span>
+      @if (unread()) {
+        <app-status-indicator tone="info" label="New" [compact]="true" testId="milestone-unread" />
+      } @else {
+        <app-status-indicator tone="neutral" label="Seen" [compact]="true" testId="milestone-seen" />
+      }
+    </div>
+  </header>
+
+  <h3 class="ms__title" [id]="'milestone-title-' + m.id" data-testid="milestone-name">{{ m.name }}</h3>
+  @if (m.state === 'proposed') {
+    <p class="ms__waiting" data-testid="milestone-waiting">Proposed by <strong>{{ m.proposedBy }}</strong> · waits for the team lead to confirm it</p>
+  } @else {
+    <p class="ms__source">Proposed by {{ m.proposedBy }} · from {{ m.sourceKind }} {{ m.sourceRef }} · commit <code>{{ m.commit.slice(0, 9) }}</code></p>
+  }
+  @if (m.state === 'rejected' && m.decisionReason) {
+    <p class="ms__reason" data-testid="milestone-reject-reason">Rejected: {{ m.decisionReason }}</p>
+  }
+  @if (m.story) { <p class="ms__story" data-testid="milestone-story">{{ m.story }}</p> }
+
+  @if (m.pitch || m.decisions.length > 0) {
+    <div class="ms__pitch">
+      @if (m.pitch) { <p class="ms__pitch-text" data-testid="milestone-pitch"><strong>Pitch:</strong> {{ m.pitch }}</p> }
+      @if (m.decisions.length > 0) {
+        <ul class="ms__decisions" aria-label="Linked decisions">
+          @for (decision of m.decisions; track decision.key + decision.relation) {
+            <li>
+              <a class="ms__decision" [href]="decisionHref(decision.key)" data-testid="milestone-decision">
+                <strong>{{ decision.key }}</strong>@if (decision.cardKey) { · {{ decision.cardKey }} }: {{ decision.choice ?? 'open' }}
+              </a>
+            </li>
+          }
+        </ul>
+      }
+    </div>
+  }
+
+  <app-milestone-ui-change [views]="m.uiChange.views" [milestoneId]="m.id" />
+  <app-milestone-code-change [code]="m.codeChange" [viewsChanged]="m.uiChange.viewsChanged" />
+
+  @if (m.courseCorrections.length > 0) {
+    <ul class="ms__corrections" aria-label="Course corrections">
+      @for (correction of m.courseCorrections; track correction.id) {
+        <li class="ms__correction" data-testid="milestone-correction" [attr.data-correction]="correction.id">
+          <span class="ms__correction-text"><strong>Course correction {{ correction.id }}</strong> by {{ correction.author }}: {{ correction.text }}</span>
+          <app-status-indicator [tone]="correctionTone(correction.state)" [label]="correctionLabel(correction.state)" [compact]="true"
+                                testId="milestone-correction-state" />
+        </li>
+      }
+    </ul>
+  }
+
+  @if (correctionOpen()) {
+    <form class="ms__form" (submit)="sendCorrection($event)" data-testid="milestone-correction-form">
+      <label class="ms__label" [for]="correctionFieldId()">What should the team lead change or undo for {{ m.id }}?</label>
+      <textarea class="ms__input" [id]="correctionFieldId()" rows="3" maxlength="4000" data-testid="milestone-correction-text"
+                [value]="correctionText()" (input)="correctionText.set($any($event.target).value)"></textarea>
+      <div class="ms__form-actions">
+        <button type="submit" class="ms__button ms__button--primary" data-testid="milestone-correction-send"
+                [disabled]="pending() || !correctionText().trim()">Send to the team lead</button>
+      </div>
+    </form>
+  }
+  @if (actionError(); as error) { <p class="ms__error" role="alert" data-testid="milestone-action-error">{{ error }}</p> }
+
+  <footer class="ms__actions">
+    <div class="ms__action-group">
+      <button type="button" class="ms__button" data-testid="milestone-mark-seen" [disabled]="pending() || !unread()" (click)="markSeen()">
+        {{ unread() ? 'Mark as seen' : 'Seen' }}
+      </button>
+      <button type="button" class="ms__button" data-testid="milestone-course-correction" [attr.aria-expanded]="correctionOpen()"
+              (click)="toggleCorrection()"><app-disclosure-marker [open]="correctionOpen()" />Course correction</button>
+    </div>
+    <span class="ms__note">Neither action changes the milestone or blocks the team.</span>
+  </footer>
+</article>

@@ -31,7 +31,12 @@ public static class BriefCheckUnavailableReasons
 }
 
 /// <summary>One finding: the checklist item it violates, the quoted text and a proposed change.</summary>
-public sealed record BriefCheckFinding(string Item, string Quote, string Proposal);
+public sealed record BriefCheckFinding(string Item, string Quote, string Proposal)
+{
+    public string? Reason { get; init; }
+    public IReadOnlyList<string>? Sources { get; init; }
+    public string? TeamMemberInstanceId { get; init; }
+}
 
 /// <summary>
 /// The brief check state of one card, stored as <c>briefCheck</c> in
@@ -42,6 +47,8 @@ public sealed record BriefCheckRecord
 {
     public string Status { get; init; } = BriefCheckStatuses.Pending;
     public string Hash { get; init; } = "";
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; init; }
     /// <summary>Last status change; the pickup hold expires <c>BriefCheckGate.HoldLimit</c> after it.</summary>
     public DateTime UpdatedAt { get; init; }
     public DateTime? CheckedAt { get; init; }
@@ -60,6 +67,7 @@ public sealed record BriefCheckRecord
     public long? DurationMs { get; init; }
     /// <summary>Who released or skipped the check.</summary>
     public string? Actor { get; init; }
+    public string? ActorAction { get; init; }
     public string? ActorReason { get; init; }
     public DateTime? ActorAt { get; init; }
 }

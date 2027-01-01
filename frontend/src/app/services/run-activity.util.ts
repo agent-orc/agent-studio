@@ -69,6 +69,11 @@ export interface ActiveTaskRun {
   lastHeartbeat: string | null;
 }
 
+/** AGT-5481: a claimed run that holds its slot but has no provider sign-in yet, so no agent works. */
+export function isCapacityWait(job: TaskInfo): boolean {
+  return job.state === TaskState.Progress && job.liveStatus?.queue?.state === 'capacity-wait';
+}
+
 /**
  * Canonical active-run projection shared by board cards, liveness copy, and
  * aggregate counters. When the backend supplied an execution location it wins:
@@ -77,7 +82,7 @@ export interface ActiveTaskRun {
  * the active lease or local execution fields.
  */
 export function deriveActiveTaskRun(job: TaskInfo): ActiveTaskRun | null {
-  if (job.state !== TaskState.Progress) return null;
+  if (job.state !== TaskState.Progress || isCapacityWait(job)) return null;
 
   const location = job.executionLocation;
   if (location) {
@@ -120,6 +125,14 @@ export function deriveActiveTaskRun(job: TaskInfo): ActiveTaskRun | null {
   return null;
 }
 
+/** What a live run that delivers its result files is doing, or null when it sends none. */
+export function resultUploadHeadline(job: TaskInfo): string | null {
+  const upload = job.executionLocation?.resultUpload;
+  return upload && isTaskRunActive(job)
+    ? `Sending results: ${upload.sent} of ${upload.total} files`
+    : null;
+}
+
 function latestActivityMs(job: TaskInfo): number | null {
   const instants = [
     job.enteredLaneAt,
@@ -142,6 +155,7 @@ function latestActivityMs(job: TaskInfo): number | null {
  * `activeStep`, but execution ownership remains authoritative.
  */
 export function isTaskRunActive(job: TaskInfo): boolean {
+  if (isCapacityWait(job)) return false;
   if (job.liveStatus?.activeStep != null
     || job.execution?.status === 'running'
     || job.runActivity?.kind === 'active'
@@ -230,7 +244,7 @@ export function deriveStalledTaskState(
   nowMs: number = Date.now(),
   idleThresholdMs: number = STALLED_IDLE_THRESHOLD_MS,
 ): StalledTaskState | null {
-  if (job.state !== TaskState.Progress || isTaskRunActive(job)) return null;
+  if (job.state !== TaskState.Progress || isCapacityWait(job) || isTaskRunActive(job)) return null;
   const kind = resolveRunActivityKind(job.runActivity, nowMs);
   if (kind === 'failed-backoff') return null;
 
@@ -287,7 +301,8 @@ export function buildRunActivityBadge(job: TaskInfo, nowMs: number = Date.now())
   // Lane is authoritative: this is a 3-progress affordance only. The backend
   // overlay only attaches runActivity for Progress, but guard against a stale
   // poll snapshot the same way the execution badge does.
-  if (job.state !== TaskState.Progress) return null;
+  // The live status line names a sign-in wait; the run itself is not missing.
+  if (job.state !== TaskState.Progress || isCapacityWait(job)) return null;
   const activity = job.runActivity;
   if (!activity) return null;
 

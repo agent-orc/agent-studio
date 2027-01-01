@@ -17,6 +17,10 @@ public sealed record StepModelUsage(
     long CacheCreationTokens = 0,
     bool? InputIncludesCached = null)
 {
+    /// <summary>The run whose version set the decision taken on this call records (AGT-4975).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? VersionRun { get; init; }
+
     /// <summary>
     /// Build from a one-shot call receipt. The receipt's model wins over the
     /// requested model because quota admission may have substituted another.

@@ -43,6 +43,33 @@ public sealed partial class ProjectEnvironmentService
         }
     }
 
+    internal bool IsCurrentDeployedHostname(string project, string jobId, string hostname)
+    {
+        lock (_gate)
+        {
+            var state = TryLoad(project);
+            var job = state?.Jobs.FirstOrDefault(item => item.Id == jobId && item.Status == "healthy");
+            if (state is null || job is null || !job.DeployedHostnames.Contains(hostname, StringComparer.Ordinal)
+                || RunTargetDesiredStatePolicy.AllowedDomains([hostname], _settings.Get(project).RunTargetDomainSuffixes).Count == 0)
+                return false;
+            var latest = state.Jobs.LastOrDefault(item => item.EnvironmentId == job.EnvironmentId
+                && item.Tenant == job.Tenant && item.RunbookName is null && item.Status is "healthy" or "stopped" or "queued" or "claimed");
+            if (latest?.Id != job.Id) return false;
+            try
+            {
+                var path = DomainClaimsPath(job.HostId);
+                var claims = File.Exists(path) ? JsonSerializer.Deserialize<Dictionary<string, RunTargetDomainClaim>>(
+                    File.ReadAllText(path), _json) : null;
+                return claims?.GetValueOrDefault(hostname) is { } claim && claim.EnvironmentId == job.EnvironmentId
+                    && string.Equals(claim.Project, project, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                return false;
+            }
+        }
+    }
+
     /// <summary>Runtime incidents without a second declaration read, which may fail for an unrelated broken file.</summary>
     public IReadOnlyDictionary<string, RuntimeIncident> RuntimeIncidents(string project)
     {
@@ -181,6 +208,12 @@ public sealed partial class ProjectEnvironmentService
                 var restricted = item.Spec with { Domains = allowed,
                     RefusedDomains = item.Spec.Domains.Except(allowed, StringComparer.Ordinal).ToArray() };
                 var claimed = RunTargetDesiredStatePolicy.ApplyClaims(restricted, claims);
+                if (claimed.JobId is { } jobId)
+                {
+                    var index = item.Read.State.Jobs.FindIndex(job => job.Id == jobId);
+                    if (index >= 0)
+                        item.Read.State.Jobs[index] = item.Read.State.Jobs[index] with { OfferedHostnames = claimed.Domains };
+                }
                 environments.Add(claimed with { RefusedDomains = restricted.RefusedDomains!
                     .Concat(claimed.RefusedDomains ?? []).ToArray() });
             }

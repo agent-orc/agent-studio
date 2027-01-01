@@ -20,15 +20,11 @@ public class TokenPricingEndpointsTests
             new TokenPriceCalculationItem("GPT-6.2 Sol", 100_000, 1_000, 200_000, 0, at),
         ]));
 
-        Assert.False(rows[0].Estimate.ModelKnown);
-        Assert.Equal(TokenEconomy.PriceStatus.NoPriceForDate, rows[0].Estimate.Status);
-        Assert.Equal(0m, rows[0].Estimate.Total);
-        Assert.Equal("unsupported-long-context", rows[0].Estimate.IncompleteReason);
-        Assert.Null(rows[0].Estimate.PriceBasis);
-        // Without request-size evidence the row is the documented short-context estimate.
-        Assert.True(rows[1].Estimate.ModelKnown);
-        Assert.Equal(TokenEconomy.PriceStatus.Resolved, rows[1].Estimate.Status);
-        Assert.StartsWith("Standard short-context API tariff", rows[1].Estimate.PriceBasis!.Note);
+        Assert.Equal(0.455m, rows[0].Estimate.Total);
+        Assert.Equal(272_001, rows[0].Estimate.PriceBasis!.PromptTierMinTokens);
+        Assert.Equal(0.23m, rows[1].Estimate.Total);
+        Assert.Null(rows[1].Estimate.PriceBasis!.PromptTierMinTokens);
+        Assert.Contains("Short-context estimate", rows[1].Estimate.PriceBasis!.Note);
     }
 
     [Fact]
@@ -47,6 +43,28 @@ public class TokenPricingEndpointsTests
         Assert.Equal("future-one-shot", row.Model);
         Assert.Equal(1, row.Calls);
         Assert.Equal(42, row.TotalTokens);
+    }
+
+    [Fact]
+    public void Workspace_receipt_missing_cache_split_appears_in_footer_and_week_list()
+    {
+        // A catalogued OpenAI model (has a real price) whose legacy receipt predates
+        // cache-split provenance: the footer and the drill-down list must agree that
+        // it is unpriced, the same way ReceiptTokenPricing.EstimateRecorded treats it
+        // everywhere else in this area.
+        var now = new DateTime(2026, 11, 16, 12, 0, 0, DateTimeKind.Utc);
+        var calendar = UsageCockpitProjection.Calendar(now, "Etc/UTC", DayOfWeek.Monday);
+        var receiptAt = DateTime.SpecifyKind(new DateTime(2026, 11, 16, 0, 30, 0), DateTimeKind.Unspecified);
+        var receipt = new OrchestratorLogEntry { Ts = receiptAt, JobId = "legacy-openai", TokenUsage =
+            new OrchestratorTokenUsage { Model = "gpt-6-sol", InputTokens = 1000, OutputTokens = 100 } };
+        var sources = new[] { new UsageCostInput(null, "Unattributed one-shot jobs", [receipt],
+            new ProjectTokenDataFreshness { Status = "complete" }) };
+
+        Assert.Equal(1, UsageCockpitProjection.Cost(TokenTestServices.Pricing(), calendar, sources, now).UnpricedWeekRuns);
+        var row = Assert.Single(TokenPricingEndpoints.SelectUnpricedModels(TokenTestServices.Pricing(), calendar, sources));
+        Assert.Equal("gpt-6-sol", row.Model);
+        Assert.Equal(1, row.Calls);
+        Assert.Equal(1100, row.TotalTokens);
     }
     [Fact]
     public void CalculateItems_LabelsIdsAndBareAliasesUseTheSameCatalogPrices()
@@ -120,7 +138,7 @@ public class TokenPricingEndpointsTests
             CallEvidence: new("standard"));
         var rows = TokenPricingEndpoints.CalculateItems(TokenTestServices.Pricing(), new([
             zero with { Model = "unknown-model" },
-            zero with { InputTokens = 272_001, PromptTokens = 272_001 },
+            zero with { InputTokens = 272_001, PromptTokens = 272_001, Model = "gpt-6-sol", CallEvidence = null },
             zero with { CacheReadTokens = null },
             zero with { CallEvidence = new(null) },
             zero with { CallEvidence = new("priority") },
@@ -166,6 +184,31 @@ public class TokenPricingEndpointsTests
         Assert.Equal(1, UsageCockpitProjection.Cost(TokenTestServices.Pricing(), calendar, sources, now).UnpricedWeekRuns);
         Assert.Equal(17, Assert.Single(TokenPricingEndpoints.SelectUnpricedModels(
             TokenTestServices.Pricing(), calendar, sources)).TotalTokens);
+    }
+
+    [Fact]
+    public void Workspace_merge_preserves_sequential_duplicate_and_timestamp_ordering()
+    {
+        var at = new DateTime(2026, 11, 18, 12, 0, 0, DateTimeKind.Utc);
+        var firstHistorical = Receipt("first", at, 10);
+        var secondHistorical = Receipt("second", at, 10);
+        var later = Receipt("later", at.AddMinutes(1), 20);
+        var historical = new[] { later, firstHistorical, secondHistorical };
+        var overlapping = Receipt("workspace-overlap", at, 10);
+        var newRow = Receipt("new", at, 15);
+        var repeated = Receipt("repeat", at, 15);
+        var earlier = Receipt("earlier", at.AddMinutes(-1), 10);
+        var withoutUsage = new OrchestratorLogEntry { Ts = at };
+        var workspace = new[] { overlapping, newRow, repeated, earlier, withoutUsage, withoutUsage };
+        var bus = new WorkspaceBusUsage(new Dictionary<string, IReadOnlyList<OrchestratorLogEntry>>
+        { ["P1"] = workspace }, []);
+        var expected = workspace.Aggregate((IReadOnlyList<OrchestratorLogEntry>)historical,
+            (current, row) => TokenLedgerMerge.WithoutDuplicates(current, [row]));
+
+        var actual = bus.MergeInto("P1", historical);
+        Assert.Equal(new[] { earlier, firstHistorical, secondHistorical, newRow, withoutUsage, withoutUsage, later }, actual);
+        Assert.Equal(expected, actual);
+        Assert.Same(historical, bus.MergeInto("other", historical));
     }
 
     private static OrchestratorLogEntry Receipt(string model, DateTime at, int input)

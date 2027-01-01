@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { api } from '../helpers/api';
 import { createJob } from '../helpers/jobs';
+import { openPaneTab } from '../helpers/task-panes';
 
 /**
  * Mirror a single page screenshot into the job-folder `results/` directory
@@ -190,7 +191,7 @@ test.describe('Task detail Docs tab - multi-document display', () => {
 
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
       await dismissBlockingOverlays(page);
-      await page.getByTestId('prompt-tab-description').click();
+      await openPaneTab(page, 'description');
 
       const card = page.getByTestId('file-card-interactive-report.html');
       await expect(card).toBeVisible({ timeout: 10_000 });
@@ -425,7 +426,7 @@ test.describe('Task detail Docs tab - only-prompt theme screenshots + Edit flow'
 
       // Overview is the default tab on task switch; click into Docs, then
       // explicitly expand prompt.md before editing it.
-      await page.getByTestId('prompt-tab-description').click();
+      await openPaneTab(page, 'description');
       const promptCard = page.getByTestId('file-card-prompt.md');
       await promptCard.getByRole('button', { name: /toggle document edit me/i }).click();
 

@@ -17,6 +17,7 @@ public sealed class ProjectProposalEvidencePerfTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "proposal-perf-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
+    [Trait("Measurement", "true")]
     public void WarmCatalogue_ResolvesEveryEvidenceRequestWithoutRescanningMarkdown()
     {
         var proposalsDir = Path.Combine(_root, "docs", "concepts", "proposals", "2026-07-11");

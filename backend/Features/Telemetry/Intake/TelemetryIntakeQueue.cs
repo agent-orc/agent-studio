@@ -79,14 +79,30 @@ public sealed class TelemetryIntakeQueue
     public TelemetryEnqueueResult TryEnqueue(TelemetryIngestBatch batch)
         => TryEnqueueAsync(batch, CancellationToken.None).GetAwaiter().GetResult();
 
-    public async Task<TelemetryEnqueueResult> TryEnqueueAsync(TelemetryIngestBatch batch, CancellationToken cancellationToken)
+    public Task<TelemetryEnqueueResult> TryEnqueueAsync(TelemetryIngestBatch batch, CancellationToken cancellationToken)
+        => batch.RecordCount == 0 ? Task.FromResult(TelemetryEnqueueResult.Accepted)
+            : TryEnqueueAsync([batch], cancellationToken);
+
+    internal async Task<TelemetryEnqueueResult> TryEnqueueAsync(
+        IReadOnlyList<TelemetryIngestBatch> batches, CancellationToken cancellationToken)
     {
-        var records = batch.RecordCount;
-        var bytes = batch.EstimatedBytes;
-        if (records == 0) return TelemetryEnqueueResult.Accepted;
-        if (records > _maxRecordsPerEnvironment || bytes > _maxBytesPerEnvironment) return TelemetryEnqueueResult.TooLarge;
-        Func<string, string> mask;
-        try { mask = await _masker.ForEnvironmentAsync(batch.Environment, cancellationToken); }
+        if (batches.Count == 0) return TelemetryEnqueueResult.Accepted;
+        var records = batches.Sum(batch => (long)batch.RecordCount);
+        var bytes = batches.Sum(batch => batch.EstimatedBytes);
+        if (records > _maxRecords || bytes > _maxBytes || batches.Any(batch =>
+            batch.RecordCount > _maxRecordsPerEnvironment || batch.EstimatedBytes > _maxBytesPerEnvironment))
+            return TelemetryEnqueueResult.TooLarge;
+        var masked = new List<(TelemetryIngestBatch Batch, Func<string, string> Mask)>(batches.Count);
+        try
+        {
+            foreach (var batch in batches)
+            {
+                var mask = batch.UnmappedNamespaces is null
+                    ? await _masker.ForEnvironmentAsync(batch.Environment, cancellationToken)
+                    : _masker.Mask;
+                masked.Add((batch, mask));
+            }
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Interlocked.Increment(ref _refusedBatches);
@@ -94,42 +110,38 @@ public sealed class TelemetryIntakeQueue
         }
         lock (_gate)
         {
-            if (!Fits(batch.Environment, records, bytes))
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_pendingRecords + records > _maxRecords || _pendingBytes + bytes > _maxBytes
+                || batches.Any(batch => !Fits(batch.Environment, batch.RecordCount, batch.EstimatedBytes)))
             {
                 Interlocked.Increment(ref _refusedBatches);
                 return TelemetryEnqueueResult.Busy;
             }
+            IReadOnlyList<TelemetryIngestBatch> staged;
             try
             {
-                if (batch.Metrics.Count > 0 && _store?.WouldRejectSeries(batch.Environment,
-                    _outstanding.Where(item => item.Environment == batch.Environment)
-                        .SelectMany(item => item.Metrics).Concat(batch.Metrics.Select(item => item with
-                            { Attributes = item.Attributes.MapText(mask) }))) == true)
-                    return TelemetryEnqueueResult.TooManySeries;
+                foreach (var (batch, mask) in masked)
+                {
+                    if (batch.Metrics.Count > 0 && _store?.WouldRejectSeries(batch.Environment,
+                        _outstanding.Where(item => item.Environment == batch.Environment)
+                            .SelectMany(item => item.Metrics).Concat(batch.Metrics.Select(item => item with
+                                { Attributes = item.Attributes.MapText(mask) }))) == true)
+                        return TelemetryEnqueueResult.TooManySeries;
+                }
+                staged = _journal?.Stage(masked) ?? batches;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
             {
                 Interlocked.Increment(ref _refusedBatches);
                 return TelemetryEnqueueResult.Unavailable;
             }
-            try
+            // The writer cannot see any batch before the complete request is staged and counted.
+            foreach (var batch in staged)
             {
-                batch = _journal?.Stage(batch, mask) ?? batch;
+                Add(batch.Environment, batch.RecordCount, batch.EstimatedBytes);
+                _outstanding.Add(batch);
+                _batches.AddLast(batch);
             }
-            catch (IOException)
-            {
-                Interlocked.Increment(ref _refusedBatches);
-                return TelemetryEnqueueResult.Unavailable;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                Interlocked.Increment(ref _refusedBatches);
-                return TelemetryEnqueueResult.Unavailable;
-            }
-            // The writer releases under the same lock, so it cannot see the batch before it is counted.
-            Add(batch.Environment, records, bytes);
-            _outstanding.Add(batch);
-            _batches.AddLast(batch);
             _available.TrySetResult(true);
             return TelemetryEnqueueResult.Accepted;
         }

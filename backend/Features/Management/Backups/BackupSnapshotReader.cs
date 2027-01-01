@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
@@ -19,7 +20,10 @@ public enum BackupCaptureKind
     Vanished,
 }
 
-public sealed record BackupCapture(BackupCaptureKind Kind, string SpoolPath, long Length, string Sha256, int Attempts);
+public sealed record BackupCapture(BackupCaptureKind Kind, string SpoolPath, long Length, string Sha256, int Attempts)
+{
+    internal UnixFileMode? Mode { get; init; }
+}
 
 /// <summary>
 /// A source file that exists but cannot be opened for reading, for example
@@ -85,17 +89,18 @@ public static class BackupSnapshotReader
     public static BackupCapture Capture(string source, string spool, Action<int>? afterRead = null)
     {
         if (!File.Exists(source)) return new(BackupCaptureKind.Vanished, spool, 0, "", 0);
-        if (IsSqliteDatabase(source)) return CaptureSqlite(source, spool);
+        if (IsSqliteDatabase(source)) return CaptureSqlite(source, spool, static connection => connection.Open());
 
         var journal = IsJournal(source);
         for (var attempt = 1; ; attempt++)
         {
             FileInfo before;
+            UnixFileMode? mode;
             try
             {
                 before = new FileInfo(source);
                 if (!before.Exists) return new(BackupCaptureKind.Vanished, spool, 0, "", attempt);
-                CopyTo(source, spool);
+                mode = CopyTo(source, spool);
             }
             catch (FileNotFoundException) { return new(BackupCaptureKind.Vanished, spool, 0, "", attempt); }
             catch (DirectoryNotFoundException) { return new(BackupCaptureKind.Vanished, spool, 0, "", attempt); }
@@ -109,10 +114,10 @@ public static class BackupSnapshotReader
             if (journal && (stable || attempt >= MaxAttempts))
             {
                 TrimToLastNewline(spool);
-                return Finish(BackupCaptureKind.JournalPrefix, spool, attempt);
+                return Finish(BackupCaptureKind.JournalPrefix, spool, attempt, mode);
             }
-            if (stable) return Finish(BackupCaptureKind.Stable, spool, attempt);
-            if (attempt >= MaxAttempts) return Finish(BackupCaptureKind.Unsettled, spool, attempt);
+            if (stable) return Finish(BackupCaptureKind.Stable, spool, attempt, mode);
+            if (attempt >= MaxAttempts) return Finish(BackupCaptureKind.Unsettled, spool, attempt, mode);
             Thread.Sleep(25 * attempt);
         }
     }
@@ -140,32 +145,64 @@ public static class BackupSnapshotReader
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    private static BackupCapture CaptureSqlite(string source, string spool)
+    internal static BackupCapture CaptureSqlite(string source, string spool, Action<SqliteConnection> openSource)
     {
-        if (File.Exists(spool)) File.Delete(spool);
-        // Pooling off: a pooled handle would keep the source and spool files open.
-        using (var from = new SqliteConnection(new SqliteConnectionStringBuilder
-               { DataSource = source, Mode = SqliteOpenMode.ReadWrite, Pooling = false }.ToString()))
-        using (var to = new SqliteConnection(new SqliteConnectionStringBuilder
-               { DataSource = spool, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false }.ToString()))
+        for (var attempt = 1; ; attempt++)
         {
-            try { from.Open(); }
+            if (!File.Exists(source)) return new(BackupCaptureKind.Vanished, spool, 0, "", attempt);
+            // Pooling off: a retry must open the current database at the source path.
+            using var from = new SqliteConnection(new SqliteConnectionStringBuilder
+                { DataSource = source, Mode = SqliteOpenMode.ReadWrite, Pooling = false }.ToString());
+            try { openSource(from); }
             catch (SqliteException ex) { throw new BackupSourceUnreadableException(source, ex); }
-            to.Open();
-            from.BackupDatabase(to);
-            using var journal = to.CreateCommand();
-            // The restored copy is a single file with no WAL to carry.
-            journal.CommandText = "PRAGMA journal_mode=DELETE;";
-            journal.ExecuteNonQuery();
+            UnixFileMode? mode = null;
+            if (!OperatingSystem.IsWindows())
+            {
+                var database = new FileInfo(source);
+                if (!database.Exists) return new(BackupCaptureKind.Vanished, spool, 0, "", attempt);
+                mode = database.UnixFileMode;
+                if (DatabaseMoved(from))
+                {
+                    if (attempt < MaxAttempts) continue;
+                    throw new IOException($"SQLite file at {source} kept changing during backup.");
+                }
+            }
+            if (File.Exists(spool)) File.Delete(spool);
+            using (var to = new SqliteConnection(new SqliteConnectionStringBuilder
+                   { DataSource = spool, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false }.ToString()))
+            {
+                to.Open();
+                from.BackupDatabase(to);
+                using var journal = to.CreateCommand();
+                // The restored copy is a single file with no WAL to carry.
+                journal.CommandText = "PRAGMA journal_mode=DELETE;";
+                journal.ExecuteNonQuery();
+            }
+            return Finish(BackupCaptureKind.SqliteSnapshot, spool, attempt, mode);
         }
-        return Finish(BackupCaptureKind.SqliteSnapshot, spool, 1);
     }
 
-    private static void CopyTo(string source, string spool)
+    // SQLite's Unix VFS compares the path's device and inode to the open main database.
+    // A rename after this check cannot change the handle used by BackupDatabase.
+    private static bool DatabaseMoved(SqliteConnection connection)
+    {
+        const int sqliteFcntlHasMoved = 20;
+        if (FileControl(connection.Handle!, IntPtr.Zero, sqliteFcntlHasMoved, out var moved) != 0)
+            throw new IOException($"Could not verify the open SQLite file at {connection.DataSource}.");
+        return moved != 0;
+    }
+
+    [DllImport("e_sqlite3", EntryPoint = "sqlite3_file_control", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int FileControl(SQLitePCL.sqlite3 database, IntPtr name, int operation, out int result);
+
+    private static UnixFileMode? CopyTo(string source, string spool)
     {
         using var from = OpenSource(source);
+        // A rename can change what the path points to even during a single attempt.
+        UnixFileMode? mode = OperatingSystem.IsWindows() ? null : File.GetUnixFileMode(from.SafeFileHandle);
         using var to = new FileStream(spool, FileMode.Create, FileAccess.Write, FileShare.None);
         from.CopyTo(to);
+        return mode;
     }
 
     /// <summary>
@@ -210,10 +247,10 @@ public static class BackupSnapshotReader
         stream.SetLength(0);
     }
 
-    private static BackupCapture Finish(BackupCaptureKind kind, string spool, int attempts)
+    private static BackupCapture Finish(BackupCaptureKind kind, string spool, int attempts, UnixFileMode? mode)
     {
         using var stream = File.OpenRead(spool);
         var hash = Convert.ToHexStringLower(SHA256.HashData(stream));
-        return new(kind, spool, stream.Length, hash, attempts);
+        return new(kind, spool, stream.Length, hash, attempts) { Mode = mode };
     }
 }

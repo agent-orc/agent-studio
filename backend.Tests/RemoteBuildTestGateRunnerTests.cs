@@ -683,6 +683,7 @@ public sealed class RemoteGateBareSourceTests
     [InlineData("absent")]
     [InlineData("malformed")]
     [InlineData("impossible")]
+    [InlineData("measured-clamped")]
     public async Task Pinned_dry_run_and_gate_agree_even_when_the_source_checkout_has_moved(string kind)
     {
         if (!OperatingSystem.IsLinux()) return;
@@ -712,7 +713,8 @@ public sealed class RemoteGateBareSourceTests
                 _ => "16 MiB",
             };
             File.WriteAllText(spec, definition + $"\n    - {build}\nenvironment:\n  BUILD_MODE: production\n"
-                + (stage.Length == 0 ? "" : $"stages:\n  - id: compile\n    kind: build\n    command: {build}\n    memory: {stage}\n"));
+                + (stage.Length == 0 ? "" : $"stages:\n  - id: compile\n    kind: build\n    command: {build}\n    memory: {stage}\n")
+                + (kind == "measured-clamped" ? "    measuredFloor: 4 MiB\n    peakMarginPercent: 25\n" : ""));
             File.WriteAllText(Path.Combine(source, "subject.txt"), "pinned");
             Git(source, "add", ".");
             Git(source, "commit", "-qm", "pinned candidate");
@@ -727,6 +729,14 @@ public sealed class RemoteGateBareSourceTests
             var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
             var git = new GitService(NullLogger<GitService>.Instance, null!, config);
             var memory = new GateHostMemory(Path.Combine(source, "memory"), 10 * GateHostMemory.GiB, [], _ => []);
+            if (kind == "measured-clamped")
+            {
+                var plan = VerifyCommandPlanner.PlanAtRevision(source, null, revision);
+                var declared = Assert.Single(plan.Commands).Stage!;
+                using var cold = await memory.AcquireAsync(project, declared.Id, plan.MeasurementRevision(declared),
+                    declared.Resources, CancellationToken.None);
+                await cold.RecordPeakAsync(9 * GateHostMemory.GiB, CancellationToken.None);
+            }
             var validator = new BuildProfileValidationService(settings, new ProcessBuildCommandRunner(),
                 NullLogger<BuildProfileValidationService>.Instance);
             var dryRun = await validator.ValidateAsync(project, source, revision, git, CancellationToken.None, memory);
@@ -774,8 +784,17 @@ public sealed class RemoteGateBareSourceTests
                 {
                     Assert.True(dryRun.Green, dryRun.Summary);
                     Assert.Equal(BuildTestGateVerdict.Ok, result.Verdict);
-                    Assert.Equal(kind == "declared" ? "declared" : "central-fallback", receipt.Source);
-                    Assert.Equal(stagePlan.Stage?.Resources?.MemoryBytes ?? GateHostMemory.GiB, receipt.RequestedBytes);
+                    if (kind == "measured-clamped")
+                    {
+                        Assert.Equal("measured-clamped", receipt.Source);
+                        Assert.Equal(memory.CapacityBytes, receipt.RequestedBytes);
+                        Assert.Equal(memory.CapacityBytes, receipt.ReservedBytes);
+                    }
+                    else
+                    {
+                        Assert.Equal(kind == "declared" ? "declared" : "central-fallback", receipt.Source);
+                        Assert.Equal(stagePlan.Stage?.Resources?.MemoryBytes ?? GateHostMemory.GiB, receipt.RequestedBytes);
+                    }
                 }
             }
         }

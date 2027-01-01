@@ -1,0 +1,16 @@
+<app-mobile-page title="Archive" context="Goals" [back]="true" (backRequest)="back()" data-testid="mobile-page-team-archive">
+  @if (state() !== 'ready') {
+    <app-mobile-state [kind]="$any(state())" (retry)="load()" />
+  } @else if (rows().length > 0) {
+    <div class="m-list">
+      @for (row of rows(); track row.goal.project + row.goal.key) {
+        <div class="m-row m-open" data-testid="team-archived-goal">
+          <div><h3><a appMobileLink="team" [subPath]="row.path">{{ row.goal.title }}</a></h3><p>{{ row.text }}</p></div>
+          <app-status-indicator [compact]="true" [tone]="row.state.tone" [label]="row.state.label" />
+        </div>
+      }
+    </div>
+  } @else {
+    <app-mobile-state kind="empty" message="No goal is in the archive yet." />
+  }
+</app-mobile-page>

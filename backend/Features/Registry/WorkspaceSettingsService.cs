@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.Infrastructure.Persistence;
 
 namespace AgentStudio.Registry;
 
@@ -17,6 +18,7 @@ namespace AgentStudio.Registry;
 /// </summary>
 public sealed class WorkspaceSettingsService
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     public const string FileName = "workspace-settings.json";
 
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -218,15 +220,13 @@ public sealed class WorkspaceSettingsService
         if (path == null) return;
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var payload = new WorkspaceSettingsFile
             {
                 Version = 1,
                 Workspaces = new Dictionary<string, WorkspaceSettings>(_cache, StringComparer.OrdinalIgnoreCase),
             };
-            var tmp = path + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(payload, JsonOpts));
-            File.Move(tmp, path, overwrite: true);
+            // AGT-5348: flushed before the rename, so a power loss keeps the old or the new settings.
+            DurableFile.WriteAllText(path, JsonSerializer.Serialize(payload, JsonOpts));
         }
         catch (Exception ex)
         {
@@ -241,6 +241,6 @@ public sealed class WorkspaceSettingsService
         if (!string.IsNullOrWhiteSpace(taskRepo))
             return Path.Combine(RegistryPaths.MetadataDir(taskRepo), FileName);
 
-        return LocalStateRoot.Combine("agent-taskboard", FileName);
+        return _localState.Combine("agent-taskboard", FileName);
     }
 }

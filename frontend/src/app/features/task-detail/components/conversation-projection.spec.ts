@@ -13,7 +13,7 @@
 //
 // This spec imports only the guard + the app model, so it runs standalone
 // without the coding-agent-chat library.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   INTERNAL_EVENT_MARKER,
   isInternalEventLine,
@@ -241,6 +241,30 @@ describe('sanitizeProjectionLines', () => {
     expect(out[0].internalDetail).toContain(b);
   });
 
+  it('folds a run of 3,000 frames into the same entry as before', () => {
+    const frames = Array.from({ length: 3000 }, (_, i) => `{"type":"tool_result","tool_use_id":"toolu_${i}"}`);
+    const out = sanitizeProjectionLines([
+      line('before'),
+      ...frames.map((raw, i) => line(raw, i === 0 ? 'system' : 'stdout', `t${i}`)),
+      line('after'),
+    ]);
+    expect(out).toEqual([
+      line('before'),
+      {
+        timestamp: 't0',
+        stream: 'system',
+        text: INTERNAL_EVENT_MARKER,
+        internalDetail: `${frames.join('\n').slice(0, 20_000)}\n… (3000 frames, truncated)`,
+      },
+      line('after'),
+    ]);
+  });
+
+  it('keeps the full detail of a single long frame', () => {
+    const raw = `{"type":"tool_result","content":"${'x'.repeat(30_000)}"}`;
+    expect(sanitizeProjectionLines([line(raw)])[0].internalDetail).toBe(raw);
+  });
+
   it('keeps real messages between frames intact and starts a fresh marker each run', () => {
     const frame = STREAM_JSON_CATALOG[2].raw;
     const out = sanitizeProjectionLines([
@@ -312,6 +336,21 @@ describe('sanitizeProjectionLines - protocol-novelty unknown-frame diagnostics',
     expect(out[1].internalDetail).toContain(noveltyMarker(1, 4));
     expect(out[1].internalDetail).toContain(noveltyMarker(4, 4));
     expect(out[2].text).toBe('RUNNER READY');
+  });
+
+  it('builds the label of a long run once, not again for every frame', () => {
+    const frames = Array.from({ length: 300 }, (_, i) => line('[runner-protocol-unknown-frame] ' + JSON.stringify({
+      cli: 'claude', adapterVersion: '1.0', frameType: 'new.frame',
+      occurrence: i + 1, totalUnknownFrames: i + 1, payloadSha256: 'a'.repeat(64),
+    })));
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+      const out = sanitizeProjectionLines(frames);
+      expect(out.map((l) => l.text)).toEqual(['300 unknown frames of type new.frame (claude adapter 1.0)']);
+      expect(parse.mock.calls.length).toBeLessThanOrEqual(frames.length * 3);
+    } finally {
+      parse.mockRestore();
+    }
   });
 
   it('never renders an empty "[internal event]" row', () => {

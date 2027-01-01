@@ -55,8 +55,9 @@
         <button type="button"
                 class="result__action"
                 data-testid="protocol-copy-markdown"
-                [cacTooltip]="'Copy protocol markdown'"
-                (click)="copyRequested.emit()">{{ copyLabel() }}</button>
+                [cacTooltip]="copyAction().text"
+                [attr.aria-label]="copyAction().text"
+                (click)="copyRequested.emit()">@if (copyAction().icon; as icon) { <app-icon [name]="icon" /> }</button>
         <button type="button"
                 class="result__action"
                 data-testid="protocol-more-actions"
@@ -64,6 +65,9 @@
                 (click)="moreActions.emit($event)">⋯</button>
       </div>
     </header>
+
+    <!-- The before and after pictures come first (AGT-5597). -->
+    <ng-content select="[resultPictures]" />
 
     @if (inconsistencies().length > 0) {
       <section class="result__inconsistencies"

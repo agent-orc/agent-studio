@@ -7,6 +7,8 @@ import { provideRouter } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrchestratorContextDigest } from '../../models/orchestrator.model';
 import { OrchestratorSideSheetComponent } from './orchestrator-side-sheet.component';
+import { of } from 'rxjs';
+import { ChatArtifactsService } from '../../../../services/chat-artifacts.service';
 import { OrchestratorChatWaitingComponent } from '../orchestrator-chat-waiting/orchestrator-chat-waiting.component';
 import { ChatComponent } from 'coding-agent-chat/composer';
 
@@ -29,9 +31,29 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideRouter([]),
+        // AGT-5168: the artifact panel's list read is not part of these flows.
+        { provide: ChatArtifactsService, useValue: { list: () => of({ project: '', folder: '', items: [] }) } },
       ],
     }).compileComponents();
     return TestBed.createComponent(OrchestratorSideSheetComponent);
+  }
+
+  // CH-10: the composer model service reads the chat model allow-list once,
+  // and AGT-5166: the model switch of each conversation it opens.
+  function flushChatModelAllowList(http: HttpTestingController) {
+    for (const request of http.match('/api/runner/orchestrator-chat/model-allow-list')) {
+      request.flush({ entries: [], default: { cliType: 'claude', model: 'claude-opus-5-5', thinkingLevel: 'low' } });
+    }
+    for (const request of http.match(request => request.url === '/api/orchestrator/sessions/chat-model')) {
+      request.flush({ contextKey: request.request.params.get('contextKey'), override: null });
+    }
+  }
+
+  // CH-6: opening a context and every turn end read its follow-up queue.
+  function flushFollowUps(http: HttpTestingController) {
+    for (const request of http.match(request => request.url.endsWith('/orchestrator-chat/follow-ups'))) {
+      request.flush({ contextKey: '', items: [], runningTurnId: null });
+    }
   }
 
   // AGT-2970: the chat usage header reads the project's chat-metadata default.
@@ -147,6 +169,8 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
     expect(component.contextDigestState.digest()?.digest).toBe('lanes: progress=1');
     expect(component.contextDigestState.error()).toBeNull();
     flushChatMetadataDefault(http, 'Agent Studio');
+    flushFollowUps(http);
+    flushChatModelAllowList(http);
     http.verify();
     fixture.destroy();
   });
@@ -180,6 +204,8 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
     expect(component.contextDigestState.digest()).toBe(previous);
     expect(component.contextDigestState.error()).toBe('quota probe unavailable');
     expect(component.contextDigestState.statusText()).toContain('Refresh failed');
+    flushFollowUps(http);
+    flushChatModelAllowList(http);
     http.verify();
     fixture.destroy();
   });
@@ -220,6 +246,8 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
 
     expect(component.contextDigestState.digest()?.digest).toBe('new forced digest');
     flushChatMetadataDefault(http, 'demo-project');
+    flushFollowUps(http);
+    flushChatModelAllowList(http);
     http.verify();
     fixture.destroy();
   });
@@ -245,6 +273,8 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
     expect(fixture.nativeElement.querySelector('[data-testid="orchestrator-global-chat-empty"]'))
       .toBeTruthy();
     flushChatMetadataDefault(http, 'previous-project');
+    flushFollowUps(http);
+    flushChatModelAllowList(http);
     http.verify();
     fixture.destroy();
   });
@@ -278,7 +308,7 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
     sessionsRequest.flush({ sessions: [] });
 
     await component.onSubmit({ text: 'Please continue', attachments: [] });
-    const send = http.expectOne('/api/runner/task:Agent%20Studio/AGT-2149/orchestrator-chat');
+    const send = http.expectOne('/api/runner/task:Agent%20Studio/AGT-2149/orchestrator-chat/turns');
     expect(send.request.method).toBe('POST');
     expect(send.request.body.navigationContext).toMatchObject({
       currentTaskId: 'agent-studio-task',
@@ -290,7 +320,16 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
       projectId: 'Agent Studio',
       taskKey: 'AGT-2149',
     });
-    send.flush({ project: 'Agent Studio', reply: { id: 'reply', role: 'orchestrator', text: 'Done' } });
+    send.flush({ contextKey: 'task:Agent Studio/AGT-2149', turnId: 'turn-1', status: 'running' });
+    expectSessionsRequest(http).flush({ sessions: [] });
+    http.expectOne(request => request.url === '/api/runner/task:Agent%20Studio/AGT-2149/orchestrator-chat/turns/turn-1/events')
+      .flush({
+        contextKey: 'task:Agent Studio/AGT-2149', turnId: 'turn-1', status: 'completed', lastSeq: 1, droppedEvents: 0,
+        events: [{
+          type: 'turn.finished', contextKey: 'task:Agent Studio/AGT-2149', turnId: 'turn-1', seq: 1,
+          at: '2026-12-14T08:00:01Z', label: 'Answer ready', status: 'completed', replyTurnId: 'reply',
+        }],
+      });
     const reconciliation = http.expectOne('/api/runner/task:Agent%20Studio/AGT-2149/orchestrator-chat');
     expect(reconciliation.request.method).toBe('GET');
     const activityReconciliation = expectSessionsRequest(http);
@@ -298,6 +337,8 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
     activityReconciliation.flush({ sessions: [] });
 
     flushChatMetadataDefault(http, 'Agent Studio');
+    flushFollowUps(http);
+    flushChatModelAllowList(http);
     http.verify();
     fixture.destroy();
   });

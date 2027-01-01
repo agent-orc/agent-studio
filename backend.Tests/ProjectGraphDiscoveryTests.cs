@@ -98,6 +98,25 @@ public sealed class ProjectGraphDiscoveryTests : IDisposable
     }
 
     [Fact]
+    public void Scan_IsolatesDuplicateManifestKeysAndKeepsOtherComponents()
+    {
+        var repository = Repo("duplicates");
+        Write(repository, "package.json", """{"name":"old","name":"new"}""");
+        Write(repository, "angular.json", """{"projects":{"app":{},"app":{}}}""");
+        Write(repository, "valid/package.json", """{"name":"valid"}""");
+
+        var catalog = ProjectGraphScanner.Scan([
+            Target("PROJ-001", "ONE", "Demo", repository, 0),
+        ], NullLogger.Instance);
+
+        var project = Assert.Single(catalog.Projects);
+        Assert.Equal("partial", project.Status);
+        Assert.Contains("Could not parse 'package.json'.", project.Warnings);
+        Assert.Contains("Could not parse 'angular.json'.", project.Warnings);
+        Assert.Equal("valid", Assert.Single(catalog.Components).Name);
+    }
+
+    [Fact]
     public void Scan_DoesNotEnterNestedRepositoriesOrDirectoryLinks()
     {
         var repository = Repo("bounded");

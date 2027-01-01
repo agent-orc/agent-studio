@@ -42,6 +42,15 @@ internal static class JsonSchemaSubsetValidator
                 case "const":
                     if (!JsonElement.DeepEquals(rule, value)) errors.Add($"{path}: must be {rule.GetRawText()}.");
                     break;
+                case "anyOf":
+                    if (!rule.EnumerateArray().Any(option =>
+                    {
+                        var branchErrors = new List<string>();
+                        Validate(root, option, value, path, branchErrors);
+                        return branchErrors.Count == 0;
+                    }))
+                        errors.Add($"{path}: must match at least one anyOf branch.");
+                    break;
                 case "enum":
                     if (!rule.EnumerateArray().Any(option => JsonElement.DeepEquals(option, value)))
                         errors.Add($"{path}: {value.GetRawText()} is not one of {rule.GetRawText()}.");
@@ -104,6 +113,10 @@ internal static class JsonSchemaSubsetValidator
                 case "maxLength":
                     if (value.ValueKind == JsonValueKind.String && value.GetString()!.Length > rule.GetInt32())
                         errors.Add($"{path}: longer than {rule.GetInt32()} characters.");
+                    break;
+                case "maxItems":
+                    if (value.ValueKind == JsonValueKind.Array && value.GetArrayLength() > rule.GetInt32())
+                        errors.Add($"{path}: has more than {rule.GetInt32()} items.");
                     break;
                 case "minimum":
                     if (value.ValueKind == JsonValueKind.Number && value.GetDecimal() < rule.GetDecimal())

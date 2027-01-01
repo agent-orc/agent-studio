@@ -69,6 +69,10 @@ export function decisionBatchGroups(members: readonly DecisionBatchMember[]): De
 /** One selected or deselected member and what actually happened to it. */
 export type DecisionBatchOutcome = 'applied' | 'skipped' | 'failed' | 'pending' | 'not-run' | 'deselected';
 
+export const OUTCOME_LABEL: Record<DecisionBatchOutcome, string> = {
+  applied: 'Applied', skipped: 'Skipped', failed: 'Refused', pending: 'Waiting', 'not-run': 'Not run', deselected: 'Deselected',
+};
+
 export interface DecisionBatchEntry {
   member: DecisionBatchMember;
   selected: boolean;
@@ -112,7 +116,7 @@ export function reconcileBatch(entries: readonly DecisionBatchEntry[], job: Deci
     if (result) {
       const outcome: DecisionBatchOutcome = result.status === 'moved' ? 'applied'
         : result.status === 'skipped' ? 'skipped' : 'failed';
-      return { ...entry, outcome, cause: outcome === 'applied' ? null : result.message || result.status };
+      return { ...entry, outcome, cause: result.message || (outcome === 'applied' ? null : result.status) };
     }
     if (job && (job.status === 'completed' || job.status === 'failed')) {
       return { ...entry, outcome: 'not-run', cause: job.message || 'The batch ended before this card ran.' };

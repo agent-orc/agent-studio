@@ -190,8 +190,8 @@ Each CLI has a `QuotaProbeBase` subclass under `backend/Features/Cli/Quota/`. Cl
 ## Where state lives on disk
 
 - **Studio runtime output mirror:** `<TaskRepository>/.runtime/cli-output/<cliType>-<jobKey>/<stream>.jsonl`
-- **Temporary CAR log mirror:** `<TaskRepository>/.runtime/car-cli-output/...` (deleted when the CAR-backed run finishes)
-- **Active jobs (for orphan reaper):** `<TaskRepository>/.runtime/active-jobs-<cliType>.json`
+- **Temporary CAR log mirror:** `<TaskRepository>/.runtime/car-cli-output/...` (one directory per turn, retained until post-run delivery returns)
+- **Active jobs and durable results:** `<TaskRepository>/.runtime/active-jobs-<cliType>.json` points to each durable worker directory under `<TaskRepository>/.runtime/local-cli-workers/`. The active entry and worker result stay available for restart recovery until post-run delivery completes or recovery rejects the run's authority.
 - **Task-stable clean home:** a marker-validated directory referenced by `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, stored under the platform state root and retained across attempts and host restarts until bounded inactivity cleanup
 - **Session indexes (each CLI's own store):**
   - Claude: `~/.claude/projects/<encoded-cwd>/<uuid>.jsonl`

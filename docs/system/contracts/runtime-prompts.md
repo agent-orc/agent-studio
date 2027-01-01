@@ -19,6 +19,10 @@ about when it runs. The service resolves content in this order:
    `project-settings.json` value at `pipelineSteps[<step>].prompt` replaces the
    effective content for that use.
 
+The seven skills of the morning round in `prompts/runtime/morning-round/` have
+no application-wide override. A project replaces one with its own file, see
+[Runs of the morning round](filesystem.md#runs-of-the-morning-round-agt-5544).
+
 Project overrides remain project configuration. They do not modify the shipped
 Markdown or the application-wide override. Callers that use a project override
 must pass it through `RuntimePromptService.UseProjectOverride` so the use is
@@ -46,7 +50,7 @@ Each shipped prompt may have an adjacent
 }
 ```
 
-`owner` is the owner persona of the prompt (Instructions family, see
+`owner` is the owner team member of the prompt (Instructions family, see
 [instructions.md](instructions.md)); a review keeps it.
 `status` is one of `current`, `needs-review`, or `stale`. Each finding contains
 `code`, `severity`, and `message`, plus optional `projectName` and `stepId`
@@ -59,8 +63,23 @@ A single-prompt or all-prompts review checks:
 - reachability registered in `PromptUsageCatalog`, including explicitly
   unreachable prompts;
 - repository paths named by prompt content;
-- every configured project pipeline prompt override, including its project and
-  step provenance and its line-level difference count from the shipped prompt;
+- every configured project pipeline prompt override, including its project,
+  step and pipeline type provenance and its line-level difference count from
+  the shipped prompt. This covers both `pipelineSteps[<step>]` (older, untyped
+  files) and `pipelineStepsByType[<type>][<step>]`; each pipeline type
+  (`AgentStudio.Shared.PipelineTypes.All`) is resolved through the same
+  fallback as effective rendering (`PipelineTypeSettings.ForType`), so the
+  list always matches what an agent would receive. For each project and step,
+  types with the same normalized text and recorded default revision
+  (`promptBaseDefaultSha`) share one entry listing all applicable types.
+  Loading settings expands older untyped overrides into the coding types.
+  If an entry lacks a recorded revision and the same text has exactly one
+  known revision, the entries merge and use that revision for the warning.
+  Different text or different recorded revisions produce separate entries.
+  When several revisions match the same text, entries without a revision
+  stay together in a separate group. The catalogue and
+  prompt detail return the same entries in `projectOverrides`. The catalogue
+  sets `projectOverrideCount` to the length of that list;
 - overrides whose configured step has no live prompt binding.
 
 An error finding makes the prompt `stale`; a warning makes it `needs-review`.
@@ -79,8 +98,8 @@ Both review mutations accept an optional `reviewedBy` value and persist their
 result in the companion files.
 
 `PUT /api/admin/prompts/{name}` saves an application-wide override from
-`content` and accepts an optional `owner`, a persona id recorded in the
-override sidecar as the override's own owner; an unknown persona answers `400`
+`content` and accepts an optional `owner`, a team member id recorded in the
+override sidecar as the override's own owner; an unknown team member answers `400`
 and an omitted owner keeps the recorded one. `GET /api/admin/prompts/{name}`
 returns `owner` (from the companion) and `overrideOwner`. Owners, release
 history and the other instruction types are served by the Instructions

@@ -1,5 +1,7 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Tags;
@@ -30,8 +32,13 @@ namespace AgentStudio.Tags;
 /// </remarks>
 public sealed class TagRegistryService
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
+    private static readonly AtomicJsonFileWriter Writer = new();
     private const string FileName = "tags.json";
     private const string DeletedSeedsFileName = "tags.deleted-seeds.json";
+    private const string PendingDeletionProperty = "PendingDeletion";
+    /// <summary>AGT-5537: a Studio version with a card that has this tag waits for the Owner. Only a person sets it.</summary>
+    public const string WaitForOwner = "wait-for-owner";
     private static readonly Regex IdPattern = new("^[a-z0-9-]{1,32}$", RegexOptions.Compiled);
 
     /// <summary>
@@ -69,7 +76,8 @@ public sealed class TagRegistryService
         new() { Id = "docs",          Label = "Docs",          Color = "#94e2d5", Description = "README / AGENTS / ADR / skill files / lookup index updates." },
         new() { Id = "observability", Label = "Observability", Color = "#f9e2af", Description = "Logs, metrics, drift reports, token aggregates, supervisor signals." },
         new() { Id = "orchestrator-moved", Label = "Orchestrator: moved", Color = "#b4befe", Description = "The orchestrator advanced this task toward Completed (accept-as-done), as opposed to a human accepting it." },
-        new() { Id = "outcome-silent-finish", Label = "Outcome: silent finish", Color = "#f9e2af", Description = "Codex stopped after its final tool call without a closing sentinel; the runner detected the silent-completion shape and finalized the run. The work is likely complete but the sign-off is missing - double-check before promoting." }
+        new() { Id = "outcome-silent-finish", Label = "Outcome: silent finish", Color = "#f9e2af", Description = "Codex stopped after its final tool call without a closing sentinel; the runner detected the silent-completion shape and finalized the run. The work is likely complete but the sign-off is missing - double-check before promoting." },
+        new() { Id = WaitForOwner, Label = "Wait for the Owner", Color = "#f38ba8", Description = "A new version of Studio that brings this card starts only after the Owner has started it." }
     ];
 
     /// <summary>
@@ -114,6 +122,7 @@ public sealed class TagRegistryService
     private readonly object _lock = new();
     private List<TagRegistryEntry>? _cache;
     private HashSet<string>? _deletedSeedIds;
+    private readonly Dictionary<string, TagRegistryEntry> _pendingSeedDeletions = new(StringComparer.OrdinalIgnoreCase);
 
     public TagRegistryService(ILogger<TagRegistryService> logger, IConfiguration config)
     {
@@ -168,14 +177,18 @@ public sealed class TagRegistryService
                 Description = description?.Trim() ?? string.Empty,
                 Kind = TagKinds.Facet
             };
-            var wasDeleted = _deletedSeedIds!.Contains(resolvedId);
             _cache!.Add(entry);
-            _deletedSeedIds.Remove(resolvedId);
-            try { Persist(requireDurable); }
+            _pendingSeedDeletions.Remove(resolvedId, out var pending);
+            try { Persist(requireDurable || pending != null, restoredId: resolvedId); }
+            catch (DirectoryDurabilityException)
+            {
+                ReloadAfterUncertainWrite();
+                throw;
+            }
             catch
             {
                 _cache.Remove(entry);
-                if (wasDeleted) _deletedSeedIds.Add(resolvedId);
+                if (pending != null) _pendingSeedDeletions.Add(resolvedId, pending);
                 throw;
             }
             return Clone(entry);
@@ -200,12 +213,22 @@ public sealed class TagRegistryService
             if (idx < 0) return false;
             var removed = _cache[idx];
             var wasDeleted = _deletedSeedIds!.Contains(removed.Id);
-            if (IsSeedId(removed.Id)) _deletedSeedIds.Add(removed.Id);
+            if (IsSeedId(removed.Id))
+            {
+                _deletedSeedIds.Add(removed.Id);
+                _pendingSeedDeletions.Add(removed.Id, removed);
+            }
             _cache.RemoveAt(idx);
             try { Persist(requireDurable); }
+            catch (DirectoryDurabilityException)
+            {
+                ReloadAfterUncertainWrite();
+                throw;
+            }
             catch
             {
                 _cache.Insert(idx, removed);
+                _pendingSeedDeletions.Remove(removed.Id);
                 if (!wasDeleted) _deletedSeedIds.Remove(removed.Id);
                 throw;
             }
@@ -221,6 +244,14 @@ public sealed class TagRegistryService
         {
             return _cache!.Any(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase));
         }
+    }
+
+    private void ReloadAfterUncertainWrite()
+    {
+        // A directory flush failed after publication. The row may already have changed.
+        _pendingSeedDeletions.Clear();
+        _cache = null;
+        EnsureLoaded();
     }
 
     private void EnsureLoaded()
@@ -248,11 +279,21 @@ public sealed class TagRegistryService
             try
             {
                 var json = File.ReadAllText(path);
-                var doc = JsonSerializer.Deserialize<List<TagRegistryEntry>>(json,
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                _cache = doc?.Where(t => !string.IsNullOrWhiteSpace(t.Id) && IdPattern.IsMatch(t.Id))
-                              .ToList()
-                          ?? Seed.Select(Clone).ToList();
+                var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                var doc = JsonSerializer.Deserialize<List<JsonElement>>(json);
+                _cache = doc == null ? Seed.Select(Clone).ToList() : [];
+                foreach (var row in doc ?? [])
+                {
+                    var tag = row.Deserialize<TagRegistryEntry>(options);
+                    if (tag == null || string.IsNullOrWhiteSpace(tag.Id) || !IdPattern.IsMatch(tag.Id)) continue;
+                    if (row.TryGetProperty(PendingDeletionProperty, out var pending)
+                        && pending.ValueKind == JsonValueKind.True && IsSeedId(tag.Id))
+                    {
+                        _deletedSeedIds.Add(tag.Id);
+                        _pendingSeedDeletions[tag.Id] = tag;
+                    }
+                    else _cache.Add(tag);
+                }
 
                 // Merge new seed defaults by id: existing rows are never
                 // overwritten (the user's label / colour / description for a
@@ -296,22 +337,38 @@ public sealed class TagRegistryService
         return added;
     }
 
-    private void Persist(bool requireDurable = false)
+    private void Persist(bool requireDurable = false, string? restoredId = null)
     {
         var path = ResolveStorePath();
         if (path == null || _cache == null) return;
+        var hasPendingDeletions = _pendingSeedDeletions.Count > 0;
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path,
-                JsonSerializer.Serialize(_cache,
-                    new JsonSerializerOptions { WriteIndented = true }));
-            PersistDeletedSeedIds(path);
+            if (hasPendingDeletions) FlushPendingSeedDeletions(path, requireDurable);
+            // Keep the original label on disk, but hide the row across restarts
+            // until the deletion marker can take over.
+            var rows = _cache.Concat<object>(_pendingSeedDeletions.Values.Select(tag =>
+            {
+                var row = JsonSerializer.SerializeToNode(tag)!.AsObject();
+                row[PendingDeletionProperty] = true;
+                return row;
+            }));
+            Writer.WriteJson(path, rows, new JsonSerializerOptions { WriteIndented = true });
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to persist tag registry to {Path}", path);
-            if (requireDurable) throw;
+            if (requireDurable || hasPendingDeletions) throw;
+            return;
+        }
+
+        // An explicit row wins on load. Keep its marker until the restore lands.
+        if (restoredId == null || !_deletedSeedIds!.Remove(restoredId)) return;
+        try { PersistDeletedSeedIds(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The restored row is already committed. A later write can clean up the redundant marker.
+            _logger.LogWarning(ex, "Failed to clean up deleted seed tags at {Path}", path);
         }
     }
 
@@ -321,7 +378,7 @@ public sealed class TagRegistryService
         if (!string.IsNullOrWhiteSpace(taskRepo))
             return Path.Combine(taskRepo, FileName);
 
-        return LocalStateRoot.Combine("agent-taskboard", FileName);
+        return _localState.Combine("agent-taskboard", FileName);
     }
 
     private static string NormalizeColor(string? raw)
@@ -357,6 +414,19 @@ public sealed class TagRegistryService
         }
     }
 
+    private void FlushPendingSeedDeletions(string path, bool requireDurable)
+    {
+        try
+        {
+            PersistDeletedSeedIds(path);
+            _pendingSeedDeletions.Clear();
+        }
+        catch (Exception ex) when (!requireDurable && ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Saving pending seed deletions in the tag registry at {Path}", path);
+        }
+    }
+
     private void PersistDeletedSeedIds(string registryPath)
     {
         var tombstonePath = ResolveDeletedSeedsPath(registryPath);
@@ -369,8 +439,7 @@ public sealed class TagRegistryService
             return;
         }
 
-        File.WriteAllText(tombstonePath,
-            JsonSerializer.Serialize(ids, new JsonSerializerOptions { WriteIndented = true }));
+        Writer.WriteJson(tombstonePath, ids, new JsonSerializerOptions { WriteIndented = true });
     }
 
     private static string ResolveDeletedSeedsPath(string registryPath) =>

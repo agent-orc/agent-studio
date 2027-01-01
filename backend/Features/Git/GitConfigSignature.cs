@@ -18,6 +18,9 @@ namespace AgentStudio.Git;
 internal static class GitConfigSignature
 {
     internal static GitEffectiveConfig Capture(string repositoryPath)
+        => Capture(repositoryPath, null);
+
+    internal static GitEffectiveConfig Capture(string repositoryPath, Action<string, string?>? observeSetting)
     {
         EnsureRepository(repositoryPath);
 
@@ -58,6 +61,8 @@ internal static class GitConfigSignature
                 filePaths.Add(sourcePath);
             }
             var newline = setting.IndexOf('\n');
+            observeSetting?.Invoke(newline < 0 ? setting : setting[..newline],
+                newline < 0 ? null : setting[(newline + 1)..]);
             if (newline < 0) continue;
             var key = setting[..newline];
             var value = setting[(newline + 1)..].Trim();
@@ -70,6 +75,8 @@ internal static class GitConfigSignature
             }
         }
         foreach (var path in StandardSources(repositoryPath)) candidates.Add(path);
+        // An existing but empty source produces no rows in git config --list.
+        foreach (var path in candidates.Where(File.Exists)) filePaths.Add(path);
         var files = filePaths.OrderBy(path => path, StringComparer.Ordinal)
             .Select(path => new GitConfigFileStamp(path, FileHash(path))).ToArray();
         // A source Git already read is covered by its hash; the rest only
@@ -137,6 +144,15 @@ internal static class GitConfigSignature
             yield return Path.GetFullPath(Path.Combine(gitDirectory, "config.worktree"));
             var common = GitRefSignature.ResolveCommonGitDirectory(gitDirectory);
             yield return Path.GetFullPath(Path.Combine(common, "config"));
+        }
+        if (Environment.GetEnvironmentVariable("GIT_CONFIG_SYSTEM") is { Length: > 0 } system)
+            yield return Path.GetFullPath(system, repositoryPath);
+        else if (!OperatingSystem.IsWindows())
+            yield return "/etc/gitconfig";
+        if (Environment.GetEnvironmentVariable("GIT_CONFIG_GLOBAL") is { Length: > 0 } global)
+        {
+            yield return Path.GetFullPath(global, repositoryPath);
+            yield break;
         }
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (!string.IsNullOrEmpty(home)) yield return Path.GetFullPath(Path.Combine(home, ".gitconfig"));

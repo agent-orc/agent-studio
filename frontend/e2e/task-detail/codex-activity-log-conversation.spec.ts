@@ -1,5 +1,6 @@
 import { expect, Page, test } from '@playwright/test';
 import * as path from 'path';
+import { openPane } from '../helpers/task-panes';
 
 const TARGET = { id: 'codex-jsonl-fixture', watchPath: 'C:/fixtures/repo' };
 const RESULTS_DIR = process.env.JOB_RESULTS_DIR ?? '';
@@ -243,7 +244,7 @@ test('Codex JSONL Activity Log Conversation renders readable agent text and summ
   await installRoutes(page);
 
   await page.goto(`/?job=${encodeURIComponent(TARGET.id)}&watchPath=${encodeURIComponent(TARGET.watchPath)}`);
-  await page.getByTestId('inspector-tab-activity').click();
+  await openPane(page, 'runs');
 
   const conversation = page.getByTestId('activity-log-conversation');
   await expect(conversation).toContainText('I will make the frontend change.');
@@ -285,7 +286,7 @@ for (const theme of ['light', 'dark'] as const) {
       { waitUntil: 'domcontentloaded' },
     );
     await dismissErrorDialog(page);
-    await page.getByTestId('inspector-tab-activity').click();
+    await openPane(page, 'runs');
 
     const conversation = page
       .getByTestId('activity-panel')

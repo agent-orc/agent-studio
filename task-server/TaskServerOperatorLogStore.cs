@@ -5,11 +5,13 @@ using AgentStudio.TaskServer.Contracts;
 namespace AgentStudio.TaskServer;
 
 public sealed record TaskServerOperatorLogWrite(string Project, string Kind, string Text,
-    IReadOnlyList<string>? CardKeys, IReadOnlyList<string>? AuditIds);
+    IReadOnlyList<string>? CardKeys, IReadOnlyList<string>? AuditIds, string? DecisionId = null);
 public sealed record TaskServerOperatorLogEntry(long Cursor, string Actor, DateTime TimeUtc, string Project,
     string Kind, string Text, IReadOnlyList<string> CardKeys, IReadOnlyList<string> AuditIds)
 {
     public OperatorJournalDecision? Decision { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; init; }
     public OperatorJournalArticle? Article { get; init; }
 }
 
@@ -59,7 +61,8 @@ public sealed partial class TaskServerStore
             string Redact(string value) => OperatorTokenPattern.Replace(value.Trim(), "[redacted]");
             var entry = new TaskServerOperatorLogEntry(cursor, actor, UtcNow, write.Project.Trim(), kind,
                 Redact(write.Text), (write.CardKeys ?? []).Select(Redact).Take(50).ToArray(),
-                (write.AuditIds ?? []).Select(Redact).Take(50).ToArray());
+                (write.AuditIds ?? []).Select(Redact).Take(50).ToArray())
+            { DecisionId = kind == "decided" ? write.DecisionId : null };
             File.AppendAllText(OperatorLogPath, JsonSerializer.Serialize(entry) + "\n");
             return entry;
         }

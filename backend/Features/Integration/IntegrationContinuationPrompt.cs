@@ -10,13 +10,24 @@ public static class IntegrationContinuationPrompt
     /// The coding-mode verification scope in one sentence: focused checks in the
     /// run, whole test projects stay with the gates.
     /// </summary>
-    internal const string VerificationScope =
+    internal const string VerificationScope = VerificationChecks + VerificationWrapper;
+
+    private const string VerificationChecks =
         "Build, run the test classes that cover the change plus new or changed tests, "
         + "run the guard tests on every .NET test project (filter \"" + GuardFirstGatePlan.GuardFilter + "\") "
         + "and the project's lint commands, "
-        + "and leave whole test projects to the gates. "
-        + "Use the worktree's `scripts/agent-check.sh` for supported checks when available. "
+        + "and leave whole test projects to the gates. ";
+
+    private const string VerificationWrapper =
+        "Use the worktree's `scripts/agent-check.sh` for supported checks when available. "
         + "Search its finished log if the summary leaves a failure unresolved. ";
+
+    /// <summary>
+    /// The verification scope for one continuation. A known failed declared
+    /// stage names its own command in place of the Studio check wrapper.
+    /// </summary>
+    internal static string VerificationScopeFor(FailedGateStage? failedStage)
+        => failedStage is null ? VerificationScope : VerificationChecks + failedStage.Sentence;
 
     /// <summary>
     /// Keyed to the build-test gate's own output (<c>gateEvidence</c>, or the
@@ -46,8 +57,10 @@ public static class IntegrationContinuationPrompt
         string? gateEvidence = null,
         bool runnerMergesIntegration = false,
         IReadOnlyList<string>? involvedCards = null,
-        bool focusConflictResolution = false)
+        bool focusConflictResolution = false,
+        FailedGateStage? failedStage = null)
     {
+        var verificationScope = VerificationScopeFor(failedStage);
         var stages = conflict?.Stages.Count > 0
             ? string.Join("; ", conflict.Stages.Select(item =>
                 $"{item.Stage}: {item.Outcome}, {item.ConflictedFileCount} conflicted files"
@@ -64,7 +77,7 @@ public static class IntegrationContinuationPrompt
             || stage.Contains("merge", StringComparison.OrdinalIgnoreCase)
             || stage.Contains("rebase", StringComparison.OrdinalIgnoreCase);
         var taskDirection = isReview
-            ? "Resolve the recorded review findings on this same task. " + VerificationScope
+            ? "Resolve the recorded review findings on this same task. " + verificationScope
               + "Then publish the corrected delivery. "
             : isConflict
                 ? $"Continue on the pinned delivery branch {deliveryRef ?? "of this task"}. "
@@ -78,9 +91,9 @@ public static class IntegrationContinuationPrompt
                   + "Do not run Git mutations (merge, abort, reset, add, commit, rebase, push or branch changes). "
                   + "The platform stages and commits your file edits and publishes the delivery. "
                   + "Retain a one-to-one delivery commit mapping: do not squash, split, drop, or combine delivery commits. "
-                  + (focusConflictResolution ? MechanicalRoundDelta.ConflictVerification + " " : VerificationScope)
+                  + (focusConflictResolution ? MechanicalRoundDelta.ConflictVerification + " " : verificationScope)
                   + "Then finish the delivery report. "
-                : "Resolve the recorded failure on this same task. " + VerificationScope
+                : "Resolve the recorded failure on this same task. " + verificationScope
                   + "Then publish the corrected delivery. ";
         return "## CONTINUATION\n\n"
             + (isConflict ? "Automatic integration recovery context.\n" : "Orchestrator failure context.\n")

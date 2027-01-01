@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using AgentStudio.TestSupport;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -10,6 +12,8 @@ namespace AgentStudio.Tests;
 public sealed class WorkbenchCatalogueTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "workbench-tests-" + Guid.NewGuid().ToString("N"));
+    // A fixed clock keeps review-due checks independent of the day the suite runs.
+    private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 1, 0, 0, 0, TimeSpan.Zero));
     private readonly string _outside = Path.Combine(Path.GetTempPath(), "workbench-outside-" + Guid.NewGuid().ToString("N"));
 
     public WorkbenchCatalogueTests() => Directory.CreateDirectory(_root);
@@ -97,6 +101,36 @@ public sealed class WorkbenchCatalogueTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
+    public void RepositoryDescriptors_DeserializeImplementationTasks()
+    {
+        var root = RepositoryRoot.Find();
+        var paths = Directory.GetFiles(Path.Combine(root, "docs"), "workbench.json", SearchOption.AllDirectories);
+        Assert.NotEmpty(paths);
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+
+        foreach (var path in paths.Order(StringComparer.Ordinal))
+        {
+            var error = Record.Exception(() =>
+            {
+                using var document = JsonDocument.Parse(File.ReadAllText(path));
+                if (!document.RootElement.TryGetProperty("implementationTasks", out var tasks))
+                    return;
+
+                // The catalogue supports legacy task-key strings alongside typed card entries.
+                // Deserialize the cards strictly so the loader's malformed-scope recovery cannot hide bad data.
+                foreach (var task in tasks.EnumerateArray())
+                {
+                    if (task.ValueKind == JsonValueKind.String)
+                        continue;
+                    _ = task.Deserialize<ConceptImplementationTask>(options);
+                }
+            });
+            Assert.True(error is null, $"{Path.GetRelativePath(root, path)}: {error}");
+        }
+    }
+
+    [Fact]
     public void List_KeepsLegacyImplementationTaskKeysAsDossierSlices()
     {
         WriteWorkbench("legacy-slices", "Legacy slices", "active", "2026-07-10T10:00:00Z");
@@ -109,6 +143,100 @@ public sealed class WorkbenchCatalogueTests : IDisposable
 
         Assert.True(item.Valid);
         Assert.Equal(["AGT-1", "AGT-2"], item.ImplementationTaskKeys);
+    }
+
+    [Fact]
+    public void List_KeepsADescriptorWithAStringAcceptanceScopeValid()
+    {
+        WriteWorkbench("string-scope", "String scope", "active", "2026-07-10T10:00:00Z");
+        WriteImplementationTasks("string-scope", """
+            [
+              {"title":"Sentence scope","promptMarkdown":"Do it.","acceptanceScope":"One sentence."},
+              {"title":"Object scope","promptMarkdown":"Do it.","acceptanceScope":
+                {"deliveryMode":"bounded-slice","slice":"Object","criteria":["Works"]}}
+            ]
+            """);
+
+        var item = Assert.Single(Service().List("Project")!.Items);
+
+        Assert.True(item.Valid, item.Error);
+        Assert.Equal(2, item.ImplementationTasks.Count);
+        var malformed = item.ImplementationTasks[0];
+        Assert.Equal("Sentence scope", malformed.Title);
+        Assert.Null(malformed.AcceptanceScope);
+        Assert.Equal("implementationTasks[0].acceptanceScope has an unsupported string shape; "
+            + ConceptImplementationTaskReader.AcceptanceScopeFixHint + ".", malformed.AcceptanceScopeFinding);
+        Assert.Single(item.ImplementationTasks, task => task.AcceptanceScopeFinding != null);
+    }
+
+    [Fact]
+    public void List_KeepsAValidObjectAcceptanceScopeUnchanged()
+    {
+        WriteWorkbench("object-scope", "Object scope", "active", "2026-07-10T10:00:00Z");
+        WriteImplementationTasks("object-scope", """
+            [{"title":"Object scope","promptMarkdown":"Do it.","acceptanceScope":
+              {"deliveryMode":"bounded-slice","slice":"Object","criteria":["Works"]}}]
+            """);
+
+        var item = Assert.Single(Service().List("Project")!.Items);
+
+        Assert.True(item.Valid, item.Error);
+        var task = Assert.Single(item.ImplementationTasks);
+        Assert.Null(task.AcceptanceScopeFinding);
+        Assert.Equal(TaskAcceptanceDeliveryModes.BoundedSlice, task.AcceptanceScope!.DeliveryMode);
+        Assert.Equal("Object", task.AcceptanceScope.Slice);
+        Assert.Equal(["Works"], task.AcceptanceScope.Criteria);
+    }
+
+    [Fact]
+    public void List_LoadsTheMergeGateEconomicsDescriptorFromDevelop()
+    {
+        // Copy of docs/merge-gate-economics/workbench.json on develop (AGT-5226): six string scopes.
+        var dir = Path.Combine(_root, "docs", "merge-gate-economics");
+        Directory.CreateDirectory(dir);
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "workbench-descriptors",
+            "merge-gate-economics.workbench.json"), Path.Combine(dir, "workbench.json"));
+        File.WriteAllText(Path.Combine(dir, "index.html"), "<h1>Merge gate economics</h1>");
+
+        var item = Assert.Single(Service().List("Project", includeHistory: true)!.Items);
+
+        Assert.True(item.Valid, item.Error);
+        Assert.Equal("merge-gate-economics", item.Id);
+        Assert.Equal(6, item.ImplementationTasks.Count);
+        Assert.All(item.ImplementationTasks.Select((task, index) => (task, index)), pair =>
+        {
+            Assert.Null(pair.task.AcceptanceScope);
+            Assert.Equal($"implementationTasks[{pair.index}].acceptanceScope has an unsupported string shape; "
+                + ConceptImplementationTaskReader.AcceptanceScopeFixHint + ".", pair.task.AcceptanceScopeFinding);
+        });
+    }
+
+    [Fact]
+    public void HygieneDescriptorProbe_DoesNotReportAStringAcceptanceScopeAsInvalid()
+    {
+        WriteWorkbench("string-scope", "String scope", "active", "2026-07-10T10:00:00Z");
+        WriteImplementationTasks("string-scope",
+            """[{"title":"Sentence scope","promptMarkdown":"Do it.","acceptanceScope":"One sentence."}]""");
+        var broken = Path.Combine(_root, "docs", "workbenches", "broken");
+        Directory.CreateDirectory(broken);
+        File.WriteAllText(Path.Combine(broken, "workbench.json"), "{not-json");
+        var probe = new AgentStudio.Watcher.HygieneDescriptorProbe(Service(),
+            new ConfigurationBuilder().Build());
+
+        var observations = probe.Collect(_root, new DateTime(2099, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        // The broken descriptor (stamped with the real file time) proves the probe ran;
+        // the string scope is not reported.
+        var observation = Assert.Single(observations);
+        Assert.Equal("docs/workbenches/broken/workbench.json", observation.FingerprintKey);
+    }
+
+    private void WriteImplementationTasks(string id, string implementationTasksJson)
+    {
+        var path = Path.Combine(_root, "docs", "workbenches", id, "workbench.json");
+        var descriptor = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        descriptor["implementationTasks"] = JsonNode.Parse(implementationTasksJson);
+        File.WriteAllText(path, descriptor.ToJsonString());
     }
 
     [Fact]
@@ -207,6 +335,70 @@ public sealed class WorkbenchCatalogueTests : IDisposable
         Assert.True(item.Valid, item.Error);
         Assert.Equal("informational", item.Phase);
         Assert.Equal("in-progress", item.LifecycleState);
+    }
+
+    [Theory]
+    [InlineData("implementation")]
+    [InlineData("verified")]
+    [InlineData("concept")]
+    public void List_ReadsUnsupportedPhaseAsAbsentWithOneFinding(string storedPhase)
+    {
+        WriteWorkbench("watcher-phase", "Watcher phase", "active", "2026-08-03T04:00:00Z");
+        WriteWorkbench("no-phase", "No phase", "active", "2026-08-03T03:00:00Z");
+        SetDescriptorPhase("watcher-phase", storedPhase);
+        SetDescriptorPhase("no-phase", null);
+
+        var items = Service().List("Project")!.Items;
+        var item = Assert.Single(items, candidate => candidate.Id == "watcher-phase");
+        var absent = Assert.Single(items, candidate => candidate.Id == "no-phase");
+
+        Assert.True(item.Valid, item.Error);
+        Assert.Null(item.Error);
+        Assert.Null(item.Phase);
+        var finding = Assert.Single(item.Findings);
+        Assert.Equal(
+            $"Unsupported phase '{storedPhase}' reads as absent; allowed phases are informational, shaping, testing, decision-ready.",
+            finding);
+        Assert.Equal(absent.LifecycleState, item.LifecycleState);
+        Assert.Equal(absent.OpenDecisionCount, item.OpenDecisionCount);
+        Assert.Empty(absent.Findings);
+    }
+
+    [Fact]
+    public void List_KeepsAllowedPhaseWithoutFinding()
+    {
+        WriteWorkbench("allowed-phase", "Allowed phase", "active", "2026-08-03T04:00:00Z");
+
+        var item = Assert.Single(Service().List("Project")!.Items);
+
+        Assert.True(item.Valid, item.Error);
+        Assert.Equal("testing", item.Phase);
+        Assert.Empty(item.Findings);
+    }
+
+    [Fact]
+    public void HygieneProbe_DoesNotReportUnsupportedPhasesAsInvalidDescriptors()
+    {
+        foreach (var phase in new[] { "implementation", "verified", "concept" })
+        {
+            WriteWorkbench($"phase-{phase}", phase, "active", "2026-08-03T04:00:00Z");
+            SetDescriptorPhase($"phase-{phase}", phase);
+        }
+        WriteWorkbench("broken", "Broken", "unknown-status", "2026-08-03T04:00:00Z");
+        var service = Service();
+        // Key discovery rewrites descriptors first. An invalid row carries the
+        // descriptor file time, so pin it before the grace period afterwards.
+        Assert.NotNull(service.List("Project"));
+        foreach (var descriptor in Directory.GetFiles(
+                     Path.Combine(_root, "docs", "workbenches"), "workbench.json", SearchOption.AllDirectories))
+            File.SetLastWriteTimeUtc(descriptor, new DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc));
+        var probe = new AgentStudio.Watcher.HygieneDescriptorProbe(
+            service, new ConfigurationBuilder().Build());
+
+        var observations = probe.Collect(_root, _clock.GetUtcNow().UtcDateTime);
+
+        var observation = Assert.Single(observations);
+        Assert.Equal("docs/workbenches/broken/workbench.json", observation.FingerprintKey);
     }
 
     [Fact]
@@ -908,6 +1100,15 @@ public sealed class WorkbenchCatalogueTests : IDisposable
           """);
     }
 
+    private void SetDescriptorPhase(string id, string? phase)
+    {
+        var path = Path.Combine(_root, "docs", "workbenches", id, "workbench.json");
+        var descriptor = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        if (phase == null) descriptor.Remove("phase");
+        else descriptor["phase"] = phase;
+        File.WriteAllText(path, descriptor.ToJsonString());
+    }
+
     private void WriteSchemaTwoWorkbench(string id)
     {
         var dir = Path.Combine(_root, "docs", "workbenches", id);
@@ -965,7 +1166,7 @@ public sealed class WorkbenchCatalogueTests : IDisposable
             pushQueue: pushQueue,
             logger: NullLogger<ManagedRepositoryMutationService>.Instance);
         return (
-            new WorkbenchCatalogueService(scanner, registry, git, repositoryMutations: mutations),
+            new WorkbenchCatalogueService(scanner, registry, git, repositoryMutations: mutations, clock: _clock),
             registry);
     }
 

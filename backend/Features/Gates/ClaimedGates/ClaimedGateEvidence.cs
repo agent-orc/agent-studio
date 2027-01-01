@@ -45,6 +45,12 @@ public static class ClaimedGateEvidence
         }
     }
 
+    private static FullCheckReport? MissingSuite(GatePlan plan, string stepId)
+    {
+        var command = plan.Commands.FirstOrDefault(item => item.StepId == stepId)?.Arguments.LastOrDefault();
+        return command is not null && FullCheckReport.SuiteFor(command) is { } suite ? new(suite, null) : null;
+    }
+
     public static BuildTestGateResult Result(GateStatus status, string gateId, string label,
         string expectedSha, DateTimeOffset started, DateTimeOffset finished)
     {
@@ -64,6 +70,16 @@ public static class ClaimedGateEvidence
         };
         if (report?.Proof is { BundleSha256: { } bundle } proof)
             reason += $" Source bundle {bundle} ({proof.BundleBytes} bytes) verified by the host.";
+        // A green report must prove it tested the requested commit: the same
+        // guard the bridge and SSH transports apply before trusting a verdict.
+        if (verdict == BuildTestGateVerdict.Ok
+            && !string.Equals(report?.TestedSha, expectedSha, StringComparison.OrdinalIgnoreCase))
+        {
+            verdict = BuildTestGateVerdict.Fail;
+            kind = BuildTestGateFailureKind.MissingSource;
+            reason = $"{label} evidence does not prove the requested commit: tested " +
+                $"{(string.IsNullOrWhiteSpace(report?.TestedSha) ? "no commit" : report.TestedSha)}, expected {expectedSha}";
+        }
         var attempt = status.Attempts[^1];
         return new BuildTestGateResult(verdict, failed?.ExitCode ?? (verdict == BuildTestGateVerdict.Ok ? 0 : null),
             (long)(finished - started).TotalMilliseconds, output, reason, false, false)
@@ -86,6 +102,7 @@ public static class ClaimedGateEvidence
                 Host = attempt.HostId,
                 Phase = "verification",
                 Command = command.StepId,
+                CaseReport = command.Report ?? MissingSuite(status.Subject.Plan, command.StepId),
                 StartedAtUtc = new DateTimeOffset(DateTime.SpecifyKind(command.StartedAt, DateTimeKind.Utc)),
                 CompletedAtUtc = new DateTimeOffset(DateTime.SpecifyKind(command.FinishedAt, DateTimeKind.Utc)),
                 ExitCode = command.ExitCode,

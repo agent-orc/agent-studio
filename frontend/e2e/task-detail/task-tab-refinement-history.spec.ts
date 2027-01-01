@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { expect, test } from '../fixtures/dev-backend';
 import { api } from '../helpers/api';
 import { createJob, getJob } from '../helpers/jobs';
+import { openPaneTab } from '../helpers/task-panes';
 
 interface WatchPath {
   path: string;
@@ -24,7 +25,7 @@ async function setTheme(page: Page, theme: 'light' | 'dark'): Promise<void> {
 
 test.describe('Task inspector tab', () => {
   for (const theme of ['light', 'dark'] as const) {
-    test(`renders Task | Activity | Result and refinement history (${theme})`, async ({ page, devBackend }) => {
+    test(`renders the Prompt tab and refinement history beside Runs and Result (${theme})`, async ({ page, devBackend }) => {
       void devBackend;
       const watchPath = await pickWatchPath();
       const job = await createJob({
@@ -69,13 +70,11 @@ test.describe('Task inspector tab', () => {
         await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
         await setTheme(page, theme);
 
-        const taskTab = page.getByTestId('inspector-tab-task');
-        const activityTab = page.getByTestId('inspector-tab-activity');
-        const resultTab = page.getByTestId('inspector-tab-protocol');
-        await expect(taskTab).toBeVisible({ timeout: 15_000 });
-        await expect(taskTab.locator('xpath=..').getByRole('tab')).toHaveText(['Task', 'Activity', 'Result']);
-
-        await taskTab.click();
+        // AGT-5021: the Task inspector is Brief's Prompt tab; Activity and
+        // Result are the Runs and Result panes.
+        await openPaneTab(page, 'prompt');
+        const taskTab = page.getByTestId('prompt-tab-prompt');
+        await expect(taskTab.locator('xpath=..').getByRole('tab')).toHaveText(['Overview', 'Prompt', 'Docs']);
         await expect(taskTab).toHaveClass(/pane-tab--active/);
         await expect(page.getByTestId('task-tab-prompt')).toContainText('Refined operator task');
         await expect(page.getByTestId('task-tab-prompt').locator('strong')).toHaveText('Markdown');
@@ -87,8 +86,8 @@ test.describe('Task inspector tab', () => {
         await expect(page.getByTestId('task-refinement-history')).toContainText('Task extended');
         await expect(page.getByTestId('task-refinement-history')).toContainText('Missing visual evidence');
 
-        await expect(activityTab).toBeVisible();
-        await expect(resultTab).toBeVisible();
+        await expect(page.getByTestId('task-pane-tab-runs')).toBeVisible();
+        await expect(page.getByTestId('task-pane-tab-result')).toBeVisible();
 
         const resultsDir = join(process.cwd(), 'results', 'AGT-2408');
         await mkdir(resultsDir, { recursive: true });

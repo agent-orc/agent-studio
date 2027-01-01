@@ -30,10 +30,12 @@ public sealed class TelemetryIntakeService
     private readonly TimeProvider _clock;
     private readonly ILogger<TelemetryIntakeService> _logger;
     private readonly TelemetryIntakeSlots _slots;
+    private readonly AccessSecurityStore? _collectors;
     private readonly ConcurrentDictionary<string, DeclaredEnvironments> _declared = new(StringComparer.OrdinalIgnoreCase);
 
     public TelemetryIntakeService(ITelemetryIngestCredentials credentials, ITelemetryEnvironmentDirectory directory,
-        TelemetryIntakeQueue queue, TelemetryOptions options, TimeProvider clock, ILogger<TelemetryIntakeService> logger)
+        TelemetryIntakeQueue queue, TelemetryOptions options, TimeProvider clock, ILogger<TelemetryIntakeService> logger,
+        AccessSecurityStore? collectors = null)
     {
         _credentials = credentials;
         _directory = directory;
@@ -41,6 +43,7 @@ public sealed class TelemetryIntakeService
         _options = options;
         _clock = clock;
         _logger = logger;
+        _collectors = collectors;
         _slots = new TelemetryIntakeSlots(options.MaxConcurrentRequests, options.MaxConcurrentRequestsPerEnvironment);
     }
 
@@ -50,22 +53,33 @@ public sealed class TelemetryIntakeService
         var encoding = Encoding(contentType);
         if (encoding is null)
             return Error(OtlpEncoding.Json, 415, 3, "Content-Type must be application/x-protobuf or application/json.");
-        var principal = _credentials.Authenticate(Bearer(authorization));
-        if (principal is null) return Error(encoding.Value, 401, 16, "A valid telemetry ingest token is required.");
-        switch (IsDeclared(principal))
+        var bearer = Bearer(authorization);
+        var cluster = _collectors?.AuthenticateTelemetryCollector(bearer);
+        var principal = cluster is null ? _credentials.Authenticate(bearer) : null;
+        TelemetryEnvironmentKey environment;
+        if (cluster is not null)
         {
-            case null:
-                return Error(encoding.Value, 503, 14, "The environment declarations cannot be read; retry later.")
-                    with { RetryAfterSeconds = RetryAfterSeconds };
-            case false:
-                return Error(encoding.Value, 401, 16, "The environment of this ingest token is no longer declared.");
+            if (signal != TelemetrySignals.Metrics)
+                return Error(encoding.Value, 403, 7, "The collector credential allows only metrics.");
+            environment = new("", cluster); // Collector slot and unmapped-count budget.
         }
-        if (!principal.Signals.Contains(signal))
-            return Error(encoding.Value, 403, 7, $"The ingest token does not allow {signal}.");
+        else
+        {
+            if (principal is null) return Error(encoding.Value, 401, 16, "A valid telemetry ingest token is required.");
+            environment = new(principal.Project, principal.Environment);
+            switch (IsDeclared(environment))
+            {
+                case null:
+                    return DeclarationsUnavailable(encoding.Value);
+                case false:
+                    return Error(encoding.Value, 401, 16, "The environment of this ingest token is no longer declared.");
+            }
+            if (!principal.Signals.Contains(signal))
+                return Error(encoding.Value, 403, 7, $"The ingest token does not allow {signal}.");
+        }
         if (contentLength > _options.MaxRequestBytes) return TooLarge(encoding.Value);
 
         // Body, decoded records, and the JSON document live only while a slot is held.
-        var environment = new TelemetryEnvironmentKey(principal.Project, principal.Environment);
         if (!_queue.HasRoom(environment)) return Busy(encoding.Value);
         using var slot = _slots.TryAcquire(environment);
         if (slot is null) return Busy(encoding.Value);
@@ -73,7 +87,7 @@ public sealed class TelemetryIntakeService
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
         try
         {
-            return await ReceiveAuthorizedAsync(signal, encoding.Value, contentEncoding, environment, body, linked.Token);
+            return await ReceiveAuthorizedAsync(signal, encoding.Value, contentEncoding, environment, cluster, body, linked.Token);
         }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
@@ -83,7 +97,7 @@ public sealed class TelemetryIntakeService
     }
 
     private async Task<OtlpIntakeOutcome> ReceiveAuthorizedAsync(string signal, OtlpEncoding encoding, string? contentEncoding,
-        TelemetryEnvironmentKey environment, Stream body, CancellationToken cancellationToken)
+        TelemetryEnvironmentKey environment, string? cluster, Stream body, CancellationToken cancellationToken)
     {
         byte[]? payload;
         try
@@ -101,8 +115,9 @@ public sealed class TelemetryIntakeService
         if (payload is null) return TooLarge(encoding);
 
         var now = _clock.GetUtcNow();
-        var factory = new OtlpRecordFactory(OtlpLimits.From(_options), TelemetryAdmissionPolicy.UnixNanos(now), cancellationToken);
-        TelemetryIngestBatch batch;
+        var factory = new OtlpRecordFactory(OtlpLimits.From(_options), TelemetryAdmissionPolicy.UnixNanos(now),
+            cancellationToken, routeByNamespace: cluster is not null);
+        IReadOnlyList<TelemetryIngestBatch> batches;
         long rejected;
         string? message;
         try
@@ -113,8 +128,26 @@ public sealed class TelemetryIntakeService
                     ? OtlpProtobufDecoder.DecodeMetrics(payload, factory)
                     : OtlpJsonDecoder.DecodeMetrics(payload, factory);
                 var admitted = TelemetryAdmissionPolicy.AdmitMetrics(decoded, now, _options);
-                (batch, rejected, message) = (new TelemetryIngestBatch(environment, admitted.Items, [], admitted.EstimatedBytes,
-                    admitted.StoredBytes), admitted.Rejected, admitted.RejectionMessage);
+                (rejected, message) = (admitted.Rejected, admitted.RejectionMessage);
+                if (cluster is null)
+                    batches = [new(environment, admitted.Items, [], admitted.EstimatedBytes, admitted.StoredBytes)];
+                else
+                {
+                    var destinations = new Dictionary<string, TelemetryEnvironmentKey>(StringComparer.Ordinal);
+                    var declarations = new Dictionary<TelemetryEnvironmentKey, bool?>();
+                    var namespaces = admitted.Items.Select(point => point.ResourceNamespace).ToHashSet(StringComparer.Ordinal);
+                    foreach (var (ns, target) in _collectors!.TelemetryMappings(cluster, namespaces))
+                    {
+                        if (!declarations.TryGetValue(target, out var exists))
+                            declarations[target] = exists = IsDeclared(target);
+                        if (exists is null) return DeclarationsUnavailable(encoding);
+                        if (exists is true) destinations.Add(ns, target);
+                    }
+                    var routed = CollectorNamespaceRouting.Route(cluster, admitted.Items, destinations);
+                    batches = routed.Batches;
+                    rejected += routed.Unmapped;
+                    if (routed.Unmapped > 0) message ??= "Some data points have no declared namespace mapping.";
+                }
             }
             else if (signal == TelemetrySignals.Logs)
             {
@@ -122,8 +155,8 @@ public sealed class TelemetryIntakeService
                     ? OtlpProtobufDecoder.DecodeLogs(payload, factory)
                     : OtlpJsonDecoder.DecodeLogs(payload, factory);
                 var admitted = TelemetryAdmissionPolicy.AdmitLogs(decoded, now, _options);
-                (batch, rejected, message) = (new TelemetryIngestBatch(environment, [], admitted.Items, admitted.EstimatedBytes,
-                    admitted.StoredBytes), admitted.Rejected, admitted.RejectionMessage);
+                (rejected, message) = (admitted.Rejected, admitted.RejectionMessage);
+                batches = [new(environment, [], admitted.Items, admitted.EstimatedBytes, admitted.StoredBytes)];
             }
             else
             {
@@ -131,8 +164,9 @@ public sealed class TelemetryIntakeService
                     ? OtlpProtobufDecoder.DecodeTraces(payload, factory)
                     : OtlpJsonDecoder.DecodeTraces(payload, factory);
                 var admitted = TelemetryAdmissionPolicy.AdmitSpans(decoded, now, _options);
-                (batch, rejected, message) = (new TelemetryIngestBatch(environment, [], [], admitted.EstimatedBytes,
-                    admitted.StoredBytes) { Spans = admitted.Items }, admitted.Rejected, admitted.RejectionMessage);
+                (rejected, message) = (admitted.Rejected, admitted.RejectionMessage);
+                batches = [new TelemetryIngestBatch(environment, [], [], admitted.EstimatedBytes, admitted.StoredBytes)
+                    { Spans = admitted.Items }];
             }
         }
         catch (OtlpFormatException ex)
@@ -144,7 +178,10 @@ public sealed class TelemetryIntakeService
             return Error(encoding, 413, 8, ex.Message);
         }
 
-        switch (await _queue.TryEnqueueAsync(batch, cancellationToken))
+        var admission = batches.Count == 1
+            ? await _queue.TryEnqueueAsync(batches[0], cancellationToken)
+            : await _queue.TryEnqueueAsync(batches, cancellationToken);
+        switch (admission)
         {
             case TelemetryEnqueueResult.Busy:
                 return Busy(encoding);
@@ -171,26 +208,26 @@ public sealed class TelemetryIntakeService
     /// <see cref="EnvironmentRecheck"/>, so a flood of requests reads the
     /// repository files at most once per interval.
     /// </summary>
-    private bool? IsDeclared(TelemetryIngestPrincipal principal)
+    private bool? IsDeclared(TelemetryEnvironmentKey environment)
     {
         var now = _clock.GetUtcNow();
-        if (!_declared.TryGetValue(principal.Project, out var declared) || now - declared.CheckedAt >= EnvironmentRecheck)
+        if (!_declared.TryGetValue(environment.Project, out var declared) || now - declared.CheckedAt >= EnvironmentRecheck)
         {
             try
             {
-                declared = new DeclaredEnvironments(now, Readable: true, _directory.Environments(principal.Project));
+                declared = new DeclaredEnvironments(now, Readable: true, _directory.Environments(environment.Project));
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 _logger.LogWarning(ex,
                     "Telemetry intake cannot read the environment declarations of {Project}; ingest requests get 503 for {Seconds} seconds",
-                    principal.Project, EnvironmentRecheck.TotalSeconds);
+                    environment.Project, EnvironmentRecheck.TotalSeconds);
                 declared = new DeclaredEnvironments(now, Readable: false, null);
             }
-            _declared[principal.Project] = declared;
+            _declared[environment.Project] = declared;
         }
         if (!declared.Readable) return null;
-        return declared.Environments?.Contains(principal.Environment, StringComparer.Ordinal) == true;
+        return declared.Environments?.Contains(environment.Environment, StringComparer.Ordinal) == true;
     }
 
     internal static OtlpEncoding? Encoding(string? contentType)
@@ -237,6 +274,10 @@ public sealed class TelemetryIntakeService
         }
         return buffer.ToArray();
     }
+
+    private static OtlpIntakeOutcome DeclarationsUnavailable(OtlpEncoding encoding)
+        => Error(encoding, 503, 14, "The environment declarations cannot be read; retry later.")
+            with { RetryAfterSeconds = RetryAfterSeconds };
 
     private static OtlpIntakeOutcome Busy(OtlpEncoding encoding)
         => Error(encoding, 429, 14, "Telemetry intake is busy; retry later.") with { RetryAfterSeconds = RetryAfterSeconds };

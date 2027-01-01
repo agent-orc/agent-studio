@@ -7,8 +7,10 @@ import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 
 // The playthrough: the task detail route showed an empty band under the top bar.
 // Before the card resolves, the tab-action strip had no actions but still took
-// its own row on a phone (and an empty slot in the tab bar on a desktop),
-// because the projected `[studioTabActions]` wrapper is always present.
+// its own row on a phone (and an empty slot in the bar on a desktop),
+// because the projected `[studioTabActions]` wrapper is always present. The
+// actions sat in the Increment 3 view bar (AGT-5019); a loaded task names
+// itself in its own header instead (AGT-5021).
 const results = process.env.JOB_RESULTS_DIR ?? path.resolve(__dirname, '..', '..', 'test-results', 'task-route-no-empty-band');
 
 declare global {
@@ -69,12 +71,16 @@ test('the task detail route has no empty band under the top bar at 1280 and 390 
     expect(frames.sampled, `sampled frames at ${width} px`).toBeGreaterThan(0);
     expect(frames.empty, `frames with an empty action strip at ${width} px`).toBe(0);
 
+    // AGT-5021: a loaded task has no view bar; its own content opens the task
+    // area (the header, or the full-width lane primary on a phone).
+    await expect(page.getByTestId('studio-viewbar')).toHaveCount(0);
     const gap = await page.evaluate(() => {
-      const tabbar = document.querySelector('[data-testid="studio-tabbar"]')!.getBoundingClientRect();
       const main = document.querySelector('[data-testid="studio-task"]')!.getBoundingClientRect();
-      return Math.round(main.top - tabbar.bottom);
+      const first = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="studio-task"] .detail > *'))
+        .find(element => element.getBoundingClientRect().height > 0)!.getBoundingClientRect();
+      return Math.round(first.top - main.top);
     });
-    expect(gap, `space between the tab bar and the task at ${width} px`).toBeLessThanOrEqual(1);
+    expect(gap, `space between the top of the task area and its first content at ${width} px`).toBeLessThanOrEqual(16);
 
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);

@@ -1,0 +1,15 @@
+<header class="opening">
+  <div>
+    <h2 class="opening__title">Where {{ project().name }} stands</h2>
+    <p class="opening__text">{{ today() }}. Figures are live, sentences come from the latest reports.</p>
+  </div>
+  <a class="btn btn--primary" data-testid="morning-round-begin" [href]="stops()[0].href">Start the round</a>
+</header>
+
+<app-gemini-key-link />
+
+<app-round-board #board />
+
+@if (chief(); as member) {
+  <app-round-ask class="ask" [member]="member" [project]="project()" [excerpt]="excerpt(board.day())" />
+}

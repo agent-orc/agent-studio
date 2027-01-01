@@ -1,4 +1,5 @@
 using AgentStudio.Deploy;
+using AgentStudio.Benchmarks;
 using AgentStudio.Security;
 using AgentStudio.Secrets;
 using AgentStudio.Telemetry;
@@ -209,13 +210,18 @@ public static class ProjectOperatorDashboardEndpoints
         });
 
         app.MapPut("/api/runner/release-suite-verdicts", async (HttpContext context,
-            ReleaseSuiteVerdict verdict, IConfiguration configuration, AccessSecurityStore security,
+            TestRuns.PublishReleaseSuiteRequest verdict, IConfiguration configuration, AccessSecurityStore security,
             ReleaseCandidateGate gate, CancellationToken ct) =>
         {
             var builder = RunnerCredential(context, configuration, security);
             if (builder is null || !builder.Scopes.Contains(RunnerScopes.Release))
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
-            try { return Results.Ok(await gate.PublishAsync(verdict, ct)); }
+            try
+            {
+                var publication = await gate.PublishAsync(verdict, ct);
+                return publication.HistoryStored ? Results.Ok(publication.Verdict)
+                    : Results.Accepted(value: publication.Verdict);
+            }
             catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
             catch (HttpRequestException) { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.PostStep);
@@ -314,7 +320,7 @@ public static class ProjectOperatorDashboardEndpoints
 
         app.MapPost("/api/deploy/jobs/claim", async (HttpContext context, DeployClaimRequest request,
             ProjectEnvironmentService environments, DeployService deploy, RunbookService runbooks,
-            ProjectSecretBindings bindings, AccessSecurityStore security, DeployTelemetryCredentials telemetry,
+            ProjectSecretBindings bindings, AccessSecurityStore security, DeployTelemetryCredentials telemetry, BenchUsageReader usageReader,
             RunHostDirectory runHosts, ProjectRegistry projects, IConfiguration configuration, CancellationToken ct) =>
         {
             // F6: the credential must belong to the claimed host on every profile, before
@@ -325,7 +331,7 @@ public static class ProjectOperatorDashboardEndpoints
                 project => RunnerProjectBinding.Allows(context, project, projects), jobId: request.JobId,
                 runbookCapability: request.RunbookCapability, hostBinary: request.HostBinary,
                 sshCredentialCapability: request.SshCredentialCapability,
-                federatedDeployCapability: request.FederatedDeployCapability);
+                federatedDeployCapability: request.FederatedDeployCapability, previewOnly: request.PreviewOnly);
             runHosts.RecordContact(RunnerCredential(context, configuration, security),
                 job is null ? DeployHostContact.Poll : DeployHostContact.Claim);
             var endpoint = TelemetryEndpoints.RequestEndpoint(context);
@@ -333,7 +339,7 @@ public static class ProjectOperatorDashboardEndpoints
             {
                 deploy.SyncAfterHostCall(project);
                 runbooks.SyncAfterHostCall(project);
-            }, bindings, ct, (claimed, token) => telemetry.PrepareClaimAsync(claimed, endpoint, token));
+            }, bindings, ct, (claimed, token) => telemetry.PrepareClaimAsync(claimed, endpoint, token), usageReader.EnsureAsync);
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim);
 
         app.MapPost("/api/deploy/jobs/{project}/{jobId}/report", (HttpContext context, string project, string jobId,
@@ -389,13 +395,13 @@ public static class ProjectOperatorDashboardEndpoints
         // IP-1 run-target role: the host polls; Studio never dials in.
         // AGT-3877: managed database credentials exist before the host may resolve them.
         app.MapGet("/api/deploy/run-targets/{hostId}/desired-state", async (HttpContext context, string hostId,
-            ProjectEnvironmentService environments, ManagedDatabaseCredentials credentials,
+            ProjectEnvironmentService environments, ManagedDatabaseCredentials credentials, BenchUsageReader usageReader,
             AccessSecurityStore security, RunHostDirectory runHosts, IConfiguration configuration, CancellationToken ct) =>
         {
             if (RunTargetCallerDenied(context, hostId, configuration)) return RunTargetForbidden();
             RecordRunTargetContact(context, hostId, configuration, security, runHosts, DeployHostContact.Poll);
             await ManagedDatabaseEndpoints.QuietlyAsync(context, () => credentials.EnsureForHostAsync(hostId, ct));
-            return Results.Ok(environments.DesiredState(hostId));
+            return Results.Ok(await usageReader.PrepareDesiredStateAsync(environments.DesiredState(hostId), ct));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim);
 
         app.MapPost("/api/deploy/run-targets/{hostId}/observed-state", async (HttpContext context, string hostId,
@@ -505,7 +511,8 @@ public static class ProjectOperatorDashboardEndpoints
     /// </param>
     internal static async Task<IResult> CompleteClaimAsync(DeployJob? job, Action<string> sync,
         ProjectSecretBindings bindings, CancellationToken ct,
-        Func<DeployJob, CancellationToken, Task<DeployJob>>? telemetry = null)
+        Func<DeployJob, CancellationToken, Task<DeployJob>>? telemetry = null,
+        Func<DeployJob, CancellationToken, Task>? benchmarkUsage = null)
     {
         if (job is null) return Results.Ok(job);
         try
@@ -513,6 +520,7 @@ public static class ProjectOperatorDashboardEndpoints
             sync(job.Project);
             if (job.FederationTarget is not null || job.RetryStep == "health" || job.RunbookName is not null
                 || job.Kind is "preview" or "preview-remove") return Results.Ok(job);
+            if (benchmarkUsage is not null) await benchmarkUsage(job, ct);
             if (job.Telemetry is not null && telemetry is not null) job = await telemetry(job, ct);
             var names = PreflightNames(job);
             if (names.Count == 0) return Results.Ok(job);

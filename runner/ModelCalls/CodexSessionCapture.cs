@@ -427,14 +427,21 @@ internal sealed partial class CodexSessionCapture(
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private static string? ReadVersion(string executable, string workingDirectory, IDictionary<string, string?> environment)
+    private string? ReadVersion(string executable, string workingDirectory, IDictionary<string, string?> environment)
     {
         var result = RunnerCapabilityProbe.ReadCliVersionOutput(executable, 8_000, workingDirectory, environment,
-            firstStdoutLineOnly: true);
-        if (result is not { Success: true }) return null;
+            firstStdoutLineOnly: true, log: log);
+        if (result is null) return null;
+        if (!result.Success)
+        {
+            log($"Codex version probe exited {result.ExitCode}.");
+            return null;
+        }
         var line = result.StdOut;
-        return line.Length <= 64 && CliVersion().Match(line) is { Success: true } version
-            ? version.Groups[1].Value : null;
+        if (line.Length <= 64 && CliVersion().Match(line) is { Success: true } version)
+            return version.Groups[1].Value;
+        log($"Codex version probe returned an invalid first stdout line ({line.Length} characters).");
+        return null;
     }
 
     internal static bool IsCaptureFault(Exception error)

@@ -8,7 +8,7 @@ using Xunit;
 
 namespace TaskServer.Tests;
 
-public sealed partial class ModelCallEndpointTests
+public sealed partial class ModelCallExplorerEndpointTests : ModelCallEndpointTestBase
 {
     [Fact]
     public async Task Explorer_reconciles_dimensions_time_buckets_and_children_and_pins_the_snapshot()
@@ -125,7 +125,11 @@ public sealed partial class ModelCallEndpointTests
         Assert.Equal(HttpStatusCode.Conflict, invalidSnapshot.StatusCode);
     }
 
-    private static async Task<ModelCallRow> SeedExplorerCalls(Factory factory, ClaimResponse claim, long at, string state = "closed")
+}
+
+public abstract partial class ModelCallEndpointTestBase
+{
+    private protected static async Task<ModelCallRow> SeedExplorerCalls(Factory factory, ClaimResponse claim, long at, string state = "closed")
     {
         var ledger = factory.Services.GetRequiredService<ModelCallStore>();
         var project = await factory.Services.GetRequiredService<TaskServerStore>().RequireProjectAsync(claim.Task!.ProjectId, default);
@@ -144,7 +148,7 @@ public sealed partial class ModelCallEndpointTests
             new(at, at, 0, null, null, state)), default);
         var runs = await ledger.QueryAsync(project, at, at + 1, claim.Task.TaskKey, null, null, default);
         var run = int.Parse(Assert.Single(runs.Groups).Key, System.Globalization.CultureInfo.InvariantCulture);
-        var rows = await ledger.QueryAsync(project, at, at + 1, claim.Task.TaskKey, run, null, default, explorer: new(Kind: "wait"));
+        var rows = await ledger.QueryAsync(project, at, at + 1, claim.Task.TaskKey, run, null, default, explorer: new() { Kind = "wait" });
         return Assert.Single(rows.Responses);
     }
 }

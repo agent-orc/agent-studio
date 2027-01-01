@@ -1,9 +1,14 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using AgentStudio.Deploy;
+using AgentStudio.Diagnostics;
 
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 using Xunit;
 
@@ -62,6 +67,25 @@ public class TaskArchiveEndpointTests : IDisposable
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
         return client;
+    }
+
+    [Fact]
+    public void Host_starts_with_instance_deploy_worker_without_task_repository()
+    {
+        using var factory = BuildFactory().WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["TaskRepository"] = null }));
+            builder.ConfigureTestServices(services => services.AddHostedService<InstanceDeployWorker>());
+        });
+        using var client = CreateClient(factory);
+
+        Assert.Null(factory.Services.GetRequiredService<IConfiguration>()["TaskRepository"]);
+        Assert.Single(factory.Services.GetServices<IHostedService>()
+            .Select(HostTimelineHostedService.Unwrap).OfType<InstanceDeployWorker>());
+        var records = factory.Services.GetRequiredService<DeployRecordStore>();
+        Assert.Equal("TaskRepository is required.",
+            Assert.Throws<InvalidOperationException>(() => records.Page(0, 10)).Message);
     }
 
     private void SeedArchived(string slug, string title, DateTime enteredLaneAt, bool fixture = false)

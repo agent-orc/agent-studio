@@ -1,0 +1,39 @@
+# Isolated local smoke deployment. Studio generates the real run-target
+# compose files and provisions the declared Postgres database itself.
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL_FILE: /run/secrets/database-url
+    secrets:
+      - database-url
+    depends_on:
+      database:
+        condition: service_healthy
+    networks: [data]
+    ports:
+      - "127.0.0.1::3000"
+  database:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_DB: app
+      POSTGRES_PASSWORD_FILE: /run/secrets/password
+    secrets:
+      - password
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "app", "-d", "app"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+networks:
+  data:
+    internal: true
+secrets:
+  database-url:
+    file: ${DATABASE_URL_SECRET_FILE:?Set DATABASE_URL_SECRET_FILE}
+  password:
+    file: ${DATABASE_PASSWORD_SECRET_FILE:?Set DATABASE_PASSWORD_SECRET_FILE}

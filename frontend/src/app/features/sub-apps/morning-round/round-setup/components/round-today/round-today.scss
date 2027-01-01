@@ -1,0 +1,235 @@
+@use '../../../../../../../styles/mixins' as m;
+@use '../setup-card';
+
+@include m.action-buttons;
+@include setup-card.card;
+
+$columns: 184px minmax(140px, 1fr) minmax(0, 270px) 48px 112px;
+// Room for the time behind the longest bar.
+$label-room: 72px;
+
+.axis,
+.row {
+  display: grid;
+  grid-template-columns: $columns;
+  align-items: center;
+  gap: var(--studio-spacing-1) var(--studio-spacing-4);
+  font-size: var(--studio-font-size-md);
+}
+
+.axis {
+  margin-block-start: var(--studio-spacing-3);
+  padding-block-end: var(--studio-spacing-1);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+}
+
+.axis__times {
+  position: relative;
+  grid-column: 2;
+  height: 16px;
+  margin-inline-end: $label-room;
+  font-variant-numeric: tabular-nums;
+
+  i {
+    position: absolute;
+    font-style: normal;
+    transform: translateX(-50%);
+
+    &:first-child { transform: none; }
+  }
+}
+
+.axis__tokens { text-align: end; }
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  padding-block: var(--studio-spacing-2);
+  border-block-start: 1px solid var(--studio-border-muted);
+}
+
+.who {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  border-radius: 6px;
+  color: var(--studio-fg);
+  text-decoration: none;
+
+  img {
+    flex: none;
+    border-radius: 50%;
+  }
+
+  span { min-width: 0; }
+
+  b,
+  small {
+    display: block;
+    overflow-wrap: anywhere;
+    line-height: 1.3;
+  }
+
+  b { color: var(--studio-fg-strong); }
+
+  small {
+    color: var(--studio-fg-muted);
+    font-size: var(--studio-font-size-sm);
+  }
+
+  &[href]:hover b { text-decoration: underline; }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}
+
+.time { min-width: 0; }
+
+.track {
+  position: relative;
+  display: block;
+  height: 24px;
+  margin-inline-end: $label-room;
+  background: linear-gradient(var(--studio-chart-track), var(--studio-chart-track)) center / 100% 1px no-repeat;
+}
+
+.track__bar {
+  position: absolute;
+  inset-block: var(--studio-spacing-1);
+  border-radius: 4px;
+  background: var(--studio-chart-data);
+}
+
+// The reason stands below it.
+.track__bar--failed { background: var(--studio-chart-quiet); }
+
+.track__text {
+  position: absolute;
+  inset-block-start: 3px;
+  padding-inline: var(--studio-spacing-2);
+  background: var(--studio-bg-surface);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+// The axis shows the time of day; the exact times are for a screen reader and for the phone.
+.time__exact {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.reason {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--studio-spacing-2);
+  overflow-wrap: anywhere;
+}
+
+.chips {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-1);
+}
+
+.chip {
+  max-width: 100%;
+  padding: var(--studio-spacing-1) var(--studio-spacing-2);
+  border: 1px solid var(--studio-border);
+  border-radius: 6px;
+  background: var(--studio-bg-elevated);
+  color: var(--studio-fg);
+  font: inherit;
+  font-size: var(--studio-font-size-sm);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+
+  &:hover { border-color: var(--studio-accent); }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
+}
+
+.chip--open {
+  border-color: var(--studio-accent-border);
+  background: var(--studio-accent-soft);
+  color: var(--studio-fg-strong);
+}
+
+.chip--plain {
+  border-color: transparent;
+  background: none;
+  cursor: default;
+
+  &:hover { border-color: transparent; }
+}
+
+.tokens {
+  color: var(--studio-fg-strong);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.tokens__word { display: none; }
+
+.again {
+  display: grid;
+  justify-items: end;
+  gap: var(--studio-spacing-1);
+  text-align: end;
+}
+
+.answer {
+  grid-column: 2 / -1;
+  justify-self: end;
+}
+
+.empty { margin-block-start: var(--studio-spacing-3); }
+
+.over { margin: 0; font-variant-numeric: tabular-nums; }
+
+.over__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--studio-spacing-2);
+}
+
+@media (width <= 1000px) {
+  .axis { display: none; }
+
+  .row { grid-template-columns: minmax(0, 1fr) auto; }
+
+  .who { grid-area: 1 / 1; }
+  .again { grid-area: 1 / 2; }
+
+  .time,
+  .answer { grid-column: 1 / -1; }
+
+  .answer { justify-self: start; }
+
+  .time__exact {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+
+  .tokens__word { display: inline; }
+}
+
+@media (width < 768px) {
+  .who,
+  .chip:not(.chip--plain) { min-height: var(--studio-target-coarse-min); }
+}

@@ -73,6 +73,85 @@ reset parsing and capability admission; see the
   `frontend/src/app/components/cli-model-selector/`: CLI status, usage, quota,
   and model UI.
 
+## Web access of a run
+
+A run that Studio starts reads the web only when its card allows it with
+`allowWebAccess`. Runs of an older runner and runs without a claim from Studio
+follow [the rollout rules](#rollout-of-the-web-access-level). The
+backend decides the level (`RunWebAccess.Decide`), the launch enforces it
+(`RunWebAccess.Narrow`), and the run record stores it as `webAccess`: `no web`,
+`web, read only` or `web, may change files`. The level covers the tools of the
+CLI: a shell command such as `curl` can still reach the network, so the level is
+not a network block.
+
+| Mode | `allowWebAccess` | Level | Tools for Claude | Tools for Codex |
+|---|---|---|---|---|
+| Coding | off | `no web` | All tools except `WebSearch` and `WebFetch` | All tools except web search |
+| Coding | on | `web, may change files` | All tools | All tools |
+| Research | off | `no web` | All tools except `WebSearch` and `WebFetch` | All tools except web search |
+| Research | on | `web, read only` | `Read`, `Grep`, `Glob`, `WebSearch`, `WebFetch`, and `Write` and `Edit` in the results folder only. No shell and no MCP server | Web search and a shell that writes only in the results folder and has no network. No user configuration, plugins, apps or MCP servers |
+
+- "All tools" means what the permission mode of the project allows.
+- Planning and concept cards follow the Coding rows.
+- A `web, read only` run writes its report to `results/report.html` and its
+  summary to `results/status.md`. That folder is its only writing path. Codex
+  therefore starts in the results folder and Claude in the checkout.
+- Such a Claude run loads no user or repository settings, because a permission
+  rule there could allow more. The prompt tells it to read `AGENTS.md` first.
+- For `web, may change files` the card page and the run record say: "This run may
+  read the web and change files."
+- When a launch carries unexpected tool flags, the start stops with an error. It
+  never continues with more tools than the card allows.
+- Gemini runs (`agy`) have no switch for their web tools, so their level is
+  always `web, may change files`.
+- A run record from before AGT-5655, or from a runner that does not enforce the
+  level yet, has no level.
+
+### Codex results folder check
+
+For a research card with web access, Studio checks the **resolved** CLI. A
+coding runner reports `codexResultsWrite: { ready, detail }` with each
+`POST /api/runner/claim`. Only `ready: true` admits a Codex run at
+`web, read only`. A failed or missing check leaves the card in Ready with
+`codex-results-write-unavailable`. The refusal names the host and the error.
+When no host passes, allow the sandbox on a host or create the card without
+web access. Claude research and runs at the other levels keep their usual rules.
+
+At startup, after a Codex update and every minute, the coding runner uses
+`codex sandbox` to write a marker in an empty temporary working directory.
+It verifies the file contents and removes the directory. The check uses the
+same workspace-write mode, network restriction and temporary-directory
+exclusions as the run. It needs no model call. Host details show
+`coding:codex-results-write` beside the review checkout read check.
+
+If a Codex command still reports a namespace denial, the runner withdraws its
+passing result and sends an infrastructure launch failure with the diagnostic
+in `outcomeDecision.rawFacts.codexSandboxFailure`. Studio returns the card to
+Ready for another host without spending a card retry. A later successful check
+restores admission. Older claims and completion records can omit these fields.
+
+### Rollout of the web access level
+
+A runner enforces the level when its claim reports `enforcesWebAccess: true`,
+which every runner from AGT-5655 on does. The server update alone changes nothing
+on a host. Until the runner of the host is updated:
+
+- Studio does not offer it a research card with `allowWebAccess`. The card stays
+  in Ready with the refusal `runner-version-outdated`, whose reason names the
+  version the runner needs. Other cards are still offered, and runs in progress
+  continue.
+- Its other runs keep the old rules: Claude has `WebSearch` and `WebFetch`
+  whatever the card says, and Codex follows the second row below.
+
+What decides the web search of Codex:
+
+| Start of the run | Web search is on when |
+|---|---|
+| Studio claim, current runner | The card has `allowWebAccess`. The host list has no effect |
+| Studio claim, older runner | The card has `allowWebAccess`, or `RUNNER_CODEX_WEB_TASKS` names the card |
+| Task Server claim | `RUNNER_CODEX_WEB_TASKS` names the card, because this claim does not carry the setting of the card |
+| Direct start with `--task` | `RUNNER_CODEX_WEB_TASKS` names the card, because a direct start does not carry the setting of the card |
+
 ## Tool groups in detached Codex coding runs
 
 Detached Codex coding launches omit image generation and web search by default.
@@ -85,11 +164,26 @@ On the coding runner, set either environment variable independently in its
 service environment. Each takes a comma-separated list of task keys or `*` for
 all tasks. For example, set `RUNNER_CODEX_IMAGE_TASKS=AGT-123,AGT-124` for
 image generation on those two cards and `RUNNER_CODEX_WEB_TASKS=AGT-124` for web
-search on the second card. The Studio `/api/runner/claim` route also carries
-the card's `allowWebAccess` opt-in. Runners claiming directly from Task Server
-use the service environment lists. An opted-in group uses the runner account's normal
+search on the second card. `RUNNER_CODEX_WEB_TASKS` counts only where the card
+does not decide; see
+[what decides the web search of Codex](#rollout-of-the-web-access-level).
+An opted-in group uses the runner account's normal
 Codex settings and provider capabilities. Set both variables to `*` to use the
-normal tool configuration for all detached Codex coding launches.
+normal tool configuration for all Codex coding runs claimed directly from Task
+Server.
+
+Every detached Codex coding launch also passes `-c approval_policy="never"`.
+Since codex-cli 0.174, `codex exec` uses the configured approval policy
+instead of forcing `never`. Since 0.176, approval requests go to a human
+reviewer by default. Nobody can answer an unattended run, so the runner keeps
+the behaviour from before 0.174: a command the sandbox refuses fails back to
+the model instead of producing a declined approval request.
+
+Codex 0.175 and later accept `-c` only for a frozen list of legacy keys and
+refuse to start on any other key. Every override the runner sends is on that
+list. The decision-turn output cap is not one of them: `model_max_output_tokens`
+was already ignored by 0.166, so the runner no longer sends it (see
+[orchestration decisions](../contracts/orchestration-decisions.md)).
 
 The runner resolves the switches at launch and stores them in the detached
 worker specification. Fresh runs and `exec resume` both apply them.
@@ -178,15 +272,34 @@ launches a command is work, including when its script waits internally.
   values and expose `probeFailedAt`, `cliVersion`, and the probe error so the UI
   can show an attributable stale marker.
 - In the networked profile, coding and review execution hosts claim a single Task Server
-  probe lease per provider subscription and read Claude `/usage` or Codex
-  `/status` locally. The host sends only parsed windows and a digest of the
-  account identity. Task Server caches one reading for 600 seconds per digest;
+  probe lease per provider subscription and read the usage locally. For Claude the
+  host sends one short request and reads the `rate_limit_event` line of the answer
+  ([`ClaudeUsageMessage`](../../../cli-hosting/ClaudeUsageMessage.cs)). It opens the
+  `/usage` window only when a successful answer has no usage numbers or no Claude
+  model is configured. For Codex it reads `/status`.
+  The host sends only parsed windows and a digest of the
+  account identity. Task Server caches one reading per digest. It counts for
+  admission for 600 seconds, or 2,700 seconds while every window reports less
+  than 70 percent. A failed read keeps the last good reading valid and only adds
+  `probeFailedAt`, `probeError` and `probeFailedHostId`;
   another healthy signed-in host may claim after a failed read, an expired
   probe lease, or the original host's capability becoming stale. Studio imports
   those readings into `QuotaService`, which keeps plausibility, history, alarms,
   and cockpit projection on the existing path. The cockpit includes the opaque
   subscription digest when multiple accounts need distinct rows. Host terminal output and
-  credential material never cross this route. Gemini has no host-readable
+  credential material never cross this route.
+  Claude runs are the second source. `POST /api/runner/logs` stores the lines of a
+  batch and then takes the usage from the last `stdout` `rate_limit_event` line that
+  has windows. `HostQuotaCoordinator.ObserveRun` stores it with the time of the line
+  under the key of the runner's last Claude claim, and the same path imports it into
+  `QuotaService`. A line counts when it is at most 10 minutes old, at most 1 minute in
+  the future and newer than the stored good reading, so a repeated delivery changes
+  nothing. Without a known key, for example before the runner's first claim after a
+  server restart, the line only stays in the log. A running probe lease stays valid,
+  and its older result does not replace a newer line. The next probe is granted
+  7.5 minutes after the newest reading, so hosts are not asked while runs report.
+  Codex runs, review runs and runs that report to a standalone Task Server
+  (`TaskServer:BaseUrl`) do not supply readings this way. Gemini has no host-readable
   subscription quota and is shown as unavailable.
   For Codex and Claude, a reset label that gives only a clock time uses the
   host-local date. It rolls to tomorrow only when the time is more than
@@ -200,6 +313,19 @@ launches a command is work, including when its script waits internally.
   displayed separately and excluded from provider-wide routing. The host's
   provider capability and actual provider response remain the launch signals.
   The local profile keeps its current direct probe behavior.
+- `GET /api/cli/quota/outlook` returns a cache-only array of windows, keyed by
+  `cliType`, `subscriptionKey` and `windowLabel`. It requires workspace read
+  permission and follows the quota endpoint's scoped redaction and public-demo
+  denial. It reports usage, reset and hours remaining, configured and coding
+  caps, headroom, projected usage and unused points at reset, projection warning
+  and evidence (fresh, stale, suspicious or missing). Projection uses the
+  trusted reading time and is suppressed for stale or suspicious readings. In
+  the first quarter of a window a confirmed reading stays fresh without a
+  projection; see
+  [quota outlook evidence](../contracts/model-selection-api.md#quota-outlook-evidence-agt-5553).
+  Median points per card is a 14-day estimate from isolated finished coding
+  runs bracketed by same-account, same-reset readings within the quota TTL.
+  It is null with fewer than ten usable samples or ambiguous accounts.
 - `GET /api/cli/quota/history` (AGT-3001) is also store-only: it reads the
   14-day `QuotaHistoryStore` series that `QuotaService` appends after each
   trusted probe, and its rate and 100 % forecast come from the pure
@@ -351,7 +477,7 @@ replanned or interrupted.
 | Orchestrator decisions and preparation | [OrchestratorRunner](../../../backend/Features/Runner/OrchestratorRunner.cs) uses `CliOneShotRegistry` for new decisions and for the one-shot recovery path after a session rejection. Quota deferral returns a typed non-launch result instead of trying the capped provider. | [QuotaAwareOneShotRegistryTests](../../../backend.Tests/QuotaAwareOneShotRegistryTests.cs) proves the public orchestrator entry point resolves before dispatch and that an unsupported pinned floor waits without a fallback cycle. |
 | Project chat | Local chat reaches the quota-aware `OrchestratorRunner`. [OrchestratorChat](../../../backend/Features/Runner/OrchestratorChat.cs) resolves a remotely placed turn before enqueue; [RemoteChatWorkBroker](../../../backend/Features/Runner/RemoteChatWorkBroker.cs) carries both effective and configured routes, and [RemoteProjectChatRunner](../../../runner/RemoteProjectChatRunner.cs) selects the matching provider driver. | [QuotaAwareRemoteChatTests](../../../backend.Tests/QuotaAwareRemoteChatTests.cs) proves resolved-family claim and configured-route provenance; [RemoteProjectChatRunnerTests](../../../runner.Tests/RemoteProjectChatRunnerTests.cs) pins cross-family response parsing. |
 | Other shared one-shot consumers | Summary generation, prompt enhancement, title generation, wiki search/grading, proposal drafting, watcher analysis, failure intervention, test selection, visual QA, soft reasoning, code-pattern drift, task spawning, and future callers registered through `CliOneShotRegistry` inherit the same admission boundary. Callers supply a stable `Source`, plus project and task identity when available, so decisions remain attributable. | [QuotaAwareOneShotRegistryTests](../../../backend.Tests/QuotaAwareOneShotRegistryTests.cs) proves the registry dispatches the selected raw provider exactly once and never recursively replans. |
-| Provider quota probe | The probe runs the selected provider's native usage/status command. It does not invoke a model and therefore cannot switch provider. The admin route response lists it under `callersCannotReroute` instead of implying it is admitted. | [CliModelRoutesEndpointTests](../../../backend.Tests/CliModelRoutesEndpointTests.cs) pins the endpoint disclosure. |
+| Provider quota probe | The probe runs the selected provider's native usage/status command. An execution host instead sends one short Claude request to read the Claude usage. A probe always asks the provider it measures and therefore cannot switch provider. The admin route response lists it under `callersCannotReroute` instead of implying it is admitted. | [CliModelRoutesEndpointTests](../../../backend.Tests/CliModelRoutesEndpointTests.cs) pins the endpoint disclosure. |
 
 ### Strength, waiting, and return
 

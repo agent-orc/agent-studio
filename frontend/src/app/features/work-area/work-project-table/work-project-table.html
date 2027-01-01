@@ -1,0 +1,46 @@
+<div class="project-table__scroll">
+  <table class="project-table" data-testid="work-project-table">
+    <thead>
+      <tr>
+        <th scope="col">Project</th>
+        @for (group of groups; track group.id) { <th scope="col" class="num">{{ group.label }}</th> }
+        <th scope="col" class="num">Open</th>
+        <th scope="col" class="num">Completed ({{ recentDays }} days)</th>
+        <th scope="col">Needs attention</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (row of table().rows; track row.project) {
+        <tr data-testid="work-project-row" [attr.data-project]="row.project">
+          <th scope="row">
+            <button type="button" class="project-table__name" data-testid="work-project-open"
+                    [attr.aria-label]="'Open project ' + row.project" (click)="openProject.emit(row.project)">{{ row.project }}</button>
+          </th>
+          @for (group of groups; track group.id) {
+            <td class="num" data-testid="work-project-group" [attr.data-group]="group.id">{{ groupTotal(row, group.id) }}</td>
+          }
+          <td class="num"><strong data-testid="work-project-open-count">{{ row.summary.total }}</strong></td>
+          <td class="num">{{ row.completedRecent }}</td>
+          <td><span class="project-table__attention">
+            @if (escalated(row)) { <app-status-indicator tone="danger" [label]="escalated(row) + ' escalated'" [compact]="true" /> }
+            @if (review(row)) { <app-status-indicator tone="info" [label]="review(row) + ' review'" [compact]="true" /> }
+            @if (!escalated(row) && !review(row)) { <span class="project-table__none">—</span> }
+          </span></td>
+        </tr>
+      } @empty {
+        <tr><td class="project-table__none" colspan="7">No projects yet.</td></tr>
+      }
+    </tbody>
+    <tfoot>
+      <tr data-testid="work-project-total">
+        <th scope="row">Total</th>
+        @for (group of groups; track group.id) {
+          <td class="num" data-testid="work-project-total-group" [attr.data-group]="group.id">{{ totalGroup(group.id) }}</td>
+        }
+        <td class="num"><strong data-testid="work-project-total-open">{{ table().totals.open }}</strong></td>
+        <td class="num" data-testid="work-project-total-completed">{{ table().totals.completedRecent }}</td>
+        <td></td>
+      </tr>
+    </tfoot>
+  </table>
+</div>

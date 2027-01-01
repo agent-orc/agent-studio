@@ -18,6 +18,12 @@ internal sealed class ModelSelectionServiceEndpoint
 /// </summary>
 public sealed record ReserveSetting(int Points);
 
+/// <summary>Body for <c>PUT /api/model-selection/policy/quota-distribution</c> (AGT-5246).</summary>
+public sealed record QuotaDistributionModeRequest(string? Mode);
+
+/// <summary>Response of <c>GET /api/model-selection/policy/quota-distribution</c> (AGT-5248).</summary>
+public sealed record QuotaDistributionModeResponse(string Mode, bool CanChange);
+
 /// <summary>Body for <c>PUT /api/model-selection/policy/provider-preference</c> (AGT-4746).</summary>
 public sealed record ProviderPreferenceRequest(string? Provider, DateTimeOffset? Until = null, int? UntilUsedPercent = null,
     IReadOnlyList<string>? Keep = null);
@@ -25,6 +31,7 @@ public sealed record ProviderPreferenceRequest(string? Provider, DateTimeOffset?
 public static class CliEndpoints
 {
     public const string ProviderPreferencePath = "/api/model-selection/policy/provider-preference";
+    public const string QuotaDistributionModePath = "/api/model-selection/policy/quota-distribution";
 
     /// <summary>The provider preference with whether it applies now and why it ended.</summary>
     private static object ProviderPreferenceState(ModelSelectionPolicy policy, QuotaService quota, TimeProvider clock)
@@ -42,9 +49,9 @@ public static class CliEndpoints
     {
         if (!string.IsNullOrWhiteSpace(pipelineType) && !AgentStudio.Shared.PipelineTypes.IsValid(pipelineType))
             return Results.BadRequest(new { error = "Unknown pipelineType." });
-        var persona = await selection.GetPersonaAsync(project, clients, registry, time, ct);
-        return Results.Ok(new { project, pipelineType, routes = selection.Get(project, pipelineType).Append(persona),
-            personaCategories = PersonaModelCategory.Categories });
+        var routes = await selection.GetRoutesAsync(project, pipelineType, clients, registry, time, ct);
+        return Results.Ok(new { project, pipelineType, routes,
+            teamMemberCategories = TeamMemberModelCategory.Categories });
     }
 
     public static void MapCliEndpoints(this WebApplication app)
@@ -60,10 +67,34 @@ public static class CliEndpoints
         app.MapGet("/api/model-selection/drill", (string? project, string? pipelineType, ModelRoutingDrill drill) =>
             Results.Ok(drill.Run(project, pipelineType)));
         app.MapQuotaPaceEndpoints();
+        app.MapClaudeParallelLimitEndpoints();
+        app.MapCodexRunsPerSignInEndpoints();
+        app.MapCardMoveEndpoints();
+        app.MapFitOutcomeEndpoints();
         cliGroup.MapQuotaChanges();
         app.MapPut("/api/model-selection/policy/reserve", (ReserveSetting setting, ModelSelectionPolicyStore policy) =>
             setting.Points is < 0 or > 50 ? Results.BadRequest(new { error = "Reserve must be between 0 and 50 percentage points." })
                 : Results.Ok(policy.SetReserve(setting.Points)));
+        // AGT-5248: the mode for the Distribution view, and whether this session may switch it.
+        app.MapGet(QuotaDistributionModePath, (ModelSelectionPolicyStore policy, HttpContext context) =>
+            Results.Ok(new QuotaDistributionModeResponse(QuotaDistributionSetting.Of(policy.Get()),
+                context.Items[AccessSecurityMiddleware.RequestAccessItem] is not RequestAccess access
+                || access.Allows(IamPermissions.WorkspaceSettingsWrite, PermissionTarget.WorkspaceWide))));
+        // AGT-5246: off, shadow, rules or team; the Owner switches it.
+        app.MapPut(QuotaDistributionModePath, (QuotaDistributionModeRequest request, ModelSelectionPolicyStore policy,
+            HttpContext context, ControlPlaneAuditLog audit) =>
+        {
+            var mode = request.Mode?.Trim().ToLowerInvariant();
+            if (!AgentStudio.OrchestrationDecisions.QuotaDistributionModes.IsValid(mode))
+                return Results.BadRequest(new { error = "invalid-quota-distribution-mode",
+                    message = "Choose off, shadow, rules or team." });
+            var previous = QuotaDistributionSetting.Of(policy.Get());
+            var updated = policy.SetQuotaDistributionMode(mode!);
+            audit.Append(new(ControlPlaneAuditStreams.Operator, OperatorEndpoints.Actor(context),
+                "quota-distribution-mode-set", "applied", "quotaDistribution.mode",
+                Details: new { previous, mode }));
+            return Results.Ok(updated.QuotaDistribution);
+        });
         app.MapGet(RoutePermissionCatalog.ModelSelectionPlanPath, (HttpContext context) =>
             context.Items.ContainsKey(AccessSecurityMiddleware.TaskServerModelRoutingItem)
                 ? Results.NoContent() : Results.StatusCode(StatusCodes.Status403Forbidden))
@@ -84,15 +115,13 @@ public static class CliEndpoints
             };
             return Results.Ok(selection.Select(new ModelSelectionCall(request,
                 "task-server-claim",
-                HostAccepts: (provider, model) => !input.UnavailableProviders.Contains(provider)
-                    && input.AcceptedRoutes.Any(route => route.CliType == provider
-                        && (string.IsNullOrWhiteSpace(model) || route.Model == model)),
-                HostAcceptsFallback: (provider, model) => !input.UnavailableProviders.Contains(provider)
-                    && input.AcceptedRoutes.Any(route => route.CliType == provider
-                        && (string.IsNullOrWhiteSpace(model) || route.Model == model)),
+                HostAccepts: input.Accepts,
                 CorrectnessFloor: request.Consumer == AgentStudio.TaskServer.Contracts.SelectionConsumers.Coding
                     ? () => routing.CorrectnessFloor(request.TaskType, task?.Title ?? request.TaskTitle, request.TaskPrompt) : null,
-                DecisionKey: request.AttemptId, RecordEveryCall: true)).Result);
+                DecisionKey: request.AttemptId, RecordEveryCall: true)
+            {
+                HostAdmission = input.HostProbes is null ? null : input.Admission,
+            }).Result);
         }).WithMetadata(ModelSelectionServiceEndpoint.Instance);
         app.MapGet("/api/model-selection/policy", (ModelSelectionPolicyStore policy) => Results.Ok(policy.Get()));
         // AGT-4746: prefer one provider for new and waiting coding cards until a time or a quota level.
@@ -116,16 +145,10 @@ public static class CliEndpoints
         app.MapPut("/api/model-selection/policy/consumers/{consumer}",
             (string consumer, ConsumerModelPolicy setting, ModelSelectionPolicyStore policy) =>
         {
+            if (ModelSelectionPolicyStore.ValidateConsumer(consumer, setting) is { } error)
+                return Results.BadRequest(new { error });
             if (!policy.Get().Consumers.ContainsKey(consumer))
                 return Results.BadRequest(new { error = "Unknown consumer class." });
-            if (setting.CostGuardFactor is <= 0)
-                return Results.BadRequest(new { error = "costGuardFactor must be positive." });
-            if (setting.Primary is { } primary && !CliTypes.IsValid(primary.Cli))
-                return Results.BadRequest(new { error = "Primary route has an unknown CLI." });
-            if (setting.Fallbacks?.Routes.Any(route => !CliTypes.IsValid(route.Cli)) == true)
-                return Results.BadRequest(new { error = "Fallback route has an unknown CLI." });
-            if (ModelSelectionPolicyStore.ValidateConsumerCategory(consumer, setting) is { } error)
-                return Results.BadRequest(new { error });
             return Results.Ok(policy.SetConsumer(consumer, setting));
         });
         app.MapGet("/api/model-selection/events", (string? provider, string? project,
@@ -290,6 +313,19 @@ public static class CliEndpoints
                 : report);
         }).WithMetadata(new LocalOperationEffectMetadata())
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Preview);
+
+        cliGroup.MapGet("/quota/outlook", (HttpContext context, QuotaService quota,
+            CliQuotaCapsService caps, ModelSelectionPolicyStore policy, QuotaHistoryStore history,
+            TaskScannerService scanner) =>
+        {
+            var report = quota.GetCached();
+            var scoped = context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
+                && !access.Allows(IamPermissions.WorkspaceOperate, PermissionTarget.WorkspaceWide);
+            if (scoped) report = ScopedQuotaProjection.Redact(report);
+            var medians = QuotaOutlookHistory.Read(history, scanner, report);
+            return Results.Ok(QuotaOutlook.Compute(report.Snapshots, caps, policy.Get().ShortStepReservePoints,
+                report.At, TimeSpan.FromSeconds(report.TtlSeconds), medians));
+        }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Preview);
 
         // AGT-3001: recorded series per window plus the burn rate over the last
         // three hours and the forecast time of 100 %. Reads the store only; it
@@ -510,7 +546,9 @@ public static class CliEndpoints
                         networked: false);
                     await pty.WaitForIdleAsync(idleMs: 1500, timeoutMs: 8000, ct);
                     // For Claude/Codex confirm trust prompt first.
-                    if (cliType is "claude" or "codex")
+                    if (cliType == "claude")
+                        await pty.AcceptClaudeFolderTrustAsync(ct);
+                    else if (cliType == "codex")
                     {
                         await pty.SendKeysAsync("1<Enter>", ct);
                         await pty.WaitForIdleAsync(idleMs: 1500, timeoutMs: 8000, ct);
@@ -633,7 +671,7 @@ public static class CliEndpoints
             return Results.StatusCode(StatusCodes.Status403Forbidden);
 
         if (ModelSelectionLedger.IsExecutionEventId(entry.Id) || entry.ExecutionId is not null
-            || entry.ExecutionProvider is not null || entry.ProviderFailure || entry.ExecutorId is not null)
+            || entry.ExecutionProvider is not null || entry.ProviderFailure || entry.Cause is not null || entry.ExecutorId is not null)
             return Results.BadRequest(new { error = "Execution fields are reserved for the Task Server completion route." });
 
         if (!taskServer)

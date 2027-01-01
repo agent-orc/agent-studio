@@ -1,0 +1,94 @@
+:host { display: block; }
+
+section {
+  border-block-start: 1px solid var(--studio-border-muted);
+  padding-block: var(--studio-spacing-5);
+  container-type: inline-size;
+}
+
+h2, h3, p, dl, dd, ul { margin: 0; }
+
+h2 {
+  margin-block-end: var(--studio-spacing-3);
+  font-size: var(--studio-font-size-xl);
+}
+
+h3 {
+  margin-block: var(--studio-spacing-5) var(--studio-spacing-2);
+  font-size: var(--studio-font-size-lg);
+}
+
+.muted, dt { color: var(--studio-text-muted); }
+.numeric, .number, .basis { font-variant-numeric: tabular-nums; }
+a { color: var(--studio-link-ink); text-underline-offset: .15em; }
+
+.effect-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2) var(--studio-spacing-3);
+  align-items: center;
+  margin-block-end: var(--studio-spacing-4);
+}
+
+.effect-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2) var(--studio-spacing-6);
+  margin-block-end: var(--studio-spacing-3);
+}
+
+dt { font-size: var(--studio-font-size-sm); }
+
+.effect-table {
+  inline-size: 100%;
+  margin-block: var(--studio-spacing-4) var(--studio-spacing-2);
+  border-collapse: collapse;
+}
+
+.effect-table th, .effect-table td {
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+  border-block-end: 1px solid var(--studio-border-muted);
+  text-align: start;
+  vertical-align: baseline;
+}
+
+.effect-table thead th {
+  color: var(--studio-text-muted);
+  font-size: var(--studio-font-size-sm);
+  font-weight: 600;
+}
+
+.effect-table tbody th { font-weight: 600; }
+.effect-table .number { text-align: end; white-space: nowrap; }
+.unit { display: block; font-size: var(--studio-font-size-sm); font-weight: 400; }
+.basis { margin-inline-start: var(--studio-spacing-1); font-size: var(--studio-font-size-sm); }
+
+.phone-label { display: none; }
+
+.overlaps {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  padding: 0;
+  list-style: none;
+}
+
+.overlaps > li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  align-items: center;
+}
+
+@container (width <= 560px) {
+  .effect-table thead { display: none; }
+  .effect-table, .effect-table tbody, .effect-table tr, .effect-table th, .effect-table td { display: block; }
+  .effect-table tr { padding-block: var(--studio-spacing-2); border-block-end: 1px solid var(--studio-border-muted); }
+  .effect-table th, .effect-table td { padding: var(--studio-spacing-1) 0; border: 0; }
+  .effect-table .number { text-align: start; }
+  .phone-label {
+    display: inline-block;
+    min-inline-size: 9rem;
+    color: var(--studio-text-muted);
+    font-size: var(--studio-font-size-sm);
+  }
+}

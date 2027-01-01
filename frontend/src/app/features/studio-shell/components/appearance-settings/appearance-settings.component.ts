@@ -5,10 +5,9 @@ import {
   SegmentedOption,
 } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { ThemeService } from '../../services/theme.service';
-import { StudioPanelStateService } from '../../services/studio-panel-state.service';
 // WorkspaceOverlaysComponent imports this component and is itself exported by
 // the shell barrel. Read the leaf service directly to avoid that barrel cycle.
-import { UiPreferencesService, SurfaceDensity } from '../../../shell/state/ui-preferences.service';
+import { UiPreferencesService, SurfaceDensity } from '../../../../core/workspace/ui-preferences.service';
 
 /** User-level appearance preferences, rendered in Global settings. */
 @Component({
@@ -21,7 +20,6 @@ import { UiPreferencesService, SurfaceDensity } from '../../../shell/state/ui-pr
 })
 export class AppearanceSettingsComponent {
   private readonly themeService = inject(ThemeService);
-  private readonly panelState = inject(StudioPanelStateService);
   readonly uiPrefs = inject(UiPreferencesService);
 
   readonly tokenSets = this.themeService.tokenSets;
@@ -32,25 +30,20 @@ export class AppearanceSettingsComponent {
   }
 
   readonly theme = this.themeService.preference;
-  readonly activityBarSide = this.panelState.activityBarSide;
 
   readonly themeOptions: readonly SegmentedOption<'system' | 'dark' | 'light'>[] = [
     { value: 'system', label: 'System', testid: 'settings-theme-system' },
     { value: 'dark', label: 'Dark', testid: 'settings-theme-dark' },
     { value: 'light', label: 'Light', testid: 'settings-theme-light' },
   ];
-  readonly activityBarSideOptions: readonly SegmentedOption<'left' | 'right'>[] = [
-    { value: 'left', label: 'Left', testid: 'settings-activitybar-left' },
-    { value: 'right', label: 'Right', testid: 'settings-activitybar-right' },
+  readonly sidebarOptions: readonly SegmentedOption<'full' | 'rail'>[] = [
+    { value: 'full', label: 'Full', testid: 'settings-sidebar-full' },
+    { value: 'rail', label: 'Icons only', testid: 'settings-sidebar-rail' },
   ];
   readonly surfaceDensityOptions: readonly SegmentedOption<SurfaceDensity>[] = [
     { value: 'compact', label: 'Compact', testid: 'settings-density-compact' },
     { value: 'default', label: 'Default', testid: 'settings-density-default' },
     { value: 'cozy', label: 'Cozy', testid: 'settings-density-cozy' },
-  ];
-  readonly treeMetricViewOptions: readonly SegmentedOption<'numbers' | 'dots'>[] = [
-    { value: 'numbers', label: 'Numbers', testid: 'settings-tree-metrics-numbers' },
-    { value: 'dots', label: 'Dots', testid: 'settings-tree-metrics-dots' },
   ];
   readonly projectChatEntryOptions: readonly SegmentedOption<'open' | 'closed'>[] = [
     { value: 'open', label: 'Open', testid: 'settings-project-chat-entry-open' },
@@ -61,12 +54,8 @@ export class AppearanceSettingsComponent {
     this.themeService.set(value);
   }
 
-  setActivityBarSide(side: 'left' | 'right'): void {
-    this.panelState.setActivityBarSide(side);
-  }
-
-  setTreeMetricView(value: 'numbers' | 'dots'): void {
-    this.uiPrefs.setTreeMetricView(value);
+  setSidebar(value: 'full' | 'rail'): void {
+    this.uiPrefs.setSidebarCollapsed(value === 'rail');
   }
 
   setProjectChatEntry(value: 'open' | 'closed'): void {

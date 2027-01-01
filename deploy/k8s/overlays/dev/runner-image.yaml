@@ -1,0 +1,8 @@
+# Image fields of the DEV overlay beyond the container images (AGT-5033). The
+# runner pods read the image they were created with from the annotation
+# agent-studio/runner-image; listing it here makes the image transformer, and
+# so the spec.images of the Flux Kustomization studio-dev, rewrite it together
+# with the container image.
+images:
+  - path: spec/template/metadata/annotations/agent-studio\/runner-image
+    kind: Deployment

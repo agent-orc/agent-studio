@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -108,19 +109,21 @@ public sealed class DossierAuthoringService
     private readonly ManagedRepositoryMutationService _mutations;
     private readonly IAtomicJsonFileWriter _writer;
     private readonly TimeProvider _clock;
+    private readonly StudioDecisionStore? _decisions;
 
     public DossierAuthoringService(
         WorkbenchCatalogueService catalogue,
         AreaRegistryService areas,
         ManagedRepositoryMutationService mutations,
         IAtomicJsonFileWriter? writer = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null, StudioDecisionStore? decisions = null)
     {
         _catalogue = catalogue;
         _areas = areas;
         _mutations = mutations;
         _writer = writer ?? new AtomicJsonFileWriter();
         _clock = clock ?? TimeProvider.System;
+        _decisions = decisions;
     }
 
     // --- create --------------------------------------------------------------
@@ -136,6 +139,9 @@ public sealed class DossierAuthoringService
         var kind = Text(body.Kind);
         if (kind is not null && !DossierKinds.IsKind(kind))
             return KindRefusal("", kind);
+        if (kind == GoalDocumentPolicy.Kind)
+            return Failure("", GoalDocumentPolicy.ErrorCode,
+                "A Goal document belongs to exactly one goal. Create the document without a kind, link it to its goal, then set the kind goal.");
         var format = Text(body.Format) ?? DossierEntryFormats.Markdown;
         var content = body.Body ?? DefaultPage(format, title, summary);
         if (DossierPagePolicy.Check(format, content) is { } refusal)
@@ -274,6 +280,7 @@ public sealed class DossierAuthoringService
         {
             var descriptor = snapshot.Descriptor;
             var status = snapshot.Item.Status;
+            var kindChanged = false;
             if (title is not null) descriptor["title"] = title;
             if (summary is not null) descriptor["summary"] = summary;
             if (body.Area is not null || body.Tags is not null)
@@ -305,10 +312,14 @@ public sealed class DossierAuthoringService
                 AppendHistory(descriptor, target.State, target.Status, actor,
                     reason ?? (previousKind is null ? $"Kind set to {kind}." : $"Kind changed from {previousKind} to {kind}."),
                     kind);
+                if (GoalDocumentPolicy.Refusal(_catalogue, snapshot) is { } broken)
+                    return Failure(id, GoalDocumentPolicy.ErrorCode, broken);
+                kindChanged = true;
             }
             else Touch(snapshot, actor);
             return new Plan("set", $"docs(dossier): set fields of {Label(snapshot)}", [snapshot.DescriptorRelPath], snapshot.EntryPath,
-                () => _writer.Write(snapshot.DescriptorPath, RepositoryTextLayout.IndentedJsonFor(snapshot.DescriptorPath, descriptor)));
+                () => _writer.Write(snapshot.DescriptorPath, RepositoryTextLayout.IndentedJsonFor(snapshot.DescriptorPath, descriptor)),
+                GoalRule: kindChanged);
         });
     }
 
@@ -353,11 +364,47 @@ public sealed class DossierAuthoringService
             if (state is not null) descriptor["state"] = state;
             Touch(snapshot, actor);
             AppendHistory(descriptor, state ?? status, status, actor, reason, kind);
+            var reopened = GoalDocumentPolicy.IsArchived(snapshot.Item);
+            if (reopened && GoalDocumentPolicy.Refusal(_catalogue, snapshot) is { } broken)
+                return Failure(id, GoalDocumentPolicy.ErrorCode, broken);
             return new Plan("move", $"docs(dossier): move {Label(snapshot)} to {state ?? status}", [snapshot.DescriptorRelPath],
                 snapshot.EntryPath,
-                () => _writer.Write(snapshot.DescriptorPath, RepositoryTextLayout.IndentedJsonFor(snapshot.DescriptorPath, descriptor)));
+                () => _writer.Write(snapshot.DescriptorPath, RepositoryTextLayout.IndentedJsonFor(snapshot.DescriptorPath, descriptor)),
+                GoalRule: reopened);
         });
     }
+
+    // --- delete a draft ------------------------------------------------------
+
+    /// <summary>
+    /// Removes a Dossier that is still a Draft, folder and all, in one managed
+    /// commit (CH-8). This is the Undo of a create: a Dossier that left the
+    /// draft column is refused and is archived with a move instead. The
+    /// revision check makes sure only the Draft the caller read is removed.
+    /// </summary>
+    /// <param name="requireRevision">
+    /// False for the chat Undo, which removes the Draft it created as long as it
+    /// is still a Draft, like the card Undo; the route always checks the revision.
+    /// </param>
+    public DossierWriteResult DeleteDraft(string projectName, string id, string? expectedRevision, string actor,
+        bool requireRevision = true)
+        => Mutate(projectName, id, expectedRevision, snapshot =>
+        {
+            var column = DossierKinds.Column(snapshot.Item.Kind, snapshot.Item.State, snapshot.Item.Status);
+            if (column != DossierKinds.DraftColumn)
+                return Failure(id, "not-draft",
+                    $"{Label(snapshot)} is no longer a Draft ({snapshot.Item.State ?? snapshot.Item.Status}); archive it with a move instead.");
+            var folder = Path.GetDirectoryName(snapshot.DescriptorPath)!;
+            var folderRel = Path.GetRelativePath(snapshot.Root, folder).Replace('\\', '/');
+            // Only a Dossier's own folder under docs/ goes, never docs/ itself.
+            if (!folderRel.StartsWith("docs/", StringComparison.Ordinal) || folderRel.Length <= "docs/".Length)
+                return Failure(id, "validation", "This Dossier does not live in its own docs/ folder; it cannot be deleted here.");
+            return new Plan(DeleteOperation, $"docs(dossier): delete draft {Label(snapshot)}",
+                [snapshot.DescriptorRelPath, snapshot.EntryRelPath, folderRel], snapshot.EntryPath,
+                () => Directory.Delete(folder, recursive: true));
+        }, requireRevision);
+
+    private const string DeleteOperation = "delete";
 
     public DossierWriteResult ChangeDecision(string projectName, string id, DocumentDecisionChange change, string actor)
     {
@@ -366,10 +413,13 @@ public sealed class DossierAuthoringService
         return Mutate(projectName, id, change.ExpectedRevision, snapshot =>
         {
             var before = snapshot.Descriptor.ToJsonString();
-            var refusal = DocumentDecisionEntries.Apply(snapshot.Descriptor, change, actor, DecisionTime());
+            var previous = DocumentDecisionEntries.Read(snapshot.Descriptor);
+            var at = _clock.GetUtcNow().UtcDateTime;
+            var refusal = DocumentDecisionEntries.Apply(snapshot.Descriptor, change, actor, at.ToString("O"));
             if (refusal is { } problem) return Failure(id, problem.Code, problem.Message);
             return snapshot.Descriptor.ToJsonString() == before ? Unchanged(snapshot)
-                : DecisionPlan(snapshot, $"record decision change in {Label(snapshot)}");
+                : DecisionPlan(snapshot, $"record decision change in {Label(snapshot)}",
+                    DecisionWrites(projectName, snapshot, previous, change.Action, actor, at, change.Reason));
         }, descriptorRevision: true);
     }
 
@@ -386,10 +436,13 @@ public sealed class DossierAuthoringService
                 return Failure(id, "not-found", "The linked document has moved.");
             var decisionId = LinkedDecision(card, snapshot.Item);
             var key = card.Key ?? card.TaskKey;
+            var previous = DocumentDecisionEntries.Read(snapshot.Descriptor);
+            var at = _clock.GetUtcNow().UtcDateTime;
             if (decisionId is null || !DocumentDecisionEntries.Assume(snapshot.Descriptor, decisionId, key,
-                    actor, acceptedAtUtc, DecisionTime()))
+                    actor, acceptedAtUtc, at.ToString("O")))
                 return Unchanged(snapshot);
-            return DecisionPlan(snapshot, $"assume decision from {key} in {Label(snapshot)}");
+            return DecisionPlan(snapshot, $"assume decision from {key} in {Label(snapshot)}",
+                DecisionWrites(card.ProjectName, snapshot, previous, "assumed", actor, at, $"Card {key} was accepted.", key));
         }
         var result = Mutate(card.ProjectName, id, null, Prepare, requireRevision: false);
         return result.ErrorCode == "stale-revision"
@@ -405,21 +458,52 @@ public sealed class DossierAuthoringService
             ? document.ImplementationTasks[index].DecisionId : null;
     }
 
-    private string DecisionTime() => _clock.GetUtcNow().UtcDateTime.ToString("O");
+    private StudioDecisionWrite[] DecisionWrites(string project, WorkbenchMutationSnapshot snapshot,
+        IReadOnlyList<DocumentDecisionEntry> previous, string action, string actor, DateTime at,
+        string? reason, string? cardKey = null)
+    {
+        if (_decisions is null || action == "edit") return [];
+        var before = previous.ToDictionary(entry => entry.Id, StringComparer.Ordinal);
+        return DocumentDecisionEntries.Read(snapshot.Descriptor)
+            .Where(entry => !before.TryGetValue(entry.Id, out var old) || old.Status != entry.Status)
+            .Select(entry =>
+            {
+                var status = entry.Status switch
+                {
+                    "decided" => StudioDecisionStatuses.Decided,
+                    "superseded" => StudioDecisionStatuses.Overridden,
+                    _ => StudioDecisionStatuses.Open,
+                };
+                var step = StudioDecisionWriter.Step(action, at, entry.SelectedOption ?? entry.AssumedOption,
+                    reason ?? entry.Rationale, actor, cardKey is null ? "owner" : StudioDecisionDecider.ActorKind(actor), status);
+                var source = StudioDecisionWriter.Source("dossier-decision", _decisions.ProjectKey(project),
+                    snapshot.EntryRelPath, entry.Id);
+                return new StudioDecisionWrite(source, project, entry.Question ?? entry.Title,
+                    [.. entry.Options.Select(option => new StudioDecisionOption(option.Key, option.Value))],
+                    StudioDecisionWriter.DossierPlace(snapshot.EntryRelPath, entry.Id, "decision",
+                        cardKey is null ? [] : [cardKey],
+                        WorkbenchGoalService.ReadDescriptorGoals(System.Text.Json.JsonSerializer.SerializeToElement(snapshot.Descriptor))),
+                    step, $"{action}:{snapshot.DescriptorFingerprint}",
+                    ExistingOnly: entry.Status == "superseded" || action == "reopen");
+            }).ToArray();
+    }
 
-    private Plan DecisionPlan(WorkbenchMutationSnapshot snapshot, string message)
+    private Plan DecisionPlan(WorkbenchMutationSnapshot snapshot, string message, StudioDecisionWrite[] records)
     {
         var content = RepositoryTextLayout.IndentedJsonFor(snapshot.DescriptorPath, snapshot.Descriptor);
         return new("decision", $"docs(dossier): {message}", [snapshot.DescriptorRelPath], snapshot.EntryPath,
             () => _writer.Write(snapshot.DescriptorPath, content),
-            WorkbenchCatalogueService.ComputeDescriptorFingerprint(content));
+            WorkbenchCatalogueService.ComputeDescriptorFingerprint(content), records);
     }
 
     // --- shared write path ---------------------------------------------------
 
-    /// <summary>A prepared write: the commit, its paths, the entry it leaves, and the file changes.</summary>
+    /// <summary>
+    /// A prepared write: the commit, its paths, the entry it leaves, and the file changes.
+    /// With <c>GoalRule</c> the rules of goal documents are checked again under the repository gate.
+    /// </summary>
     private sealed record Plan(string Operation, string Message, IReadOnlyList<string> Paths, string EntryPath,
-        Action Write, string? DescriptorRevision = null);
+        Action Write, string? DescriptorRevision = null, StudioDecisionWrite[]? Records = null, bool GoalRule = false);
 
     /// <summary>
     /// Resolves the Dossier, takes its gate, checks the expected revision and a
@@ -455,21 +539,35 @@ public sealed class DossierAuthoringService
                 return Failure(id, "dirty-descriptor", "The Dossier has uncommitted changes in the project checkout.");
             var plan = (Plan)prepared;
             var descriptorFingerprint = snapshot.DescriptorFingerprint;
-            var mutation = _mutations.Execute(projectName, snapshot.Root, $"dossier-{plan.Operation}-{id}", plan.Message, plan.Paths,
-                plan.Write,
-                precondition: () =>
-                {
-                    string? text;
-                    try { text = File.ReadAllText(snapshot.DescriptorPath); }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { text = null; }
-                    return text is null || WorkbenchCatalogueService.ComputeDescriptorFingerprint(text) != descriptorFingerprint
-                        || WorkbenchCatalogueService.ComputeWorkbenchFingerprint(snapshot.DescriptorPath, snapshot.EntryPath) != snapshot.Fingerprint
-                        ? "The Dossier changed while the write was being applied." : null;
-                });
-            if (!mutation.Success)
+            var mutation = default(ManagedRepositoryMutationResult)!;
+            bool Save()
+            {
+                mutation = _mutations.Execute(projectName, snapshot.Root, $"dossier-{plan.Operation}-{id}", plan.Message, plan.Paths,
+                    plan.Write,
+                    precondition: () =>
+                    {
+                        string? text;
+                        try { text = File.ReadAllText(snapshot.DescriptorPath); }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { text = null; }
+                        return text is null || WorkbenchCatalogueService.ComputeDescriptorFingerprint(text) != descriptorFingerprint
+                            || WorkbenchCatalogueService.ComputeWorkbenchFingerprint(snapshot.DescriptorPath, snapshot.EntryPath) != snapshot.Fingerprint
+                            ? "The Dossier changed while the write was being applied."
+                            : plan.GoalRule ? GoalDocumentPolicy.Refusal(_catalogue, snapshot) : null;
+                    });
+                return mutation.Success;
+            }
+            var saved = plan.Records is { Length: > 0 } ? _decisions!.WriteAll(plan.Records, Save) : Save();
+            if (!saved)
                 return mutation.PreconditionFailed
                     ? Failure(id, "stale-revision", mutation.Error ?? "The Dossier changed while the write was being applied.")
                     : WriteFailure(id, mutation);
+            if (plan.Operation == DeleteOperation)
+                return new DossierWriteResult
+                {
+                    Success = true, Changed = true, Id = id, Key = snapshot.Item.Key, Path = snapshot.EntryRelPath,
+                    Status = "deleted", Kind = snapshot.Item.Kind, Title = snapshot.Item.Title, Tags = snapshot.Item.Tags,
+                    EntryFormat = snapshot.Item.EntryFormat, CommitSha = mutation.CommitSha,
+                };
             var descriptor = snapshot.Descriptor;
             var kind = StringValue(descriptor["kind"]) is { } storedKind && DossierKinds.IsKind(storedKind) ? storedKind : null;
             var state = DossierKinds.State(kind, StringValue(descriptor["state"]))?.State;

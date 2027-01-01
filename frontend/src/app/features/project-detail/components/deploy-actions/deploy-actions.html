@@ -2,10 +2,12 @@
   <div class="deploy-actions" role="group" [attr.aria-label]="groupLabel()">
     <div class="deploy-actions__buttons">
       @for (item of items(); track item.key) {
-        <button type="button" [class.deploy-actions__primary]="item.primary" [attr.data-testid]="item.testId"
-                [disabled]="!item.option.allowed || state().busy !== null" [attr.aria-describedby]="item.reasonId"
-                [attr.title]="item.option.allowed ? 'Release ' + item.option.releaseVersion : item.option.reason"
-                (click)="startAction.emit(item.option)">{{ state().busy === item.key ? item.label + '…' : item.label }}</button>
+        @let hint = item.option.allowed ? 'Release ' + item.option.releaseVersion : item.option.reason;
+        <span [attr.tabindex]="hint && (!item.option.allowed || state().busy !== null) ? 0 : null" [appTooltip]="hint">
+          <button type="button" [class.deploy-actions__primary]="item.primary" [attr.data-testid]="item.testId"
+                  [disabled]="!item.option.allowed || state().busy !== null" [attr.aria-describedby]="item.reasonId"
+                  (click)="startAction.emit(item.option)">{{ state().busy === item.key ? item.label + '…' : item.label }}</button>
+        </span>
       }
     </div>
     @for (item of items(); track item.key) {

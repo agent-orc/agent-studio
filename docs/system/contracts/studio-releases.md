@@ -37,3 +37,8 @@ The page and the open card refresh their reads every 30 seconds.
 Waiting time uses the integration record time, when available. Missing timestamps
 stay unavailable. The background refresh retries every 30 seconds; its timestamp
 is visible. The first refresh may wait for instance source-project discovery.
+
+The operator [cutover history command](../../operations/agt-prod/cutover.md#separate-release-histories-and-timing)
+reads the DEV delivery journal and the PROD release projection independently.
+Each reports its observed running commit. DEV convergence receipts supply DEV
+history, while PROD retains the existing ancestry and observed-revision contract.

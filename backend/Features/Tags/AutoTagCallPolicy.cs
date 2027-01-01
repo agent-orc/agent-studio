@@ -94,29 +94,46 @@ public sealed class AutoTagCallBudget(IConfiguration configuration, TimeProvider
         or AutoTagOutcome.OutputTokenLimit or AutoTagOutcome.TurnLimit
         or AutoTagOutcome.OutputSizeLimit or AutoTagOutcome.InvalidClassification;
 
-    private static bool SameRequest(AutoTagFailure failure, AutoTagAttempt attempt) =>
-        failure.Fingerprint == attempt.Fingerprint
-        && failure.RequestedRoute?.Cli == attempt.RequestedRoute.Cli
-        && failure.RequestedRoute?.Model == attempt.RequestedRoute.Model;
+    internal AutoTagCallState ReadForScan()
+    {
+        lock (_gate) return Read();
+    }
+
+    private static bool SameRequest(AutoTagFailure failure, string? fingerprint, AutoTagRoute? route) =>
+        route != null && failure.Fingerprint == fingerprint
+        && failure.RequestedRoute?.Cli == route.Cli
+        && failure.RequestedRoute?.Model == route.Model;
+
+    internal AutoTagDenial? BackoffDenial(AutoTagCallState state, string project, TagMaintenanceItem item,
+        string? fingerprint, AutoTagRoute? route, Func<string> contentFingerprint)
+    {
+        var failure = state.Failures.GetValueOrDefault(Key(project, item));
+        if (failure == null) return null;
+        if (route == null && failure.RequestedRoute != null && Deterministic(failure.Outcome))
+            return AutoTagDenial.Quarantined;
+        if (failure.Outcome == AutoTagOutcome.PromptLimit && SameRequest(failure, fingerprint, route))
+            return AutoTagDenial.Quarantined;
+        if (!Deterministic(failure.Outcome) && _clock.GetUtcNow() - failure.At < AutoTagCallPolicy.FailureDelay
+            && (failure.RequestedRoute == null
+                ? failure.Fingerprint == contentFingerprint()
+                : SameRequest(failure, fingerprint, route)))
+            return AutoTagDenial.Backoff;
+        return null;
+    }
 
     public void CheckBackoff(string project, TagMaintenanceItem item, AutoTagAttempt? attempt)
     {
         lock (_gate)
         {
-            var failure = Read().Failures.GetValueOrDefault(Key(project, item));
-            if (failure == null) return;
-            if (attempt == null && failure.RequestedRoute != null && Deterministic(failure.Outcome))
-                throw new AutoTagAdmissionDeniedException(AutoTagDenial.Quarantined);
-            if (failure.Outcome == AutoTagOutcome.PromptLimit && attempt != null && SameRequest(failure, attempt))
-                throw new AutoTagAdmissionDeniedException(AutoTagDenial.Quarantined);
-            if (!Deterministic(failure.Outcome)
-                && (failure.RequestedRoute == null
-                    ? failure.Fingerprint == AutoTagCallPolicy.ContentFingerprint(item)
-                    : attempt != null && SameRequest(failure, attempt))
-                && _clock.GetUtcNow() - failure.At < AutoTagCallPolicy.FailureDelay)
-                throw new AutoTagAdmissionDeniedException(AutoTagDenial.Backoff);
+            if (BackoffDenial(Read(), project, item, attempt?.Fingerprint, attempt?.RequestedRoute,
+                    () => AutoTagCallPolicy.ContentFingerprint(item)) is { } reason)
+                throw new AutoTagAdmissionDeniedException(reason);
         }
     }
+
+    internal static bool IsQuarantined(AutoTagCallState state, string project, TagMaintenanceItem item,
+        string fingerprint, AutoTagRoute route) =>
+        state.Quarantines.ContainsKey(QuarantineKey(Key(project, item), fingerprint, route));
 
     public void Admit(string project, TagMaintenanceItem item, AutoTagAttempt attempt, AutoTagRoute effectiveRoute)
     {
@@ -124,8 +141,7 @@ public sealed class AutoTagCallBudget(IConfiguration configuration, TimeProvider
         {
             var state = Read();
             var now = _clock.GetUtcNow();
-            var key = Key(project, item);
-            if (state.Quarantines.ContainsKey(QuarantineKey(key, attempt.Fingerprint, effectiveRoute)))
+            if (IsQuarantined(state, project, item, attempt.Fingerprint, effectiveRoute))
                 throw new AutoTagAdmissionDeniedException(AutoTagDenial.Quarantined);
             state.Calls.RemoveAll(at => now - at >= TimeSpan.FromHours(1));
             var limit = Math.Clamp(configuration.GetValue("AutoTag:HourlyCallLimit", AutoTagCallPolicy.DefaultHourlyLimit), 1, 1000);

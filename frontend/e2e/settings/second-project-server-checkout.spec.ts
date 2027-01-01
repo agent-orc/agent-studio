@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { FIRST_RUN_ORIGIN, prepareFirstRunProject, verifyFirstRunGit } from '../helpers/first-run-setup';
 import { setTheme } from '../helpers/theme';
+import { openWorkspaceManagement } from '../helpers/studio-nav';
 
 /**
  * AGT-3809 (playthrough AGT-3795): a second project added by repository URL on
@@ -64,22 +65,37 @@ test('a second URL project creates its server checkout from the UI and integrate
   // The second project, added next to it by URL only.
   const name = `Checkout Library ${randomBytes(3).toString('hex')}`;
   await page.goto('/');
-  await page.getByTestId('studio-workspace-ws-default-add-project').click();
+  // AGT-5388: a project joins a workspace from Settings > Workspaces.
+  const management = await openWorkspaceManagement(page);
+  await management.locator('[data-testid="settings-workspace-row"][data-workspace-id="ws-default"]')
+    .getByTestId('settings-workspace-add-project').click();
   const dialog = page.getByTestId('onboard-project-dialog');
   await expect(dialog).toBeVisible();
   await dialog.getByTestId('onboard-project-display-name').fill(name);
   await dialog.getByTestId('onboard-project-short-code').fill('CL' + [...randomBytes(2)].map(byte => String.fromCharCode(65 + byte % 26)).join(''));
   await dialog.getByTestId('onboard-project-repository-url').fill(FIRST_RUN_ORIGIN);
-  const offer = dialog.getByTestId('onboard-project-create-checkout');
-  await expect(offer).toBeChecked();
-  await dialog.getByTestId('onboard-project-create-checkout-label').screenshot({ path: join(results, 'create-flow-offer-1280-light.png') });
-  // Defer it here, so the notices on Settings, the board, and the Ready card are visible first.
-  await offer.uncheck();
+  await dialog.getByTestId('onboard-project-more').click();
   const runner = dialog.getByTestId('onboard-project-runner');
   await expect(runner.locator('option', { hasText: 'first-run-coding' })).toBeAttached({ timeout: 60_000 });
   await runner.selectOption({ label: 'first-run-coding' });
+  // The runner of this fixture runs Codex.
+  await dialog.getByTestId('onboard-project-agent').click();
+  await page.getByTestId('onboard-project-agent-picker-cli-codex').click();
+  await page.getByTestId('onboard-project-agent-picker-done').click();
+  // The create flow starts the copy by itself (AGT-5514). Its first start is refused here, so the
+  // failed step and the notices on Settings, the board, and the Ready card are visible first.
+  await page.route('**/server-checkout', route => route.request().method() === 'POST'
+    ? route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'The first start is refused.' }) })
+    : route.continue());
   await dialog.getByTestId('onboard-project-submit').click();
+  const copy = dialog.getByTestId('onboard-project-step-repository');
+  await expect(copy).toHaveAttribute('data-state', 'failed', { timeout: 60_000 });
+  await expect(copy).toContainText('The first start is refused.');
+  await expect(copy.getByRole('button')).toHaveText(['Try again']);
+  await capture(page, dialog, 'create-flow-failed-copy');
+  await dialog.getByTestId('onboard-project-open-settings').click();
   await expect(dialog).toHaveCount(0, { timeout: 60_000 });
+  await page.unroute('**/server-checkout');
 
   const created = await page.request.get('/api/projects');
   const second = (await created.json() as { id: string; displayName: string; repositoryPath?: string | null }[])
@@ -91,23 +107,22 @@ test('a second URL project creates its server checkout from the UI and integrate
   expect(branch.ok(), await branch.text()).toBeTruthy();
 
   // Settings: one actionable notice before the first card runs.
+  await page.goto(`/#/projects/${encodeURIComponent(name.toLowerCase().replaceAll(' ', '-'))}/settings/repository`);
+  // A fresh page forgets the refused start, reads the registry fact and loads the gate again.
   const verifyGate = page.waitForResponse(response => response.url().endsWith('/build-profile'));
-  await page.goto(`/#/projects/${encodeURIComponent(name.toLowerCase().replaceAll(' ', '-'))}/settings`);
-  const basics = page.getByTestId('project-basics-card');
-  const settingsNotice = basics.getByTestId('server-checkout-notice');
+  await page.reload();
+  const settingsNotice = page.getByTestId('project-settings-setup').getByTestId('server-checkout-notice');
   await expect(settingsNotice).toHaveAttribute('data-state', 'missing', { timeout: 30_000 });
   await expect(settingsNotice).toContainText(FIRST_RUN_ORIGIN);
   await capture(page, settingsNotice, 'settings-notice');
   expect(await (await verifyGate).json()).toMatchObject({ verifyDefinition: { state: 'checkout-missing' } });
-  // The verify notice would repeat the cause and point at the path field, which needs an existing checkout.
+  // The missing step stands once, at the top of the page.
   await expect(page.getByTestId('server-checkout-create')).toHaveCount(1);
   await expect(page.getByTestId('project-settings-no-verify-commands')).toHaveCount(0);
-  await expect(page.getByRole('link', { name: 'Set the repository checkout path' })).toHaveCount(0);
-  await capture(page, page.getByRole('region', { name: 'Project basics' }), 'settings-basics-without-checkout');
+  await capture(page, page.getByTestId('project-settings-panel'), 'settings-basics-without-checkout');
 
-  // Board and Ready card show the same notice.
-  await page.goto('/');
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
+  // The board shows one line for the project above its Ready card.
+  await page.goto('/#/board');
   await page.getByTestId('studio-board-add-task').click();
   await page.getByTestId('create-title').fill('Second project first card');
   await page.getByTestId('create-project-select').selectOption({ label: name });
@@ -116,28 +131,25 @@ test('a second URL project creates its server checkout from the UI and integrate
   await page.getByTestId('create-submit').click();
   await expect(page.getByTestId('create-submit')).toHaveCount(0);
   const boardNotice = page.getByTestId('server-checkout-board-notice');
-  await expect(boardNotice.getByTestId('server-checkout-notice')).toHaveCount(1);
+  await expect(boardNotice.getByTestId('server-checkout-board-line')).toHaveCount(1);
   await expect(boardNotice).toContainText(name);
   await expect(boardNotice).not.toContainText(first);
   const card = page.locator('[data-testid="lane-scroll-2-ready"] app-task-card, [data-testid="lane-scroll-2-ready"] app-job-card')
     .filter({ hasText: 'Second project first card' }).first();
-  const cardNotice = card.getByTestId('server-checkout-notice');
-  await expect(cardNotice).toHaveAttribute('data-state', 'missing');
+  await expect(card).toBeVisible();
   await capture(page, boardNotice, 'board-notice');
   await card.screenshot({ path: join(results, 'ready-card-1280-light.png') });
-  await capture(page, cardNotice, 'ready-card-notice');
   await page.screenshot({ path: join(results, 'board-before-checkout-1280-light.png') });
 
-  // Create the checkout from the Ready card: progress, then the resulting path.
-  await cardNotice.getByTestId('server-checkout-create').click();
-  const boardState = boardNotice.getByTestId('server-checkout-notice');
+  // Create the checkout from the board: progress, then the resulting path.
+  await boardNotice.getByTestId('server-checkout-create').click();
+  const boardState = boardNotice.getByTestId('server-checkout-board-line');
   await expect(boardState).toHaveAttribute('data-state', /running|ready/);
   await expect(boardState).toHaveAttribute('data-state', 'ready', { timeout: 120_000 });
   const checkout = (await boardState.getByTestId('server-checkout-path').innerText()).trim();
   expect(checkout).toMatch(new RegExp(`repository-checkouts/${second.id}$`));
   expect(existsSync(join(checkout, '.git'))).toBe(true);
   expect(git(['rev-parse', '--abbrev-ref', 'HEAD'], checkout).trim()).toBe('develop');
-  await expect(card.getByTestId('server-checkout-notice')).toHaveCount(0);
   await capture(page, boardState, 'board-checkout-created');
 
   // The first card integrates into the non-default integration branch.

@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using AgentStudio.TaskServer.Contracts;
@@ -13,15 +11,23 @@ public static partial class PostMergeAttributor
     private static partial Regex FailedDotNetTest();
     [GeneratedRegex(@"^\s*FAIL\s+(?<name>[^\r\n]+)", RegexOptions.Multiline)]
     private static partial Regex FailedOtherTest();
+    [GeneratedRegex(@"^[ \t]*(?:ERROR|FAIL):[ \t]+(?<method>\w+)[ \t]+\((?:\w+\.)*(?<class>\w+)\.\k<method>\)", RegexOptions.Multiline)]
+    private static partial Regex FailedUnittest();
     [GeneratedRegex(@"\bIntegrate\s+(?<id>[A-Za-z0-9_-]+)\b", RegexOptions.IgnoreCase)]
     private static partial Regex IntegrationTaskId();
 
     public static IReadOnlyList<string> FailedTests(string output)
+        => AllFailedTests(output).Take(PostMergeFailedTests.MaximumTests).ToArray();
+
+    internal static IReadOnlyList<string> AllFailedTests(string output)
     {
-        var clean = Regex.Replace(output, @"\x1B\[[0-?]*[ -/]*[@-~]", "");
-        return FailedDotNetTest().Matches(clean).Concat(FailedOtherTest().Matches(clean))
-        .Select(match => match.Groups["name"].Value.Trim()).Where(name => name.Length <= 256)
-        .Distinct(StringComparer.Ordinal).Take(64).ToArray();
+        var clean = TestConsoleOutput.StripAnsi(output);
+        var tests = FailedDotNetTest().Matches(clean).Concat(FailedOtherTest().Matches(clean))
+            .Select(match => match.Groups["name"].Value.Trim());
+        var python = FailedUnittest().Matches(clean)
+            .Select(match => $"{match.Groups["class"].Value}.{match.Groups["method"].Value}");
+        return tests.Concat(python).Where(name => name.Length <= 256)
+            .Distinct(StringComparer.Ordinal).ToArray();
     }
 
     public static string? TaskIdFromMergeMessage(string message)
@@ -36,11 +42,16 @@ public static partial class PostMergeAttributor
         if (tests.Any(test => !Regex.IsMatch(test, @"^[A-Za-z_][A-Za-z0-9_.+`]*$"))) return null;
         var clauses = tests.Select(test => "FullyQualifiedName~" + test);
         var filter = string.Join("|", clauses);
-        var existing = Regex.Match(command, "--filter\\s+(?:\"(?<filter>[^\"]+)\"|'(?<filter>[^']+)'|(?<filter>[^\\s]+))");
-        return existing.Success
-            ? command.Remove(existing.Index, existing.Length).Insert(existing.Index,
-                "--filter \"(" + existing.Groups["filter"].Value + ")&(" + filter + ")\"")
-            : command + " --filter \"" + filter + "\"";
+        var option = Regex.Match(command, @"(?<!\S)--filter(?=\s|=|$)");
+        if (!option.Success) return command + " --filter \"" + filter + "\"";
+
+        // Only replace a complete shell word. Keep escapes intact inside its original quotes.
+        var value = Regex.Match(command[(option.Index + option.Length)..],
+            """^(?:\s+|=)(?:"(?<filter>(?:\\.|[^"\\])+)"|(?<single>'(?<filter>[^']+)')|(?<filter>[\w.!~=+:/-]+))(?=\s|$)""");
+        if (!value.Success) return null;
+        var quote = value.Groups["single"].Success ? "'" : "\"";
+        var narrowed = $"--filter {quote}({value.Groups["filter"].Value})&({filter}){quote}";
+        return command.Remove(option.Index, option.Length + value.Length).Insert(option.Index, narrowed);
     }
 
     public static bool SameTest(string reported, string test) => string.Equals(reported, test, StringComparison.Ordinal);
@@ -113,16 +124,22 @@ public static partial class PostMergeAttributor
 
     public static string Fingerprint(IReadOnlyList<string> failedTests, string command, string excerpt)
     {
-        var signature = failedTests.Count > 0 ? string.Join("\n", failedTests.Order(StringComparer.Ordinal))
-            : command + "\n" + Regex.Replace(excerpt, @"\b[0-9a-f]{7,64}\b", "<sha>", RegexOptions.IgnoreCase);
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(signature)))[..16];
+        return FailureOutputNormalizer.PostMergeFingerprint(failedTests, command, excerpt);
     }
 
     internal static bool SuiteCouldAffect(ProjectExecutionDefinition definition, IReadOnlyList<string> changedPaths,
-        string failedCommand) => PostMergeRunPlan.SelectAffected(definition, changedPaths)
-            .Any(command => failedCommand == command || failedCommand.StartsWith(command + " ", StringComparison.Ordinal)
-                || command.Contains("dotnet test ", StringComparison.Ordinal)
-                && failedCommand.Contains(command.Split(" --filter", StringSplitOptions.None)[0], StringComparison.Ordinal));
+        string failedCommand)
+    {
+        bool Covers(string command) => failedCommand == command || failedCommand.StartsWith(command + " ", StringComparison.Ordinal)
+            || command.Contains("dotnet test ", StringComparison.Ordinal)
+            && failedCommand.Contains(command.Split(" --filter", StringSplitOptions.None)[0], StringComparison.Ordinal);
+        if (PostMergeRunPlan.SelectAffected(definition, changedPaths).Any(Covers)) return true;
+        // The selection map names routine suites only. Without a routine suite of the same
+        // project, nothing can clear a merge of a nightly failure.
+        var covering = definition.TestSuites.Where(suite => Covers(suite.Command)).ToArray();
+        return covering.Any(suite => suite.Category == ProjectTestSuiteCategories.Nightly)
+            && covering.All(suite => suite.Category != ProjectTestSuiteCategories.Routine);
+    }
 
     /// <summary>Static RT test reach narrows suspects only when every failing test has a known scope.</summary>
     public static bool TouchesFailure(IReadOnlyList<string> paths,

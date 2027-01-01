@@ -1,6 +1,7 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'path';
 import { setTheme } from '../helpers/theme';
+import { openPipeline } from '../helpers/task-panes';
 
 /**
  * AGT-3565: Review results on a research card whose run finished without a
@@ -204,6 +205,7 @@ async function installRoutes(page: Page, state: { reviewed: boolean; reviewCalls
 async function openDetail(page: Page): Promise<void> {
   await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
   // No runtime error may surface: an error dialog would cover the controls.
+  await openPipeline(page);
   await expect(page.getByTestId('overview-pipeline')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
   const phases = page.getByTestId('overview-pipeline-phase');

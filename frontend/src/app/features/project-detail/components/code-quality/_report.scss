@@ -1,0 +1,108 @@
+.city-link {
+  background: none;
+  color: var(--studio-accent-strong);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+:host {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--studio-deck-panel-gap);
+  min-width: 0;
+}
+h2,
+h3,
+p {
+  margin: 0;
+}
+h2 {
+  font-size: var(--studio-font-size-lg);
+  font-weight: 600;
+}
+h3 {
+  font-size: var(--studio-font-size-md);
+}
+small,
+.note {
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-sm);
+  font-weight: 400;
+}
+.head,
+.line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2) var(--studio-spacing-3);
+}
+.head {
+  padding: var(--studio-spacing-3) var(--studio-deck-panel-inset);
+}
+.inset {
+  padding: var(--studio-deck-panel-inset);
+}
+.split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--studio-deck-panel-gap);
+}
+.scroll {
+  overflow: auto;
+  max-width: 100%;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+th,
+td {
+  padding: var(--studio-spacing-2) var(--studio-deck-panel-inset);
+  border-top: 1px solid var(--studio-border);
+}
+th {
+  font-weight: 600;
+}
+thead {
+  background: var(--studio-surface-muted);
+}
+.number {
+  text-align: right;
+}
+select:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--studio-fg);
+  outline-offset: 2px;
+}
+input,
+select {
+  font: inherit;
+  color: var(--studio-fg);
+  background: var(--studio-bg-elevated);
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-radius-sm);
+  padding: var(--studio-spacing-1) var(--studio-spacing-2);
+  max-width: 100%;
+  min-height: 32px;
+}
+@container (width <= 720px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  th,
+  td {
+    padding: var(--studio-spacing-2);
+  }
+  input,
+  select,
+  .btn {
+    min-height: 44px;
+  }
+}

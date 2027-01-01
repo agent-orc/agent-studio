@@ -4,17 +4,17 @@
       <app-studio-icon name="search" [size]="15"></app-studio-icon>
     </span>
     <div class="wsearch__head-copy">
-      <h2 class="wsearch__title">Suche</h2>
-      <p class="wsearch__query">„{{ query() }}“
+      <h2 class="wsearch__title">Search</h2>
+      <p class="wsearch__query">“{{ query() }}”
         @if (response(); as r) {
-          <span class="wsearch__stats" data-testid="wiki-search-stats">· {{ r.results.length }} Treffer · {{ r.durationMs }} ms</span>
+          <span class="wsearch__stats" data-testid="wiki-search-stats">· {{ r.results.length }} {{ r.results.length === 1 ? 'result' : 'results' }} · {{ r.durationMs }} ms</span>
         }
       </p>
     </div>
     <div class="wsearch__actions">
       @if (results().length > 0) {
         <app-segmented-control
-            ariaLabel="Darstellung der Suchtreffer"
+            ariaLabel="Search results view"
             [options]="viewOptions"
             [value]="viewMode()"
             (valueChange)="setViewMode($event)" />
@@ -22,14 +22,14 @@
       <button class="wsearch__semantic" type="button"
               data-testid="wiki-search-semantic"
               [disabled]="semanticLoading() || loading()"
-              cacTooltip="Suche mit semantisch verwandten Begriffen erweitern"
+              cacTooltip="Expand the search with semantically related terms"
               (click)="expandSemantic.emit()">
         @if (semanticLoading()) {
           <span class="wsearch__spinner" data-testid="wiki-search-semantic-spinner" aria-hidden="true"></span>
-          <span>Erweitere…</span>
+          <span>Expanding…</span>
         } @else {
           <app-studio-icon name="sliders" [size]="12"></app-studio-icon>
-          <span>Semantisch erweitern</span>
+          <span>Expand semantically</span>
         }
       </button>
     </div>
@@ -39,14 +39,14 @@
     <p class="wsearch__notice">
       <app-status-indicator
           tone="neutral"
-          label="Semantische Erweiterung nicht verfügbar"
+          label="Semantic expansion unavailable"
           [compact]="true"
           testId="wiki-search-semantic-unavailable" />
     </p>
   }
 
   @if (expandedTerms().length > 0) {
-    <div class="wsearch__terms" data-testid="wiki-search-expanded-terms" aria-label="Erweiterte Suchbegriffe">
+    <div class="wsearch__terms" data-testid="wiki-search-expanded-terms" aria-label="Expanded search terms">
       @for (term of expandedTerms(); track term) {
         <span class="wsearch__term">{{ term }}</span>
       }
@@ -55,7 +55,7 @@
 
   @if (loading()) {
     <p class="wsearch__state">
-      <app-status-indicator tone="running" label="Suche läuft…" testId="wiki-search-loading" />
+      <app-status-indicator tone="running" label="Searching…" testId="wiki-search-loading" />
     </p>
   } @else if (error(); as message) {
     <p class="wsearch__state">
@@ -65,7 +65,7 @@
     <p class="wsearch__state">
       <app-status-indicator
           tone="neutral"
-          [label]="'Keine Treffer für „' + query() + '“.'"
+          [label]="'No results for “' + query() + '”.'"
           testId="wiki-search-empty" />
     </p>
   } @else if (viewMode() === 'tree') {

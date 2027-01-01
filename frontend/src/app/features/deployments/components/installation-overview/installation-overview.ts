@@ -21,6 +21,7 @@ function groupBy<T>(items: T[], key: (item: T) => string) {
 
 @Component({
   selector: 'app-installation-overview',
+  host: { '[attr.title]': 'null' },
   imports: [DisclosureMarkerComponent, DatePipe, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './installation-overview.html',

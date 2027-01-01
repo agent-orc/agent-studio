@@ -352,6 +352,266 @@ public sealed class ProjectBasicsEndpointsTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PutProject_UpdatesIdleLocalRunner(bool rename)
+    {
+        var root = TempPath("live-idle-project-basics");
+        var repo = Path.Combine(root, "checkout");
+        Directory.CreateDirectory(Path.Combine(repo, ".git"));
+        var next = Directory.CreateDirectory(Path.Combine(repo, "next")).FullName;
+        try
+        {
+            await using var factory = BuildFactory(root);
+            using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+            var project = await CreateProject(client, "Live idle project", "LIP");
+            var bootedAt = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+            factory.Services.GetRequiredService<OrchestratorSessionStore>().Write(project.StorageLocation,
+                new OrchestratorSession("test-session", "test-model", bootedAt, "", "", 0, 0, 0, 0, 1, bootedAt, null));
+            var initial = await client.PutAsJsonAsync($"/api/projects/{project.Id}", new { repositoryPath = repo, rootPath = repo });
+            Assert.Equal(HttpStatusCode.OK, initial.StatusCode);
+
+            var service = factory.Services.GetRequiredService<TaskRunnerService>();
+            var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+            Assert.True(service.EnsureRunner(scanner.GetWatchPaths().Single(e => e.Name == project.DisplayName)));
+            var runner = Assert.Single(LocalRunners(service));
+            var changed = await client.PutAsJsonAsync($"/api/projects/{project.Id}", new
+            {
+                displayName = rename ? "Renamed idle project" : project.DisplayName,
+                rootPath = rename ? repo : next,
+            });
+            Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+            var updated = (await changed.Content.ReadFromJsonAsync<ProjectSummary>())!;
+            Assert.Empty(updated.ConfigurationAppliesAfterJobIds);
+            await WaitForRunnerAsync(() => runner.Entry.Name == updated.DisplayName && runner.Entry.RootPath == updated.RootPath);
+            Assert.True(service.EnsureRunner(scanner.GetWatchPaths().Single(e => e.Name == updated.DisplayName)));
+            Assert.Same(runner, Assert.Single(LocalRunners(service)));
+            Assert.Equal(rename ? "Renamed idle project" : project.DisplayName, runner.Entry.Name);
+            Assert.Equal(rename ? repo : next, runner.Entry.RootPath);
+        }
+        finally { DeleteBestEffort(root); }
+    }
+
+    [Trait("Category", "MachineBound")]
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, true)]
+    public async Task PutProject_UpdatesExistingLocalRunner(bool rename, bool duringRun, bool changeCheckout)
+    {
+        var root = TempPath("live-project-basics");
+        var repo = Path.Combine(root, "checkout");
+        await InitializeCheckoutAsync(repo);
+        var next = Directory.CreateDirectory(Path.Combine(repo, "next")).FullName;
+        var nextRepository = changeCheckout ? Path.Combine(root, "next-checkout") : repo;
+        if (changeCheckout) await InitializeCheckoutAsync(nextRepository);
+        var nextWorkingDirectory = rename ? repo : changeCheckout ? nextRepository : next;
+        var runnerLog = new CapturingLogger<TaskRunnerService>();
+        var launches = new List<(string Job, string Cwd)>();
+        var finishedConfigurations = new System.Collections.Concurrent.ConcurrentQueue<WatchPathEntry>();
+        ProjectRunner? observedRunner = null;
+        var cli = new ProjectRunnerPickupAtomicityTests.ImmediateFinishCliService(
+            finishImmediately: false, finishedStatus: RunStatuses.Completed,
+            onUsage: () => { if (observedRunner is not null) finishedConfigurations.Enqueue(observedRunner.Entry); })
+        {
+            OnLaunch = (job, cwd) => launches.Add((job, cwd))
+        };
+        try
+        {
+            await using var baseFactory = BuildFactory(root);
+            await using var factory = baseFactory.WithWebHostBuilder(builder =>
+            {
+                builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                    new Dictionary<string, string?> { ["Runner:Role"] = "orchestrator" }));
+                builder.ConfigureTestServices(services =>
+                {
+                    services.AddSingleton(new CliRouter(cli));
+                    // Use the fake CLI with the ordinary local pickup path.
+                    services.AddSingleton(sp => new TaskRunnerService(
+                        sp.GetRequiredService<IConfiguration>(), runnerLog,
+                        sp.GetRequiredService<TaskScannerService>(), sp.GetRequiredService<TaskStateMachine>(),
+                        sp.GetRequiredService<TaskMutationService>(), sp.GetRequiredService<TaskSessionLog>(),
+                        sp.GetRequiredService<CliRouter>(), new ContextUsageParser(),
+                        sp.GetRequiredService<SummaryGenerationService>(), sp.GetRequiredService<RuntimePromptService>(),
+                        sp.GetRequiredService<TaskTransitionService>(), sp.GetRequiredService<ProjectSettingsService>(),
+                        sp.GetRequiredService<QuotaService>(), sp.GetRequiredService<CliQuotaCapsService>(),
+                        sp.GetRequiredService<OrchestratorChatLog>(), sp.GetRequiredService<OrchestratorLog>(),
+                        sp.GetRequiredService<OrchestratorRunner>(), sp.GetRequiredService<OrchestratorSessionStore>(),
+                        sp.GetRequiredService<GlobalOrchestratorBootstrap>(), sp.GetRequiredService<GitService>(),
+                        sp.GetRequiredService<PickupFailureLog>(), sp.GetRequiredService<CrossSlugInfraCircuitBreaker>(),
+                        sp.GetRequiredService<AgentStudio.TaskAccess.ITaskAccess>(),
+                        projectRegistry: sp.GetRequiredService<ProjectRegistry>(),
+                        localCodingAdmission: AllowLocalCodingForTests.Instance,
+                        quotaAdmission: new QuotaAdmissionService(new ProjectRunnerPickupAtomicityTests.FloorInspectingSelection())));
+                });
+            });
+            using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+            var project = await CreateProject(client, "Live project", "LIV");
+            var bootedAt = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+            factory.Services.GetRequiredService<OrchestratorSessionStore>().Write(project.StorageLocation,
+                new OrchestratorSession("test-session", "test-model", bootedAt, "", "", 0, 0, 0, 0, 1, bootedAt, null));
+            var settings = factory.Services.GetRequiredService<ProjectSettingsService>();
+            settings.SetExecutionRunner(project.DisplayName, null, remoteExecutionEnabled: false);
+            var initial = await client.PutAsJsonAsync($"/api/projects/{project.Id}", new
+            {
+                repositoryPath = repo,
+                rootPath = repo,
+            });
+            Assert.Equal(HttpStatusCode.OK, initial.StatusCode);
+
+            var service = factory.Services.GetRequiredService<TaskRunnerService>();
+            var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+            Assert.True(service.EnsureRunner(scanner.GetWatchPaths().Single(e => e.Name == project.DisplayName)));
+            var runner = Assert.Single(LocalRunners(service));
+            observedRunner = runner;
+            var nonGit = Directory.CreateDirectory(Path.Combine(root, "unrelated")).FullName;
+            foreach (var invalid in new[] { nonGit, Path.Combine(root, "missing") })
+            {
+                foreach (var field in new[] { "repositoryPath", "rootPath" })
+                {
+                    var rejected = await client.PutAsJsonAsync($"/api/projects/{project.Id}",
+                        new Dictionary<string, string> { [field] = invalid });
+                    Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+                    Assert.Contains(invalid == nonGit ? "git checkout" : "does not exist",
+                        await rejected.Content.ReadAsStringAsync());
+                    Assert.Equal(repo, runner.Entry.RootPath);
+                    Assert.Equal(repo, runner.Entry.RepositoryPath);
+                    var stillSaved = await client.GetFromJsonAsync<ProjectRecord>($"/api/projects/{project.Id}");
+                    Assert.Equal(repo, stillSaved!.RepositoryPath);
+                    Assert.Equal(repo, stillSaved.RootPath);
+                }
+            }
+            Assert.True(service.SetMode(project.DisplayName, "auto-continuous"));
+
+            void WriteReady(string id)
+            {
+                var created = factory.Services.GetRequiredService<TaskMutationService>().CreateJob(new CreateTaskRequest
+                {
+                    Id = id, Title = id, Project = project.Id, WatchPath = project.StorageLocation,
+                    PromptMarkdown = "Investigate the working directory.", TargetState = TaskStates.Ready,
+                    CliType = CliTypes.Claude, Mode = TaskModes.Planning, CreationSource = TimelineActors.Orchestrator,
+                    Model = "claude-haiku-4-5", ModelExplicit = false,
+                });
+                Assert.NotNull(created);
+                scanner.InvalidateCache();
+            }
+
+            string PickupDiagnostic() => JsonSerializer.Serialize(runner.GetStatus()) + "\n"
+                + string.Join("\n", runnerLog.Entries.Select(entry => string.Join(" ", entry.Select(pair => $"{pair.Key}={pair.Value}"))));
+
+            try
+            {
+                if (duringRun)
+                {
+                    WriteReady("first");
+                    await runner.TickAsync(CancellationToken.None);
+                    Assert.True(launches.Count == 1, PickupDiagnostic());
+                    Assert.Equal(("first", repo), launches[0]);
+                    Assert.Equal(1, runner.ActiveRunCount);
+                }
+
+                WriteReady("second");
+                Assert.Equal(project.DisplayName, scanner.FindJob("second", project.StorageLocation)!.ProjectName);
+                var changed = await client.PutAsJsonAsync($"/api/projects/{project.Id}", new
+                {
+                    displayName = rename ? "Renamed project" : project.DisplayName,
+                    repositoryPath = nextRepository,
+                    rootPath = nextWorkingDirectory,
+                });
+                Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+                var updated = (await changed.Content.ReadFromJsonAsync<ProjectSummary>())!;
+                Assert.Same(runner, Assert.Single(LocalRunners(service)));
+                // Repeated activation is idempotent while the old card is draining.
+                Assert.True(service.EnsureRunner(scanner.GetWatchPaths().Single(e => e.Name == updated.DisplayName)));
+                Assert.Same(runner, Assert.Single(LocalRunners(service)));
+                Assert.Single(service.GetStatus().Projects);
+                Assert.Contains(updated.DisplayName, service.GetStatus().Projects.Keys);
+
+                if (duringRun)
+                {
+                    Assert.Equal(["first"], updated.ConfigurationAppliesAfterJobIds);
+                    Assert.Equal(project.DisplayName, runner.Entry.Name);
+                    Assert.Equal(repo, runner.Entry.RootPath);
+                    Assert.Equal(repo, runner.Entry.RepositoryPath);
+                    await runner.TickAsync(CancellationToken.None);
+                    Assert.Single(launches);
+                    cli.CompleteHeldRun();
+                    await WaitForRunnerAsync(() => runner.ActiveRunCount == 0
+                        && runner.Entry.Name == updated.DisplayName && runner.Entry.RootPath == updated.RootPath);
+                    Assert.Contains(finishedConfigurations, entry => entry.Name == project.DisplayName && entry.RootPath == repo);
+                }
+                else
+                {
+                    Assert.Empty(updated.ConfigurationAppliesAfterJobIds);
+                }
+                Assert.Equal(updated.DisplayName, runner.Entry.Name);
+                Assert.Equal(nextWorkingDirectory, runner.Entry.RootPath);
+                Assert.Equal(nextRepository, runner.Entry.RepositoryPath);
+                await runner.TickAsync(CancellationToken.None);
+                Assert.True(launches.Count == (duringRun ? 2 : 1), PickupDiagnostic());
+                Assert.Equal(("second", nextWorkingDirectory), launches.Last());
+                Assert.Same(runner, Assert.Single(LocalRunners(service)));
+                cli.CompleteHeldRun();
+                await WaitForRunnerAsync(() => runner.ActiveRunCount == 0);
+            }
+            finally
+            {
+                if (cli.HasHeldRun)
+                {
+                    cli.CompleteHeldRun();
+                    await WaitForRunnerAsync(() => runner.ActiveRunCount == 0);
+                }
+            }
+        }
+        finally { DeleteBestEffort(root); }
+    }
+
+    private static async Task InitializeCheckoutAsync(string path)
+    {
+        Directory.CreateDirectory(path);
+        var start = new System.Diagnostics.ProcessStartInfo("git")
+        {
+            WorkingDirectory = path,
+            UseShellExecute = false,
+            RedirectStandardError = true,
+            RedirectStandardOutput = true,
+        };
+        start.ArgumentList.Add("init");
+        start.ArgumentList.Add("-q");
+        using (var git = System.Diagnostics.Process.Start(start)!)
+        {
+            await git.WaitForExitAsync();
+            Assert.Equal(0, git.ExitCode);
+        }
+        start.ArgumentList.Clear();
+        foreach (var argument in new[] { "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "seed" })
+            start.ArgumentList.Add(argument);
+        using (var git = System.Diagnostics.Process.Start(start)!)
+        {
+            await git.WaitForExitAsync();
+            Assert.Equal(0, git.ExitCode);
+        }
+    }
+
+    private static async Task WaitForRunnerAsync(Func<bool> condition)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        while (!condition()) await Task.Delay(20, deadline.Token);
+    }
+
+    private static IReadOnlyCollection<ProjectRunner> LocalRunners(TaskRunnerService service)
+    {
+        var field = typeof(TaskRunnerService).GetField("_runners",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        return ((System.Collections.Concurrent.ConcurrentDictionary<string, ProjectRunner>)field.GetValue(service)!).Values.ToArray();
+    }
+
     [Fact]
     public async Task PutProject_UpdatesAndPersistsAllOnboardingBasics_WithoutMovingTaskStorage()
     {
@@ -445,6 +705,46 @@ public sealed class ProjectBasicsEndpointsTests
         {
             DeleteBestEffort(taskRepository);
             DeleteBestEffort(productRepository);
+        }
+    }
+
+    [Fact]
+    public async Task An_existing_path_survives_a_save_of_the_basics_and_the_api_still_accepts_one()
+    {
+        var taskRepository = TempPath("project-path-store");
+        var checkout = TempPath("project-path-repo");
+        var moved = TempPath("project-path-moved");
+        Directory.CreateDirectory(taskRepository);
+        Directory.CreateDirectory(Path.Combine(checkout, ".git"));
+        Directory.CreateDirectory(Path.Combine(checkout, "src"));
+        Directory.CreateDirectory(Path.Combine(moved, ".git"));
+        try
+        {
+            await using var factory = BuildFactory(taskRepository);
+            using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+            using var createdResponse = await client.PostAsJsonAsync("/api/projects", new
+            {
+                displayName = "Own checkout", shortCode = "OWN", workspaceId = DefaultWorkspace.Id,
+                repositoryPath = checkout, repositorySubfolder = "src",
+            });
+            Assert.Equal(HttpStatusCode.Created, createdResponse.StatusCode);
+            var created = (await createdResponse.Content.ReadFromJsonAsync<ProjectSummary>())!;
+            Assert.Equal((checkout, Path.Combine(checkout, "src"), "src"),
+                (created.RepositoryPath, created.RootPath, created.RepositorySubfolder));
+
+            // What the settings page sends: no path of any kind.
+            using var basics = await client.PutAsJsonAsync($"/api/projects/{created.Id}",
+                new { displayName = "Renamed", shortCode = "REN", workspaceId = DefaultWorkspace.Id, color = "#123456" });
+            var saved = (await basics.Content.ReadFromJsonAsync<ProjectSummary>())!;
+            Assert.Equal((checkout, Path.Combine(checkout, "src")), (saved.RepositoryPath, saved.RootPath));
+
+            using var byApi = await client.PutAsJsonAsync($"/api/projects/{created.Id}", new { repositoryPath = moved, rootPath = moved });
+            Assert.Equal(moved, (await byApi.Content.ReadFromJsonAsync<ProjectSummary>())!.RepositoryPath);
+        }
+        finally
+        {
+            foreach (var path in new[] { taskRepository, checkout, moved }) DeleteBestEffort(path);
         }
     }
 
@@ -629,6 +929,262 @@ public sealed class ProjectBasicsEndpointsTests
     }
 
     [Fact]
+    public async Task PutProject_PreflightPersistFailure_RollsBackBeforeRekeyAndCanRetry()
+    {
+        var taskRepository = TempPath("project-basics-preflight-rollback");
+        Directory.CreateDirectory(taskRepository);
+        var writer = new ControllableAtomicJsonFileWriter();
+        try
+        {
+            // The production identity store uses its public constructor and
+            // owns its writer. Inject the fault at that store's real boundary.
+            await using var baseFactory = BuildFactory(taskRepository, writer);
+            await using var factory = baseFactory.WithWebHostBuilder(builder =>
+                builder.ConfigureTestServices(services =>
+                    services.AddSingleton(sp => new ClientIdentityStore(
+                        sp.GetRequiredService<IConfiguration>(),
+                        NullLogger<ClientIdentityStore>.Instance, writer))));
+            using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+            var project = await CreateProject(client, "Before Preflight Failure", "BPF");
+            var settings = factory.Services.GetRequiredService<ProjectSettingsService>();
+            settings.SetAutoCommit(project.DisplayName, false);
+            var identities = factory.Services.GetRequiredService<ClientIdentityStore>();
+            var host = identities.Register(new RegisterClientRequest
+            {
+                DisplayName = "preflight-host",
+                Kind = ClientIdentityKinds.Service,
+            });
+            identities.SetRunnerProjectPreflight(host.Id, new RunnerProjectPreflight
+            {
+                ProjectId = project.Id,
+                ProjectName = project.DisplayName,
+                Status = "ready",
+                CheckedAt = DateTime.UnixEpoch,
+            });
+
+            Assert.NotNull(identities.FindRunnerProjectPreflight(host.Id, project.Id));
+            var identityPath = Path.Combine(identities.IdentitiesFolder, host.Id + ".json");
+            var writesBeforeFailure = writer.WritesFor(identityPath);
+            writer.ShouldFail = (path, _) => string.Equals(path, identityPath, StringComparison.OrdinalIgnoreCase);
+            var patch = new { displayName = "After Preflight Failure", repositoryUrl = "https://example.test/checkout.git" };
+
+            using var failed = await client.PutAsJsonAsync($"/api/projects/{project.Id}", patch);
+            Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+            Assert.Equal(writesBeforeFailure + 1, writer.WritesFor(identityPath));
+            var current = await client.GetFromJsonAsync<ProjectRecord>($"/api/projects/{project.Id}");
+            Assert.Equal(project.DisplayName, current!.DisplayName);
+            Assert.Null(RemoteProjectRepositoryResolver.ResolveRepositoryUrl(current));
+            Assert.False(settings.Get(project.DisplayName).AutoCommit);
+            Assert.DoesNotContain(patch.displayName, settings.GetAll().Keys);
+            Assert.NotNull(identities.FindRunnerProjectPreflight(host.Id, project.Id));
+
+            writer.ShouldFail = null;
+            using var retried = await client.PutAsJsonAsync($"/api/projects/{project.Id}", patch);
+            Assert.Equal(HttpStatusCode.OK, retried.StatusCode);
+            var committed = await client.GetFromJsonAsync<ProjectRecord>($"/api/projects/{project.Id}");
+            Assert.Equal(patch.displayName, committed!.DisplayName);
+            Assert.Equal(patch.repositoryUrl, RemoteProjectRepositoryResolver.ResolveRepositoryUrl(committed));
+            Assert.False(settings.Get(patch.displayName).AutoCommit);
+            Assert.DoesNotContain(project.DisplayName, settings.GetAll().Keys);
+            Assert.Null(identities.FindRunnerProjectPreflight(host.Id, project.Id));
+        }
+        finally
+        {
+            DeleteBestEffort(taskRepository);
+        }
+    }
+
+    [Fact]
+    public async Task Background_clone_failure_belongs_to_the_test_that_saved_the_url()
+    {
+        const string address = "https://example.test/blocked.git";
+        var root = TempPath("project-clone-guard");
+        Directory.CreateDirectory(root);
+        try
+        {
+            await using var factory = BuildFactory(root, guardProbe: true);
+            using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+            var project = await CreateProject(client, "Guard probe", "GPR");
+
+            // Exercise the same callbacks as two independent tests. Finish the unrelated
+            // test first, then let the owner join its checkout without polling its status.
+            var guard = new NetworkCloneGuard();
+            var method = GetType().GetMethod(nameof(Background_clone_failure_belongs_to_the_test_that_saved_the_url))!;
+            guard.Before(method);
+            using var response = await client.PostAsJsonAsync($"/api/projects/{project.Id}/urls",
+                new { label = "repo", url = address });
+            response.EnsureSuccessStatusCode();
+            await Task.Run(() =>
+            {
+                guard.Before(method);
+                guard.After(method);
+            });
+            var violation = Assert.Throws<Xunit.Sdk.XunitException>(() => guard.After(method));
+            Assert.Contains(address, violation.Message);
+            Assert.Contains("local Git repository", violation.Message);
+            Assert.Equal("failed", factory.Services.GetRequiredService<ProjectServerCheckoutService>().Get(project.Id)!.State);
+        }
+        finally { DeleteBestEffort(root); }
+    }
+
+    [Fact]
+    public async Task PostUrl_starts_the_checkout_even_when_a_later_step_of_the_save_fails()
+    {
+        var taskRepository = TempPath("project-url-checkout-order");
+        Directory.CreateDirectory(taskRepository);
+        var writer = new ControllableAtomicJsonFileWriter();
+        try
+        {
+            await using var baseFactory = BuildFactory(taskRepository);
+            await using var factory = baseFactory.WithWebHostBuilder(builder =>
+                builder.ConfigureTestServices(services =>
+                    services.AddSingleton(sp => new ClientIdentityStore(
+                        sp.GetRequiredService<IConfiguration>(),
+                        NullLogger<ClientIdentityStore>.Instance, writer))));
+            using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+            var project = await CreateProject(client, "Url Before Failure", "UBF");
+            var identities = factory.Services.GetRequiredService<ClientIdentityStore>();
+            var host = identities.Register(new RegisterClientRequest { DisplayName = "url-host", Kind = ClientIdentityKinds.Service });
+            identities.SetRunnerProjectPreflight(host.Id, new RunnerProjectPreflight
+            {
+                ProjectId = project.Id, ProjectName = project.DisplayName, Status = "ready", CheckedAt = DateTime.UnixEpoch,
+            });
+            writer.ShouldFail = (path, _) => path.EndsWith(host.Id + ".json", StringComparison.OrdinalIgnoreCase);
+
+            HttpStatusCode? status = null;
+            var failure = await Record.ExceptionAsync(async () =>
+            {
+                using var response = await client.PostAsJsonAsync($"/api/projects/{project.Id}/urls",
+                    new { label = "repo", url = "https://example.test/ordered.git" });
+                status = response.StatusCode;
+            });
+
+            Assert.True(failure is not null || status == HttpStatusCode.InternalServerError, $"The save did not fail: {status}");
+            // The URL is stored, so a retry changes nothing; the checkout must already have been started.
+            Assert.Contains(factory.Services.GetRequiredService<ProjectServerCheckoutService>().Get(project.Id)!.State,
+                new[] { "running", "failed" });
+        }
+        finally
+        {
+            DeleteBestEffort(taskRepository);
+        }
+    }
+
+    [Fact]
+    public async Task PostProject_BranchWriteFailureRefusesRegistrationAndAllowsRetry()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        var writer = new ControllableAtomicJsonFileWriter();
+        try
+        {
+            await using var factory = BuildFactory(root, writer);
+            using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+            var settings = factory.Services.GetRequiredService<ProjectSettingsService>();
+            var request = new { displayName = "Branch retry", workspaceId = DefaultWorkspace.Id, integrationBranch = "develop" };
+            var path = Path.Combine(root, "project-settings.json");
+            var firstWrite = writer.WritesFor(path) + 1;
+            writer.ShouldFail = (file, number) => file == path && number == firstWrite;
+
+            using var failed = await client.PostAsJsonAsync("/api/projects", request);
+            Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+            Assert.Empty(factory.Services.GetRequiredService<ProjectRegistry>().List());
+            Assert.False(Directory.Exists(Path.Combine(root, "projects", "PROJ-001")));
+            Assert.Empty(settings.Get(request.displayName).IntegrationBranch);
+
+            writer.ShouldFail = null;
+            using var retry = await client.PostAsJsonAsync("/api/projects", request);
+            Assert.Equal(HttpStatusCode.Created, retry.StatusCode);
+            var reloaded = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, BuildConfiguration(root));
+            Assert.Equal("develop", reloaded.Get(request.displayName).IntegrationBranch);
+        }
+        finally { DeleteBestEffort(root); }
+    }
+
+    [Fact]
+    public async Task PostProject_ReusedNameAfterRenameKeepsBothProjectsIndependent()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            await using var factory = BuildFactory(root);
+            using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+            var original = await CreateProject(client, "  MÜNCHEN Nord  ", "MUN");
+            Assert.Equal("MÜNCHEN Nord", original.DisplayName);
+            var settings = factory.Services.GetRequiredService<ProjectSettingsService>();
+            settings.SetIntegrationBranch(original.DisplayName, "stable");
+            using var renamed = await client.PutAsJsonAsync($"/api/projects/{original.Id}", new { displayName = "Süd Team" });
+            renamed.EnsureSuccessStatusCode();
+
+            using var reused = await client.PostAsJsonAsync("/api/projects", new
+            {
+                displayName = "München Nord", shortCode = "MNO", workspaceId = DefaultWorkspace.Id,
+                integrationBranch = "develop",
+            });
+            Assert.Equal(HttpStatusCode.Created, reused.StatusCode);
+            Assert.Equal("stable", settings.Get("Süd Team").IntegrationBranch);
+            Assert.Equal("develop", settings.Get("MÜNCHEN Nord").IntegrationBranch);
+            var reloaded = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, BuildConfiguration(root));
+            Assert.Equal("stable", reloaded.Get("Süd Team").IntegrationBranch);
+            Assert.Equal("develop", reloaded.Get("München Nord").IntegrationBranch);
+        }
+        finally { DeleteBestEffort(root); }
+    }
+
+    [Fact]
+    public async Task PostProject_UnreadableSettingsLeaveNoStorageBeforeRetry()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            await using var factory = BuildFactory(root);
+            using var scope = factory.Services.CreateScope();
+            var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, BuildConfiguration(root));
+            var creation = ActivatorUtilities.CreateInstance<ProjectCreationService>(scope.ServiceProvider, settings);
+            var path = Path.Combine(root, "project-settings.json");
+            File.WriteAllText(path, "{");
+            var request = new RegistryCreateProjectRequest { DisplayName = "Retry load", WorkspaceId = DefaultWorkspace.Id };
+
+            var failed = await creation.CreateAsync(request, null, CancellationToken.None);
+            Assert.Equal(500, Assert.IsAssignableFrom<Microsoft.AspNetCore.Http.IStatusCodeHttpResult>(failed).StatusCode);
+            Assert.False(Directory.Exists(Path.Combine(root, "projects", "PROJ-001")));
+            Assert.Empty(factory.Services.GetRequiredService<ProjectRegistry>().List());
+
+            File.WriteAllText(path, "{}");
+            var retry = await creation.CreateAsync(request, null, CancellationToken.None);
+            Assert.Equal(201, Assert.IsAssignableFrom<Microsoft.AspNetCore.Http.IStatusCodeHttpResult>(retry).StatusCode);
+        }
+        finally { DeleteBestEffort(root); }
+    }
+
+    [Fact]
+    public async Task PostProject_MissingOrEmptyFolderIsRejectedBeforeAllocatingProjectStorage()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            await using var factory = BuildFactory(root);
+            using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+            var repositoryPath = Path.Combine(root, "empty");
+            var request = new { displayName = "Local folder", workspaceId = DefaultWorkspace.Id, repositoryPath };
+
+            using var missing = await client.PostAsJsonAsync("/api/projects", request);
+            Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+            Directory.CreateDirectory(repositoryPath);
+            using var empty = await client.PostAsJsonAsync("/api/projects", request);
+            Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
+            Assert.Empty(factory.Services.GetRequiredService<ProjectRegistry>().List());
+            Assert.Equal("PROJ-001", (await CreateProject(client, request.displayName, "LOC")).Id);
+        }
+        finally { DeleteBestEffort(root); }
+    }
+
+    [Fact]
     public async Task PostProject_AppendPersistFailure_RemovesFreshCentralStoreFolder()
     {
         var taskRepository = TempPath("project-basics-create-cleanup");
@@ -649,10 +1205,16 @@ public sealed class ProjectBasicsEndpointsTests
                 displayName = "Create Must Roll Back",
                 shortCode = "CMR",
                 workspaceId = DefaultWorkspace.Id,
+                integrationBranch = "develop",
             });
 
             Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
             Assert.False(Directory.Exists(Path.Combine(taskRepository, "projects", "PROJ-001")));
+            // Both settings are stored by name: a later project of this name must not inherit them.
+            Assert.True(string.IsNullOrEmpty(factory.Services.GetRequiredService<ProjectSettingsService>()
+                .Get("Create Must Roll Back").IntegrationBranch));
+            Assert.Equal("off", factory.Services.GetRequiredService<AgentStudio.Deploy.DeployStore>()
+                .ReadSettings("Create Must Roll Back").QuickChanges);
             Assert.Empty(await client.GetFromJsonAsync<List<ProjectSummary>>("/api/projects") ?? []);
             Assert.Empty(new ProjectRegistry(
                 BuildConfiguration(taskRepository), NullLogger<ProjectRegistry>.Instance).List());
@@ -709,11 +1271,12 @@ public sealed class ProjectBasicsEndpointsTests
 
     private static WebApplicationFactory<Program> BuildFactory(
         string taskRepository,
-        IAtomicJsonFileWriter? writer = null) =>
+        IAtomicJsonFileWriter? writer = null, bool guardProbe = false) =>
         new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Test");
+                if (!guardProbe) builder.UseMissingLocalOrigin();
                 builder.ConfigureAppConfiguration((_, config) =>
                     config.AddInMemoryCollection(new Dictionary<string, string?>
                     {

@@ -219,6 +219,10 @@ public sealed record PipelineExecutionRecord
 
 public sealed record PipelineStepExecution
 {
+    /// <summary>Publication refusal status when the push verdict represents a catalog wait.</summary>
+    public string? RuntimeCompatibilityStatus { get; init; }
+    /// <summary>Consecutive deferred publication failures with a missing runtime catalog.</summary>
+    public int? MissingRuntimeCatalogAttempts { get; init; }
     /// <summary>Exact integration commit released by this merge step for a deferred push.</summary>
     public string? ApprovedIntegrationSha { get; init; }
     /// <summary>Executed gate or reused verdict; null for other steps and legacy rows.</summary>

@@ -1,0 +1,44 @@
+<article class="tile" data-testid="bench-tile" [attr.data-run]="run().id" [attr.data-compared]="compared() ? 'true' : null"
+         [attr.aria-label]="run().variant.id + ' run ' + shortId()">
+  <header class="tile__head">
+    <div class="tile__name">
+      <h3 class="tile__variant" data-testid="bench-tile-variant">{{ run().variant.id }}</h3>
+      <span class="tile__id" data-testid="bench-tile-id">{{ shortId() }}</span>
+    </div>
+    <app-status-indicator [tone]="stateTone()" [label]="stateLabel()" testId="bench-tile-state" />
+  </header>
+
+  <div class="tile__shots" data-testid="bench-tile-shots" [attr.data-phase]="shownPhase()" [attr.data-view]="view()">
+    @for (shot of shots(); track shot.width) {
+      <figure class="shot" [class.shot--phone]="shot.width === 390" data-testid="bench-tile-shot" [attr.data-width]="shot.width">
+        <img class="shot__image" [src]="shot.url" [alt]="shot.alt" loading="lazy">
+        @if (view() !== 'latest') { <figcaption class="shot__caption">{{ shot.width }} px</figcaption> }
+      </figure>
+    } @empty {
+      <p class="tile__no-shot" data-testid="bench-tile-no-shot">No screenshot yet. The first one follows the G1 check.</p>
+    }
+  </div>
+  @if (view() === 'latest' && shownPhase(); as phase) {
+    <p class="tile__caption" data-testid="bench-tile-latest">Latest: {{ phase }} at 1400 px</p>
+  }
+
+  <app-segmented-control class="tile__phases" [options]="phaseOptions()" [value]="view()" ariaLabel="Phase screenshots"
+                         (valueChange)="view.set($event)" />
+
+  <app-bench-check-lights [lights]="lights()" />
+
+  <dl class="tile__metrics">
+    <div class="tile__metric"><dt class="studio-metric__label">Tokens</dt><dd data-testid="bench-tile-tokens">{{ tokens(totals().tokens) }}</dd></div>
+    <div class="tile__metric"><dt class="studio-metric__label">Cost</dt><dd data-testid="bench-tile-cost">{{ cost(totals().costUsd) }}</dd></div>
+    <div class="tile__metric"><dt class="studio-metric__label">Time</dt><dd data-testid="bench-tile-time">{{ duration(totals().seconds) }}</dd></div>
+    <div class="tile__metric"><dt class="studio-metric__label">Interventions</dt><dd data-testid="bench-tile-interventions">{{ totals().interventions }}</dd></div>
+  </dl>
+
+  <footer class="tile__foot">
+    <span class="tile__checks" data-testid="bench-tile-checks">{{ totals().passedChecks }} of {{ totals().checks }} checks passed</span>
+    <button type="button" class="tile__compare" data-testid="bench-tile-compare" role="switch" [attr.aria-checked]="compared()"
+            (click)="compareToggle.emit(run().id)">
+      {{ compared() ? 'In comparison' : 'Compare' }}
+    </button>
+  </footer>
+</article>

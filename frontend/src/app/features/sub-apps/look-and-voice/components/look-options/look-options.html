@@ -1,0 +1,9 @@
+<div class="options" role="radiogroup" [attr.aria-label]="label()" [attr.data-testid]="group()">
+  @for (option of options(); track option.key; let index = $index) {
+    <label class="option">
+      <input type="radio" [name]="group()" [attr.aria-label]="option.label" [attr.data-testid]="group() + '-' + (index + 1)"
+             [checked]="option.key === chosen()" (change)="optionChosen.emit(option.value)" />
+      <img [src]="option.image" alt="" />
+    </label>
+  }
+</div>

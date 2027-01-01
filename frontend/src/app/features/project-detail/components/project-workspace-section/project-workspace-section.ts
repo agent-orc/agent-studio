@@ -1,4 +1,6 @@
 import { ChangeDetectionStrategy, Component, OnInit, computed, effect, inject, input, signal } from '@angular/core';
+import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { FormsModule } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
 import { forkJoin, of } from 'rxjs';
@@ -6,7 +8,8 @@ import { catchError, map } from 'rxjs/operators';
 import { TaskService } from '../../../../services/task.service';
 import { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service';
 // Service-only direct import avoids the Project Hub <-> shell component cycle.
-import { WorkspaceManagerService } from '../../../shell/state/workspace-manager.service';
+import { WorkspaceManagerService } from '../../../../core/workspace/workspace-manager.service';
+import { serverErrorMessage } from '../../../../utils/server-error-message';
 import type { TaskInfo, WatchPathEntry } from '../../../../models/task.model';
 import { TooltipDirective } from 'coding-agent-chat/shared';
 
@@ -19,7 +22,7 @@ import { TooltipDirective } from 'coding-agent-chat/shared';
 @Component({
   selector: 'app-project-workspace-section',
   standalone: true,
-  imports: [FormsModule, TooltipDirective],
+  imports: [SettingGroupComponent, SettingRowComponent, FormsModule, TooltipDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-workspace-section.html',
   styleUrl: './project-workspace-section.scss',
@@ -122,17 +125,20 @@ export class ProjectWorkspaceSectionComponent implements OnInit {
 
     const calls = jobs.map(j =>
       this.jobService.changeProject(j.id, target, j.watchPath).pipe(
-        map(() => ({ ok: true as const })),
-        catchError(() => of({ ok: false as const })),
+        map(() => null),
+        catchError((err: unknown) => of(this.refusalLine(j, err))),
       ),
     );
 
     forkJoin(calls).subscribe({
       next: (results) => {
         this.saving.set(false);
-        const failures = results.filter(r => !r.ok).length;
-        if (failures > 0) {
-          this.errorMsg.set(`Failed to move ${failures} of ${results.length} job${results.length === 1 ? '' : 's'}.`);
+        const refused = results.filter(line => line !== null);
+        if (refused.length > 0) {
+          this.errorMsg.set([
+            `Failed to move ${refused.length} of ${results.length} job${results.length === 1 ? '' : 's'}.`,
+            ...refused,
+          ].join('\n'));
         } else {
           this.errorMsg.set(null);
           this.draft.set('');
@@ -144,6 +150,13 @@ export class ProjectWorkspaceSectionComponent implements OnInit {
         this.errorMsg.set('Move failed; the workspace was not changed.');
       },
     });
+  }
+
+  /** One line per refused card. The live-run message already starts with the key. */
+  private refusalLine(job: TaskInfo, err: unknown): string {
+    const key = job.key || job.id;
+    const message = serverErrorMessage(err, 'Failed to change project');
+    return message.startsWith(`${key} `) ? message : `${key}: ${message}`;
   }
 
   /** True when the current project workspace is empty and so eligible

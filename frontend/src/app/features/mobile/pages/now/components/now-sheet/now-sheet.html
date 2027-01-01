@@ -1,0 +1,12 @@
+<app-mobile-sheet [label]="card().title" [(open)]="open">
+  <div class="now-sheet" data-testid="mobile-now-sheet">
+    <div>
+      <h2 class="now-sheet__title">{{ card().title }}</h2>
+      <p class="m-meta">{{ card().project }} · {{ card().key }}</p>
+    </div>
+    <p data-testid="mobile-now-summary">{{ card().summary ?? 'This card has no short version yet.' }}</p>
+    <app-mobile-steps data-testid="mobile-now-steps" [steps]="steps()" />
+    <a class="btn btn--primary now-sheet__link" [href]="cardPage()" data-testid="mobile-now-open-page" (click)="openCardPage($event)">Open the card</a>
+    <a class="btn now-sheet__link" [href]="address()" data-testid="mobile-now-open-card" (click)="openFullStudio($event)">Open in the full Studio</a>
+  </div>
+</app-mobile-sheet>

@@ -362,6 +362,7 @@ export interface BranchRetentionWindows {
   salvageDays: number;
   quarantineDays: number;
   abandonedDays: number;
+  resultDays: number;
 }
 
 /** One sweep run. Mirrors backend `BranchSweepReport`. */

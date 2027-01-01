@@ -1,0 +1,10 @@
+@let value = content();
+@if (value.state === 'loading') {
+  <p class="hip__status" data-testid="hover-inspector-loading">Loading details</p>
+} @else if (value.state === 'empty') {
+  <p class="hip__status" data-testid="hover-inspector-empty">{{ value.message }}</p>
+} @else if (usage(); as u) {
+  <app-usage-inspector-panel [breakdown]="u.breakdown" [median]="u.median" [analysisHref]="u.analysisHref" />
+} @else if (decision(); as d) {
+  <app-decision-inspector-panel [view]="d.view" [cost]="d.cost" [costLoading]="d.costLoading" />
+}

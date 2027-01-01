@@ -1,0 +1,86 @@
+@use '../../../../../styles/mixins' as m;
+@include m.action-buttons;
+
+// UI-1 (UI-D1): the report takes about two thirds of the width, the rail the
+// rest; reading mode gives the report the full width. The workspace sizes to
+// the viewport, so the report scrolls inside and never in a short fixed frame.
+// Flat bordered surface, no left bar (R1), tokens only (R5).
+:host { display: block; min-width: 0; container: dossier-workspace / inline-size; }
+
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius-sm);
+  background: var(--studio-bg-surface);
+  overflow: hidden;
+}
+
+.workspace__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-1) var(--studio-spacing-3);
+  border-bottom: 1px solid var(--studio-border);
+  background: var(--studio-bg-elevated);
+  font-size: var(--studio-compat-type-13);
+}
+.workspace__path {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--studio-fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--studio-compat-type-10);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspace__error {
+  margin: var(--studio-spacing-0);
+  padding: var(--studio-spacing-1) var(--studio-spacing-3);
+  border-bottom: 1px solid var(--studio-border);
+  color: var(--studio-error);
+  overflow-wrap: anywhere;
+}
+
+.workspace__body {
+  display: grid;
+  grid-template-columns: minmax(0, 68fr) minmax(16rem, 32fr);
+  height: clamp(480px, calc(100dvh - 180px), 1600px);
+  min-height: 0;
+}
+.workspace--reading .workspace__body { grid-template-columns: minmax(0, 1fr); }
+
+.workspace__report { min-width: 0; min-height: 0; background: Canvas; }
+
+.workspace__rail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--studio-border);
+  background: var(--studio-bg-surface);
+}
+.workspace__rail[hidden] { display: none; }
+.workspace__tabs { display: block; flex: none; padding: var(--studio-spacing-1) var(--studio-spacing-3) var(--studio-spacing-0); border-bottom: 1px solid var(--studio-border); }
+.workspace__panel { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+.workspace__pane { flex: 1 1 auto; min-height: 0; }
+.workspace__pane[hidden] { display: none; }
+.workspace__pane--comments { overflow-y: auto; overscroll-behavior: contain; }
+
+// Narrow: the report first at most of the viewport height, the rail below it at its own height.
+@container dossier-workspace (max-width: 720px) {
+  .workspace__body {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+  .workspace__report { height: min(78dvh, 900px); }
+  .workspace__rail { border-top: 1px solid var(--studio-border); border-left: 0; }
+  .workspace__pane--comments { overflow-y: visible; }
+}
+
+@media (max-width: 600px) {
+  .workspace__bar { padding: var(--studio-spacing-1) var(--studio-spacing-2); }
+}

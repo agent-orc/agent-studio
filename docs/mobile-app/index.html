@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en" data-studio-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Agent Studio on the phone</title>
+<style>
+:root{--bg:#f8f8f9;--surface:#fff;--elevated:#f3f4f6;--strong:#111827;--fg:#2c3444;--muted:#5e687a;--border:#e4e6ec;--accent:#b65f44;--on-accent:#fff;--accent-soft:#f8ece7;--danger:#c6362b;--warning:#b05c0d;--warning-soft:#fdf3e7;--success:#1d7a46;--shadow:0 1px 2px rgba(15,23,42,.05),0 4px 16px rgba(15,23,42,.05);
+--m-title:28px;--m-heading:20px;--m-card:17px;--m-body:16px;--m-small:14px;--m-micro:12px;--r:12px;--tap:48px}
+[data-studio-theme=dark]{--bg:#0f0f1a;--surface:#181825;--elevated:#1e1e2e;--strong:#f1f5f9;--fg:#cdd6f4;--muted:#9aa3bd;--border:#2a2b3d;--accent:#e08263;--on-accent:#11111b;--accent-soft:#2e2027;--danger:#f38ba8;--warning:#fab387;--warning-soft:#2c2430;--success:#a6e3a1;--shadow:none}
+*{box-sizing:border-box;margin:0}
+body{font:400 var(--m-body)/1.5 Inter,system-ui,sans-serif;background:var(--elevated);color:var(--fg);-webkit-font-smoothing:antialiased}
+/* design document */
+.doc{max-width:1180px;margin:0 auto;padding:40px 32px 8px;display:grid;gap:16px}
+.doc h1{font-size:32px;line-height:1.2;color:var(--strong);letter-spacing:-.02em}
+.doc h2{font-size:var(--m-heading);color:var(--strong);margin-top:8px}
+.doc p{max-width:72ch}
+.doc a{color:var(--accent)}
+.doc .pages{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px}
+.doc .pages section{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:16px;display:grid;gap:6px;align-content:start}
+.doc .pages h3{font-size:var(--m-card);color:var(--strong)}
+.doc .meta{font-size:var(--m-small);color:var(--muted)}
+.doc code{font-size:var(--m-small);overflow-wrap:anywhere}
+/* mockup */
+.stage{display:flex;flex-wrap:wrap;gap:32px;padding:32px;justify-content:center}
+.phone{width:390px;height:844px;background:var(--bg);border-radius:44px;overflow:hidden;position:relative;box-shadow:0 0 0 1px var(--border),0 24px 64px rgba(15,23,42,.18);display:flex;flex-direction:column}
+svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+/* shell */
+.m-page{flex:1;overflow:hidden;padding:56px 16px 24px;display:flex;flex-direction:column;gap:16px}
+.m-page>*{flex:none}
+.m-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.m-title{font-size:var(--m-title);line-height:1.2;font-weight:700;letter-spacing:-.02em;color:var(--strong)}
+.m-lead{color:var(--muted);margin-top:4px}
+.m-icon-button{width:var(--tap);height:var(--tap);margin:-8px;border:0;background:none;color:var(--muted);display:grid;place-items:center}
+.m-tabs{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;padding:6px 8px 28px;border-top:1px solid var(--border);background:var(--surface)}
+.m-tab{min-height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--muted);font-size:var(--m-micro);font-weight:500;position:relative}
+.m-tab.on{color:var(--accent);font-weight:600}
+.m-badge{position:absolute;top:2px;left:calc(50% + 6px);min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:var(--on-accent);font-size:11px;line-height:18px;text-align:center;font-weight:600}
+/* kit */
+.m-segments{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--elevated);border-radius:10px;padding:3px}
+.m-segments span{min-height:42px;display:grid;place-items:center;border-radius:8px;font-size:var(--m-small);font-weight:500;color:var(--muted)}
+.m-segments .on{background:var(--surface);color:var(--strong);font-weight:600;box-shadow:var(--shadow)}
+.m-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:16px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:8px}
+.m-card--accent{background:var(--accent-soft);border-color:transparent;box-shadow:none}
+.m-card--warning{background:var(--warning-soft);border-color:transparent;box-shadow:none}
+.m-meta{font-size:var(--m-small);color:var(--muted);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.m-card h2,.m-row h3{font-size:var(--m-card);line-height:1.35;font-weight:600;color:var(--strong);letter-spacing:-.01em}
+.m-clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.m-hint{display:flex;gap:6px;align-items:center;font-size:var(--m-small);font-weight:500;color:var(--success)}
+.m-hint svg,.m-meta svg{width:18px;height:18px}
+.m-button{min-height:var(--tap);border-radius:10px;border:1px solid var(--border);background:var(--surface);color:var(--strong);font:inherit;font-weight:600;padding:0 20px;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.m-button--primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.m-button--quiet{background:none;border-color:transparent;color:var(--muted)}
+.m-section{font-size:var(--m-small);font-weight:600;color:var(--muted);margin-top:8px}
+.m-list{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);box-shadow:var(--shadow);overflow:hidden}
+.m-row{display:flex;gap:12px;align-items:center;padding:12px 16px;min-height:64px}
+.m-row+.m-row{border-top:1px solid var(--border)}
+.m-row>div{flex:1;min-width:0}
+.m-row p{font-size:var(--m-small);color:var(--muted);line-height:1.4}
+.m-avatar{width:40px;height:40px;border-radius:50%;background:var(--elevated);color:var(--strong);display:grid;place-items:center;font-weight:600;font-size:var(--m-small);flex:none}
+.m-dot{width:8px;height:8px;border-radius:50%;background:var(--success);flex:none}
+.m-dot--warning{background:var(--warning)}.m-dot--quiet{background:var(--muted)}
+.m-bar{height:6px;border-radius:3px;background:var(--elevated);overflow:hidden}
+.m-bar i{display:block;height:100%;border-radius:3px;background:var(--accent)}
+.m-steps{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:4px}
+.m-steps i{height:4px;border-radius:2px;background:var(--border)}
+.m-steps i.done{background:var(--accent)}
+/* decision */
+.m-top{display:grid;grid-template-columns:var(--tap) 1fr var(--tap);align-items:center;text-align:center;font-size:var(--m-small);font-weight:600;color:var(--muted);margin:-8px -8px 0}
+.m-question{font-size:24px;line-height:1.25;font-weight:700;letter-spacing:-.02em;color:var(--strong)}
+.m-option{border:1px solid var(--border);border-radius:var(--r);background:var(--surface);padding:14px 16px;display:grid;grid-template-columns:24px 1fr;gap:2px 12px;min-height:64px}
+.m-option b{color:var(--strong);font-weight:600}
+.m-option p{grid-column:2;font-size:var(--m-small);color:var(--muted);line-height:1.4}
+.m-option em{font-style:normal;font-weight:600;color:var(--success)}
+.m-option .ring{width:22px;height:22px;border-radius:50%;border:2px solid var(--border);margin-top:1px}
+.m-option.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.m-option.on .ring{border:7px solid var(--accent)}
+.m-actions{padding:12px 16px 32px;background:var(--surface);border-top:1px solid var(--border);display:grid;gap:4px}
+/* reader */
+.m-search{min-height:var(--tap);border-radius:10px;background:var(--elevated);color:var(--muted);display:flex;align-items:center;gap:8px;padding:0 12px}
+.m-article{display:flex;flex-direction:column;gap:14px;font-size:17px;line-height:1.6}
+.m-article h1{font-size:26px;line-height:1.2;letter-spacing:-.02em;color:var(--strong)}
+.m-article h2{font-size:var(--m-heading);line-height:1.3;color:var(--strong);margin-top:6px}
+/* now */
+.m-tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.m-tile{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:12px;font-size:var(--m-small);color:var(--muted);line-height:1.3}
+.m-tile b{display:block;font-size:28px;line-height:1.15;color:var(--strong);font-weight:700;letter-spacing:-.02em}
+.m-days{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;align-items:end;height:72px}
+.m-days i{background:var(--border);border-radius:4px 4px 0 0;display:block}
+.m-days i.on{background:var(--accent)}
+.m-daynames{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;font-size:var(--m-micro);color:var(--muted);text-align:center}
+.m-hello-line{display:flex;align-items:center;gap:12px;color:var(--muted);min-height:44px}
+.m-face{width:44px;height:44px;border-radius:50%;flex:none;display:block;overflow:hidden;background:var(--elevated)}
+.m-face--chat{width:32px;height:32px;display:grid;place-items:center;color:var(--muted)}.m-face--chat svg{width:18px;height:18px}
+.m-end-cell{display:flex;align-items:center;justify-self:end;margin:-8px}.m-hello-line .m-end-cell{margin-left:auto}.m-end-cell .m-icon-button{margin:0}
+.m-head .m-end-cell{align-self:flex-start}
+.m-usage{min-width:var(--tap);height:var(--tap);padding:0;border:0;background:none;display:grid;place-items:center}
+.m-usage span{display:flex;align-items:center;gap:4px}.m-usage b{color:var(--warning);font-size:var(--m-small)}
+.m-ring{width:14px;height:14px;stroke-width:2.5;stroke:var(--border)}.m-ring circle+circle{stroke:var(--muted);stroke-linecap:butt}.m-ring.high circle+circle{stroke:var(--warning)}
+.m-top--main{grid-template-columns:96px 1fr 96px}.m-top--main .m-end-cell{margin:0}
+.m-need{gap:0;padding:4px 16px 16px;border-color:var(--accent)}.m-need .m-button{margin-top:8px}
+.m-needrow{display:flex;gap:12px;align-items:center;padding:14px 0;min-height:64px}.m-needrow+.m-needrow{border-top:1px solid var(--border)}.m-needrow>div{flex:1;min-width:0}.m-needrow p{font-size:var(--m-small);line-height:1.45;color:var(--muted);margin-top:2px}
+.m-needrow>svg,.m-row>svg:last-child{width:20px;height:20px;color:var(--muted)}
+.m-link{min-height:var(--tap);display:inline-flex;align-items:center;align-self:flex-start;color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.m-row p.m-plain{font-size:var(--m-body);color:var(--fg)}.m-row--slim{min-height:52px}
+.m-sign{display:flex;gap:6px;align-items:center;font-size:var(--m-small);font-weight:500;color:var(--success)}.m-sign svg{width:16px;height:16px}.m-row p.m-sign{color:var(--success)}.m-sign.m-sign--warning,.m-row p.m-sign--warning{color:var(--warning)}.m-row p.m-sign--quiet{color:var(--muted)}
+.m-note{font-size:var(--m-small);color:var(--muted)}
+.m-scrim{position:absolute;inset:0;background:rgba(15,23,42,.35)}
+.m-sheet{position:absolute;inset:auto 0 0;background:var(--surface);border-radius:20px 20px 0 0;padding:12px 16px 40px;display:grid;gap:16px}
+.m-sheet>i{width:36px;height:4px;border-radius:2px;background:var(--border);justify-self:center}.m-sheet h2{font-size:var(--m-heading);color:var(--strong)}
+.m-provider h3{display:flex;justify-content:space-between;font-size:var(--m-card);color:var(--strong)}.m-provider p{font-size:var(--m-small);color:var(--muted)}
+.m-meter{position:relative;display:block;height:6px;border-radius:3px;background:var(--border);margin:8px 0}.m-meter i{display:block;height:100%;border-radius:3px;background:var(--accent)}.m-meter i.high{background:var(--warning)}.m-meter u{position:absolute;top:-3px;width:2px;height:12px;background:var(--strong)}
+.doc .table{overflow-x:auto}.doc table{border-collapse:collapse;width:100%;max-width:72ch}.doc th,.doc td{text-align:left;padding:8px 12px 8px 0;border-bottom:1px solid var(--border);vertical-align:top}.doc th{font-size:var(--m-small);color:var(--muted)}.doc td:first-child{white-space:nowrap}
+.doc--after{padding-top:0}.doc .replaced{border-left:3px solid var(--warning);padding-left:16px;display:grid;gap:8px}
+@media (max-width:480px){.doc{padding:24px 16px 8px}.stage{padding:16px 0}.phone{width:100%;border-radius:0}}
+</style>
+</head>
+<body>
+<main class="doc">
+ <h1>Agent Studio on the phone</h1>
+ <p>Opening the app on the phone answers one question at once: does anything need me today? The app has five pages with a navigation bar at the bottom: Today, Decide, Projects, Read and Team. The Owner chose this design on 28 December 2026. It replaces the <a href="#replaced">design with four pages</a>.</p>
+ <h2>The five pages</h2>
+ <div class="pages">
+  <section><h3>Today</h3><p>The start page. One sentence says whether you are needed. Below it: at most two questions that hold work, what has changed since your last visit on this device, your goals, and one line about Operations.</p><p class="meta">Address <code>#/m/today</code>, also <code>#/m</code> and <code>/m</code> · built by AGT-5588</p></section>
+  <section><h3>Decide</h3><p>One list of everything that waits for you, the most urgent first: due today, work waits for it, when you have time. "Start" goes through the five most important ones. You can answer in your own words or add a comment, and then you see what happens now.</p><p class="meta">Address <code>#/m/decide</code> · built by AGT-5395, changed by AGT-5592</p></section>
+  <section><h3>Projects</h3><p>The numbers of every project from building to feedback, one project, and one stage. The bar has five tabs since this page exists.</p><p class="meta">Built by AGT-5590 with the numbers of AGT-5589</p></section>
+  <section><h3>Read</h3><p>New documents, the one to continue with the time left, and the rest by kind. A document opens as an article in Short, Full or Contents form; questions inside it are answered at its end.</p><p class="meta">Address <code>#/m/read</code>, a document at <code>#/m/read/&lt;project&gt;/&lt;document&gt;</code> · built by AGT-5396</p></section>
+  <section><h3>Team</h3><p>Two tabs. People shows who works on what, with a face for each member. Goals shows whether the goals will be reached, the step each is at and who is responsible. A warning with the one action stands above both when the team stands still.</p><p class="meta">Address <code>#/m/team</code>, the goals at <code>#/m/team/goals</code> · built by AGT-5397, changed by AGT-5593</p></section>
+ </div>
+ <p><b>Operations</b> has no tab. It lies below Today at <code>#/m/now</code>, the address of the old page Now, and shows first the technology, then the work, then the days. A line of waiting cards is normal and gets no warning colour.</p>
+ <h2>The frame</h2>
+ <p>One scrolling page and the navigation bar with icon and label, a count on Decide, safe areas for notch and home bar, and touch targets of at least 48 px. The back button leads to the page you came from inside the app, at the same place. The menu "More" offers "Open the full Studio", the theme and "Sign out". The phone view loads no board and no live board connection, and the desktop does not change.</p>
+ <p>On a phone, upright or turned, the normal address of the Studio opens the phone view, and <code>/m</code> opens it on every device (AGT-5586). A link to one card or document still opens that thing. "Open the full Studio" holds for one browser tab.</p>
+ <p>Every main page shows one small ring per AI provider at the top right: how much of the week's tokens is used. When the use at the present pace ends above 100 percent, the ring gets the warning colour and an exclamation mark. A tap opens the details with the expected end "at this pace".</p>
+ <h2>Rules for every page</h2>
+ <p>Short sentences. No run ids, commit hashes, lane codes or raw Markdown; a card or document appears with its title. A state has a sign and a word, never only a colour. A number that nobody measures is shown as "Not measured". Each block loads on its own; one that fails says so and the others stay. Without a connection a page shows its last answer from this device and the time it is from.</p>
+ <h2>Cards of this design</h2>
+ <div class="table"><table><thead><tr><th>Card</th><th>Delivers</th></tr></thead><tbody><tr><td>AGT-5586</td><td>A phone always opens the phone view; short address <code>/m</code></td></tr><tr><td>AGT-5587</td><td>A card link opens a card page on the phone</td></tr><tr><td>AGT-5588</td><td>Five-page frame, start page Today, usage in the header</td></tr><tr><td>AGT-5589</td><td>Server: numbers of all projects from building to feedback</td></tr><tr><td>AGT-5590</td><td>Pages Projects, one project, one stage</td></tr><tr><td>AGT-5591</td><td>Pages for the servers</td></tr><tr><td>AGT-5592</td><td>Decide as one list, own answer, what happens next</td></tr><tr><td>AGT-5593</td><td>Team with faces, people and goals</td></tr><tr><td>AGT-5594</td><td>Daily update to listen to</td></tr><tr><td>AGT-5595</td><td>Talk to a member on the phone</td></tr><tr><td>AGT-5596</td><td>Concept: visitors and reports from users</td></tr></tbody></table></div>
+ <h2>Layouts of AGT-5588</h2>
+ <p>Example texts and invented numbers.</p>
+</main>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="i-decide" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/></symbol>
+<symbol id="i-read" viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 4 5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5Zm0 0v13"/></symbol>
+<symbol id="i-team" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 19c.6-3.4 2.9-5 6-5s5.400 1.600 6 5M15.500 5.200a3 3 0 0 1 0 5.700M17.500 14.300c2 .7 3.200 2.200 3.500 4.700"/></symbol>
+<symbol id="i-today" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.400 1.400M5.6 18.400 7 17M17 7l1.400-1.400"/></symbol>
+<symbol id="i-projects" viewBox="0 0 24 24"><path d="M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V5m-6 6 6-6 6 6"/></symbol>
+<symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></symbol>
+<symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 4 2.500 20h19zM12 10v4M12 17h.01"/></symbol>
+<symbol id="i-open" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></symbol>
+<symbol id="face-chief" viewBox="0 0 200 200"><g stroke="none"><rect width="200" height="200" fill="#cdd7f6"/><path d="M84 130H116V162C116 172 84 172 84 162Z" fill="#dba982"/><path d="M20 200C22 172 48 160 82 156L100 176L118 156C152 160 178 172 180 200Z" fill="#23305e"/><path d="M80 150H120V168C112 178 88 178 80 168Z" fill="#f4f1ea"/><path d="M80 157L70 176L94 200H100L84 168Z" fill="#1a2449"/><path d="M120 157L130 176L106 200H100L116 168Z" fill="#1a2449"/><ellipse cx="61" cy="98" rx="7" ry="11" fill="#f0c9a8"/><ellipse cx="139" cy="98" rx="7" ry="11" fill="#f0c9a8"/><path d="M62 84C62 54 78 42 100 42S138 54 138 84V104C138 130 120 146 100 146S62 130 62 104Z" fill="#f0c9a8"/><ellipse cx="84" cy="98" rx="4.2" ry="5" fill="#1f2433"/><ellipse cx="116" cy="98" rx="4.2" ry="5" fill="#1f2433"/><circle cx="85.6" cy="96.2" r="1.3" fill="#fff"/><circle cx="117.6" cy="96.2" r="1.3" fill="#fff"/><path d="M100 100C99 107 96 111 98 113C100 114.500 103 114 104 113" fill="none" stroke="#dba982" stroke-width="3" stroke-linecap="round"/><g fill="none" stroke-linecap="round" stroke-width="4"><path d="M76 84C80 81 87 81 91 83" stroke="#8f97a6"/><path d="M109 83C113 81 120 81 124 84" stroke="#8f97a6"/></g><path d="M86 124C93 131 107 131 114 124" fill="none" stroke="#8c3b3b" stroke-width="3.500" stroke-linecap="round"/><path d="M58 88C54 54 70 32 102 32C132 32 146 52 142 88C138 78 136 70 130 64C116 70 92 70 80 60C74 68 64 74 58 88Z" fill="#c3c8d2"/><path d="M80 60C88 50 104 46 118 48" fill="none" stroke="#a5acb9" stroke-width="3" stroke-linecap="round"/><g fill="none" stroke="#2c50d0" stroke-width="3.500"><circle cx="84" cy="98" r="13"/><circle cx="116" cy="98" r="13"/><path d="M97 97C99 95 101 95 103 97M71 96L62 93M129 96L138 93"/></g></g></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.500 4.500 4.500L19 7.500"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+<symbol id="i-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.500"/><path d="m16 16 4 4"/></symbol>
+<symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></symbol>
+<symbol id="i-text" viewBox="0 0 24 24"><path d="M3 18 8 6l5 12M4.700 14h6.600M15 18l3-7 3 7M16 15.800h4"/></symbol>
+</defs></svg>
+<div class="stage">
+
+<section class="phone" aria-label="Today, top"><div class="m-page">
+ <header class="m-hello-line"><svg class="m-face"><use href="#face-chief"/></svg><p>Good morning, Alex</p><div class="m-end-cell"><button class="m-usage" aria-label="Tokens this week: Claude 42 percent, Codex 71 percent, more than the week allows at this pace. Show details"><span><svg class="m-ring" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5"/><circle cx="7" cy="7" r="5.5" pathLength="100" stroke-dasharray="42 100" transform="rotate(-90 7 7)"/></svg><svg class="m-ring high" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5"/><circle cx="7" cy="7" r="5.5" pathLength="100" stroke-dasharray="71 100" transform="rotate(-90 7 7)"/></svg><b>!</b></span></button><button class="m-icon-button" aria-label="More"><svg><use href="#i-more"/></svg></button></div></header>
+ <div><h1 class="m-title">Two things need you today</h1><p class="m-lead">Everything else runs. 14 cards were finished since yesterday, 18:40.</p></div>
+ <section class="m-card m-need"><div class="m-needrow"><div><h2>When should the websites move?</h2><p>4 cards wait for it. Open for 2 days.</p></div><svg><use href="#i-next"/></svg></div><div class="m-needrow"><div><h2>May the team keep working?</h2><p>The permission ends tomorrow, 09:00. Then the team stops.</p></div><svg><use href="#i-next"/></svg></div><button class="m-button m-button--primary">Decide now</button></section>
+ <span class="m-link">16 other decisions can wait</span>
+ <p class="m-section">What has changed</p>
+ <div class="m-list"><div class="m-row"><span class="m-face m-face--chat"><svg><use href="#i-up"/></svg></span><div><p class="m-plain">Version 96 is live.</p></div><svg><use href="#i-next"/></svg></div><div class="m-row"><span class="m-face m-face--chat"><svg><use href="#i-doc"/></svg></span><div><p class="m-plain">Three new documents are ready.</p></div><svg><use href="#i-next"/></svg></div><div class="m-row"><span class="m-face m-face--chat"><svg><use href="#i-check"/></svg></span><div><p class="m-plain">A new version every day: 3 of 4 steps are finished.</p></div><svg><use href="#i-next"/></svg></div></div>
+ </div>
+ <nav class="m-tabs"><span class="m-tab on"><svg><use href="#i-today"/></svg>Today</span><span class="m-tab"><svg><use href="#i-decide"/></svg>Decide<b class="m-badge">18</b></span><span class="m-tab"><svg><use href="#i-projects"/></svg>Projects</span><span class="m-tab"><svg><use href="#i-read"/></svg>Read</span><span class="m-tab"><svg><use href="#i-team"/></svg>Team</span></nav>
+</section>
+
+<section class="phone" aria-label="Today, end"><div class="m-page">
+ <p class="m-section">What has changed</p>
+ <div class="m-list"><div class="m-row"><span class="m-face m-face--chat"><svg><use href="#i-up"/></svg></span><div><p class="m-plain">Version 96 is live.</p></div><svg><use href="#i-next"/></svg></div><div class="m-row"><span class="m-face m-face--chat"><svg><use href="#i-doc"/></svg></span><div><p class="m-plain">Three new documents are ready.</p></div><svg><use href="#i-next"/></svg></div><div class="m-row"><span class="m-face m-face--chat"><svg><use href="#i-check"/></svg></span><div><p class="m-plain">A new version every day: 3 of 4 steps are finished.</p></div><svg><use href="#i-next"/></svg></div></div>
+ <p class="m-section">Your goals: 2 of 3 on track</p>
+ <div class="m-list"><div class="m-row"><div><h3>A new version every day</h3><p class="m-sign"><svg><use href="#i-check"/></svg>On track</p><p>3 of 4 steps. Next: The check takes 20 minutes</p></div><svg><use href="#i-next"/></svg></div><div class="m-row"><div><h3>The websites run on the new server</h3><p class="m-sign m-sign--warning"><svg><use href="#i-warning"/></svg>Waits for you</p><p>3 of 4 steps. Next: Your date for the move</p></div><svg><use href="#i-next"/></svg></div><div class="m-row"><div><h3>Decide and read on the phone</h3><p class="m-sign"><svg><use href="#i-check"/></svg>On track</p><p>3 of 4 steps. Next: The last page</p></div><svg><use href="#i-next"/></svg></div></div>
+ <p class="m-section">Runs without you</p>
+ <div class="m-list"><div class="m-row"><div><h3 class="m-sign" style="font-size:var(--m-card);color:var(--success)"><svg><use href="#i-check"/></svg>Everything runs</h3><p>6 cards are in work. Version 96 is live.</p></div><svg><use href="#i-next"/></svg></div></div>
+ </div>
+ <nav class="m-tabs"><span class="m-tab on"><svg><use href="#i-today"/></svg>Today</span><span class="m-tab"><svg><use href="#i-decide"/></svg>Decide<b class="m-badge">18</b></span><span class="m-tab"><svg><use href="#i-projects"/></svg>Projects</span><span class="m-tab"><svg><use href="#i-read"/></svg>Read</span><span class="m-tab"><svg><use href="#i-team"/></svg>Team</span></nav>
+</section>
+
+<section class="phone" aria-label="The usage of the week"><div class="m-page">
+ <header class="m-hello-line"><svg class="m-face"><use href="#face-chief"/></svg><p>Good morning, Alex</p><div class="m-end-cell"><button class="m-usage" aria-label="Tokens this week: Claude 42 percent, Codex 71 percent, more than the week allows at this pace. Show details"><span><svg class="m-ring" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5"/><circle cx="7" cy="7" r="5.5" pathLength="100" stroke-dasharray="42 100" transform="rotate(-90 7 7)"/></svg><svg class="m-ring high" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5"/><circle cx="7" cy="7" r="5.5" pathLength="100" stroke-dasharray="71 100" transform="rotate(-90 7 7)"/></svg><b>!</b></span></button><button class="m-icon-button" aria-label="More"><svg><use href="#i-more"/></svg></button></div></header>
+ <div><h1 class="m-title">Two things need you today</h1><p class="m-lead">Everything else runs. 14 cards were finished since yesterday, 18:40.</p></div>
+ <section class="m-card m-need"><div class="m-needrow"><div><h2>When should the websites move?</h2><p>4 cards wait for it. Open for 2 days.</p></div><svg><use href="#i-next"/></svg></div><div class="m-needrow"><div><h2>May the team keep working?</h2><p>The permission ends tomorrow, 09:00. Then the team stops.</p></div><svg><use href="#i-next"/></svg></div><button class="m-button m-button--primary">Decide now</button></section>
+ <span class="m-link">16 other decisions can wait</span>
+ </div>
+ <nav class="m-tabs"><span class="m-tab on"><svg><use href="#i-today"/></svg>Today</span><span class="m-tab"><svg><use href="#i-decide"/></svg>Decide<b class="m-badge">18</b></span><span class="m-tab"><svg><use href="#i-projects"/></svg>Projects</span><span class="m-tab"><svg><use href="#i-read"/></svg>Read</span><span class="m-tab"><svg><use href="#i-team"/></svg>Team</span></nav>
+ <div class="m-scrim"></div><div class="m-sheet"><i></i><h2>Tokens this week</h2><section class="m-provider"><h3><span>Claude</span><span>42 percent used</span></h3><span class="m-meter"><i style="width:42%"></i><u style="left:57%"></u></span><p>57 percent of the week is over. At the end: 74 percent at this pace.</p><p>Starts again on Thursday, 09:00</p></section><section class="m-provider"><h3><span>Codex</span><span>71 percent used</span></h3><span class="m-meter"><i class="high" style="width:71%"></i><u style="left:50%"></u></span><p>50 percent of the week is over. At the end: 142 percent at this pace.</p><p class="m-sign m-sign--warning"><svg><use href="#i-warning"/></svg>More than the week allows at this pace</p><p>Starts again on Thursday, 21:00</p></section></div>
+</section>
+
+<section class="phone" aria-label="Operations, top"><div class="m-page">
+ <div class="m-top m-top--main"><button class="m-icon-button" aria-label="Back" style="margin:0"><svg><use href="#i-back"/></svg></button><span>Operations</span><div class="m-end-cell"><button class="m-usage" aria-label="Tokens this week: Claude 42 percent, Codex 71 percent, more than the week allows at this pace. Show details"><span><svg class="m-ring" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5"/><circle cx="7" cy="7" r="5.5" pathLength="100" stroke-dasharray="42 100" transform="rotate(-90 7 7)"/></svg><svg class="m-ring high" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5"/><circle cx="7" cy="7" r="5.5" pathLength="100" stroke-dasharray="71 100" transform="rotate(-90 7 7)"/></svg><b>!</b></span></button><button class="m-icon-button" aria-label="More"><svg><use href="#i-more"/></svg></button></div></div>
+ <div><h1 class="m-title">The technology works</h1><p class="m-meta">Updated just now.</p></div>
+ <div class="m-list"><div class="m-row m-row--slim"><div><h3>Websites</h3><p class="m-sign m-sign--quiet"><svg><use href="#i-open"/></svg>Not measured</p></div></div><div class="m-row m-row--slim"><div><h3>Studio</h3><p class="m-sign"><svg><use href="#i-check"/></svg>Version 96, live since today, 05:48</p></div></div><div class="m-row m-row--slim"><div><h3>Test server</h3><p class="m-sign m-sign--quiet"><svg><use href="#i-open"/></svg>Not measured</p></div></div><div class="m-row m-row--slim"><div><h3>Connection to the providers</h3><p class="m-sign"><svg><use href="#i-check"/></svg>Claude and Codex answer</p></div></div></div>
+ <p class="m-section">Work</p>
+ <div class="m-tiles"><div class="m-tile"><b>6</b>in work</div><div class="m-tile"><b>11</b>in line</div><div class="m-tile"><b>14</b>finished today</div></div>
+ <p class="m-note">A line is normal. 7 of the 11 cards wait for a decision from you, the others for a free place.</p>
+ </div>
+
+</section>
+
+<section class="phone" aria-label="Operations, end"><div class="m-page">
+ <div class="m-list"><div class="m-row"><div><h3>Releases appear under Needs you</h3><div class="m-steps" style="margin:8px 0"><i class="done"></i><i></i><i></i><i></i></div><p>Coding for 24 minutes</p></div></div><div class="m-row"><div><h3>Members answer in the chat</h3><div class="m-steps" style="margin:8px 0"><i class="done"></i><i class="done"></i><i></i><i></i></div><p>Review for 6 minutes</p></div></div><div class="m-row"><div><h3>Night tests are green again</h3><div class="m-steps" style="margin:8px 0"><i class="done"></i><i class="done"></i><i class="done"></i><i></i></div><p>Merge for 3 minutes</p></div></div></div>
+ <article class="m-card"><p class="m-meta">Finished cards, last 7 days</p><p class="m-lead" style="margin:0"><b style="font-size:var(--m-title);color:var(--strong)">14</b> today</p><div class="m-days"><i style="height:52%"></i><i style="height:74%"></i><i style="height:38%"></i><i style="height:100%"></i><i style="height:61%"></i><i style="height:24%"></i><i class="on" style="height:44%"></i></div><div class="m-daynames"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Today</span></div></article>
+ </div>
+
+</section>
+</div>
+<div class="doc doc--after"><p>AGT-5591 brings the numbers for the websites and the test server. Until then both rows say "Not measured".</p>
+ <h2>Layouts of the other pages</h2>
+ <p>Read and Team keep these layouts until their cards change them: AGT-5593 for Team. The rings beside "More" are not drawn here.</p></div>
+<div class="stage">
+
+<section class="phone" aria-label="Decide, list"><div class="m-page">
+ <header class="m-head"><div><h1 class="m-title">Decide</h1><p class="m-lead">Two due today, work waits for 2 more. The rest can wait.</p></div><button class="m-icon-button" aria-label="More"><svg><use href="#i-more"/></svg></button></header>
+ <article class="m-card m-card--accent"><h2>The 5 most important ones</h2><p class="m-meta">About 3 minutes. You can stop at any time.</p><button class="m-button m-button--primary">Start</button></article>
+ <p class="m-section">Due today</p>
+ <article class="m-card"><p class="m-meta">Question · 4 cards wait for it</p><h2>When should the websites move?</h2><p>Today. The question asks for an answer by then.</p></article>
+ <article class="m-card"><p class="m-meta">Permission · Without it the team stops</p><h2>May the team keep working?</h2><p>Until tomorrow, 09:00. Then the permission of the team ends.</p></article>
+ <p class="m-section">Work waits for it</p>
+ <div class="m-list"><div class="m-row"><div><h3>Should both servers form one cluster?</h3><p>Question · 2 cards wait for it</p></div><svg><use href="#i-next"/></svg></div><div class="m-row"><div><h3>Move the backups to the new disk</h3><p>Stuck · 1 card waits for it</p></div><svg><use href="#i-next"/></svg></div></div>
+ <p class="m-section">When you have time</p>
+ <div class="m-list"><div class="m-row"><div><h3>Who writes the report for a new version?</h3><p>Document · waiting 8 d</p></div><svg><use href="#i-next"/></svg></div><div class="m-row"><div><h3>57 finished results</h3><p>They wait for you to accept them.</p></div><svg><use href="#i-next"/></svg></div></div>
+ </div>
+ <nav class="m-tabs"><span class="m-tab"><svg><use href="#i-today"/></svg>Today</span><span class="m-tab on"><svg><use href="#i-decide"/></svg>Decide<b class="m-badge">18</b></span><span class="m-tab"><svg><use href="#i-projects"/></svg>Projects</span><span class="m-tab"><svg><use href="#i-read"/></svg>Read</span><span class="m-tab"><svg><use href="#i-team"/></svg>Team</span></nav>
+</section>
+
+<section class="phone" aria-label="Decide, one question"><div class="m-page">
+ <div class="m-top"><button class="m-icon-button" aria-label="Back" style="margin:0"><svg><use href="#i-back"/></svg></button><span>1 of 5</span><button class="m-icon-button" aria-label="More" style="margin:0"><svg><use href="#i-more"/></svg></button></div>
+ <div class="m-steps"><i class="done"></i><i></i><i></i><i></i><i></i></div>
+ <h1 class="m-question">Should both servers form one cluster?</h1>
+ <p>Websites and coding work share two servers. If one server fails, the other one takes over.</p>
+ <div class="m-list"><div class="m-row" style="min-height:48px"><p>Why you</p><div><p>Only the owner can decide this.</p></div></div><div class="m-row" style="min-height:48px"><p>Waits for it</p><div><h3>2 cards</h3></div></div></div>
+ <p><b>Sam recommends “Yes, with three nodes”.</b> One failed server does not stop the websites.</p>
+ <div class="m-option on"><span class="ring"></span><b>Yes, with three nodes</b><p><em>Recommended.</em> The websites move after a passed test.</p></div>
+ <div class="m-option"><span class="ring"></span><b>Not now</b><p>Both servers stay as they are.</p></div>
+ <div class="m-option"><span class="ring"></span><b>Something else</b><p>Say it in your own words.</p></div>
+ <div class="m-list"><div class="m-row" style="min-height:52px"><div><h3>Details and proof</h3></div><svg><use href="#i-next"/></svg></div></div>
+ </div>
+ <div class="m-actions"><button class="m-button m-button--primary">Choose “Yes, with three nodes”</button><button class="m-button m-button--quiet">Later</button></div>
+</section>
+
+<section class="phone" aria-label="Read, list"><div class="m-page">
+ <header class="m-head"><div><h1 class="m-title">Read</h1><p class="m-lead">3 new documents since yesterday.</p></div></header>
+ <div class="m-search"><svg><use href="#i-search"/></svg>Search documents</div>
+ <article class="m-card m-card--accent"><p class="m-meta">Continue reading</p><h2>Two servers, one cluster</h2><div class="m-bar"><i style="width:40%"></i></div><p class="m-meta">6 minutes left · 2 questions inside</p></article>
+ <p class="m-section">New</p>
+ <div class="m-list">
+  <div class="m-row"><div><h3>What changed in version 94</h3><p class="m-clamp">Quota is read on every host. The board opens faster.</p><p class="m-meta">Agent Studio · 3 min</p></div><svg><use href="#i-next"/></svg></div>
+  <div class="m-row"><div><h3>Team members in the chat</h3><p class="m-clamp">You can write to one member or hand a talk to a colleague.</p><p class="m-meta">Agent Studio · 5 min · 1 question</p></div><svg><use href="#i-next"/></svg></div>
+  <div class="m-row"><div><h3>Costs of the week</h3><p class="m-clamp">Claude is at 10 percent, Codex at 2 percent.</p><p class="m-meta">Report · 2 min</p></div><svg><use href="#i-next"/></svg></div>
+ </div>
+ <p class="m-section">Concepts</p>
+ <div class="m-list"><div class="m-row"><div><h3>One place for all decisions</h3><p>Agent Studio · 8 min</p></div><svg><use href="#i-next"/></svg></div></div>
+ </div>
+ <nav class="m-tabs"><span class="m-tab"><svg><use href="#i-today"/></svg>Today</span><span class="m-tab"><svg><use href="#i-decide"/></svg>Decide<b class="m-badge">18</b></span><span class="m-tab"><svg><use href="#i-projects"/></svg>Projects</span><span class="m-tab on"><svg><use href="#i-read"/></svg>Read</span><span class="m-tab"><svg><use href="#i-team"/></svg>Team</span></nav>
+</section>
+
+<section class="phone" aria-label="Read, one document"><div class="m-page">
+ <div class="m-top"><button class="m-icon-button" aria-label="Back" style="margin:0"><svg><use href="#i-back"/></svg></button><span>6 minutes left</span><button class="m-icon-button" aria-label="Text size" style="margin:0"><svg><use href="#i-text"/></svg></button></div>
+ <div class="m-bar" style="height:3px"><i style="width:40%"></i></div>
+ <div class="m-segments"><span class="on">Short</span><span>Full</span><span>Contents</span></div>
+ <article class="m-article"><h1>Two servers, one cluster</h1><p>Agent Studio runs on two rented servers. Both servers form one system. It decides where a program runs.</p><h2>What happens when a server fails</h2><p>The other server starts the websites again. This takes about two minutes. Coding work waits and continues later.</p></article>
+ <div class="m-card"><p class="m-meta">Question 1 of 2</p><h2>Should the switch happen by itself?</h2><div class="m-option on"><span class="ring"></span><b>First by command</b><p><em>Recommended.</em> Automatic after a passed test.</p></div><div class="m-option"><span class="ring"></span><b>At once by itself</b></div></div>
+ </div>
+ <div class="m-actions"><button class="m-button m-button--primary">Send 1 answer</button></div>
+</section>
+
+<section class="phone" aria-label="Team"><div class="m-page">
+ <header class="m-head"><div><h1 class="m-title">Team</h1><p class="m-lead">8 members work on 3 goals.</p></div></header>
+ <article class="m-card m-card--warning"><h2>The team stands still since 23 December</h2><p>The permission of the members ended after seven days. They start again after you renew it.</p><button class="m-button m-button--primary">Renew for 7 days</button></article>
+ <p class="m-section">Goals</p>
+ <article class="m-card"><p class="m-meta"><span class="m-dot"></span>On track</p><h2>A new version every day</h2><div class="m-steps"><i class="done"></i><i class="done"></i><i class="done"></i><i></i><i></i></div><p class="m-meta">3 of 5 steps. Next: the check takes 20 minutes</p></article>
+ <article class="m-card"><p class="m-meta"><span class="m-dot m-dot--warning"></span>Waits for you</p><h2>The websites run on the new server</h2><div class="m-steps"><i class="done"></i><i class="done"></i><i></i><i></i></div><p class="m-meta">2 of 4 steps. Next: the date of the move</p></article>
+ <p class="m-section">Members</p>
+ <div class="m-list"><div class="m-row"><span class="m-avatar">Q</span><div><h3>Quinn, product</h3><p>Orders the next cards. Today 07:00</p></div><span class="m-dot m-dot--quiet"></span></div><div class="m-row"><span class="m-avatar">J</span><div><h3>Jordan, quality</h3><p>Found 3 weak tests</p></div><span class="m-dot"></span></div></div>
+ </div>
+ <nav class="m-tabs"><span class="m-tab"><svg><use href="#i-today"/></svg>Today</span><span class="m-tab"><svg><use href="#i-decide"/></svg>Decide<b class="m-badge">18</b></span><span class="m-tab"><svg><use href="#i-projects"/></svg>Projects</span><span class="m-tab"><svg><use href="#i-read"/></svg>Read</span><span class="m-tab on"><svg><use href="#i-team"/></svg>Team</span></nav>
+</section>
+</div>
+<div class="doc doc--after" id="replaced"><h2>Replaced: the design with four pages</h2>
+ <div class="replaced"><p>Until 28 December 2026 the agreed design (AGT-5394 to AGT-5398) had the pages Decide, Read, Team and Now, and the app opened with Decide, also when nothing was urgent. Do not build from it any more.</p>
+ <p>Three things changed: Today is the start page, Now moved below Today as Operations and keeps its address, and the usage of the subscriptions moved from Now to the rings at the top of every main page.</p></div>
+ <h2>Building blocks</h2>
+ <p class="meta">In the Studio the shared building blocks replace the hand-drawn parts of this page: <code>app-status-indicator</code> for a state with its sign, <code>app-segmented-control</code> for the segments, <code>app-disclosure-marker</code> for text that opens in place, and the <code>btn</code>, <code>btn--primary</code> and <code>btn--ghost</code> button classes. The kit in <code>frontend/src/app/features/mobile/kit/</code> holds these classes mapped to the <code>--studio-*</code> tokens and the <code>--studio-mobile-*</code> text sizes, and <code>app-mobile-page</code>, <code>app-mobile-header-actions</code>, <code>app-mobile-usage</code>, <code>app-mobile-face</code>, <code>app-mobile-state</code> and <code>app-mobile-undo</code>. <code>app-mobile-face</code> shows the portrait of a role in 20, 32, 44 or 88 px, or the first letter of the name. The bottom sheet <code>app-mobile-sheet</code> lives in <code>frontend/src/app/components/mobile-sheet/</code>, because the project navigation of the Studio uses it too.</p></div>
+</body></html>

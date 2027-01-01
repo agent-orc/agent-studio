@@ -84,8 +84,15 @@ public class TaskFolderAccessIsolationTest
             ["backend/Features/TaskAccess/TaskAccessService.cs"] =
                 "TaskAccess implementation: the one place that constructs lane folder paths.",
 
+            ["backend/Features/Telemetry/Intake/TelemetryBatchJournal.cs"] =
+                "Cleans only collector upload staging directories below the telemetry store's pending folder.",
+            ["backend/Features/Telemetry/Storage/TelemetryDurability.cs"] =
+                "Publishes collector upload groups by renaming a staging directory inside the telemetry journal.",
+
             ["backend/Features/Magazine/MagazineStore.cs"] =
                 "Expires generated usage report directories under the separate .magazine store.",
+            ["backend/Features/Integration/WorkspaceArtifactPushQueue.cs"] =
+                "Deletes settled integration evidence inside the workspace push outbox, never task folders.",
 
             // Tier 2: current storage authority. TaskStateMachine is the
             // single owner of folder moves and deletes; TaskMutationService
@@ -128,6 +135,8 @@ public class TaskFolderAccessIsolationTest
             ["backend/Features/Gates/BatchGate/HostStorageRetention.Directory.cs"] =
                 "Removes inspected empty local-state directories through pinned parents, never task folders.",
 
+            ["backend/Features/TeamMembers/PresentationSamples/PresentationSamples.cs"] =
+                "AGT-5579: removes the empty temporary folder of one try, which the service created itself; never touches a job folder.",
             // One-shot Claude removes only its GUID-named scratch folder under the system temp root, never a job folder.
             ["backend/Features/Cli/Routing/OneShot/HostOneShotIsolation.cs"] =
                 "Deletes only a temporary one-shot folder under the system temp root, never a job folder.",
@@ -175,6 +184,10 @@ public class TaskFolderAccessIsolationTest
                 "Evicts only SHA-keyed host gate source caches under local application data, never task folders.",
             ["backend/Features/Gates/BuildTestGateRunner.cs"] =
                 "Deletes only disposable diagnostic clones and cache entries under the gate's temp roots, never task folders.",
+            ["backend/Features/Gates/QuickCheck/QuickCheckTransport.cs"] =
+                "AGT-5566: deletes the temporary folder with the source bundle of one short check; never a job folder.",
+            ["backend/Features/Gates/QuickCheck/QuickCheckOutputStore.cs"] =
+                "AGT-5566: publishes the output files of one short check inside its own run folder; never a job folder.",
             ["backend/Features/Gates/RemoteGateTransport.cs"] =
                 "Deletes only its generated GUID directory and sweeps abandoned GUID-named run folders under the fixed OS-temp transport root, never task storage.",
             ["backend/Features/Gates/GateHostCachePruner.cs"] =
@@ -229,6 +242,8 @@ public class TaskFolderAccessIsolationTest
             // never the task-storage tree.
             ["backend/Features/Git/GitService.cs"] =
                 "Wiki folder move/delete operate on the project repo docs/ tree, not task storage.",
+            ["backend/Features/Git/GitRepositoryReader.Probes.cs"] =
+                "Publishes and replaces SHA-addressed wiki snapshots under the temp directory, never task storage.",
             ["backend/Features/Git/StaleLocks/GitRefLockJanitor.cs"] =
                 "Deletes only stale Git worktree administration entries after ownership and age checks, never task storage.",
 
@@ -238,6 +253,12 @@ public class TaskFolderAccessIsolationTest
             // developer checkout.
             ["backend/Features/Git/IntegrationWorktreeProvider.cs"] =
                 "Deletes only the derived, Studio-owned integration worktree slot, never task storage.",
+            ["backend/Features/Projects/HostedGit/HostedGitRepository.cs"] =
+                "Atomically publishes and cleans a Studio-owned bare Git repository outside task storage.",
+            ["backend/Features/Projects/HostedGit/HostedGitEndpoints.cs"] =
+                "Atomically publishes and cleans the managed server checkout outside task storage.",
+            ["backend/Features/Registry/ProjectRepositoryAccess.cs"] =
+                "Deletes only its own temporary credential folder after a clone, never a task folder.",
             ["backend/Features/Registry/NetworkedRepositoryCheckout.cs"] =
                 "Deletes only the server-owned Git checkout beside projects, never a task folder.",
 
@@ -245,6 +266,16 @@ public class TaskFolderAccessIsolationTest
             // superseded SHA-addressed docs snapshots under the OS temp root.
             ["backend/Features/Docs/Wiki/Publication/WikiPublicationService.cs"] =
                 "Prunes superseded wiki snapshots under the OS temp snapshot root, never task storage.",
+
+            // CH-8: deleting a Draft Dossier (the chat Undo and studio-op doc delete)
+            // removes its own docs/<slug>/ folder inside one managed commit.
+            ["backend/Features/Docs/Dossier/DossierAuthoringService.cs"] =
+                "Deletes a Draft Dossier's own docs/<slug>/ folder in the project checkout, never task storage.",
+
+            // AGT-5259: a workspace skill version is staged beside its final folder and
+            // moved into place in one step; a failed upload deletes its own staging folder.
+            ["backend/Features/TeamMembers/SkillLibrary/WorkspaceSkillStore.cs"] =
+                "Moves and deletes its own staged skill package folders under .metadata/workspace-skills, never task storage.",
 
             // Tier 3 migration complete. All former MIGRATION TARGET
             // entries (ProjectRunner, StaleProgressArchiver,

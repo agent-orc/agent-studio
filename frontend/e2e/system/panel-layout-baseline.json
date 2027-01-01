@@ -1,0 +1,81 @@
+{
+  "work/goals@1280": [
+    "left edge"
+  ],
+  "work/goals@390": [
+    "left edge"
+  ],
+  "context/wiki@1280": [
+    "on canvas table#workspace-wiki-projects"
+  ],
+  "context/wiki@390": [
+    "on canvas table#workspace-wiki-projects"
+  ],
+  "context/instructions@1280": [
+    "on canvas table#instruction-table",
+    "left edge"
+  ],
+  "context/instructions@390": [
+    "on canvas table#instruction-table",
+    "left edge"
+  ],
+  "run/insights@1280": [
+    "on canvas table#workspace-journeys-projects"
+  ],
+  "run/insights@390": [
+    "on canvas table#workspace-journeys-projects",
+    "left edge"
+  ],
+  "administration/users@1280": [
+    "on canvas ul#What each level asks",
+    "on canvas ul#access-operator-catalogue",
+    "on canvas table#access-audit-entries",
+    "on canvas table#access-backup-entries"
+  ],
+  "administration/users@390": [
+    "on canvas ul#What each level asks",
+    "on canvas ul#access-operator-catalogue",
+    "on canvas table#access-audit-entries",
+    "on canvas table#access-backup-entries"
+  ],
+  "administration/installation@1280": [
+    "on canvas dl#Installation summary",
+    "on canvas table in installation-services",
+    "on canvas dl.installation__access under Operator access"
+  ],
+  "administration/installation@390": [
+    "on canvas dl#Installation summary",
+    "on canvas table in installation-services",
+    "on canvas dl.installation__access under Operator access"
+  ],
+  "administration/settings@1280": [
+    "left edge"
+  ],
+  "administration/settings@390": [
+    "left edge"
+  ],
+  "administration/style-system@1280": [
+    "on canvas dl.style-tokens under Semantic tokens",
+    "on canvas ul.style-examples under Normal",
+    "on canvas ul.style-examples under Normal, may wrap",
+    "on canvas ul.style-examples under Compact",
+    "on canvas ul.style-examples under Compact, may wrap",
+    "on canvas ul.style-examples under Document types",
+    "on canvas ul.style-examples under Version pins",
+    "on canvas ul#style-icons",
+    "on canvas table.style-audit under Hard rules audit (R1–R9)",
+    "left edge"
+  ],
+  "administration/style-system@390": [
+    "on canvas dl.style-tokens under Semantic tokens",
+    "on canvas ul.style-examples under Normal",
+    "on canvas ul.style-examples under Normal, may wrap",
+    "on canvas ul.style-examples under Compact",
+    "on canvas ul.style-examples under Compact, may wrap",
+    "on canvas ul.style-examples under Document types",
+    "on canvas ul.style-examples under Version pins",
+    "on canvas ul#style-icons",
+    "on canvas table.style-audit under Hard rules audit (R1–R9)",
+    "left edge"
+  ]
+}

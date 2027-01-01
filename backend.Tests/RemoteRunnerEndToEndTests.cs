@@ -16,6 +16,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
@@ -146,11 +147,13 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         IBuildTestGateRunner? gateRunner = null,
         Func<DateTime>? leaseNow = null,
         AgentStudio.Security.RunnerPrincipal? claimingRunner = null,
-        LeaseRace? leaseRace = null) =>
+        LeaseRace? leaseRace = null,
+        TimeProvider? shortVersionClock = null) =>
         new WebApplicationFactory<Program>()
             .WithWebHostBuilder(b =>
             {
                 b.UseEnvironment("Test");
+                b.WithoutAutomaticCheckout();
                 // These end-to-end runs exercise the product workers and the
                 // startup sweeps (watcher, runner, review evidence projection,
                 // journaled continuations), so they keep the production startup.
@@ -163,6 +166,8 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
                 {
                     var values = new Dictionary<string, string?>
                     {
+                        // A runner claim must not depend on the test host's installed CLIs or subscriptions.
+                        [AgentStudio.Cli.DemoQuotaSnapshots.ModeKey] = AgentStudio.Cli.DemoQuotaSnapshots.EmptyFixtureMode,
                         ["TaskRepository"] = _workspace,
                         ["WatchPaths:0:Name"] = primaryProjectName ?? ProjectName,
                         ["WatchPaths:0:Path"] = primaryWatchPath ?? _watchPath,
@@ -186,55 +191,62 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
                     }
                     cfg.AddInMemoryCollection(values);
                 });
-                if (writer is not null || summaryOneShot is not null || authorityNow is not null || leaseNow is not null
-                    || causeWaitReleaseFactory is not null || causeWaitMarkers is not null
-                    || clock is not null || gateRunner is not null || leaseRace is not null)
+                b.ConfigureTestServices(services =>
                 {
-                    b.ConfigureTestServices(services =>
+                    // Repeated claims must be independent of the host's live CLI credentials.
+                    services.RemoveAll<AgentStudio.Cli.IQuotaProbe>();
+                    // These tests count model calls. A test that wants the short
+                    // version worker passes the clock that paces it. A host started
+                    // with Startup:HostedServices=false never registers the worker.
+                    foreach (var worker in services.Where(service => service.ServiceType == typeof(IHostedService)
+                        && service.ImplementationType == typeof(AgentStudio.Tasks.CardShortVersionWorker)).ToArray())
+                        services.Remove(worker);
+                    if (shortVersionClock is not null)
+                        services.AddSingleton<IHostedService>(sp => ActivatorUtilities
+                            .CreateInstance<AgentStudio.Tasks.CardShortVersionWorker>(sp, shortVersionClock));
+                    if (leaseRace is not null)
+                        services.AddSingleton<AgentStudio.Cli.IModelSelectionService>(sp => new LeaseRaceSelection(
+                            sp.GetRequiredService<AgentStudio.Cli.ModelSelectionService>(),
+                            sp.GetRequiredService<RunLeaseService>, leaseRace));
+                    if (gateRunner is not null)
                     {
-                        if (leaseRace is not null)
-                            services.AddSingleton<AgentStudio.Cli.IModelSelectionService>(sp => new LeaseRaceSelection(
-                                sp.GetRequiredService<AgentStudio.Cli.ModelSelectionService>(),
-                                sp.GetRequiredService<RunLeaseService>, leaseRace));
-                        if (gateRunner is not null)
-                        {
-                            services.RemoveAll<IBuildTestGateRunner>();
-                            services.AddSingleton(gateRunner);
-                        }
-                        if (writer is not null)
-                            services.AddSingleton<IAtomicJsonFileWriter>(writer);
-                        if (causeWaitReleaseFactory is not null)
-                            services.AddSingleton(causeWaitReleaseFactory);
-                        if (causeWaitMarkers is not null)
-                            services.AddSingleton(causeWaitMarkers);
-                        if (clock is not null)
-                            services.AddSingleton(clock);
-                        if (summaryOneShot is not null)
-                        {
-                            services.AddSingleton(
-                                new CliOneShotRegistry([summaryOneShot]));
-                        }
-                        if (authorityNow is not null)
-                        {
-                            services.RemoveAll<AttemptAuthorityService>();
-                            services.AddSingleton(sp => new AttemptAuthorityService(
-                                sp.GetRequiredService<IConfiguration>(),
-                                sp.GetRequiredService<ILogger<AttemptAuthorityService>>(),
-                                authorityNow,
-                                sp.GetRequiredService<IAtomicJsonFileWriter>()));
-                        }
-                        if (leaseNow is not null)
-                        {
-                            services.RemoveAll<RunLeaseService>();
-                            services.AddSingleton(sp => new RunLeaseService(
-                                sp.GetRequiredService<ILogger<RunLeaseService>>(),
-                                sp.GetRequiredService<AttemptAuthorityService>(), leaseNow));
-                            services.RemoveAll<AgentStudio.Runner.RemoteRunStopRequestStore>();
-                            services.AddSingleton(new AgentStudio.Runner.RemoteRunStopRequestStore(
-                                _workspace, leaseNow));
-                        }
-                    });
-                }
+                        services.RemoveAll<IBuildTestGateRunner>();
+                        services.AddSingleton(gateRunner);
+                    }
+                    if (writer is not null)
+                        services.AddSingleton<IAtomicJsonFileWriter>(writer);
+                    if (causeWaitReleaseFactory is not null)
+                        services.AddSingleton(causeWaitReleaseFactory);
+                    if (causeWaitMarkers is not null)
+                        services.AddSingleton(causeWaitMarkers);
+                    if (clock is not null)
+                        services.AddSingleton(clock);
+                    if (summaryOneShot is not null)
+                    {
+                        services.AddSingleton(sp => new CliOneShotRegistry([summaryOneShot],
+                            modelSelection: shortVersionClock is null
+                                ? null : sp.GetRequiredService<AgentStudio.Cli.IModelSelectionService>()));
+                    }
+                    if (authorityNow is not null)
+                    {
+                        services.RemoveAll<AttemptAuthorityService>();
+                        services.AddSingleton(sp => new AttemptAuthorityService(
+                            sp.GetRequiredService<IConfiguration>(),
+                            sp.GetRequiredService<ILogger<AttemptAuthorityService>>(),
+                            authorityNow,
+                            sp.GetRequiredService<IAtomicJsonFileWriter>()));
+                    }
+                    if (leaseNow is not null)
+                    {
+                        services.RemoveAll<RunLeaseService>();
+                        services.AddSingleton(sp => new RunLeaseService(
+                            sp.GetRequiredService<ILogger<RunLeaseService>>(),
+                            sp.GetRequiredService<AttemptAuthorityService>(), leaseNow));
+                        services.RemoveAll<AgentStudio.Runner.RemoteRunStopRequestStore>();
+                        services.AddSingleton(new AgentStudio.Runner.RemoteRunStopRequestStore(
+                            _workspace, leaseNow));
+                    }
+                });
             });
 
     /// <summary>
@@ -387,9 +399,9 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         bool includeResultEnvelope,
         string taskKey = TaskKey,
         Contract.ReviewPlanDto? plan = null,
-        string seed = "")
+        string seed = "",
+        string resultSha = "589c462f589c462f589c462f589c462f589c462f")
     {
-        const string resultSha = "589c462f589c462f589c462f589c462f589c462f";
         const string baseSha = "4136f00d4136f00d4136f00d4136f00d4136f00d";
         const string repositoryUrl = "https://example.invalid/agent-studio.git";
         var repositoryId = Contract.RepositoryIdentityContract.FromUrl(repositoryUrl)!;
@@ -461,7 +473,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Codex),
     ];
 
-    private static async Task RegisterReviewExecutorAsync(
+    internal static async Task RegisterReviewExecutorAsync(
         HttpClient http,
         string runnerId,
         string instanceId)
@@ -477,9 +489,19 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
                 ReviewExecutorCapabilities));
         registration.EnsureSuccessStatusCode();
         var registered = (await registration.Content.ReadFromJsonAsync<Contract.RunnerDto>())!;
+        await AdvertiseCheckoutReadAsync(http, runnerId, instanceId, registered.LastSeenAt);
+    }
+
+    /// <summary>
+    /// AGT-4429: a plan with a Codex step is claimed only by a host that proved
+    /// Codex can read the review checkout there.
+    /// </summary>
+    private static async Task AdvertiseCheckoutReadAsync(
+        HttpClient http, string runnerId, string instanceId, DateTime observedAt)
+    {
         var capability = await http.PutAsJsonAsync($"/api/v1/runners/{runnerId}/capabilities",
             new Contract.CapabilityAdvertisementRequest(runnerId, instanceId,
-                Contract.CapabilityProtocol.CurrentSchemaVersion, registered.LastSeenAt, 300, 1,
+                Contract.CapabilityProtocol.CurrentSchemaVersion, observedAt, 300, 1,
                 [new Contract.AdvertisedCapabilityDto(Contract.ReviewCapabilities.CodexCheckoutRead, "review", "ready")]));
         capability.EnsureSuccessStatusCode();
     }
@@ -514,6 +536,31 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
                 AttemptId: lease.AttemptId,
                 LibraryStep: command.LibraryStep))
             .ToArray();
+    }
+
+    /// <summary>
+    /// One pass verdict per planned aspect. AGT-4691: a report without a verdict
+    /// for a planned content aspect settles as review infrastructure, not as Pass.
+    /// </summary>
+    private static Contract.ReviewVerdictDto[] PassingPlanVerdicts(Contract.ReviewClaimResponse claim)
+        => claim.Subject!.Plan.Commands
+            .Select(command => command.Aspect)
+            .Distinct(StringComparer.Ordinal)
+            .Select(aspect => new Contract.ReviewVerdictDto(aspect, "pass", "Verified", $"{aspect} passed."))
+            .ToArray();
+
+    /// <summary>
+    /// Reports a review and waits for the server's own answer. That answer comes
+    /// after the merge of a passed delivery. The runner client stops waiting
+    /// after ten seconds and replays, so on a loaded host it cannot show the
+    /// lane the first answer names.
+    /// </summary>
+    private static async Task<Contract.ReviewReportDto> ReportReviewUntilSettledAsync(
+        HttpClient http, string attemptId, Contract.ReviewReportRequest report, CancellationToken ct)
+    {
+        using var response = await http.PostAsJsonAsync($"/api/v1/reviews/attempts/{attemptId}/report", report, ct);
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(ct));
+        return (await response.Content.ReadFromJsonAsync<Contract.ReviewReportDto>(ct))!;
     }
 
     private static Contract.ReviewReportRequest InfrastructureReport(
@@ -612,6 +659,13 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         IReadOnlyDictionary<string, string>? cliVersions = null,
         CancellationToken ct = default)
     {
+        // Standard coding hosts offer both providers' current automatic routes.
+        // Tests for older releases supply their own advertised versions.
+        cliVersions ??= new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [CliTypes.Claude] = Contract.ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeOpus56)!,
+            [CliTypes.Codex] = Contract.CodexCliRelease.Gpt62MinimumVersion,
+        };
         var capabilities = new List<Contract.AdvertisedCapabilityDto>
         {
             new(Contract.CapabilityProtocol.CodingExecutor, "executor"),
@@ -635,6 +689,23 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
                 "provider-auth",
                 status));
         }
+        foreach (var (provider, model) in new[]
+                 {
+                     (CliTypes.Codex, ModelIds.Gpt62Sol),
+                     (CliTypes.Codex, ModelIds.Gpt6Sol),
+                     (CliTypes.Codex, ModelIds.Gpt56Sol),
+                     (CliTypes.Codex, ModelIds.Gpt55),
+                     (CliTypes.Claude, ModelIds.ClaudeOpus48),
+                 })
+            if (cliVersions?.ContainsKey(provider) == true && cliStatuses.TryGetValue(provider, out var status))
+                capabilities.Add(new Contract.AdvertisedCapabilityDto(
+                    Contract.CapabilityProtocol.ModelAcceptance(provider, model), "model-acceptance", status));
+        if (cliStatuses.TryGetValue(CliTypes.Claude, out var claudeStatus)
+            && cliVersions?.TryGetValue(CliTypes.Claude, out var installed) == true)
+            foreach (var model in Contract.ClaudeCliRelease.VersionGatedModels)
+                capabilities.Add(new Contract.AdvertisedCapabilityDto(
+                    Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, model), "model-acceptance",
+                    Contract.ClaudeCliRelease.Offers(model, installed) ? claudeStatus : "unavailable"));
         var response = await http.PutAsJsonAsync(
             $"/api/v1/runners/{RunnerId}/capabilities",
             new Contract.CapabilityAdvertisementRequest(
@@ -699,11 +770,26 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         PollSeconds = 1,
     };
 
+    /// <summary>
+    /// AGT-5331: a direct lease start needs a card in Progress. Boot adoption
+    /// requeues a seeded Progress card that has no run, and a failed delivery
+    /// returns the card to Ready. The claim would move it back; this does.
+    /// </summary>
+    private void StartInProgress(WebApplicationFactory<Program> factory, string key, string? watchPath = null)
+    {
+        var path = watchPath ?? _watchPath;
+        var card = factory.Services.GetRequiredService<TaskScannerService>().FindJob(key, path)!;
+        if (card.State == TaskStates.Progress) return;
+        var move = factory.Services.GetRequiredService<TaskStateMachine>().MoveJob(
+            card.Id, TaskStates.Progress, path, expectedSourceState: TaskStates.Ready);
+        Assert.Equal(MoveJobStatus.Success, move.Status);
+    }
+
     private void SeedTask(
         string state, string key, string title, string promptBody,
         string kind = TaskKinds.Task, string? cliType = null, string? model = null,
         string? thinkingLevel = null, string? watchPath = null, int order = 1,
-        DateTime? enteredLaneAt = null, string? publicKey = null)
+        DateTime? enteredLaneAt = null, string? publicKey = null, bool? requiresIntegration = null)
     {
         var dir = Path.Combine(watchPath ?? _watchPath, state, key);
         Directory.CreateDirectory(dir);
@@ -718,6 +804,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         task["model"] = model;
         task["thinkingLevel"] = thinkingLevel;
         task["enteredLaneAt"] = enteredLaneAt ?? DateTime.UtcNow;
+        if (requiresIntegration is not null) task["requiresIntegration"] = requiresIntegration;
         File.WriteAllText(Path.Combine(dir, "task.json"), JsonSerializer.Serialize(task));
         File.WriteAllText(Path.Combine(dir, "prompt.md"), promptBody);
         File.WriteAllText(Path.Combine(dir, "status.md"), "Result: pending.");
@@ -748,10 +835,9 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         0, 0, 0, 0, Environment.ProcessorCount, activeSlots);
 
     /// <summary>One full load per core: the admission gate closes.</summary>
-    private static RTelemetry BusyHostTelemetry(int activeSlots) => new(
-        DateTime.UtcNow, 100, Environment.ProcessorCount, Environment.ProcessorCount,
-        Environment.ProcessorCount, 32_000_000_000, 64_000_000_000,
-        0, 0, 0, 0, Environment.ProcessorCount, activeSlots);
+    private static RTelemetry BusyHostTelemetry(int activeSlots, int cores) => new(
+        DateTime.UtcNow, 100, cores, cores, cores, 32_000_000_000, 64_000_000_000,
+        0, 0, 0, 0, cores, activeSlots);
 
     /// <summary>
     /// A review-plan command that appends one line to a file. The plan carries

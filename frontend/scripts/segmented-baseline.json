@@ -1,16 +1,34 @@
 {
   "documented": {
+    "src/app/features/orchestrator/components/orchestrator-chat-model-source/orchestrator-chat-model-source.component.html": {
+      "reason": "AGT-5437: the Artifact switch is one on/off toggle for the messages of a conversation, not a choice between options.",
+      "controls": [
+        "testid:orch-chat-artifact-switch:pressed"
+      ]
+    },
+    "src/app/features/mobile/pages/now/now.html": {
+      "reason": "AGT-5398: the day bars are chart marks. A tap shows the number of that day and a second tap hides it; they are not a compact preference.",
+      "controls": [
+        "testid:mobile-now-day:pressed"
+      ]
+    },
+    "src/app/features/mobile/pages/decide/decide-options/decide-options.html": {
+      "reason": "Each answer is a card with a label, its consequences and the recommendation. A question can also take several answers.",
+      "controls": [
+        "testid:'decide-option-' + option.id:checked"
+      ]
+    },
+    "src/app/components/dossier-slice-link/dossier-slice-link.html": {
+      "reason": "A card's document chip toggles a board-wide highlight, including other chips for the same document. The chip is separate from task navigation.",
+      "controls": [
+        "testid:testId():pressed"
+      ]
+    },
     "src/app/features/project-detail/components/document-board/document-board.component.html": {
       "reason": "Each filter chip toggles an independent selection. Multiple choices can stay pressed within the same filter group.",
       "controls": [
         "testid:'document-filter-' + group.group + '-' + chip.id:pressed",
         "testid:document-only-check:pressed"
-      ]
-    },
-    "src/app/app.html": {
-      "reason": "Studio navigation and independent pane controls keep their own semantics.",
-      "controls": [
-        "testid:'lane-group-focus-' + g.id:pressed"
       ]
     },
     "src/app/components/file-source-history/file-source-history.component.html": {
@@ -26,9 +44,11 @@
       ]
     },
     "src/app/features/studio-shell/studio-shell.component.html": {
-      "reason": "Titlebar auto mode controls project execution and stays independently focusable beside the project picker.",
+      "reason": "The project auto-mode and dock controls are independent toggles. They do not form a single-choice group.",
       "controls": [
-        "testid:studio-titlebar-auto-toggle:class"
+        "testid:studio-titlebar-auto-toggle:class",
+        "testid:orch-side-sheet-toggle:pressed",
+        "testid:orch-side-sheet-toggle:pressed"
       ]
     },
     "src/app/components/cli-model-selector/cli-model-selector.component.html": {
@@ -93,12 +113,6 @@
         "testid:'kanban-filter-type-' + opt.value:pressed"
       ]
     },
-    "src/app/features/board/components/project-tabs/project-tabs.component.html": {
-      "reason": "Project navigation tabs retain their tablist semantics.",
-      "controls": [
-        "testid:'auto-toggle-' + name:class"
-      ]
-    },
     "src/app/features/tokens/components/token-usage-section/token-usage-section.component.html": {
       "reason": "Section navigation uses current-page semantics.",
       "controls": [
@@ -154,6 +168,7 @@
       "reason": "Wiki tree and navigation controls select pages or independent options.",
       "controls": [
         "testid:project-wiki-overview-node:pressed",
+        "testid:project-wiki-artifacts-node:pressed",
         "testid:project-wiki-star-toggle:pressed",
         "testid:project-wiki-tab-doc:class",
         "testid:project-wiki-tab-report:class",
@@ -215,21 +230,17 @@
         "class:diff__file:pressed"
       ]
     },
-    "src/app/features/studio-shell/components/studio-activity-bar/studio-activity-bar.component.html": {
-      "reason": "Activity bar buttons navigate among product areas and expose the current destination with aria-current.",
+    "src/app/features/focus-graph/focus-graph.component.html": {
+      "reason": "Graph type chips toggle independent filters and may be active together.",
       "controls": [
-        "testid:'studio-ab-' + item.key:class",
-        "testid:studio-ab-chats:class",
-        "testid:studio-ab-workbenches:class"
+        "class:chip:pressed"
       ]
     },
     "src/app/features/studio-shell/components/studio-tab-actions/studio-tab-actions.component.html": {
-      "reason": "Pane visibility buttons are independent toggles.",
+      "reason": "The board grouping and the board Filters panel button are independent toggles.",
       "controls": [
         "testid:studio-board-dossier-toggle:pressed",
-        "testid:studio-pane-toggle-git:pressed",
-        "testid:studio-pane-toggle-prompt:pressed",
-        "testid:studio-pane-toggle-protocol:pressed"
+        "testid:studio-board-filters-toggle:pressed"
       ]
     },
     "src/app/features/orchestrator/components/prompt-catalogue-nav/prompt-catalogue-nav.component.html": {
@@ -262,6 +273,37 @@
       "reason": "Tags are a pick-many set of independent toggles; the segmented control is single-select. The chips share one Tab stop through RovingFocusDirective.",
       "controls": [
         "testid:'create-tag-' + t.id:pressed"
+      ]
+    },
+    "src/app/features/task-detail/components/protocol-pane/protocol-pane/protocol-pane.component.html": {
+      "reason": "The protocol pane's i button is a single on/off toggle that shows or hides the telemetry chips; there is no set of choices to pick from.",
+      "controls": [
+        "testid:pane-meta-toggle:pressed"
+      ]
+    },
+    "src/app/features/task-detail/components/concept-preview-frame/concept-preview-frame.component.html": {
+      "reason": "AGT-5027: the source view and maximize buttons are independent on/off toggles of one frame, not a choice between options.",
+      "controls": [
+        "testid:concept-preview-maximize:pressed",
+        "testid:concept-preview-source:pressed"
+      ]
+    },
+    "src/app/features/task-detail/components/concept-preview-workbench/concept-preview-workbench.component.html": {
+      "reason": "AGT-5027: the preview list is a wrapping list of chips, one per delivered file, link or session entry, and a session entry carries its own remove button beside its chip.",
+      "controls": [
+        "testid:concept-preview-option:pressed"
+      ]
+    },
+    "src/app/features/mobile/pages/read/components/read-questions/read-questions.html": {
+      "reason": "Decision options are full-width rows with an explanation, and a question can allow several answers. A segmented control fits neither.",
+      "controls": [
+        "testid:read-option:checked"
+      ]
+    },
+    "src/app/features/mobile/kit/mobile-line-chart/mobile-line-chart.html": {
+      "reason": "AGT-5590: the buttons are the weeks of a line chart, invisible tap areas over the plot that show the value of one week. A segmented control has no place for them.",
+      "controls": [
+        "testid:line-chart-week:pressed"
       ]
     }
   }

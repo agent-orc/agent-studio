@@ -3,7 +3,9 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { prepareFirstRunProject, verifyFirstRunGit } from '../helpers/first-run-setup';
+import { ownerWithSecondFactor } from '../helpers/step-up';
 import { setTheme } from '../helpers/theme';
+import { openPane, openPaneTab } from '../helpers/task-panes';
 
 test.use({ trace: 'off', video: 'off', reducedMotion: 'reduce' });
 
@@ -12,6 +14,9 @@ const AUTH_PROBE_TTL_MS = 5 * 60_000;
 /** The advertisement loop publishes the cached verdict every 60 s. */
 const ADVERTISEMENT_MS = 60_000;
 const REMOTE_HOSTS = ['first-run-coding', 'first-run-review'];
+
+// The Owner of this stack registers a second factor once; a retry could not sign in without it.
+test.describe.configure({ retries: 0 });
 
 test('a remote concept reaches a reviewed Dossier, owner choices, promotion and completion', async ({ page }) => {
   test.setTimeout(40 * 60_000);
@@ -272,7 +277,7 @@ async function startThroughStudio(page: Page, taskId: string, watchPath: string,
 async function openDetail(page: Page, id: string, watchPath: string): Promise<void> {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`/?job=${encodeURIComponent(id)}&watchPath=${encodeURIComponent(watchPath)}`);
-  await expect(page.getByTestId('prompt-tab-overview')).toBeVisible({ timeout: 30_000 });
+  await openPaneTab(page, 'overview', 30_000);
   await expect(page.getByTestId('studio-triage-panel')).toBeVisible({ timeout: 30_000 });
   await dismissNotifications(page);
 }
@@ -361,10 +366,9 @@ async function deliveryEvidence(page: Page, id: string, project: string): Promis
 }
 
 async function startPullGate(page: Page, workspace: string): Promise<ChildProcess> {
-  const enrollment = await page.request.post('/api/auth/runner-enrollments', {
-    headers: { 'X-Client-Id': 'local-default' },
-    data: { name: 'concept-e2e-gate', scopes: ['gate.execute'] },
-  });
+  const { confirmed } = await ownerWithSecondFactor(page.request, { 'X-Client-Id': 'local-default' });
+  const enrollment = await confirmed('runner-enrollment.create', '/api/auth/runner-enrollments',
+    { name: 'concept-e2e-gate', scopes: ['gate.execute'] });
   expect(enrollment.ok(), `${enrollment.status()}: ${await enrollment.text()}`).toBe(true);
   const { enrollmentCode } = await enrollment.json() as { enrollmentCode: string };
   const issued = await page.request.post('/api/auth/runner-enroll', {
@@ -395,7 +399,7 @@ async function openCard(page: Page, id: string, watchPath: string, stage: string
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`/?job=${encodeURIComponent(id)}&watchPath=${encodeURIComponent(watchPath)}`);
   await setTheme(page, 'light');
-  await expect(page.getByTestId('prompt-tab-overview')).toBeVisible({ timeout: 30_000 });
+  await openPaneTab(page, 'overview', 30_000);
   await expect(page.getByTestId('result-view')).toBeVisible({ timeout: 30_000 });
   await dismissNotifications(page);
   const root = process.env.JOB_RESULTS_DIR;
@@ -403,7 +407,7 @@ async function openCard(page: Page, id: string, watchPath: string, stage: string
   mkdirSync(root, { recursive: true });
   await page.screenshot({ path: join(root, `concept-${stage}-light-1280.png`) });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByTestId('detail-mobile-pane-result').click();
+  await openPane(page, 'result');
   await expect(page.getByTestId('pane-protocol')).toBeVisible();
   await expect(page.getByTestId('result-view')).toBeVisible();
   await dismissNotifications(page);

@@ -128,7 +128,9 @@ test('a delayed hosted-data response cannot replace the next project panel', asy
   await page.getByTestId('deploy-tab-operations').click();
   await expect(page.getByTestId('hosted-data-panel')).toBeVisible({ timeout: 30_000 });
   await firstVolume;
-  await page.getByTestId(`studio-tab-hub:${secondProjectName}`).click();
+  // The header project picker keeps the open Deploy section while it switches project.
+  await page.getByTestId('studio-project-picker-trigger').click();
+  await page.getByTestId(`studio-project-picker-item-${secondProjectName}`).click();
   await expect(page.getByTestId('project-deploy-area')).toContainText(`${secondProjectName} / Project delivery`);
   const panel = page.getByTestId('hosted-data-panel');
   await expect(panel).toContainText(secretFor(secondProjectName));

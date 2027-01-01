@@ -1,4 +1,5 @@
 using AgentStudio.OrchestrationDecisions;
+using AgentStudio.TaskServer.Contracts;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -45,6 +46,23 @@ public sealed class RedDevelopRepairPolicyTests
     }
 
     [Theory]
+    [InlineData(0, false, 1, null, true)]
+    [InlineData(137, false, 1, 0, true)]
+    [InlineData(0, true, null, 1, true)]
+    [InlineData(1, false, 0, 0, false)]
+    [InlineData(137, false, null, null, false)]
+    public void Kernel_kill_evidence_is_independent_of_the_parent_exit_code(
+        int exitCode, bool timedOut, int? kills, int? groupKills, bool failure)
+    {
+        var sample = new TestMemoryEvidence(1000, null, null, 0, 0) { OomKills = kills, OomGroupKills = groupKills };
+        var reason = PostMergeEnvironmentFaultPolicy.MemoryFailure(exitCode, timedOut, sample);
+        Assert.Equal(failure, reason is not null);
+        if (failure) Assert.Contains("kernel OOM kill", reason);
+    }
+
+    [Theory]
+    [InlineData("container", "unavailable", true)]
+    [InlineData(null, "container", true)]
     [InlineData("worker", null, true)]
     [InlineData("unavailable", null, false)]
     [InlineData(null, "unavailable", false)]

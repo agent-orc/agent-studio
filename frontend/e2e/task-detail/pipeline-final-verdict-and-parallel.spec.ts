@@ -1,5 +1,7 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'path';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { openPane, openPipeline } from '../helpers/task-panes';
 
 /**
  * Auto-review display: parallel aspects + the orchestrator final verdict as
@@ -164,6 +166,7 @@ async function installRoutes(page: Page, state: string, pipelineBody: () => unkn
   await page.route('**/api/**', (route) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined);
   });
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', (route) =>
     route.fulfill({
       status: 200,
@@ -357,6 +360,7 @@ test.describe('Pipeline: parallel aspects + orchestrator final verdict', () => {
     );
     await dismissErrorDialog(page);
 
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
     await expandAllPipelineSections(page);
@@ -393,6 +397,7 @@ test.describe('Pipeline: parallel aspects + orchestrator final verdict', () => {
     }
 
     const aspectRow = page.locator('[data-step-id="aspect-requirement-fit"]');
+    await openPipeline(page);
     await aspectRow.getByTestId('overview-pipeline-step-details').click();
     const detailsDialog = page.getByTestId('overview-pipeline-step-details-dialog');
     await expect(detailsDialog).toBeVisible();
@@ -427,10 +432,12 @@ test.describe('Pipeline: parallel aspects + orchestrator final verdict', () => {
     );
     await dismissErrorDialog(page);
 
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
     await expandAllPipelineSections(page);
 
+    await openPipeline(page);
     const metrics = await page.getByTestId('overview-pipeline-step').evaluateAll((rows) =>
       rows.map((row) => {
         const kind = row.querySelector<HTMLElement>('.ov-pl-step__kind');
@@ -472,7 +479,7 @@ test.describe('Pipeline: parallel aspects + orchestrator final verdict', () => {
     }
   });
 
-  test('captures aspect, sentinel, and tab-strip evidence at desktop widths', async ({ page }) => {
+  test('captures aspect, sentinel, and view bar evidence at desktop widths', async ({ page }) => {
     test.setTimeout(120_000);
     test.skip(!RESULTS_DIR, 'JOB_RESULTS_DIR is required for review evidence');
     let legacyProjection = true;
@@ -520,6 +527,7 @@ test.describe('Pipeline: parallel aspects + orchestrator final verdict', () => {
       await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
       await dismissErrorDialog(page);
       await expandAllPipelineSections(page);
+      await openPipeline(page);
       const pipeline = page.getByTestId('overview-pipeline');
       await expect(pipeline).toBeVisible();
       await pipeline.screenshot({ path: path.join(RESULTS_DIR, `pipeline-before-${width}--mocked.png`) });
@@ -530,27 +538,18 @@ test.describe('Pipeline: parallel aspects + orchestrator final verdict', () => {
       await refreshedPipeline;
       await expandAllPipelineSections(page);
       await expect(page.locator('[data-step-id="aspect-code-quality"]')).toContainText('concerns');
+      await openPipeline(page);
       await page.getByTestId('overview-pipeline').screenshot({
         path: path.join(RESULTS_DIR, `pipeline-after-${width}--mocked.png`),
       });
 
-      const tabbar = page.getByTestId('studio-tabbar');
-      const legacyTabStyle = await page.addStyleTag({ content: `
-        .studio-tab { flex: 1 1 0 !important; min-width: 0 !important; }
-        .studio-tab__prefix { padding: 0 !important; border: 0 !important; background: transparent !important; }
-        .studio-tab--active { box-shadow: none !important; border-top: 1px solid var(--studio-accent) !important; }
-      ` });
-      const documentTabTitle = page.getByTestId(/studio-tab-hub:fixture/).locator('.studio-tab__title');
-      await documentTabTitle
-        .evaluate(element => { element.textContent = 'pre-develop-gate-a-run-budget-overrun-b...'; });
-      await tabbar.screenshot({ path: path.join(RESULTS_DIR, `tab-strip-before-${width}--mocked.png`) });
-      await legacyTabStyle.evaluate(element => element.remove());
-      await documentTabTitle.evaluate(element => { element.textContent = 'Pre-develop gate run budget overrun'; });
-      await page.getByTestId('studio-tabbar').screenshot({
-        path: path.join(RESULTS_DIR, `tab-strip-after-${width}--mocked.png`),
+      // AGT-5019: the view bar replaced the tab strip; it names the open task.
+      await expect(page.getByTestId('studio-view-title')).toBeVisible();
+      await page.getByTestId('studio-viewbar').screenshot({
+        path: path.join(RESULTS_DIR, `view-bar-${width}--mocked.png`),
       });
 
-      await page.getByTestId('inspector-tab-activity').click();
+      await openPane(page, 'runs');
       await page.getByTestId('protocol-maximize-log').click();
       const overlay = page.getByTestId('log-overlay');
       await expect(overlay).toBeVisible();

@@ -192,7 +192,9 @@ public sealed record GateAttempt(
     DateTime? ReportedAt,
     DateTime? CleanedAt,
     long Fence,
-    DateTime? Deadline);
+    DateTime? Deadline,
+    // AGT-5038: executor and capability choice recorded before launch; absent on older attempts.
+    AttemptExecutionRecord? Execution = null);
 
 public sealed record GateLease(
     string LeaseId,
@@ -254,7 +256,11 @@ public sealed record GateCommandEvidence(
     string OutputSha256,
     string OutputExcerpt,
     DateTime StartedAt,
-    DateTime FinishedAt);
+    DateTime FinishedAt)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public FullCheckReport? Report { get; init; }
+}
 
 public sealed record GateReport(
     string Outcome,

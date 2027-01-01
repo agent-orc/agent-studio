@@ -1,11 +1,12 @@
 /**
- * Job-detail feature public API. Cycle 9h / ADR-0034.
+ * Task-detail feature public API. Cycle 9h / ADR-0034.
  *
- * Sub-components (command-deck, detail-header, git-pane,
- * hygiene-strip, log-overlay, pane-toggle-bar, prompt-pane, protocol-pane)
+ * Sub-components (task-header, command-deck, task-summary-tiles, git-pane,
+ * hygiene-strip, log-overlay, prompt-pane, protocol-pane, relations-pane)
  * are private to the feature.
- * The lane-action primary button + overflow menu now render inside
- * `detail-header`; the catalogue is headless in `state/triage-actions.model.ts`.
+ * The lane-action primary button + overflow menu render inside the
+ * Increment 3 `task-header` (AGT-5021); the catalogue is headless in
+ * `state/triage-actions.model.ts`.
  * Hygiene helpers + parsers used cross-feature stay exported.
  */
 export { TaskDetailComponent } from './task-detail';

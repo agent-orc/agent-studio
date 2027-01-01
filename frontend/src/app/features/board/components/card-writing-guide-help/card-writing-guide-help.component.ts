@@ -1,3 +1,4 @@
+import { SourceCitationsComponent } from '../../../decision-records/source-citations/source-citations.component';
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { of } from 'rxjs';
@@ -23,7 +24,7 @@ interface GuideState {
   selector: 'app-card-writing-guide-help',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MarkdownViewComponent],
+  imports: [SourceCitationsComponent, MarkdownViewComponent],
   templateUrl: './card-writing-guide-help.component.html',
   styleUrl: './card-writing-guide-help.component.scss',
 })

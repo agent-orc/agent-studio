@@ -21,6 +21,24 @@ async function mount(info: Partial<TaskInfo>) {
 }
 
 describe('DecisionBlockedNoticeComponent (AGT-2795)', () => {
+  it('shows both design questions for the delivery and clears only the answered hold', async () => {
+    const rule = { id: 'DEC-AGT-5074', kind: 'design.rule.change', question: 'Accept the rule?',
+      choice: null, blocksAcceptance: true, message: 'A rule decision is required.' };
+    const ui = { ...rule, id: 'DEC-AGT-5075', kind: 'design.review.ui', question: 'Waive the cited rule?' };
+    const { fixture, host } = await mount({ designDecisions: [rule, ui] });
+    expect(host.querySelectorAll('a')).toHaveLength(2);
+    expect(host.querySelector('a')?.getAttribute('href')).toBe('#/decisions/DEC-AGT-5074');
+    expect(host.textContent).toContain(ui.question);
+    fixture.componentRef.setInput('job', { id: 'dep', designDecisions: [
+      { ...rule, blocksAcceptance: false, choice: 'accept' }, ui,
+    ] });
+    fixture.detectChanges();
+    const notices = host.querySelectorAll('[data-testid="design-decision"]');
+    expect(notices[0].textContent).toContain('Design decision recorded');
+    expect(notices[1].textContent).toContain('Acceptance blocked');
+    expect(host.textContent).not.toContain('cannot be claimed');
+  });
+
   it('stays empty when nothing blocks the card', async () => {
     const { host } = await mount({ blockedBy: [] });
     expect(host.querySelector('[data-testid="decision-blocked-notice"]')).toBeNull();

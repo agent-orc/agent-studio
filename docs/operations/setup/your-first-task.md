@@ -26,8 +26,9 @@ exists.
 
 ## 2. Work through the first-run checklist
 
-While no project exists, Studio opens **Settings > First-run checklist** after
-sign-in. It is always available there later (`#/workspace/settings/first-run`).
+While no project exists, Studio opens the first-run checklist on the
+**Installation** page after sign-in. It is always available there later
+(sidebar Administration > Installation, `#/installation`).
 Each step shows **Verified** or **Pending**, read from the Task Server and
 fresh host probes; **Refresh** reads them again.
 
@@ -72,16 +73,16 @@ fresh host probes; **Refresh** reads them again.
 
 ## 3. Create the project
 
-Choose **Create project** in the checklist, or the **+** button on a workspace
-row in the Explorer (tooltip "Create project in this workspace"). If the
-one-box has no workspace, choose **Create workspace**, give it a name, then
-open **Create project** again.
+Choose **Create project** in the checklist, or **Add project** on a workspace
+row in **Workspace settings > Workspaces**. If the one-box has no workspace,
+choose **Create workspace**, give it a name, then open **Create project** again.
 
-Select the workspace, enter the display name and short code, and enter the
-existing repository's credential-free clone URL and integration branch.
-Choose the coding runner under **Execution location** and select **Create
-project**. Studio registers the origin and pins coding work to the selected
-runner. The confirmation includes the stable project ID. You can find it
+Enter the name, check the suggested short code and the workspace, and enter the
+existing repository's credential-free clone URL. The closed line of **More
+options** names the integration branch and the runner the project gets; open it
+to change them. Select **Create project**. Studio registers the origin and pins
+coding work to the runner. The dialog then shows each setup step with its state,
+and the first step names the stable project ID. You can find it
 again under **Environment > Installation** by hovering over the project name.
 
 On an authenticated installation, a host with no project policy cannot claim
@@ -91,10 +92,10 @@ coding role on the chosen host, and expand **Capacity and leases**. Under
 project ID in **Project IDs**, and select **Apply**. Keep existing IDs when
 adding to a policy. The saved allowlist names the projects the host can claim.
 
-The monolith dialog also offers repository provisioning, checkout paths,
-project colour, and a default coding agent.
+The monolith dialog also offers a new repository, and under **More options** a
+subfolder, project colour, and a default coding agent.
 
-![Create a project dialog with Identity, Code location, Default coding agent, and Execution location, where distributed-runner is selected as the execution runner](./images/your-first-task/create-project-dialog.png)
+![Create a project dialog with name, short code, workspace and repository, and More options opened below them](./images/your-first-task/create-project-dialog.png)
 
 The project appears on the board immediately. For the API form, see
 [onboard-a-project.md](./onboard-a-project.md).
@@ -103,10 +104,18 @@ The project appears on the board immediately. For the API form, see
 
 Studio merges a delivery only when a check verified it, or when the repository
 declares on purpose that it has none. Until the repository has
-`.agent-studio/project.yml`, or a root `.sln`/`.csproj` or `package.json`
+`.agent-studio/project.yml`, or a root `.sln`/`.slnx`/`.csproj` or `package.json`
 scripts from which commands can be derived, Project Settings shows **No verify
 commands defined** with the badge **Merges refused** and a generated schema 2
 example for the repository's stack.
+
+For .NET auto-discovery, Studio derives `dotnet build` from the root solution
+or project. It derives `dotnet test` when a listed project sets
+`IsTestProject` to true or references the .NET test SDK or Microsoft Testing Platform,
+including shared MSBuild props. If no test project is found, the build command's
+selection reason explains why `dotnet test` was omitted. If project discovery
+is inconclusive, Studio retains the test command. Node build, test and lint
+scripts are derived independently.
 
 ![Project Settings notice No verify commands defined, Merges refused, with a generated project.yml example](./images/your-first-task/project-yml-missing.png)
 

@@ -10,9 +10,9 @@
       },
       "CodingAgentRunner": {
         "type": "Direct",
-        "requested": "[0.7.0, 0.7.0]",
-        "resolved": "0.7.0",
-        "contentHash": "nhbP51J5HjhRnd8wuJDKn+B1RqgQHTbSaiXXCGS4nGHjgf+9PaxElGp4q3qiMsAth9MasrzaMNGUO5oqSlaJog=="
+        "requested": "[0.10.0, 0.10.0]",
+        "resolved": "0.10.0",
+        "contentHash": "YBqJX7V3j4YZPB7LDJM3U1I778f/8Nsql+8RvdbY4qwjCnoejnaKOU49TiYMPHZIDNEhtDBKRi02VsseBOCbpA=="
       },
       "HtmlSanitizer": {
         "type": "Direct",
@@ -107,9 +107,9 @@
       },
       "TokenEconomy": {
         "type": "Direct",
-        "requested": "[0.3.9, 0.3.9]",
-        "resolved": "0.3.9",
-        "contentHash": "1DXcBwnm9TIrWFAKmofKH99LcXlEaQyc4Dx1f25W0+tPfF9PJXTZ7NemxtCNvoLhQZb/zS0umhhkEZqWvqSGSw=="
+        "requested": "[0.6.0, 0.6.0]",
+        "resolved": "0.6.0",
+        "contentHash": "QdGKwWFIw3cPMUhauViuH/R/zj2H1l/WpquQUjgk5cz0ZyrXky4ACfc5z3Jsv/xJxHpBt0IJKY9TORj4IgaYTA=="
       },
       "AngleSharp.Css": {
         "type": "Transitive",
@@ -281,6 +281,9 @@
       "AgentStudio.TaskServer.Contracts": {
         "type": "Project"
       },
+      "codequalitymetrics": {
+        "type": "Project"
+      },
       "operations.contracts": {
         "type": "Project"
       },
@@ -302,7 +305,7 @@
           "Operations.Contracts": "[0.9.5, )",
           "Orchestration.Decisions": "[0.9.5, )",
           "SQLitePCLRaw.lib.e_sqlite3": "[3.53.3, )",
-          "TokenEconomy": "[0.3.9, 0.3.9]"
+          "TokenEconomy": "[0.6.0, 0.6.0]"
         }
       }
     }

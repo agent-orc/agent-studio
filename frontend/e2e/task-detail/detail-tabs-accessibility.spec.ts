@@ -63,14 +63,16 @@ for (const width of [390, 1280] as const) {
         // the deep link if the welcome view wins that first restore race.
         await expect(async () => {
           await page.goto(detailUrl);
-          await expect(page.getByTestId('prompt-tab-overview')).toBeVisible({ timeout: 8_000 });
+          await expect(page.getByTestId('task-pane-tab-brief')).toBeVisible({ timeout: 8_000 });
         }).toPass({ timeout: 45_000 });
+        await page.getByTestId('task-pane-tab-brief').click();
 
+        // AGT-5021: the pane tabs choose the pane; Brief carries its own tabs.
         const tabs = [
           { name: 'overview', testid: 'prompt-tab-overview' },
-          { name: 'task', testid: 'inspector-tab-task' },
-          { name: 'activity', testid: 'inspector-tab-activity' },
-          { name: 'result', testid: 'inspector-tab-protocol' },
+          { name: 'task', testid: 'prompt-tab-prompt' },
+          { name: 'activity', testid: 'task-pane-tab-runs' },
+          { name: 'result', testid: 'task-pane-tab-result' },
         ];
         for (const tab of tabs) {
           const control = page.getByTestId(tab.testid);
@@ -92,41 +94,41 @@ for (const width of [390, 1280] as const) {
             expect(panelId).toBeTruthy();
             await expect(page.locator(`#${panelId}`)).toHaveAttribute('aria-labelledby', await control.getAttribute('id'));
             await expect(control.locator('..')).toHaveAttribute('role', 'tablist');
-            await control.evaluate(element => element.closest('header')?.scrollIntoView({ block: 'start' }));
+            await control.evaluate(element => element.closest('[role="tablist"]')?.scrollIntoView({ block: 'start' }));
           }
           await page.screenshot({ path: join(output, `detail-tabs-${stage}-${width}-${theme}-${tab.name}.png`), animations: 'disabled' });
         }
 
         if (stage === 'after') {
-          const task = page.getByTestId('inspector-tab-task');
-          const activity = page.getByTestId('inspector-tab-activity');
-          await task.click();
-          await task.focus();
+          const brief = page.getByTestId('task-pane-tab-brief');
+          const runs = page.getByTestId('task-pane-tab-runs');
+          await brief.click();
+          await brief.focus();
           await page.keyboard.press('ArrowRight');
-          await expect(activity).toBeFocused();
-          await expect(task).toHaveAttribute('aria-selected', 'true');
+          await expect(runs).toBeFocused();
+          await expect(brief).toHaveAttribute('aria-selected', 'true');
           await page.keyboard.press('Enter');
-          await expect(activity).toHaveAttribute('aria-selected', 'true');
+          await expect(runs).toHaveAttribute('aria-selected', 'true');
           await page.keyboard.press('ArrowLeft');
-          await expect(task).toBeFocused();
+          await expect(brief).toBeFocused();
           await page.keyboard.press('Space');
-          await expect(task).toHaveAttribute('aria-selected', 'true');
+          await expect(brief).toHaveAttribute('aria-selected', 'true');
           const prompt = page.getByTestId('prompt-tab-overview');
           await prompt.focus();
           await page.keyboard.press('ArrowRight');
-          await expect(page.getByTestId('prompt-tab-timeline')).toBeFocused();
+          await expect(page.getByTestId('prompt-tab-prompt')).toBeFocused();
 
           if (width === 1280) {
             // The focused tab may move into the overflow menu when the pane
             // narrows. An inline tab must still be reachable by Tab.
-            const timeline = page.getByTestId('prompt-tab-timeline');
-            await timeline.focus();
+            const second = page.getByTestId('prompt-tab-prompt');
+            await second.focus();
             const promptTablist = page.getByTestId('pane-prompt-header').getByRole('tablist');
             await promptTablist.locator('..').evaluate(element => {
               (element as HTMLElement).style.flex = '0 0 96px';
               (element as HTMLElement).style.maxWidth = '96px';
             });
-            await expect(timeline).toHaveCount(0);
+            await expect(second).toHaveCount(0);
             const tabStop = promptTablist.locator(':scope > [role="tab"][tabindex="0"]');
             await expect(tabStop).toHaveCount(1);
             await page.getByTestId('pane-prompt-header').getByTestId('pane-tabs-overflow').focus();

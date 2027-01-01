@@ -104,7 +104,7 @@ export class AuthGateComponent implements OnInit {
         : this.auth.login(this.username, this.password, this.secondFactorCode);
     request.subscribe({
       next: () => {
-        if (this.inviteToken) window.history.replaceState(null, '', window.location.pathname);
+        if (this.inviteToken) window.history.replaceState(null, '', window.location.pathname + window.location.hash);
         this.password = ''; this.newPassword = ''; this.bootstrapCode = ''; this.secondFactorCode = ''; this.submitting.set(false);
       },
       error: (error: unknown) => {
@@ -185,7 +185,7 @@ export class AuthGateComponent implements OnInit {
     this.error.set('');
     this.auth.acknowledgeRestoreNotice(archiveId).subscribe({
       next: () => {
-        window.location.hash = '#/workspace/settings/access';
+        window.location.hash = '#/workspace/settings/access?section=people';
         this.submitting.set(false);
       },
       error: (error: unknown) => {

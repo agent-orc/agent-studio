@@ -31,7 +31,7 @@ PLATFORM = ['Persistence', 'State', 'Configuration', 'Runtime', 'GeneratedFiles'
             'Diagnostics', 'QualityStudio', 'Areas', 'RegressionRadar']
 
 # Consumers that only Host and other consumers use; extracted above the remaining feature project.
-CONSUMERS_OWN = ['Personas', 'Drift', 'Watcher', 'Supervisor', 'Analysis', 'Dispatch', 'Orchestrator']
+CONSUMERS_OWN = ['TeamMembers', 'Drift', 'Watcher', 'Supervisor', 'Analysis', 'Dispatch', 'Orchestrator']
 APPS = ['Tags', 'Publishing', 'Connector', 'ProjectChat', 'Readiness', 'GitHubApp', 'ProjectGraph',
         'Projection', 'Design', 'Search', 'Companion', 'Proposals', 'DemoReplay', 'Admin', 'HostSetup',
         'Conversation']
@@ -111,7 +111,7 @@ def build_steps(all_areas):
     apps = zero_in + ['Tags', 'Publishing', 'ProjectChat', 'Readiness', 'GitHubApp', 'Projection']
     steps.append(dict(id='apps-rest', title='Remaining small consumers into Apps', kind='extract',
                       layout=layout(platform, list(core), list(consumers), apps)))
-    for c in ['Analysis', 'Dispatch', 'Orchestrator', 'Personas']:
+    for c in ['Analysis', 'Dispatch', 'Orchestrator', 'TeamMembers']:
         consumers.append(c)
         steps.append(dict(id=f'consumer-{c.lower()}', title=f'{c} as its own project above the features',
                           kind='extract', layout=layout(platform, list(core), list(consumers), apps)))
@@ -804,7 +804,7 @@ ASSEMBLY_BOUND = {
            'ModelEquivalenceCatalog reads a package resource',
     'Pipeline': 'ConceptWorkbenchContract, ModelMigrationCatalogRegistry and ModelRoutingPolicyRegistry read '
                 'embedded resources from their own assembly',
-    'Personas': 'PersonaCatalogue and LineGuardianRole read embedded persona JSON from their own assembly',
+    'TeamMembers': 'TeamMemberCatalogue and LineGuardianRole read embedded team member JSON from their own assembly',
     'Dispatch': 'DispatcherCapabilities reads embedded dispatcher JSON from its own assembly',
     'Connector': 'ConnectorRouteInventory reads the embedded routes.json from its own assembly',
     'Diagnostics': 'MemoryFootprintCensus scans only its own assembly for static collections',

@@ -3,9 +3,9 @@ id: platform-architecture-fencing-leases-authority
 title: "Fencing, leases, and attempt authority"
 status: active
 category: concept
-updatedAt: 2026-10-06
-last-updated: 2026-10-06
-reason: "Document operator revocation, brief-version offers, and their public routes"
+updatedAt: 2026-12-28
+last-updated: 2026-12-28
+reason: "Describe how a host saves the work of a run it lost while it was down"
 taskKey: AGT-2671
 tags: [fencing, lease, attempt-authority, single-writer, idempotency, distributed]
 related-tasks: [AGT-2147, AGT-2222, AGT-2370, AGT-2371, AGT-2372, AGT-2373, AGT-2631, AGT-2633]
@@ -116,6 +116,16 @@ Routes are asymmetric by history and worth knowing exactly:
 | Integration lease | `.../integration-lease/acquire` | `.../integration-lease/heartbeat` | `.../integration-lease/release` | `.../{projectName}/{integrationBranch}` |
 | Attempts | `POST /api/attempts/reviews/{id}/claim` | `.../renew` | settle via `.../settle`; a pending run completion via `POST /api/attempts/runs/{id}/recover-completion` | `GET /api/attempts/tasks/{taskKey}`, `GET /api/attempts/pending-completions` |
 
+`POST /api/runner/lease/acquire` is the direct start of the one-shot
+`agent-host <TASK-KEY>` mode. It accepts the card's key, storage key or slug,
+files the lease under the card's authority key and returns that key as
+`lease.taskKey`, so a second acquire under another name of the same card
+answers `Held`. It answers 409 `NotInProgress` for a card outside Progress and
+never moves the card; the claim (`POST /api/runner/claim`) is the route that
+moves a Ready card to Progress (AGT-5331). For a card routed to Claude it
+answers `claude-parallel-cap` without a lease while the sign-in is full
+([Subscription process admission](../../system/cli/supported-clis.md#subscription-process-admission)).
+
 Monolith runners can send an optional `inventory` on
 `POST /api/runner/claim` and `POST /api/runner/lease/renew`. It contains
 `observedAt` and a list of `processes`, with optional `reports` and
@@ -193,8 +203,14 @@ carries `runIntent: steer` and keeps the same attempt alive while the card is
 Ready. The board continues to show the live remote lease in that lane.
 
 On the Studio move route `POST /api/tasks/{card}/move`, also used by
-`studio-op move`, a Backlog move with `runIntent: revoke` fences the current
-claim using its coding attempt's task key. The next
+`studio-op move`, a move out of Progress or to Backlog with `runIntent: revoke`
+fences the current claim using its coding attempt's task key. The route finds
+the run under the card's authority key (the task.json `key`, then the storage
+key, then the slug; `TaskIdentity.AuthorityKey`) for every target lane, so a
+keyed card cannot leave Progress with a live run and no intent (AGT-5331). A
+move with `expectedSourceState` answers 409 `lane-changed` when the card left
+that lane; the board sends the lane it showed, so a drag from a stale board
+on a card a claim just moved to Progress is refused and shown. The next
 `POST /api/runner/lease/renew` answers with `granted: false` and
 `outcome: "StaleToken"`. The runner cancels the worker and retains its
 quarantine ref through the existing revoked-reference route.
@@ -208,7 +224,8 @@ receipt. A revoked claim without a result envelope, or a request that does not
 match the original authority, still receives the fencing refusal. The result
 envelope is retained on the attempt for reference.
 
-Each new claim stores the authored brief version. Direct prompt edits change
+Each new claim and each direct lease store the authored brief version, which the
+server reads from the card. Direct prompt edits change
 that version; queued follow-up notes do not. A result for an older version is
 settled as an attempt fact but parked outside Auto Review, with its immutable
 result and salvage refs recorded in the Task Server offer table or the legacy
@@ -268,7 +285,13 @@ implemented in `ValidateRunWriteLocked`. HTTP mapping lives in
 Note the legacy lease facade returns HTTP 200 with `Granted = false` and an
 outcome string (`StaleToken`, `Expired`, `NotHeld`) rather than 409
 (`backend/Features/RunnerProtocol/RunLeaseService.cs`). Callers must inspect the body,
-not only the status code.
+not only the status code. `StaleToken` covers `StaleFence`, `AuthorityEpochMismatch`
+and `Superseded`, including an operator revoke. The runner therefore counts a lease
+release answered with `StaleToken` as settled and purges the dead slot. A coding
+finalization whose custody renewal answers `StaleToken` ends with
+`coding-finalization-displaced ... outcome=StaleToken` and releases its slot instead
+of retrying (AGT-5306). A release that fails with a transport error, a 5xx answer
+or a timeout still retains the slot fail-closed.
 
 Serialization has three layers:
 
@@ -319,10 +342,15 @@ high-water mark are rejected as `stale-outbox-sequence`. A replayed handoff
 must match run id, sequence, envelope digest, runner, instance, lease and
 fence, otherwise it is an `idempotency-conflict`.
 
-Two rules keep replay from becoming a second execution path:
+Three rules keep replay from becoming a second execution path:
 
 - **Replay is read-only and can never mint authority.** An ambiguous key that
   matches more than one attempt is `Invalid`, not a guess.
+- **Remote coding claims keep the admitted route.** The server saves the CLI,
+  model and thinking level in the run attempt when it acquires the lease. A
+  retry with the same runner and claim key uses those values even if the server
+  stopped before recording the session start. Older attempts without
+  `admittedRoute` still use the matching start event, fallback marker or card route.
 - **Claim replay is lane-gated.** A durable claim may only be replayed when
   card and attempt converge on Progress: `Progress` is `AlreadyConverged`,
   `Ready` is `RepairToProgress`, everything else including a missing lane is
@@ -339,7 +367,7 @@ work and discard the first run as stale.
 | Failure | What survives | Detection | Recovery |
 |---|---|---|---|
 | Host standby, then wake | Nothing on the host side is trusted | Server clock expired the lease while the runner was frozen | Higher fence already exists, so every late call from the old process fails `StaleFence`. This is the case the model was built for. |
-| Runner process restart | Durable slot state, outbox journal, worktree | Startup reconciliation | Lease authority is downgraded to `uncertain` and replay is blocked until one fenced renewal confirms it (`runner/DurableLeaseAuthority.cs`). Dead attempts are released, a foreign runner id fails closed. |
+| Runner process restart | Durable slot state, outbox journal, worktree | Startup reconciliation | Lease authority is downgraded to `uncertain` and replay is blocked until one fenced renewal confirms it (`runner/DurableLeaseAuthority.cs`). Dead attempts are released, a foreign runner id fails closed. Unfinished work is [saved first](#work-of-a-run-that-died-with-its-host). |
 | Renewal fails, definitive 4xx | Local evidence | `LeaseHeartbeat` classifies 4xx except 408 and 429 as definitive | One re-adoption attempt on 404 or 409, otherwise the lease is marked lost and the CLI process group is terminated. Completion is then suppressed so the takeover holder owns the outcome (`runner/RemoteTaskRunner.cs`). |
 | Network partition, no answer | Everything | Renewal window arithmetic | The run is cancelled once the clock reaches `StopBeforeUtc` (last known expiry minus one heartbeat interval), reason "renewal safety boundary reached". Silence is never read as permission. |
 | Task Server restart | All durable truth on disk | Runner registration reports its exact fenced attempts | Recovery is **cooperative, not a takeover**: re-adoption requires attempt, task, lease, fence, epoch, executor, host and lease instance to match unchanged. A takeover or terminal transition changes at least one of those and cannot be reversed by re-registration. |
@@ -360,6 +388,43 @@ seconds over four declared invariants
 The doctrine is stated in the code itself: runner-local orphan termination is
 actionable here, while lease and lane mismatches are recorded without
 requeueing, because the deployed backend remains the sole requeue authority.
+
+### Work of a run that died with its host
+
+After a restart, startup reconciliation releases every coding run whose worker
+is proven dead. The runner saves the worktree first (AGT-5627):
+
+1. It commits the unfinished files and pushes them to
+   `agent-studio/salvage/<runner-id>/<task-key>/<attempt-id>/fence-<n>/<sha>`.
+   This also happens when the lease deadline has passed
+   (`authority-deadline-exhausted`), the normal case after an outage. The
+   ref carries the attempt and its fence, so a late push replaces nothing.
+2. It releases the lease with `salvageBranch`, `salvageCommitSha`, and
+   `salvageChangedFiles` (the files that differ from the integration branch).
+   The saved ref is kept beside the slot until the release is settled, so a
+   release that is repeated after another restart names the same commit.
+
+A failed save is logged as `worker-lost-salvage-failed`. The worktree stays on
+the host, and the lease is released without a saved commit. A worktree without
+changes is removed; it creates no branch.
+
+The backend accepts the saved work only from the card's newest attempt, with
+matching attempt, fence, epoch, lease, and runner. The lease itself may have
+expired. A superseded, revoked, stopped, or completed attempt adds nothing. The
+backend writes one `interrupted_work_saved` timeline entry per attempt, with
+`ref`, `sha`, `changedFiles`, and `host`. That entry is the only record.
+
+The next coding run still starts from the integration branch, on any host. Its
+prompt gets the section "Unfinished work of an interrupted run" with the ref,
+the commit, and the file count. The agent reads the change, takes over what
+fits the card, and checks it. The section stays through runs that do not deliver
+and disappears after a run has delivered.
+
+A `worker-lost` release whose lease is still live keeps the older path: one
+automatic continuation round that starts on the saved commit. If the lease has
+expired by then, the release is handled as described above. The standalone Task
+Server stores the ref only in its `lease.released` audit entry; it adds no
+timeline entry and no prompt section.
 
 ## Boundaries of the guarantee
 

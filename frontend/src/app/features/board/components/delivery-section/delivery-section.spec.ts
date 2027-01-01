@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../../testing/studio-hint';
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
@@ -162,6 +163,6 @@ describe('DeliverySectionComponent', () => {
     (root.querySelector('[data-testid="delivery-group-toggle"]') as HTMLButtonElement).click();
     fixture.detectChanges();
     expect(root.querySelector('[data-testid="delivery-rail-total"]')?.textContent?.trim()).toBe('0');
-    expect(root.querySelector('[title="' + (attention === 'approval' ? 'Approval pending' : 'Run failed') + '"]')).not.toBeNull();
+    expect(studioHint(root.querySelector('.delivery__rail-attention'))).toBe(attention === 'approval' ? 'Approval pending' : 'Run failed');
   });
 });

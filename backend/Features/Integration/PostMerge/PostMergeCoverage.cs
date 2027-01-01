@@ -40,6 +40,8 @@ public sealed record PostMergeCoverage(
     public bool TipMeasured => DevelopTipSha is not null && DevelopTipSha == LastMeasuredTipSha;
     public PostMergeWindowObservation? PendingWindow { get; init; }
     public string? AttentionReason { get; init; }
+    public DateTimeOffset? LastNightlyResultAtUtc { get; init; }
+    public bool NightlyOverdue { get; init; }
 }
 
 /// <summary>The newest post-merge receipt of a project: the tip it checked and when it reported.</summary>
@@ -57,6 +59,7 @@ public sealed record PostMergeLastReport(string TipSha, DateTimeOffset AtUtc);
 public static class PostMergeCoveragePolicy
 {
     public static readonly TimeSpan Limit = TimeSpan.FromHours(6);
+    public static readonly TimeSpan MissingResultLimit = TimeSpan.FromHours(24);
 
     public static PostMergeLastReport? LastReport(PostMergeProjectState state)
     {
@@ -72,11 +75,15 @@ public static class PostMergeCoveragePolicy
         => state.Runs.Where(run => run.FinishedAtUtc is not null && !run.HasMissingEnvelopeEvidence()
                 && !run.Verdicts.Any(verdict => verdict.TimedOut) && (run.Status == "green" && run.Verdicts.Count > 0 && run.Verdicts.Count >= run.Commands.Count
                         && run.Verdicts.All(verdict => verdict.ExitCode == 0)
-                    || run.Status == "red" && (run.TestVerdicts?.Any(test => test.Attempts.Any(attempt =>
-                            attempt.Result is PostMergeTestResults.Pass or PostMergeTestResults.Fail)) == true
-                        || run.Verdicts.Any(verdict => verdict.FailedTests is { Count: > 0 }))))
+                    || run.Status == "red" && NamesATestResult(run)))
             .OrderByDescending(run => run.FinishedAtUtc)
             .Select(run => new PostMergeLastReport(run.TipSha, run.FinishedAtUtc!.Value)).FirstOrDefault();
+
+    /// <summary>A red run that names no test result failed before it measured the code.</summary>
+    internal static bool NamesATestResult(PostMergeRunRecord run)
+        => run.TestVerdicts?.Any(test => test.Attempts.Any(attempt =>
+                attempt.Result is PostMergeTestResults.Pass or PostMergeTestResults.Fail)) == true
+            || run.Verdicts.Any(verdict => verdict.FailedTests is { Count: > 0 });
 
     /// <summary>
     /// The state before any history walk: null means the caller must ask
@@ -258,11 +265,25 @@ public sealed class PostMergeCoverageService(ProjectRegistry projects, PostMerge
                 + (pending.AdmissionReason ?? "execution has not completed admission") + "."
             : null;
         var report = PostMergeCoveragePolicy.LastReport(saved);
+        var nightly = AgentStudio.Runner.MonolithTransitionAdapter.PostMergeNightly(saved, now);
+        if (state == PostMergeCoverageStates.Missing && tip is not null
+            && (last is null || now - last.AtUtc > PostMergeCoveragePolicy.MissingResultLimit)
+            && Walk(record.DisplayName, tip, last?.TipSha, now, PostMergeCoveragePolicy.MissingResultLimit) == true)
+        {
+            var ageSince = pending?.OpenedAtUtc ?? last?.AtUtc;
+            var age = ageSince is { } since && now - since > PostMergeCoveragePolicy.MissingResultLimit
+                ? $"{(int)(now - since).TotalHours} hours" : "more than 24 hours";
+            var cause = pending?.AdmissionReason ?? saved.Runs.LastOrDefault()?.Reason ?? "no completed measurement reported";
+            reason = (reason ?? PostMergeCoveragePolicy.Message(record.DisplayName, strategy, state, branch, tip, last))
+                + $" Develop measurement overdue for {age}. Reason: {cause}.";
+        }
         var coverage = Coverage(record, strategy, state, branch, tip, last) with
         {
             LastMeasuredTipSha = last?.TipSha, LastMeasuredAtUtc = last?.AtUtc,
             LastReportedTipSha = report?.TipSha, LastReportedAtUtc = report?.AtUtc,
             PendingWindow = pending, AttentionReason = reason,
+            LastNightlyResultAtUtc = nightly.LastResultAtUtc,
+            NightlyOverdue = TestingStrategies.ExpectsPostMergeRuns(strategy) && nightly.Overdue,
             Message = reason ?? PostMergeCoveragePolicy.Message(record.DisplayName, strategy, state, branch, tip, last),
         };
         _latest[record.DisplayName] = coverage;
@@ -281,15 +302,16 @@ public sealed class PostMergeCoverageService(ProjectRegistry projects, PostMerge
         => new(record.DisplayName, strategy, state, tip, last?.TipSha, last?.AtUtc,
             PostMergeCoveragePolicy.Message(record.DisplayName, strategy, state, branch, tip, last));
 
-    private bool? Walk(string project, string tip, string? coveredTip, DateTimeOffset now)
+    private bool? Walk(string project, string tip, string? coveredTip, DateTimeOffset now, TimeSpan? limit = null)
     {
-        var key = string.Join('\0', project, tip, coveredTip ?? "");
+        var age = limit ?? PostMergeCoveragePolicy.Limit;
+        var key = string.Join('\0', project, tip, coveredTip ?? "", age.Ticks.ToString());
         if (_walks.TryGetValue(key, out var cached)
             && (cached.Answer == true || now - cached.AskedAt < NegativeRecheck))
             return cached.Answer;
-        var answer = git.HasUncoveredCommitBefore(project, tip, coveredTip, now - PostMergeCoveragePolicy.Limit);
+        var answer = git.HasUncoveredCommitBefore(project, tip, coveredTip, now - age);
         foreach (var stale in _walks.Keys.Where(item => item.StartsWith(project + '\0', StringComparison.Ordinal)
-                     && item != key))
+                     && !item.StartsWith(string.Join('\0', project, tip, coveredTip ?? "") + '\0', StringComparison.Ordinal)))
             _walks.TryRemove(stale, out _);
         _walks[key] = (answer, now);
         return answer;

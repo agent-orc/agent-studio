@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 /**
  * Collapsed lane-rail vertical-rhythm regression.
  *
@@ -76,6 +77,7 @@ const GROUPED = {
 async function installRoutes(page: Page) {
   await page.route('**/api/**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/board**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(GROUPED) }));
   await page.route('**/api/watch-paths**', (route) =>
@@ -143,7 +145,7 @@ async function seedBoardTab(page: Page): Promise<void> {
 }
 
 async function waitForBoard(page: Page): Promise<void> {
-  await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+  await expect(page.locator('[data-testid="studio-board"]').first())
     .toBeVisible({ timeout: 10_000 });
   await expect(page.locator('[data-testid="job-card"]').first()).toBeVisible({ timeout: 10_000 });
 }

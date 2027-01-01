@@ -10,6 +10,10 @@ public static class CompletionAnchors
         public Anchor? LastReal => Real.Count == 0 ? null : Real[^1];
     }
 
+    /// <summary>The anchors of one card, kept while its timeline is unchanged.</summary>
+    internal static readonly LogDerivation<TimelineEvent, Result> PerCard =
+        new("completion-anchors", Find, result => 120 + 56 * result.Real.Count + 8 * result.Artefacts.Count);
+
     public static Result Find(IEnumerable<TimelineEvent> events)
     {
         var real = new List<Anchor>();
@@ -31,6 +35,20 @@ public static class CompletionAnchors
             sawProgressSinceCompletion = false;
         }
         return new Result(real, artefacts);
+    }
+
+    /// <summary>
+    /// When an accepted or archived card was finished: its last real completion
+    /// anchor, or for a card without one its entry into the completed lane while
+    /// it still sits there. Null for every other card.
+    /// </summary>
+    public static DateTime? CompletedAt(TaskInfo task, Result anchors)
+    {
+        if (RetiredContainerTask.IsRetired(task)) return null;
+        var completed = string.Equals(task.State, TaskStates.Completed, StringComparison.OrdinalIgnoreCase);
+        if (!completed && !string.Equals(task.State, TaskStates.Archive, StringComparison.OrdinalIgnoreCase)) return null;
+        return anchors.LastReal?.At
+            ?? (completed && task.EnteredLaneAt != default ? task.EnteredLaneAt.ToUniversalTime() : null);
     }
 
     private static DateTime Utc(DateTime value) => value.Kind switch

@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Subscription } from 'rxjs';
 import { ProjectInstanceDeployComponent } from '../project-instance-deploy/project-instance-deploy';
 import { InstanceDeployDataService } from '../../services/instance-deploy-data.service';
@@ -23,12 +24,15 @@ import type { InstanceDeployView } from '../../state/instance-deploy.model';
 })
 export class ProjectInstanceDeploySectionComponent {
   private readonly data = inject(InstanceDeployDataService);
+  private readonly destroyRef = inject(DestroyRef);
   private read = new Subscription();
   private shownProject: string | null = null;
 
   readonly project = input.required<string>();
   readonly now = input.required<number>();
   readonly openCard = output<string>();
+  readonly holdBusy = signal(false);
+  readonly holdError = signal<string | null>(null);
   readonly panel = signal<DeployPanel<InstanceDeployView>>({ status: 'loading' });
 
   constructor() {
@@ -38,6 +42,26 @@ export class ProjectInstanceDeploySectionComponent {
       untracked(() => this.load(project));
     });
     inject(DestroyRef).onDestroy(() => this.read.unsubscribe());
+  }
+
+  prepareHold(): void {
+    if (this.holdBusy()) return;
+    this.holdBusy.set(true);
+    this.holdError.set(null);
+    const project = this.project();
+    this.data.prepareHold(project).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: decision => {
+        this.holdBusy.set(false);
+        if (this.project() === project) {
+          this.load(project);
+          location.hash = '#/decisions/' + encodeURIComponent(decision.id);
+        }
+      },
+      error: () => {
+        this.holdBusy.set(false);
+        this.holdError.set('The owner hold could not be opened.');
+      },
+    });
   }
 
   private load(project: string): void {

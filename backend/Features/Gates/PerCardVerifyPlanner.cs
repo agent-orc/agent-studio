@@ -1,3 +1,5 @@
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentStudio.Gates;
 
 /// <summary>
@@ -14,23 +16,23 @@ public static class PerCardVerifyPlanner
 {
     public const string Lane = "remote-review";
     internal const string DotNetReviewScope = "review-dotnet";
-    internal const int OptionalDotNetFileBudget = 32;
 
     internal static StagedVerifyPlan WithDotNetReviewSelection(string repositoryPath, VerifyPlan declared,
         StagedVerifyPlan selection, IReadOnlyList<string>? changedFiles,
-        DotNetReferenceSelection? referenceSelection, bool useBudgetedScope)
+        DotNetReferenceSelection? referenceSelection, bool useBudgetedScope, bool keepWholeProjects = false)
     {
         if (changedFiles is not null && !DotNetWorkPackagePlanner.TouchesDotNet(changedFiles))
             return selection;
 
         var reasons = new List<string>();
         var candidates = DotNetReviewCandidates(repositoryPath, declared, changedFiles, referenceSelection, reasons);
-        return WithDotNetReviewCandidates(declared, selection, changedFiles, candidates, reasons, useBudgetedScope);
+        return WithDotNetReviewCandidates(declared, DotNetBuiltProjects.Read(repositoryPath, declared), selection,
+            changedFiles, candidates, reasons, useBudgetedScope, keepWholeProjects: keepWholeProjects);
     }
 
     internal static IReadOnlyList<DotNetFastReviewCandidates> DotNetReviewCandidates(string repositoryPath,
         VerifyPlan declared, IReadOnlyList<string>? changedFiles, DotNetReferenceSelection? referenceSelection,
-        List<string> reasons, bool recordMatches = false)
+        List<string> reasons)
     {
         IReadOnlyList<DotNetFastReviewCandidates> candidates = [];
         if (changedFiles is null || referenceSelection is null)
@@ -46,31 +48,42 @@ public static class PerCardVerifyPlanner
             if (unmapped.Length > 0)
                 reasons.Add($"fast .NET review: no project owns {string.Join(", ", unmapped)}; post-merge verification required");
             candidates = DotNetReferenceSelectionPlanner.Prepare(repositoryPath, [], paths, referenceSelection, exactPaths: true)
-                .FastReviewCandidates(map, reasons, recordMatches);
+                .FastReviewCandidates(map, reasons);
         }
 
         return candidates;
     }
 
-    internal static StagedVerifyPlan WithDotNetReviewCandidates(VerifyPlan declared, StagedVerifyPlan selection,
+    internal static StagedVerifyPlan WithDotNetReviewCandidates(VerifyPlan declared, DotNetBuiltProjects built,
+        StagedVerifyPlan selection,
         IReadOnlyList<string>? changedFiles, IReadOnlyList<DotNetFastReviewCandidates> candidates,
-        List<string> reasons, bool useBudgetedScope, bool measurement = false)
+        List<string> reasons, bool useBudgetedScope, bool measurement = false, bool keepWholeProjects = false)
     {
-        var optionalFiles = candidates.SelectMany(project => project.OptionalClassFiles.Values)
-            .SelectMany(paths => paths).Distinct(StringComparer.OrdinalIgnoreCase)
-            .Order(StringComparer.Ordinal).ToArray();
-        var broad = optionalFiles.Length > OptionalDotNetFileBudget;
+        var budget = measurement ? null : DotNetReviewBudget.Select(candidates);
+        var planned = new HashSet<(string Project, string Class)>();
         var commands = selection.Commands.Where(command => !measurement || command.Kind != VerifyCommandKind.Test
             || !GateFlakyRerunPolicy.IsTargetableDotNetTest(command.Command)
             || !ReviewBaseChecks.HasWholeProjectFilter(command.Command)).ToList();
         var selectedClasses = selection.Audit.SelectedTestClasses.ToHashSet(StringComparer.Ordinal);
-        var omittedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var canReplace = useBudgetedScope && reasons.Count == 0;
         foreach (var project in candidates)
         {
+            // A selected whole-project invocation already exercises the classes
+            // in this candidate. This can occur for a mapped library review.
+            var whole = keepWholeProjects ? DeterministicTestScope.DotNetProjectCommand(declared, built,
+                project.TestProject, null, wholeProject: true) : null;
+            if (whole is not null && ReviewBaseChecks.HasWholeProjectFilter(whole.Command)
+                && commands.Any(command => command.Kind == VerifyCommandKind.Test
+                    && command.Command == whole.Command && command.WorkingSubdir == whole.WorkingSubdir
+                    && command.Shell == whole.Shell))
+            {
+                planned.UnionWith(project.MandatoryClasses.Concat(project.OptionalClassFiles.Keys).Select(name => (project.TestProject, name)));
+                continue;
+            }
+
             var legacy = selection.Audit.ReferenceSelections.FirstOrDefault(entry =>
                 entry.TestProject == project.TestProject)?.SelectedClasses ?? [];
-            var declaredLegacy = DeterministicTestScope.DotNetProjectCommand(declared, project.TestProject, legacy);
+            var declaredLegacy = DeterministicTestScope.DotNetProjectCommand(declared, built, project.TestProject, legacy);
             var generatedLegacy = $"dotnet test \"{project.TestProject}\""
                 + TestSelectionPlanner.DotNetFilterSuffix(declared, legacy);
             var existing = legacy.Count == 0 ? [] : commands.Where(command =>
@@ -81,7 +94,7 @@ public static class PerCardVerifyPlanner
                 .ToArray();
             if (existing.Length == 0) legacy = [];
 
-            var trial = project.MandatoryClasses.Concat(broad || measurement ? [] : project.OptionalClassFiles.Keys)
+            var trial = project.MandatoryClasses.Concat(budget?.Classes(project.TestProject) ?? [])
                 .Order(StringComparer.Ordinal).ToArray();
             var legacyOnly = legacy.Except(trial, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             var trialOnly = trial.Except(legacy, StringComparer.Ordinal).ToArray();
@@ -93,7 +106,7 @@ public static class PerCardVerifyPlanner
             var classes = trialOnly;
             if (measurement || canReplace && legacyOnly.Length > 0
                 && (trial.Length == 0 || DeterministicTestScope.DotNetProjectCommand(
-                    declared, project.TestProject, trial, excludeMachineBound: true) is not null))
+                    declared, built, project.TestProject, trial, excludeMachineBound: true) is not null))
             {
                 commands.RemoveAll(existing.Contains);
                 selectedClasses.ExceptWith(legacyOnly);
@@ -103,47 +116,28 @@ public static class PerCardVerifyPlanner
                     reasons.Add($"fast .NET review: post-merge routine suite obligation for prior reference coverage in "
                     + $"{project.TestProject}: {string.Join(", ", legacyOnly)}");
             }
-            if (broad)
-                omittedFiles.UnionWith(project.OptionalClassFiles.Where(pair => !legacy.Contains(pair.Key, StringComparer.Ordinal))
-                    .SelectMany(pair => pair.Value));
-            // Top-level identifiers can be long. Keep mandatory selections
-            // intact even if a single composed filter would exceed the limit.
-            var batch = new List<string>();
-            var commandLength = DeterministicTestScope.DotNetProjectCommand(declared, project.TestProject, [])?.Command.Length ?? 0;
-            var batchLength = commandLength;
-            foreach (var name in classes)
+            planned.UnionWith(legacy.Select(name => (project.TestProject, name)));
+            foreach (var batch in ReviewBatches(declared, built, project.TestProject, classes))
             {
-                var length = "FullyQualifiedName~|".Length + name.Length;
-                if (batch.Count > 0 && batchLength + length > DotNetReferenceSelectionPlanner.MaxFilterCharacters)
+                if (batch.Command is null)
                 {
-                    if (AddDotNetReviewCommand(declared, commands, project.TestProject, batch))
-                        selectedClasses.UnionWith(batch);
-                    batch = [];
-                    batchLength = commandLength;
-                }
-                batch.Add(name);
-                batchLength += length;
-            }
-            if (batch.Count > 0)
-            {
-                if (AddDotNetReviewCommand(declared, commands, project.TestProject, batch))
-                    selectedClasses.UnionWith(batch);
-                else
                     reasons.Add($"fast .NET review: no test invocation for {project.TestProject}; post-merge verification required");
+                    break;
+                }
+                commands.Add(batch.Command with
+                {
+                    TestScope = DotNetReviewScope,
+                    BlocksWorkPackage = true,
+                    SelectionReason = "fast .NET review: changed tests, companion conventions and budgeted direct references",
+                });
+                selectedClasses.UnionWith(batch.Classes);
+                planned.UnionWith(batch.Classes.Select(name => (project.TestProject, name)));
             }
         }
-        if (broad)
-        {
-            if (omittedFiles.Count != optionalFiles.Length)
-                reasons.Add($"fast .NET review: broad-reference pilot omits {optionalFiles.Length} test-source files "
-                    + $"above the {OptionalDotNetFileBudget}-file trial budget: {string.Join(", ", optionalFiles)}");
-            if (omittedFiles.Count > 0)
-                reasons.Add($"fast .NET review: broad-reference omission defers {omittedFiles.Count} test-source files "
-                    + $"to the post-merge routine suite (trial budget: {OptionalDotNetFileBudget} files): "
-                    + string.Join(", ", omittedFiles.Order(StringComparer.Ordinal)));
-        }
+        if (budget is not null) reasons.AddRange(budget.Reasons(planned));
         if (reasons.Count == 0 && !measurement) return selection;
 
+        var impactedTests = measurement ? null : BuildImpactedTestsAudit(candidates, budget, planned, changedFiles ?? []);
         var tests = commands.Where(command => command.Kind == VerifyCommandKind.Test).ToArray();
         return DeterministicTestScope.WithDigest(selection with
         {
@@ -158,22 +152,104 @@ public static class PerCardVerifyPlanner
                 SelectedTestClasses = selectedClasses.Order(StringComparer.Ordinal).ToArray(),
                 SelectedCommands = tests.Select(TestSelectionPlanner.Describe).ToArray(),
                 Reasons = [.. selection.Audit.Reasons, .. reasons],
+                ImpactedTests = impactedTests,
             },
         });
     }
 
-    private static bool AddDotNetReviewCommand(VerifyPlan declared, List<VerifyCommand> commands,
-        string project, List<string> classes)
+    /// <summary>
+    /// AGT-5785: the structured closest-first file list behind the review's
+    /// "fast .NET review" reasons, for the Impacted tests tab. Every file a
+    /// changed type's test class names, or that is itself part of the change,
+    /// across every affected .NET test project, capped at
+    /// <see cref="ImpactedTestSelectionAudit.FileCap"/> with the true total
+    /// kept alongside the cap.
+    /// </summary>
+    internal static ImpactedTestSelectionAudit? BuildImpactedTestsAudit(
+        IReadOnlyList<DotNetFastReviewCandidates> candidates, DotNetReviewBudget? budget,
+        IReadOnlySet<(string Project, string Class)> planned, IReadOnlyList<string> changedFiles)
     {
-        var command = DeterministicTestScope.DotNetProjectCommand(declared, project, classes, excludeMachineBound: true);
-        if (command is null) return false;
-        commands.Add(command with
+        if (budget is null || candidates.Count == 0) return null;
+        var frequencyByProject = candidates.ToDictionary(
+            project => project.TestProject, project => project.TypeFrequencies, StringComparer.OrdinalIgnoreCase);
+        var changed = changedFiles.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var partOfChange = candidates.SelectMany(project => project.MandatoryFiles)
+            .Select(file => new ImpactedTestFileAudit
+            {
+                Path = file.Path, Project = file.Project, Order = 0, PartOfChange = true,
+                ChangedSource = changed.Contains(file.Path), Selected = file.Classes.All(name => planned.Contains((file.Project, name))),
+                EstimatedSeconds = file.Milliseconds / 1000m, Cases = file.Cases, Classes = file.Classes,
+            })
+            .ToArray();
+        var ranked = budget.Ranked
+            .Select(file => new ImpactedTestFileAudit
+            {
+                Path = file.Path, Project = file.Project, Order = file.Order, PartOfChange = false,
+                EstimatedSeconds = file.Milliseconds / 1000m, Cases = file.Cases, Classes = file.Classes,
+                Selected = file.Classes.All(name => planned.Contains((file.Project, name))),
+                MatchedTypes = file.Types.Select(type => new ImpactedTestTypeMatch(type,
+                    frequencyByProject.TryGetValue(file.Project, out var frequency)
+                        ? frequency.GetValueOrDefault(type, 1) : 1)).ToArray(),
+            })
+            .ToArray();
+        // A change that touches nothing at all for the tab to say — no mandatory
+        // file and no closest-first ranking to order or cut — has nothing new to
+        // show here: an empty plan runs the same way with or without the
+        // budgeted .NET review path.
+        if (ranked.Length == 0 && partOfChange.Length == 0) return null;
+        var ordered = partOfChange.OrderBy(file => file.Path, StringComparer.Ordinal)
+            .Concat(ranked.OrderBy(file => file.Order)).ToArray();
+        var run = ordered.Where(file => file.Selected == true).ToArray();
+        var listed = ordered.Length <= ImpactedTestSelectionAudit.FileCap ? ordered : ListedFiles(ordered);
+        return new ImpactedTestSelectionAudit
         {
-            TestScope = DotNetReviewScope,
-            BlocksWorkPackage = true,
-            SelectionReason = "fast .NET review: changed tests, companion conventions and budgeted direct references",
-        });
-        return true;
+            Files = listed,
+            TotalMatchedFiles = ordered.Length,
+            TotalSeconds = ordered.Sum(file => file.EstimatedSeconds),
+            SelectedFiles = run.Length,
+            SelectedSeconds = run.Sum(file => file.EstimatedSeconds),
+            TimeLimitMinutes = DotNetReviewBudget.DefaultLimitMinutes,
+        };
+    }
+
+    // Prioritise actual runs while keeping a partial class together for calculations.
+    // Mandatory rows are independent, even though they all have rank zero.
+    private static ImpactedTestFileAudit[] ListedFiles(ImpactedTestFileAudit[] ordered)
+    {
+        var kept = new List<ImpactedTestFileAudit>(ImpactedTestSelectionAudit.FileCap);
+        foreach (var group in ordered.OrderByDescending(file => file.Selected)
+                     .GroupBy(file => (file.Order, Path: file.PartOfChange ? file.Path : null)))
+        {
+            if (kept.Count + group.Count() > ImpactedTestSelectionAudit.FileCap) break;
+            kept.AddRange(group);
+        }
+        return kept.OrderBy(file => file.Order).ToArray();
+    }
+
+    internal static IEnumerable<(VerifyCommand? Command, string[] Classes)> ReviewBatches(
+        VerifyPlan declared, DotNetBuiltProjects built, string project, IEnumerable<string> classes)
+    {
+        // Reserve the actual baseline filter, including the machine-bound exclusion.
+        var batch = new List<string>();
+        var length = 0;
+        foreach (var name in classes)
+        {
+            var term = "FullyQualifiedName~|".Length + name.Length;
+            if (batch.Count > 0 && length + term > DotNetReferenceSelectionPlanner.MaxFilterCharacters)
+            {
+                yield return (Invocation(batch), batch.ToArray());
+                batch.Clear();
+            }
+            if (batch.Count == 0)
+                length = ReviewBaseChecks.ExplicitFilter(Invocation([name])?.Command ?? "")?.Length ?? term;
+            else
+                length += term;
+            batch.Add(name);
+        }
+        if (batch.Count > 0) yield return (Invocation(batch), batch.ToArray());
+
+        VerifyCommand? Invocation(List<string> names)
+            => DeterministicTestScope.DotNetProjectCommand(declared, built, project, names, excludeMachineBound: true);
     }
 
     /// <summary>Applied only by the fast coding-review entry point, after fallback.</summary>

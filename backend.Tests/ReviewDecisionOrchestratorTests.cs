@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Diagnostics;
 using CodexCliRelease = AgentStudio.TaskServer.Contracts.CodexCliRelease;
 using Microsoft.Extensions.Configuration;
@@ -279,7 +280,8 @@ public partial class ReviewDecisionOrchestratorTests : IDisposable
         AutoReviewStatusSnapshot? statusSnapshot = null,
         bool withTaskMutations = false,
         PipelineExecutionLog? pipelineLog = null,
-        string? repository = null)
+        string? repository = null, StudioDecisionStore? decisionRecords = null,
+        DesignReviewDecisions? designDecisions = null)
     {
         var dict = new Dictionary<string, string?>
         {
@@ -317,7 +319,7 @@ public partial class ReviewDecisionOrchestratorTests : IDisposable
         var chatLog = new OrchestratorChatLog(NullLogger<OrchestratorChatLog>.Instance);
         var prompts = new RuntimePromptService(config, NullLogger<RuntimePromptService>.Instance);
         var aspectRunner = new AspectRunnerService(prompts, NullLogger<AspectRunnerService>.Instance,
-            pipelineLog: pipelineLog);
+            pipelineLog: pipelineLog, designDecisions: designDecisions);
         aspectRunner.CliRunner = (aspectId, _, _, _, _, _) => Task.FromResult(aspectStub(aspectId));
         // No real wall-clock wait on the AGT-2021 environmental retry path.
         aspectRunner.VerdictRetryBackoff = _ => TimeSpan.Zero;
@@ -329,7 +331,7 @@ public partial class ReviewDecisionOrchestratorTests : IDisposable
             sessions: new TaskSessionLog(scanner, NullLogger<TaskSessionLog>.Instance),
             git: repository is null ? null : new GitService(NullLogger<GitService>.Instance, scanner, config),
             pipelineLog: pipelineLog,
-            taskMutations: withTaskMutations ? BuildTaskMutations(scanner, config) : null);
+            taskMutations: withTaskMutations ? BuildTaskMutations(scanner, config) : null, decisionRecords: decisionRecords);
         return orchestrator;
     }
 

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net.Http.Json;
+using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -11,6 +12,80 @@ namespace AgentRunner.Tests;
 
 public sealed class CodingDaemonShutdownTests(ITestOutputHelper output)
 {
+    [Fact]
+    public async Task Free_slot_is_offered_to_teamMembers_before_coding_and_stays_occupied_until_completion()
+    {
+        using var root = new AdmissionDirectory();
+        var options = root.Options("coding", hostMaxParallelism: 1);
+        var finishTeamMember = Signal();
+        var occupied = Signal();
+        var cardSlot = Signal();
+        var teamMemberPolls = 0;
+        using var transport = new AdmissionTransport(async (request, ct) =>
+        {
+            switch (request.RequestUri!.AbsolutePath)
+            {
+                case "/api/runner/team-members/claim":
+                    var offer = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                    Assert.True(offer.GetProperty("slotAvailable").GetBoolean());
+                    if (Interlocked.Increment(ref teamMemberPolls) != 1)
+                        return new(System.Net.HttpStatusCode.NoContent);
+                    return Json(new TeamMemberLeaseWire("due", Guid.NewGuid().ToString("N"), "main",
+                        "cost-controller", "cost-controller", "Report", "gpt-6.2-sol", "low",
+                        10, 0, 1_000, false, null, null, CliType: "codex"));
+                case "/api/runner/team-members/complete":
+                    await finishTeamMember.Task.WaitAsync(ct);
+                    return Json(new { accepted = true });
+                case "/api/runner/claim":
+                    var claim = (await request.Content!.ReadFromJsonAsync<RunnerClaimRequest>(ct))!;
+                    Assert.True(Volatile.Read(ref teamMemberPolls) > 0);
+                    if (claim.AvailableSlots == 0)
+                    {
+                        Assert.Equal(1, claim.ActiveSlots);
+                        occupied.TrySetResult();
+                    }
+                    else
+                    {
+                        Assert.True(finishTeamMember.Task.IsCompleted && Volatile.Read(ref teamMemberPolls) > 1);
+                        Assert.Equal(1, claim.AvailableSlots);
+                        cardSlot.TrySetResult();
+                    }
+                    return Json(new RunnerClaimResponse(RunnerClaimStatus.Empty));
+                default:
+                    return DefaultResponse(request, options);
+            }
+        });
+        using var http = new HttpClient(transport) { BaseAddress = new Uri(options.ServerUrl) };
+        using var client = new TaskServerClient(http, options.RunnerId, options: options);
+        using var stop = new CancellationTokenSource();
+        var clock = new FakeTimeProvider();
+        var daemon = new RemoteRunnerDaemon(options, client, output.WriteLine,
+            (active, _) => new HostTelemetrySample(clock.GetUtcNow().UtcDateTime, null, 0, null,
+                null, null, null, null, null, null, null, 12, active))
+        {
+            AdmissionClock = clock,
+            AdmissionRoleQuotaProbe = () => 2,
+            AdmissionDiskProbe = () => new(HostDiskPressureLevel.Healthy, "fixture disk", null),
+            AdmissionEnvelopeProbe = () => WorkerResourceEnvelope.Compute(12,
+                options.HostCodingSlots, options.HostReviewSlots, options.WorkerCpuBurst),
+        };
+        var running = daemon.RunAsync(stop.Token);
+        try
+        {
+            await occupied.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.False(cardSlot.Task.IsCompleted);
+            Assert.Equal(1, Volatile.Read(ref teamMemberPolls));
+            finishTeamMember.TrySetResult();
+            await cardSlot.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        }
+        finally
+        {
+            finishTeamMember.TrySetResult();
+            await stop.CancelAsync();
+            await running.WaitAsync(TimeSpan.FromSeconds(15));
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -160,13 +160,13 @@ public static class ReviewProjectionEndpoints
              string? project,
              string? watchPath,
              AgentStudio.Tasks.TaskScannerService scanner,
-             ReviewProjectionService projections,
+             AcceptanceHintReader hints,
              AgentStudio.Registry.ProjectRegistry projectRegistry) =>
         {
             watchPath = ResolveWatchPath(projectRegistry, project, watchPath);
             var info = scanner.FindJob(jobId, watchPath);
-            if (info == null) return Results.NotFound(new { error = $"No job '{jobId}'" });
-            return Results.Ok(projections.Read(info));
+            // AGT-5490: studio-op accept reads the acceptance hint of a Human Review card here.
+            return info == null ? Results.NotFound(new { error = $"No job '{jobId}'" }) : Results.Ok(hints.Read(info));
         });
     }
 }

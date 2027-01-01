@@ -5,6 +5,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
 using AgentStudio.Runner;
+using AgentStudio.DecisionRecords;
+using AgentStudio.Tasks;
 
 using Xunit;
 
@@ -40,6 +42,163 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
     {
         try { Directory.Delete(_tempDir, recursive: true); }
         catch (Exception ex) { SilentCatch.Note(ex, "test teardown is best-effort"); }
+    }
+
+    [Fact]
+    public async Task RecallAncestry_QueuesOnceAndRecordsEvidence_AcrossSweepInstances()
+    {
+        WriteRecallCard("recall", ParkedBlockerConditionKinds.GitAncestor);
+        var harness = Build();
+        var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+
+        await RecallSweep(harness, config).RunOnceAsync();
+        await RecallSweep(harness, config).RunOnceAsync();
+
+        var card = harness.Scanner.FindJob("recall", _watchPath)!;
+        Assert.Equal(TaskStates.Ready, card.State);
+        var intent = ReadIntent(card.FolderPath)!;
+        Assert.Contains("git-ancestor", intent.Prompt);
+        Assert.Contains("develop is contained", intent.Prompt);
+        Assert.Contains(_clock.GetUtcNow().UtcDateTime.ToString("O"), intent.Prompt);
+        var receipt = Assert.Single(harness.Timeline.ReadAll(card.FolderPath), row =>
+            row.Actor == "studio-recall" && row.Details?.GetValueOrDefault("status") == "sent");
+        Assert.Equal("A1", receipt.Details!["autonomy"]);
+        Assert.Equal("git-ancestor", receipt.Details["conditionKind"]);
+        Assert.Equal("develop is contained", receipt.Details["probeEvidence"]);
+        Assert.Equal("start-continuation", receipt.Details["action"]);
+
+        // Recreate the same park without its queued intent, as a recovery or
+        // repair could do. The durable receipt still prevents a second round.
+        var parkedFolder = Path.Combine(_watchPath, TaskStates.HumanReview, card.Id);
+        Directory.Move(card.FolderPath, parkedFolder);
+        File.Delete(Path.Combine(parkedFolder, "pending-intent.json"));
+        WriteRecallCard(card.Id, ParkedBlockerConditionKinds.GitAncestor);
+        harness.Scanner.InvalidateCache();
+        await RecallSweep(harness, config).RunOnceAsync();
+        Assert.Equal(TaskStates.HumanReview, harness.Scanner.FindJob(card.Id, _watchPath)!.State);
+        Assert.Null(ReadIntent(parkedFolder));
+        Assert.Single(harness.Timeline.ReadAll(parkedFolder), row =>
+            row.Actor == "studio-recall" && row.Details?.GetValueOrDefault("status") == "sent");
+    }
+
+    [Fact]
+    public async Task RecallSwitch_OffObserveThenAct_UsesLiveConfiguration()
+    {
+        WriteRecallCard("recall", ParkedBlockerConditionKinds.GitAncestor);
+        var harness = Build();
+        var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        config["ParkedCards:AutoRecall"] = "off";
+        var sweep = RecallSweep(harness, config);
+
+        await sweep.RunOnceAsync();
+        var parked = harness.Scanner.FindJob("recall", _watchPath)!;
+        Assert.Empty(harness.Timeline.ReadAll(parked.FolderPath).Where(row => row.Actor == "studio-recall"));
+        Assert.Null(ReadIntent(parked.FolderPath));
+
+        config["ParkedCards:AutoRecall"] = "observe";
+        await sweep.RunOnceAsync();
+        await sweep.RunOnceAsync();
+        Assert.Equal(TaskStates.HumanReview, harness.Scanner.FindJob("recall", _watchPath)!.State);
+        var proposed = Assert.Single(harness.Timeline.ReadAll(parked.FolderPath), row => row.Actor == "studio-recall");
+        Assert.Equal("would send", proposed.Details!["status"]);
+        Assert.Null(ReadIntent(parked.FolderPath));
+
+        config["ParkedCards:AutoRecall"] = "act";
+        await sweep.RunOnceAsync();
+        Assert.Equal(TaskStates.Ready, harness.Scanner.FindJob("recall", _watchPath)!.State);
+    }
+
+    [Theory]
+    [InlineData("manual", "recallable", false, false)]
+    [InlineData("git-ancestor", "undeterminable", false, false)]
+    [InlineData("git-ancestor", "blocked", false, false)]
+    [InlineData("git-ancestor", "recallable", true, false)]
+    [InlineData("git-ancestor", "recallable", false, true)]
+    public async Task RecallGuards_KeepTheCardParked(string kind, string status, bool ownerHold, bool activeRun)
+    {
+        WriteRecallCard("held", kind, ownerHold);
+        var harness = Build();
+        var card = harness.Scanner.FindJob("held", _watchPath)!;
+        if (activeRun)
+            Assert.NotNull(harness.Authority.AcquireRun(card.Key ?? card.TaskKey,
+                "repo", null, "runner", "host", 600, "active-recall-run").RunAttempt);
+
+        await RecallSweep(harness, new ConfigurationBuilder().Build(), status).RunOnceAsync();
+
+        Assert.Equal(TaskStates.HumanReview, harness.Scanner.FindJob("held", _watchPath)!.State);
+        Assert.Empty(harness.Timeline.ReadAll(card.FolderPath).Where(row => row.Actor == "studio-recall"));
+        Assert.Null(ReadIntent(card.FolderPath));
+    }
+
+    [Fact]
+    public async Task RecallGuard_OpenOwnerDecisionRecordPreventsDispatch()
+    {
+        WriteRecallCard("owner-held", ParkedBlockerConditionKinds.GitAncestor);
+        var harness = Build();
+        var card = harness.Scanner.FindJob("owner-held", _watchPath)!;
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _workspaceRoot,
+        }).Build();
+        var registry = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
+        var ownerDecisions = new StudioDecisionStore(config, registry);
+        Assert.NotNull(ownerDecisions.Create("test-owner-decision", ProjectName, "Choose the implementation",
+            [new("a", "A"), new("b", "B")], new StudioDecisionPlaces { CardKeys = [card.Key ?? card.TaskKey] },
+            new StudioDecisionStep("requested", _clock.GetUtcNow().UtcDateTime, StudioDecisionStatuses.Open,
+                null, "Waiting for the owner.", [])));
+
+        await new ParkedCardRecallSweep(harness.Scanner, new RecallProbe(ParkedBlockerStatuses.Recallable),
+            NullLogger<ParkedCardRecallSweep>.Instance, harness.Timeline, clock: _clock, attempts: harness.Authority,
+            decisions: AiOperatorDecisionGateway.ForTestHost(config), configuration: config, runner: harness.Service,
+            ownerDecisions: ownerDecisions).RunOnceAsync();
+
+        Assert.Equal(TaskStates.HumanReview, harness.Scanner.FindJob(card.Id, _watchPath)!.State);
+        Assert.Null(ReadIntent(card.FolderPath));
+        Assert.Empty(harness.Timeline.ReadAll(card.FolderPath).Where(row => row.Actor == "studio-recall"));
+    }
+
+    [Fact]
+    public async Task RecallBudget_IsFivePerProjectInARollingHour()
+    {
+        for (var index = 0; index < 6; index++)
+            WriteRecallCard($"recall-{index}", ParkedBlockerConditionKinds.GitAncestor);
+        var harness = Build();
+        var config = new ConfigurationBuilder().Build();
+        await RecallSweep(harness, config).RunOnceAsync();
+        Assert.Equal(5, harness.Scanner.ScanAllJobs().Count(card => card.State == TaskStates.Ready));
+
+        // A fresh sweep instance must honor receipts from the prior pass.
+        await RecallSweep(harness, config).RunOnceAsync();
+        Assert.Equal(5, harness.Scanner.ScanAllJobs().Count(card => card.State == TaskStates.Ready));
+        _clock.Advance(TimeSpan.FromHours(1));
+        await RecallSweep(harness, config).RunOnceAsync();
+        Assert.Equal(6, harness.Scanner.ScanAllJobs().Count(card => card.State == TaskStates.Ready));
+    }
+
+    private void WriteRecallCard(string slug, string kind, bool ownerHold = false)
+    {
+        WriteJob(slug, TaskStates.HumanReview);
+        var folder = Path.Combine(_watchPath, TaskStates.HumanReview, slug);
+        ParkedBlockerMarker.Write(folder, new ParkedBlockerRecord
+        {
+            Lane = TaskStates.HumanReview,
+            BlockerType = HumanReviewEscalationCategories.ReviewSubjectUnmaterializable,
+            ParkedAt = _clock.GetUtcNow().AddDays(-1).UtcDateTime,
+            Condition = new ParkedBlockerCondition { Kind = kind, Description = "The branch contains develop." },
+            Decision = ownerHold ? new ParkedDecisionRequest { Question = "Should we change scope?" } : null,
+        });
+    }
+
+    private ParkedCardRecallSweep RecallSweep(Harness harness, IConfiguration config,
+        string status = ParkedBlockerStatuses.Recallable)
+        => new(harness.Scanner, new RecallProbe(status), NullLogger<ParkedCardRecallSweep>.Instance,
+            harness.Timeline, clock: _clock, attempts: harness.Authority,
+            decisions: AiOperatorDecisionGateway.ForTestHost(config), configuration: config, runner: harness.Service);
+
+    private sealed class RecallProbe(string status) : IParkedBlockerProbe
+    {
+        public ParkedBlockerEvaluation Evaluate(ParkedBlockerCondition condition, ParkedBlockerContext context, DateTime now)
+            => new() { Status = status, At = now, Detail = "develop is contained" };
     }
 
     [Fact]
@@ -153,9 +312,10 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(TaskStates.Ready)]
-    [InlineData(TaskStates.Progress)]
-    public async Task RunnableLanes_ReachTheRunner_InsteadOfTheAdmissionQueue(string lane)
+    [InlineData(TaskStates.Ready, null)]
+    [InlineData(TaskStates.Progress, null)]
+    [InlineData(TaskStates.Ready, "high")]
+    public async Task RunnableLanes_ReachTheRunner_InsteadOfTheAdmissionQueue(string lane, string? level)
     {
         // The admission must stay out of the way of the ordinary local path. To
         // prove the follow-up got past it without spawning a CLI on the test
@@ -171,6 +331,7 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
 
         var response = await harness.Service.ContinueJobAsync(
             "runnable", "Carry on.", _watchPath,
+            thinkingLevelOverride: level,
             reason: "Retry after the other task completes.",
             triggeredBy: "desktop-client");
 
@@ -179,6 +340,7 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
         var saved = ReadIntent(Path.Combine(_watchPath, TaskStates.Ready, "runnable"));
         Assert.NotNull(saved);
         Assert.Equal("operator desktop-client", saved!.TriggeredBy);
+        Assert.Equal(level is not null, saved.UseCardRoute);
         Assert.Equal("Retry after the other task completes.", saved.TriggerReason);
     }
 
@@ -393,6 +555,85 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
     }
 
     [Fact]
+    public void Restart_retries_failed_receipt_deletion_after_discard_without_replaying_the_round()
+    {
+        const string slug = "receipt-delete-retry";
+        WriteJob(slug, TaskStates.Ready);
+        var harness = Build();
+        var folder = Path.Combine(_watchPath, TaskStates.Ready, slug);
+        DeliveryFailureEvidence.Write(folder, "first failure");
+        var prompt = DeliveryFailureEvidence.Append(folder, "Repair the test.");
+        Assert.NotNull(harness.Mutations.SavePendingIntent(
+            slug, ContinueModes.Continue, prompt, "gate", null, _watchPath));
+        DeliveryFailureEvidence.RecordGate(folder,
+            new(AgentStudio.Gates.BuildTestGateVerdict.Ok, 0, 10, "", "green", true, false));
+
+        // A directory at the receipt location makes File.Delete fail even as root.
+        var receipt = Path.Combine(folder, DeliveryFailureEvidence.RelativePath);
+        File.Move(receipt, receipt + ".held");
+        Directory.CreateDirectory(receipt);
+        Assert.True(harness.Mutations.DiscardPendingIntent(folder));
+        var restarted = Build();
+        Assert.Contains(restarted.Transitions.ReconcilePendingIntents().Failures,
+            item => item.Contains("gate-receipt-cleanup-failed", StringComparison.Ordinal));
+        Assert.Null(ReadIntent(folder));
+
+        Directory.Delete(receipt);
+        File.Move(receipt + ".held", receipt);
+        Assert.Empty(restarted.Transitions.ReconcilePendingIntents().Failures);
+        Assert.False(File.Exists(receipt));
+        DeliveryFailureEvidence.Write(folder, "new failure");
+        Assert.Empty(restarted.Transitions.ReconcilePendingIntents().Failures);
+        Assert.Equal("new failure", DeliveryFailureEvidence.Read(folder));
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("{")]
+    public void Passing_gate_retains_receipt_until_an_unreadable_round_is_resolved(string content)
+    {
+        const string slug = "unreadable-round";
+        WriteJob(slug, TaskStates.Ready);
+        var harness = Build();
+        var folder = Path.Combine(_watchPath, TaskStates.Ready, slug);
+        DeliveryFailureEvidence.Write(folder, "retain this");
+        var pending = Path.Combine(folder, "pending-intent.json");
+        File.WriteAllText(pending, content);
+        DeliveryFailureEvidence.RecordGate(folder,
+            new(AgentStudio.Gates.BuildTestGateVerdict.Ok, 0, 10, "", "green", true, false));
+        Assert.Equal("retain this", DeliveryFailureEvidence.Read(folder));
+
+        File.Delete(pending);
+        Assert.Empty(harness.Transitions.ReconcilePendingIntents().Failures);
+        Assert.Null(DeliveryFailureEvidence.Read(folder));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Passing_gate_defers_cleanup_across_reservation_and_rollback_until_discard(bool newFailure)
+    {
+        const string slug = "receipt-delivery";
+        WriteJob(slug, TaskStates.Ready);
+        var harness = Build();
+        var folder = Path.Combine(_watchPath, TaskStates.Ready, slug);
+        DeliveryFailureEvidence.Write(folder, "first failure");
+        var prompt = DeliveryFailureEvidence.Append(folder, "Fix the failing test.");
+        Assert.NotNull(harness.Mutations.SavePendingIntent(
+            slug, ContinueModes.Continue, prompt, "gate", null, _watchPath));
+        Assert.NotNull(harness.Mutations.ReadAndStashPendingIntent(folder));
+        DeliveryFailureEvidence.RecordGate(folder,
+            new(AgentStudio.Gates.BuildTestGateVerdict.Ok, 0, 10, "", "green", true, false));
+        Assert.Equal("first failure", DeliveryFailureEvidence.Read(folder));
+        harness.Mutations.RollbackStashedPendingIntent(folder);
+        Assert.Equal("first failure", DeliveryFailureEvidence.Read(folder));
+
+        if (newFailure) DeliveryFailureEvidence.Write(folder, "second failure");
+        Assert.True(harness.Mutations.DiscardPendingIntent(folder));
+        Assert.Equal(newFailure ? "second failure" : null, DeliveryFailureEvidence.Read(folder));
+    }
+
+    [Fact]
     public void NewPickup_PreservesUnresolvedReservation_AndLatestQueuedSave()
     {
         const string slug = "reservation-owner";
@@ -534,12 +775,47 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
         Assert.Equal("intent A", ReadIntent(folder)!.Prompt);
     }
 
+    [Fact]
+    public async Task Failed_round_publication_leaves_the_card_in_review_and_retry_publishes_the_route_with_the_prompt()
+    {
+        const string slug = "route-retry";
+        WriteJob(slug, TaskStates.HumanReview);
+        var folder = Path.Combine(_watchPath, TaskStates.HumanReview, slug);
+        QuotaFallbackMarker.Write(folder, new QuotaFallbackRecord { CliType = CliTypes.Claude });
+        var writer = new FailingPendingIntentWriter { Fail = true };
+        var harness = Build(fileWriter: writer);
+        Task<ContinueJobResponse> Continue() => harness.Service.ContinueJobAsync(slug, "Check the round.", _watchPath,
+            cliTypeOverride: CliTypes.Codex, modelOverride: ModelIds.Gpt62Sol, thinkingLevelOverride: "high");
+
+        var failure = await Assert.ThrowsAsync<TaskOperationException>(Continue);
+        Assert.Equal(500, failure.Status);
+        var published = Build().Scanner.FindJob(slug, _watchPath)!;
+        Assert.Equal((CliTypes.Codex, ModelIds.Gpt62Sol, "high"),
+            (published.CliType, published.Model, published.ThinkingLevel));
+        Assert.NotNull(published.NextRoundRouteSetAt);
+        Assert.Null(ReadIntent(folder));
+        Assert.NotNull(QuotaFallbackMarker.TryRead(folder));
+        Assert.False(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, slug)));
+
+        writer.Fail = false;
+        Assert.Equal("queued", (await Continue()).Status);
+        var ready = Path.Combine(_watchPath, TaskStates.Ready, slug);
+        Assert.Null(QuotaFallbackMarker.TryRead(ready));
+        var recovered = Build().Scanner.FindJob(slug, _watchPath)!;
+        Assert.Equal((CliTypes.Codex, ModelIds.Gpt62Sol, "high"),
+            (recovered.CliType, recovered.Model, recovered.ThinkingLevel));
+        Assert.NotNull(recovered.NextRoundRouteSetAt);
+        Assert.True(recovered.PendingIntent?.UseCardRoute);
+        Assert.Equal("Check the round.", recovered.PendingIntent!.Prompt);
+    }
+
     private sealed class FailingPendingIntentWriter : IAtomicJsonFileWriter
     {
         public bool Fail { get; set; }
         public void Write(string path, string content)
         {
-            if (Fail) throw new IOException("Injected pending-intent publication failure.");
+            if (Fail && Path.GetFileName(path) == "pending-intent.json")
+                throw new IOException("Injected pending-intent publication failure.");
             new AtomicJsonFileWriter().ReplaceExisting(path, content);
         }
     }
@@ -1209,7 +1485,7 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
         var field = typeof(TaskRunnerService).GetField(
             "_runners", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
         var runners = (System.Collections.Concurrent.ConcurrentDictionary<string, ProjectRunner>)field.GetValue(service)!;
-        return runners[ProjectName];
+        return runners.Values.Single(runner => runner.ProjectName == ProjectName);
     }
 
     /// <summary>

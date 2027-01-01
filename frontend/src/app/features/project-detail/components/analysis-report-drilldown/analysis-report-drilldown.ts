@@ -3,6 +3,7 @@ import { AnalysisReportService } from '../../../../services/analysis-report.serv
 import { AnalysisReport, AnalysisReportReference } from '../../../../models/analysis-report.model';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { findingSeverityTone, parseStatusTone, reportSeverityTone } from './analysis-report-status';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 /**
  * Drill-down overlay for one analysis report. Renders the full Markdown body,
@@ -20,7 +21,7 @@ import { findingSeverityTone, parseStatusTone, reportSeverityTone } from './anal
 @Component({
   selector: 'app-analysis-report-drilldown',
   standalone: true,
-  imports: [StatusIndicatorComponent],
+  imports: [IconComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './analysis-report-drilldown.html',
   styleUrl: './analysis-report-drilldown.scss'

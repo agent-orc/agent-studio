@@ -3,6 +3,12 @@ using System.Text;
 
 namespace AgentStudio.Git;
 
+/// <summary>The object names and timestamp needed to select and order default diffs.</summary>
+internal readonly record struct GitCommitIdentity(string Sha, string? FirstParent, DateTime AuthorDateUtc)
+{
+    internal static GitCommitIdentity From(GitCommitFact fact) => new(fact.Sha, fact.Parents.FirstOrDefault(), fact.AuthorDateUtc);
+}
+
 /// <summary>One path of a commit's first-parent diff: name-status and numstat.</summary>
 public sealed record GitCommitFileFact(string Status, string Path, string? OldPath, int Added, int Removed, bool Binary);
 
@@ -104,32 +110,31 @@ internal static class GitCommitFactParser
     /// </summary>
     internal static IReadOnlyList<GitCommitFileFact> ParseDiff(string diff)
     {
-        var tokens = diff.Split('\0')
-            .Select(token => token.TrimStart('\n', '\r'))
-            .Where(token => token.Length > 0)
-            .ToList();
+        // Only the header separator precedes the first raw entry. A path
+        // token can itself start with a line break.
+        var tokens = diff.TrimStart('\0', '\n', '\r').Split('\0', StringSplitOptions.RemoveEmptyEntries);
         var entries = new List<(string Status, string Path, string? OldPath)>();
         var index = 0;
-        while (index < tokens.Count && tokens[index].StartsWith(':'))
+        while (index < tokens.Length && tokens[index].StartsWith(':'))
         {
             var status = tokens[index][(tokens[index].LastIndexOf(' ') + 1)..];
             index++;
             if (status.Length > 0 && status[0] is 'R' or 'C')
             {
-                if (index + 1 >= tokens.Count) break;
+                if (index + 1 >= tokens.Length) break;
                 entries.Add((status, tokens[index + 1], tokens[index]));
                 index += 2;
             }
             else
             {
-                if (index >= tokens.Count) break;
+                if (index >= tokens.Length) break;
                 entries.Add((status, tokens[index], null));
                 index++;
             }
         }
 
         var numstat = new Dictionary<string, (int Added, int Removed, bool Binary)>(StringComparer.Ordinal);
-        while (index < tokens.Count)
+        while (index < tokens.Length)
         {
             var parts = tokens[index].Split('\t', 3);
             index++;
@@ -137,7 +142,7 @@ internal static class GitCommitFactParser
             var path = parts[2];
             if (path.Length == 0)
             {
-                if (index + 1 >= tokens.Count) break;
+                if (index + 1 >= tokens.Length) break;
                 path = tokens[index + 1];
                 index += 2;
             }

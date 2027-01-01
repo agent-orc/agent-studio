@@ -2,6 +2,9 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
 import { setTheme } from '../helpers/theme';
+import { openProjectDestination } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 
 /**
  * AGT-3000 evidence: a workspace evidence flush that keeps failing (the
@@ -30,7 +33,9 @@ async function installMocks(page: Page): Promise<void> {
   // Broad fallbacks first; Playwright runs later-registered routes first.
   await page.route('**/api/**', (route: Route) =>
     route.fulfill(json(route.request().method() === 'GET' ? [] : {})));
+  await stubMockedStudioSession(page);
   await page.route('**/hubs/**', (route: Route) => route.abort());
+  await page.route('**/api/projects/*/milestones*', r => r.fulfill(json(fixtureMilestoneList([]))));
   await page.route('**/api/crash-recovery/pending', r => r.fulfill(json({ pending: [] })));
   await page.route('**/api/v1/studio/auth/status', r => r.fulfill(json({
     profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
@@ -91,6 +96,14 @@ async function installMocks(page: Page): Promise<void> {
     last7dTotalTokens: 0, last7dJobTokens: 0, last7dSupportingTokens: 0, last7dOrchestratorTokens: 0, last7dCalls: 0,
     firstActivity: null, lastActivity: null, fetchedAt: '2026-09-27T15:50:00Z', disclaimer: '',
   })));
+  // The project page opens on its overview, which shows the review economics.
+  const metric = { median: null, p90: null, samples: 0, last7d: [], last30d: [] };
+  await page.route('**/api/projects/*/token-usage/reviews**', r => r.fulfill(json({
+    deliveryTokens: metric, deliveryUsd: metric, roundsUntilAcceptance: metric,
+    tokensPerAcceptedCard: metric, usdPerAcceptedCard: metric, reviewSharePercent: metric,
+    byStepTokens: {}, byStepUsd: {}, byModelLevelTokens: {}, byModelLevelUsd: {},
+    acceptedCards: [], reviews: [], warning: null,
+  })));
   await page.route('**/api/projects/*/deployment/summary', r => r.fulfill(json({
     project: PROJECT, available: false, reason: 'No history.', source: 'logs/stable-restarts.jsonl',
     lastDeployment: null, pendingCount: null, pendingCommits: [],
@@ -112,7 +125,7 @@ async function installMocks(page: Page): Promise<void> {
   await page.route('**/api/projects/*/workbenches**', r => r.fulfill(json({ items: [] })));
   await page.route('**/api/workbenches**', r => r.fulfill(json({ items: [] })));
   await page.route('**/api/projects/pipeline-catalogue**', r => r.fulfill(json({ pipelineId: 'default', steps: [] })));
-  await page.route('**/api/projects/settings', r => r.fulfill(json({ [PROJECT]: { pipelineSteps: {}, pipelineStepOrder: [] } })));
+  await page.route('**/api/projects/settings*', r => r.fulfill(json({ [PROJECT]: { pipelineSteps: {}, pipelineStepOrder: [] } })));
   await page.route('**/api/projects/*/operator-sweeps', r => r.fulfill(json({
     project: PROJECT, capturedAtUtc: '2026-09-27T15:50:00Z', status: 'healthy', enabled: true,
     tickIntervalSeconds: 600, maxRoundsPerCard: 4, sweeps: [], cards: [], waitingForPerson: [],
@@ -184,12 +197,7 @@ test('pipeline health shows a stalled workspace evidence flush with repository a
   });
   await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 });
   await expect(page.getByTestId('studio-sidebar')).toBeVisible({ timeout: 15_000 });
-
-  const hubRow = page.getByTestId(`studio-explorer-project-deploy-${PROJECT}`);
-  if (!(await hubRow.count()) || !(await hubRow.isVisible())) {
-    await page.getByTestId(`studio-explorer-project-${PROJECT}`).first().click();
-  }
-  await hubRow.click();
+  await openProjectDestination(page, PROJECT, 'deploy');
   await expect(page.getByTestId('project-deploy-area')).toBeVisible({ timeout: 15_000 });
   await page.getByTestId('deploy-tab-steps').click();
 

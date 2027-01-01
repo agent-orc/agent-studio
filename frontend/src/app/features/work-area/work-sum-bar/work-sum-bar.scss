@@ -1,0 +1,47 @@
+@use '../../../../styles/lane-tone' as lane-tone;
+
+:host { display: flex; flex-direction: column; gap: var(--studio-spacing-3); }
+
+.sum-bar {
+  display: flex;
+  /* stylelint-disable-next-line scale-unlimited/declaration-strict-value -- hairline gap between lane segments: half the smallest spacing step (DR-9) */
+  gap: calc(var(--studio-spacing-1) / 2);
+  overflow: hidden;
+  height: 14px;
+  border-radius: var(--studio-radius-pill);
+  background: var(--studio-bg-muted);
+}
+
+.sum-bar__segment {
+  @include lane-tone.vars;
+
+  flex-basis: 0;
+  min-width: 3px;
+  background: var(--lane-tone-fg);
+}
+
+.sum-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2) var(--studio-spacing-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.sum-legend__group { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-1) var(--studio-spacing-3); }
+.sum-legend__group-name { color: var(--studio-fg-strong); font-weight: 650; }
+.sum-legend__lane { display: inline-flex; align-items: center; gap: var(--studio-spacing-1); color: var(--studio-fg-muted); }
+.sum-legend__lane b { color: var(--studio-fg-strong); }
+
+.sum-legend__dot {
+  @include lane-tone.vars;
+
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--studio-compat-radius-4);
+  background: var(--lane-tone-fg);
+}

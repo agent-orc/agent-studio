@@ -396,8 +396,9 @@ class HostAdapterTests(unittest.TestCase):
     def test_example_manifest_uses_repository_adapter_for_every_host_action(self):
         example = json.loads((ROOT / "manifest.example.json").read_text())
         commands = example["commands"]
+        self.assertEqual(deploy.RUNTIME_READERS, commands["runtime_readers"])
         for name, value in commands.items():
-            if name in ("preflight", "plan"):
+            if name in ("preflight", "plan", "runtime_readers"):
                 continue
             entries = value.values() if isinstance(value, dict) else [value]
             for entry in entries:
@@ -419,6 +420,40 @@ class HostAdapterTests(unittest.TestCase):
         request = json.loads(called.call_args.kwargs["input"])
         self.assertEqual(request["host"], host)
         self.assertEqual(request["settings"], config)
+
+    def test_prod_remote_configuration_carries_only_the_gate_flag(self):
+        config = {"hosts": [], "images": {}, "prodPromotion": {"tokenFile": "/private/token",
+                                                               "devJournal": "/private/dev"}}
+        host = {"id": "server", "role": "server", "target": "fake"}
+        evidence = {"sha256": adapter.sha(ROOT / "remote_host.py"), "capability": adapter.REMOTE_CAPABILITY,
+                    "executable": "/usr/bin/python3", "version": "3.12"}
+        reply = json.dumps({"prepared": True, "remoteHelper": evidence})
+        with patch.object(adapter.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, reply, "")) as called:
+            adapter.remote(config, host, "prepare_images", [])
+        settings = json.loads(called.call_args.kwargs["input"])["settings"]
+        self.assertIs(settings["prodPromotion"], True)
+        self.assertNotIn("/private/token", json.dumps(settings))
+
+    def test_prod_prepares_all_four_exact_images_and_previous_digests(self):
+        keys = ("api", "web", *remote.OPERATIONS_SERVICES)
+        config = {"artifactRegistry": "registry.example", "prodPromotion": True,
+                  "images": {key: "registry.example/studio/" + key for key in keys}}
+        prior = {key + "Digest": "a" * 64 for key in keys}
+        prior.update({key + "ImageId": "sha256:" + "b" * 64 for key in keys})
+        spec = {"previous": prior, "commit": "d" * 40,
+                **{key: repo + "@sha256:" + "c" * 64 for key, repo in config["images"].items()}}
+        with patch.object(remote, "stage_image", return_value="b" * 64) as staged, \
+                patch.object(remote, "verify_image") as verified:
+            self.assertTrue(remote.prepare_images({"role": "server"}, config, spec)["prepared"])
+        self.assertEqual(4, verified.call_count)
+        self.assertEqual(8, staged.call_count)
+        fence = {"apiImage": spec["api"], "webImage": spec["web"],
+                 "operationsImages": {key: spec[key] for key in remote.OPERATIONS_SERVICES},
+                 "workerPath": "/worker", "owner": "deploy", "commit": spec["commit"]}
+        settings = remote.candidate_settings({"gateSshHost": "gate"}, fence)
+        self.assertEqual("c" * 64, settings["STUDIO_OPERATIONS_SERVER_DIGEST"])
+        self.assertEqual("c" * 64, settings["STUDIO_OPERATIONS_AGENT_DIGEST"])
+        self.assertEqual(config["images"]["operations-agent"], settings["STUDIO_OPERATIONS_AGENT_IMAGE_REPOSITORY"])
 
     def test_fake_ssh_executes_remote_adapter_without_a_host(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -504,6 +539,7 @@ class HostAdapterTests(unittest.TestCase):
             def source_fixture(repo, commit, target):
                 import shutil
                 shutil.copytree(ROOT.parent / "agent-host", target / "deploy/agent-host")
+                shutil.copytree(ROOT.parent / "agy", target / "deploy/agy")
                 (target / "scripts").mkdir()
                 shutil.copy2(ROOT.parents[1] / "scripts/upgrade-agent-runner-deploy.sh", target / "scripts/upgrade-agent-runner-deploy.sh")
 
@@ -528,6 +564,8 @@ class HostAdapterTests(unittest.TestCase):
                 self.assertEqual(stream.extractfile("agent-host").read(), b"release contents")
                 self.assertIn("update-clis", stream.extractfile("deploy/agent-host/agent-runner-deploy").read().decode())
                 self.assertIn("visudo", stream.extractfile("scripts/upgrade-agent-runner-deploy.sh").read().decode())
+                self.assertEqual(stream.extractfile("deploy/agy/agy-release.json").read(),
+                                 (ROOT.parent / "agy/agy-release.json").read_bytes())
 
             release.write_bytes(b"changed after completion")
             with self.assertRaisesRegex(adapter.AdapterError, "no matching checksum"):
@@ -1053,7 +1091,10 @@ class HostAdapterTests(unittest.TestCase):
         repository = ROOT.parents[1]
         targets = json.loads((repository / "task-server/appsettings.json").read_text())["TaskServer"]
         codex, claude = targets["CodexCliTargetVersion"], targets["ClaudeCliTargetVersion"]
-        recipe = remote.review_dockerfile("old-base@sha256:" + "a" * 64, "b" * 40, "plan", "release", "now")
+        agy_dir = repository / "deploy/agy"
+        recipe = remote.review_dockerfile("old-base@sha256:" + "a" * 64, "b" * 40, "plan", "release", "now",
+                                          (agy_dir / "agy-release.json").read_text(),
+                                          (agy_dir / "install-image-cli.sh").read_text())
         self.assertIn(f"@openai/codex@{codex}", recipe)
         self.assertIn(f"@anthropic-ai/claude-code@{claude}", recipe)
         sudoers = (repository / "deploy/agent-host/sudoers.d/agent-runner").read_text()
@@ -1062,6 +1103,10 @@ class HostAdapterTests(unittest.TestCase):
     def test_review_build_stamps_the_release_identity_into_the_image(self):
         commit = "3d61e8b0c4ab" + "0" * 28
         base = "registry.example/review-base@sha256:" + "c" * 64
+        repository = ROOT.parents[1]
+        agy_dir = repository / "deploy/agy"
+        pin = json.loads((agy_dir / "agy-release.json").read_text())
+        installer = (agy_dir / "install-image-cli.sh").read_text()
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             release = root / "release"
@@ -1073,12 +1118,19 @@ class HostAdapterTests(unittest.TestCase):
             agent_sha = remote.digest(archive)
             host = {"id": "review", "role": "review", "reviewBaseImage": base,
                     "reviewImageRepository": "registry.example/review"}
-            config = {"artifactRegistry": "registry.example", "artifactBuilder": {
+            config = {"repository": str(repository), "artifactRegistry": "registry.example", "artifactBuilder": {
                 "address": "tcp://builder.example:1234", "ca": "/fixture/ca",
                 "certificate": "/fixture/cert", "key": "/fixture/key"}}
             seen = {}
 
             def fake_run(argv, cwd=None, env=None):
+                if argv[0] == "git":
+                    self.assertEqual(["git", "--no-replace-objects", "-C", str(repository), "show"], argv[:-1])
+                    self.assertEqual(commit, argv[-1].split(":")[0])
+                    return {
+                        f"{commit}:deploy/agy/agy-release.json": json.dumps(pin),
+                        f"{commit}:deploy/agy/install-image-cli.sh": installer,
+                    }[argv[-1]]
                 self.assertEqual("buildctl", argv[0])
                 self.assertIn("tcp://builder.example:1234", argv)
                 self.assertEqual("/fixture/cert", argv[argv.index("--tlscert") + 1])
@@ -1098,13 +1150,21 @@ class HostAdapterTests(unittest.TestCase):
                 self.assertEqual(result["planDigest"], adapter.build_review(*args)["planDigest"])
                 with patch.object(remote, "CODEX_CLI_VERSION", "0.166.0"):
                     self.assertNotEqual(result["planDigest"], adapter.build_review(*args)["planDigest"])
+                with patch.dict(pin["linux_amd64"], {"sha512": "0" * 128}):
+                    self.assertNotEqual(result["planDigest"], adapter.build_review(*args)["planDigest"])
         self.assertEqual(result["releaseId"], "20261109T101203Z-review-3d61e8b0c4ab")
         self.assertEqual(result["builtAt"], "2026-11-09T10:12:03Z")
         self.assertIn("RUNNER_RELEASE_ID=20261109T101203Z-review-3d61e8b0c4ab", dockerfile)
         self.assertIn(f"RUNNER_RELEASE_COMMIT={commit}", dockerfile)
         self.assertIn("RUNNER_RELEASE_BUILT_AT=2026-11-09T10:12:03Z", dockerfile)
         self.assertIn(f"org.agent-studio.review-plan={result['planDigest']}", dockerfile)
-        self.assertIn("npm install --global @openai/codex@0.172.0 @anthropic-ai/claude-code@2.1.332", dockerfile)
+        self.assertIn("npm install --global @openai/codex@0.177.4 @anthropic-ai/claude-code@2.1.354", dockerfile)
+        self.assertIn(f"ARG AGY_CLI_VERSION={pin['version']}\n", dockerfile)
+        self.assertIn("ENV AGY_CLI_DISABLE_AUTO_UPDATE=true\n", dockerfile)
+        self.assertIn(f"\n{json.dumps(pin)}\nAGY_RELEASE_PIN\n", dockerfile)
+        self.assertIn(f"\n{installer.rstrip()}\nAGY_INSTALLER\n", dockerfile)
+        self.assertIn("RUN sh /tmp/agy-install/install-image-cli.sh /tmp/agy-install/agy-release.json /usr/local/bin",
+                      dockerfile)
         self.assertIn("USER root\nRUN npm install", dockerfile)
         self.assertIn("USER agent\nCOPY", dockerfile)
 
@@ -1347,26 +1407,28 @@ class RuntimeCatalogTests(unittest.TestCase):
         self.assertEqual(("v1.2.3", published, "sha256-studio"),
                          (studio["release"], studio["revision"], studio["integrity"]))
 
-    def test_keeps_the_previous_deploy_and_hand_records_and_prunes_older_releases(self):
+    def test_keeps_hand_records_and_without_a_reader_cohort_prunes_nothing(self):
+        # AGT-5032: only a retention with the observed reader cohort retires generations
+        # (test_runtime_retention.py). A write without one, like the hand rebuild, only adds.
         self.catalog.mkdir()
         hand = {"role": "runner", "release": "hand", "revision": "f" * 40, "integrity": None,
                 "archive": "hand.zip", "sha256": "0" * 64, "entryPoint": "agent-host.dll"}
         (self.catalog / "catalog.json").write_text(json.dumps([hand]))
         first = self.write("a" * 32, "1" * 40)["records"]
         second = self.write("b" * 32, "2" * 40)["records"]
-        # A retry of the same deploy replaces its generation instead of adding one.
+        # A retry of the same deploy keeps its generation instead of adding one.
         self.write("b" * 32, "2" * 40)
         self.assertEqual([hand, *first, *second], self.records())
 
         third = self.write("c" * 32, "3" * 40)
 
-        self.assertEqual([hand, *second, *third["records"]], self.records())
-        self.assertEqual(first, third["pruned"])
-        self.assertEqual(sorted({record["archive"] for record in first}), third["removedArchives"])
+        self.assertEqual([hand, *first, *second, *third["records"]], self.records())
+        self.assertEqual(([], [], None), (third["pruned"], third["removedArchives"], third["retention"]))
         on_disk = {path.name for path in self.catalog.glob("*.zip")}
-        self.assertEqual({record["archive"] for record in second + third["records"]}, on_disk)
+        self.assertEqual({record["archive"] for record in first + second + third["records"]}, on_disk)
         generations = json.loads((self.catalog / "deploy-generations.json").read_text())
-        self.assertEqual(["b" * 32, "c" * 32], [item["owner"] for item in generations])
+        self.assertEqual(["a" * 32, "b" * 32, "c" * 32], [item["owner"] for item in generations])
+        self.assertEqual(["1" * 40, "2" * 40, "3" * 40], [item["commit"] for item in generations])
 
     def test_an_unreadable_catalog_fails_before_any_change(self):
         self.catalog.mkdir()
