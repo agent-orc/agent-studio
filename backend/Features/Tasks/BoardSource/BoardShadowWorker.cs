@@ -265,7 +265,15 @@ public sealed class TaskServerBoardReader(TaskServerBoardClient client, TimeProv
     internal static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(3);
     internal static readonly TimeSpan OpenFor = TimeSpan.FromSeconds(10);
 
-    private readonly ConcurrentDictionary<string, BoardReadModelResponse> _models = new(StringComparer.OrdinalIgnoreCase);
+    private sealed class ProjectBoard
+    {
+        public BoardReadModelResponse? Model;
+        public long Revision;
+        public long LastStartedRequest;
+        public long LastPublishedRequest;
+    }
+
+    private readonly ConcurrentDictionary<string, ProjectBoard> _models = new(StringComparer.OrdinalIgnoreCase);
     private long _openUntilTicks;
 
     /// <summary>Null when the Task Server does not know the project; <see cref="HttpRequestException"/> when it cannot answer.</summary>
@@ -292,27 +300,48 @@ public sealed class TaskServerBoardReader(TaskServerBoardClient client, TimeProv
     }
 
     /// <summary>The last model read for <paramref name="project"/>, for a degraded answer.</summary>
-    public BoardReadModelResponse? Cached(string project) => _models.GetValueOrDefault(project);
+    public BoardReadModelResponse? Cached(string project)
+    {
+        if (!_models.TryGetValue(project, out var board)) return null;
+        lock (board) return board.Model;
+    }
 
     private void Open() => Interlocked.Exchange(ref _openUntilTicks, (clock.GetUtcNow() + OpenFor).UtcTicks);
 
     private async Task<BoardReadModelResponse?> ReadOnceAsync(string project, CancellationToken ct)
     {
-        _models.TryGetValue(project, out var cached);
-        var read = await client.GetBoardAsync(project, cached?.ETag, ct);
-        switch (read.Status)
+        var board = _models.GetOrAdd(project, static _ => new ProjectBoard());
+        BoardReadModelResponse? cached;
+        long revision;
+        long request;
+        lock (board)
         {
-            case TaskServerBoardReadStatus.NotModified when cached is not null:
-                return cached;
-            case TaskServerBoardReadStatus.Ok:
-                _models[project] = read.Model!;
-                return read.Model;
-            case TaskServerBoardReadStatus.ProjectMissing:
-                _models.TryRemove(project, out _);
-                return null;
-            default:
-                _models.TryRemove(project, out _);
-                return (await client.GetBoardAsync(project, null, ct)).Model;
+            cached = board.Model;
+            revision = board.Revision;
+            request = ++board.LastStartedRequest;
+        }
+        var read = await client.GetBoardAsync(project, cached?.ETag, ct);
+        if (read.Status == TaskServerBoardReadStatus.NotModified && cached is null)
+            read = await client.GetBoardAsync(project, null, ct);
+
+        lock (board)
+        {
+            if (read.Status == TaskServerBoardReadStatus.NotModified) return board.Model;
+            // Only compare generations across overlapping reads of the same
+            // project. A later independent read can follow a server restore.
+            if (board.Revision != revision)
+            {
+                // A 404 on either side has no generation, so use request order.
+                var newer = read.Model is { } incoming && board.Model is { } current
+                    ? incoming.ProjectId == current.ProjectId && incoming.Generation > current.Generation
+                    : request > board.LastPublishedRequest;
+                if (!newer) return board.Model;
+            }
+
+            board.Model = read.Model;
+            board.Revision++;
+            board.LastPublishedRequest = Math.Max(board.LastPublishedRequest, request);
+            return board.Model;
         }
     }
 }

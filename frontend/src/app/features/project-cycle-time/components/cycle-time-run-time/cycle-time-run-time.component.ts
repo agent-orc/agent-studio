@@ -9,12 +9,13 @@ import type {
   RunTimeComposition,
   RunTimeGroupRow,
 } from '../../models/project-run-time.model';
+import { RunTimeResourcesComponent } from '../run-time-resources/run-time-resources.component';
 import { RunTimeSharesComponent } from '../run-time-shares/run-time-shares.component';
 import { RunTimeDaysComponent } from '../run-time-days/run-time-days.component';
 import { RunTimeChecksComponent } from '../run-time-checks/run-time-checks.component';
 import { RunTimeCardsComponent } from '../run-time-cards/run-time-cards.component';
 import { RunTimeDocsOnlyComponent } from '../run-time-docs-only/run-time-docs-only.component';
-import { formatHours, formatMinutes, formatShare } from './run-time-format';
+import { formatCpuTime, formatHours, formatMinutes, formatShare } from './run-time-format';
 
 interface Metric {
   key: string;
@@ -31,7 +32,7 @@ interface Metric {
 @Component({
   selector: 'app-cycle-time-run-time',
   standalone: true,
-  imports: [RunTimeSharesComponent, RunTimeDaysComponent, RunTimeChecksComponent, RunTimeCardsComponent, RunTimeDocsOnlyComponent],
+  imports: [RunTimeResourcesComponent, RunTimeSharesComponent, RunTimeDaysComponent, RunTimeChecksComponent, RunTimeCardsComponent, RunTimeDocsOnlyComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './cycle-time-run-time.component.html',
   styleUrl: './cycle-time-run-time.component.scss',
@@ -76,7 +77,7 @@ export class CycleTimeRunTimeComponent {
         detail: highLoad?.measuredHours
           ? `${formatHours(highLoad.highLoadHours * 3600)} of ${formatHours(highLoad.measuredHours * 3600)} coding check time at load of 2 per thread or more`
           : 'host load not recorded' },
-      { key: 'cpu', label: 'CPU per coding run', value: d.cpu.p50Seconds === null ? '–' : `${Math.round(d.cpu.p50Seconds)} s`,
+      { key: 'cpu', label: 'CPU per coding run', value: formatCpuTime(d.cpu.p50Seconds),
         detail: d.cpu.runs ? `median of ${d.cpu.runs} runs${d.cpu.p50QuotaPercent ? `, quota ${d.cpu.p50QuotaPercent} %` : ''}` : 'not recorded' },
     ];
   });

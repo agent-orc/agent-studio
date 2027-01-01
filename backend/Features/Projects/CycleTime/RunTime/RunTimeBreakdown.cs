@@ -80,7 +80,10 @@ public sealed record RunTimeBreakdown
     public bool? DocsOnly { get; init; }
     /// <summary>Coding only: <c>project-prepare</c> duration before the CLI started.</summary>
     public double? PreparationSeconds { get; init; }
+    /// <summary>Measured CPU for the coding or review worker, including its children.</summary>
     public double? CpuSeconds { get; init; }
+    public long? MemoryPeakBytes { get; init; }
+    public string? MeasurementMethod { get; init; }
     public int? CpuQuotaPercent { get; init; }
     public IReadOnlyList<RunTimeCheck> Checks { get; init; } = [];
     public int ClassifierVersion { get; init; } = RunTimeClassifier.Version;

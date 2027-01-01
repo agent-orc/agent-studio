@@ -1312,6 +1312,8 @@ The quota lease shares fresh readings with other polling daemons on that
 subscription. A changed reset time or lower used share releases the quota
 wait and schedules temporary model refusals for the next probe refresh. The daemon starts
 the probe after receiving server routes in its first capability response.
+The coding daemon publishes new model verdicts on the next claim poll.
+These updates keep the regular probe schedule and the same host acceptance checks.
 A completed host device login invalidates that provider's cached model verdicts
 before the next advertisement; an in-flight probe from the old login cannot
 restore them.
@@ -2611,6 +2613,20 @@ unreported claim expires with its lease and is queued again.
   delegation, killing only what is attributable to a generation it is not
   adopting and older than the run timeout. Membership in the unit cgroup is the
   only signal, never a process name.
+- **Coding and review worker accounting.** Verified workers report cgroup
+  counters. A review places its worker leaf and command leaves under one
+  attempt parent. Its hierarchical CPU and memory peak counters include
+  commands whose leaves have already been removed. Without a verified
+  attachment, `WorkerProcessAccounting` runs in
+  the detached Linux worker at launch, every five seconds and before publishing
+  the result. It atomically replaces `worker-usage-<pid>.json` in the attempt
+  directory. A replacement daemon reads the same PID's totals while the
+  detached worker continues sampling. Missing or unreadable values stay unknown.
+  `WorkerCgroup.ObserveWorker` supplies both `worker-envelope` lines. Coding
+  ships the line in the system log. Review saves the optional measurement in
+  the slot before cleanup and includes it in the fenced report. See the
+  [report contract](../contracts/review-plane.md#two-phase-report-hand-off-agt-2762)
+  and [run-time report](../../concepts/cycle-time-stage-model.md#run-time).
 - `runner/WorkerMemoryThrottleWatch.cs`, `runner/WorkerMemoryThrottle.cs`,
   `runner/WorkerCommandTree.cs`, and `runner/WorkerPressureObserver.cs`: what
   the daemon does about a worker the kernel slows down at `memory.high`

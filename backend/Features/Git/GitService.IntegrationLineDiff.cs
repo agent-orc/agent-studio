@@ -18,9 +18,11 @@ public partial class GitService
         string repoRoot,
         string branch,
         string sourceSha,
+        out string? mergeBaseSha,
         IReadOnlyList<string>? extraBases = null,
         CancellationToken cancellationToken = default)
     {
+        mergeBaseSha = null;
         if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return null;
         if (!IsLikelyBranchName(branch) || !IsLikelyBranchName(sourceSha)) return null;
 
@@ -61,12 +63,7 @@ public partial class GitService
         var baseSha = mergeBase.Trim();
         if (mergeBaseCode != 0 || !AgentStudio.Review.ReviewSubjectStore.IsValidResultSha(baseSha)) return null;
 
-        var (output, _, code) = RunGitArgs(
-            repoRoot, "diff", "--name-only", baseSha, sourceSha, RevisionsOnly);
-        if (code != 0) return null;
-        return output.Replace("\r\n", "\n")
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
+        mergeBaseSha = baseSha;
+        return ChangedPathsAgainstMergeBase(repoRoot, baseSha, sourceSha);
     }
 }

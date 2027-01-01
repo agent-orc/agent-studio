@@ -177,6 +177,28 @@ public sealed class OperatorAttentionTests : IDisposable
         Assert.Equal(OperatorOperations.For(OperatorDecisionTypes.PushBlocked), item.SuggestedOperations);
     }
 
+    /// <summary>
+    /// A decision card whose stored "options" read back as null (a legacy or
+    /// hand-edited <c>task.json</c>, since the field is not required by the
+    /// JSON) must still produce its DecisionCardOpened fact instead of
+    /// throwing and taking down the rest of the sweep: every other projection
+    /// in DecisionCard.cs already guards the same field with <c>?? []</c>.
+    /// </summary>
+    [Fact]
+    public void A_decision_card_whose_stored_options_are_null_still_produces_a_fact()
+    {
+        var task = Card("A-1", TaskStates.Ready) with
+        {
+            Kind = TaskKinds.Decision,
+            Decision = new DecisionContent { Question = "Ship now or wait?", Options = null!, Status = DecisionStatuses.Pending },
+        };
+
+        var facts = OperatorDecisionFacts.FromTasks([task], _ => null);
+
+        var fact = Assert.Single(facts, item => item.Type == OperatorDecisionTypes.DecisionCardOpened);
+        Assert.Empty(fact.DecisionOptions!);
+    }
+
     [Theory]
     [InlineData(OperatorDecisionTypes.HumanReviewReady, TaskStates.HumanReview)]
     [InlineData(OperatorDecisionTypes.EscalationOpened, TaskStates.Escalated)]

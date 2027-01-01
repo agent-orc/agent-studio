@@ -535,6 +535,50 @@ public class TaskIndexCacheTests : IDisposable
     }
 
     [Fact]
+    public void Reconciliation_SeesArchiveWriteBetweenColdReadAndStampCapture()
+    {
+        WriteJob(TaskStates.Ready, "card", "First");
+        using var cache = new TaskIndexCache(_scanner, NullLogger<TaskIndexCache>.Instance, _config, () =>
+        {
+            var scanned = _scanner.ScanAllJobsRaw();
+            // The folder stays in place. The archive write lands before the index records its stamp.
+            var path = Path.Combine(_watchPath, TaskStates.Ready, "card", "task.json");
+            var json = File.ReadAllText(path);
+            File.WriteAllText(path, json.Replace(TaskStates.Ready, TaskStates.Archive));
+            SettleWriteTime(TaskStates.Ready, "card");
+            return scanned;
+        }, incremental: true);
+
+        Assert.Equal(TaskStates.Ready, Assert.Single(cache.GetSnapshot()).State);
+        cache.ForceRefresh();
+        var (live, archive) = cache.GetSnapshotPartitions();
+        Assert.Empty(live);
+        Assert.Equal("card", Assert.Single(archive).Id);
+        Assert.Equal(TaskStates.Archive, cache.GetDetailFacts("card", _watchPath).Info?.State);
+    }
+
+    [Fact]
+    public void UnreadableTaskJson_IsolatedUntilTheFileIsRepaired()
+    {
+        WriteJob(TaskStates.Ready, "healthy", "Healthy");
+        WriteJob(TaskStates.Ready, "broken", "Original");
+        Assert.Equal(2, _cache.GetSnapshot().Count);
+        var path = Path.Combine(_watchPath, TaskStates.Ready, "broken", "task.json");
+        foreach (var content in new string?[] { "", "{", null })
+        {
+            if (content is null) File.Delete(path);
+            else File.WriteAllText(path, content);
+            _cache.Invalidate(changedPath: path);
+            Assert.Equal("healthy", Assert.Single(_cache.GetSnapshot()).Id);
+            Assert.Null(_cache.GetDetailFacts("broken", _watchPath).Info);
+
+            WriteJob(TaskStates.Ready, "broken", "Recovered");
+            _cache.Invalidate(changedPath: path);
+            Assert.Equal("Recovered", Assert.Single(_cache.GetSnapshot(), task => task.Id == "broken").Title);
+        }
+    }
+
+    [Fact]
     public void FirstRead_LoadsFromDisk()
     {
         WriteJob("2-ready", "job-1", "First");

@@ -3,6 +3,8 @@ using System.Threading.Channels;
 using AgentStudio.Cli;
 using AgentStudio.Clients;
 using AgentStudio.Pipeline;
+using AgentStudio.Secrets;
+using AgentStudio.Security;
 using Contract = AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Projects;
@@ -18,7 +20,8 @@ public sealed record RunTimeBackfillResult(
     int IntegrationChecksRecorded,
     int AlreadyRecorded,
     int SkippedInFlight,
-    double ElapsedSeconds);
+    double ElapsedSeconds,
+    int ToolUseDigestsRecorded = 0);
 
 /// <summary>
 /// Computes run-time breakdowns once per attempt and appends them to the
@@ -34,6 +37,8 @@ public sealed class RunTimeRecorder : BackgroundService
 {
     private static readonly TimeSpan SessionSlack = TimeSpan.FromSeconds(5);
     private readonly RunTimeStore _store;
+    private readonly ToolUseDigestStore? _toolUseDigests;
+    private readonly SecretValueScrubber? _secrets;
     private readonly TaskScannerService _scanner;
     private readonly HostTelemetryStore? _telemetry;
     private readonly ILogger<RunTimeRecorder> _logger;
@@ -49,7 +54,9 @@ public sealed class RunTimeRecorder : BackgroundService
         HostTelemetryStore? telemetry = null,
         PipelineStepRecordedRelay? pipelineSteps = null,
         TimeProvider? time = null,
-        AgentStudio.Runner.RemoteReviewChangeSizeMeter? changeSizes = null)
+        AgentStudio.Runner.RemoteReviewChangeSizeMeter? changeSizes = null,
+        ToolUseDigestStore? toolUseDigests = null,
+        SecretValueScrubber? secrets = null)
     {
         _store = store;
         _changeSizes = changeSizes;
@@ -57,8 +64,19 @@ public sealed class RunTimeRecorder : BackgroundService
         _logger = logger;
         _telemetry = telemetry;
         _time = time ?? TimeProvider.System;
+        _toolUseDigests = toolUseDigests;
+        _secrets = secrets;
         pipelineSteps?.Subscribe(StepRecorded);
     }
+
+    /// <summary>
+    /// Masks a literal credential in an already-shaped fingerprint: a
+    /// pattern <see cref="CredentialRedactor"/> recognises, or (once
+    /// resolved) an exact secret value <see cref="SecretValueScrubber"/> was
+    /// given. Local-run logs are written unredacted, so this runs on every
+    /// fingerprint before it is stored.
+    /// </summary>
+    private string RedactFingerprint(string text) => _secrets is null ? CredentialRedactor.Redact(text) : _secrets.Scrub(CredentialRedactor.Redact(text));
 
     private DateTime Now => _time.GetUtcNow().UtcDateTime;
 
@@ -162,11 +180,15 @@ public sealed class RunTimeRecorder : BackgroundService
                 && (b.Kind != RunTimeAttemptKinds.Review || b.DocsOnly is not null))
             .Select(b => RunTimeStore.Key(b.Kind, b.AttemptId))
             .ToHashSet(StringComparer.Ordinal);
+        // A window can be rebuilt for the digest alone: an attempt whose breakdown already exists
+        // from before this store was added still needs its digest filled in from the same card log.
+        var existingDigests = _toolUseDigests?.ExistingAttemptIds(since.AddDays(-1), until.AddDays(1))
+            ?? new HashSet<string>(StringComparer.Ordinal);
         var tasks = _scanner.ScanAllJobsWithArchive()
             .Where(t => WatchPathComparison.PathsEqual(t.WatchPath, project.Path) && !string.IsNullOrWhiteSpace(t.FolderPath))
             .ToList();
         var lookup = LoadLookup();
-        int coding = 0, reviews = 0, integration = 0, already = 0, inFlight = 0;
+        int coding = 0, reviews = 0, integration = 0, already = 0, inFlight = 0, toolUseDigests = 0;
         foreach (var task in tasks)
         {
             var batch = new List<RunTimeBreakdown>();
@@ -175,20 +197,29 @@ public sealed class RunTimeRecorder : BackgroundService
             var attempts = CodingAttempts(task);
             var due = attempts.Where(a => a.Start >= since && a.Start < until).ToList();
             var missing = due.Where(a => !existing.Contains(RunTimeStore.Key(RunTimeAttemptKinds.Coding, a.AttemptId))).ToList();
+            var missingDigests = _toolUseDigests is null
+                ? new List<CodingAttempt>()
+                : due.Where(a => !existingDigests.Contains(a.AttemptId)).ToList();
             already += due.Count - missing.Count;
-            if (missing.Count > 0)
+            var need = missing.UnionBy(missingDigests, a => a.AttemptId).ToList();
+            if (need.Count > 0)
             {
-                var lines = ReadCommandLines(task.FolderPath, missing.Min(a => a.Start) - SessionSlack,
-                    missing.Max(a => a.Through) + SessionSlack);
-                foreach (var attempt in missing)
+                var lines = ReadCommandLines(task.FolderPath, need.Min(a => a.Start) - SessionSlack,
+                    need.Max(a => a.Through) + SessionSlack);
+                foreach (var attempt in need)
                 {
+                    var needsBreakdown = missing.Contains(attempt);
+                    var needsDigest = missingDigests.Contains(attempt);
                     if (attempt.Open && attempt.IsLatest && !IsTerminal(task))
                     {
-                        inFlight++;
+                        if (needsBreakdown) inFlight++;
                         continue;
                     }
-                    batch.Add(CodingRunTimeBuilder.Build(attempt.Facts(taskKey, task.WatchPath),
-                        attempt.Lines(lines), Load(lookup, attempt.TelemetryKey), Now));
+                    var facts = attempt.Facts(taskKey, task.WatchPath);
+                    var attemptLines = attempt.Lines(lines).ToList();
+                    if (needsDigest && RecordToolUseDigest(facts, attemptLines)) toolUseDigests++;
+                    if (!needsBreakdown) continue;
+                    batch.Add(CodingRunTimeBuilder.Build(facts, attemptLines, Load(lookup, attempt.TelemetryKey), Now));
                     coding++;
                 }
             }
@@ -215,10 +246,10 @@ public sealed class RunTimeRecorder : BackgroundService
             _store.AppendMany(batch);
         }
         _logger.LogInformation(
-            "run-time-backfill project={Project} since={Since:o} until={Until:o} tasks={Tasks} coding={Coding} reviews={Reviews} integration={Integration} existing={Existing} inFlight={InFlight} ms={Ms}",
-            project.Name, since, until, tasks.Count, coding, reviews, integration, already, inFlight, watch.ElapsedMilliseconds);
+            "run-time-backfill project={Project} since={Since:o} until={Until:o} tasks={Tasks} coding={Coding} reviews={Reviews} integration={Integration} existing={Existing} inFlight={InFlight} toolUseDigests={ToolUseDigests} ms={Ms}",
+            project.Name, since, until, tasks.Count, coding, reviews, integration, already, inFlight, toolUseDigests, watch.ElapsedMilliseconds);
         return new RunTimeBackfillResult(project.Name, since, until, tasks.Count, coding, reviews, integration, already,
-            inFlight, Math.Round(watch.Elapsed.TotalSeconds, 1));
+            inFlight, Math.Round(watch.Elapsed.TotalSeconds, 1), toolUseDigests);
     }
 
     // ---- coding ----
@@ -253,9 +284,33 @@ public sealed class RunTimeRecorder : BackgroundService
         }
         if (attempt.Host is null && !string.IsNullOrWhiteSpace(runnerId))
             attempt = attempt with { Host = runnerId, TelemetryKey = attempt.TelemetryKey ?? runnerId };
+        var facts = attempt.Facts(TaskKeyOf(task), task.WatchPath);
         var lines = ReadCommandLines(task.FolderPath, attempt.Start - SessionSlack, attempt.Through + SessionSlack);
-        return CodingRunTimeBuilder.Build(attempt.Facts(TaskKeyOf(task), task.WatchPath), attempt.Lines(lines),
-            Load(LoadLookup(), attempt.TelemetryKey), Now);
+        var attemptLines = attempt.Lines(lines).ToList();
+        RecordToolUseDigest(facts, attemptLines);
+        return CodingRunTimeBuilder.Build(facts, attemptLines, Load(LoadLookup(), attempt.TelemetryKey), Now);
+    }
+
+    /// <summary>
+    /// Computes the tool-use digest of a coding attempt from the same lines
+    /// the run-time breakdown reads and appends it to <see cref="ToolUseDigestStore"/>.
+    /// A report-only pass: a failure is logged and never reaches the caller,
+    /// like every other breakdown in this recorder; the backfill recovers a
+    /// lost digest the same way it recovers a lost breakdown.
+    /// </summary>
+    private bool RecordToolUseDigest(CodingAttemptFacts facts, IReadOnlyList<(DateTime Timestamp, string Stream, string Text)> lines)
+    {
+        if (_toolUseDigests is null) return false;
+        try
+        {
+            _toolUseDigests.Append(ToolUseDigestBuilder.Build(facts, lines, RedactFingerprint, Now));
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "tool-use-digest-failed attempt={AttemptId}", facts.AttemptId);
+            return false;
+        }
     }
 
     /// <summary>

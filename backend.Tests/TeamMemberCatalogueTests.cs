@@ -38,7 +38,7 @@ public sealed class TeamMemberCatalogueTests
             Assert.True(errors.Count == 0, $"{Path.GetFileName(file)}:\n  " + string.Join("\n  ", errors));
             var descriptor = TeamMemberDescriptorJson.Parse(File.ReadAllText(file));
             Assert.Equal(Path.GetFileName(file), descriptor.Id + ".team-member.json");
-            Assert.Empty(TeamMemberDescriptorValidator.Validate(descriptor));
+            Assert.Empty(TeamMemberDescriptorValidator.Validate(descriptor, fromPolicy: true));
         }
     }
 
@@ -322,6 +322,40 @@ public sealed class TeamMemberCatalogueTests
     {
         var descriptor = WardenFromFile() with { Skills = [new("role-knowledge", "studio/example", range)] };
         Assert.Empty(TeamMemberDescriptorValidator.Validate(descriptor));
+    }
+
+    [Fact]
+    [Trait("Category", "Guard")]
+    public void Only_shipped_policies_can_require_a_skill()
+    {
+        var skill = new RoleSkillDeclaration("role-knowledge", "studio/example", "^1.0.0", Required: true);
+        var descriptor = WardenFromFile() with { Skills = [skill] };
+        var json = JsonSerializer.SerializeToElement(descriptor, TeamMemberDescriptorJson.Options);
+        using var schema = JsonDocument.Parse(File.ReadAllText(SchemaPath()));
+        Assert.Empty(JsonSchemaSubsetValidator.Validate(schema.RootElement, json));
+        var parsed = TeamMemberDescriptorJson.Parse(json.GetRawText());
+        var policy = new TeamMemberCatalogue([parsed], fromPolicy: true);
+        Assert.True(Assert.Single(policy.Find(parsed.Id)!.Descriptor.Skills!).Required);
+        Assert.Contains("skills[0].required", Assert.Throws<InvalidOperationException>(() => new TeamMemberCatalogue([parsed])).Message);
+
+        var role = new AgentRoleDescriptorV1(1, "developer") { Skills = [skill] };
+        var roleJson = JsonSerializer.SerializeToElement(role, TeamMemberDescriptorJson.Options);
+        Assert.True(Assert.Single(AgentRoleDescriptorJson.Read<AgentRoleDescriptorV1>(roleJson, fromPolicy: true).Skills!).Required);
+        AssertRejectedByDescriptorReaders([skill], "skills[0].required");
+    }
+
+    [Fact]
+    public void Optional_skills_preserve_the_old_wire_form_and_digest()
+    {
+        var role = new TeamMemberCatalogue().Find("design-lead")!;
+        var json = JsonSerializer.Serialize(role.Descriptor, TeamMemberDescriptorJson.Options);
+        Assert.DoesNotContain("\"required\"", json);
+        var explicitFalse = json.Replace("\"skills\":[{", "\"skills\":[{\"required\":false,", StringComparison.Ordinal);
+        Assert.NotEqual(json, explicitFalse);
+        var parsed = TeamMemberDescriptorJson.Parse(explicitFalse);
+        Assert.False(Assert.Single(parsed.Skills!).Required);
+        Assert.Empty(TeamMemberDescriptorValidator.Validate(parsed));
+        Assert.Equal(role.Digest, TeamMemberDescriptorDigest.Compute(parsed));
     }
 
     private static void AssertRejectedByDescriptorReaders(RoleSkillDeclaration[] skills, string field)

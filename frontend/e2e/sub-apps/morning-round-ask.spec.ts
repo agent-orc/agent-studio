@@ -235,6 +235,7 @@ test.describe('desktop at 1440 px', () => {
     chat.finish('That is a question for Casey.', { handover: { fromInstanceId: JORDAN, toInstanceId: 'TMI-2', fromHandle: '@jordan', toHandle: '@casey', reason: 'It is about the deploy.', summary: 'x' } });
     await expect(page.getByTestId('morning-round-ask-offer')).toContainText('@jordan proposes a handover: It is about the deploy.');
     const { id } = chat.transcript.at(-1)!;
+    expect(chat.bodies, 'only a tap can start a handover').toHaveLength(1);
     await page.getByTestId('morning-round-ask-continue').click();
     await expect(item(page, 1)).toHaveAttribute('data-state', 'running');
     expect(chat.bodies.at(-1)).toMatchObject({ text: 'Continue with @casey.', handover: { turnId: id } });

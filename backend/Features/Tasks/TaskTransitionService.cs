@@ -783,24 +783,28 @@ public sealed class TaskTransitionService
         // Inside a lane the slot is the whole request (AGT-5452): a slot that
         // could not be applied is an error there. After a change of lane the
         // move itself has landed, so its answer stays a success.
-        if (outcome.Status == MoveJobStatus.Success && targetIndex.HasValue)
+        // MoveJob returns early without checking the guard when the target
+        // lane was already reached, including by a move that won the race.
+        var guarded = acquireMoveGuard is not null && outcome.EnteredLaneAtUtc is null;
+        if (outcome.Status == MoveJobStatus.Success && (targetIndex.HasValue || guarded))
         {
-            var insideLane = fromState == targetState;
-            // MoveJob answers a move inside the lane before it asks the guard.
-            // The check and the slot write then share the lane lock.
-            var guarded = insideLane && acquireMoveGuard is not null;
+            var insideLane = outcome.EnteredLaneAtUtc is null;
             using var laneLock = guarded ? _states.TryAcquireLaneMutation(info.WatchPath) : null;
             if (guarded && laneLock is null)
                 return new MoveJobOutcome(MoveJobStatus.DirectoryLocked, "The lane is busy. Retry the reorder.");
-            using var orderGuard = guarded ? acquireMoveGuard!(info) : null;
+            var current = guarded ? _states.FindJobForLaneMutation(jobId, info.WatchPath) : info;
+            using var orderGuard = guarded && current?.State == targetState ? acquireMoveGuard!(current) : null;
             if (guarded && orderGuard is null)
                 return new MoveJobOutcome(MoveJobStatus.SourceStateMismatch, "The card changed before the reorder.");
-            var placed = _states.SetOrderInLane(jobId, watchPath, targetIndex.Value,
-                expectedState: insideLane ? targetState : null);
-            if (!placed && insideLane)
-                return new MoveJobOutcome(MoveJobStatus.Failure,
-                    $"{info.Key ?? info.Id} could not be placed at position {targetIndex.Value} in {targetState}.",
-                    info.FolderPath);
+            if (targetIndex is { } index)
+            {
+                var placed = _states.SetOrderInLane(jobId, watchPath, index,
+                    expectedState: insideLane ? targetState : null);
+                if (!placed && insideLane)
+                    return new MoveJobOutcome(MoveJobStatus.Failure,
+                        $"{info.Key ?? info.Id} could not be placed at position {index} in {targetState}.",
+                        info.FolderPath);
+            }
         }
 
         if (outcome.Status == MoveJobStatus.Success && fromState != targetState)

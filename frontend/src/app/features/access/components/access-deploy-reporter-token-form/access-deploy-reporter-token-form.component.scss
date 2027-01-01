@@ -3,4 +3,4 @@
 :host { display: block; min-width: 0; }
 @include access.standard;
 .reporter-expiry { max-width: 16rem; }
-code { font-family: var(--font-mono); }
+code { font-family: var(--font-mono); overflow-wrap: anywhere; }

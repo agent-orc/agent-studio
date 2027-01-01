@@ -56,7 +56,7 @@
     color: var(--studio-fg-strong);
     font-weight: 600;
     &:hover { background: var(--studio-nav-active-bg-hover); }
-    box-shadow: inset 3px 0 0 var(--studio-nav-active-bar);
+    border-radius: var(--studio-shell-radius-sm);
   }
 }
 

@@ -3,6 +3,7 @@ using System.Text.Json;
 using AgentStudio.Clients;
 using AgentStudio.Git;
 using AgentStudio.Pipeline;
+using AgentStudio.Prompts;
 using AgentStudio.Registry;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -113,6 +114,88 @@ public sealed class ConceptDeliveryPostStepsTests : IDisposable
         Assert.Equal(PipelineStepStatus.Passed, steps[PipelineCatalogue.ConceptReviewStepId].Status);
         Assert.Equal(PipelineStepStatus.Running, steps[PipelineCatalogue.ConceptSightReviewGateStepId].Status);
         Assert.Equal(SteerPendingKinds.ConceptSightReview, SteerPendingMarker.TryRead(card.FolderPath)?.Kind);
+    }
+
+    private const string IndexPath = "docs/start/README.md";
+    private const string ExistingRow = "| Existing | [Page](../existing/index.html) |\n";
+    private const string OwnRow = "| Delivery | [Dossier](../" + Topic + "/index.html) |\n";
+
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData(ExistingRow + OwnRow, null)]
+    [InlineData(OwnRow + ExistingRow, null)]
+    [InlineData(OwnRow + ExistingRow + "| Details | [Section](../delivery-contract/index.html#details) |\n", null)]
+    [InlineData("| Edited | [Page](../existing/index.html) |\n" + OwnRow, IndexPath)]
+    [InlineData("", IndexPath)]
+    [InlineData(ExistingRow + "| Another | [Page](../other/index.html) |\n", IndexPath)]
+    [InlineData(ExistingRow + "| Mixed | [Own](../delivery-contract/index.html) [Other](../other/index.html) |\n", IndexPath)]
+    [InlineData(ExistingRow + "See [Dossier](../delivery-contract/index.html)\n", IndexPath)]
+    [InlineData(ExistingRow + OwnRow + "Also read this.\n", IndexPath)]
+    [InlineData(ExistingRow + "| Escape | [Page](../delivery-contract/../other/index.html) |\n", IndexPath)]
+    [InlineData(ExistingRow + OwnRow, "docs/file.md")]
+    [InlineData(ExistingRow + OwnRow, "docs/second/index.html")]
+    [InlineData(ExistingRow + OwnRow, "docs/start/other.md")]
+    public async Task Concept_review_and_placement_agree_on_the_committed_index_diff(string rows, string? refusedFile)
+    {
+        var sha = SeedDelivery(touchProductCode: false, rows, refusedFile == IndexPath ? null : refusedFile);
+        await AssertReviewAndPlacementAsync(sha, [Entrypoint], refusedFile);
+    }
+
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Review_and_placement_agree_when_a_later_round_restores_the_index_or_breaks_the_header(int? insertBeforeLine)
+    {
+        var firstRound = SeedDelivery(touchProductCode: false, ExistingRow + OwnRow);
+        Git("checkout", "task/concept-delivery");
+        Git("restore", "--source=develop", IndexPath);
+        if (insertBeforeLine is { } line)
+        {
+            var path = Path.Combine(_repository, IndexPath);
+            var original = File.ReadAllLines(path).ToList();
+            original.Insert(line, OwnRow.TrimEnd());
+            File.WriteAllLines(path, original);
+        }
+        Git("commit", "-am", "revise index");
+        var sha = Git("rev-parse", "HEAD");
+        var pickup = _git.ChangedPathsAgainstMergeBase(_repository, firstRound, sha);
+        Assert.NotNull(pickup);
+        Assert.Equal(IndexPath, Assert.Single(pickup));
+        Git("checkout", "main");
+
+        await AssertReviewAndPlacementAsync(sha, pickup, insertBeforeLine is null ? null : IndexPath);
+    }
+
+    private async Task AssertReviewAndPlacementAsync(string sha, IReadOnlyList<string> pickup, string? refusedFile)
+    {
+        var card = SeedCard();
+        var config = new ConfigurationBuilder().Build();
+        var prompts = new RuntimePromptService(config, NullLogger<RuntimePromptService>.Instance);
+        var aspects = new AspectRunnerService(prompts, NullLogger<AspectRunnerService>.Instance);
+        var plan = new RemoteReviewPlanBuilder(aspects, config, _git).Build(
+            card, _repository, null, "develop", sha, changedFiles: pickup, immutableResultRef: "task/concept-delivery");
+        var result = await _steps.IntegrateAsync(card, Request(sha), () =>
+        {
+            Assert.Null(refusedFile);
+            return Task.FromResult(MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Merged, MergeIntoDevelop(sha)));
+        });
+
+        if (refusedFile is null)
+        {
+            Assert.Null(result.PostStepParkReason);
+            Assert.Equal(Entrypoint, ConceptWorkbenchStore.Read(card.FolderPath)?.RepoRelativeEntrypoint);
+            Assert.Equal(SteerPendingKinds.ConceptSightReview, SteerPendingMarker.TryRead(card.FolderPath)?.Kind);
+            Assert.Equal(["concept-fit"], plan.RequiredAspects);
+        }
+        else
+        {
+            Assert.Equal(MergeIntoIntegrationOutcome.Error, result.Outcome);
+            Assert.Contains(refusedFile, RemoteDeliveryParkReason.For(result));
+            Assert.Contains(plan.Commands, command => command.Aspect == "build-tests");
+            Assert.Null(ConceptWorkbenchStore.Read(card.FolderPath));
+        }
     }
 
     [Fact]
@@ -377,12 +460,19 @@ public sealed class ConceptDeliveryPostStepsTests : IDisposable
     /// main stays checked out; develop is the integration line and the
     /// delivery branch carries the Dossier commit.
     /// </summary>
-    private string SeedDelivery(bool touchProductCode)
+    private string SeedDelivery(bool touchProductCode, string? rows = null, string? extraPath = null)
     {
         Git("init", "--initial-branch=main");
         Git("config", "user.name", "Concept Test");
         Git("config", "user.email", "concept@example.invalid");
         File.WriteAllText(Path.Combine(_repository, "README.md"), "seed\n");
+        const string header = "| Topic | Start here |\n| --- | --- |\n";
+        if (rows is not null)
+        {
+            Directory.CreateDirectory(Path.Combine(_repository, "docs/start"));
+            File.WriteAllText(Path.Combine(_repository, IndexPath), header + ExistingRow);
+            File.WriteAllText(Path.Combine(_repository, "package.json"), "{\"scripts\":{\"test\":\"node --test\"}}");
+        }
         Git("add", "--all");
         Git("commit", "-m", "seed");
         Git("branch", "develop");
@@ -390,6 +480,14 @@ public sealed class ConceptDeliveryPostStepsTests : IDisposable
         var dossier = ConceptWorkbenchContract.CreateScaffold(
             _repository, Topic, "Delivery contract", "How a concept is delivered.", CardKey);
         AddImplementationTask(Path.Combine(dossier, ConceptWorkbenchContract.DescriptorFileName));
+        if (rows is not null)
+            File.WriteAllText(Path.Combine(_repository, IndexPath), header + rows);
+        if (extraPath is not null)
+        {
+            var file = Path.Combine(_repository, extraPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, "second file");
+        }
         if (touchProductCode)
         {
             Directory.CreateDirectory(Path.Combine(_repository, "src"));

@@ -152,6 +152,11 @@ export class DecideQuestionService {
       case 'revert':
         await firstValueFrom(this.http.post(recordUrl(item) + '/revert', { choice, reason: reply.comment || null }));
         return;
+      case 'experiment':
+        await firstValueFrom(this.http.post('/api/operator/attention/sub-app-review', {
+          occurrenceId: item.occurrenceId, choice, comment: reply.comment ?? null,
+        }));
+        return;
       case 'member': return this.answerMember(question, choice, reply.comment);
       default: throw { message: 'Answer this question in the full Studio.' };
     }
@@ -269,6 +274,6 @@ export class DecideQuestionService {
     if (!(error instanceof HttpErrorResponse)) return false;
     // An item that does not wait any more reads 404. The routes of an approval, a team
     // question and a question of a member have no revision: a conflict there means somebody else answered.
-    return error.status === 404 || error.status === 409 && ['approval', 'hire', 'revert', 'member'].includes(question.kind);
+    return error.status === 404 || error.status === 409 && ['approval', 'hire', 'revert', 'member', 'experiment'].includes(question.kind);
   }
 }

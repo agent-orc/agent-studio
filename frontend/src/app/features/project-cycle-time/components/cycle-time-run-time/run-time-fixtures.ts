@@ -55,6 +55,17 @@ export function runTimeFixture(): ProjectRunTimeResponse {
       { source: 'review', category: 'all', checkHours: 230, measuredHours: 226, highLoadHours: 61, highLoadShare: 0.2699 },
     ],
     cpu: { runs: 940, p50Seconds: 1_830, p90Seconds: 6_200, meanSeconds: 2_400, p50QuotaPercent: 300 },
+    workerResources: [
+      { kind: 'coding', host: 'agent-runner-01', totalRuns: 983,
+        cpu: { runs: 940, p50Seconds: 1_830, p90Seconds: 6_200, meanSeconds: 2_400, p50QuotaPercent: 300 },
+        memoryRuns: 805, p50MemoryPeakBytes: 6_871_947_674, p90MemoryPeakBytes: 9_663_676_416, meanMemoryPeakBytes: 7_516_192_768 },
+      { kind: 'review', host: 'kori-docker', totalRuns: 975,
+        cpu: { runs: 602, p50Seconds: 421, p90Seconds: 870, meanSeconds: 495, p50QuotaPercent: null },
+        memoryRuns: 601, p50MemoryPeakBytes: 2_147_483_648, p90MemoryPeakBytes: 4_294_967_296, meanMemoryPeakBytes: 2_684_354_560 },
+      { kind: 'review', host: 'runner-02', totalRuns: 25,
+        cpu: { runs: 0, p50Seconds: null, p90Seconds: null, meanSeconds: null, p50QuotaPercent: null },
+        memoryRuns: 0, p50MemoryPeakBytes: null, p90MemoryPeakBytes: null, meanMemoryPeakBytes: null },
+    ],
     review: {
       reviews: 1000, p50WallSeconds: 798, p90WallSeconds: 1_510, meanAspectUnionSeconds: 24, p50AspectUnionSeconds: 21,
       meanCategorySums: shares([['build', 'Build', 450], ['tests', 'Tests', 426], ['lintGuards', 'Lint and guards', 84], ['preparation', 'Workspace preparation', 66], ['model', 'Model', 72]]),

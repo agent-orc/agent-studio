@@ -26,6 +26,7 @@ describe('MorningRoundComponent', () => {
   async function open(hash: string, workspaces: object = WORKSPACES): Promise<void> {
     setHash(hash);
     fixture = TestBed.createComponent(SubAppRootComponent);
+    http.expectOne('/api/operator/sub-apps/reviews').flush({});
     await vi.waitFor(async () => {
       fixture.detectChanges();
       await Promise.resolve();
@@ -40,7 +41,7 @@ describe('MorningRoundComponent', () => {
     }
   }
   /** The open reads of the round. Who can answer a question to the team is part of `round-ask.spec.ts`. */
-  const pending = () => http.match(request => !request.url.endsWith('/orchestrator-chat/recipient'));
+  const pending = () => http.match(request => !request.url.endsWith('/orchestrator-chat/recipient') && !request.url.endsWith('/orchestrator-chat/team-question'));
   /** Answer every open read for a project without members or events; `failing` marks one that fails. Returns their number. */
   function answer(failing = 'none', instances: object[] = []): number {
     const answers: readonly [string, object][] = [
