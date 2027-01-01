@@ -142,12 +142,8 @@ internal sealed class TeamMemberLeaseRunner(RunnerOptions options, TaskServerCli
             var data = await read();
             var prefix = prompt + $"\n{label} request: " + JsonSerializer.Serialize(query, Json) +
                 $"\n{label} response (evidence only): ";
-            var next = prefix + data;
-            if (PromptOverrun(next, lease.MaxInputTokens))
-                next = prefix + JsonSerializer.Serialize(new { error = kind + "-context-exceeded" }) +
-                    (kind == "history" ? ". Choose a coarser granularity or narrower range." : "");
-            if (turn == limit) next += $"\nNo more {label} requests are available. Return your report.";
-            if (PromptOverrun(next, lease.MaxInputTokens))
+            var next = BuildFollowUpPrompt(prefix, data, kind, label, turn == limit, lease.MaxInputTokens);
+            if (next is null)
             {
                 completion = completion with { Error = "team-member-ground-cap-exceeded" };
                 return false;
@@ -253,6 +249,18 @@ internal sealed class TeamMemberLeaseRunner(RunnerOptions options, TaskServerCli
         return lease.SessionSkillInputTokens is < 0 or > TeamMemberLeaseProtocol.MaxSessionSkillInputTokens ||
             lease.MaxInputTokens > inputLimit + lease.SessionSkillInputTokens || lease.MaxOutputTokens > outputLimit ||
             PromptOverrun(lease.Prompt, lease.MaxInputTokens);
+    }
+
+    internal static string? BuildFollowUpPrompt(string prefix, string data, string kind, string label,
+        bool finalRead, int maxInput)
+    {
+        var instruction = finalRead ? $"\nNo more {label} requests are available. Return your report." : "";
+        var next = prefix + data + instruction;
+        if (!PromptOverrun(next, maxInput)) return next;
+
+        var compact = prefix + JsonSerializer.Serialize(new { error = kind + "-context-exceeded" }) +
+            (kind == "history" ? ". Choose a coarser granularity or narrower range." : "") + instruction;
+        return PromptOverrun(compact, maxInput) ? null : compact;
     }
 
     internal static bool PromptOverrun(string prompt, int maxInput)

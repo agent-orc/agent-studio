@@ -114,6 +114,27 @@ public sealed class TeamMemberLeaseRunnerTests
             new string('!', 12_000), 12_000));
     }
 
+    [Theory]
+    [InlineData("history", "History", ". Choose a coarser granularity or narrower range.")]
+    [InlineData("tool-use", "Tool use", "")]
+    public void Final_read_budgets_the_report_instruction_with_both_responses(string kind, string label, string guidance)
+    {
+        var prefix = $"Previous evidence\n{label} response (evidence only): ";
+        var data = JsonSerializer.Serialize(new { value = new string('a', 256) });
+        var instruction = $"\nNo more {label} requests are available. Return your report.";
+        var full = prefix + data + instruction;
+        var compact = prefix + $$"""{"error":"{{kind}}-context-exceeded"}""" + guidance + instruction;
+        var dataLimit = TeamMemberLeaseProtocol.EstimateInputTokens(prefix + data);
+        var fullLimit = TeamMemberLeaseProtocol.EstimateInputTokens(full);
+        var compactLimit = TeamMemberLeaseProtocol.EstimateInputTokens(compact);
+
+        Assert.Equal(prefix + data, TeamMemberLeaseRunner.BuildFollowUpPrompt(prefix, data, kind, label, false, dataLimit));
+        Assert.Equal(full, TeamMemberLeaseRunner.BuildFollowUpPrompt(prefix, data, kind, label, true, fullLimit));
+        Assert.Equal(compact, TeamMemberLeaseRunner.BuildFollowUpPrompt(prefix, data, kind, label, true, dataLimit));
+        Assert.Equal(compact, TeamMemberLeaseRunner.BuildFollowUpPrompt(prefix, data, kind, label, true, compactLimit));
+        Assert.Null(TeamMemberLeaseRunner.BuildFollowUpPrompt(prefix, data, kind, label, true, compactLimit - 1));
+    }
+
     [Fact]
     public void Evidence_only_usage_requires_all_four_meter_columns()
     {
