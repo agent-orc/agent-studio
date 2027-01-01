@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { DestroyRef, Injectable, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { firstValueFrom, timer } from 'rxjs';
+import { firstValueFrom, takeUntil, timer } from 'rxjs';
 import type { GitHubOperationManifest } from './github-operation-manifest';
 import { AuthSessionState } from '../../services/auth.service';
 import type { RunnerCredentialRenewal } from '../../models/runner-credential-renewal';
@@ -65,6 +65,13 @@ export class CredentialInventoryService {
   private refreshQueued = false;
 
   constructor() {
+    this.auth.signedOut.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      this.polling = false;
+      this.waitingForProfile = false;
+      this.refreshQueued = false;
+      this.inventory.set(null);
+      this.state.set('idle');
+    });
     effect(() => {
       if (this.auth.status()?.profile && this.waitingForProfile) {
         this.waitingForProfile = false;
@@ -91,7 +98,7 @@ export class CredentialInventoryService {
     }
     if (!this.polling) {
       this.polling = true;
-      timer(60_000, 60_000).pipe(takeUntilDestroyed(this.destroyRef))
+      timer(60_000, 60_000).pipe(takeUntil(this.auth.signedOut), takeUntilDestroyed(this.destroyRef))
         .subscribe(() => this.load());
     }
     this.refresh();
@@ -100,7 +107,8 @@ export class CredentialInventoryService {
   async confirmEscrow(id: string, fingerprint: string): Promise<void> {
     if (!this.http) throw new Error('Credential inventory is unavailable.');
     await firstValueFrom(this.http.put<void>(
-      `/api/v1/management/credential-inventory/root-keys/${encodeURIComponent(id)}/escrow`, { fingerprint }));
+      `/api/v1/management/credential-inventory/root-keys/${encodeURIComponent(id)}/escrow`, { fingerprint })
+      .pipe(takeUntil(this.auth.signedOut)));
     if (this.state() === 'loading') this.refreshQueued = true;
     else this.refresh();
   }
@@ -112,18 +120,20 @@ export class CredentialInventoryService {
       return;
     }
     this.state.set('loading');
-    this.http.get<CredentialInventory>('/api/v1/management/credential-inventory').subscribe({
-      next: inventory => {
-        this.inventory.set(inventory);
-        this.state.set('ready');
-        this.flushQueuedRefresh();
-      },
-      error: () => {
-        this.inventory.set(null);
-        this.state.set('unavailable');
-        this.flushQueuedRefresh();
-      },
-    });
+    this.http.get<CredentialInventory>('/api/v1/management/credential-inventory')
+      .pipe(takeUntil(this.auth.signedOut), takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: inventory => {
+          this.inventory.set(inventory);
+          this.state.set('ready');
+          this.flushQueuedRefresh();
+        },
+        error: () => {
+          this.inventory.set(null);
+          this.state.set('unavailable');
+          this.flushQueuedRefresh();
+        },
+      });
   }
 
   private flushQueuedRefresh(): void {

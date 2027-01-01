@@ -30,6 +30,44 @@ describe('TaskServerService', () => {
     http = TestBed.inject(HttpTestingController);
   });
 
+  it('keeps a removed host out when the previous status arrives late', async () => {
+    service.ensureLoaded();
+    const earlier = http.expectOne('/api/v1/management/status');
+    const current = service.reload();
+    http.expectOne('/api/v1/management/status').flush({ ...STATUS, runners: [] });
+    await current;
+    earlier.flush(STATUS);
+    await Promise.resolve();
+    expect(service.status()?.clients).toEqual([]);
+    expect(service.unavailable()).toBeNull();
+    http.verify();
+  });
+
+  it('keeps loading until the latest read settles and retries after a failed refresh', async () => {
+    const url = '/api/v1/management/status';
+    const initial = service.reload();
+    http.expectOne(url).flush(STATUS);
+    await initial;
+    const old = service.reload();
+    const stale = http.expectOne(url);
+    const current = service.reload();
+    const latest = http.expectOne(url);
+    stale.flush(null, { status: 503, statusText: 'Unavailable' });
+    await old;
+    expect(service.loading()).toBe(true);
+    expect(service.error()).toBeNull();
+    latest.flush(null, { status: 503, statusText: 'Unavailable' });
+    await current;
+    expect(service.loading()).toBe(false);
+    expect(service.status()).toBeNull();
+    expect(service.unavailable()?.reason).toBeTruthy();
+    service.ensureLoaded();
+    http.expectOne(url).flush(STATUS);
+    await Promise.resolve();
+    expect(service.status()?.clients).toHaveLength(1);
+    http.verify();
+  });
+
   it('loads the authoritative management status', async () => {
     const pending = service.reload();
     http.expectOne('/api/v1/management/status').flush(STATUS);

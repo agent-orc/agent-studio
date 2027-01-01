@@ -55,25 +55,30 @@ export class TaskServerService {
   readonly busyAction = signal<ManagementActionKind | null>(null);
   readonly recentResults = computed<readonly ManagementActionResult[]>(() => this.status()?.recentResults ?? []);
   private loaded = false;
+  private latestRead = 0;
 
   ensureLoaded(): void { if (!this.loaded) void this.reload(); }
 
   async reload(): Promise<void> {
+    const read = ++this.latestRead;
     this.loading.set(true);
     this.error.set(null);
     this.unavailable.set(null);
     try {
       const api = await firstValueFrom(this.http.get<ApiStatus>('/api/v1/management/status'));
+      if (read !== this.latestRead) return;
       const prior = this.status()?.recentResults ?? [];
       this.status.set(this.mapStatus(api, prior));
       this.loaded = true;
     } catch (error: unknown) {
+      if (read !== this.latestRead) return;
       const unavailable = this.describeUnavailable(error);
+      this.loaded = false;
       this.status.set(null);
       this.unavailable.set(unavailable);
       this.error.set(unavailable.reason);
     } finally {
-      this.loading.set(false);
+      if (read === this.latestRead) this.loading.set(false);
     }
   }
 
