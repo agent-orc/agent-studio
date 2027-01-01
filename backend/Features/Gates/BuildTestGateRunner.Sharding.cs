@@ -382,7 +382,10 @@ public sealed partial class BuildTestGateRunner
         // A crashed test host or aborted run never passes, whatever its exit code says.
         if (GateShardRunChecks.Abort(report, processOutput) is { } abort)
             return Infrastructure(BuildTestGateFailureKind.Environment, GateShardDetails.TestRunAborted, $"test run aborted ({abort})");
-        if (report is null && (green || parsedFailures.Count == 0))
+        // No later branch can classify a null report: it always falls through to
+        // FailuresConfirmed, which is vacuously false without a TRX. A console line
+        // that happens to match the failure regex must not anchor a Code verdict.
+        if (report is null)
             return Infrastructure(BuildTestGateFailureKind.Environment, GateShardDetails.NoTestReport,
                 "no TRX report proves which tests ran or failed");
         if (report is { Counts.Total: 0 }
