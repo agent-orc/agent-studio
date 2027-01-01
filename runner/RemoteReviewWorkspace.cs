@@ -148,6 +148,10 @@ public sealed partial class RemoteReviewWorkspace
         : this(options, subject, lease, log)
         => _agentCommands = agentCommands;
 
+    private bool ReviewsPictures(ReviewCommandDto command) =>
+        string.Equals(command.Aspect, "visual-review", StringComparison.OrdinalIgnoreCase)
+        || _subject.Plan.DesignReference is not null && command.Aspect == "visual";
+
     public string AttemptRoot { get; }
     public string RepositoryPath { get; }
     public string ArtifactPath { get; }
@@ -308,10 +312,9 @@ public sealed partial class RemoteReviewWorkspace
         _dirtyBefore = (await GitValueAsync("status", "--porcelain", "--untracked-files=all", ct)).Length > 0;
         if (_dirtyBefore)
             throw new ReviewInfrastructureException("DirtyBefore", "Fresh review workspace is dirty before review.");
-        if (client is not null && _subject.Plan.Commands.Any(command =>
-                string.Equals(command.Aspect, "visual-review", StringComparison.OrdinalIgnoreCase)))
+        if (client is not null && _subject.Plan.Commands.Any(ReviewsPictures))
             _visualScreenshotEvidence = await VisualReviewScreenshotBundle.CaptureAsync(
-                client, _subject.SourceRunId, AttemptRoot, _log, ct);
+                client, _subject.SourceRunId, AttemptRoot, _log, ct, _subject.Plan.DesignReference);
         _log($"review subject ready repository={repositoryId} head={head} tree={_initialTree} dirty=false");
         return Proof(repositoryId!, head, _initialTree, false);
     }
@@ -1615,12 +1618,14 @@ public sealed partial class RemoteReviewWorkspace
                 throw await InfrastructureFailureAsync(
                     ConceptRemoteReviewPolicy.MaterialUnavailable, ConceptRemoteReviewPolicy.MaterialFailureSummary(verdict),
                     commands, artifacts, ct);
-            if (string.Equals(command.Aspect, "visual-review", StringComparison.OrdinalIgnoreCase))
+            if (ReviewsPictures(command))
             {
                 verdict = VisualReviewEvidence.EnforceMissingScreenshots(verdict,
                     containedDeliveryPaths ?? reviewedTargetPaths ?? await DeliveryChangedPathsAsync(ct),
                     VisualReviewScreenshotBundle.HasReadableAfterScreenshot(AttemptRoot),
                     VisualReviewScreenshotBundle.TransferError(AttemptRoot));
+                if (VisualReviewScreenshotBundle.Comparison(AttemptRoot, _subject.Plan.DesignReference) is { } designComparison)
+                    verdict = designComparison.Enforce(verdict);
             }
             var isSemantic = ReviewCommandKinds.IsAgent(command.ExecutionKind);
             if (isSemantic && command.FindingVerifier is not null && execution.Process.Success)
@@ -1643,8 +1648,8 @@ public sealed partial class RemoteReviewWorkspace
             ReviewCommandDto plannedCommand, List<ReviewArtifactEvidenceDto> artifacts, CancellationToken ct)
         {
             var command = plannedCommand;
-            var screenshots = string.Equals(command.Aspect, "visual-review", StringComparison.OrdinalIgnoreCase)
-                ? VisualReviewScreenshotBundle.PromptSection(_visualScreenshotEvidence, RepositoryPath, AttemptRoot)
+            var screenshots = ReviewsPictures(command)
+                ? VisualReviewScreenshotBundle.PromptSection(_visualScreenshotEvidence, RepositoryPath, AttemptRoot, _subject.Plan.DesignReference)
                 : string.Empty;
             var authored = string.Equals(command.Aspect, "concept-fit", StringComparison.OrdinalIgnoreCase)
                 ? ConceptRemoteReviewPolicy.PrepareCheckoutPrompt(command.Prompt!)
@@ -2012,7 +2017,7 @@ public sealed partial class RemoteReviewWorkspace
                     || command.NonBlockingReviewer is not null
                     || !decisions.TryGetValue(command.Aspect, out var decision)
                     || decision.Run
-                    || string.Equals(command.Aspect, "visual-review", StringComparison.OrdinalIgnoreCase)
+                    || ReviewsPictures(command)
                     || !previous.TryGetValue(command.Aspect, out var prior))
                 {
                     if (ReviewCommandKinds.IsAgent(command.ExecutionKind)

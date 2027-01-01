@@ -593,10 +593,11 @@ public sealed class AccessSecurityMiddleware
                 return;
             }
             if ((IsRunnerTaskFileRead(context.Request.Method, path) || IsRunnerTaskAttachmentRead(context.Request.Method, path))
-                && !RunnerOwnsTaskInput(path, runner.RunnerId))
+                && !RunnerOwnsTaskInput(path, runner.RunnerId)
+                && !RunnerReviewsPicture(context, path, runner))
             {
                 await Reject(context, 403, "runner-task-denied",
-                    "A Runner may read prompt.md and the card's attachments only while it holds that task's live lease.");
+                    "A card input requires a live coding lease or a named picture under a live review claim.");
                 return;
             }
             // SM-9: a card is read only by the runner that holds its lease.
@@ -1814,6 +1815,34 @@ public sealed class AccessSecurityMiddleware
         return parts.Length == 7 && parts[5].Equals("tasks", StringComparison.OrdinalIgnoreCase)
             ? Uri.UnescapeDataString(parts[6])
             : null;
+    }
+
+    private bool RunnerReviewsPicture(HttpContext context, string path, RunnerPrincipal runner)
+    {
+        if (_scanner is null || !IsRunnerTaskAttachmentRead(context.Request.Method, path)
+            || context.Request.RouteValues["jobId"] is not string key
+            || context.Request.RouteValues["fileName"] is not string name
+            || context.Request.Query.ContainsKey("project") || context.Request.Query.ContainsKey("watchPath"))
+            return false;
+        var authority = context.RequestServices.GetService<AgentStudio.Review.AttemptAuthorityService>();
+        var task = _scanner.FindJob(key);
+        if (task is null || authority is null) return false;
+        var project = _projects?.FindByIdOrDisplayName(task.ProjectName);
+        if (!RunnerProjectBinding.Allows(runner, project?.Id ?? task.ProjectName, _projects)) return false;
+        var active = authority.ListActiveReviewAttempts().Any(review =>
+            review.Lease?.ExecutorId == runner.RunnerId
+            && (review.TaskKey == task.TaskKey || review.TaskKey == task.Id && key == task.Id));
+        if (!active || AgentStudio.Review.LocalVisualScreenshotEvidence.ReadDesign(task.FolderPath)?.Names(name) != true)
+            return false;
+        var (file, _) = _scanner.ResolveAttachment(key, name);
+        try
+        {
+            return file is not null && new FileInfo(file).Length <= VisualReviewEvidence.MaximumImageBytes;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private bool RunnerHoldsLease(string taskKey, string runnerId)

@@ -1,5 +1,5 @@
 ---
-{"schemaVersion":1,"id":"card-writing-guide","version":"1.1.0","heading":"Writing a card","projectAddition":true,"appliesTo":{"cli":["*"],"mode":["planning","concept"],"role":["card-author"]}}
+{"schemaVersion":1,"id":"card-writing-guide","version":"1.2.0","heading":"Writing a card","projectAddition":true,"appliesTo":{"cli":["*"],"mode":["planning","concept"],"role":["card-author"]}}
 ---
 Use this guide for every card text you write or propose: a card proposal, a Dossier slice, a follow-up card, or a proposed task prompt. The board shows the short version first. The agent that runs the card sees only the brief and the standard rules the platform adds to it.
 
@@ -20,6 +20,11 @@ Use this guide for every card text you write or propose: a card proposal, a Doss
   - `## Acceptance`: items the agent or the reviewer can check.
 
 #### Rules
+
+- For an approved design, include a fenced `design-reference` JSON block with
+  `source` and an `images` array of `view`, `width`, `theme` and `image`
+  (a picture under this card's `attachments/`). Request one delivered after
+  screenshot named `<view>-after-<width>-<theme>.png` for each picture.
 
 - Put every text the agent must act on into the brief. A card key or a document name alone is not enough: links such as `relatedTo` and `dependsOn` do not reach the agent.
 - Name each follow-up card by its key, or as "card to be created" with its title.

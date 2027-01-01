@@ -240,6 +240,9 @@ public sealed record ReviewPlanDto(
     string? PlanCommitSha = null,
     ReviewSuiteSelectionDto? SuiteSelection = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CardDesignReference? DesignReference { get; init; }
+
     public IReadOnlyList<ProjectTestQuarantine> Quarantines { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? PublishedPlanWaitReason { get; init; }
