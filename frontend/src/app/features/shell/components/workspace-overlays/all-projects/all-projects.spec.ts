@@ -94,7 +94,8 @@ describe('AllProjectsComponent', () => {
       review.snapshot.set({ version: 3, settings: [...settings,
         { ...settings[0], id: 'acceptanceRailMayAccept', type: 'boolean', standard: false, own: overrides },
         { ...settings[0], id: 'executionLocation', standard: 'class:linux', own: [{ project: 'Project 2', value: 'local' }] },
-        { ...settings[2], standard: { enabled, maximumSize: 8 } },
+        { ...settings[2], standard: { enabled, maximumSize: 8 },
+          own: [{ project: 'Project 2', value: { enabled, maximumSize: 4 } }] },
       ] });
       fixture.detectChanges();
     };
@@ -116,6 +117,38 @@ describe('AllProjectsComponent', () => {
     overrides.push({ project: 'Project 2', value: true });
     update(true);
     expect(root.textContent).toContain('Automatic acceptance is on in 2 of 3 projects');
+  });
+
+  it('offers batch inheritance only for an existing override when the standards conflict', async () => {
+    const { fixture, root } = await render('overview');
+    const review = fixture.componentInstance.review;
+    const http = TestBed.inject(HttpTestingController);
+    const settings = review.snapshot()!.settings;
+    const gate = { enabled: true, maximumSize: 4, urgentTags: ['hotfix'] };
+    review.snapshot.set({ version: 3, settings: settings.map(row => row.id === 'batchGate'
+      ? { ...row, own: [{ project: 'Project 2', value: gate }] } : row) });
+    fixture.detectChanges();
+    root.querySelector<HTMLButtonElement>('[data-testid="settings-suggestions"]')!.click();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('Batches are on in 1 project but never run');
+    expect(root.querySelector('select[aria-label="Project to preview"]')).toBeNull();
+    Array.from(root.querySelectorAll('button')).find(button => button.textContent?.includes('Follow the standard'))!.click();
+    const preview = http.expectOne('/api/settings/preview');
+    expect(preview.request.body).toEqual({ projectName: 'Project 2', changes: { batchGate: null } });
+    preview.flush({ version: 3, saved: false, changes: [{ id: 'batchGate', projects: [
+      { project: 'Project 2', oldValue: gate, newValue: settings[2].standard },
+    ] }] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    document.querySelector<HTMLButtonElement>('[data-testid="settings-save"]')!.click();
+    const write = http.expectOne('/api/projects/Project%202/settings/own');
+    expect(write.request.body).toEqual({ version: 3, changes: { batchGate: null } });
+    write.flush({ saved: true });
+    await vi.waitFor(() => http.expectOne('/api/settings/standards').flush({ version: 4, settings }));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="settings-suggestions"]')).toBeNull();
+    http.verify();
   });
 
   it('sends a suggestion to preview and waits for a separate save decision', async () => {
@@ -242,6 +275,10 @@ describe('AllProjectsComponent', () => {
       button.click();
       fixture.detectChanges();
     };
+    field().value = '';
+    field().dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(root.querySelector<HTMLButtonElement>('[data-testid="settings-preview"]')!.disabled).toBe(true);
     field().value = '6';
     field().dispatchEvent(new Event('input'));
     fixture.detectChanges();

@@ -38,6 +38,18 @@ async function capture(page: Page, view: string) {
       expect(overflow.page).toBeLessThanOrEqual(1);
       if (view === 'standards') {
         expect(await panel.evaluate(node => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(1);
+        const approval = page.getByRole('combobox', { name: 'Approval before a deploy' });
+        const space = await approval.evaluate((select: HTMLSelectElement) => {
+          const style = getComputedStyle(select);
+          const context = document.createElement('canvas').getContext('2d')!;
+          context.font = style.font;
+          const text = context.measureText(select.selectedOptions[0].text).width;
+          return select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - text;
+        });
+        expect(space, 'Room for the native select arrow at ' + width).toBeGreaterThanOrEqual(20);
+        const track = await sampleColours(page, '#standard-holdAutomatic');
+        const surface = await sampleColours(page, '[data-testid="standard-count-holdAutomatic"]');
+        expect(contrastRatio(track.bg, surface.bg), 'Off switch in ' + theme).toBeGreaterThanOrEqual(4.5);
       }
       if (process.env.JOB_RESULTS_DIR) {
         await page.screenshot({path: join(process.env.JOB_RESULTS_DIR, view + '-after-' + width + '-' + theme + '.png'), animations:'disabled'});
@@ -111,6 +123,7 @@ async function open(page: Page, refusal?: number) {
     const reverting = path === 'changes/first/revert';
     const oldValue = limit.standard;
     const newValue = reverting ? 2 : body.changes.maxParallelism;
+    expect(typeof newValue).toBe('number');
     const changes = [{ id: limit.id, ownerOnly: true, secondFactor: true, projects:
       ['Atlas', 'Harbour', 'Waypoint', 'Cedar'].map(project => ({ project, oldValue, newValue })) }];
     if (path === 'preview') return route.fulfill({ json: { changes, version, saved: false } });
@@ -142,7 +155,10 @@ async function edit(page: Page) {
   if (await page.getByTestId('workspace-settings-rail-standards').getAttribute('aria-current') !== 'page') {
     await page.getByTestId('workspace-settings-rail-standards').click();
   }
-  await page.getByRole('spinbutton', { name: 'Cards at the same time' }).fill('5');
+  const limit = page.getByRole('spinbutton', { name: 'Cards at the same time' });
+  await limit.clear();
+  await expect(page.getByTestId('settings-preview')).toBeDisabled();
+  await limit.fill('5');
   await expect(page.getByText('Not saved', { exact: true })).toBeVisible();
   await expect(page.getByRole('group', { name: 'Draft changes' })).toBeInViewport({ ratio: 1 });
   await page.getByTestId('settings-preview').press('Enter');

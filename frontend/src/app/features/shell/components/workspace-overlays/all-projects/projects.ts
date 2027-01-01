@@ -45,20 +45,20 @@ export function suggestions(projects: Project[], settings: Map<string, Standard>
     add('acceptanceRailMayAccept', accepted, 'Automatic acceptance is on in ' + accepted.length + ' of ' + projects.length + ' projects',
       'Turning it on in the standards reaches ' + settings.get('acceptanceRailMayAccept')!.following + ' more projects.', { acceptanceRailMayAccept: true }, 'Preview automatic acceptance');
   }
+  const standardGate = settings.get('batchGate')?.standard;
+  const strict = settings.get('testing')?.standard === 'strict';
   const batches = projects.filter(project => {
-    const gate = project.values.get('batchGate') ?? settings.get('batchGate')?.standard;
+    // With non-strict testing, only a project's own batch rule can be cleared.
+    if (!strict && !project.values.has('batchGate')) return false;
+    const gate = project.values.get('batchGate') ?? standardGate;
     const strategy = project.values.get('testing') ?? settings.get('testing')?.standard;
     return gate && typeof gate === 'object' && gate['enabled'] && strategy && strategy !== 'strict';
   });
   if (batches.length) {
-    const standardGate = settings.get('batchGate')!.standard;
     const enabled = standardGate && typeof standardGate === 'object' && standardGate['enabled'];
-    const strict = settings.get('testing')?.standard === 'strict';
     const changes: Record<string, Value> = {};
-    if (!enabled) changes['batchGate'] = null;
+    if (!enabled || !strict) changes['batchGate'] = null;
     if (strict) changes['testing'] = null;
-    // If both standards conflict, switching off batches removes the ineffective rule.
-    if (!strict && enabled) changes['batchGate'] = { ...standardGate as object, enabled: false };
     const count = batches.length + (batches.length === 1 ? ' project' : ' projects');
     add('batchGate', batches.map(project => project.name), 'Batches are on in ' + count + ' but never run',
       'Batches need Strict testing.', changes);

@@ -25,7 +25,7 @@ header + button, .rule, .project-grid { border-top: 1px solid var(--studio-borde
 .summary span:last-child { margin-left: auto; font-size: var(--studio-font-size-md); font-weight: 400; flex: none; }
 .rule { display: grid; align-items: center; }
 .rule.open { background: var(--studio-nav-active-bg); }
-.rule sui-setting-row { grid-template-columns: minmax(0, 1fr) minmax(0, 46%); }
+.rule sui-setting-row { grid-template-columns: minmax(0, 1fr) minmax(0, max(46%, 430px)); }
 .controls {
   width: 100%;
   display: grid;
@@ -47,8 +47,7 @@ header + button, .rule, .project-grid { border-top: 1px solid var(--studio-borde
 }
 .field select, .field input:not([type='checkbox']) { @include m.form-control('md'); width: 100%; color: var(--studio-fg-strong); }
 .field input[type='number'] { max-width: 86px; text-align: end; }
-.field :disabled { opacity: 1; background: var(--studio-surface-muted); color: var(--studio-fg); cursor: not-allowed; }
-.field select:disabled { opacity: 1; color: var(--studio-fg); }
+.field :is(select, input:not([type='checkbox'])):disabled { opacity: 1; background: var(--studio-surface-muted); color: var(--studio-fg); }
 .field label { font-size: var(--studio-font-size-md); font-weight: 400; }
 .field input[type='checkbox'] {
   appearance: none;
@@ -58,7 +57,7 @@ header + button, .rule, .project-grid { border-top: 1px solid var(--studio-borde
   width: 40px;
   height: 23px;
   margin: 0;
-  background: var(--studio-border-strong);
+  background: var(--studio-fg-muted);
   border-radius: var(--studio-radius-pill);
   &::after {
     content: '';
@@ -74,7 +73,12 @@ header + button, .rule, .project-grid { border-top: 1px solid var(--studio-borde
   &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
   &:checked::after { left: 20px; }
   &:indeterminate::after { left: 11px; }
-  &:disabled { cursor: not-allowed; }
+  &:disabled {
+    cursor: not-allowed;
+    background: var(--studio-surface-muted);
+    outline: 1px dashed var(--studio-fg-muted);
+    &::after { background: var(--studio-fg-muted); }
+  }
 }
 .details { padding: 0 var(--studio-spacing-5) var(--studio-spacing-4); }
 h4 { font-size: inherit; margin: var(--studio-spacing-4) 0 var(--studio-spacing-2); }
@@ -105,4 +109,8 @@ a { color: var(--studio-fg-strong); text-underline-offset: .2em; }
   .panel > .disclosure, h3, header { padding: var(--studio-spacing-4); }
   header h3 { padding: 0; }
   .details { padding-inline: var(--studio-spacing-4); }
+}
+
+@container (max-width: 460px) {
+  .controls:has(select) { grid-template-columns: minmax(0, 1fr); }
 }

@@ -93,7 +93,7 @@ export class StandardEditorComponent {
 
   change(field: Field, entry: string | boolean): void {
     for (const row of this.review.targets(field.id)) {
-      this.review.edit(row, writeField(field, this.review.current(row), entry));
+      this.review.edit(row, writeField(field, row.type, this.review.current(row), entry));
     }
   }
 }

@@ -95,7 +95,7 @@ export function readField(field: Field, value: Value | undefined): string | numb
   return value == null || typeof value === 'object' ? '' : value;
 }
 
-export function writeField(field: Field, value: Value, entry: string | boolean): Value {
+export function writeField(field: Field, type: Standard['type'], value: Value, entry: string | boolean): Value {
   if (field.option) {
     const next = { ...value as Record<string, unknown> };
     const text = String(entry);
@@ -107,7 +107,7 @@ export function writeField(field: Field, value: Value, entry: string | boolean):
   }
   if (entry === '') return '';
   if (field.id === 'codingEmergencyLimitSeconds') return Math.round(Number(entry) * 60);
-  return typeof value === 'number' || field.id === 'autonomyLevel' ? Number(entry) : entry;
+  return type === 'integer' ? Number(entry) : entry;
 }
 
 export function formatted(id: string, value: Value | undefined, ...references: (Value | undefined)[]): string {
