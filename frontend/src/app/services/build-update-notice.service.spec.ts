@@ -62,6 +62,16 @@ describe('BuildUpdateNoticeService', () => {
     expect(notifications.notifications()[0].actions?.[0].label).toBe('Reload');
   });
 
+  it('retires the old version check when reconnect finds the current build', () => {
+    apiResponse(backendSha);
+    const old = requests.expectOne('/api/system/version');
+    notice.checkAfterReconnect();
+    requests.expectOne('/healthz').flush('ok', { headers: { [BUILD_SHA_HEADER]: frontendSha } });
+    if (!old.cancelled) old.flush({ commit: backendSha }, { headers: { [BUILD_SHA_HEADER]: backendSha } });
+    expect(notifications.notifications()).toHaveLength(0);
+    requests.verify();
+  });
+
   it('shows the notice again after a reconnect following dismissal', () => {
     apiResponse(backendSha);
     version();

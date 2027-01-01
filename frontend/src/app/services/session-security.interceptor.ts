@@ -11,6 +11,8 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 export const sessionSecurityInterceptor: HttpInterceptorFn = (req, next) => {
   const auth = inject(AuthSessionState);
   if (!req.url.startsWith('/api/')) return next(req);
+  // A refusal belongs to the session that sent the request.
+  const signInRevision = auth.signInRevision;
   const csrf = readCsrfCookie();
   const secured = SAFE_METHODS.has(req.method.toUpperCase())
     ? req.clone({ withCredentials: true })
@@ -29,6 +31,7 @@ export const sessionSecurityInterceptor: HttpInterceptorFn = (req, next) => {
       if (code === 'step-up-required') auth.stepUpHolder.set(null);
     } else if (error instanceof HttpErrorResponse
         && error.status === 401
+        && auth.signInRevision === signInRevision
         && (!auth.status()?.standaloneTaskServer || req.url.startsWith('/api/v1/'))
         && !(req.url.endsWith('/auth/step-up') && ['totp-already-used', 'invalid-second-factor', 'second-factor-required',
           'invalid-passkey', 'passkey-challenge-expired'].includes(code ?? ''))

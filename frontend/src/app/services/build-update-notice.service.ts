@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { catchError, of, take } from 'rxjs';
+import { Subject, catchError, finalize, of, take, takeUntil } from 'rxjs';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { BUILD_SHA } from './build-identity';
 
@@ -16,34 +16,40 @@ export class BuildUpdateNoticeService {
   private serverSha: string | null = null;
   /** The server this quick interface change runs with (AGT-5570): the two commits differ and no reload helps. */
   private ownServerSha: string | null = null;
-  private askedSha: string | null = null;
+  private readonly serverChanged = new Subject<void>();
+  private checkingVersion = false;
 
   /** Called by the API response interceptor. Missing identities are dev mode. */
   observe(serverSha: string | null): void {
     if (!this.frontendSha || !serverSha || !/^[0-9a-f]{40}$/.test(serverSha)) return;
+    if (serverSha !== this.serverSha) {
+      // Cancel before the version response can feed its old header back through the interceptor.
+      this.serverChanged.next();
+      this.dismissedForSha = null;
+      this.serverSha = serverSha;
+    }
     if (serverSha === this.frontendSha) {
       if (this.noticeId !== null) this.notifications.dismiss(this.noticeId);
       this.noticeId = null;
       this.dismissedForSha = null;
-      this.serverSha = serverSha;
       return;
     }
-    if (serverSha !== this.serverSha) this.dismissedForSha = null;
-    this.serverSha = serverSha;
     if (this.noticeId !== null) {
       if (this.notifications.notifications().some(n => n.id === this.noticeId)) return;
       this.noticeId = null;
       this.dismissedForSha = serverSha;
     }
     if (this.dismissedForSha === serverSha || this.ownServerSha === serverSha) return;
-    if (this.askedSha === serverSha) return;
-    this.askedSha = serverSha;
+    if (this.checkingVersion) return;
+    this.checkingVersion = true;
     this.http.get<{ commit?: string | null; interfaceCommit?: string | null } | null>('/api/system/version')
-      .pipe(take(1), catchError(() => of(null)))
+      .pipe(
+        takeUntil(this.serverChanged),
+        take(1),
+        catchError(() => of(null)),
+        finalize(() => { this.checkingVersion = false; }),
+      )
       .subscribe(version => {
-        this.askedSha = null;
-        // The server can change again while the answer is on its way.
-        if (this.serverSha !== serverSha) return;
         if (version?.commit === serverSha && version.interfaceCommit === this.frontendSha) this.ownServerSha = serverSha;
         else this.show();
       });
