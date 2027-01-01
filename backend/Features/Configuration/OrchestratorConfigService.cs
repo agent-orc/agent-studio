@@ -24,7 +24,6 @@ public sealed class OrchestratorConfigService
     private readonly IHostEnvironment _env;
     private readonly ILogger<OrchestratorConfigService> _logger;
     private static readonly object FileLock = new();
-    private static readonly JsonNodeOptions NodeOptions = new() { PropertyNameCaseInsensitive = true };
 
     public OrchestratorConfigService(
         IConfiguration configuration,
@@ -82,7 +81,7 @@ public sealed class OrchestratorConfigService
                 var text = File.ReadAllText(path);
                 root = string.IsNullOrWhiteSpace(text)
                     ? new JsonObject()
-                    : (JsonNode.Parse(text, NodeOptions) as JsonObject ?? new JsonObject());
+                    : (JsonNode.Parse(text) as JsonObject ?? new JsonObject());
             }
             else
             {
@@ -142,15 +141,10 @@ public sealed class OrchestratorConfigService
         if (!File.Exists(path)) return null;
         try
         {
-            var root = JsonNode.Parse(File.ReadAllText(path), NodeOptions) as JsonObject;
+            var root = JsonNode.Parse(File.ReadAllText(path)) as JsonObject;
             if (root == null) return null;
-            JsonNode? cursor = root;
-            foreach (var segment in key.Split(':'))
-            {
-                if (cursor is not JsonObject obj) return null;
-                cursor = obj[segment];
-                if (cursor == null) return null;
-            }
+            var setting = FindSetting(root, key.Split(':'));
+            if (setting is not { } match || match.Parent[match.Name] is not { } cursor) return null;
             return cursor switch
             {
                 JsonValue v when v.TryGetValue<bool>(out var b) => b.ToString(),
@@ -202,28 +196,40 @@ public sealed class OrchestratorConfigService
         }
     }
 
-    /// <summary>
-    /// Writes <paramref name="value"/> at the colon-separated config path
-    /// (e.g. <c>Supervisor:MetaCycleEnabled</c>) inside <paramref name="root"/>,
-    /// creating intermediate object nodes when needed.
-    /// </summary>
+    // Configuration keys are case-insensitive across the full path. Sibling sections
+    // such as Supervisor and supervisor can each contain different settings.
+    private static (JsonObject Parent, string Name)? FindSetting(JsonObject section, ReadOnlySpan<string> path)
+    {
+        foreach (var (name, node) in section)
+        {
+            if (!name.Equals(path[0], StringComparison.OrdinalIgnoreCase)) continue;
+            if (path.Length == 1) return (section, name);
+            if (node is JsonObject child && FindSetting(child, path[1..]) is { } match)
+                return match;
+        }
+        return null;
+    }
+
     private static void SetNodeAtPath(JsonObject root, string key, JsonNode? value)
     {
         var segments = key.Split(':');
-        JsonObject cursor = root;
-        for (int i = 0; i < segments.Length - 1; i++)
+        if (FindSetting(root, segments) is { } match)
         {
-            var seg = segments[i];
-            if (cursor[seg] is JsonObject child)
+            match.Parent[match.Name] = value;
+            return;
+        }
+
+        var cursor = root;
+        foreach (var segment in segments.AsSpan(0, segments.Length - 1))
+        {
+            var matches = cursor.Where(pair => pair.Key.Equals(segment, StringComparison.OrdinalIgnoreCase));
+            var child = matches.Select(pair => pair.Value).OfType<JsonObject>().FirstOrDefault();
+            if (child == null)
             {
-                cursor = child;
+                child = new JsonObject();
+                cursor[matches.FirstOrDefault().Key ?? segment] = child;
             }
-            else
-            {
-                var fresh = new JsonObject();
-                cursor[seg] = fresh;
-                cursor = fresh;
-            }
+            cursor = child;
         }
         cursor[segments[^1]] = value;
     }
