@@ -1,3 +1,5 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { of, Subject } from 'rxjs';
@@ -13,10 +15,14 @@ describe('ArchivedTaskNoticeComponent', () => {
       imports: [ArchivedTaskNoticeComponent],
       providers: [provideZonelessChangeDetection(), { provide: RetentionService, useValue: retention }],
     });
+    return createNotice('task-1', lane, archiveState);
+  }
+
+  function createNotice(taskId: string, lane = '7-archive', archiveState: string | null = null) {
     const fixture = TestBed.createComponent(ArchivedTaskNoticeComponent);
     fixture.componentRef.setInput('lane', lane);
     fixture.componentRef.setInput('archiveState', archiveState);
-    fixture.componentRef.setInput('taskId', 'task-1');
+    fixture.componentRef.setInput('taskId', taskId);
     fixture.detectChanges();
     return fixture;
   }
@@ -43,6 +49,54 @@ describe('ArchivedTaskNoticeComponent', () => {
     await restore;
     expect(fixture.componentInstance.manifest()?.taskId).toBe('task-2');
     expect(fixture.componentInstance.restoring()).toBe(false);
+  });
+
+  const archive = '/api/v1/management/retention/archive';
+
+  function startRestore() {
+    TestBed.configureTestingModule({
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
+    });
+    const fixture = createNotice('task-1');
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne(archive + '/task-1').flush(manifest);
+    const restore = fixture.componentInstance.restore();
+    const pendingRestore = http.expectOne(archive + '/task-1/restore');
+    return { fixture, http, restore, pendingRestore };
+  }
+
+  it('discards a late cold manifest after returning to a task during its restore', async () => {
+    const { fixture, http, restore, pendingRestore } = startRestore();
+    fixture.componentRef.setInput('taskId', 'task-2');
+    fixture.detectChanges();
+    const other = http.expectOne(archive + '/task-2');
+    fixture.componentRef.setInput('taskId', 'task-1');
+    fixture.detectChanges();
+    expect(other.cancelled).toBe(true);
+    const pendingManifest = http.expectOne(archive + '/task-1');
+    expect(pendingManifest.cancelled).toBe(false);
+
+    pendingRestore.flush({ restored: true, taskId: 'task-1' });
+    await restore;
+    if (!pendingManifest.cancelled) pendingManifest.flush(manifest);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-testid="archived-task-notice"]')).toBeNull();
+    http.verify();
+  });
+
+  it('cancels the returned task read in a new notice while the other task keeps loading', async () => {
+    const { fixture, http, restore, pendingRestore } = startRestore();
+    fixture.componentRef.setInput('taskId', 'task-2');
+    fixture.detectChanges();
+    const returning = createNotice('task-1');
+    const read = http.expectOne(archive + '/task-1');
+    pendingRestore.flush({ restored: true, taskId: 'task-1' });
+    await restore;
+    expect(read.cancelled).toBe(true);
+    expect(returning.componentInstance.manifest()).toBeNull();
+    http.expectOne(archive + '/task-2').flush({ ...manifest, taskId: 'task-2' });
+    expect(fixture.componentInstance.manifest()?.taskId).toBe('task-2');
+    http.verify();
   });
 
   it('shows the cold summary and restores with progress', async () => {
