@@ -150,6 +150,37 @@ describe('AcceptanceReadinessStore', () => {
     expect(await second).toBe('ready');
   });
 
+  it('shares only the replacement check when a card reopens after the lane clears', async () => {
+    const first = store.checkCard(cards[0]);
+    const old = http.expectOne('/api/tasks/acceptance-readiness');
+    await store.refresh([]);
+    const reopened = store.checkCard(cards[0]);
+    const replacement = http.expectOne('/api/tasks/acceptance-readiness');
+    old.flush({ items: [readinessItem('a', 'review-concerns')] });
+    await first;
+    expect(store.itemFor(cards[0])).toBeNull();
+
+    const concurrent = store.checkCard(cards[0]);
+    http.expectNone('/api/tasks/acceptance-readiness');
+    replacement.flush({ items: [readinessItem('a', 'ready')] });
+    await Promise.all([reopened, concurrent]);
+    expect(store.itemFor(cards[0])?.readiness).toBe('ready');
+  });
+
+  it('checks a reopened card again when a lane answer superseded its pending activity check', async () => {
+    const first = store.ensure(cards[0]);
+    const old = http.expectOne('/api/tasks/acceptance-readiness');
+    const lane = store.refresh([cards[1]]);
+    await answer({ items: [readinessItem('b', 'ready')] });
+    await lane;
+    const reopened = store.ensure(cards[0]);
+    await answer({ items: [readinessItem('a', 'ready')] });
+    await reopened;
+    old.flush({ items: [readinessItem('a', 'review-concerns')] });
+    await first;
+    expect(store.itemFor(cards[0])?.readiness).toBe('ready');
+  });
+
   it('does not restore a card cleared by a more recent empty detail answer', async () => {
     const lane = store.refresh(cards);
     const old = http.expectOne('/api/tasks/acceptance-readiness');

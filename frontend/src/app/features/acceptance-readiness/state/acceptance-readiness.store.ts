@@ -40,7 +40,7 @@ export class AcceptanceReadinessStore {
   private readonly tasks = inject(TaskService);
 
   private readonly items = signal<ReadonlyMap<string, AcceptanceReadinessItem>>(new Map());
-  private readonly checking = new Map<string, Promise<void>>();
+  private readonly checking = new Map<string, { asked: number; request: Promise<void> }>();
   private latestLaneRequest = 0;
   private latestLaneAnswer = 0;
   /**
@@ -114,7 +114,7 @@ export class AcceptanceReadinessStore {
     this.error.set(null);
     this.loading.set(cards.length > 0);
     if (cards.length === 0) {
-      this.latestLaneAnswer = asked;
+      this.recordLaneAnswer(asked);
       this.items.set(new Map());
       this.checkedAt.set(new Date().toISOString());
       return;
@@ -138,7 +138,7 @@ export class AcceptanceReadinessStore {
       for (const key of items.keys()) {
         if ((answeredAt.get(key) ?? 0) < asked) answeredAt.set(key, asked);
       }
-      this.latestLaneAnswer = asked;
+      this.recordLaneAnswer(asked);
       this.items.set(items);
       this.answeredAt.set(answeredAt);
       this.checkedAt.set(report.checkedAtUtc);
@@ -151,6 +151,16 @@ export class AcceptanceReadinessStore {
 
   /** Card keys and activity stamps {@link ensure} already asked for. */
   private readonly asked = new Map<string, string>();
+
+  private recordLaneAnswer(asked: number): void {
+    this.latestLaneAnswer = asked;
+    // Checks whose answers readCard will discard cannot serve a reopened card.
+    for (const [key, pending] of this.checking) {
+      if (pending.asked >= asked) continue;
+      this.checking.delete(key);
+      this.asked.delete(key);
+    }
+  }
 
   /**
    * F12: the open card's readiness when no lane check covered it yet, so its
@@ -179,14 +189,16 @@ export class AcceptanceReadinessStore {
     if (job.state !== TaskState.HumanReview) return Promise.resolve();
     const key = readinessKey(job);
     const pending = this.checking.get(key);
-    if (pending) return pending;
-    const request = this.readCard(job, key).finally(() => this.checking.delete(key));
-    this.checking.set(key, request);
+    if (pending) return pending.request;
+    const asked = ++this.sequenceNo;
+    const request = this.readCard(job, key, asked).finally(() => {
+      if (this.checking.get(key)?.request === request) this.checking.delete(key);
+    });
+    this.checking.set(key, { asked, request });
     return request;
   }
 
-  private async readCard(job: Pick<TaskInfo, 'id' | 'taskKey' | 'watchPath'>, key: string): Promise<void> {
-    const asked = ++this.sequenceNo;
+  private async readCard(job: Pick<TaskInfo, 'id' | 'taskKey' | 'watchPath'>, key: string, asked: number): Promise<void> {
     try {
       const report = await firstValueFrom(this.http.post<AcceptanceReadinessReport>(
         '/api/tasks/acceptance-readiness',
