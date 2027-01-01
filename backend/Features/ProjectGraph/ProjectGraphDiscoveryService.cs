@@ -164,6 +164,7 @@ internal static class ProjectGraphScanner
     private const int MaxFilesPerRepository = 100_000;
     private const long MaxTextFileBytes = 2 * 1024 * 1024;
     private const int MaxManifestBytes = 2 * 1024 * 1024;
+    private static readonly JsonDocumentOptions ManifestOptions = new() { AllowDuplicateProperties = false };
 
     private static readonly HashSet<string> ExcludedDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -488,7 +489,7 @@ internal static class ProjectGraphScanner
         try
         {
             using var input = ReadBoundedManifest(manifest);
-            var rootNode = JsonNode.Parse(input)?.AsObject();
+            var rootNode = JsonNode.Parse(input, documentOptions: ManifestOptions)?.AsObject();
             if (rootNode is null) return null;
             var name = rootNode["name"]?.GetValue<string>() ?? Path.GetFileName(Path.GetDirectoryName(manifest)) ?? "npm";
             var root = Path.GetDirectoryName(manifest) ?? repositoryRoot;
@@ -540,7 +541,7 @@ internal static class ProjectGraphScanner
         try
         {
             using var input = ReadBoundedManifest(manifest);
-            var document = JsonNode.Parse(input)?.AsObject();
+            var document = JsonNode.Parse(input, documentOptions: ManifestOptions)?.AsObject();
             if (document?["projects"] is not JsonObject angularProjects) return;
             foreach (var pair in angularProjects)
             {

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Tags;
@@ -30,6 +31,7 @@ namespace AgentStudio.Tags;
 /// </remarks>
 public sealed class TagRegistryService
 {
+    private static readonly AtomicJsonFileWriter Writer = new();
     private const string FileName = "tags.json";
     private const string DeletedSeedsFileName = "tags.deleted-seeds.json";
     /// <summary>AGT-5537: a Studio version with a card that has this tag waits for the Owner. Only a person sets it.</summary>
@@ -174,7 +176,12 @@ public sealed class TagRegistryService
             var wasDeleted = _deletedSeedIds!.Contains(resolvedId);
             _cache!.Add(entry);
             _deletedSeedIds.Remove(resolvedId);
-            try { Persist(requireDurable); }
+            try { Persist(requireDurable, restoringSeed: wasDeleted); }
+            catch (DirectoryDurabilityException)
+            {
+                ReloadAfterUncertainWrite();
+                throw;
+            }
             catch
             {
                 _cache.Remove(entry);
@@ -206,6 +213,11 @@ public sealed class TagRegistryService
             if (IsSeedId(removed.Id)) _deletedSeedIds.Add(removed.Id);
             _cache.RemoveAt(idx);
             try { Persist(requireDurable); }
+            catch (DirectoryDurabilityException)
+            {
+                ReloadAfterUncertainWrite();
+                throw;
+            }
             catch
             {
                 _cache.Insert(idx, removed);
@@ -224,6 +236,13 @@ public sealed class TagRegistryService
         {
             return _cache!.Any(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase));
         }
+    }
+
+    private void ReloadAfterUncertainWrite()
+    {
+        // A directory flush failed after publication. The row may already have changed.
+        _cache = null;
+        EnsureLoaded();
     }
 
     private void EnsureLoaded()
@@ -299,22 +318,30 @@ public sealed class TagRegistryService
         return added;
     }
 
-    private void Persist(bool requireDurable = false)
+    private void Persist(bool requireDurable = false, bool restoringSeed = false)
     {
         var path = ResolveStorePath();
         if (path == null || _cache == null) return;
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path,
-                JsonSerializer.Serialize(_cache,
-                    new JsonSerializerOptions { WriteIndented = true }));
-            PersistDeletedSeedIds(path);
+            // An explicit row wins over a tombstone on load. Suppress reseeding
+            // before removing the row and keep that protection until a restore lands.
+            if (!restoringSeed) PersistDeletedSeedIds(path);
+            Writer.WriteJson(path, _cache, new JsonSerializerOptions { WriteIndented = true });
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to persist tag registry to {Path}", path);
             if (requireDurable) throw;
+            return;
+        }
+
+        if (!restoringSeed) return;
+        try { PersistDeletedSeedIds(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The restored row is already committed. A later write can clean up the redundant marker.
+            _logger.LogWarning(ex, "Failed to clean up deleted seed tags at {Path}", path);
         }
     }
 
@@ -372,8 +399,7 @@ public sealed class TagRegistryService
             return;
         }
 
-        File.WriteAllText(tombstonePath,
-            JsonSerializer.Serialize(ids, new JsonSerializerOptions { WriteIndented = true }));
+        Writer.WriteJson(tombstonePath, ids, new JsonSerializerOptions { WriteIndented = true });
     }
 
     private static string ResolveDeletedSeedsPath(string registryPath) =>
