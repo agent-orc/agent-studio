@@ -7,6 +7,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
+using AgentStudio.CliHosting;
 using AgentStudio.TaskServer.Contracts;
 using ArtifactIngestRequest = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactIngestRequest;
 using AgentRunner.WorkContainers;
@@ -894,6 +895,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             // poll without restarting the daemon.
             AdoptCentralMaxParallelism(legacy.DesiredMaxParallelism);
             AdoptClaimLoadThreshold(legacy.ClaimLoadThreshold);
+            AdoptCodexRunsPerSignIn(legacy.CodexRunsPerSignIn);
             return legacy;
         }
 
@@ -917,6 +919,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 applied, PhysicalLaunchReady(applied)),
             ct);
         AdoptRuntimeCapacity(claim?.RuntimeCapacity);
+        AdoptCodexRunsPerSignIn(claim?.CodexRunsPerSignIn);
         if (claim is null || !string.Equals(claim.Status, "claimed", StringComparison.OrdinalIgnoreCase)
             || claim.Task is null || claim.Run is null || claim.Lease is null)
             return new RunnerClaimResponse(
@@ -1086,6 +1089,22 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         if (_centralHostMaxParallelism == maxParallelism) return;
         _centralHostMaxParallelism = maxParallelism;
         _centralHostMaxParallelismAppliedAt = DateTime.UtcNow;
+    }
+
+    private int? _adoptedCodexRunsPerSignIn = -1; // sentinel: not yet adopted this process
+
+    /// <summary>
+    /// AGT-5789: adopts the limit this poll answer carried (or "no choice", null) by writing it into
+    /// the sign-in pool, so every process sharing it - including one already running - uses it on
+    /// its next admission decision without a restart. Skips the write when unchanged from the last
+    /// poll, so a steady value does not re-touch the file every 30 seconds.
+    /// </summary>
+    private void AdoptCodexRunsPerSignIn(int? limit)
+    {
+        if (limit is not (null or (>= 1 and <= ProviderProcessAdmission.MaximumCodexLimit))) return;
+        if (_adoptedCodexRunsPerSignIn == limit) return;
+        _adoptedCodexRunsPerSignIn = limit;
+        ProviderProcessAdmission.WriteAdoptedRunsPerSignIn(ProviderProcessAdmission.ResolveCodexHome(), limit);
     }
 
     private static RuntimeCapacityCache? ConfigureRuntimeCapacityCache(

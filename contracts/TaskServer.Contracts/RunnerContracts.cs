@@ -207,7 +207,11 @@ public sealed record ClaimResponse(
     int? StatusCommandIntervalSeconds = null,
     SelectionPins? PrimaryRoute = null,
     // AGT-4784: the project's human co-author for runner commits; null adds none.
-    CommitCoAuthor? CommitCoAuthor = null);
+    CommitCoAuthor? CommitCoAuthor = null,
+    // AGT-5789: how many heavy Codex runs may share one sign-in, echoed on every poll (granted or
+    // not) so the daemon adopts a change without a restart. Null means "no choice": the daemon
+    // keeps its own RUNNER_CODEX_RUNS_PER_SIGN_IN or the recommendation. An older daemon ignores it.
+    int? CodexRunsPerSignIn = null);
 
 /// <summary>A run-scoped sibling route selected after a provider refusal.</summary>
 public sealed record ProviderModelFallback(

@@ -758,6 +758,7 @@ public static partial class LeaseEndpoints
             OrchestratorDecisionStore decisionReceipts,
             IReadOnlyDictionary<string, WorkloadFederationTarget> federationTargets,
             StableReleaseIdentity release,
+            AgentStudio.Cli.ModelSelectionPolicyStore modelSelectionPolicy,
             CancellationToken ct) =>
         {
             using var work = scanner.BeginIndexWork("coding-claim");
@@ -924,6 +925,10 @@ public static partial class LeaseEndpoints
                 hostCeiling.Value,
                 client?.RunnerTargetLoadPercent ?? HostCapacityPolicy.DefaultTargetLoadPercent,
                 RunnerRampStrategies.Normalize(client?.RunnerRampStrategy));
+            // AGT-5789: the host's own override, else the all-hosts value, else null ("no
+            // choice" - the host keeps its own RUNNER_CODEX_RUNS_PER_SIGN_IN or the recommendation).
+            var codexRunsPerSignIn = AgentStudio.Cli.CodexRunsPerSignInSetting.Of(
+                modelSelectionPolicy.Get(), capabilityRegistry.HostIdOf(req.RunnerId.Trim()) ?? req.Hostname);
             // Every poll answer carries the central policy, granted or not, so a
             // daemon adopts a changed ceiling without waiting for a claim.
             RunnerClaimResponse WithCapacity(RunnerClaimResponse response, string? admissionReason = null)
@@ -934,6 +939,7 @@ public static partial class LeaseEndpoints
                     RampStrategy = capacityTargets?.RampStrategy,
                     AdmissionReason = admissionReason ?? response.AdmissionReason,
                     ClaimLoadThreshold = client is null ? null : new(client.RunnerClaimMaxLoadPerCore),
+                    CodexRunsPerSignIn = codexRunsPerSignIn,
                 };
             if (securedRunner is not null && !accessSecurity.RunnerAcceptsClaims(securedRunner.Id))
                 return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,

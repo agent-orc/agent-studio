@@ -128,11 +128,13 @@ public sealed record AdvertisedCapabilityDto(
         if (PlacesInUse is null && PlaceLimit is null) return;
         if (Key?.Trim().StartsWith("codex-sign-in:", StringComparison.OrdinalIgnoreCase) != true
             || !string.Equals(Category?.Trim(), "codex-sign-in", StringComparison.OrdinalIgnoreCase)
-            || PlaceLimit is not (>= 1 and <= 6) || PlacesInUse is null or < 0 || PlacesInUse > PlaceLimit
-            || (Signal == "busy") != (PlacesInUse == PlaceLimit))
+            || PlaceLimit is not (>= 1 and <= 6) || PlacesInUse is null or < 0
+            // AGT-5789: a limit lowered on the host can leave more places in use than
+            // the new limit allows for a while. Such a report is full, not invalid.
+            || (Signal == "busy") != (PlacesInUse >= PlaceLimit))
             throw new ArgumentException(
-                "Codex sign-ins require a placeLimit from 1 to 6 and placesInUse from zero to that limit. " +
-                "Report busy exactly when all places are in use.");
+                "Codex sign-ins require a placeLimit from 1 to 6 and placesInUse of zero or more. " +
+                "Report busy exactly when at least as many places are in use as the limit allows.");
     }
 
     // Keep the previous in-process constructor available during rolling

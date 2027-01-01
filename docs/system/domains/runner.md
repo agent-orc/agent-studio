@@ -3187,6 +3187,19 @@ unreported claim expires with its lease and is queued again.
   work is admitted by the Review Executor and does not consume a Coding RUN
   slot.
 
+- How many heavy Codex runs may share one sign-in is resolved centrally too:
+  a Studio value for the named host, else a Studio value for all hosts, else
+  the host's own `RUNNER_CODEX_RUNS_PER_SIGN_IN`, else the recommendation of 3
+  (`ProviderProcessAdmission.RecommendedCodexRunsPerSignIn`). Both claim planes
+  echo the resolved limit on every poll, granted or not, so "no choice" is
+  explicit rather than an absent field. A runner adopts a changed value from
+  its next poll without a daemon restart, by writing it into the
+  `<CODEX_HOME>-sign-ins` pool folder; every process sharing that sign-in
+  (coding runner, review runner, backend-hosted runs, and a worker already
+  running) reads the same value on its next admission decision, and a lowered
+  limit never cancels already-running work - it only blocks a new start until
+  usage drops below it.
+
 - Linux host resource enforcement belongs to agent-host-managed systemd units,
   separately for Coding and Review. Host-level cgroups are the hard CPU and I/O
   boundary; AIMD slot admission reacts within that envelope. A slot count is

@@ -68,6 +68,7 @@ public static class CliEndpoints
             Results.Ok(drill.Run(project, pipelineType)));
         app.MapQuotaPaceEndpoints();
         app.MapClaudeParallelLimitEndpoints();
+        app.MapCodexRunsPerSignInEndpoints();
         app.MapCardMoveEndpoints();
         app.MapFitOutcomeEndpoints();
         cliGroup.MapQuotaChanges();

@@ -26,6 +26,14 @@ public static class TaskServerEndpoints
             return await InvokeAsync(() => store.ListProjectResultPushEventsAsync(project, after ?? 0, ct));
         });
         api.MapGet("/protocol", (TaskServerStore store) => Results.Ok(store.Status().Protocol));
+        // AGT-5789: backend-only sync of Studio's codex-runs-per-sign-in policy into this process's
+        // claim plane. Not reachable by runners; it carries no operator-facing validation of its own
+        // because backend (the store of record) already validated and versioned the values it sends.
+        api.MapPut("/codex-runs-per-sign-in-cache", (CodexRunsPerSignInCacheUpdateRequest request, CodexRunsPerSignInCache cache) =>
+        {
+            cache.Update(request.Global, request.HostOverrides);
+            return Results.Ok();
+        }).RequireTaskServerScope(TaskServerScopes.TasksWrite);
         api.MapPost("/one-shot-jobs", async (HttpContext context, OneShotJobRequest request, TaskServerStore store,
             CancellationToken ct) => await InvokeAsync(() => store.CreateOneShotJobAsync(request, ct,
                 context.Items["StudioActorId"] as string ?? context.TaskServerPrincipal()?.PrincipalId ?? "local")))

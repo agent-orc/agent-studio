@@ -13,7 +13,6 @@ public sealed class ConnectivityCapabilityStorageTests
     [InlineData(0, 0, "busy")]
     [InlineData(0, 7, "ok")]
     [InlineData(-1, 3, "ok")]
-    [InlineData(4, 3, "busy")]
     [InlineData(3, 3, "ok")]
     [InlineData(1, 3, "busy")]
     public void Invalid_sign_in_counts_are_rejected(int? used, int? limit, string signal)
@@ -21,6 +20,17 @@ public sealed class ConnectivityCapabilityStorageTests
         var entry = new AdvertisedCapabilityDto("codex-sign-in:1", "codex-sign-in",
             Signal: signal, PlacesInUse: used, PlaceLimit: limit);
         Assert.Throws<ArgumentException>(entry.ValidateSignInPlaces);
+    }
+
+    // AGT-5789: a limit lowered on the host can leave more places in use than the new
+    // limit allows for a while. That report is accepted and counts as full, not invalid.
+    [Fact]
+    public void A_report_with_more_places_in_use_than_the_limit_is_accepted_as_full()
+    {
+        var overLimit = new AdvertisedCapabilityDto("codex-sign-in:1", "codex-sign-in",
+            Signal: "busy", PlacesInUse: 4, PlaceLimit: 3);
+        overLimit.ValidateSignInPlaces();
+        Assert.Throws<ArgumentException>((overLimit with { Signal = "ok" }).ValidateSignInPlaces);
     }
 
     [Fact]

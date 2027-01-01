@@ -363,14 +363,32 @@ inventory after its configuration is ready. A heavy coding or review process
 takes one of three places by default. The operator can set
 `RUNNER_CODEX_RUNS_PER_SIGN_IN` from 1 to 6. The least occupied valid entry wins,
 with ties going to the lowest entry number. Host slots still limit total work.
-A status probe takes one place. Adding or renewing a sign-in reserves all places
-of that entry. A renewal fails if any place is occupied.
+A status probe takes one place. Adding or renewing a sign-in reserves all six
+physical places of that entry, regardless of the limit in force, and a renewal
+fails while any one of them is occupied.
+
+How many heavy Codex runs may share one sign-in is resolved in this order: a
+Studio value for that named host, else a Studio value for all hosts, else the
+host's own `RUNNER_CODEX_RUNS_PER_SIGN_IN`, else the recommendation (3,
+`ProviderProcessAdmission.RecommendedCodexRunsPerSignIn`). A Studio choice is
+stored centrally (next to the shared Claude limit) and the server always
+updates before runners: a runner adopts a changed value from its next poll,
+with no restart, by writing it into the `<CODEX_HOME>-sign-ins` pool folder so
+every process sharing that sign-in - coding runner, review runner,
+backend-hosted runs, and a worker already running - reads the same value on
+its next admission decision. Removing the Studio choice deletes that file and
+returns the host to its own variable or the recommendation. Lowering the
+limit ends no running work; it only blocks a new start until usage drops
+below the new limit, since all six physical places are always counted.
 
 The runner reports `codex-sign-in:<entry-number>` with `placesInUse` and
 `placeLimit`. Both counts must be present together on a Codex sign-in entry.
-Usage ranges from zero to the configured limit of 1 through 6. The server
-rejects malformed or contradictory counts before replacing the last report.
-Execution Hosts shows the count and enables renewal only at zero.
+Usage ranges from zero to the configured limit of 1 through 6. More places
+reported in use than the limit allows is accepted as full/busy, never
+rejected as invalid - a lowered limit can leave more places occupied than it
+allows until usage drains. The server otherwise rejects malformed or
+contradictory counts before replacing the last report. Execution Hosts shows
+the count and enables renewal only at zero.
 `credentialHealth` reports `valid` or `invalid`. The `signal` is `busy` when
 full, `ok` when usable and `signed-out` when login is required. Older runners
 report one place implicitly. The host compares the selected credential before
