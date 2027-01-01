@@ -37,6 +37,31 @@ describe('CredentialInventoryService', () => {
     http.verify();
   });
 
+  it('clears the inventory and stops pending reads and polling at sign-out', () => {
+    const auth = TestBed.inject(AuthSessionState);
+    auth.status.set({ profile: 'networked', bootstrapRequired: false, authenticated: true });
+    const service = TestBed.inject(CredentialInventoryService);
+    const http = TestBed.inject(HttpTestingController);
+    const url = '/api/v1/management/credential-inventory';
+    service.ensureLoaded();
+    http.expectOne(url).flush({ generatedAt: 'first', items: [{ id: 'key' }] });
+    vi.advanceTimersByTime(60_000);
+    const pending = http.expectOne(url);
+    auth.signedOut.next();
+    auth.expireNetworkedSession();
+    if (!pending.cancelled) pending.flush({ generatedAt: 'late', items: [{ id: 'key' }] });
+
+    expect(service.inventory()).toBeNull();
+    expect(service.state()).toBe('idle');
+    vi.advanceTimersByTime(60_000);
+    http.expectNone(url);
+    auth.status.set({ profile: 'networked', bootstrapRequired: false, authenticated: true });
+    service.ensureLoaded();
+    http.expectOne(url).flush({ generatedAt: 'second', items: [] });
+    expect(service.inventory()?.items).toEqual([]);
+    http.verify();
+  });
+
   it('requests the inventory in the local profile', () => {
     TestBed.inject(AuthSessionState).status.set({
       profile: 'local', bootstrapRequired: false, authenticated: false,
