@@ -172,9 +172,10 @@ public sealed partial class TeamMemberOccurrenceService
         var items = _items.List(workspace).Where(i => activation.OwnsRecord(i.TeamMemberId, i.InstanceId)).ToArray();
         _toolUseLedger.Refresh(workspace, scope, items, IntegratedFix, weekly ? receipt.WindowEndUtc : null, Window);
         return _toolUseLedger.Read(workspace, scope)
-            .Where(row => row.State != "closed").OrderByDescending(row => row.Summary.AlertPending)
-            .ThenByDescending(row => row.After?.Until ?? row.FirstSeen)
-            .Select(row => row.Summary).Take(32).ToArray();
+            .Where(row => row.State != "closed")
+            .OrderByDescending(row => row.After?.Until ?? row.FirstSeen)
+            .SelectMany(row => row.WeeklySummaries())
+            .OrderByDescending(summary => summary.AlertPending).Take(32).ToArray();
 
         ToolUseFix? IntegratedFix(string key)
         {

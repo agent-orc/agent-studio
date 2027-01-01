@@ -172,6 +172,55 @@ public sealed class ToolUseFindingLedgerTests : IDisposable
         Assert.Single(Assert.Single(reopened.Read("main", "alpha")).EarlierFixes);
     }
 
+    [Theory]
+    [InlineData(7, 8, "improved")]
+    [InlineData(14, 1, "not-improved")]
+    public void Overlapping_fixes_keep_their_first_qualifying_week_even_after_a_missed_fold(
+        int foldDay, int initialReruns, string firstState)
+    {
+        var store = new ToolUseFindingLedger(_directory, new AtomicJsonFileWriter());
+        var first = new TeamMemberItemV1("draft", "warden", "operations-warden", "proposal", "Build", "Fix", null,
+            [], 4, 4, 1, 0, 60, "stable", "accepted", Fix.AddDays(-9), Fix, [], PromotedTaskKey: "AGT-7");
+        var second = first with { Id = "follow-up", CreatedAtUtc = Fix.AddDays(-2), PromotedTaskKey = "AGT-8" };
+        ToolUseFix? Integrated(string card) => card switch
+        {
+            "AGT-7" => new("abc", Fix.AddDays(-1)),
+            "AGT-8" => new("def", Fix),
+            _ => throw new InvalidOperationException(),
+        };
+        var samples = Week(-8, initialReruns).Concat(Week(-1, 4)).Concat(Week(1, 2)).ToArray();
+        store.Publish("main", "alpha", Key, first.Id, first.Kind, first.CreatedAtUtc);
+        store.Refresh("main", "alpha", [first], Integrated, null, (_, _) => throw new InvalidOperationException());
+        store.Publish("main", "alpha", Key, second.Id, second.Kind, second.CreatedAtUtc);
+        store.Refresh("main", "alpha", [first, second], Integrated, Fix.AddDays(foldDay), (_, _) => samples);
+
+        var reopened = new ToolUseFindingLedger(_directory, new AtomicJsonFileWriter());
+        var row = Assert.Single(reopened.Read("main", "alpha"));
+        var prior = Assert.Single(row.EarlierFixes);
+        Assert.Equal("abc", prior.FixCommit);
+        Assert.Equal(initialReruns / 20d, prior.Before.Share);
+        Assert.Equal(firstState, prior.State);
+        Assert.Equal("def", row.FixCommit);
+        Assert.Equal(.20, row.Before!.Share);
+        Assert.Equal(Fix, row.After!.Since);
+        Assert.Equal(Fix.AddDays(7), row.After.Until);
+        Assert.Equal(.10, row.After.Share);
+        Assert.Equal(prior.After, row.After);
+        Assert.Equal("improved", row.State);
+        if (firstState == "not-improved")
+        {
+            var view = ToolUseWeeklyFold.Fold("alpha", "current", Fix, Fix.AddDays(7), samples, row.WeeklySummaries().ToArray());
+            var alert = Assert.Single(TeamMemberOccurrenceService.ToolUseAlerts(new(view, view, true)));
+            Assert.Equal(Key.FindingId, alert.FindingId);
+            reopened.Publish("main", "alpha", Key, "alert", "finding", Fix.AddDays(foldDay), alert: true);
+            var acknowledged = Assert.Single(reopened.Read("main", "alpha"));
+            Assert.False(Assert.Single(acknowledged.WeeklySummaries()).AlertPending);
+        }
+        reopened.Refresh("main", "alpha", [first, second], Integrated, Fix.AddDays(21),
+            (_, _) => throw new InvalidOperationException());
+        Assert.Single(Assert.Single(reopened.Read("main", "alpha")).EarlierFixes);
+    }
+
     [Fact]
     public void Resolved_findings_close_without_erasing_the_item_link()
     {

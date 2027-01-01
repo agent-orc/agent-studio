@@ -21,6 +21,16 @@ public sealed record ToolUseFinding(string FindingId, string Class, string Famil
     public ToolUseFindingSummary Summary => new(FindingId, Class, Family, Metric,
         Before?.Share, After?.Share, State, State == "not-improved" && AlertItemId is null);
 
+    internal IEnumerable<ToolUseFindingSummary> WeeklySummaries()
+    {
+        yield return Summary;
+        // The warden publishes one alert per finding. A successful follow-up in the same
+        // fold must not hide the missed target that just moved into history.
+        if (State == "improved" && AlertItemId is null && After is not null &&
+            EarlierFixes.LastOrDefault(f => f.After.Until == After.Until && f.State == "not-improved") is { } missed)
+            yield return new(FindingId, Class, Family, Metric, missed.Before.Share, missed.After.Share, missed.State, true);
+    }
+
     internal ToolUseFinding Link(string itemId, bool proposal)
     {
         if (ItemIds.Contains(itemId)) return this;
@@ -43,15 +53,25 @@ public sealed record ToolUseFinding(string FindingId, string Class, string Famil
         };
     }
 
+    internal ToolUseFinding Land(string card, ToolUseFix fix) =>
+        this with { CardKey = card, FixCommit = fix.Commit, FixedAt = fix.AtUtc, State = "fix-landed" };
+
     public ToolUseFinding Measure(DateTime end, Func<DateTime, DateTime, IReadOnlyList<ToolUseDigest>> read)
     {
         if (State != "fix-landed" || FixedAt is not { } fix || fix > end) return this;
         var before = Before ?? ToolUseMeasurementPolicy.Measure(Key, fix.AddDays(-7), fix, read(fix.AddDays(-7), fix));
-        var start = end.AddDays(-7);
-        if (before is null || start < fix) return this with { Before = before };
-        var after = ToolUseMeasurementPolicy.Measure(Key, start, end, read(start, end));
-        if (after is not { Attempts: >= 20 }) return this with { Before = before };
-        return this with { Before = before, After = after, State = ToolUseMeasurementPolicy.Verdict(Key, before, after) };
+        if (before is null) return this;
+
+        // Anchor to the investigation boundary, even when a refresh missed one or more folds.
+        for (var weeks = (end - fix).Days / 7; weeks > 0; weeks--)
+        {
+            var start = end.AddDays(-7 * weeks);
+            var until = start.AddDays(7);
+            var after = ToolUseMeasurementPolicy.Measure(Key, start, until, read(start, until));
+            if (after is not { Attempts: >= 20 }) continue;
+            return this with { Before = before, After = after, State = ToolUseMeasurementPolicy.Verdict(Key, before, after) };
+        }
+        return this with { Before = before };
     }
 }
 
@@ -105,9 +125,10 @@ public sealed class ToolUseFindingLedger(string root, IAtomicJsonFileWriter writ
         {
             var linked = items.Where(i => row.ItemIds.Contains(i.Id)).ToArray();
             // A proposal can be promoted while the current fix is still awaiting its first full week.
-            var pending = linked.Where(i => i.PromotedTaskKey is { } card &&
-                (row.After is null || card != row.CardKey) &&
-                !row.EarlierFixes.Any(fix => fix.CardKey == card)).ToArray();
+            var pending = linked.OrderByDescending(i => i.CreatedAtUtc)
+                .Select(i => i.PromotedTaskKey).OfType<string>().Distinct()
+                .Where(card => (row.FixCommit is null || card != row.CardKey) &&
+                    !row.EarlierFixes.Any(fix => fix.CardKey == card)).ToArray();
             var next = row.After is not null && pending.Length > 0 ? row.StartNext("proposed") : row;
             if (linked.Length == row.ItemIds.Count &&
                 linked.Any(i => i.Kind == TeamMemberItemKinds.Finding && i.State == TeamMemberProposalLifecycle.Resolved)
@@ -120,16 +141,15 @@ public sealed class ToolUseFindingLedger(string root, IAtomicJsonFileWriter writ
                 continue;
             }
             if (next.State is not ("proposed" or "fix-landed")) continue;
-            if (next.FixCommit is null)
+            var landed = new List<(string Card, ToolUseFix Fix)>();
+            foreach (var card in pending)
+                if (integrated(card) is { } fix) landed.Add((card, fix));
+            landed.Sort((a, b) => a.Fix.AtUtc.CompareTo(b.Fix.AtUtc));
+            if (next.FixCommit is null && pending.Length > 0)
             {
-                foreach (var proposal in pending.OrderByDescending(i => i.CreatedAtUtc))
-                {
-                    var card = proposal.PromotedTaskKey!;
-                    next = next with { CardKey = next.CardKey ?? card };
-                    if (integrated(card) is not { } fix) continue;
-                    next = next with { CardKey = card, FixCommit = fix.Commit, FixedAt = fix.AtUtc, State = "fix-landed" };
-                    break;
-                }
+                next = landed.Count == 0
+                    ? next with { CardKey = next.CardKey ?? pending[0] }
+                    : next.Land(landed[0].Card, landed[0].Fix);
             }
             if (next != row)
                 Change(workspace, scope, row.FindingId, current => current is not null &&
@@ -137,9 +157,17 @@ public sealed class ToolUseFindingLedger(string root, IAtomicJsonFileWriter writ
                     ? next with { ItemIds = current.ItemIds } : current!);
             if (weekEnd is not { } end || next.State != "fix-landed") continue;
             var measured = next.Measure(end, read);
+            foreach (var (card, fix) in landed)
+            {
+                if (measured.After is null) break;
+                if (card == next.CardKey) continue;
+                var followUp = measured.StartNext("proposed").Land(card, fix).Measure(end, read);
+                if (followUp.After is null) break;
+                measured = followUp;
+            }
             if (measured != next)
                 Change(workspace, scope, row.FindingId, current => current is { State: "fix-landed" } &&
-                    current.FixCommit == measured.FixCommit ? measured with { ItemIds = current.ItemIds } : current!);
+                    current.FixCommit == next.FixCommit ? measured with { ItemIds = current.ItemIds } : current!);
         }
     }
 
