@@ -69,6 +69,7 @@ public static class CodexRunsPerSignInEndpoints
 
     internal const string Applied = "applied";
     internal const string Pending = "pending";
+    internal const string NotUpdated = "not-updated";
     internal const string Offline = "offline";
 
     internal const string SourceHost = "host";
@@ -187,11 +188,12 @@ public static class CodexRunsPerSignInEndpoints
             : SourceRecommended;
         var validSignIns = report is null ? (int?)null : validEntries.Length;
         var placesInUse = report is null ? (int?)null : validEntries.Sum(EntryOccupancy);
-        var state = report is null ? Offline : reportedLimit == limitInForce ? Applied : Pending;
-        // Host slots and the runner capacity ceiling live on the standalone Task Server's own
-        // store (RuntimeCapacitySettingsService), which this backend process does not query
-        // synchronously for this read; both stay null (never 0) until that is wired up.
-        return new(hostname, hostname, hostOverride, limitInForce, source, validSignIns, placesInUse, null, null, state);
+        var state = report is null ? Offline
+            : !report.SupportsCentralLimit ? NotUpdated
+            : reportedLimit == limitInForce ? Applied : Pending;
+        var runsAtMost = report is null ? (int?)null : Math.Min(report.HostSlotsInForce, validEntries.Length * limitInForce);
+        return new(hostname, hostname, hostOverride, limitInForce, source, validSignIns, placesInUse,
+            report?.HostSlotsInForce, runsAtMost, state);
     }
 
     private static int EntryOccupancy(CodexSignInEntry entry)

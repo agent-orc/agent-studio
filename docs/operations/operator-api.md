@@ -333,7 +333,15 @@ Both answer with:
 | `recommended`, `minLimit`, `maxLimit` | 3, 1 and 6. |
 | `canChange` | Whether the caller may use `PUT`. |
 | `version` | The stored revision; a `PUT` must name the version it read. |
-| `hosts` | One entry per host known from a capability report or a stored override: `hostname`, `displayName`, `override`, `limitInForce`, `source` (`host`, `all`, `host-variable` or `recommended`), `validSignIns`, `placesInUse`, `hostSlotsInForce`, `runsAtMost`, and `state` (`applied`, `pending` or `offline`). An unknown value is `null`, never 0. |
+| `hosts` | One entry per host known from a capability report or a stored override: `hostname`, `displayName`, `override`, `limitInForce`, `source` (`host`, `all`, `host-variable` or `recommended`), `validSignIns`, `placesInUse`, `hostSlotsInForce`, `runsAtMost`, and `state` (`applied`, `pending`, `not-updated` or `offline`). |
+
+A coding runner that registers without `codex-runs-per-sign-in` shows
+`not-updated`. It keeps its existing claim behavior. An updated runner shows
+`pending` until its reported limit matches the choice in force.
+`hostSlotsInForce` uses the runner's effective slot limit or, without that
+reading, its registered coding limit. `runsAtMost` is the smaller of this
+slot count and `validSignIns` times `limitInForce`. A host with no valid
+sign-ins has a ceiling of zero. Both fields are `null` without a host report.
 
 `PUT` accepts a whole number from 1 to 6 or an explicit `null` for `limit` and
 for each named host in `hosts`. The body must include `limit`, `hosts` and

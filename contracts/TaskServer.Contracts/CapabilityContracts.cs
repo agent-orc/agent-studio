@@ -8,6 +8,7 @@ public static class CapabilityProtocol
     public const int LegacySchemaVersion = 1;
 
     public const string CodingExecutor = "executor:coding";
+    public const string CodexRunsPerSignIn = "codex-runs-per-sign-in";
     public const string CodexResultsWrite = "coding:codex-results-write";
     public const string CodingPostMerge = "coding:post-merge";
     public const string ReviewExecutor = "executor:review";

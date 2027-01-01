@@ -114,22 +114,22 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
     public static string AdoptedRunsPerSignInPath(string codexHome) => Path.Combine(PoolDirectoryFor(codexHome), AdoptedRunsPerSignInFile);
 
     /// <summary>
-    /// AGT-5789: the runner calls this after adopting a poll-delivered value (or "no choice", as
-    /// <paramref name="limit"/> null) so every process sharing this sign-in pool uses it without a
-    /// restart. Written with an atomic replace; "no choice" removes the file. Returns whether the
-    /// pool file now reflects <paramref name="limit"/>, so a caller that only records adoption on
-    /// success retries a failed write or delete on its next poll instead of skipping it forever.
+    /// Compare each authoritative poll with the shared file. Another service can receive a late
+    /// answer and replace it between polls. A null limit clears the choice for the whole pool.
     /// </summary>
     public static bool WriteAdoptedRunsPerSignIn(string codexHome, int? limit)
     {
         var path = AdoptedRunsPerSignInPath(codexHome);
-        if (limit is null)
-        {
-            try { File.Delete(path); return true; }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
-        }
         try
         {
+            if (limit is null)
+            {
+                if (!File.Exists(path)) return !Directory.Exists(path);
+                File.Delete(path);
+                return true;
+            }
+            if (File.Exists(path) && int.TryParse(File.ReadAllText(path), out var current) && current == limit)
+                return true;
             CreatePrivateDirectory(PoolDirectoryFor(codexHome));
             var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try

@@ -3247,8 +3247,12 @@ unreported claim expires with its lease and is queued again.
   until synchronization succeeds. The pending flag is absent once the server
   can supply a value or an authoritative reset.
 
-  On the next poll the runner replaces the file in `<CODEX_HOME>-sign-ins`
-  or removes it on reset, restoring the host variable or recommendation.
+  Coding runners register `codex-runs-per-sign-in` to signal support. Each
+  runner compares every authoritative answer with the shared file in
+  `<CODEX_HOME>-sign-ins`. It replaces a different limit or removes the file
+  on reset, restoring the host variable or recommendation. Poll answers carry
+  no policy version, so the next current answer repairs a late write by another
+  service on the host. A matching file stays untouched.
   A failed update is retried on the next poll. Coding and review runners,
   backend runs and existing workers read the shared value on each admission
   decision. Lowering the limit lets running work finish and blocks new runs
