@@ -25,4 +25,8 @@ public interface IConversationEventSource
     /// matters or the source is empty for this job.
     /// </summary>
     DateTime GetSourceMTimeUtc(AgentStudio.Shared.TaskInfo jobInfo);
+
+    // A source backed by several independent files can track each one in the cache.
+    internal void CollectSourceMTimes(AgentStudio.Shared.TaskInfo jobInfo, IDictionary<string, DateTime> times)
+        => times[SourceKind] = GetSourceMTimeUtc(jobInfo);
 }

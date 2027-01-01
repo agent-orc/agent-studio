@@ -154,7 +154,7 @@ public sealed class ConversationProjector
         var d = new Dictionary<string, DateTime>(StringComparer.Ordinal);
         foreach (var s in _sources)
         {
-            d[s.SourceKind] = s.GetSourceMTimeUtc(info);
+            s.CollectSourceMTimes(info, d);
         }
         return d;
     }

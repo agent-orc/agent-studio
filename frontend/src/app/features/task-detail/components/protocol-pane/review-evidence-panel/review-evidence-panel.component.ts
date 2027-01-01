@@ -67,6 +67,19 @@ export class ReviewEvidencePanelComponent {
   readonly entries = input.required<ReviewEvidenceEntry[]>();
   readonly job = input.required<TaskInfo>();
 
+  readonly earlier = computed(() => {
+    const rows = this.job().reviewProjection?.attempts?.[0]?.findingRechecks;
+    if (!rows?.length) return null;
+    const fixed = rows.filter(row => row.disposition === 'addressed').length;
+    const present = rows.filter(row => row.disposition === 'still-present').length;
+    const withdrawn = rows.filter(row => row.disposition === 'withdrawn').length;
+    const unchecked = rows.filter(row => row.disposition === 'not-rechecked');
+    const counts = [`${fixed} fixed`, `${present} still there`];
+    if (withdrawn) counts.push(`${withdrawn} withdrawn`);
+    counts.push(`${unchecked.length} not checked`);
+    return { total: rows.length, counts: counts.join(', '), unchecked };
+  });
+
   readonly acknowledge = output<{ entry: ReviewEvidenceEntry; acknowledged: boolean }>();
   readonly createFollowup = output<ReviewEvidenceEntry>();
 

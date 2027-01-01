@@ -911,12 +911,14 @@ public static class V1ReviewPlaneEndpoints
             // command output must not downgrade a command that exited 0.
             request = Contract.ReviewCommandVerdictPolicy.NormalizeReport(
                 request, currentReview.Subject.Plan);
+            var reviewTask = FindTask(scanner, currentReview.TaskKey);
             request = Contract.ReviewVerdictCitationPolicy.NormalizeReport(
                 request,
                 currentReview.Subject.Plan?.Commands
                     .Where(command => Contract.ReviewCommandKinds.IsAgent(command.ExecutionKind))
                     .Select(command => command.Aspect)
-                ?? [], currentReview.Subject.Plan);
+                ?? [], currentReview.Subject.Plan, reviewTask is null ? null
+                    : PreviousFindingRound(reviewTask, currentReview, authority)?.OpenFindings);
             var acceptedReport = currentReview.Reports.FirstOrDefault(report => report.AuthorityStatus == AttemptWriteStatus.Accepted
                 && string.Equals(report.IdempotencyKey, request.IdempotencyKey, StringComparison.Ordinal));
             request = MonolithTransitionAdapter.ReviewMeasurements(request, currentReview.Subject.Plan,
@@ -991,7 +993,6 @@ public static class V1ReviewPlaneEndpoints
             var submittedReportHash = RemoteReviewSettlementJournal.Hash(request);
             // Everything Studio stores or projects from here on carries the masked report.
             request = ReviewReportRedaction.Redact(request);
-            var reviewTask = FindTask(scanner, currentReview.TaskKey);
             var frozenPlan = currentReview.Subject.Plan;
             var acceptedReplay = acceptedReport is not null;
             var priorReport = acceptedReplay && reviewTask is not null

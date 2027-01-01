@@ -1,0 +1,96 @@
+@use '../report';
+
+.summary {
+  margin-top: var(--studio-spacing-2);
+  font-size: var(--studio-font-size-lg);
+}
+strong {
+  font-size: var(--studio-font-size-2xl);
+}
+sui-segmented-control {
+  max-width: 100%;
+  overflow: auto;
+}
+.scroll {
+  max-height: 60vh;
+  overflow-wrap: normal;
+  table {
+    width: max-content;
+    min-width: 100%;
+    border-collapse: separate;
+    border-spacing: var(--studio-spacing-1);
+  }
+  td,
+  th {
+    padding: 0;
+    border: 0;
+    text-align: center;
+    white-space: nowrap;
+  }
+  thead {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--studio-bg-elevated);
+  }
+  th {
+    padding: var(--studio-spacing-1);
+    background: var(--studio-bg-elevated);
+  }
+  th:first-child {
+    position: sticky;
+    left: 0;
+    text-align: left;
+    min-width: 6rem;
+    width: 12%;
+    white-space: nowrap;
+  }
+  th span {
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    text-align: left;
+  }
+  td {
+    min-width: 44px;
+    background: var(--studio-surface-muted);
+  }
+}
+.cell,
+i {
+  --ink: var(--studio-accent);
+  background: color-mix(in srgb, var(--ink) var(--strength, 80%), var(--studio-bg-elevated));
+}
+.both {
+  --ink: var(--studio-accent-3);
+}
+i {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  vertical-align: middle;
+}
+.cell {
+  width: 100%;
+  min-width: 44px;
+  min-height: 40px;
+  border: 0;
+  color: var(--studio-fg);
+  font: inherit;
+  cursor: pointer;
+  &:hover,
+  &:focus-visible {
+    outline: 2px solid var(--studio-fg);
+    outline-offset: -2px;
+  }
+}
+@container (width <= 720px) {
+  .cell {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .scroll th:first-child {
+    max-width: 9rem;
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+}

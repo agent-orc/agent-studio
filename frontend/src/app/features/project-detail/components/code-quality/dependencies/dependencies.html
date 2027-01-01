@@ -1,0 +1,107 @@
+@if (selected(); as current) {
+  <section class="deck-panel">
+    <div class="line">
+      <h2>{{ current.label }}</h2>
+      @if (parts().length > 1) {
+        <sui-segmented-control
+          [options]="parts()"
+          [value]="current.value"
+          ariaLabel="Part"
+          (valueChange)="choose.emit($event)"
+        />
+      }
+    </div>
+    <p class="summary">
+      <strong>{{ size() > 1 ? size() : 0 }} of {{ current.total }}</strong>
+      {{ summary() }}
+    </p>
+  </section>
+  <section class="deck-panel deck-panel--flush">
+    <div class="head">
+      <h2>Matrix</h2>
+      <p>The row uses the column. Focus a cell to see both counts.</p>
+    </div>
+    <div class="scroll" tabindex="0" role="region" aria-label="Feature matrix">
+      <table aria-label="Files using each feature">
+        <thead>
+          <tr>
+            <th scope="col">Feature</th>
+            @for (name of grid().names; track name) {
+              <th scope="col">
+                <span>{{ name }}</span>
+              </th>
+            }
+          </tr>
+        </thead>
+        <tbody>
+          @for (row of grid().rows; track row.from) {
+            <tr>
+              <th scope="row">{{ row.from }}</th>
+              @for (cell of row.cells; track cell.to) {
+                <td>
+                  @if (cell.count || cell.reverse) {
+                    @let link = { part: current.value, from: row.from, to: cell.to };
+                    <button
+                      data-testid="dependency-cell"
+                      type="button"
+                      class="cell"
+                      [class.both]="cell.reverse && cell.count"
+                      [style.--strength]="cell.count ? cell.shade + '%' : '0%'"
+                      [attr.aria-label]="cell.detail"
+                      (pointerenter)="detail.set(link)"
+                      (focus)="detail.set(link)"
+                      (click)="detail.set(link)"
+                    >
+                      {{ cell.count || '←' }}
+                    </button>
+                  } @else if (row.from === cell.to) {
+                    ·
+                  }
+                </td>
+              }
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+    <div class="head">
+      <div class="line">
+        <span><i></i> One direction</span><span><i class="both"></i> Both directions</span>
+      </div>
+      <span aria-live="polite">{{ description() || 'Darker cells mean more files.' }}</span>
+      @if (current.total > 44) {
+        <small>Showing 44 of {{ current.total }} features.</small>
+      }
+    </div>
+  </section>
+  <section class="deck-panel deck-panel--flush">
+    <div class="head">
+      <h2>Cut these links first</h2>
+      <small>Each one shrinks the ring</small>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Link</th>
+          <th scope="col">Files</th>
+          <th scope="col">Ring after it</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (cut of cuts(); track cut.fromFeature + '→' + cut.toFeature) {
+          <tr>
+            <td>{{ cut.fromFeature }} → {{ cut.toFeature }}</td>
+            <td>{{ cut.fileCount }}</td>
+            <td>{{ cut.remaining }}</td>
+          </tr>
+        } @empty {
+          <tr>
+            <td colspan="3">No single measured link would shrink the ring.</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </section>
+} @else {
+  <section class="deck-panel">No part has two product features to compare.</section>
+}

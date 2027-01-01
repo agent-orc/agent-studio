@@ -127,6 +127,29 @@ public class PipelineExecutionRestartTests : IDisposable
     }
 
     [Fact]
+    public void Complete_AfterStepRemoval_PreservesHistoryWithoutSchedulingItOnRestart()
+    {
+        const string retired = "post-retired";
+        var old = PipelineCatalogue.Standard with
+        {
+            Post = [.. PipelineCatalogue.Standard.Post, new PipelineStep { Id = retired }],
+        };
+        _log.Begin(_jobFolder, old, "demo", "job-1");
+        Assert.Equal(PipelineStepStatus.Pending,
+            _log.Read(_jobFolder)!.Steps.Single(step => step.StepId == retired).Status);
+
+        _log.Complete(_jobFolder);
+        var completed = _log.Read(_jobFolder)!.Steps.Single(step => step.StepId == retired);
+        Assert.Equal(PipelineStepStatus.Pending, completed.Status);
+        Assert.Null(completed.CompletedAt);
+
+        var next = _log.EnsureRun(_jobFolder, PipelineCatalogue.Standard, "demo", "job-1");
+        Assert.DoesNotContain(next.Steps, step => step.StepId == retired);
+        Assert.Equal(completed.Status,
+            Assert.Single(next.PreviousAttempts).Steps.Single(step => step.StepId == retired).Status);
+    }
+
+    [Fact]
     public void Read_NormalizesLegacyCompletedRecord_WithPendingGrade()
     {
         var pending = _log.Begin(

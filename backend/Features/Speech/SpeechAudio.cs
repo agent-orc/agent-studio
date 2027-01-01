@@ -86,7 +86,10 @@ internal sealed record SpeechAudio(int Rate, int Channels, byte[] Samples)
         {
             var name = Encoding.ASCII.GetString(data, (int)offset, 4);
             // A writer that did not know the length leaves it at its maximum; the rest of the file is the chunk then.
-            var length = Math.Min(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((int)offset + 4)), data.Length - offset - 8);
+            var declared = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((int)offset + 4));
+            var remaining = data.Length - offset - 8;
+            var length = declared == uint.MaxValue ? remaining : declared;
+            if (length > remaining) return null;
             var chunk = data.AsSpan((int)offset + 8, (int)length);
             if (name == "fmt " && length >= 16)
             {
