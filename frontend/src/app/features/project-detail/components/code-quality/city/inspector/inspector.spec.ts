@@ -30,4 +30,30 @@ describe('City inspector', () => {
     host.querySelector<HTMLButtonElement>('button.file')!.click();
     expect(choose).toHaveBeenCalledWith('60.cs');
   });
+
+  it('shows the full path of a file button in the shared tooltip on focus', () => {
+    vi.useFakeTimers();
+    const path = 'backend/Features/Orders/OrderHandler.cs';
+    const reports = answerQuestions(
+      [file({ path, changes: 9, repairs: 2 })],
+      { baseCommit: null, baseLabel: null },
+      [],
+    );
+    const component = TestBed.createComponent(InspectorComponent);
+    try {
+      const inputs = { report: reports[3], reports, rows: reports[3].rows, links: [], own: false };
+      for (const [key, value] of Object.entries(inputs)) component.componentRef.setInput(key, value);
+      component.detectChanges();
+      const button = (component.nativeElement as HTMLElement).querySelector('button.file')!;
+      expect(button.hasAttribute('title')).toBe(false);
+      button.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      vi.advanceTimersByTime(300);
+      const hints = document.querySelectorAll('[role="tooltip"]');
+      expect(Array.from(hints, (hint) => hint.textContent)).toEqual([path]);
+      expect(button.getAttribute('aria-describedby')).toBe(hints[0].id);
+    } finally {
+      component.destroy();
+      vi.useRealTimers();
+    }
+  });
 });
