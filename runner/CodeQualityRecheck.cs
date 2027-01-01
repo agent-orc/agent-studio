@@ -51,12 +51,21 @@ internal static class CodeQualityRecheck
         verdict = verdict with { FindingRechecks = answers };
         var remaining = answers.FirstOrDefault(answer => answer.Disposition == "still-present");
         if (remaining is not null && !ReviewGradingPolicy.IsBlockingToken(verdict.Status)
-            && finder.FindingVerifier is { Enabled: true })
+            && finder.FindingVerifier is not { Enabled: false })
         {
             var prior = material.First(item => item.Claim.Id == remaining.Id).Claim;
+            // A follow-up verdict must repeat the previous citation exactly. Keep it
+            // when the structured observation confirms that same delivery location.
+            var sameContract = finder.FindingVerifier is null
+                && verdict.Classification == CodeQualityReviewPolicy.Rechecked
+                && verdict.EvidenceChecked == prior.Evidence
+                && ReviewFindingIdentity.Location(prior.Evidence) == ReviewFindingIdentity.Location(remaining.Evidence!);
             verdict = verdict with
             {
-                Status = "block", EvidenceChecked = remaining.Evidence, Missing = prior.Violation,
+                Status = "block", Missing = prior.Violation,
+                EvidenceChecked = sameContract ? prior.Evidence : remaining.Evidence,
+                Classification = finder.FindingVerifier is null && !sameContract
+                    ? CodeQualityReviewPolicy.Confirmed : verdict.Classification,
                 Summary = $"An earlier defect is still present. {remaining.Evidence}",
             };
         }

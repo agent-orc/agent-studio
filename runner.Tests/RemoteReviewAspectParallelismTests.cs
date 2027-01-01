@@ -364,6 +364,69 @@ public sealed class RemoteReviewAspectParallelismTests : IDisposable
     }
 
     [Fact]
+    public async Task Omitted_excerpt_cannot_be_closed_with_a_nonexistent_line_even_on_retry()
+    {
+        var open = Enumerable.Range(1, 200).Select(Prior).ToArray();
+        var runner = new FakeAspectRunner(_time);
+        runner.Reply = command =>
+        {
+            var answer = Recheck(open[0], "addressed").Replace("product.txt:1", "product.txt:500");
+            return new ProcessResult(0, answer + PassMarker, "");
+        };
+        var workspace = await PreparedAsync("omitted",
+            [Aspect(1) with { StepId = "aspect-code-quality", Aspect = "code-quality" }], runner, open: open);
+        var evidence = await workspace.ExecutePlanAsync(default).WaitAsync(Patience);
+
+        Assert.Contains(open[0].Id + " product.txt Read [excerpt omitted", runner.Prompts.First());
+        var answers = Assert.Single(evidence.Verdicts).FindingRechecks!;
+        var invalid = Assert.Single(answers, answer => answer.Id == open[0].Id);
+        Assert.Equal("not-rechecked", invalid.Disposition);
+        Assert.Equal("Input limit", invalid.Reason);
+        Assert.Equal(2, runner.Started.Count);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Recurrence_blocks_at_settlement_without_a_verifier(bool retry, bool followUp)
+    {
+        var prior = Prior(1);
+        var prompt = CodeQualityReviewPolicy.ProtocolHeading;
+        var marker = PassMarker;
+        if (followUp)
+        {
+            prompt = CodeQualityReviewPolicy.WithPreviousFinding(prompt, "previous",
+                new("code-quality", "block", CodeQualityReviewPolicy.Confirmed, prior.Violation, prior.Evidence, prior.Contract));
+            marker = PassMarker.Replace("status=pass;", "status=pass; classification=quality-rechecked;");
+        }
+        var finder = Aspect(1) with
+        {
+            StepId = "aspect-code-quality", Aspect = "code-quality", Prompt = prompt,
+        };
+        var runner = new FakeAspectRunner(_time);
+        runner.Reply = command =>
+        {
+            var answer = Recheck(prior, "still-present");
+            if (command.StepId != finder.StepId) return new ProcessResult(0, answer, "");
+            return new ProcessResult(0, retry ? marker : answer + marker, "");
+        };
+        var workspace = await PreparedAsync("no-verifier", [finder], runner, open: [prior]);
+        var evidence = await workspace.ExecutePlanAsync(default).WaitAsync(Patience);
+        Assert.Equal("ProductFailure", evidence.Outcome);
+        Assert.Equal(retry ? 2 : 1, runner.Started.Count);
+
+        var report = new ReviewReportRequest("executor", "instance", "lease", 1, "report",
+            evidence.Outcome, null, null, evidence.Workspace, workspace.EnvironmentEvidence(),
+            evidence.Commands, evidence.Artifacts, evidence.Verdicts);
+        var normalized = ReviewVerdictCitationPolicy.NormalizeReport(report, ["code-quality"],
+            new ReviewPlanDto([finder], ["code-quality"]), [prior]);
+        var settled = ReviewFindingIdentity.Record(normalized, "task", new([prior], []), normalized.Outcome);
+        Assert.Equal("still-present", Assert.Single(settled.FindingRound!.Rechecks).Disposition);
+        Assert.Equal(prior.Id, Assert.Single(settled.FindingRound.OpenFindings).Id);
+    }
+
+    [Fact]
     public async Task Recheck_questions_repeat_once_only_for_the_two_missing_ids()
     {
         var prior = Enumerable.Range(1, 5).Select(Prior).ToArray();

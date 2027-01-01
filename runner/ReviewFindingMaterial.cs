@@ -4,7 +4,7 @@ using AgentStudio.TaskServer.Contracts;
 namespace AgentRunner;
 
 /// <summary>Prior citations refer to the full delivery, including files outside the last diff.</summary>
-internal sealed record ReviewFindingMaterial(ReviewFindingClaim Claim, string Text, string? Reason, int? LastLine = null)
+internal sealed record ReviewFindingMaterial(ReviewFindingClaim Claim, string Text, string? Reason, int LastLine)
 {
     internal static async Task<IReadOnlyList<ReviewFindingMaterial>> BuildAsync(
         IReadOnlyList<ReviewFindingClaim> open, Func<string, CancellationToken, Task<string?>> read, CancellationToken ct,
@@ -22,6 +22,8 @@ internal sealed record ReviewFindingMaterial(ReviewFindingClaim Claim, string Te
                 && !path.Split('/').Any(part => part is "." or ".." or ".git" or "");
             var source = usable && share >= 360 ? await read(path!, ct) : null;
             var lines = source is null || source.Contains('\0') ? null : source.Split('\n');
+            // An unread file has no verified lines, even when the prompt omits its excerpt.
+            var lastLine = lines is null ? 0 : lines.Length - (lines[^1] == "" ? 1 : 0);
             foreach (var claim in group)
             {
                 ct.ThrowIfCancellationRequested();
@@ -31,19 +33,17 @@ internal sealed record ReviewFindingMaterial(ReviewFindingClaim Claim, string Te
                     var label = $"{claim.Id} {claim.Subject} [excerpt omitted: input limit]";
                     if (label.Length > share)
                         label = $"{claim.Id} [input limit]";
-                    result.Add(new(claim, label, "Input limit"));
+                    result.Add(new(claim, label, "Input limit", lastLine));
                     continue;
                 }
                 var line = ReviewFindingIdentity.Location(claim.Evidence)?.Line ?? 0;
-                if (lines is null || line <= 0 || line > lines.Length || (line == lines.Length && lines[^1] == ""))
+                if (lines is null || line <= 0 || line > lastLine)
                 {
                     var issue = lines is null ? "File missing at delivery or unreadable" : "Cited line no longer exists";
-                    result.Add(new(claim, header + issue, "Material missing",
-                        lines is null ? 0 : lines.Length - (lines[^1] == "" ? 1 : 0)));
+                    result.Add(new(claim, header + issue, "Material missing", lastLine));
                     continue;
                 }
                 var excerpt = Excerpt(lines, line, share - header.Length);
-                var lastLine = lines[^1] == "" ? lines.Length - 1 : lines.Length;
                 result.Add(new(claim, header + excerpt, null, lastLine));
             }
         }
