@@ -17,6 +17,27 @@ public sealed class RemoteReviewReportEvidenceTests : IDisposable
         Path.GetTempPath(), "remote-review-evidence-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
+    public async Task Review_attempt_projects_the_settled_round_with_subjects_and_reasons()
+    {
+        Directory.CreateDirectory(_root);
+        var id = "rfi_" + new string('a', 64);
+        var claim = new ReviewFindingClaim("src/Lease.cs Renew", "Always extend", "Early exit", "src/Lease.cs:12") { Id = id };
+        var request = Request(new string('a', 40), []) with
+        {
+            FindingRound = new([claim], [new(id, "not-rechecked") { Reason = "Input limit" },
+                new("rfi_" + new string('b', 64), "addressed", "src/Other.cs:3")]),
+        };
+        await RemoteReviewReportEvidence.WriteAsync(_root, "review_repair", "subject-1", request, new string('c', 64),
+            new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc), default);
+        var attempt = Assert.Single(AgentStudio.Review.ReviewProjectionReader.Read(Job(_root), [], null).Attempts);
+        var items = attempt.FindingRechecks!;
+        Assert.Equal(2, items.Count);
+        Assert.Equal(id, items[0].Id);
+        Assert.Equal(("not-rechecked", claim.Subject, "Input limit"), (items[0].Disposition, items[0].Subject, items[0].Reason));
+        Assert.Equal("addressed", items[1].Disposition);
+    }
+
+    [Fact]
     public async Task ObservedModels_SurviveCommandEvidenceAndReceiptReplayWithoutAggregateDoubleCounting()
     {
         var frame = """

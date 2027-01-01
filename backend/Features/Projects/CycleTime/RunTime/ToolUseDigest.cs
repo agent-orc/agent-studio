@@ -89,6 +89,10 @@ public sealed record ToolUseDigest
     public int CheckCalls { get; init; }
     /// <summary>Summed duration of those check calls; the D5 check wall-time share is this over the sum of <see cref="WallSecondsByClass"/>.</summary>
     public double CheckWallSeconds { get; init; }
+    // A successful check leaves no timeout or waste group. Keep its denominator for D7.
+    public IReadOnlyDictionary<string, int> FailedChecksByFamily { get; init; } = new Dictionary<string, int>();
+    public IReadOnlyDictionary<string, double> CheckSecondsByFamily { get; init; } = new Dictionary<string, double>();
+    public IReadOnlyDictionary<string, int> ChecksByFamily { get; init; } = new Dictionary<string, int>();
     public ToolUseCoverage Coverage { get; init; } = new(null, ToolUseDigestBuilder.Version, 0, 0);
     public int BuilderVersion { get; init; } = ToolUseDigestBuilder.Version;
     public DateTime ComputedAt { get; init; }

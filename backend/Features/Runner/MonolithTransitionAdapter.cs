@@ -265,6 +265,19 @@ public static class MonolithTransitionAdapter
     public static bool DispatchDependencyRemoval(string teamMember, string? origin, bool redeemedT2)
         => DispatcherAuthorityPolicy.MayRemoveDependency(teamMember, origin, redeemedT2);
 
+    internal static IReadOnlyList<string> ToolUseClasses => ToolUseOutlierPolicy.Classes;
+
+    internal static IReadOnlyList<ToolUseShare> ToolUseMeasures(double reruns, double status, double failed, double checkTime)
+        => ToolUseOutlierPolicy.Measures(reruns, status, failed, checkTime);
+
+    internal static IReadOnlyList<ToolUseShare> ToolUseCrossings(int attempts, IReadOnlyList<ToolUseShare> measures)
+        => ToolUseOutlierPolicy.Crossings(attempts, measures);
+
+    internal static bool ToolUseRecordingOnly(DateTime deployedAt, DateTime now)
+        => ToolUseOutlierPolicy.RecordingOnly(deployedAt, now);
+
+    internal static bool MayAdmitToolUseAlarm(int sessions) => ToolUseOutlierPolicy.MayAdmit(sessions);
+
     public static bool GuardianShadowWeekComplete(DateTimeOffset? since, DateTimeOffset now)
         => LineGuardianPolicy.ShadowWeekComplete(since, now);
 

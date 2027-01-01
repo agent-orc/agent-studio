@@ -226,6 +226,26 @@ public sealed class FullCheckHistoryTests(ITestOutputHelper output) : IDisposabl
     }
 
     [Fact]
+    public void Skipped_duplicate_preserves_the_executed_case_across_shards()
+    {
+        var store = new FullCheckStore(Database, _clock);
+        var at = _clock.GetUtcNow();
+        var passed = new FullCheckCase("Form", "Save", "passed", 12, null);
+        var skipped = passed with { Outcome = "skipped", DurationMs = null };
+        store.Append("demo", new("shards", Sha, "nightly", at, at, true, []),
+            [FullCheckReport.Pack("tests", [passed, skipped with { Name = "Load" }]),
+             FullCheckReport.Pack("tests", [skipped, passed with { Name = "Load" }])]);
+
+        var reopened = new FullCheckStore(Database, _clock);
+        var suite = Assert.Single(reopened.Detail("demo", "shards", 1, 50, 1)!.Suites.Items);
+        Assert.Equal(2, suite.Passed);
+        Assert.Equal(0, suite.Skipped);
+        Assert.Equal(24, suite.MeasuredMs);
+        Assert.All(reopened.Statistics("demo", false, 1, 50).Items, test =>
+            Assert.Equal("passed", Assert.Single(reopened.History("demo", test.TestId, 1, 50)!.Items).Outcome));
+    }
+
+    [Fact]
     public void History_tracks_absences_and_retention_on_the_gate_sweep()
     {
         var store = new FullCheckStore(Database, _clock);

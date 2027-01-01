@@ -4,6 +4,7 @@
 // only to the origin the credential belongs to.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { StudioClient, isLoopback } from '../src/studio.mjs';
 import { fakeToken } from './fake-studio.mjs';
 
@@ -33,4 +34,30 @@ test('a credential is refused for any origin but its own, naming both', () => {
   assert.throws(() => client('http://studio.example.test', 'https://studio.example.test'), { code: 'origin-mismatch' });
   assert.throws(() => client('https://studio.example.test:8443', 'https://studio.example.test'), { code: 'origin-mismatch' });
   assert.equal(client('https://studio.example.test:443/studio/', 'https://studio.example.test').base.origin, 'https://studio.example.test');
+});
+
+// A changed or incomplete answer: a reverse proxy or an old Studio may answer with a body that is
+// not JSON at all. studio-op reports it cleanly instead of crashing on a JSON.parse failure.
+test('an answer that is not JSON is reported cleanly, both on refusal and on success', async t => {
+  let status = 502;
+  let body = '<html>Bad Gateway</html>';
+  const server = http.createServer((req, res) => {
+    res.writeHead(status, { 'Content-Type': 'text/html' });
+    res.end(body);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const target = client(url, url);
+
+  await assert.rejects(target.request('GET', '/api/tasks'), error => {
+    assert.equal(error.name, 'OperationError');
+    assert.equal(error.code, 'http-502');
+    assert.match(error.message, /Bad Gateway/);
+    return true;
+  });
+
+  status = 200;
+  body = 'ready';
+  assert.deepEqual(await target.request('GET', '/api/tasks'), { message: 'ready' });
 });

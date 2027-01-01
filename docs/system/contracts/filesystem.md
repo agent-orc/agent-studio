@@ -166,6 +166,32 @@ Git ancestry, so moving or completing a card cannot rewrite test evidence.
 Normal writers use `POST /api/projects/{project}/test-runs` and
 `PUT /api/projects/{project}/test-runs/{runId}`.
 
+### Tool-use evidence and findings
+
+The installation state tree holds `tool-use-digest/yyyy-MM-dd.jsonl` and
+`tool-use-findings/<workspace-id>.json` side by side. Digest version 2 adds
+`checksByFamily`, `failedChecksByFamily` and `checkSecondsByFamily`. Older rows
+still load and the run-time backfill can rebuild their family counts.
+The finding file is an atomically replaced array keyed by project scope and
+finding ID. A missing file starts an empty ledger. A malformed file stops
+the update. The ledger contains identifiers, timestamps and numerical
+measurements only. See [Finding publication and measurement](../domains/runner.md#tool-use-evidence-and-reads).
+
+### Tool-use outlier events
+
+The installation's `tool-use-digest/outliers/` directory holds the UTC
+deployment instant in `deployed.json` and daily `yyyy-MM-dd.json` arrays of
+[`tool-use.outlier` events](../domains/runner.md#tool-use-outlier-alarms).
+Each event identifies the project by watch path, which Studio resolves to a
+permitted project id before admission. `pending.json` holds the evaluation
+time and digest until evaluation completes. If a day file stays unwritable,
+the next intent also carries the unpublished events in `deferred`, preserving
+their original measurements. Older intents without this field have an empty
+backlog. Recovery verifies the digest append and checks the evaluation
+reference on both UTC days in the rolling window before publication. The separate
+UTC day files of digests keep their original format. Existing installations
+start calibration at the first startup of the upgraded store.
+
 ### Full check history (AGT-5667)
 
 Studio keeps `<local state>/agentstudio/instances/<installation>/full-checks/history.sqlite`

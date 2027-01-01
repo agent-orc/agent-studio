@@ -277,7 +277,8 @@ public sealed class VisualReviewDesignRulesTests : IDisposable
         Assert.Equal(expected.Select(picture => $"{picture.View}-after-1440-light.png"),
             selection.Delivered.Select(Path.GetFileName));
         Assert.Equal(12, LocalVisualScreenshotEvidence.Images(selection, _repository).Count);
-        Assert.Equal(6, selection.Omitted.Count);
+        Assert.Equal(6, selection.Next!.Delivered.Length);
+        Assert.Empty(selection.Omitted);
         Assert.Equal(missing is null ? 2 : 1, selection.Comparison.Omitted.Count);
         if (missing is not null) Assert.Contains(missing, Assert.Single(selection.Comparison.Concerns));
         var prompt = LocalVisualScreenshotEvidence.PromptSection(_jobFolder, _repository, selection);

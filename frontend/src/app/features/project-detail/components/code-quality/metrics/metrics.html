@@ -139,10 +139,7 @@
                         } @else {
                           <code>{{ file.path }}</code>
                         }
-                        <b
-                          >{{ file.value | number: '1.0-2'
-                          }}{{ row.id === 'changedLines' ? ' %' : '' }}</b
-                        >
+                        <b>{{ file.value | number: '1.0-2' }}{{ row.percent ? ' %' : '' }}</b>
                       </div>
                     }
                     @if (top().length) {

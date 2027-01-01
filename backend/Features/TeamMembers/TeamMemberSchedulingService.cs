@@ -1,4 +1,6 @@
 using AgentStudio.DecisionRecords;
+using AgentStudio.OrchestrationDecisions;
+using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -405,8 +407,19 @@ public sealed partial class TeamMemberSchedulingService
                         .Concat(WaitingWakes(activation, history, now, retryWaitingOnly, instanceTriggers)))
                     .DistinctBy(item => item.Key)
                     .OrderBy(item => !RoundOccurrence.IsRound(item.Cause)).ThenBy(item => item.Cause != AlarmWake).ThenBy(item => item.At).ToArray();
+                // A member can run only one session at a time. Leave later crossings in the event
+                // journal so a burst while the host is busy does not create a queue of waiting calls.
+                var offeredAlarm = false;
                 foreach (var (windowEnd, cause, refs, key) in due)
                 {
+                    if (cause == AlarmWake && refs.Any(IsToolUseAlarm))
+                    {
+                        if (offeredAlarm || !MonolithTransitionAdapter.MayAdmitToolUseAlarm(history.Count(row =>
+                            row.CreatedAtUtc >= WeekStart(now) && row.WakeCause == AlarmWake &&
+                            row.TriggerKinds.Contains(ToolUseOutlierPolicy.EventType) && UsesSession(row))))
+                            continue;
+                        offeredAlarm = true;
+                    }
                     var legacyKey = Key(workspaceId, activation.TeamMemberId, windowEnd, activation.ScheduleRevision());
                     var existing = receipts.FindIndex(r => r.Key == key || cause != AlarmWake && !GoalOccurrence.IsGoal(cause)
                         && !RoundOccurrence.IsRound(cause) && r.Key == legacyKey);

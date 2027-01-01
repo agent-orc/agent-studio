@@ -989,6 +989,10 @@ public sealed record ReviewVerdictDto(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ReviewFindingRecheck>? FindingRechecks { get; init; }
 
+    /// <summary>Derived from the authoritative earlier round at report admission, never from wire data.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal ReviewFindingClaim? CitedPriorFinding { get; init; }
+
     /// <summary>AGT-5267: findings that name a delivered skill, for its owner role. Not part of grading.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ReviewFindingClaim>? SkillFindings { get; init; }
@@ -1036,19 +1040,22 @@ public static class ReviewVerdictCitationPolicy
     public static ReviewReportRequest NormalizeReport(
         ReviewReportRequest request,
         IEnumerable<string> semanticAspects,
-        ReviewPlanDto? plan = null)
+        ReviewPlanDto? plan = null,
+        IReadOnlyList<ReviewFindingClaim>? previous = null)
     {
         var aspects = semanticAspects.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var qualityCommand = plan?.Commands.FirstOrDefault(command =>
             ReviewCommandKinds.IsAgent(command.ExecutionKind)
             && CodeQualityReviewPolicy.IsCodeQuality(command.Aspect));
-        var verdicts = request.Verdicts
-            .Select(verdict => aspects.Contains(verdict.Aspect)
-                ? Normalize(qualityCommand?.FindingVerifier is not null && CodeQualityReviewPolicy.IsCodeQuality(verdict.Aspect)
-                    ? ReviewFindingVerificationPolicy.Settle(verdict, request.Workspace.ReviewedPaths ?? [], qualityCommand.FindingVerifier.Enabled)
-                    : CodeQualityReviewPolicy.Normalize(verdict, qualityCommand?.Prompt), semanticAspect: true)
-                : verdict)
-            .ToArray();
+        var verdicts = request.Verdicts.Select(verdict =>
+        {
+            if (!aspects.Contains(verdict.Aspect)) return verdict;
+            var checkedVerdict = qualityCommand?.FindingVerifier is not null && CodeQualityReviewPolicy.IsCodeQuality(verdict.Aspect)
+                ? ReviewFindingVerificationPolicy.Settle(verdict, request.Workspace.ReviewedPaths ?? [],
+                    qualityCommand.FindingVerifier.Enabled, previous)
+                : CodeQualityReviewPolicy.Normalize(verdict, qualityCommand?.Prompt);
+            return Normalize(ReviewFindingIdentity.BindPriorCitation(checkedVerdict, previous), semanticAspect: true);
+        }).ToArray();
         var downgrade = verdicts.FirstOrDefault(verdict => verdict.Classification == BlockWithoutCitation)
             ?? verdicts.Where((verdict, index) =>
                 CodeQualityReviewPolicy.IsCodeQuality(verdict.Aspect)

@@ -7,6 +7,7 @@ namespace AgentRunner;
 /// <summary>Bounds the final prompt, including material added after the plan was frozen.</summary>
 internal static class ReviewAspectInputBudget
 {
+    internal const int MaximumRecheckCharacters = 60_000;
     internal const int MaximumCharacters = 800_000;
     internal const string InstructionsMarker = "<!-- remote-review-aspect-instructions-v1 -->";
     private const int MaximumContextCharacters = ReviewAspectBudgetDefaults.MaximumContextCharacters;
@@ -27,8 +28,12 @@ internal static class ReviewAspectInputBudget
         => Compose(authored, material, screenshotSection, string.Empty, 0);
 
     internal static Result Compose(string authored, string material, string screenshotSection,
-        string dossierSection, int dossierExcerptCharacters, string skillBlock = "")
+        string dossierSection, int dossierExcerptCharacters, string skillBlock = "", string recheckBlock = "")
     {
+        if (recheckBlock.Length > MaximumRecheckCharacters)
+            throw new ArgumentOutOfRangeException(nameof(recheckBlock));
+        // Reserve the entire fenced section outside the authored-instruction and final CLI trims.
+        skillBlock += recheckBlock;
         var report = new StringBuilder();
         if (dossierSection.Length > dossierExcerptCharacters && dossierExcerptCharacters > 0)
         {

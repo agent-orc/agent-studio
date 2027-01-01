@@ -5,12 +5,32 @@
     </h3>
     @if (entries().length > 0) {
       <span class="evidence-panel__count" data-testid="review-evidence-count">
-        {{ entries().length }} {{ entries().length === 1 ? 'finding' : 'findings' }}
+        @if (earlier()) {
+          {{ entries().length }} {{ entries().length === 1 ? 'evidence item' : 'evidence items' }}
+        } @else {
+          {{ entries().length }} {{ entries().length === 1 ? 'finding' : 'findings' }}
+        }
       </span>
     }
   </header>
 
-  @if (entries().length === 0) {
+  @if (earlier(); as round) {
+    <div class="earlier" data-testid="earlier-findings">
+      <div class="earlier__summary">
+        <strong>{{ round.total }} earlier {{ round.total === 1 ? 'finding' : 'findings' }}:</strong>
+        <span>{{ round.counts }}</span>
+      </div>
+      @if (round.unchecked.length) {
+        <ul class="evidence-list">
+          @for (finding of round.unchecked; track finding.id) {
+            <li>{{ finding.subject || finding.id }} · {{ finding.reason || 'Reason unavailable' }}</li>
+          }
+        </ul>
+      }
+    </div>
+  }
+
+  @if (entries().length === 0 && !earlier()) {
     <div class="evidence-panel__empty" data-testid="review-evidence-empty">
       No review findings recorded.
       <span class="evidence-panel__empty-hint">
@@ -18,7 +38,7 @@
         <code>results/review-evidence.jsonl</code>.
       </span>
     </div>
-  } @else {
+  } @else if (entries().length > 0) {
     <ul class="evidence-list">
       @for (e of sorted(); track e.id) {
         <li class="evidence-row"

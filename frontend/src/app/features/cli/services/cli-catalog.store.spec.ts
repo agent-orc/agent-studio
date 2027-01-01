@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it, vi } from 'vitest';
-import { Subject, of, throwError } from 'rxjs';
+import { Subject, firstValueFrom, of, throwError } from 'rxjs';
 import { CliCatalogStore } from './cli-catalog.store';
 import { TaskService } from '../../../services/task.service';
 import type { CliModelCatalog, CliModelInfo } from '../models/cli.model';
@@ -26,6 +26,32 @@ function catalog(models: CliModelInfo[]): CliModelCatalog {
 }
 
 describe('CliCatalogStore', () => {
+  it('keeps a removed model out when discovery finishes after a forced refresh', () => {
+    const discovery = new Subject<CliModelCatalog>();
+    const store = configure({
+      getCliModelCatalog: vi.fn((_cli: CliType, force: boolean) => force ? of(catalog([])) : discovery),
+    });
+    const seen: (readonly CliModelInfo[])[] = [];
+    store.ensure('claude').subscribe(models => seen.push(models));
+    store.refresh('claude').subscribe();
+    discovery.next(catalog(claudeModels));
+    discovery.complete();
+
+    expect(store.cachedModelsFor('claude')).toEqual([]);
+    expect(seen).toEqual([[]]);
+  });
+
+  it('uses the refreshed catalog for waiting callers even when discovery fails late', async () => {
+    const discovery = new Subject<CliModelCatalog>();
+    const store = configure({
+      getCliModelCatalog: vi.fn((_cli: CliType, force: boolean) => force ? of(catalog(claudeModels)) : discovery),
+    });
+    const pending = firstValueFrom(store.ensure('claude'));
+    store.refresh('claude').subscribe();
+    discovery.error(new Error('Discovery timed out'));
+    await expect(pending).resolves.toEqual(claudeModels);
+  });
+
   it('returns empty list when nothing is cached, and reports hasFresh=false', () => {
     const stub: JobsStub = { getCliModelCatalog: vi.fn(() => of(catalog([]))) };
     const store = configure(stub);

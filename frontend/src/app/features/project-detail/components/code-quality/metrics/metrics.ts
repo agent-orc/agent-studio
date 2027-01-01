@@ -188,7 +188,7 @@ export class MetricsComponent {
       files
         ?.flatMap((f) => {
           const value = rank(f);
-          if (value == null || (value <= 0 && metric.id !== 'changedLines')) return [];
+          if (value == null || (value <= 0 && !metric.percent)) return [];
           return [{ path: f.path, value, product: !f.isTestFile && /[.](cs|ts)$/i.test(f.path) }];
         })
         .sort((a, b) => b.value - a.value || a.path.localeCompare(b.path))

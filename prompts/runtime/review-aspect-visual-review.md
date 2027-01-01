@@ -15,6 +15,12 @@ If the executor reports no screenshots for a frontend template or style change,
 return `concerns` naming the missing screenshot evidence. If an image cannot be
 opened, return `concerns` naming that image. Do not infer a pass from filenames.
 
+When the executor schedules a second pass, defer coverage findings to that pass.
+Use the inspected images from both passes. If the same view is visible in both
+themes at both widths, list an omitted image of that view only under the limits
+of the evidence. Otherwise a missing view, theme or required width remains a
+concern. Report visible defects and approved mockup findings in either pass.
+
 The executor also includes the applicable rules from
 `docs/quality/design/studio-design-rules.md` and
 `docs/operations/admin-design-guideline/index.html`. Apply those rules to the

@@ -137,6 +137,8 @@ export class AuthSessionState {
   readonly waitingForDevice = signal(false);
   /** The person signed out, or another person signed in; an expired session does not count. */
   readonly signedOut = new Subject<void>();
+  private signInCount = 0;
+  get signInRevision(): number { return this.signInCount; }
   readonly status = signal<AuthStatus | null>(null);
   readonly loading = signal(true);
   /** The server answered who is signed in, or refused to; a lost connection is no answer. */
@@ -183,6 +185,11 @@ export class AuthSessionState {
   restore(status: AuthStatus): void {
     if (this.answered() || this.status() !== null) return;
     this.restored.set(status);
+    this.status.set(status);
+  }
+
+  startSession(status: AuthStatus): void {
+    this.signInCount++;
     this.status.set(status);
   }
 
@@ -261,7 +268,7 @@ export class AuthService {
 
   login(username: string, password: string, secondFactorCode?: string): Observable<AuthStatus> {
     return this.http.post<AuthStatus | StandaloneAuthSession>(`${this.authRoot}/login`, { username, password, secondFactorCode })
-      .pipe(map(normalizeSession), tap((status) => this.status.set(status)));
+      .pipe(map(normalizeSession), tap(status => this.session.startSession(status)));
   }
 
   passkeyLoginOptions(username: string): Observable<PasskeyOptions> {
@@ -270,7 +277,7 @@ export class AuthService {
 
   loginWithPasskey(username: string, password: string, passkey: PasskeyAssertion): Observable<AuthStatus> {
     return this.http.post<AuthStatus | StandaloneAuthSession>(`${this.authRoot}/login`, { username, password, passkey })
-      .pipe(map(normalizeSession), tap(status => this.status.set(status)));
+      .pipe(map(normalizeSession), tap(status => this.session.startSession(status)));
   }
 
   passkeyRegistrationOptions(): Observable<PasskeyOptions> {
@@ -355,7 +362,7 @@ export class AuthService {
   acceptInvitation(token: string, newPassword: string): Observable<AuthStatus> {
     return this.http.post<AuthStatus | StandaloneAuthSession>('/api/v1/studio/auth/invite/accept', { token, newPassword })
       .pipe(map(normalizeSession), tap(status => {
-        this.status.set(status);
+        this.session.startSession(status);
         if (!status.secondFactorEnrollmentRequired) this.factorRecommendation.set(true);
       }));
   }
@@ -366,7 +373,7 @@ export class AuthService {
       .pipe(tap(response => {
         if ('recoveryCode' in response && response.recoveryCode)
           this.ownerRecoveryCode.set(response.recoveryCode);
-      }), map(normalizeSession), tap((status) => this.status.set(status)));
+      }), map(normalizeSession), tap(status => this.session.startSession(status)));
   }
 
   changePassword(currentPassword: string, newPassword: string): Observable<AuthUser> {

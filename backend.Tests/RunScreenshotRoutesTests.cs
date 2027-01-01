@@ -117,6 +117,27 @@ public sealed class RunScreenshotRoutesTests : IDisposable
     }
 
     [Fact]
+    public async Task Reviewed_delivery_prioritizes_its_own_pairs_in_both_reviewers()
+    {
+        var run = AcquireRun("listed");
+        var pairs = new[] { new { view = "Detail", width = 390, theme = "light",
+            before = "results/z/before-390-light.png", after = "results/z/after-390-light.png" } };
+        await UploadAsync(run, ("results/a/after.png", Dark), (pairs[0].before, Dark), (pairs[0].after, Light),
+            ("results/test-failed-1.png", Light), ("results/picture-pairs.json", JsonSerializer.SerializeToUtf8Bytes(new { pairs })));
+        await ClaimReviewAsync(run);
+        Assert.DoesNotContain(await ListAsync(run), artifact => artifact.Name.EndsWith(".json", StringComparison.Ordinal));
+        var attempt = Path.Combine(_root, "listed");
+        using var client = new RClient(_reviewer.Http, _reviewer.Id);
+        var prompt = await RBundle.CaptureAsync(client, run.AttemptId, attempt, error => Assert.Fail(error), default);
+        var local = LocalVisualScreenshotEvidence.Select(CardFolder, null, run.CreatedAt);
+        var selected = local.Delivered.Select(path => Path.GetRelativePath(CardFolder, path).Replace('\\', '/')).ToArray();
+        Assert.Equal([pairs[0].after, pairs[0].before, "results/a/after.png"], selected);
+        Assert.StartsWith($"- \"{pairs[0].after}\"", prompt);
+        Assert.DoesNotContain("test-failed-", prompt);
+        Assert.Empty(local.Omitted);
+    }
+
+    [Fact]
     public async Task Review_runner_captures_the_pictures_the_coding_runner_uploaded()
     {
         var run = AcquireRun("first");

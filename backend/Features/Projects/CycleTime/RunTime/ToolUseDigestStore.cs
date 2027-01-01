@@ -1,6 +1,9 @@
 using AgentStudio.Diagnostics;
+using AgentStudio.OrchestrationDecisions;
+using AgentStudio.Shared;
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json;
 
@@ -14,7 +17,7 @@ namespace AgentStudio.Projects;
 /// the newest line per attempt. Files are memoised against their length and
 /// write time, matching <see cref="RunTimeStore"/>.
 /// </summary>
-public sealed class ToolUseDigestStore
+public sealed partial class ToolUseDigestStore
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly string _root;
@@ -22,7 +25,12 @@ public sealed class ToolUseDigestStore
     private readonly ConcurrentDictionary<string, ((long Length, long Ticks) Stamp, IReadOnlyList<ToolUseDigest> Rows)> _memo =
         new(StringComparer.Ordinal);
 
-    public ToolUseDigestStore(string root) => _root = root;
+    public ToolUseDigestStore(string root, TimeProvider? time = null)
+    {
+        _root = root;
+        _time = time ?? TimeProvider.System;
+        DeployedAt = DeploymentTime();
+    }
 
     public string Root => _root;
 
@@ -34,27 +42,62 @@ public sealed class ToolUseDigestStore
         lock (_writeGate)
         {
             Directory.CreateDirectory(_root);
+            var deferred = RecoverPending(static _ => true);
+            ExceptionDispatchInfo? publicationFailure = null;
+            var now = _time.GetUtcNow().UtcDateTime;
             foreach (var day in digests.GroupBy(d => DayOf(d.StartedAt)))
             {
-                var builder = new StringBuilder();
-                // A leading newline guards against a prior append left torn by a crash mid-write
-                // (no trailing '\n' on its last line): without it, this batch's first line would
-                // fuse onto that partial line and ReadFile would skip both as one invalid line.
-                // The reader already ignores blank lines, so this is free when the file already
-                // ends cleanly.
-                builder.Append('\n');
+                // Older backfill days cannot change the rolling sample. Keep their single durable flush.
+                if (day.Key < (now - ToolUseOutlierPolicy.Window).Date)
+                {
+                    AppendDay(day.Key, day);
+                    continue;
+                }
                 foreach (var digest in day)
-                    builder.Append(JsonSerializer.Serialize(digest, Json)).Append('\n');
-                using var stream = new FileStream(PathFor(day.Key), FileMode.Append, FileAccess.Write, FileShare.Read);
-                var bytes = Encoding.UTF8.GetBytes(builder.ToString());
-                stream.Write(bytes);
-                stream.Flush(flushToDisk: true);
+                {
+                    now = _time.GetUtcNow().UtcDateTime;
+                    if (!InWindow(digest, now))
+                    {
+                        AppendDay(day.Key, [digest]);
+                        continue;
+                    }
+
+                    var pending = new Pending(now, digest, deferred);
+                    _writer.WriteJson(PendingPath, pending, Json);
+                    AppendDay(day.Key, [digest]);
+                    var crossings = Evaluate(pending);
+                    try
+                    {
+                        if (crossings.Count > 0) PublishDay(now.Date, crossings);
+                    }
+                    catch (Exception ex) when (IsPublicationFailure(ex))
+                    {
+                        // Finish storing the batch before reporting the failed publication.
+                        publicationFailure ??= ExceptionDispatchInfo.Capture(ex);
+                        deferred.AddRange(crossings);
+                    }
+                    if (deferred.Count == 0) File.Delete(PendingPath);
+                }
             }
+            publicationFailure?.Throw();
         }
     }
 
+    private void AppendDay(DateTime day, IEnumerable<ToolUseDigest> rows)
+    {
+        // A leading newline separates the batch from a torn prior append.
+        var builder = new StringBuilder("\n");
+        foreach (var row in rows)
+            builder.Append(JsonSerializer.Serialize(row, Json)).Append('\n');
+        using var stream = new FileStream(PathFor(day), FileMode.Append, FileAccess.Write, FileShare.Read);
+        stream.Write(Encoding.UTF8.GetBytes(builder.ToString()));
+        stream.Flush(flushToDisk: true);
+    }
+
     /// <summary>Digests whose attempt started in <c>[from, to)</c>, newest line per attempt id.</summary>
-    public IReadOnlyList<ToolUseDigest> Read(DateTime? from, DateTime to)
+    public IReadOnlyList<ToolUseDigest> Read(DateTime? from, DateTime to) => Read(from, to, null);
+
+    private IReadOnlyList<ToolUseDigest> Read(DateTime? from, DateTime to, string? projectPath)
     {
         if (!Directory.Exists(_root)) return [];
         var firstDay = from is null ? (DateTime?)null : DayOf(from.Value);
@@ -69,6 +112,7 @@ public sealed class ToolUseDigestStore
             foreach (var row in ReadFile(path))
             {
                 if (from is not null && row.StartedAt < from.Value || row.StartedAt >= to) continue;
+                if (projectPath is not null && !WatchPathComparison.PathsEqual(projectPath, row.WatchPath)) continue;
                 if (!latest.TryGetValue(row.AttemptId, out var existing) || row.ComputedAt >= existing.ComputedAt)
                     latest[row.AttemptId] = row;
             }
@@ -76,9 +120,10 @@ public sealed class ToolUseDigestStore
         return latest.Values.ToList();
     }
 
-    /// <summary>Attempt ids already stored in <c>[from, to)</c>, for the backfill's missing-item check.</summary>
+    /// <summary>Current-format attempts in <c>[from, to)</c>. Backfill older rows to recover family counts.</summary>
     public IReadOnlySet<string> ExistingAttemptIds(DateTime from, DateTime to)
-        => Read(from, to).Select(d => d.AttemptId).ToHashSet(StringComparer.Ordinal);
+        => Read(from, to).Where(d => d.BuilderVersion >= ToolUseDigestBuilder.Version)
+            .Select(d => d.AttemptId).ToHashSet(StringComparer.Ordinal);
 
     private IReadOnlyList<ToolUseDigest> ReadFile(string path)
     {

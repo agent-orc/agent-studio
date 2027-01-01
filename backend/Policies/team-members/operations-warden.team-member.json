@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "operations-warden",
-  "revision": "2026.12.6",
+  "revision": "2027.1.2",
   "places": ["installation", "workspace", "project"],
   "title": "Operations warden",
   "aspect": "operations",
@@ -60,7 +60,11 @@
     "credential.expired",
     "deploy.completed",
     "deploy.rolled-back",
-    "audit.chain-broken"
+    "audit.chain-broken",
+    "tool-use.outlier"
+  ],
+  "alarms": [
+    "tool-use.outlier"
   ],
   "budget": {
     "tokensPerWeek": 200000,
@@ -109,7 +113,8 @@
     "security-finding.high-open>7d:75",
     "fact.stale:70",
     "skill.required-missing:80",
-    "tool-use.timeout-rerun>10%:70"
+    "tool-use.timeout-rerun>10%:70",
+    "tool-use.finding-not-improved:60"
   ],
   "skills": [
     {

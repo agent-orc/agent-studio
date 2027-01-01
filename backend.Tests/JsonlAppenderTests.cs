@@ -54,6 +54,104 @@ public class JsonlAppenderTests : IDisposable
         Assert.Contains("third", lines[0]);
     }
 
+    [Theory]
+    [InlineData("{\"id\":1}")]
+    [InlineData("{\"id\":")]
+    public async Task AppendAsync_IsolatesUnterminatedTail(string tail)
+    {
+        var path = Path.Combine(_root, "restart.jsonl");
+        await File.WriteAllTextAsync(path, tail);
+
+        await new JsonlAppender().AppendAsync(path, new { id = 2 });
+
+        Assert.Equal([tail, "{\"id\":2}"], await File.ReadAllLinesAsync(path));
+    }
+
+    [Theory]
+    [InlineData("first\rsecond", "first second")]
+    [InlineData("first\r\nsecond\r\n", "first second")]
+    [InlineData("first\n", "first")]
+    public async Task AppendLineAsync_PreservesOneRecordAndOneTerminator(string input, string expected)
+    {
+        var path = Path.Combine(_root, "line.jsonl");
+        await new JsonlAppender().AppendLineAsync(path, input);
+
+        Assert.Equal(expected + "\n", await File.ReadAllTextAsync(path));
+    }
+
+    [Fact]
+    public async Task AppendAsync_IndependentWritersPreserveEveryRecord()
+    {
+        var path = Path.Combine(_root, "writers.jsonl");
+        var payload = new string('x', 64 * 1024);
+        var ids = Enumerable.Range(0, 32).ToArray();
+
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var writes = ids.Select(async id =>
+        {
+            var appender = new JsonlAppender();
+            await start.Task;
+            await appender.AppendAsync(path, new { id, payload });
+        }).ToArray();
+        start.SetResult();
+        await Task.WhenAll(writes);
+
+        var lines = await File.ReadAllLinesAsync(path);
+        Assert.Equal(ids.Length, lines.Length);
+        Assert.Equal(ids, lines.Select(line =>
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(line);
+            Assert.Equal(payload, document.RootElement.GetProperty("payload").GetString());
+            return document.RootElement.GetProperty("id").GetInt32();
+        }).Order());
+    }
+
+    [Fact]
+    public async Task AppendAsync_ExistingWriteOnlyLogPreservesPreviousRows()
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root") return;
+        var path = Path.Combine(_root, "write-only.jsonl");
+        await File.WriteAllTextAsync(path, "{\"id\":1}\n");
+        var mode = File.GetUnixFileMode(path);
+        try
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserWrite);
+            await new JsonlAppender().AppendAsync(path, new { id = 2 });
+        }
+        finally
+        {
+            File.SetUnixFileMode(path, mode);
+        }
+
+        Assert.Equal("{\"id\":1}\n{\"id\":2}\n", await File.ReadAllTextAsync(path));
+    }
+
+    [Fact]
+    public async Task AppendAsync_DeniedDirectoryLeavesPreviousRowsReadableAndAllowsRetry()
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root") return;
+        var path = Path.Combine(_root, "denied.jsonl");
+        var appender = new JsonlAppender();
+        await appender.AppendAsync(path, new { id = 1 });
+        var target = Path.Combine(_root, "new.jsonl");
+        var mode = File.GetUnixFileMode(_root);
+        try
+        {
+            File.SetUnixFileMode(_root, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                appender.AppendAsync(target, new { id = 2 }));
+            Assert.False(File.Exists(target));
+            Assert.Equal(["{\"id\":1}"], await File.ReadAllLinesAsync(path));
+        }
+        finally
+        {
+            File.SetUnixFileMode(_root, mode);
+        }
+
+        await appender.AppendAsync(target, new { id = 2 });
+        Assert.Equal(["{\"id\":2}"], await File.ReadAllLinesAsync(target));
+    }
+
     [Fact]
     public async Task AppendAsync_ConcurrentAppenders_DoNotInterleave()
     {

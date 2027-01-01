@@ -1,5 +1,6 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
+import { catchError, throwError } from 'rxjs';
 import { AuthService } from '../../services/auth.service';
 import { ProjectLookupService } from '../../services/project-lookup.service';
 import { TaskService } from '../../services/task.service';
@@ -71,7 +72,17 @@ export class ServerCheckoutStore {
     this.starts.add(projectId);
     this.apply({ projectId, state: 'running', step: 'clone', repositoryUrl: project ? project.repositoryUrl : null,
       repositoryPath: null, branch: null, error: null }, false);
-    this.http.post<ServerCheckoutStatus>(this.url(projectId), {}).subscribe({
+    this.http.post<ServerCheckoutStatus>(this.url(projectId), {}).pipe(
+      catchError((error: unknown) => {
+        if (!(error instanceof HttpErrorResponse) || (error.status !== 0 && error.status < 500)) {
+          return throwError(() => error);
+        }
+        // A dropped reply can hide an accepted clone. Read its status once before offering a retry.
+        return this.http.get<ServerCheckoutStatus>(this.url(projectId)).pipe(
+          catchError(() => throwError(() => error)),
+        );
+      }),
+    ).subscribe({
       next: status => {
         this.starts.delete(projectId);
         this.apply(status);

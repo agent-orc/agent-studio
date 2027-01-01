@@ -42,7 +42,6 @@ public sealed class TestRunService : IBoundedCacheOwner
         ValidateCreate(request);
         var now = DateTime.UtcNow;
         var state = NormalizeState(request.State);
-        var runs = _store.List(project.Id);
         var run = new TestRunRecord
         {
             Id = $"TR-{now:yyyyMMddHHmmss}-{Guid.NewGuid():N}"[..25],
@@ -61,7 +60,7 @@ public sealed class TestRunService : IBoundedCacheOwner
                 ? null
                 : request.DurationSeconds ?? (state == TestRunStates.Completed ? 0 : null),
             Host = Clean(request.Host),
-            PlannedOrder = request.PlannedOrder ?? (runs.Count == 0 ? 1 : runs.Max(item => item.PlannedOrder) + 1),
+            PlannedOrder = request.PlannedOrder ?? 0,
             CreatedAt = now,
             StartedAt = state is TestRunStates.Running or TestRunStates.Completed ? now : null,
             CompletedAt = state == TestRunStates.Completed ? now : null,

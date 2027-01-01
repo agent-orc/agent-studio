@@ -19,6 +19,12 @@ const MAX_TEXT = 2000;
 const MAX_EXCERPT = 4000;
 const MAX_RECENT = 8;
 
+// The server counts UTF-16 units. Leave out a character that straddles the limit.
+function clipped(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  return text.slice(0, text.codePointAt(limit - 1)! > 0xffff ? limit - 1 : limit);
+}
+
 function isDenial(cause: unknown): boolean {
   return cause instanceof DOMException && (cause.name === 'NotAllowedError' || cause.name === 'SecurityError');
 }
@@ -111,6 +117,8 @@ export class VoiceConversation {
 
   /** Counts up with every start and end, so a late answer of an earlier conversation is recognised. */
   private run = 0;
+  private opening: AbortController | null = null;
+  private pendingLookups = 0;
   private lastKey = 0;
   private lastSign = 0;
   private subject: VoiceSubject | null = null;
@@ -150,13 +158,15 @@ export class VoiceConversation {
     this.mark();
     this.startedAt.set(this.now());
     this.phase.set('connecting');
+    this.opening = new AbortController();
     try {
       const line = await this.audio.open(speech => this.speak(run, speech), {
         lost: () => { if (run === this.run) this.end('', 'The microphone was disconnected.'); },
         interrupted: now => { if (run === this.run) this.interrupted.set(now); },
         played: () => { if (run === this.run) this.speaking.set(false); },
-      });
+      }, this.opening.signal);
       if (run !== this.run) return line.close();
+      this.opening = null;
       this.line = line;
       if (this.paused()) line.pause(true);
       // The wait for the person's permission does not count.
@@ -177,6 +187,9 @@ export class VoiceConversation {
   end(ending = '', problem = ''): void {
     if (this.phase() === 'idle') return;
     this.run++;
+    this.opening?.abort();
+    this.opening = null;
+    this.pendingLookups = 0;
     this.screen.release();
     this.socket?.close(1000);
     this.line?.close();
@@ -275,7 +288,7 @@ export class VoiceConversation {
   }
 
   private async answer(run: number, call: ToolCall, model: string | null): Promise<void> {
-    const text = (name: string) => String(call.args[name] ?? '').trim().slice(0, MAX_TEXT);
+    const text = (name: string) => clipped(String(call.args[name] ?? '').trim(), MAX_TEXT);
     if (call.name === 'note' && text('text')) {
       this.notes.update(notes => [...notes, { key: ++this.lastKey, kind: text('kind') || 'remark', text: text('text') }]);
       this.socket?.send(toolAnswer(call, { result: 'Written into the list.' }, 'SILENT'));
@@ -293,15 +306,20 @@ export class VoiceConversation {
       return;
     }
     const subject = this.subject!;
-    const lookup = await this.lookups.run(subject.project, {
+    const pending = this.lookups.run(subject.project, {
       question: text('question'),
       recipient: { instanceId: subject.memberId },
-      place: { pageRef: window.location.hash.slice(0, 500), pageTitle: subject.pageTitle.slice(0, 300), pageExcerpt: subject.pageText().slice(0, MAX_EXCERPT) },
+      place: { pageRef: clipped(window.location.hash, 500), pageTitle: clipped(subject.pageTitle, 300), pageExcerpt: clipped(subject.pageText(), MAX_EXCERPT) },
       recent: this.lines().slice(-MAX_RECENT)
-        .map(line => ({ role: line.who === 'owner' ? 'user' as const : 'orchestrator' as const, text: line.text.trim().slice(0, MAX_TEXT) }))
+        .map(line => ({ role: line.who === 'owner' ? 'user' as const : 'orchestrator' as const, text: clipped(line.text.trim(), MAX_TEXT) }))
         .filter(line => line.text),
     }, model);
-    if (run !== this.run || !lookup) return;
+    // Lookups stay on the page after End. Only this call's questions keep its microphone open.
+    this.pendingLookups++;
+    const lookup = await pending;
+    if (run !== this.run) return;
+    this.pendingLookups--;
+    if (!lookup) return;
     this.mark();
     // Only the sentence for the voice goes to Google; text and sources stay on the page.
     if (lookup.result) this.socket?.send(toolAnswer(call, { result: lookup.result.spoken }, 'WHEN_IDLE'));
@@ -341,7 +359,7 @@ export class VoiceConversation {
     if (this.phase() !== 'live') return;
     if (!this.line?.playing()) this.speaking.set(false);
     // A paused answer waits for the person, which counts as silence.
-    if (this.lookups.running() || this.line?.playing() && !this.paused()) this.lastSign = this.now();
+    if (this.pendingLookups > 0 || this.line?.playing() && !this.paused()) this.lastSign = this.now();
     if (this.elapsedMs() >= LONGEST_MS) this.end('The conversation ended after ten minutes.');
     else if (this.now() - this.lastSign >= SILENCE_MS) this.end('The conversation ended after 90 seconds of silence.');
   }

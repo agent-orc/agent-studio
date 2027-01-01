@@ -21,7 +21,7 @@ namespace AgentStudio.Projects;
 /// </summary>
 public static partial class ToolUseDigestBuilder
 {
-    public const int Version = 1;
+    public const int Version = 2;
 
     /// <summary>A tool result at or above this size counts as a large output (G6).</summary>
     public const long LargeOutputBytes = 40_000;
@@ -160,8 +160,14 @@ public static partial class ToolUseDigestBuilder
         var (ordered, attemptEnd, segments, cli, framesSkipped, statusCommands, polling, redactionsApplied) =
             Parse(facts, lines, redact);
         var windows = segments.Select(s => (s.Start, End: s.End ?? attemptEnd)).Where(s => s.End > s.Start).ToList();
-        var checks = ordered.Where(c => c.IsCheck).Select(c => new RunTimeSpan(c.Start, c.End ?? attemptEnd, c.Class));
-        var checkSeconds = RunTimeIntervals.UnionSeconds(RunTimeIntervals.Clip(checks, windows).Select(s => (s.Start, s.End)));
+        var checks = ordered.Where(c => c.IsCheck).ToArray();
+        var families = checks.GroupBy(c => c.CheckFamily!, StringComparer.Ordinal).ToArray();
+        double Seconds(IEnumerable<Call> calls)
+        {
+            var spans = calls.Select(c => new RunTimeSpan(c.Start, c.End ?? attemptEnd, c.Class));
+            return Math.Round(RunTimeIntervals.UnionSeconds(RunTimeIntervals.Clip(spans, windows)
+                .Select(s => (s.Start, s.End))), 1);
+        }
         return new ToolUseDigest
         {
             AttemptId = facts.AttemptId,
@@ -179,8 +185,11 @@ public static partial class ToolUseDigestBuilder
             WallSecondsByClass = BuildWallTime(windows, ordered, attemptEnd),
             Waste = BuildWaste(ordered, attemptEnd),
             MedianOutputBytes = MedianOf(ordered.Where(c => c.OutputBytes is not null).Select(c => (double)c.OutputBytes!.Value).ToList()),
-            CheckCalls = ordered.Count(c => c.IsCheck),
-            CheckWallSeconds = Math.Round(checkSeconds, 1),
+            CheckCalls = checks.Length,
+            ChecksByFamily = families.ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal),
+            FailedChecksByFamily = families.ToDictionary(g => g.Key, g => g.Count(c => c.Failed), StringComparer.Ordinal),
+            CheckSecondsByFamily = families.ToDictionary(g => g.Key, g => Seconds(g), StringComparer.Ordinal),
+            CheckWallSeconds = Seconds(checks),
             Coverage = new ToolUseCoverage(cli ?? facts.Cli, Version, framesSkipped, redactionsApplied),
             BuilderVersion = Version,
             ComputedAt = computedAt,

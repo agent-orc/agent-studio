@@ -1,6 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
+import recorded from '../../../../../../../testdata/project-coverage.json';
 import fixture from '../../../../../../../testdata/code-quality.json';
 import { CodeQualityComponent } from './code-quality';
 import { catalog, groups, evidence } from './metrics/catalog';
@@ -13,7 +14,7 @@ describe('Code quality', () => {
       providers: [provideHttpClient(), provideHttpClientTesting()],
     }).compileComponents();
   });
-  async function open(view = 'metrics', overrides: Partial<Latest> = {}) {
+  async function open(view = 'metrics', overrides: Partial<Latest> = {}, pending = false) {
     const component = TestBed.createComponent(CodeQualityComponent);
     component.componentRef.setInput('projectName', 'North Wind');
     component.componentInstance.route.update((route) => ({ ...route, view }));
@@ -29,6 +30,8 @@ describe('Code quality', () => {
     await Promise.resolve();
     TestBed.tick();
     component.detectChanges();
+    if (!pending && data.measured && ['metrics', 'rules'].includes(view))
+      flush('coverage', { measured: false });
     return { component, flush, content: () => component.nativeElement.textContent as string };
   }
   afterEach(() => {
@@ -76,13 +79,66 @@ describe('Code quality', () => {
     expect(content()).toContain('530');
     expect(content()).toContain('12');
   });
+  it('joins delayed serialized coverage by commit, part and file path and updates Rules', async () => {
+    const { component, flush, content } = await open('metrics', {}, true);
+    flush('files', { ...fixture.files, path: [recorded.files[0].path] });
+    await Promise.resolve();
+    TestBed.tick();
+    component.detectChanges();
+    expect(content()).toContain('46 metrics');
+    expect(content()).toContain('not measured');
+    flush('coverage', recorded);
+    await component.whenStable();
+    component.componentInstance.route.update((route) => ({ ...route, metric: 'changedLines' }));
+    component.detectChanges();
+    expect(content()).toContain('40.9 %');
+    expect(content()).toContain('13 open');
+    expect(content()).toContain('9.1 %');
+    const host: HTMLElement = component.nativeElement;
+    const row = host.querySelector('[data-testid="metric-changedLines"]')?.closest('tr');
+    expect(row?.querySelector('[data-column="Backend"]')?.textContent?.trim()).toBe('9.09 %');
+    expect(host.querySelector('[data-testid="metric-file"]')?.textContent).toContain('0 %');
+    component.componentInstance.route.update((route) => ({ ...route, view: 'rules' }));
+    TestBed.tick();
+    flush('dependencies', fixture.dependencies);
+    flush('findings', fixture.findings);
+    await component.whenStable();
+    component.detectChanges();
+    const gate = Array.from(host.querySelectorAll('[data-testid="quality-gate"]')).find((el) =>
+      el.textContent?.includes('80 %'),
+    );
+    expect(gate?.textContent).toContain('9.09 %');
+    expect(gate?.textContent).toContain('Not met');
+  });
+  it.each(['stale', 'failed', 'unmeasured'])('keeps metrics when coverage is %s', async (state) => {
+    const { component, flush, content } = await open('metrics', {}, true);
+    flush('files', fixture.files);
+    const request = TestBed.inject(HttpTestingController).expectOne(
+      '/api/projects/North%20Wind/code-quality/coverage',
+    );
+    if (state === 'failed') request.flush({}, { status: 503, statusText: 'Unavailable' });
+    else if (state === 'stale')
+      request.flush({ ...recorded, coverageCommit: fixture.latest.baseCommit });
+    else request.flush({ ...recorded, measured: false, summary: null, parts: [], files: [] });
+    await component.whenStable();
+    component.detectChanges();
+    expect(content()).toContain('46 metrics');
+    expect(content()).toContain('83');
+    expect(content()).not.toContain('40.9 %');
+    expect(content()).toContain('not measured');
+  });
   it('displays coverage including zero hits and leaves an empty denominator unknown', async () => {
-    const { component, flush, content } = await open('metrics', {
-      coverage: {
-        lines: { covered: 81, total: 100 },
-        methods: { covered: 0, total: 5 },
-        branches: { covered: 0, total: 0 },
-        changedLines: { covered: 4, total: 5 },
+    const { component, flush, content } = await open('metrics', {}, true);
+    flush('coverage', {
+      ...recorded,
+      summary: {
+        ...recorded.summary,
+        totals: {
+          lines: { covered: 81, total: 100 },
+          methods: { covered: 0, total: 5 },
+          branches: { covered: 0, total: 0 },
+          changedLines: { covered: 4, total: 5 },
+        },
       },
     });
     flush('files', fixture.files);
@@ -247,11 +303,9 @@ describe('Code quality', () => {
     expect(content()).toContain('Studio server');
   });
   it('reads part coverage, checks a growing ring and reports the changed-line threshold', async () => {
-    const part = fixture.latest.parts[0];
-    const counts = { changedLines: { total: 10, covered: 8 } };
-    const { component, flush, content } = await open('rules', {
-      parts: [{ ...part, commit: { ...part.commit, coverage: counts } }],
-    });
+    const { component, flush, content } = await open('rules', {}, true);
+    const totals = { ...recorded.summary.totals, changedLines: { total: 10, covered: 8 } };
+    flush('coverage', { ...recorded, summary: { ...recorded.summary, totals } });
     const ring = fixture.dependencies.rings[0];
     flush('files', fixture.files);
     flush('dependencies', {
@@ -289,6 +343,7 @@ describe('Code quality', () => {
     await Promise.resolve();
     await Promise.resolve();
     TestBed.tick();
+    flush('coverage', { measured: false });
     flush('files', fixture.files);
     flush('dependencies', fixture.dependencies);
     flush('findings', { ...fixture.findings, commit: undefined });

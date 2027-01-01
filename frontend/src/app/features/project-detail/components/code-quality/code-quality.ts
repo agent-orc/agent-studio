@@ -24,6 +24,7 @@ import {
   navigate,
   qualityTabs,
   type Latest,
+  type ProjectCoverage,
   type Query,
 } from './quality-data';
 
@@ -54,9 +55,11 @@ export class CodeQualityComponent {
   readonly route = signal(address());
   readonly tabs = qualityTabs;
   readonly latest = httpResource<Latest>(() => this.root() + '/latest');
-  readonly report = computed(() => (this.latest.hasValue() ? this.latest.value() : null));
+  private readonly measurement = computed(() =>
+    this.latest.hasValue() ? this.latest.value() : null,
+  );
   private readonly request = computed(() => {
-    const data = this.report();
+    const data = this.measurement();
     return data?.measured ? { root: this.root(), commit: data.commit } : undefined;
   });
   // Filter and disclosure URLs change frequently. Only the view can change which resources we need.
@@ -71,6 +74,47 @@ export class CodeQualityComponent {
     const request = this.request();
     if (!request || !['city', 'rules'].includes(this.view())) return undefined;
     return { ...request, fresh: this.view() === 'city' };
+  });
+  private readonly coverageRequest = computed(() =>
+    ['metrics', 'rules'].includes(this.view()) ? this.request() : undefined,
+  );
+  private readonly coverage = httpResource<ProjectCoverage>(() => {
+    const request = this.coverageRequest();
+    return request ? request.root + '/coverage' : undefined;
+  });
+  private readonly matched = computed(() => {
+    const commit = this.request()?.commit.toLowerCase();
+    const run = this.coverage.hasValue() ? this.coverage.value() : null;
+    return commit &&
+      run?.measured &&
+      run.coverageCommit?.toLowerCase() === commit &&
+      run.measurementCommit?.toLowerCase() === commit
+      ? run
+      : null;
+  });
+  readonly report = computed(() => {
+    const data = this.measurement();
+    const run = this.matched();
+    if (!data || !run?.summary) return data;
+    const totals = new Map(run.parts.map((part) => [part.name, part.summary.totals]));
+    return {
+      ...data,
+      coverage: run.summary.totals,
+      parts: data.parts.map((part) => ({
+        ...part,
+        commit: { ...part.commit, coverage: totals.get(part.name) },
+      })),
+    };
+  });
+  readonly metricFiles = computed(() => {
+    const files = this.files.value();
+    const run = this.matched();
+    if (!files || !run) return files;
+    const counts = new Map(run.files.map((file) => [file.path, file.counts]));
+    return files.map((file) => {
+      const coverage = counts.get(file.path);
+      return coverage ? { ...file, coverage } : file;
+    });
   });
   readonly files = rxResource({
     params: this.fileRequest,

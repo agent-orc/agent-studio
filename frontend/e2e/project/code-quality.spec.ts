@@ -2,6 +2,7 @@ import { seedBuilds as seed } from '../helpers/builds-tests-fixture';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import fixture from '../../../testdata/code-quality.json';
+import recorded from '../../../testdata/project-coverage.json';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { mockConnectedHub, stubMockedStudioSession } from '../helpers/mocked-shell';
@@ -137,12 +138,9 @@ const features = [
   'Events',
 ];
 const parts = ['Studio server', 'Interface', 'Runner'];
+const counts = (total: number, covered: number) => ({ total, covered, open: total - covered });
 // The first file in each part contains all of that part's measured changes.
-const changedLines = [
-  { total: 32, covered: 0 },
-  { total: 178, covered: 89 },
-  { total: 306, covered: 306 },
-];
+const changedLines = [counts(32, 0), counts(178, 89), counts(306, 306)];
 function source(i: number) {
   const part = parts[i % 3];
   const feature = features[Math.floor(i / 3) % features.length];
@@ -159,6 +157,48 @@ function source(i: number) {
   };
 }
 const files = Array.from({ length: 6300 }, (_, i) => source(i));
+const coverageFiles = files.map(({ path, part, feature }, i) => ({
+  path,
+  part,
+  feature,
+  repairs: i % 7 === 0 ? 1 : 0,
+  isNew: false,
+  counts: {
+    lines: changedLines[i] ?? counts(240, 190 - (i % parts.length) * 5),
+    branches: counts(32, 20 + (i % parts.length)),
+    methods: counts(7, 6),
+    changedLines: changedLines[i] ?? null,
+  },
+}));
+
+function summary(rows: typeof coverageFiles) {
+  const sum = (key: keyof (typeof coverageFiles)[number]['counts']) => {
+    let total = 0;
+    let covered = 0;
+    for (const row of rows) {
+      const value = row.counts[key];
+      if (!value) continue;
+      total += value.total;
+      covered += value.covered;
+    }
+    return counts(total, covered);
+  };
+  return {
+    totals: {
+      lines: sum('lines'),
+      branches: sum('branches'),
+      methods: sum('methods'),
+      changedLines: sum('changedLines'),
+    },
+    unmeasuredFiles: 0,
+    untestedFiles: rows.filter((row) => row.counts.lines.covered === 0).length,
+    below50Files: rows.filter((row) => row.counts.lines.open * 2 > row.counts.lines.total).length,
+    atLeast90Files: rows.filter((row) => row.counts.lines.open * 10 <= row.counts.lines.total)
+      .length,
+    pointsToTrouble: [],
+  };
+}
+
 function sample() {
   const partsData = parts.map((name, i) => {
     const rows = files.filter((f) => f.part === name);
@@ -178,18 +218,11 @@ function sample() {
       testMethods: 875,
       testLines: 185711,
     };
-    const coverageForPart = {
-      lines: { total: 511200, covered: 398000 - i * 9000 },
-      branches: { total: 77200, covered: 49000 + i * 500 },
-      methods: { total: 14322, covered: 12100 - i * 125 },
-      changedLines: changedLines[i],
-    };
     return {
       name,
-      commit: { ...commit, coverage: coverageForPart },
+      commit,
       base: {
         ...commit,
-        coverage: { changedLines: { total: 516, covered: i === 0 ? 516 : 258 } },
         productLines: commit.productLines - 3456,
         filesOver80Branches: commit.filesOver80Branches - 3,
         filesOver500Lines: commit.filesOver500Lines + 1,
@@ -211,20 +244,10 @@ function sample() {
       commit: i === 7 ? fixture.latest.commit : (24578 + i).toString(16).padStart(40, 'a'),
     }),
   );
-  const counts = (total: number, covered: number) => ({ total, covered });
-  const coverage = {
-    lines: counts(1533600, 1167000),
-    branches: counts(231600, 148500),
-    methods: counts(42966, 35925),
-    changedLines: changedLines.reduce((sum, file) =>
-      counts(sum.total + file.total, sum.covered + file.covered),
-    ),
-  };
   const latest = {
     ...fixture.latest,
     parts: partsData,
     trend,
-    coverage,
     fileCount: files.length,
     findingCount: 27,
     pointsToTrouble: [
@@ -233,6 +256,22 @@ function sample() {
       { metric: 'branches', score: 64 },
       { metric: 'branches-times-changes', score: 77 },
     ],
+  };
+  const coverage = {
+    ...recorded,
+    state: 'complete',
+    incompleteSuites: [],
+    measurementCommit: latest.commit,
+    coverageCommit: latest.commit,
+    baseCommit: latest.baseCommit,
+    baseLabel: latest.baseLabel,
+    summary: summary(coverageFiles),
+    parts: parts.map((name) => ({
+      name,
+      summary: summary(coverageFiles.filter((file) => file.part === name)),
+    })),
+    files: coverageFiles,
+    changedFiles: coverageFiles.filter((file) => file.counts.changedLines?.open),
   };
   const rings = parts.map((part, i) => ({
     part,
@@ -255,11 +294,11 @@ function sample() {
     isFixed: i > 22,
   }));
   items[26].path = 'src/Retired.cs';
-  return { latest, dependencies, items };
+  return { latest, dependencies, items, coverage };
 }
 
 async function serveQuality(page: Page, city = false) {
-  const { latest, dependencies, items } = sample();
+  const { latest, dependencies, items, coverage } = sample();
   await page.route(/\/code-quality\//, (route) => {
     const target = new URL(route.request().url());
     const pageSize = Number(target.searchParams.get('pageSize')) || 50;
@@ -268,7 +307,7 @@ async function serveQuality(page: Page, city = false) {
     const slice = files.slice(offset, offset + pageSize);
     switch (target.pathname.split('/').pop()) {
       case 'coverage':
-        return json(route, { measured: false, files: [] });
+        return json(route, coverage);
       case 'latest':
         return json(
           route,
@@ -330,15 +369,14 @@ async function serveQuality(page: Page, city = false) {
         );
         return json(route, {
           ...columns,
-          coverage: slice.map((_, j) => {
-            if (city)
-              return {
-                lines: { total: 100, covered: (offset + j) % 4 === 0 ? 93 : 54 },
-                branches: { total: 50, covered: 30 },
-              };
-            const measurement = changedLines[offset + j];
-            return measurement ? { changedLines: measurement } : null;
-          }),
+          ...(city
+            ? {
+                coverage: slice.map((_, j) => ({
+                  lines: counts(100, (offset + j) % 4 === 0 ? 93 : 54),
+                  branches: counts(50, 30),
+                })),
+              }
+            : {}),
           commit: latest.commit,
           total: files.length,
           page: index,
@@ -358,7 +396,7 @@ function collectErrors(page: Page) {
   return errors;
 }
 
-test('Coverage comparison and added files', async ({ page }) => {
+test('Recorded coverage and added files', async ({ page }) => {
   const errors = collectErrors(page);
   await serveQuality(page);
   await page.setViewportSize({ width: 1440, height: 950 });
@@ -370,7 +408,11 @@ test('Coverage comparison and added files', async ({ page }) => {
   await expect(files.first()).toContainText('100 %');
   await expect(files.nth(1)).toContainText('50 %');
   await expect(files.last()).toContainText('0 %');
-  await expect(panel.getByText('+9.88 pp better', { exact: true })).toBeVisible();
+  const changed = panel.getByRole('row', { name: /Coverage of changed lines/ });
+  await expect(changed.getByRole('cell').first()).toHaveText('76.55 %');
+  await expect(changed.getByRole('cell').nth(1)).toHaveText('0 %');
+  await expect(changed.getByRole('cell').nth(2)).toHaveText('50 %');
+  await expect(changed.getByRole('cell').nth(3)).toHaveText('100 %');
   for (const view of ['metrics', 'rules']) {
     if (view === 'rules') {
       await panel.getByRole('tab', { name: 'Rules' }).click();
@@ -518,6 +560,16 @@ for (const width of [1440, 390]) {
       await expect(panel.getByText('Loading file details…')).toHaveCount(0);
       if (view === 'metrics') {
         await expect(panel.getByText('1,260', { exact: true }).first()).toBeVisible();
+        await expect(
+          panel
+            .getByRole('region', { name: 'Test coverage' })
+            .getByText('346,456 open', { exact: true }),
+        ).toBeVisible();
+      }
+      if (view === 'rules') {
+        await expect(panel.getByTestId('quality-gate').filter({ hasText: '80 %' })).toContainText(
+          '76.55 %',
+        );
       }
       if (view === 'dependencies') {
         const cell = panel.getByTestId('dependency-cell').first();

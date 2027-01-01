@@ -47,6 +47,13 @@ public sealed class SpeechAudioTests
         => Assert.Null(SpeechAudio.Read("audio/wav", new SpeechAudio(24_000, 1, new byte[8]).ToWav()[..30]));
 
     [Fact]
+    public void A_recording_cut_before_its_declared_end_is_no_sound()
+    {
+        var wav = new SpeechAudio(24_000, 1, Tone(24_000, 0.5)).ToWav();
+        Assert.Null(SpeechAudio.Read("audio/wav", wav[..^24_000]));
+    }
+
+    [Fact]
     public void Loudness_has_twelve_values_per_second_from_silence_to_full_scale()
     {
         byte[] samples = [.. new byte[24_000], .. Tone(12_000, 1.0), .. Tone(2_000, 0.1)];
