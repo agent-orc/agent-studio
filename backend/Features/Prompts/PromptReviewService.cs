@@ -191,8 +191,11 @@ public sealed partial class PromptReviewService
     /// per <see cref="PipelineTypes.All"/> through <see cref="PipelineTypeSettings.ForType"/>
     /// - the same fallback every runtime consumer uses - so the list always
     /// matches what an agent would actually receive. Types that resolve to the
-    /// same text (an untyped file and a typed override with identical content,
-    /// or several types sharing the untyped file) collapse into one entry.
+    /// same text and the same recorded base-default revision (an untyped file
+    /// and a typed override with identical content and revision, or several
+    /// types sharing the untyped file) collapse into one entry; types that
+    /// share text but were saved against different default revisions stay
+    /// separate so each entry's drift status reflects only its own types.
     /// </summary>
     private IReadOnlyList<PromptProjectOverride> ReadProjectOverrides()
     {
@@ -215,8 +218,7 @@ public sealed partial class PromptReviewService
                 if (byType.Count == 0) continue;
 
                 foreach (var group in byType.GroupBy(
-                    entry => Normalize(entry.Value.Prompt!),
-                    StringComparer.Ordinal))
+                    entry => (Text: Normalize(entry.Value.Prompt!), Sha: entry.Value.PromptBaseDefaultSha)))
                 {
                     var types = group
                         .Select(entry => entry.Key)

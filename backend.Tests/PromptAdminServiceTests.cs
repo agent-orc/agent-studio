@@ -428,6 +428,44 @@ public sealed class PromptAdminServiceTests
         Assert.Equal(catalogItem.ProjectOverrideCount, catalogItem.ProjectOverrides.Count);
     }
 
+    [Fact]
+    public void Catalog_SameTextDifferentBaseRevisionKeepsDriftStatusPerType()
+    {
+        using var home = new PromptTestHome();
+        const string name = "review-aspect-code-quality.md";
+        home.WriteDefault(name, "Shipped v1");
+        var settings = home.CreateProjectSettings();
+        settings.SetPipelineStep("Alpha", PipelineTypes.Bug, "aspect-code-quality", new PipelineStepSetting
+        {
+            Prompt = "Shared text",
+            PromptBaseDefaultSha = RuntimePromptService.ContentSha("Shipped v1"),
+            PromptBaseDefaultContent = "Shipped v1",
+        });
+        home.WriteDefault(name, "Shipped v2");
+        settings.SetPipelineStep("Alpha", PipelineTypes.Feature, "aspect-code-quality", new PipelineStepSetting
+        {
+            Prompt = "Shared text",
+            PromptBaseDefaultSha = RuntimePromptService.ContentSha("Shipped v2"),
+            PromptBaseDefaultContent = "Shipped v2",
+        });
+
+        var admin = home.CreateAdminService(home.CreatePromptService(), settings);
+        var detail = admin.GetDetail(name);
+        Assert.NotNull(detail);
+
+        Assert.Equal(2, detail.ProjectOverrides.Count);
+        var bug = Assert.Single(detail.ProjectOverrides, o => o.PipelineTypes is [PipelineTypes.Bug]);
+        var feature = Assert.Single(detail.ProjectOverrides, o => o.PipelineTypes is [PipelineTypes.Feature]);
+        Assert.Equal("Shared text", bug.Content);
+        Assert.Equal("Shared text", feature.Content);
+        Assert.True(bug.DefaultChangedSinceOverride);
+        Assert.False(feature.DefaultChangedSinceOverride);
+
+        var catalogItem = Assert.Single(admin.GetCatalog().Items, i => i.Name == name);
+        Assert.Equal(2, catalogItem.ProjectOverrideCount);
+        Assert.Equal(catalogItem.ProjectOverrideCount, catalogItem.ProjectOverrides.Count);
+    }
+
     private sealed class PromptTestHome : IDisposable
     {
         private readonly string _root = Path.Combine(Path.GetTempPath(), $"prompt-admin-tests-{Guid.NewGuid():N}");
