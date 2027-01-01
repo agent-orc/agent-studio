@@ -709,10 +709,11 @@ public sealed partial class LeasePlacementEndpointsTests
     }
 
     [Fact]
-    public async Task A_busy_card_counts_only_coding_runs_that_have_finished_waiting()
+    public async Task Ready_and_busy_cards_count_only_coding_runs_that_have_finished_waiting()
     {
         SeedCodexTask("LP-X-1", 1);
         SeedCodexTask("LP-X-2", 2);
+        SeedCodexTask("LP-X-3", 3);
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
@@ -723,20 +724,29 @@ public sealed partial class LeasePlacementEndpointsTests
         Assert.Equal("LP-X-2", KeyOf(second));
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
         var review = ClaimCodexReview(authority, "LP-REVIEW-0", "test-host").ReviewAttempt!;
-        for (var index = 1; index < 6; index++)
+        var start = new AttemptWriteReference(review.AttemptId, review.LastFence, review.AuthorityEpoch, "aspects");
+        Assert.True(authority.RenewReview(start, "review-identity", 600, 2).Accepted);
+        for (var index = 1; index < 5; index++)
             ClaimCodexReview(authority, $"LP-REVIEW-{index}", "test-host");
 
         var wait = new Wire.RunCapacityWaitDto(Wire.RunCapacityWaitReasons.CodexSignInBusy, _hostClock!.GetUtcNow().UtcDateTime);
         await RenewAsync(http, first, wait);
         await RenewAsync(http, second, wait);
-        var status = (await BoardCardAsync(http, "LP-X-1"))["liveStatus"]!;
-        Assert.Contains("coding runs use 0 places and reviews use 6 places", (string?)status["queue"]!["reason"]);
+        await CheckCountsAsync("full", "coding runs use 0 places and reviews use 6 places");
 
         var write = new AttemptWriteReference(review.AttemptId, review.LastFence, review.AuthorityEpoch, "build");
         Assert.True(authority.RenewReview(write, "review-identity", 600, 0).Accepted);
         await RenewAsync(http, second, null);
-        status = (await BoardCardAsync(http, "LP-X-1"))["liveStatus"]!;
-        Assert.Contains("coding runs use 1 place and reviews use 5 places", (string?)status["queue"]!["reason"]);
+        // The waiting run still reserves the sixth place ahead of the Ready card.
+        await CheckCountsAsync("resumed", "coding runs use 1 place and reviews use 4 places");
+
+        async Task CheckCountsAsync(string claimId, string expected)
+        {
+            Assert.Equal(RClaimStatus.Empty, (await client.ClaimAsync(Claim(claimId), CancellationToken.None)).Status);
+            Assert.Contains(expected, (string?)(await TaskAsync(http, "LP-X-3"))["waitingReason"]);
+            var status = (await BoardCardAsync(http, "LP-X-1"))["liveStatus"]!;
+            Assert.Contains(expected, (string?)status["queue"]!["reason"]);
+        }
     }
 
     private static AttemptWriteResult ClaimCodexReview(AttemptAuthorityService authority, string key, string host)

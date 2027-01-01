@@ -2701,7 +2701,7 @@ public sealed partial class AttemptAuthorityService
                 => state == AttemptLifecycleState.Leased && lease is not null && lease.ExpiresAt > now;
             return _state.RunAttempts.Where(run => Active(run.State, run.Lease))
                 .Select(run => new HostSignInLease(run.TaskKey, run.Lease!.ExecutorId, run.Lease.HostId,
-                    run.Lease.AcquiredAt, run.Lease.SignInPool))
+                    run.Lease.AcquiredAt, run.Lease.SignInPool, WaitingForCapacity: run.Lease.CapacityWait is not null))
                 .Concat(_state.ReviewAttempts.Where(review => Active(review.State, review.Lease))
                     .Select(review => new HostSignInLease(review.TaskKey, review.Lease!.ExecutorId, review.Lease.HostId,
                         review.Lease.AcquiredAt, CliTypes.Codex, ReviewPlaces: ReviewCodexPlaces(review)))
