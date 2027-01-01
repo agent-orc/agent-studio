@@ -130,7 +130,7 @@
                     @for (file of top(); track file.path) {
                       <div class="line" data-testid="metric-file">
                         <code>{{ file.path }}</code
-                        ><b>{{ file.value | number: '1.0-2' }}{{ row.id === 'changedLines' ? ' %' : '' }}</b>
+                        ><b>{{ file.value | number: '1.0-2' }}{{ row.percent ? ' %' : '' }}</b>
                       </div>
                     } @empty {
                       No matching files.

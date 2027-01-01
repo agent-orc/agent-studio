@@ -9,6 +9,17 @@ interface Count {
   total: number;
 }
 export type Coverage = Partial<Record<'lines' | 'branches' | 'methods' | 'changedLines', Count>>;
+interface CoverageSummary {
+  totals: Coverage;
+}
+export interface ProjectCoverage {
+  measured: boolean;
+  measurementCommit: string | null;
+  coverageCommit: string | null;
+  summary: CoverageSummary | null;
+  parts: { name: string; summary: CoverageSummary }[];
+  files: { path: string; counts: Coverage | null }[];
+}
 export interface Snapshot {
   productFiles: number;
   productLines: number;
@@ -175,7 +186,6 @@ function unpack(page: Columns): SourceFile[] {
     uses: page.uses[i],
     usedByCount: page.usedByCount[i],
     directTestCount: page.directTestCount[i],
-    coverage: page.coverage?.[i],
   }));
 }
 
