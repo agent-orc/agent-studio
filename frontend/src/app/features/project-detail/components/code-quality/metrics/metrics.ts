@@ -100,16 +100,28 @@ export class MetricsComponent {
   readonly topics = topics;
   readonly filters = ['Important', ...groups.slice(2).map((g) => g.name), 'All'];
   readonly count = catalog.length;
-  readonly parts = computed(() =>
-    this.data().parts.filter(
+  readonly parts = computed(() => {
+    const testsByPart = new Map<string, number>();
+    for (const file of this.files() ?? []) {
+      if (!file.isTestFile) continue;
+      const name = partLabel(file.part);
+      testsByPart.set(name, (testsByPart.get(name) ?? 0) + 1);
+    }
+    // Keep the snapshot counts while file details load or only product files are available.
+    const parts = this.data().parts.map((part) => {
+      const testFiles = testsByPart.get(part.name) ?? 0;
+      if (!testsByPart.size || testFiles === part.commit.testFiles) return part;
+      return { ...part, commit: { ...part.commit, testFiles } };
+    });
+    return parts.filter(
       (p) =>
         p.commit.productFiles ||
         p.commit.testFiles ||
         p.commit.templateAndStyleLines ||
         p.base?.productFiles ||
         p.base?.testFiles,
-    ),
-  );
+    );
+  });
   readonly current = computed(() => this.files()?.filter((f) => !f.isTestFile));
   readonly rows = computed(() => {
     const parts = this.parts();
@@ -132,9 +144,7 @@ export class MetricsComponent {
         parts.length > 1 &&
         (metric.field === 'medianLinesPerMethod' ||
           (metric.field === 'medianLinesPerFile' && !this.current()));
-      const value = unavailableMedian
-        ? null
-        : read(metric, snapshot, metric.id === 'testFiles' ? this.files() : this.current());
+      const value = unavailableMedian ? null : read(metric, snapshot, this.current());
       const previous =
         base && (parts.length === 1 || !metric.id.startsWith('median')) ? read(metric, base) : null;
       const available =

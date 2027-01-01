@@ -6,6 +6,50 @@ import { MetricsComponent } from './metrics';
 describe('Metrics', () => {
   afterEach(() => TestBed.resetTestingModule());
 
+  it('counts test files by part without including them in product metrics', () => {
+    const component = TestBed.createComponent(MetricsComponent);
+    const snapshot = fixture.latest.parts[0].commit;
+    const commit = { ...snapshot, testFiles: 0 };
+    const parts = ['Backend', 'Web client', 'Runner'].map((name) => ({
+      name,
+      commit: name === 'Web client' ? { ...commit, productFiles: 0 } : commit,
+      base: snapshot,
+    }));
+    component.componentRef.setInput('data', { ...fixture.latest, parts });
+    component.componentRef.setInput('project', 'North Wind');
+    component.componentRef.setInput('route', { ...address(), group: 'All', metric: 'testFiles' });
+    component.detectChanges();
+    const host: HTMLElement = component.nativeElement;
+    const row = () => host.querySelector('[data-testid="metric-testFiles"]')!.closest('tr')!;
+    const count = (name: string) =>
+      row().querySelector(`[data-column="${name}"]`)?.textContent?.trim();
+    const initialRow = row();
+    expect(count('North Wind')).toBe('0');
+    expect(count('Backend')).toBe('0');
+
+    component.componentRef.setInput(
+      'files',
+      [
+        { part: 'backend', path: 'Service.cs', isTestFile: false, lines: 500, changes: 10 },
+        { part: 'backend', path: 'First.cs', isTestFile: true, lines: 20, changes: 10 },
+        { part: 'backend', path: 'Second.cs', isTestFile: true, lines: 0 },
+        { part: 'web-client', path: 'client.spec.ts', isTestFile: true, lines: 30 },
+      ].map((file) => ({ ...file, uses: [] })),
+    );
+    component.detectChanges();
+    expect(row()).toBe(initialRow);
+    expect(count('Backend')).toBe('2');
+    expect(count('Web client')).toBe('1');
+    expect(count('Runner')).toBe('0');
+    expect(count('North Wind')).toBe('3');
+    expect(count('Since Deploy 100')).toBe('0 unchanged');
+    expect(host.querySelector('[data-testid="metric-file"]')?.textContent).toContain(
+      'client.spec.ts',
+    );
+    const changes = host.querySelector('[data-testid="metric-changes"]')!.closest('tr')!;
+    expect(changes.querySelector('[data-column="Backend"]')?.textContent?.trim()).toBe('1');
+  });
+
   it('compares weighted coverage across all parts and skips incomplete base measurements', () => {
     const component = TestBed.createComponent(MetricsComponent);
     const snapshot = fixture.latest.parts[0].commit;
