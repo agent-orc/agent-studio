@@ -6,29 +6,30 @@ internal static class CodeQualityRecheck
 {
     internal static async Task<(ReviewVerdictDto Verdict, CommandExecution Execution)> CompleteAsync(
         IReviewAgentCommandRunner agent, ReviewCommandDto finder, CommandExecution execution, ReviewVerdictDto verdict,
-        IReadOnlyList<ReviewFindingMaterial> material, CancellationToken ct)
+        IReadOnlyList<ReviewFindingMaterial> material, Func<string, CancellationToken, Task<string?>> read, CancellationToken ct)
     {
         if (material.Count == 0 || !CodeQualityReviewPolicy.IsCodeQuality(finder.Aspect)
             || !execution.Process.Success || verdict.Classification == ReviewCommandVerdictPolicy.UnparseableClassification)
             return (verdict, execution);
 
         var answers = new List<ReviewFindingRecheck>();
-        var missing = new List<ReviewFindingMaterial>();
+        var missing = new List<ReviewFindingClaim>();
         foreach (var item in material)
         {
             var answer = Answer(verdict, item);
-            if (answer is null) missing.Add(item);
+            if (answer is null) missing.Add(item.Claim);
             else answers.Add(answer);
         }
 
         if (missing.Count > 0)
         {
-            var prompt = "Return only the requested recheck lines. No aspect verdict, new findings or edits.\n"
-                + ReviewFindingMaterial.Prompt(missing);
+            const string instructions = "Return only the requested recheck lines. No aspect verdict, new findings or edits.\n";
+            var retryMaterial = await ReviewFindingMaterial.BuildAsync(missing, read, ct,
+                ReviewAspectInputBudget.MaximumRecheckCharacters - instructions.Length);
             var retry = finder with
             {
                 StepId = finder.StepId + "-recheck",
-                Prompt = prompt,
+                Prompt = instructions + ReviewFindingMaterial.Prompt(retryMaterial),
                 ImplementationSkillBlockLength = 0,
             };
             var reply = await agent.RunAsync(retry, ct);
@@ -41,7 +42,7 @@ internal static class CodeQualityRecheck
             var output = reply.Process.Success && reply.Signal is null && reply.CheckoutReadFailure is null
                 ? reply.Process.StdOut : "";
             var extra = ReviewFindingIdentity.ReadReply(new(finder.Aspect, "pass", "", ""), output);
-            foreach (var item in missing)
+            foreach (var item in retryMaterial)
                 answers.Add(Answer(extra, item) ?? new ReviewFindingRecheck(item.Claim.Id!, "not-rechecked")
                 {
                     Reason = item.Reason ?? "No model answer",

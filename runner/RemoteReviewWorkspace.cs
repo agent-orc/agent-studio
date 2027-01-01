@@ -1590,7 +1590,8 @@ public sealed partial class RemoteReviewWorkspace
                 && ReviewCommandKinds.IsAgent(command.ExecutionKind) && execution.Process.Success)
             {
                 (qualityResult, execution) = await CodeQualityRecheck.CompleteAsync(
-                    _agentCommands, command, execution, ParseVerdict(command, execution.Process), recheckMaterial, ct);
+                    _agentCommands, command, execution, ParseVerdict(command, execution.Process),
+                    recheckMaterial, DeliveredFileAsync, ct);
             }
             commands.Add(await AddCommandEvidenceAsync(
                 command.StepId,
