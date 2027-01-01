@@ -361,7 +361,7 @@ public sealed class OperatorKillSwitchIntegrationTests(ITestOutputHelper output)
         }));
         File.WriteAllText(Path.Combine(card, "prompt.md"), "Fixture card.");
         var operationsHandler = _operations.GetTestServer().CreateHandler();
-        var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+        var factory = new TestHostFactory { SharedStateRoot = Path.Combine(_workspace, "state") }.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>

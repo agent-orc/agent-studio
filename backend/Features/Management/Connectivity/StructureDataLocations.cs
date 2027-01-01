@@ -21,6 +21,7 @@ public sealed record StructureDataLocationSpec(string Role, string Label, string
 public sealed partial class StructureDataLocationService(IConfiguration configuration, ProjectRegistry projects,
     TimeProvider clock, ILogger<StructureDataLocationService> logger)
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     public const string EdgeCertificatesKey = "Structure:EdgeCertificatesPath";
     public static readonly TimeSpan MeasureInterval = TimeSpan.FromMinutes(15);
     public static readonly TimeSpan DescribeInterval = TimeSpan.FromMinutes(1);
@@ -85,7 +86,7 @@ public sealed partial class StructureDataLocationService(IConfiguration configur
         string[] state = [];
         try
         {
-            var local = LocalStateRoot.Resolve();
+            var local = _localState.Resolve();
             state = new[] { "agent-taskboard", "agentstudio", "agent-studio", "AgentStudio" }
                 .Select(folder => Path.GetFullPath(Path.Combine(local, folder))).Where(Directory.Exists)
                 .Distinct(StringComparer.Ordinal).ToArray();

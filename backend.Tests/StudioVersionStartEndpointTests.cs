@@ -332,7 +332,7 @@ public sealed partial class StudioVersionStartEndpointTests : IDisposable
     {
         var watch = Path.Combine(_root, "projects", "demo");
         Directory.CreateDirectory(watch);
-        return new TestHostFactory().WithWebHostBuilder(builder =>
+        return new TestHostFactory { SharedStateRoot = Path.Combine(_root, "state") }.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>

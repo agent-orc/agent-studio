@@ -29,6 +29,7 @@ namespace AgentStudio.AdHoc;
 /// </summary>
 public sealed class AdHocUsageRecorder
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     public const string LogFileName = "adhoc-usage.jsonl";
 
     private static readonly JsonSerializerOptions WriteOpts = new()
@@ -70,7 +71,7 @@ public sealed class AdHocUsageRecorder
             if (!string.IsNullOrWhiteSpace(taskRepo))
                 return Path.Combine(taskRepo, LogFileName);
 
-            return LocalStateRoot.Combine("agent-taskboard", LogFileName);
+            return _localState.Combine("agent-taskboard", LogFileName);
         }
     }
 

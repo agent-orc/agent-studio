@@ -16,6 +16,7 @@ namespace AgentStudio.Prompts;
 /// </summary>
 public sealed partial class RuntimePromptService
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     public const string RunnerFreshStart = "runner-fresh-start.md";
     public const string RunnerResumeInterrupted = "runner-resume-interrupted.md";
     public const string RunnerResumeRestart = "runner-resume-restart.md";
@@ -391,7 +392,7 @@ public sealed partial class RuntimePromptService
             if (!string.IsNullOrWhiteSpace(taskRepo))
                 return Path.Combine(taskRepo, ".metadata", "prompt-overrides");
 
-            return LocalStateRoot.Combine("agent-taskboard", "prompt-overrides");
+            return _localState.Combine("agent-taskboard", "prompt-overrides");
         }
     }
 

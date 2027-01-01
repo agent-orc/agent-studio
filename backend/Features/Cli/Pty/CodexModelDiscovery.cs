@@ -11,6 +11,7 @@ namespace AgentStudio.Cli;
 /// </summary>
 public sealed class CodexModelDiscovery
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     /// <summary>Label used in the "not offered by the installed ..." note.</summary>
     private const string CliLabel = "codex-cli";
 
@@ -39,7 +40,7 @@ public sealed class CodexModelDiscovery
     {
         get
         {
-            var dir = LocalStateRoot.Combine("agent-taskboard");
+            var dir = _localState.Combine("agent-taskboard");
             Directory.CreateDirectory(dir);
             // v2: entries written by this version carry the CLI-reported
             // reasoning ladder. A v1 file cannot be told apart from one whose
