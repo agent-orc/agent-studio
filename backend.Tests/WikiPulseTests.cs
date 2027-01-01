@@ -265,6 +265,33 @@ public class WikiPulseTests : IDisposable
     }
 
     [Fact]
+    public void GetWikiPulse_DeadLinkCheck_FlagsALinkThatEscapesTheDocsRoot()
+    {
+        var repoRoot = Path.Combine(_tempDir, "escape-repo");
+        var docsDir = Path.Combine(repoRoot, "docs");
+        Directory.CreateDirectory(docsDir);
+        // A sibling folder merely *prefixed* by "docs" - not the wiki root
+        // itself. A link resolving into it must not be treated as "inside
+        // docs/" by a boundary check that only compares string prefixes
+        // without a trailing separator.
+        var siblingDir = Path.Combine(repoRoot, "docs-outside");
+        Directory.CreateDirectory(siblingDir);
+        File.WriteAllText(Path.Combine(siblingDir, "secret.md"), "# Secret\n");
+        File.WriteAllText(Path.Combine(docsDir, "page.md"),
+            "# Page\n\n[Escape](../docs-outside/secret.md)\n");
+
+        var docs = BuildDocsService(("Escape", repoRoot));
+        var git = BuildGitService(("Escape", repoRoot));
+
+        var pulse = docs.GetWikiPulse("Escape", git);
+
+        Assert.NotNull(pulse);
+        Assert.True(pulse!.Warnings.Available);
+        Assert.Contains(pulse.Warnings.Items,
+            w => w.Kind == "dead-link" && w.Detail == "../docs-outside/secret.md");
+    }
+
+    [Fact]
     public void GetWikiTree_HasNoPinnedFolder_SiblingsSortByPrefixAndName()
     {
         var projectRoot = Path.Combine(_tempDir, "tree-no-pin");
