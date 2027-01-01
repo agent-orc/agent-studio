@@ -24,6 +24,7 @@ public sealed class OrchestratorConfigService
     private readonly IHostEnvironment _env;
     private readonly ILogger<OrchestratorConfigService> _logger;
     private static readonly object FileLock = new();
+    private static readonly JsonNodeOptions NodeOptions = new() { PropertyNameCaseInsensitive = true };
 
     public OrchestratorConfigService(
         IConfiguration configuration,
@@ -81,7 +82,7 @@ public sealed class OrchestratorConfigService
                 var text = File.ReadAllText(path);
                 root = string.IsNullOrWhiteSpace(text)
                     ? new JsonObject()
-                    : (JsonNode.Parse(text) as JsonObject ?? new JsonObject());
+                    : (JsonNode.Parse(text, NodeOptions) as JsonObject ?? new JsonObject());
             }
             else
             {
@@ -141,7 +142,7 @@ public sealed class OrchestratorConfigService
         if (!File.Exists(path)) return null;
         try
         {
-            var root = JsonNode.Parse(File.ReadAllText(path)) as JsonObject;
+            var root = JsonNode.Parse(File.ReadAllText(path), NodeOptions) as JsonObject;
             if (root == null) return null;
             JsonNode? cursor = root;
             foreach (var segment in key.Split(':'))
@@ -185,9 +186,9 @@ public sealed class OrchestratorConfigService
                     throw new ArgumentException($"Key '{def.Key}' expects a boolean.");
                 return JsonValue.Create(value.GetBoolean());
             case "int":
-                if (value.ValueKind != JsonValueKind.Number)
+                if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var number))
                     throw new ArgumentException($"Key '{def.Key}' expects an integer.");
-                return JsonValue.Create(value.GetInt32());
+                return JsonValue.Create(number);
             case "enum":
                 if (value.ValueKind != JsonValueKind.String)
                     throw new ArgumentException($"Key '{def.Key}' expects a string.");

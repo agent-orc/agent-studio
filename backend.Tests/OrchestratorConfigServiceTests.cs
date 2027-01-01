@@ -122,6 +122,40 @@ public class OrchestratorConfigServiceTests : IDisposable
     }
 
     [Fact]
+    public void ApplyOverrides_UpdatesExistingKeysWithDifferentCasingAcrossRestart()
+    {
+        const string key = "Supervisor:MetaCycleEnabled";
+        var path = Path.Combine(_contentRoot, "appsettings.Local.json");
+        File.WriteAllText(path, """{"supervisor":{"metacycleenabled":true,"Other":42}}""");
+        var config = new ConfigurationBuilder().AddJsonFile(path).Build();
+        var service = new OrchestratorConfigService(config, new TestHostEnvironment(_contentRoot),
+            NullLogger<OrchestratorConfigService>.Instance);
+
+        service.ApplyOverrides(new Dictionary<string, JsonElement> { [key] = ParseElem("false") });
+
+        Assert.False(config.GetValue<bool>(key));
+        var restarted = new ConfigurationBuilder().AddJsonFile(path).Build();
+        Assert.Equal(false, restarted.GetValue<bool?>(key));
+        Assert.Equal(42, restarted.GetValue<int>("Supervisor:Other"));
+    }
+
+    [Theory]
+    [InlineData("1.5")]
+    [InlineData("2147483648")]
+    public void ApplyOverrides_RejectsInvalidIntegersBeforeWriting(string number)
+    {
+        var service = Build();
+        var values = new Dictionary<string, JsonElement>
+        {
+            ["Supervisor:MetaCycleEnabled"] = ParseElem("true"),
+            ["Supervisor:AutoInterventionRateLimit"] = ParseElem(number)
+        };
+
+        Assert.Throws<ArgumentException>(() => service.ApplyOverrides(values));
+        Assert.False(File.Exists(service.OverrideFilePath));
+    }
+
+    [Fact]
     public void ApplyOverrides_RejectsUnknownKey()
     {
         var svc = Build();
