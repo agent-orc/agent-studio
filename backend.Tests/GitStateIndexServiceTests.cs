@@ -330,7 +330,9 @@ public sealed class GitStateIndexServiceTests(ITestOutputHelper output) : IDispo
         await service.StartAsync(CancellationToken.None);
         try
         {
-            await WaitUntilAsync(() => service.IsRunning("proj"));
+            // Running is set before MarkRefreshing. The gated builder starts
+            // after that cache update and holds the run open for both reads.
+            await WaitUntilAsync(() => Volatile.Read(ref builder.Calls) >= 1);
 
             // The run is in flight: reads must still return the prior
             // snapshot (never block, never spawn Git), but freshness reports
@@ -346,6 +348,7 @@ public sealed class GitStateIndexServiceTests(ITestOutputHelper output) : IDispo
         }
         finally
         {
+            gate.TrySetResult(true);
             await service.StopAsync(CancellationToken.None);
         }
     }
