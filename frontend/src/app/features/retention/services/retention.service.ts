@@ -1,6 +1,6 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
-import { tap } from 'rxjs';
+import { filter, Subject, takeUntil, tap } from 'rxjs';
 import type {
   RetentionApplyResult,
   RetentionArchiveManifest,
@@ -17,6 +17,7 @@ const RETENTION = '/api/v1/management/retention';
 @Injectable({ providedIn: 'root' })
 export class RetentionService {
   private readonly http = inject(HttpClient);
+  private readonly restoreSucceeded = new Subject<string>();
   readonly restoredTaskId = signal<string | null>(null);
 
   getWorkspacePolicy() {
@@ -69,9 +70,11 @@ export class RetentionService {
   }
 
   getManifest(taskId: string) {
+    // Navigation can recreate the notice while another instance is restoring this task.
+    const restored = this.restoreSucceeded.pipe(filter(id => id === taskId));
     return this.http.get<RetentionArchiveManifest>(
       `${RETENTION}/archive/${encodeURIComponent(taskId)}`,
-    );
+    ).pipe(takeUntil(restored));
   }
 
   restoreTask(taskId: string) {
@@ -79,7 +82,10 @@ export class RetentionService {
       `${RETENTION}/archive/${encodeURIComponent(taskId)}/restore`,
       {},
     ).pipe(tap(result => {
-      if (result.restored) this.restoredTaskId.set(taskId);
+      if (result.restored) {
+        this.restoreSucceeded.next(taskId);
+        this.restoredTaskId.set(taskId);
+      }
     }));
   }
 

@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output, si
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { catchError, distinctUntilChanged, forkJoin, from, map, mergeMap, of, scan, startWith, switchMap, type ObservedValueOf } from 'rxjs';
+import { catchError, distinctUntilChanged, forkJoin, from, interval, map, mergeMap, of, scan, startWith, switchMap, type ObservedValueOf } from 'rxjs';
 import { openDecisionCards } from '../../../models/decision-card-presentation';
 import type { ProjectEnvironments } from '../../../models/project-overview.model';
 import { isTerminalTaskState, TaskState, type RegistryWorkspaceListItem } from '../../../models/task.model';
@@ -43,12 +43,17 @@ export class WorkProjectsComponent {
   protected readonly recentDays = RECENT_COMPLETED_DAYS;
   private readonly expanded = signal<ReadonlySet<string>>(new Set());
 
-  private readonly all = computed(() => projectWorkTable(
-    this.scope.grouped(),
-    this.lookup.allProjects().filter(project => !project.archived && this.scope.includes(project.displayName))
-      .map(project => project.displayName),
-    Date.now(),
-  ));
+  private readonly minute = toSignal(interval(60_000));
+  private readonly all = computed(() => {
+    // Age the window on idle boards and use the event time between ticks.
+    this.minute();
+    return projectWorkTable(
+      this.scope.grouped(),
+      this.lookup.allProjects().filter(project => !project.archived && this.scope.includes(project.displayName))
+        .map(project => project.displayName),
+      Date.now(),
+    );
+  });
   protected readonly projectCount = computed(() => this.all().rows.length);
   protected readonly openCount = computed(() => this.all().totals.open);
   protected readonly completedCount = computed(() => this.all().totals.completedRecent);
