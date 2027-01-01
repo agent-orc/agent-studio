@@ -43,6 +43,8 @@ public sealed record TeamMemberOccurrenceReceipt(
     public string? DescriptorDigest { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<StudioDecisionSource>? HistoryReadSources { get; init; }
+    [JsonIgnore]
+    internal int ToolUseReads => HistoryReadSources?.Count(source => source.Kind == TeamMemberToolUseDigest.Source) ?? 0;
     public string? Model { get; init; }
     public string? ActualModel { get; init; }
     public string? CliType { get; init; }
@@ -791,16 +793,19 @@ public sealed partial class TeamMemberSchedulingService
         }
     }
 
-    internal bool RecordHistorySource(string workspaceId, string key, string claimToken, StudioDecisionSource source, DateTime now)
+    internal bool RecordReadSource(string workspaceId, string key, string claimToken, StudioDecisionSource source, DateTime now)
     {
         lock (_gate)
         {
             var state = Load(workspaceId);
             var current = state.Receipts.SingleOrDefault(r => r.Key == key);
-            if (current?.State != TeamMemberOccurrenceStates.Claimed || current.ClaimToken != claimToken)
+            if (current is null || !IsActiveClaim(current, now) || current.ClaimToken != claimToken)
                 return false;
             var sources = current.HistoryReadSources ?? [];
-            if (sources.Contains(source)) return true;
+            var toolUse = source.Kind == TeamMemberToolUseDigest.Source;
+            // A repeated read still uses a turn, even when both result digests are identical.
+            if (toolUse && current.ToolUseReads >= TeamMemberToolUseOperation.MaxReads) return false;
+            if (!toolUse && sources.Contains(source)) return true;
             state = AppendRunEvent(state, current, "context-read", now, readSources: [source]);
             Save(workspaceId, state with
             {

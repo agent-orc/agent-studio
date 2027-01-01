@@ -165,6 +165,8 @@ public static class TeamMemberAutonomy
         if (descriptor.Id == QuotaStewardRole.Id)
             return descriptor.Operations.Where(op => allowed.Contains(op)
                 || op == QuotaStewardRole.Apply && autonomy != Observe).ToList();
+        if (descriptor.Id == InstallationMeasurements.OperationsRole)
+            return descriptor.Operations.Where(op => allowed.Contains(op) || op == OperatorOperationIds.ToolUseRead).ToList();
         return descriptor.Operations.Where(allowed.Contains).ToList();
     }
 }
@@ -276,6 +278,7 @@ public static partial class TeamMemberDescriptorValidator
               && d.Operations.All(op => TeamMemberAutonomy.AllOperations.Contains(op)
                   || (d.Id == CardStewardRole.Id && op == CardStewardRole.Object)
                   || (d.Id == SteeringPolicy.Id && SteeringPolicy.Operations.Contains(op))
+                  || (d.Id == InstallationMeasurements.OperationsRole && op == OperatorOperationIds.ToolUseRead)
                   || (d.Id == ReleaseManagerRole.Id && (op == ReleaseManagerRole.StartDeploy || op == OperatorOperationIds.DeployRecord))
                   || (d.Id == QuotaStewardRole.Id && QuotaStewardRole.Operations.Contains(op))
                   || (d.Kind == TeamMemberKinds.Dispatcher && AgentStudio.Dispatch.DispatcherCapabilities.Operations.Contains(op))), "operations must be distinct catalogued team member operations.");

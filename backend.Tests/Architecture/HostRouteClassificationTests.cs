@@ -75,6 +75,7 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("POST", "/api/runner/team-members/claim", Monolith.RunnerScope),
         new("POST", "/api/runner/team-members/complete", Monolith.RunnerScope),
         new("POST", "/api/runner/team-members/history", Monolith.RunnerScope),
+        new("POST", "/api/runner/team-members/tool-use", Monolith.RunnerScope),
         new("GET", "/api/runner/post-merge/projects/{}", Monolith.RunnerScope),
         new("GET", "/api/runner/post-merge/projects", Monolith.RunnerScope),
         new("POST", "/api/runner/post-merge/projects/{}/claim", Monolith.RunnerScope),
