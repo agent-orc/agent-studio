@@ -173,7 +173,7 @@ public sealed class StudioBackupService
             if (target is null) return record;
             var catalog = new BackupCatalog(options.Directory);
             var current = catalog.Find(record.Id);
-            if (current is null || UploadForTarget(current, target.Kind, target.Description)?.State == "uploaded")
+            if (current is null || UploadForTarget(current, target.Description)?.State == "uploaded")
                 return current ?? record;
             return await UploadOneLockedAsync(catalog, current, target, trigger, cancellationToken).ConfigureAwait(false);
         }
@@ -195,7 +195,7 @@ public sealed class StudioBackupService
     }
 
     internal int CountPendingUploads(BackupOffHostOverview target)
-        => List().Count(record => UploadForTarget(record, target.Kind, target.Target)?.State != "uploaded");
+        => List().Count(record => UploadForTarget(record, target.Target)?.State != "uploaded");
 
     /// <summary>Keeps the newest local archives and, if needed, one extra restore-verified archive.</summary>
     public BackupRetentionResult ApplyRetention(int? keep, bool dryRun, string trigger)
@@ -301,14 +301,14 @@ public sealed class StudioBackupService
         var newestGood = NewestGood(records);
         var targetKind = target?.Kind ?? options.Target.Kind;
         var targetDescription = target?.Description;
-        var lastGood = newestGood is null ? null : Item(newestGood, targetKind, targetDescription);
+        var lastGood = newestGood is null ? null : Item(newestGood, targetDescription);
         double? ageHours = newestGood is null ? null
             : Math.Round((now - BackupSchedulePolicy.Parse(newestGood.CreatedAt)).TotalHours, 2);
         var stale = options.Configured && (newestGood is null
             ? state.LastRun is not null
             : now - BackupSchedulePolicy.Parse(newestGood.CreatedAt) > options.StaleAfter);
-        var lastUploaded = records.FirstOrDefault(record => UploadForTarget(record, targetKind, targetDescription)?.State == "uploaded");
-        var newestUpload = UploadForTarget(newestGood, targetKind, targetDescription);
+        var lastUploaded = records.FirstOrDefault(record => UploadForTarget(record, targetDescription)?.State == "uploaded");
+        var newestUpload = UploadForTarget(newestGood, targetDescription);
         var offHostState = target is null ? targetProblem is null ? "not-configured" : "invalid"
             : newestGood is null ? "idle"
             : newestUpload?.State switch
@@ -411,7 +411,7 @@ public sealed class StudioBackupService
             BackupSchedulePolicy.NextBackupAt(options, state, records.FirstOrDefault()) is { } next
                 ? (next < now ? now : next).ToString("O") : null,
             lastGood, ageHours, stale, state.LastRun, verification, offHost, warnings,
-            records.Take(20).Select(record => Item(record, targetKind, targetDescription)).ToArray(),
+            records.Take(20).Select(record => Item(record, targetDescription)).ToArray(),
             now.ToString("O"), lastRestore, operationsRecovery);
     }
 
@@ -655,7 +655,7 @@ public sealed class StudioBackupService
         var uploaded = 0;
         foreach (var record in catalog.List())
         {
-            var upload = UploadForTarget(record, target.Kind, target.Description);
+            var upload = UploadForTarget(record, target.Description);
             if (upload?.State == "uploaded") continue;
             if (!force && !BackupSchedulePolicy.UploadDue(_clock.GetUtcNow(), upload)) continue;
             var result = await UploadOneLockedAsync(catalog, record, target, trigger, cancellationToken).ConfigureAwait(false);
@@ -664,8 +664,8 @@ public sealed class StudioBackupService
         return uploaded;
     }
 
-    private static BackupUploadRecord? UploadForTarget(BackupRecord? record, string kind, string? description)
-        => kind == "rclone" && record?.Upload?.Target != description ? null : record?.Upload;
+    private static BackupUploadRecord? UploadForTarget(BackupRecord? record, string? description)
+        => description is not null && record?.Upload?.Target != description ? null : record?.Upload;
 
     private async Task SaveUploadAsync(BackupCatalog catalog, string id, BackupUploadRecord upload,
         CancellationToken cancellationToken)
@@ -682,7 +682,7 @@ public sealed class StudioBackupService
         IBackupTarget target, string trigger, CancellationToken cancellationToken)
     {
         var attempt = _clock.GetUtcNow().ToString("O");
-        var attempts = (UploadForTarget(record, target.Kind, target.Description)?.Attempts ?? 0) + 1;
+        var attempts = (UploadForTarget(record, target.Description)?.Attempts ?? 0) + 1;
         try
         {
             await target.UploadArchiveAsync(catalog.ArchivePath(record.Id), catalog.ChecksumPath(record.Id),
@@ -802,10 +802,10 @@ public sealed class StudioBackupService
             : $"The newest backup left out {unreadable.Count} files it could not read: {names}{more}.";
     }
 
-    private static BackupOverviewItem Item(BackupRecord record, string kind, string? description) => new(
+    private static BackupOverviewItem Item(BackupRecord record, string? description) => new(
         record.Id, record.CreatedAt, record.SizeBytes, record.Sha256, record.FileCount,
         record.Verification?.Outcome ?? "unverified",
-        UploadForTarget(record, kind, description)?.State ?? (kind == "rclone" && description is not null ? "pending" : "not-configured"),
+        UploadForTarget(record, description)?.State ?? (description is not null ? "pending" : "not-configured"),
         record.Consistency.Unsettled.Count);
 
     private static string StudioVersion()
