@@ -38,25 +38,29 @@ public sealed partial class ToolUseDigestStore
 
     // The intent precedes the digest. A torn append has no matching row. If publication succeeded
     // before interruption, the journal's evaluation key makes the retry a no-op.
-    private List<ToolUseOutlierEvent> RecoverPending(bool allowDeferral = false)
+    private List<ToolUseOutlierEvent> RecoverPending(Func<DateTime, bool> canDefer)
     {
         if (!File.Exists(PendingPath)) return [];
         var pending = JsonSerializer.Deserialize<Pending>(File.ReadAllText(PendingPath), Json)
             ?? throw new InvalidDataException("Missing tool-use evaluation.");
         var events = pending.Deferred ?? [];
         events.AddRange(Evaluate(pending));
-        try
+        var deferred = new List<ToolUseOutlierEvent>();
+        foreach (var day in events.GroupBy(row => row.At.Date).OrderBy(group => group.Key))
         {
-            Publish(events);
+            try
+            {
+                PublishDay(day.Key, day);
+            }
+            catch (Exception ex) when (IsPublicationFailure(ex) && canDefer(day.Key))
+            {
+                SilentCatch.Warn(ex, "ToolUseDigestStore: retaining unpublished crossings for retry.");
+                deferred.AddRange(day);
+            }
         }
-        catch (Exception ex) when (allowDeferral && IsPublicationFailure(ex))
-        {
-            // The old intent stays durable until the next atomic intent includes its frozen sample.
-            SilentCatch.Warn(ex, "ToolUseDigestStore: retaining unpublished crossings for retry.");
-            return events;
-        }
-        File.Delete(PendingPath);
-        return [];
+        // Keep the original intent until all days publish or the next append carries the failures forward.
+        if (deferred.Count == 0) File.Delete(PendingPath);
+        return deferred;
     }
 
     private static bool IsPublicationFailure(Exception ex) =>
@@ -82,17 +86,14 @@ public sealed partial class ToolUseDigestStore
             attempts.Count, calibration)).ToList();
     }
 
-    private void Publish(IEnumerable<ToolUseOutlierEvent> crossings)
+    private void PublishDay(DateTime day, IEnumerable<ToolUseOutlierEvent> crossings)
     {
-        foreach (var day in crossings.GroupBy(row => row.At.Date).OrderBy(group => group.Key))
-        {
-            // An attempt can be evaluated on either UTC day touched by its 24-hour window.
-            var events = ReadDay(day.Key);
-            var published = events.Concat(ReadDay(day.Key.AddDays(-1))).Select(row => row.Ref).ToHashSet();
-            var before = events.Count;
-            events.AddRange(day.Where(row => !published.Contains(row.Ref)));
-            if (events.Count > before) _writer.WriteJson(DayPath(day.Key), events, Json);
-        }
+        // An attempt can be evaluated on either UTC day touched by its 24-hour window.
+        var events = ReadDay(day);
+        var published = events.Concat(ReadDay(day.AddDays(-1))).Select(row => row.Ref).ToHashSet();
+        var before = events.Count;
+        events.AddRange(crossings.Where(row => !published.Contains(row.Ref)));
+        if (events.Count > before) _writer.WriteJson(DayPath(day), events, Json);
     }
 
     private List<ToolUseOutlierEvent> ReadDay(DateTime day)
@@ -106,7 +107,8 @@ public sealed partial class ToolUseDigestStore
     {
         lock (_writeGate)
         {
-            RecoverPending();
+            // A failed publication on a requested day would make the result incomplete.
+            RecoverPending(day => day < since.Date || day > until.Date);
             var events = new List<ToolUseOutlierEvent>();
             for (var day = since.Date; day <= until.Date; day = day.AddDays(1))
                 events.AddRange(ReadDay(day).Where(row => row.At >= since && row.At <= until));
