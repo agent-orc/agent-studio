@@ -34,7 +34,7 @@
     </p>
     <div class="decision-actions__buttons">
       <button type="button" [disabled]="pending()" (click)="closeConfirmation()">Cancel</button>
-      <button type="submit" data-testid="workbench-decision-confirm"
+      <button type="submit" class="decision-actions__primary" data-testid="workbench-decision-confirm"
               [disabled]="!canCreateFeature()" [appPendingButton]="pending()"
               pendingLabel="Starting…">Confirm and start</button>
     </div>
@@ -81,7 +81,7 @@
     </div>
     <div class="decision-actions__buttons">
       <button type="button" [disabled]="pending()" (click)="closeConfirmation()">Cancel</button>
-      <button type="submit" data-testid="workbench-decision-confirm-rework"
+      <button type="submit" class="decision-actions__primary" data-testid="workbench-decision-confirm-rework"
               [disabled]="!canConfirmRework()" [appPendingButton]="pending()"
               pendingLabel="Requesting…">Confirm rework request</button>
     </div>
@@ -108,7 +108,7 @@
         <button type="button" data-testid="workbench-decision-archive"
                 [disabled]="settled() || pending()" (click)="archiveRequested.emit()">Archive</button>
       }
-      <span [attr.tabindex]="!canRequestRework() ? 0 : null" [appTooltip]="reworkDisabledReason()">
+      <span [attr.tabindex]="!canRequestRework() && reworkDisabledReason() ? 0 : null" [appTooltip]="reworkDisabledReason()">
         <button type="button" data-testid="workbench-decision-rework"
                 [disabled]="!canRequestRework()" (click)="beginRework()">Request rework</button>
       </span>
@@ -120,7 +120,7 @@
         </span>
       }
       <span [attr.tabindex]="!canPrepareFeature() ? 0 : null" appTooltip="Creates one combined card for every recorded selection.">
-        <button type="button" data-testid="workbench-decision-start"
+        <button type="button" class="decision-actions__primary" data-testid="workbench-decision-start"
                 [disabled]="!canPrepareFeature()" (click)="prepareFeatureCard()">Start one combined task</button>
       </span>
     </div>

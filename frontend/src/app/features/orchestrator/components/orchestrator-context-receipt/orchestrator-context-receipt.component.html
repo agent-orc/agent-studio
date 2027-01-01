@@ -53,7 +53,7 @@
                 <span>{{ source.includedCharacters }} characters</span>
                 <span>{{ source.freshness }}</span>
                 @if (shortRevision(source.revision); as revision) {
-                  <span tabindex="0" [appTooltip]="source.revision ?? null">revision {{ revision }}</span>
+                  <span [attr.tabindex]="source.revision ? 0 : null" [appTooltip]="source.revision ?? null">revision {{ revision }}</span>
                 }
               </div>
               @if (source.reason) {

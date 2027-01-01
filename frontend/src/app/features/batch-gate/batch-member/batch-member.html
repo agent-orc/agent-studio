@@ -1,7 +1,8 @@
 @if (member(); as item) {
+  @let hint = redReason() ?? item.preCheck?.reason ?? item.waitingFor ?? item.reasonDetail ?? ejection();
   <span data-testid="batch-member-badge" [attr.data-status]="item.status"
     [attr.data-reason]="item.reason ?? null" [attr.data-red]="redReason() ? 'true' : null"
-    tabindex="0" [appTooltip]="redReason() ?? item.preCheck?.reason ?? item.waitingFor ?? item.reasonDetail ?? ejection()">
+    [attr.tabindex]="hint ? 0 : null" [appTooltip]="hint">
     <app-status-indicator [tone]="redReason() ? 'danger' : memberTone(item.status)"
       [label]="memberLabel(item)" [compact]="true" [wrap]="true" />
   </span>

@@ -8,7 +8,7 @@
         @for (entry of loaded.entries; track key(entry)) {
           <li data-testid="version-history-entry">
             <div class="version-history__head">
-              <strong class="numeric" tabindex="0" [appTooltip]="entry.version ?? ''">{{ label(entry) }}</strong>
+              <strong class="numeric" [attr.tabindex]="entry.version ? 0 : null" [appTooltip]="entry.version ?? ''">{{ label(entry) }}</strong>
               @if (isCurrent(loaded, entry)) {
                 <app-status-indicator tone="info" label="Current" />
               }

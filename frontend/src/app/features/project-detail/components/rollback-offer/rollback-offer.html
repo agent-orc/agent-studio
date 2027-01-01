@@ -4,7 +4,7 @@
     <dd data-testid="rollback-offer-target"><span class="rollback-offer__release">Release {{ offer().targetVersion }}</span></dd>
     <dt>Age</dt>
     <dd data-testid="rollback-offer-age">
-      <time class="rollback-offer__numeric" [attr.datetime]="offer().targetCreatedAt" tabindex="0" [appTooltip]="offer().targetCreatedAt | date:'medium'">{{ age() ?? 'Unknown' }}</time>
+      <time class="rollback-offer__numeric" [attr.datetime]="offer().targetCreatedAt" [attr.tabindex]="offer().targetCreatedAt ? 0 : null" [appTooltip]="offer().targetCreatedAt | date:'medium'">{{ age() ?? 'Unknown' }}</time>
     </dd>
     <dt>Runtime</dt>
     <dd><app-status-indicator [tone]="health().tone" [label]="health().label" [detail]="offer().incidentDetail" [compact]="true"

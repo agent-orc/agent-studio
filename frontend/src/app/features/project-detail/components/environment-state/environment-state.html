@@ -16,6 +16,6 @@
     }
   </p>
   @if (release().digest; as digest) {
-    <p class="environment-state__digest" data-testid="environment-state-digest"><code tabindex="0" [appTooltip]="release().artifact ?? ''">{{ digest }}</code></p>
+    <p class="environment-state__digest" data-testid="environment-state-digest"><code [attr.tabindex]="release().artifact ? 0 : null" [appTooltip]="release().artifact ?? ''">{{ digest }}</code></p>
   }
 </div>

@@ -114,7 +114,7 @@
                 @if (workspaceInstructions()) {
                   <td data-testid="instruction-version">
                     @if (versionLabel(item); as version) {
-                      <code class="instructions__version" tabindex="0" [appTooltip]="versionTitle(item)">{{ version }}</code>
+                      <code class="instructions__version" [attr.tabindex]="versionTitle(item) ? 0 : null" [appTooltip]="versionTitle(item)">{{ version }}</code>
                       @if (item.version?.source === 'package') { <small>Package version</small> }
                     }
                   </td>

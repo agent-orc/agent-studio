@@ -18,7 +18,7 @@
       } @else if (deadEnd.replay) {
         <button type="button" class="dead-end__primary" data-testid="dead-end-retry" (click)="retry()">Retry integration</button>
       } @else if (continueAvailable() || isolationActive()) {
-        <span [attr.tabindex]="isolationActive() ? 0 : null" [appTooltip]="isolationActive() ? continueCheck()?.reason ?? null : null">
+        <span [attr.tabindex]="isolationActive() && continueCheck()?.reason ? 0 : null" [appTooltip]="isolationActive() ? continueCheck()?.reason ?? null : null">
           <button type="button" data-testid="dead-end-continue" [class.dead-end__primary]="!escalated()" [disabled]="busy() || isolationActive()" (click)="continueTask()">Continue with delivery context</button>
         </span>
       }

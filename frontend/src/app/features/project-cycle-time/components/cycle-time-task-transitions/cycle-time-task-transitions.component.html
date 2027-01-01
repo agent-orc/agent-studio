@@ -47,7 +47,7 @@
             <td class="ctx__num">{{ duration(t.dwellSeconds) }}</td>
             <td class="ctx__actor" tabindex="0" [appTooltip]="t.actor">{{ t.actorKind }}</td>
             <td>{{ causeLabel(t.cause) }}</td>
-            <td class="ctx__detail" tabindex="0" [appTooltip]="t.causeDetail ?? ''">{{ t.causeDetail ?? '' }}</td>
+            <td class="ctx__detail" [attr.tabindex]="t.causeDetail ? 0 : null" [appTooltip]="t.causeDetail ?? ''">{{ t.causeDetail ?? '' }}</td>
             <td class="ctx__num">{{ t.direction === 'backward' ? duration(t.reworkSeconds) : '' }}</td>
           </tr>
         }

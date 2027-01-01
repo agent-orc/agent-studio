@@ -10,7 +10,7 @@
     <dd data-testid="deploy-environment-release">
       @if (environment().releaseUncertain) { Running release uncertain. A failed release may be running.
       } @else if (release(); as release) {
-        <span class="env-card__release" tabindex="0" [appTooltip]="environment().artifact ?? ''">{{ release }}</span>
+        <span class="env-card__release" [attr.tabindex]="environment().artifact ? 0 : null" [appTooltip]="environment().artifact ?? ''">{{ release }}</span>
       } @else { Nothing deployed yet }
     </dd>
     <dt>Deployed</dt>
