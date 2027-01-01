@@ -20,7 +20,7 @@ public sealed partial class AttemptAuthorityServiceTests
         var service = NewService();
         var route = new AgentStudio.TaskServer.Contracts.SelectionRoute("claude", ModelIds.ClaudeOpus56, null);
         var acquired = service.AcquireRun("AGT-1", "PROJ-1", null, "runner", "host", 60, "claim",
-            admittedRoute: route);
+            admittedRoute: route, routeOrigin: new(new("codex", ModelIds.Gpt62Sol, "high"), true));
         Assert.Equal(AttemptWriteStatus.Accepted, acquired.Status);
 
         var restarted = NewService();
@@ -28,6 +28,9 @@ public sealed partial class AttemptAuthorityServiceTests
         Assert.Equal(AttemptWriteStatus.Duplicate, replay.Status);
         Assert.Equal(acquired.AttemptId, replay.AttemptId);
         Assert.Equal(route, recovered);
+        var origin = Assert.IsType<AgentStudio.TaskServer.Contracts.SessionRouteOrigin>(replay.RunAttempt?.RouteOrigin);
+        Assert.True(origin.IsFallback);
+        Assert.Equal(ModelIds.Gpt62Sol, origin.CardRoute.Model);
         Assert.Equal(AttemptWriteStatus.NotFound, restarted.ReplayRunAcquire("other", "claim", out var other).Status);
         Assert.Null(other);
     }

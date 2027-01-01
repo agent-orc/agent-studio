@@ -93,8 +93,10 @@ public sealed class RunLeaseService
     /// Null for a run that does not use a host sign-in.
     /// </param>
     /// <param name="admittedRoute">The final coding route to replay with this attempt.</param>
+    /// <param name="routeOrigin">The card route and fallback decision saved with the fence.</param>
     internal RunLeaseResponse TryAcquire(RunLeaseAcquireRequest request, RunnerProcessInventory? inventory,
-        ProviderLeaseUse? providerUse = null, SelectionRoute? admittedRoute = null)
+        ProviderLeaseUse? providerUse = null, SelectionRoute? admittedRoute = null,
+        AgentStudio.TaskServer.Contracts.SessionRouteOrigin? routeOrigin = null)
     {
         if (Blank(request.TaskKey) || Blank(request.RunnerId))
             return new RunLeaseResponse("Invalid", false, null, "TaskKey and RunnerId are required.");
@@ -116,7 +118,8 @@ public sealed class RunLeaseService
             inventory,
             request.SignInPool,
             providerUse,
-            admittedRoute);
+            admittedRoute,
+            routeOrigin);
 
         return result.Status switch
         {
@@ -132,7 +135,7 @@ public sealed class RunLeaseService
     }
 
     /// <summary>
-    /// Read before a claim prepares a card. <see cref="TryAcquire(RunLeaseAcquireRequest, RunnerProcessInventory?, ProviderLeaseUse?, SelectionRoute?)"/>
+    /// Read before a claim prepares a card. <see cref="TryAcquire(RunLeaseAcquireRequest, RunnerProcessInventory?, ProviderLeaseUse?, SelectionRoute?, AgentStudio.TaskServer.Contracts.SessionRouteOrigin?)"/>
     /// repeats the check in the same step that takes the lease.
     /// </summary>
     internal bool HasClaudeRoom(ProviderLeaseUse use) => _authority.HasClaudeRoom(use);
