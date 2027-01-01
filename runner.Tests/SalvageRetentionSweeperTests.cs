@@ -14,6 +14,7 @@ public sealed class SalvageRetentionSweeperTests : IDisposable
     private readonly string _state;
     private readonly string _workDir;
     private readonly List<string> _logs = [];
+    private readonly TarballFixtureIdentities _identities = new();
 
     public SalvageRetentionSweeperTests()
     {
@@ -171,6 +172,51 @@ public sealed class SalvageRetentionSweeperTests : IDisposable
             StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(SalvageRetentionSweeper.ModeApply, false)]
+    [InlineData(SalvageRetentionSweeper.ModeReport, false)]
+    [InlineData(SalvageRetentionSweeper.ModeApply, true)]
+    public async Task Sweep_counts_and_keeps_tarballs_without_creation_time(string mode, bool afterClaim)
+    {
+        Write("AGT-1-0100.tgz", 100, Now.AddDays(-40));
+        Write("AGT-1-0200.tgz", 200, Now.AddDays(-39));
+        var claims = 0;
+        SalvageTarballIdentity? ReadIdentity(string path, out bool missingBirthTime)
+        {
+            var claimed = Path.GetDirectoryName(path) != _salvage;
+            if (claimed) claims++;
+            var file = new SalvageTarballIdentity.LinuxStatus
+            {
+                // STATX_TYPE and STATX_INO, with STATX_BTIME only before the simulated loss.
+                Mask = afterClaim && !claimed ? 0x901u : 0x101u,
+                Mode = 0x8000,
+                Inode = 42,
+                BirthSeconds = 123,
+            };
+            return SalvageTarballIdentity.FromLinuxStatus(file, out missingBirthTime);
+        }
+
+        var sweeper = new SalvageRetentionSweeper(
+            Options(mode),
+            new FixedCards(Cards(new SalvageCardFacts("AGT-1", SalvageCardLifecycle.Terminal, Now.AddDays(-20)))),
+            null, () => [], _logs.Add, () => Now, readIdentity: ReadIdentity);
+
+        var sweep = await sweeper.SweepOnceAsync(CancellationToken.None);
+
+        Assert.Equal(2, sweep.TarballsInspected);
+        Assert.Equal(afterClaim ? 2 : 0, claims);
+        Assert.Equal(afterClaim ? 2 : 0, sweep.TarballsEligible);
+        Assert.Equal(0, sweep.TarballsDeleted);
+        Assert.Equal(0, sweep.TarballBytesDeleted);
+        Assert.Equal(0, sweep.Failures);
+        Assert.Equal(["AGT-1-0100.tgz", "AGT-1-0200.tgz"],
+            Directory.EnumerateFileSystemEntries(_salvage).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        const string reason = "kept 2 tarballs because the file system reports no creation time";
+        Assert.Equal(reason, sweep.Error);
+        Assert.Contains(reason, Assert.Single(_logs), StringComparison.Ordinal);
+        Assert.Equal(sweep, Sweeper(Cards()).RefreshInventory().LastSweep);
+    }
+
     [Fact]
     public async Task Report_mode_logs_candidates_and_deletes_nothing()
     {
@@ -213,7 +259,8 @@ public sealed class SalvageRetentionSweeperTests : IDisposable
                 return [];
             },
             _logs.Add,
-            () => now);
+            () => now,
+            readIdentity: _identities.Read);
 
         var sweep = await sweeper.SweepOnceAsync(CancellationToken.None);
 
@@ -241,7 +288,10 @@ public sealed class SalvageRetentionSweeperTests : IDisposable
                 {
                     Write(publishByRename ? "incoming" : name, bytes, Now.AddDays(days));
                     if (publishByRename)
+                    {
                         File.Move(Path.Combine(_salvage, "incoming"), Path.Combine(_salvage, name), overwrite: true);
+                        _identities.Replaced(name);
+                    }
                     replaced = true;
                 }
                 return [];
@@ -328,7 +378,8 @@ public sealed class SalvageRetentionSweeperTests : IDisposable
                 else if (line.StartsWith("salvage-retention deleted kind=tarball entry=AGT-2-", StringComparison.Ordinal))
                     active.Add("AGT-1");
             },
-            () => Now);
+            () => Now,
+            readIdentity: _identities.Read);
 
         var sweep = await sweeper.SweepOnceAsync(CancellationToken.None);
 
@@ -501,7 +552,8 @@ public sealed class SalvageRetentionSweeperTests : IDisposable
             refs,
             activeCardKeys ?? (() => []),
             _logs.Add,
-            () => Now);
+            () => Now,
+            readIdentity: _identities.Read);
 
     private RunnerOptions Options(string mode = SalvageRetentionSweeper.ModeApply, int sweepHours = 6) => new()
     {

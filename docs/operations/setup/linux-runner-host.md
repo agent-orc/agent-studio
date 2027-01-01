@@ -2716,6 +2716,10 @@ The coding daemon owns the host salvage store and sweeps it on its own timer
   on each project origin. The sweep lists only this runner's namespace, so
   another runner's refs are never touched.
 
+On Linux, the runner keeps tarballs whose file system reports no creation time,
+restores any it has already claimed, and reports the count and reason once per
+sweep in the journal and `lastSweep.error`.
+
 Policy, decided per entry by `SalvageRetentionPolicy`:
 
 | Entry | Kept | Deleted |
