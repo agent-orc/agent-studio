@@ -193,18 +193,63 @@ test('keeps long variant names and their focused details inside a crowded plot',
       await dots.nth(1).focus();
       const tip = chart.getByTestId('bench-scatter-tip');
       await expect(tip).toContainText(runs[0].variant.id);
-      await chart.screenshot({ path: resolve(RESULTS, `scatter-${width}-${theme}.png`) });
-      await partialTile.screenshot({ path: resolve(RESULTS, `capture-${width}-${theme}.png`) });
-      // The first and fifth dots both have zero passed checks.
-      const firstLabel = await dots.nth(1).getByText(runs[0].variant.id, { exact: true }).boundingBox();
-      const neighbor = await dots.nth(5).boundingBox();
-      expect.soft(firstLabel!.x + firstLabel!.width).toBeLessThanOrEqual(neighbor!.x);
+      const firstLabel = dots.nth(1).getByText(runs[0].variant.id, { exact: true });
+      const shortLabel = dots.nth(5).getByText(runs[4].variant.id, { exact: true });
+      await test.step('show a complete short name or at least eight characters before the ellipsis', async () => {
+        if (width === 390) {
+          await expect(firstLabel).toBeHidden();
+          await expect(shortLabel).toBeHidden();
+          await expect(dots.nth(1)).toHaveAccessibleName(new RegExp(runs[0].variant.id));
+          return;
+        }
+        await expect(shortLabel).toBeVisible();
+        expect(await shortLabel.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+        await expect(firstLabel).toBeVisible();
+        // The first and fifth dots both have zero passed checks.
+        const first = await firstLabel.boundingBox();
+        const neighbor = await dots.nth(5).boundingBox();
+        expect(first!.x + first!.width).toBeLessThanOrEqual(neighbor!.x);
+      });
+      await test.step('keep zero-check labels above the baseline and both zeros outside the focus ring', async () => {
+        const plot = chart.getByTestId('bench-scatter-plot');
+        const baseline = await plot.evaluate(node => node.getBoundingClientRect().top + node.clientHeight);
+        for (const index of [0, 4, 8, 12]) {
+          const label = dots.nth(index + 1).getByText(runs[index].variant.id, { exact: true });
+          if (await label.isVisible()) {
+            const box = await label.boundingBox();
+            expect(box!.y + box!.height).toBeLessThan(baseline);
+          }
+        }
+        const origin = await dots.nth(1).boundingBox();
+        const zeros = await plot.getByText('0', { exact: true }).evaluateAll(nodes =>
+          nodes.map(node => node.getBoundingClientRect()));
+        expect(zeros).toHaveLength(2);
+        for (const tick of zeros) {
+          expect(tick.right < origin!.x - 2 || tick.top > origin!.y + origin!.height + 2).toBe(true);
+        }
+      });
       const bounds = await chart.boundingBox();
       const box = await tip.boundingBox();
       expect(box!.x).toBeGreaterThanOrEqual(bounds!.x);
       expect(box!.x + box!.width).toBeLessThanOrEqual(bounds!.x + bounds!.width);
       expect.soft(await chart.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
       expect.soft(await tip.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+      if (width === 1400) await dots.nth(1).blur();
+      await chart.screenshot({ path: resolve(RESULTS, `scatter-${width}-${theme}.png`) });
+      await partialTile.screenshot({ path: resolve(RESULTS, `capture-${width}-${theme}.png`) });
     }
   }
+  await test.step('hide the long name when resizing leaves room for only seven characters', async () => {
+    const label = dots.nth(1).getByText(runs[0].variant.id, { exact: true });
+    const minimum = await label.evaluate(node => {
+      const context = document.createElement('canvas').getContext('2d')!;
+      const style = getComputedStyle(node);
+      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      return context.measureText('extended…').width;
+    });
+    await label.evaluate((node, width) => { node.style.maxWidth = `${width - 1}px`; }, minimum);
+    await expect(label).toBeHidden();
+    await label.evaluate((node, width) => { node.style.maxWidth = `${width + 1}px`; }, minimum);
+    await expect(label).toBeVisible();
+  });
 });

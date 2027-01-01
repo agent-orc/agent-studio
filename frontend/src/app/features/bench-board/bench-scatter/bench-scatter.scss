@@ -25,7 +25,7 @@
   transform: rotate(180deg);
 }
 
-.scatter__axis-x { grid-row: 2; grid-column: 2; justify-self: center; margin-top: var(--studio-spacing-4); color: var(--studio-fg-muted); }
+.scatter__axis-x { grid-row: 2; grid-column: 2; justify-self: center; margin-top: var(--studio-spacing-6); color: var(--studio-fg-muted); }
 
 .scatter__plot {
   container-type: inline-size;
@@ -33,7 +33,7 @@
   grid-row: 1;
   grid-column: 2;
   height: 220px;
-  margin-left: var(--studio-spacing-5);
+  margin-left: var(--studio-spacing-6);
   border-bottom: 1px solid var(--studio-border-strong);
   border-left: 1px solid var(--studio-border-strong);
 }
@@ -53,8 +53,8 @@
   white-space: nowrap;
 }
 
-.scatter__tick--y { right: 100%; margin-right: var(--studio-spacing-2); transform: translateY(50%); }
-.scatter__tick--x { top: 100%; margin-top: var(--studio-spacing-1); transform: translateX(-50%); }
+.scatter__tick--y { right: 100%; margin-right: var(--studio-spacing-5); transform: translateY(50%); }
+.scatter__tick--x { top: 100%; margin-top: calc(var(--studio-spacing-4) + var(--studio-spacing-1)); transform: translateX(-50%); }
 
 .scatter__dot {
   --dot-radius: 14px;
@@ -95,6 +95,16 @@
 }
 
 .scatter__label--left { right: 100%; left: auto; }
+.scatter__label--zero { bottom: calc(var(--dot-radius) + var(--studio-spacing-1)); }
+
+.scatter__prefix {
+  position: absolute;
+  right: 100%;
+  visibility: hidden;
+  width: max-content;
+
+  &::before { content: attr(data-prefix); }
+}
 
 .scatter__dot:hover .scatter__mark,
 .scatter__dot:focus-visible .scatter__mark { transform: scale(1.3); }

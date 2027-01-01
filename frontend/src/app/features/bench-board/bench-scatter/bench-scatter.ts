@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
+import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, ElementRef, input, output, signal, viewChildren } from '@angular/core';
 import { benchTotals, formatTokens, shortRunId, type BenchRun } from '../models/bench-run';
 
 interface BenchScatterPoint {
@@ -41,6 +41,7 @@ export class BenchScatterComponent {
   readonly pick = output<string>();
 
   protected readonly hovered = signal<string | null>(null);
+  private readonly prefixes = viewChildren<ElementRef<HTMLElement>>('prefix');
   private readonly totals = computed(() => this.runs().map(run => ({ run, totals: benchTotals(run) })));
   protected readonly xMax = computed(() => niceMax(Math.max(0, ...this.totals().map(entry => entry.totals.tokens))));
   protected readonly yMax = computed(() => Math.max(1, ...this.totals().map(entry => entry.totals.checks)));
@@ -48,9 +49,11 @@ export class BenchScatterComponent {
     const points = this.totals().map(({ run, totals }) => {
       const x = percent(totals.tokens, this.xMax());
       const labelLeft = x > 80;
+      const characters = Array.from(run.variant.id);
       return {
         id: run.id,
         variant: run.variant.id,
+        prefix: characters.length > 8 ? characters.slice(0, 8).join('') + '…' : run.variant.id,
         shortId: shortRunId(run.id),
         tokens: totals.tokens,
         passed: totals.passedChecks,
@@ -78,6 +81,27 @@ export class BenchScatterComponent {
   });
   protected readonly hoveredPoint = computed(() => this.points().find(point => point.id === this.hovered()) ?? null);
   protected readonly tokens = formatTokens;
+
+  constructor() {
+    afterRenderEffect(onCleanup => {
+      if (typeof ResizeObserver === 'undefined') return;
+      // Check both the available room and the minimum readable text as fonts and plot size change.
+      const prefixes = this.prefixes();
+      const observer = new ResizeObserver(() => {
+        for (const { nativeElement: prefix } of prefixes) {
+          const label = prefix.parentElement!;
+          const clipped = label.scrollWidth > label.clientWidth;
+          const tooShort = prefix.getBoundingClientRect().width > label.getBoundingClientRect().width;
+          label.style.visibility = clipped && tooShort ? 'hidden' : 'visible';
+        }
+      });
+      for (const { nativeElement } of prefixes) {
+        observer.observe(nativeElement);
+        observer.observe(nativeElement.parentElement!);
+      }
+      onCleanup(() => observer.disconnect());
+    });
+  }
 
   protected label(point: BenchScatterPoint): string {
     return `${point.variant}, run ${point.shortId}: ${formatTokens(point.tokens)} tokens, ${point.passed} checks passed`;
