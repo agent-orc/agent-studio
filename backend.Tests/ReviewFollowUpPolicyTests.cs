@@ -9,6 +9,46 @@ namespace AgentStudio.Tests;
 public class ReviewFollowUpPolicyTests
 {
     [Fact]
+    public void Replaying_a_failed_start_refunds_only_the_unstarted_round()
+    {
+        var folder = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            Assert.True(ReviewConcernRoundStore.TryConsume(folder, 2, "first", ["quality"], out _));
+            ReviewConcernRoundStore.MarkReviewed(folder, 1, true);
+            Assert.True(ReviewConcernRoundStore.TryConsume(folder, 2, "last", ["quality"], out _));
+            Assert.False(ReviewConcernRoundStore.TryConsume(folder, 2, "extra", ["quality"], out _));
+
+            ReviewConcernRoundStore.RollBackUnstartedRound(folder, "last");
+            ReviewConcernRoundStore.RollBackUnstartedRound(folder, "last");
+
+            Assert.True(ReviewConcernRoundStore.TryConsume(folder, 2, "retry", ["quality"], out var retry));
+            Assert.Equal(2, retry.Used);
+            Assert.False(ReviewConcernRoundStore.TryConsume(folder, 2, "extra", ["quality"], out _));
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    [Fact]
+    public void Late_concern_cannot_recreate_the_card_after_a_lane_move()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(root, "review")).FullName;
+            var moved = Path.Combine(root, "ready");
+            Assert.True(ReviewConcernRoundStore.TryConsume(folder, 1, "first", ["quality"], out _));
+            Directory.Move(folder, moved);
+
+            Assert.Throws<DirectoryNotFoundException>(() =>
+                ReviewConcernRoundStore.TryConsume(folder, 1, "late", ["quality"], out _));
+            Assert.False(Directory.Exists(folder));
+            Assert.Equal("first", ReviewConcernRoundStore.Read(moved)?.ReviewAttemptId);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
     public void Concern_then_pass_policy_consumes_one_round()
     {
         var folder = Path.Combine(Path.GetTempPath(), "review-concern-flow-" + Guid.NewGuid().ToString("N"));

@@ -1,9 +1,11 @@
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using AgentStudio.Shared;
 
 namespace AgentStudio.TeamMembers;
 
-public sealed record RoleSkillDeclaration(string Kind, string Id, string Version);
+public sealed record RoleSkillDeclaration(string Kind, string Id, string Version,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Required = false);
 
 internal static partial class RoleSkillValidator
 {
@@ -41,7 +43,8 @@ internal static partial class RoleSkillValidator
     internal static bool IsRange(string? range) => range is not null &&
         range.Split("||", StringSplitOptions.TrimEntries).All(RangeAlternativePattern().IsMatch);
 
-    internal static void Validate(IReadOnlyList<RoleSkillDeclaration>? skills, List<string> errors)
+    internal static void Validate(IReadOnlyList<RoleSkillDeclaration>? skills, List<string> errors,
+        bool fromPolicy = false)
     {
         if (skills is null) return;
 
@@ -61,6 +64,8 @@ internal static partial class RoleSkillValidator
 
             if (!IsKind(skill.Kind)) errors.Add($"{field}.kind is not a supported skill kind.");
             if (!IsRange(skill.Version)) errors.Add($"{field}.version must be a semantic version range.");
+            if (skill.Required && !fromPolicy)
+                errors.Add($"{field}.required may be true only in a shipped role policy.");
         }
     }
 }

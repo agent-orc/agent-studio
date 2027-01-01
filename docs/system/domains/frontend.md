@@ -644,11 +644,17 @@ session and the routes of Studio. The design is the
 [sub-apps Dossier](../../studio-sub-apps/index.html). The code lives in
 `features/sub-apps/`:
 
-- `sub-app.registry.ts` holds one manifest per sub-app: `id`, `name`, `icon`,
-  `owner`, `state` (`experiment` or `adopted`), `since`, `reviewOn` (a day while
-  it is an experiment, else null), `reads`, `actions`, `phone` and the lazy
-  `load`. Update `reads` and `actions` with every route the page starts or stops
-  using. `sub-app.registry.spec.ts` checks the manifests.
+- `sub-apps.json` holds the shared `id`, `name`, `owner`, `state` (`experiment`
+  or `adopted`), `since` and first `reviewOn` (an ISO day for an experiment,
+  null for an adopted page). The backend embeds that file. `sub-app.registry.ts`
+  adds the icon, `reads`, `actions`, `phone` and lazy `load` for each id.
+  Update the route lists with every request the sub-app starts or stops making.
+  `sub-app.registry.spec.ts` checks the manifest against the shared entries.
+- Decide shows the Owner the experiment when its review day arrives.
+  `SubAppRootComponent` reads the [installation review dates](../../operations/operator-api.md#sub-app-experiments)
+  on entry. The Experiment label and the Studio menu show the server's date,
+  with the initial date as a fallback while offline. After a final choice
+  the page remains until the Backlog card changes its registration.
 - `SubAppRouteService` reads `#/apps/<id>/<sub-path>`, writes the canonical
   address and keeps other hash segments such as `filters=`. An `#/apps` address
   without a registered id opens the normal Studio. `enter()` notes the page it was

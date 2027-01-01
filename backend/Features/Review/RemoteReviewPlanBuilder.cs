@@ -216,7 +216,7 @@ public sealed partial class RemoteReviewPlanBuilder
         + "gate checks the merge (AGT-4771).";
 
     internal static string ConceptDossierSkipReason(string dossierDirectory)
-        => $"Concept delivery changes only the Dossier in {dossierDirectory}/; "
+        => $"Concept delivery covers {dossierDirectory}/ and any permitted index rows; "
            + "the concept-fit aspect judges it, and build, test, lint and dependency "
            + "preparation of the repository do not apply (AGT-3698).";
 
@@ -514,7 +514,7 @@ public sealed partial class RemoteReviewPlanBuilder
             changedFiles ?? (_git is null || repositoryPath is null || integrationRef is null
                 || string.IsNullOrWhiteSpace(resultRef) ? null
                 : _git.ChangedPathsAgainstMergeBase(repositoryPath, integrationRef, resultRef));
-        if (task is null || TaskModes.Normalize(task.Mode) != TaskModes.Coding
+        if (task is null || TaskModes.Normalize(task.Mode) is not (TaskModes.Coding or TaskModes.Concept)
             || _git is null || repositoryPath is null || integrationRef is null
             || !ReviewSubjectStore.IsValidResultSha(resultSha))
             return (OrdinaryPaths(), null, false, false);
@@ -522,6 +522,12 @@ public sealed partial class RemoteReviewPlanBuilder
         var deliveryBase = _git.GetMergeBase(repositoryPath, integrationRef, resultSha!);
         var fullPaths = deliveryBase is null ? null
             : _git.ChangedPathsAgainstMergeBase(repositoryPath, deliveryBase, resultSha!);
+        if (TaskModes.IsConcept(task.Mode))
+        {
+            // Placement checks the net delivery. A pickup can also list files
+            // that this round restored to their integration versions.
+            return (fullPaths, deliveryBase, false, false);
+        }
         if (fullPaths is { Count: > 0 })
             return (fullPaths, deliveryBase, DocsOnlyDeliveryPolicy.IsDocsOnly(fullPaths), false);
         if (fullPaths is { Count: 0 } && !string.IsNullOrWhiteSpace(resultRef)
@@ -608,7 +614,8 @@ public sealed partial class RemoteReviewPlanBuilder
         // All concept deliveries still use the per-delivery merge so Dossier
         // placement and review run before sight review (AGT-3696).
         var conceptDossier = task is not null && TaskModes.IsConcept(task.Mode)
-            ? ConceptWorkbenchContract.SingleDossierDirectory(changedPaths)
+            ? ConceptWorkbenchContract.SingleDossierDirectory(changedPaths,
+                ConceptIndex.ReadDiff(_git, repositoryPath, deliveryBase ?? integrationRef, resultSha ?? resultRef, changedPaths))
             : null;
         var deferralDisabledReason = conceptDossier is not null
             ? ConceptDossierSkipReason(conceptDossier)

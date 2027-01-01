@@ -321,6 +321,45 @@ public sealed class InstanceDeployTests : IDisposable
     }
 
     [Fact]
+    public void Going_back_to_a_commit_outside_the_previous_releases_line_does_not_borrow_its_card_range()
+    {
+        var (instance, _) = Build();
+        var baseline = Head();
+        instance.Start(Start("run-a", baseline, "0.9.4"), "scripts");
+        instance.ReportStep("run-a", "switch:server", new InstanceDeployStepRequest("succeeded"));
+        instance.Finish("run-a", new InstanceDeployFinishRequest("succeeded"));
+
+        _clock.Advance(TimeSpan.FromMinutes(35));
+        Card("DEMO-2", Commit("c2"));
+        var forward = Commit("c3");
+        Card("DEMO-3", forward);
+        instance.Start(Start("run-b", forward, "0.9.5"), "scripts");
+        instance.ReportStep("run-b", "switch:server", new InstanceDeployStepRequest("succeeded"));
+        instance.Finish("run-b", new InstanceDeployFinishRequest("succeeded"));
+        instance.Refresh();
+        Assert.Equal(["DEMO-2", "DEMO-3"], instance.View("demo")!.Live!.Cards.Select(item => item.Key));
+
+        // A hotfix branched from the first release, never containing c2 or c3:
+        // the operator goes back to it after the second release, so it is not
+        // a descendant of the release that was live right before it.
+        Git("checkout", "-q", baseline);
+        Git("checkout", "-q", "-b", "hotfix");
+        var hotfix = Commit("hotfix");
+        Card("DEMO-H", hotfix);
+        Git("checkout", "-q", "develop");
+
+        _clock.Advance(TimeSpan.FromMinutes(35));
+        instance.Start(Start("run-c", hotfix, "0.9.6"), "scripts");
+        instance.ReportStep("run-c", "switch:server", new InstanceDeployStepRequest("succeeded"));
+        instance.Finish("run-c", new InstanceDeployFinishRequest("succeeded"));
+        instance.Refresh();
+
+        var live = instance.View("demo")!.Live!;
+        Assert.Equal("0.9.6", live.Version);
+        Assert.DoesNotContain(live.Cards, item => item.Key == "DEMO-H");
+    }
+
+    [Fact]
     public void First_start_records_the_running_version_as_live_without_backfilling_cards()
     {
         InitRepository();

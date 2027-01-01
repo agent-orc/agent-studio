@@ -482,9 +482,15 @@ public sealed class BatchGateReviewPlanTests
             Assert.Contains(plan.Commands, command => command.Aspect == "concept-fit");
             Assert.DoesNotContain(plan.Commands, command => command.Aspect == "build-tests");
 
+            Git(repo, "switch", "-q", "agent-studio/results/task");
+            File.WriteAllText(Path.Combine(repo, "Product.cs"), "class Product {}");
+            Git(repo, "add", ".");
+            Git(repo, "commit", "-qm", "change product code");
+            var mixedSha = Git(repo, "rev-parse", "HEAD").Trim();
+            Git(repo, "switch", "-q", "develop");
             var invalidShape = builder.Build(task with { Mode = TaskModes.Concept }, repo,
                 new ProjectSettings { BatchGate = new(Enabled: true) }, "develop",
-                resultSha, ["docs/pilot/index.html", "backend/Changed.cs"],
+                mixedSha, ["Product.cs"],
                 "refs/heads/agent-studio/results/task");
             Assert.False(invalidShape.BuildTestDeferredToBatch);
             Assert.Equal("A concept Dossier requires per-delivery placement and review before sight review.",

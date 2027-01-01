@@ -33,6 +33,58 @@ public sealed class LinuxStructureCollectorTests : IDisposable
         Assert.Equal(2.5, partial.Load1);
     }
 
+    [Theory]
+    [InlineData("/runner work")]
+    [InlineData("/runner work/jobs")]
+    public void Kata_reports_only_the_shared_work_filesystem(string path)
+    {
+        for (var i = 0; i < 8; i++) Write($"sys/block/loop{i}/size", "8192");
+        for (var i = 0; i < 16; i++) Write($"sys/block/ram{i}/size", "8192");
+        Write("sys/block/zram0/size", "8192");
+        Write("sys/block/vda/size", "198656");
+        Write("sys/block/vda/dev", "252:0");
+        Write("proc/self/mountinfo", @"34 1 0:44 / /runner\040work rw shared:1 - virtiofs kataShared rw");
+        var work = new HostFilesystemUsageDto("runner work", path, 701L << 30, 933L << 30);
+        var report = Collector().Read(_at, "host", "Coding", "coding", [work], new Dictionary<string, string>());
+        var storage = Assert.Single(report.Devices);
+        Assert.Equal(("Runner work", work.TotalBytes), (storage.Device, storage.SizeBytes));
+        Assert.Equal(work, Assert.Single(storage.Filesystems));
+    }
+
+    [Theory]
+    [InlineData("/data/jobs", "sda")]
+    [InlineData("/database/jobs", "vdb")]
+    [InlineData("/data/shared/jobs", "Runner work")]
+    public void Work_usage_belongs_only_to_the_closest_mount(string path, string expected)
+    {
+        Write("sys/block/vdb/size", "4194304");
+        Write("sys/block/vdb/dev", "252:16");
+        Write("sys/block/sda/size", "4194304");
+        Write("sys/block/sda/sda1/dev", "8:1");
+        Write("proc/self/mountinfo", """
+            34 1 252:16 / / rw - ext4 /dev/vdb rw
+            35 34 8:1 / /data rw - ext4 /dev/sda1 rw
+            36 35 0:44 / /data/shared rw - virtiofs kataShared rw
+            """);
+        var work = new HostFilesystemUsageDto("runner work", path, 50, 100);
+        var devices = Collector().Read(_at, "host", "Coding", "coding", [work], new Dictionary<string, string>()).Devices;
+        var owner = Assert.Single(devices, disk => disk.Filesystems.Count > 0);
+        Assert.Equal(expected, owner.Device);
+        Assert.Equal(work, Assert.Single(owner.Filesystems));
+        Assert.Equal(expected == "Runner work" ? 3 : 2, devices.Count);
+    }
+
+    [Fact]
+    public void Keeps_data_devices_and_a_small_virtio_disk_mounted_by_partition()
+    {
+        foreach (var device in new[] { "nvme0n1", "sda", "md0", "vda", "vdb" })
+            Write($"sys/block/{device}/size", device == "vda" ? "198656" : "4194304");
+        Write("sys/block/vda/vda1/dev", "252:1");
+        Write("proc/self/mountinfo", "34 1 252:1 / /boot rw - ext4 /dev/vda1 rw");
+        var devices = Collector().Read(_at, "host", "Coding", "coding", [], new Dictionary<string, string>()).Devices;
+        Assert.Equal(["md0", "nvme0n1", "sda", "vda", "vdb"], devices.Select(d => d.Device));
+    }
+
     [Fact]
     public void Device_usage_joins_on_kernel_device_number_and_mount()
     {

@@ -16,7 +16,7 @@ interface DecideMember {
 export interface DecideItem {
   readonly occurrenceId: string;
   /** `record` names a decision record and `team-member-item` a question of `member`; the other kinds select a detail of the attention list. */
-  readonly subjectKind: 'card' | 'attention' | 'dossier' | 'record' | 'team-member-item';
+  readonly subjectKind: 'card' | 'attention' | 'dossier' | 'record' | 'team-member-item' | 'sub-app';
   readonly subjectKey: string;
   readonly group: DecideGroup;
   readonly title: string;
