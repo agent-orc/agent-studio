@@ -5751,7 +5751,7 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 .Where(entry => entry.Value.Capabilities.Contains(Contract.ReviewCapabilities.CodingExecutor))
                 .Select(entry => (Runner: entry, State: _capabilityStates.GetValueOrDefault(entry.Key)))
                 .Where(item => item.State is { } state && state.InstanceId == item.Runner.Value.InstanceId)
-                .Select(item => (item.Runner, Codex: item.State!.Capabilities.FirstOrDefault(capability =>
+                .Select(item => (item.Runner, item.State!.Telemetry, Codex: item.State.Capabilities.FirstOrDefault(capability =>
                     capability.Key == cli && capability.FreshUntil > now && Claimable(capability.AdvertisedStatus)),
                     Entries: item.State.Capabilities.Where(capability =>
                         capability.Key.StartsWith("codex-sign-in:", StringComparison.Ordinal)).ToArray()))
@@ -5760,7 +5760,9 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                     item.Codex!.AdvertisedAt,
                     item.Entries.Select(entry => new AgentStudio.OrchestrationDecisions.CodexSignInEntry(
                         Valid: entry.CredentialHealth != "invalid" && entry.Signal != "signed-out",
-                        Busy: entry.Signal == "busy", PlacesInUse: entry.PlacesInUse, PlaceLimit: entry.PlaceLimit)).ToArray()))
+                        Busy: entry.Signal == "busy", PlacesInUse: entry.PlacesInUse, PlaceLimit: entry.PlaceLimit)).ToArray(),
+                    item.Runner.Value.Capabilities.Contains(Contract.CapabilityProtocol.CodexRunsPerSignIn),
+                    item.Telemetry?.Structure?.EffectiveSlotLimit ?? item.Runner.Value.RoleMaxParallelism))
                 .ToArray();
         }
     }
