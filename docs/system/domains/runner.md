@@ -742,7 +742,7 @@ The whole source fits 10 KiB within the 18,000-byte source budget. The lowest
 ranks drop first across both windows and both rankings.
 
 The shipped warden receives `studio/tool-use-inspection` as a required skill
-on the weekly investigation. Studio selects the skill by the scheduled wake
+on the weekly investigation and on alarm. Studio selects the skill by the scheduled wake
 even when the lease has no repository checkout. Both the activation and its
 descriptor must cover `runs.tool-use`. A fork gets its own role id and loses
 the warden-only read. Existing activations use their adopted descriptor revision.
@@ -755,6 +755,29 @@ for items that cite it. The next daily prompt carries the published line from
 the same instance and activation revision. A failed daily run leaves the line
 available for retry. Later daily prompts omit the section. The warden stays
 at A1 with up to six proposals and three draft cards per week.
+
+#### Tool-use outlier alarms
+
+After each recent digest append, Studio counts distinct attempts for that
+project started in the preceding 24 hours, through the evaluation instant.
+At 20 or more attempts, each share strictly above its threshold produces a
+`tool-use.outlier` event with the project, class, unrounded value, threshold
+and attempt count. The four ratios are timeout reruns over checks (10%),
+repeated status calls over status calls (30%), failed calls over calls (15%)
+and check wall time over total attempt wall time (85%). All classes from one
+evaluation share one alarm reference.
+
+During the first 14 days from deployment, Studio records crossings only.
+The weekly `tool-use` line carries cumulative counts by class for allowed
+projects through the first investigation covering the end of calibration.
+The next daily report copies that line. Later crossings wake the scoped warden
+through the descriptor's `triggers` and `alarms` entries. The alarm source
+carries the affected project and the 24-hour measurements. The weekly digest
+provides context. Each warden may use two such sessions per Monday UTC budget
+week, subject to normal admission, grant, session and token limits. Additional
+crossings stay recorded. The next week starts with fresh events.
+
+#### Tool-use follow-up reads
 
 A runner advertises `toolUseReadSupported: true` on claim. Only a lease returning
 that flag offers follow-up reads. Omitted flags default to false. The runner
