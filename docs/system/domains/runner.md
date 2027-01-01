@@ -1546,19 +1546,26 @@ preview links are bounded result artifacts. The Connector remains the browser
 edge, and the native host manager owns installation and service lifecycle. The
 Task Server remains the sole claim, lease, and report authority.
 
-For a claimed continuation, `RemoteTaskRunner` reads attachment references from
-the claimed follow-up prompt, downloads each task attachment through the
-task-key-based `GET /api/v1/runner/tasks/{taskKey}/attachments/{fileName}` read,
-and places it under `attachments/` in the prepared worktree before starting the
-CLI. Studio resolves the versioned URL through the same file handler and active
+Before the CLI starts on the first run and each later round, `RemoteTaskRunner`
+scans the card brief (`prompt.md`), claimed follow-up and mode framing for
+`attachments/<fileName>` references. It fetches each distinct name once per run
+through `GET /api/v1/runner/tasks/{taskKey}/attachments/{fileName}`. The log counts
+delivered files by the first source that names them, in that order. Fresh and
+resumed sessions on server and workstation runners use the same prepared worktree.
+
+Studio resolves the versioned URL through the same file handler and active
 lease check as the legacy `GET /api/tasks/{taskKey}/attachments/{fileName}` read.
 The response contains the attachment bytes and media type. A missing attachment
 returns HTTP 404. In networked Studio, a runner needs `runner.claim` and the
 card's current lease. The standalone Task Server continues to serve the
-versioned route directly. The runner adds exact paths to the checkout's Git
-exclude file so feedback crops remain available during the run without entering
-the result commit. A missing attachment fails preparation rather than launching
-an agent with an unreadable reference.
+versioned route directly.
+
+The runner adds each delivered path to the checkout's Git exclude file before
+publishing the bytes under `attachments/`. It reuses identical untracked files
+and replaces stale untracked copies. It preserves Git-tracked paths and symbolic
+links. For those conflicts and HTTP 404 responses, the runner logs the name,
+adds an unavailable-file notice to the CLI prompt and continues with the other
+references. Other download failures stop preparation before launch.
 
 The Environment view's `/api/v1/management/environment` read remains on the
 backend control host in both local and standalone Task Server deployments. Its
