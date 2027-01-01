@@ -47,7 +47,10 @@ public sealed record CodeQualityFilesResponse(
     IReadOnlyList<int> DuplicateLines,
     IReadOnlyList<int> Changes,
     IReadOnlyList<int> Repairs,
-    IReadOnlyList<string> Status);
+    IReadOnlyList<string> Status,
+    IReadOnlyList<IReadOnlyList<string>> Uses,
+    IReadOnlyList<int> UsedByCount,
+    IReadOnlyList<int> DirectTestCount);
 
 /// <summary>Item 12 `dependencies`: features and links for the commit and, when there is a base,
 /// the base ring too.</summary>
@@ -60,4 +63,5 @@ public sealed record CodeQualityDependenciesResponse(
     IReadOnlyList<FeatureRing>? Rings,
     IReadOnlyList<FeatureRing>? BaseRings);
 
-public sealed record CodeQualityFindingsResponse(IReadOnlyList<RuleFinding> Items, int Total, int Page, int PageSize);
+public sealed record CodeQualityFindingsResponse(
+    IReadOnlyList<RuleFinding> Items, int Total, int Page, int PageSize, string? Commit = null);

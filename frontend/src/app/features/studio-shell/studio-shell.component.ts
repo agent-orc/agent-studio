@@ -997,6 +997,7 @@ export class StudioShellComponent {
   private projectAreaLabel(section: string | undefined): string | null {
     const rail = resolveProjectSection(section).rail;
     if (rail.startsWith('settings/')) return 'Settings';
+    if (rail === 'code-quality') return 'Code quality';
     if (rail === 'deploy') return 'Deploy';
     if (rail === 'operations') return 'Operations';
     if (rail === 'studio-releases' || rail === 'releases') return 'Releases';

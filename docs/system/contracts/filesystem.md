@@ -363,7 +363,9 @@ without any successful deployment the base is null, statuses read unchanged
 and findings have both flags set to false. `POST /api/runner/code-quality/projects/{project}/measurements`
 accepts the measurement body from an enrolled host bound to that project,
 validates commit shapes and file and finding counts and path safety before
-writing. Validation includes linked files, test references and both paths
+writing. Each trend point accepts a missing or null `commit` for older measurements.
+A supplied commit must contain 40 hexadecimal digits. A malformed commit
+or null point returns 400 before the server stores a record. Validation includes linked files, test references and both paths
 of each changed-together pair. The server returns 204 on a new record or
 200 `{"replay":true}` when the commit was already stored. The due check atomically reserves one tip per
 project. An unfinished reservation expires after 12 hours. A conflicting
@@ -379,9 +381,9 @@ Read GET operations use `ProjectRead` under
 | Relative GET path | Result |
 | --- | --- |
 | `/latest` | Everything but the per-file list: schema version, commit, base commit and label, repository state, run info, per-part metrics, changed-together pairs, points-to-trouble scores, commit history summary and trend, plus the file and finding counts. An unmeasured project answers 200 with `measured:false` and a `reason` explaining why (no deploy, no supported code, or simply not measured yet), never 404. |
-| `/files` | Column-based and paged: one array per column (`path`, `part`, `feature`, `isTestFile`, `lines`, `branches`, `longestMethodLines`, `mostBranchesInMethod`, `deepestNesting`, `duplicateLines`, `changes`, `repairs`, `status`) instead of one object per file, so repeated part and feature names compress well and a reader only pays for the columns it asks for. |
+| `/files` | Column-based and paged: one array per column (`path`, `part`, `feature`, `isTestFile`, `lines`, `branches`, `longestMethodLines`, `mostBranchesInMethod`, `deepestNesting`, `duplicateLines`, `changes`, `repairs`, `status`, `uses` (target paths per source file), `usedByCount` (incoming files), `directTestCount` (test files naming the file)) instead of one object per file, so repeated part and feature names compress well and a reader only pays for the columns it asks for. |
 | `/dependencies` | Features and links for the measured commit's ring and, when a base exists, the base's ring too (`rings`, `baseRings`), alongside the commit, base commit and base label. |
-| `/findings?state=new\|fixed\|all` | Paged rule findings (`too-complex`, `file-too-long`, `no-direct-test`). `state` defaults to `all`; `new` and `fixed` compare against the base. |
+| `/findings?state=new\|fixed\|all` | Paged rule findings and the measured `commit`. Earlier responses omit this field. A reader comparing pages against `/latest` must discard the result and reload when commits differ. The rule names are `too-complex`, `file-too-long`, `no-direct-test`. `state` defaults to `all`; `new` and `fixed` compare against the base. |
 
 All four use the same `page`/`pageSize` convention as test history
 (`page=1&pageSize=50` default, page 1 to 10,000,000, size 1 to 200). None of

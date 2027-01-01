@@ -8,6 +8,23 @@ public sealed class MeasurementRegressionTests
         MeasurementRunner.Run(new MeasurementOptions(fixture.RepoPath, tip, baseline, null, SkipTrendBackfill: true));
 
     [Fact]
+    public void Trend_preserves_legacy_points_and_attaches_each_measured_commit_to_its_bucket()
+    {
+        var today = new DateOnly(2026, 6, 1);
+        var slots = Trend.BucketStarts(today);
+        var legacy = new TrendPoint(slots[0], 80, 40, 4, 16, 1, 0);
+        var current = new Trend.QuickTotals(100, 50, 5, 20, 1, 1, new string('1', 40));
+        var backfill = current with { Commit = new string('2', 40) };
+
+        var trend = Trend.Build(today, current, [legacy], date => date == slots[1] ? backfill : null);
+
+        Assert.Collection(trend,
+            point => Assert.Equal(legacy, point),
+            point => Assert.Equal(backfill.Commit, point.Commit),
+            point => Assert.Equal(current.Commit, point.Commit));
+    }
+
+    [Fact]
     public void Findings_without_a_deploy_are_current_only()
     {
         using var repo = new GitFixture();

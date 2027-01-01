@@ -108,7 +108,7 @@ public static class MeasurementRunner
             ElapsedMs: stopwatch.ElapsedMilliseconds,
             PeakMemoryBytes: process.PeakWorkingSet64);
 
-        var totals = Trend.Summarize(commitSnapshot.Files);
+        var totals = Trend.Summarize(commitSnapshot.Files) with { Commit = commit };
         // Anchored to the measured commit's own date, not wall-clock "now": measuring an older
         // commit (a backfill, or a historical replay) must bucket it by when it was made.
         var measuredDate = DateOnly.FromDateTime(commitDate.UtcDateTime);
@@ -168,7 +168,7 @@ public static class MeasurementRunner
         if (sha is null) return null;
         var tsConfig = TsConfigResolver.Load(git, sha, git.ListFiles(sha));
         var snapshot = SnapshotBuilder.Analyze(git, sha, tsConfig);
-        return snapshot.HasSupportedCode ? Trend.Summarize(snapshot.Files) : null;
+        return snapshot.HasSupportedCode ? Trend.Summarize(snapshot.Files) with { Commit = sha } : null;
     }
 
     private static void Trace(Stopwatch stopwatch, string phase)

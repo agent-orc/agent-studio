@@ -21,7 +21,7 @@ import { WORKSPACE_SETTINGS_PAGE_TITLES, workspaceSettingsPage, type WorkspaceSe
 export type StudioNavItemId =
   | 'overview' | 'journal' | 'taskboard' | 'workspaces' | 'projects' | 'decisions' | 'progress' | 'benchmark' | 'chat'
   | 'documents' | 'wiki' | 'goals' | 'team' | 'instructions'
-  | 'development' | 'delivery' | 'operations' | 'insights'
+  | 'development' | 'delivery' | 'builds-tests' | 'code-quality' | 'operations' | 'insights'
   | 'users' | 'installation' | 'settings' | 'style-system';
 
 /** What a sidebar item or view tab opens. Project views use the scoped project. */
@@ -138,6 +138,10 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         view('releases', 'Releases', { kind: 'hub', section: 'releases' }),
         view('deployments', 'Deployment matrix', { kind: 'deployment-dashboard' }),
         view('deploy', 'Project deploy', { kind: 'hub', section: 'deploy' })), startView: 'environments' },
+      operatorItem('builds-tests', 'Builds & tests',
+        view('builds-tests', 'Builds & tests', { kind: 'hub', section: 'builds-tests' })),
+      operatorItem('code-quality', 'Code quality',
+        view('code-quality', 'Code quality', { kind: 'hub', section: 'code-quality' })),
       operatorItem('operations', 'Operations',
         view('overview', 'Overview', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'overview' } }),
         view('structure', 'Topology', { kind: 'structure' }),
@@ -154,7 +158,6 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
       // AGT-5423: Improvements is the first tab; the sidebar item still opens Cycle time.
       { ...operatorItem('insights', 'Insights',
         view('improvements', 'Improvements', { kind: 'hub', section: 'improvements' }),
-        view('builds-tests', 'Builds & tests', { kind: 'hub', section: 'builds-tests' }),
         view('cycle-time', 'Cycle time', { kind: 'hub', section: 'cycle-time' }),
         view('tokens', 'Token usage', { kind: 'hub', section: 'token-usage' }),
         view('graph', 'Graph', { kind: 'graph' })), startView: 'cycle-time' },
@@ -225,9 +228,10 @@ const HUB_RAIL_LOCATIONS: Readonly<Record<string, StudioNavLocation>> = {
   releases: { item: 'delivery', view: 'releases' },
   'studio-releases': { item: 'delivery', view: 'releases' },
   operations: { item: 'operations', view: 'project-operations' },
-  'builds-tests': { item: 'insights', view: 'builds-tests' },
-  'test-quality': { item: 'insights', view: 'builds-tests' },
-  'test-runs': { item: 'insights', view: 'builds-tests' },
+  'code-quality': { item: 'code-quality', view: 'code-quality' },
+  'builds-tests': { item: 'builds-tests', view: 'builds-tests' },
+  'test-quality': { item: 'builds-tests', view: 'builds-tests' },
+  'test-runs': { item: 'builds-tests', view: 'builds-tests' },
   improvements: { item: 'insights', view: 'improvements' },
   'cycle-time': { item: 'insights', view: 'cycle-time' },
   'token-usage': { item: 'insights', view: 'tokens' },

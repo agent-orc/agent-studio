@@ -194,6 +194,7 @@
       "required": ["bucketStart", "productLines", "testLines", "productFiles", "branches", "filesTooComplex", "filesTooLong"],
       "properties": {
         "bucketStart": { "type": "string", "format": "date" },
+        "commit": { "type": ["string", "null"], "pattern": "^[0-9a-fA-F]{40}$", "description": "Measured or backfilled commit for this bucket. Older trend points have no commit." },
         "productLines": { "type": "integer", "minimum": 0 },
         "testLines": { "type": "integer", "minimum": 0 },
         "productFiles": { "type": "integer", "minimum": 0 },

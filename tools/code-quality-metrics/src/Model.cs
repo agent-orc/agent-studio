@@ -95,7 +95,7 @@ public sealed record PointsToTroubleScore(string Metric, double Score);
 public sealed record CommitHistorySummary(int Commits, int Repairs, int RepairedFiles);
 
 public sealed record TrendPoint(DateOnly BucketStart, long ProductLines, long TestLines, int ProductFiles,
-    int Branches, int FilesTooComplex, int FilesTooLong);
+    int Branches, int FilesTooComplex, int FilesTooLong, string? Commit = null);
 
 /// <summary>
 /// Item 2: whether a runner host should measure a new commit of develop now, and what base to
