@@ -190,6 +190,41 @@ public sealed class SalvageRetentionSweeperTests : IDisposable
     }
 
     [Theory]
+    [InlineData(SalvageRetentionSweeper.ModeApply)]
+    [InlineData(SalvageRetentionSweeper.ModeReport)]
+    public async Task Tarballs_must_be_a_day_old_at_inventory_for_both_deletion_rules(string mode)
+    {
+        var cutoff = Now.AddDays(-1);
+        Write("AGT-1-0100.tgz", 10, cutoff.AddSeconds(1));
+        Write("AGT-1-0200.tgz", 20, cutoff);
+        // The oldest of four open-card snapshots exceeds the per-card limit.
+        for (var index = 0; index < 4; index++)
+            Write($"AGT-2-000{index}.tgz", 10, cutoff.AddSeconds(index + 1));
+        var now = Now;
+        var sweeper = new SalvageRetentionSweeper(
+            Options(mode),
+            new FixedCards(Cards(
+                new SalvageCardFacts("AGT-1", SalvageCardLifecycle.Terminal, Now.AddDays(-20)),
+                new SalvageCardFacts("AGT-2", SalvageCardLifecycle.Open, null))),
+            null,
+            () =>
+            {
+                now = Now.AddMinutes(1);
+                return [];
+            },
+            _logs.Add,
+            () => now);
+
+        var sweep = await sweeper.SweepOnceAsync(CancellationToken.None);
+
+        Assert.Equal(1, sweep.TarballsEligible);
+        Assert.Equal(20, sweep.TarballBytesEligible);
+        Assert.Equal(mode == SalvageRetentionSweeper.ModeApply ? 1 : 0, sweep.TarballsDeleted);
+        Assert.True(File.Exists(Path.Combine(_salvage, "AGT-1-0100.tgz")));
+        Assert.True(File.Exists(Path.Combine(_salvage, "AGT-2-0000.tgz")));
+    }
+
+    [Theory]
     [InlineData(100, 0, false)]
     [InlineData(200, -40, false)]
     [InlineData(100, -40, true)]

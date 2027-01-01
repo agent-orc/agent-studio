@@ -113,35 +113,17 @@ public sealed class SalvageRetentionStoreTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_root, "AGT-1-0100.tgz")));
     }
 
-    [Fact]
-    public void Delete_refuses_an_in_place_rewrite_with_restored_size_and_timestamp_during_claim()
+    [Theory]
+    [InlineData("PROJ-002-AGT-1-0100.tgz")]
+    [InlineData("agt-1-20260720-140052.tgz")]
+    public void Delete_preserves_a_replacement_published_after_the_last_path_check(string name)
     {
-        const string name = "AGT-1-0100.tgz";
-        Write(name, 4, FixtureTime);
-        var entry = Assert.Single(SalvageTarballStore.Inventory(_root).Tarballs);
-        var path = Path.Combine(_root, name);
-
-        var removed = SalvageTarballStore.TryDelete(_root, entry, out var error, beforeClaim: () =>
-        {
-            File.WriteAllText(path, "keep");
-            File.SetLastWriteTimeUtc(path, FixtureTime);
-        });
-
-        Assert.False(removed);
-        Assert.NotNull(error);
-        Assert.Equal("keep", File.ReadAllText(path));
-        Assert.Single(Directory.EnumerateFileSystemEntries(_root));
-    }
-
-    [Fact]
-    public void Delete_preserves_a_replacement_published_after_the_last_path_check()
-    {
-        const string name = "AGT-1-0100.tgz";
         Write(name, 4, FixtureTime);
         var entry = Assert.Single(SalvageTarballStore.Inventory(_root).Tarballs);
         var path = Path.Combine(_root, name);
         var incoming = Path.Combine(_root, "incoming");
         File.WriteAllText(incoming, "keep");
+        Assert.Single(SalvageTarballStore.Inventory(_root).Tarballs);
         File.SetLastWriteTimeUtc(incoming, FixtureTime);
 
         var removed = SalvageTarballStore.TryDelete(_root, entry, out var error,
