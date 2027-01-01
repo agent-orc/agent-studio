@@ -334,22 +334,25 @@ public sealed class TaskServerBoardReader(TaskServerBoardClient client, TimeProv
                     board.LastPublishedRequest = Math.Max(board.LastPublishedRequest, request);
                 return board.Model;
             }
+            // A 404 on either side has no generation. A 304 can confirm the
+            // board without changing its revision, so check request order here.
+            if (read.Model is null || board.Model is null)
+            {
+                if (request <= board.LastPublishedRequest) return board.Model;
+            }
             // Only compare generations across overlapping reads of the same
             // project. A later independent read can follow a server restore.
-            if (board.Revision != revision)
+            else if (board.Revision != revision)
             {
-                if (read.Model is { } incoming && board.Model is { } current)
+                var incoming = read.Model;
+                var current = board.Model;
+                if (incoming.ProjectId != current.ProjectId || incoming.Generation < current.Generation)
+                    return current;
+                if (incoming.Generation == current.Generation)
                 {
-                    if (incoming.ProjectId != current.ProjectId || incoming.Generation < current.Generation)
-                        return current;
-                    if (incoming.Generation == current.Generation)
-                    {
-                        board.LastPublishedRequest = Math.Max(board.LastPublishedRequest, request);
-                        return current;
-                    }
+                    board.LastPublishedRequest = Math.Max(board.LastPublishedRequest, request);
+                    return current;
                 }
-                // A 404 on either side has no generation, so use request order.
-                else if (request <= board.LastPublishedRequest) return board.Model;
             }
 
             board.Model = read.Model;
