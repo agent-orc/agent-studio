@@ -145,6 +145,22 @@ public sealed class TeamMemberRoleTakeoverTests : IDisposable
             (Text(held, "reason"), Text(held, "descriptorRevision"), Text(held, "catalogueRevision")));
     }
 
+    [Fact]
+    public void The_release_manager_keeps_the_stored_budget_until_the_owner_adopts_the_new_revision()
+    {
+        const string role = "release-manager";
+        var old = Store(descriptor => descriptor with { Budget = descriptor.Budget with { TokensPerWeek = 25_000 } },
+            "2026.12.3", role);
+        old.Activate(Workspace, role, new(), SteppedUpOwner());
+        var shipped = Store();
+        Assert.Empty(shipped.TakeOverKnowledge(Workspace));
+        var member = shipped.List(Workspace).TeamMembers.Single(row => row.Id == role);
+        Assert.Equal(25_000, member.Activation!.Allowance.TokensPerWeek);
+        var change = Assert.Single(member.NeedsOwner!);
+        Assert.Equal(("budget.tokensPerWeek", 25_000, 300_000), (change.Field, (int)change.From!, (int)change.To!));
+        Assert.Equal(300_000, shipped.Adopt(Workspace, role, new(), SteppedUpOwner()).Activation!.Allowance.TokensPerWeek);
+    }
+
     [Theory]
     [InlineData(null, false)]
     [InlineData(90_000, true)]
@@ -288,11 +304,11 @@ public sealed class TeamMemberRoleTakeoverTests : IDisposable
             + $" plan {_security.HasLiveTeamMemberGrant(Workspace, member, "card.plan")}";
     }
 
-    private TeamMemberActivationStore Store(Func<TeamMemberDescriptorV1, TeamMemberDescriptorV1>? change = null, string revision = "2099.1.1")
+    private TeamMemberActivationStore Store(Func<TeamMemberDescriptorV1, TeamMemberDescriptorV1>? change = null, string revision = "2099.1.1", string role = Warden)
     {
         var shipped = new TeamMemberCatalogue();
         var catalogue = change is null ? shipped : new TeamMemberCatalogue(shipped.Entries.Select(entry =>
-            entry.Descriptor.Id == Warden ? change(entry.Descriptor) with { Revision = revision } : entry.Descriptor));
+            entry.Descriptor.Id == role ? change(entry.Descriptor) with { Revision = revision } : entry.Descriptor));
         return new(Path.GetDirectoryName(StateFile), catalogue, _security, id => id == Workspace ? id : null, _clock);
     }
 

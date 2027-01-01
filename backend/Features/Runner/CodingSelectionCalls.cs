@@ -31,7 +31,8 @@ internal static class CodingSelectionCalls
         var continuation = request.Continuation;
         var prompt = new Lazy<string>(() => ProjectRunner.ReadPromptText(Path.Combine(info.FolderPath, "prompt.md")));
         // An automatic route edit fences off older sessions, but supplies no model of its own.
-        var preference = continuation is null && CodingRoutePolicy.HasActivePreference(info, nowUtc, history.AwaitingSession);
+        var activePreference = CodingRoutePolicy.HasActivePreference(info, nowUtc, history.AwaitingSession);
+        var preference = continuation is null && activePreference;
         var freshStart = pending is null && continuation is null && !pinned && !preference
             && (!history.AwaitingSession || info.PinMode == "auto");
         ModelQualificationDecision? decision = null;
@@ -66,6 +67,7 @@ internal static class CodingSelectionCalls
             Preview: preview)
         {
             Qualification = decision,
+            CheckCardRoute = continuation is not null && history.TemporaryFallback && !activePreference,
         };
     }
 
@@ -75,23 +77,23 @@ internal static class CodingSelectionCalls
         return CodingRoutePolicy.Continuation(info, history.Last, history.AwaitingSession, history.Fresh);
     }
 
-    private static (SelectionContinuation? Last, bool AwaitingSession, bool Fresh) ReadHistory(TaskInfo info)
+    private static (SelectionContinuation? Last, bool AwaitingSession, bool Fresh, bool TemporaryFallback) ReadHistory(TaskInfo info)
     {
         if (info.NextRoundRouteSetAt is null &&
             (CodingRoutePolicy.HasHardPin(info) || CodingRoutePolicy.PendingFallback(info) is not null))
-            return (null, false, false);
+            return (null, false, false, false);
 
-        var route = LastSessionRoute(info, out var awaitingSession);
-        return (route, awaitingSession, SessionContinuationLedgerStore.PeekFreshReason(info.FolderPath) is not null);
+        var route = LastSessionRoute(info, out var awaitingSession, out var fallback);
+        return (route, awaitingSession, SessionContinuationLedgerStore.PeekFreshReason(info.FolderPath) is not null, fallback);
     }
 
     /// <summary>The route of the card's last session, including one superseded by a route edit.</summary>
-    internal static SelectionContinuation? LastSessionRoute(TaskInfo info) => LastSessionRoute(info, out _);
+    internal static SelectionContinuation? LastSessionRoute(TaskInfo info) => LastSessionRoute(info, out _, out _);
 
     internal static bool AwaitingRoundSession(TaskInfo info)
     {
         if (info.NextRoundRouteSetAt is null) return false;
-        LastSessionRoute(info, out var awaitingSession);
+        LastSessionRoute(info, out var awaitingSession, out _);
         return awaitingSession;
     }
 
@@ -112,11 +114,14 @@ internal static class CodingSelectionCalls
         return session;
     }
 
-    private static SelectionContinuation? LastSessionRoute(TaskInfo info, out bool awaitingSession)
+    private static SelectionContinuation? LastSessionRoute(TaskInfo info, out bool awaitingSession, out bool fallback)
     {
+        fallback = false;
         var session = ReadLedger(info, info.FolderPath, out awaitingSession);
-        if (!awaitingSession && (string.IsNullOrWhiteSpace(info.SessionName) || CapturedRoute(session) is not null))
-            return CapturedRoute(session);
+        var captured = CapturedRoute(session);
+        if (!awaitingSession && captured is null && string.IsNullOrWhiteSpace(info.SessionName)) return null;
+        if (!awaitingSession && captured is not null && CodingRoutePolicy.MatchesCard(info,
+            captured.SessionCli, captured.SessionModel, captured.SessionThinkingLevel)) return captured;
 
         var events = TaskSessionLog.ReadSessionEventsInFolder(info.FolderPath);
         if (awaitingSession && events.Any(entry => CodingRoutePolicy.CapturedOnRoute(info, entry.Ts, entry.CapturedSessionId,
@@ -126,8 +131,20 @@ internal static class CodingSelectionCalls
             !string.IsNullOrWhiteSpace(entry.CapturedSessionId) && entry.CapturedSessionId == info.SessionName
             && !string.IsNullOrWhiteSpace(entry.Cli) && !string.IsNullOrWhiteSpace(entry.Model));
         if (localSession is not null && (session is null || localSession.Ts > session.RecordedAtUtc))
-            return new(localSession.Cli, localSession.Model, localSession.ThinkingLevel);
-        return CapturedRoute(session) ?? (string.IsNullOrWhiteSpace(info.SessionName)
+        {
+            var local = new SelectionContinuation(localSession.Cli, localSession.Model, localSession.ThinkingLevel);
+            fallback = CodingRoutePolicy.TemporaryFallback(info, local, localSession, events);
+            return local;
+        }
+        // A remote worker records the route in the ledger and the switch in the
+        // start event of the same fenced attempt. Never borrow another run's reason.
+        if (captured is not null && session is not null && !awaitingSession)
+        {
+            var started = string.IsNullOrWhiteSpace(session.AttemptId) ? null
+                : events.LastOrDefault(entry => entry.RunAttemptId == session.AttemptId && entry.Kind == "start");
+            fallback = CodingRoutePolicy.TemporaryFallback(info, captured, started, events, session.FallbackReason);
+        }
+        return captured ?? (string.IsNullOrWhiteSpace(info.SessionName)
             ? null : new(info.CliType, info.Model, info.ThinkingLevel));
 
         static SelectionContinuation? CapturedRoute(SessionContinuationLedgerEntry? entry)

@@ -150,6 +150,11 @@ if (args is ["coverage-run", ..])
     }
 }
 
+if (args is ["code-quality-measure", ..])
+{
+    return await CodeQualityMeasureCommand.RunAsync(args[1..], Console.Out, Console.Error);
+}
+
 if (args is ["post-merge-run", ..])
 {
     using var stop = new CancellationTokenSource();

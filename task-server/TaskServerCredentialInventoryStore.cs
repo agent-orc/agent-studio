@@ -13,11 +13,16 @@ public sealed partial class TaskServerStore
         var installation = await GetInstallationIdentityAsync(ct);
         var view = await GetCredentialViewAsync(role, ct);
         var records = await ListCredentialRegistryAsync(ct);
-        var rows = view.Rows.ToDictionary(row => (row.InstallationId, row.HostId, row.CredentialId));
+        var recordsByKey = records.ToDictionary(record => (record.InstallationId, record.HostId, record.CredentialId));
         var items = new List<CredentialInventoryItemDto>();
-        foreach (var record in records)
+        // Drive this loop from the view's rows (read first), not records (read second): registry
+        // rows are only ever inserted or updated in place, never deleted, so every row the view saw
+        // is guaranteed to still be in records here even when a concurrent registration landed
+        // between the two reads. Driving it from records instead could look up a row the view's
+        // earlier snapshot never saw and throw KeyNotFoundException.
+        foreach (var row in view.Rows)
         {
-            var row = rows[(record.InstallationId, record.HostId, record.CredentialId)];
+            var record = recordsByKey[(row.InstallationId, row.HostId, row.CredentialId)];
             var repository = record.Scopes.Select(scope => scope.StartsWith(
                     ReviewRepositoryAccessPolicy.ReadCapabilityPrefix, StringComparison.Ordinal)
                     ? scope[ReviewRepositoryAccessPolicy.ReadCapabilityPrefix.Length..]

@@ -27,6 +27,7 @@ public sealed record ModelSelectionCall(
     string? TeamMemberCategory = null)
 {
     public ModelQualificationDecision? Qualification { get; init; }
+    internal bool CheckCardRoute { get; init; }
     internal Func<string, string?, bool>? OneShotHostAccepts { get; init; }
     public Func<string, string?, ModelAcceptanceAdmission>? HostAdmission { get; init; }
 
@@ -391,6 +392,11 @@ public sealed class ModelSelectionService : IModelSelectionService
         if (teamMember)
             return SelectTeamMember(call, request, facts, consumerPolicy, workspacePolicy?.ProviderPreference);
 
+        // A temporary substitute can resume if ordinary fresh admission still blocks the card.
+        // Both plans see the same host and quota evidence. Only the chosen plan gets a receipt.
+        var substitute = call.CheckCardRoute ? request.Continuation : null;
+        if (substitute is not null) request = request with { Continuation = null };
+
         // AGT-4746: a provider preference moves a fresh coding selection to its equivalent on the
         // preferred provider, as the operator switch does for this one call. Without a usable
         // equivalent the card keeps the decision it would get without the preference.
@@ -408,6 +414,11 @@ public sealed class ModelSelectionService : IModelSelectionService
                     + (providerPreference.UntilUsedPercent is { } limit ? $" or {limit} percent quota" : ""),
             }
             : ModelSelectionPlanner.Plan(request, facts);
+        if (substitute is not null && result.Outcome != SelectionOutcome.Primary)
+        {
+            request = request with { Continuation = substitute };
+            result = ModelSelectionPlanner.Plan(request, facts);
+        }
         string? moveRefusal = null;
         CardMove? move = null;
         if (request.Consumer == SelectionConsumers.Coding && request.TaskKey is not null)
@@ -464,7 +475,11 @@ public sealed class ModelSelectionService : IModelSelectionService
                 observed is null ? null : observed.FetchedAt + _quota.AdmissionTtl(observed)) };
         }
         // Temporary distribution selections must not enter fallback hysteresis.
-        var qualification = call.Qualification?.ForLaunch(result.Route.CliType, result.Route.Model, result.Route.ThinkingLevel);
+        var returnedToCardRoute = substitute is not null && request.Continuation is null
+            && result.Outcome == SelectionOutcome.Primary;
+        var retained = returnedToCardRoute && call.Qualification is { } original
+            ? original with { SelectionSource = "task-override" } : call.Qualification;
+        var qualification = retained?.ForLaunch(result.Route.CliType, result.Route.Model, result.Route.ThinkingLevel);
         if (qualification?.Dial is not null && result.ShouldLaunch)
         {
             var reason = result.IsFallback
@@ -564,6 +579,7 @@ public sealed class ModelSelectionService : IModelSelectionService
         {
             Qualification = qualification,
             ContinuesSession = request.Continuation is not null,
+            ReturnedToCardRoute = returnedToCardRoute,
             BetterCandidates = _betterCandidates.FindRoute(
                 result.Route.Model,
                 result.Route.ThinkingLevel,

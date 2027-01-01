@@ -33,7 +33,6 @@
 /api/auth/audit/route-usage.csv	free	-	-	-
 /api/auth/confirming-devices/	free	-	-	-
 /api/auth/directory	free	-	-	-
-/api/auth/invite/preview	free	-	-	-
 /api/auth/iam/	free	-	-	-
 /api/auth/iam/break-glass/windows	free	-	-	-
 /api/auth/iam/check	free	-	-	-
@@ -45,6 +44,7 @@
 /api/auth/iam/operator-kill-switch/	free	-	-	-
 /api/auth/iam/session-limits	free	-	-	-
 /api/auth/iam/standing-grants/	free	-	-	-
+/api/auth/invite/preview	free	-	-	-
 /api/auth/operator-session/batches/{id}	free	-	-	-
 /api/auth/operator-session/status	free	-	-	-
 /api/auth/runner	free	-	-	-
@@ -139,26 +139,6 @@
 /api/filesystem-layer/snapshot	reachable	gap	Registry and diagnostics	Repository facts from the Git fact store
 /api/first-run/git-setups/{id}	free	-	-	-
 /api/first-run/projects/{projectId}/repository	reachable	gap	Registry and diagnostics	Repository facts from the Git fact store
-/api/magazine	free	-	-	-
-/api/magazine/installation/{slug}/issue-evidence	free	-	-	-
-/api/magazine/{scope}/{slug}	free	-	-	-
-/api/magazine/{scope}/{slug}/history	free	-	-	-
-/api/model-selection/active	free	-	-	-
-/api/model-selection	free	-	-	-
-/api/model-selection/effective	free	-	-	-
-/api/model-selection/drill	free	-	-	-
-/api/model-selection/active	free	-	-	-
-/api/model-selection/policy	free	-	-	-
-/api/model-selection/policy/pace	free	-	-	-
-/api/model-selection/policy/provider-preference	free	-	-	-
-/api/model-selection/policy/quota-distribution	free	-	-	-
-/api/quota-distribution/active	free	-	-	-
-/api/quota-distribution/step-moves	free	-	-	-
-/api/quota-distribution/allowances	free	-	-	-
-/api/quota-distribution/rounds	free	-	-	-
-/api/quota-distribution/fit-outcomes	free	-	-	-
-/api/model-selection/events	free	-	-	-
-/api/model-selection/plan	free	-	-	-
 /api/gate-artifacts/{runId}	free	-	-	-
 /api/gate-artifacts/{runId}/{name}	free	-	-	-
 /api/gate-economics	free	-	-	-
@@ -186,6 +166,20 @@
 /api/integrations/quality-studio/status	free	-	-	-
 /api/journal	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/journal/entry	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
+/api/magazine	free	-	-	-
+/api/magazine/installation/{slug}/issue-evidence	free	-	-	-
+/api/magazine/{scope}/{slug}	free	-	-	-
+/api/magazine/{scope}/{slug}/history	free	-	-	-
+/api/model-selection	free	-	-	-
+/api/model-selection/active	free	-	-	-
+/api/model-selection/drill	free	-	-	-
+/api/model-selection/effective	free	-	-	-
+/api/model-selection/events	free	-	-	-
+/api/model-selection/plan	free	-	-	-
+/api/model-selection/policy	free	-	-	-
+/api/model-selection/policy/pace	free	-	-	-
+/api/model-selection/policy/provider-preference	free	-	-	-
+/api/model-selection/policy/quota-distribution	free	-	-	-
 /api/operations/deploy-records	free	-	-	-
 /api/operations/studio-version	free	-	-	-
 /api/operator/access	free	-	-	-
@@ -235,21 +229,6 @@
 /api/orchestrator/sessions/chat-model	free	-	-	-
 /api/orchestrator/sessions/{**contextKey}	free	-	-	-
 /api/parked-cards	reachable	frozen	Pipeline	Pipeline reads from the Git fact store
-/api/settings/changes	free	-	-	-
-/api/settings/standards	free	-	-	-
-/api/team-members/installation/assignments/	free	-	-	-
-/api/team-members/installation/duties/{duty}	free	-	-	-
-/api/team-members/installation/instances/	free	-	-	-
-/api/team-members/installation/instances/{instanceId}	free	-	-	-
-/api/team-members/installation/instances/{instanceId}/decision-lessons	free	-	-	-
-/api/team-members/installation/instances/{instanceId}/decisions	free	-	-	-
-/api/team-members/installation/instances/{instanceId}/log	free	-	-	-
-/api/team-members/installation/instances/{instanceId}/log/verify	free	-	-	-
-/api/team-members/installation/instances/{instanceId}/profile	free	-	-	-
-/api/team-members/installation/model-watch/	free	-	-	-
-/api/team-members/installation/team/	free	-	-	-
-/api/team-members/installation/team/{role}	free	-	-	-
-/api/team-members/installation/team/{role}/receipt	free	-	-	-
 /api/pickup-holds	free	-	-	-
 /api/pipeline/acceptance-rail	free	-	-	-
 /api/pipeline/accepted-integration-alert	free	-	-	-
@@ -305,12 +284,17 @@
 /api/projects/{projectName}/checkout/status	reachable	gap	Registry and diagnostics	Repository facts from the Git fact store
 /api/projects/{projectName}/cli-context-modes	free	-	-	-
 /api/projects/{projectName}/cli-modes	free	-	-	-
+/api/projects/{projectName}/code-quality/dependencies	free	-	-	-
+/api/projects/{projectName}/code-quality/files	free	-	-	-
+/api/projects/{projectName}/code-quality/findings	free	-	-	-
+/api/projects/{projectName}/code-quality/latest	free	-	-	-
 /api/projects/{projectName}/cycle-time	free	-	-	-
 /api/projects/{projectName}/cycle-time/run-time	free	-	-	-
 /api/projects/{projectName}/cycle-time/run-time/cards	free	-	-	-
 /api/projects/{projectName}/cycle-time/run-time/docs-only	free	-	-	-
 /api/projects/{projectName}/cycle-time/run-time/tasks/{taskKey}	free	-	-	-
 /api/projects/{projectName}/cycle-time/tasks/{taskKey}	free	-	-	-
+/api/projects/{projectName}/daily-update/setting	free	-	-	-
 /api/projects/{projectName}/deploy/actions	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/audit	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/beta-release	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
@@ -332,6 +316,7 @@
 /api/projects/{projectName}/deploy/quick-changes/missing	reachable	gap	Deploy and environments	Containment of live quick changes in a commit
 /api/projects/{projectName}/deploy/quick-changes/{cardKey}	free	-	-	-
 /api/projects/{projectName}/deploy/quick-changes/{cardKey}/pictures/{name}	free	-	-	-
+/api/projects/{projectName}/deploy/quick-wishes	reachable	gap	Deploy and environments	Resolve the live version before offering a quick wish
 /api/projects/{projectName}/deploy/release-gate	free	-	-	-
 /api/projects/{projectName}/deploy/release-knowledge	reachable	gap	Deploy and environments	Repository root from the project registry
 /api/projects/{projectName}/deploy/release-pages	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
@@ -348,7 +333,6 @@
 /api/projects/{projectName}/deploy/runbooks/runs/{runId}	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/runbooks/runs/{runId}/log	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/secret-readiness	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
-/api/projects/{projectName}/deploy/quick-wishes	reachable	gap	Deploy and environments	Resolve the live version before offering a quick wish
 /api/projects/{projectName}/deploy/settings	free	-	-	-
 /api/projects/{projectName}/deploy/status	reachable	frozen	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/tenants	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
@@ -364,17 +348,6 @@
 /api/projects/{projectName}/dispatch/overlap-window	free	-	-	-
 /api/projects/{projectName}/dossier-item-references	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/dossiers/{id}	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
-/api/projects/{projectName}/daily-update/setting	free	-	-	-
-/api/projects/{projectName}/focus-graph	reachable	measured-zero	-	-
-/api/projects/{projectName}/settings/effective	free	-	-	-
-/api/projects/{project}/dispatch/conflicts	free	-	-	-
-/api/projects/{project}/dispatch/forecasts	free	-	-	-
-/api/projects/{project}/dispatch/hub-files	free	-	-	-
-/api/projects/{project}/dispatch/mode	free	-	-	-
-/api/projects/{project}/dispatch/team-members	free	-	-	-
-/api/projects/{project}/dispatch/recuts	free	-	-	-
-/api/projects/{project}/dispatch/review	free	-	-	-
-/api/projects/{project}/distribution/fit	free	-	-	-
 /api/projects/{projectName}/environments	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/environments/health	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/environments/{environmentId}/databases/	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
@@ -387,6 +360,7 @@
 /api/projects/{projectName}/environments/{environmentId}/volumes/	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/execution	reachable	gap	Project settings	Integration branch definition from the Git fact store
 /api/projects/{projectName}/execution/proposal-preview	free	-	-	-
+/api/projects/{projectName}/focus-graph	reachable	measured-zero	-	-
 /api/projects/{projectName}/gate-result-cache	free	-	-	-
 /api/projects/{projectName}/goals	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/goals/{key}	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
@@ -409,10 +383,10 @@
 /api/projects/{projectName}/morning-round/speech	free	-	-	-
 /api/projects/{projectName}/morning-round/speech/setting	free	-	-	-
 /api/projects/{projectName}/operator-sweeps	free	-	-	-
-/api/projects/{projectName}/post-work/shadow	free	-	-	-
 /api/projects/{projectName}/pipeline-definition	reachable	gap	Pipeline	Pipeline reads from the Git fact store
 /api/projects/{projectName}/pipeline-definition/migration	reachable	gap	Pipeline	Pipeline reads from the Git fact store
 /api/projects/{projectName}/pipeline-health	free	-	-	-
+/api/projects/{projectName}/post-work/shadow	free	-	-	-
 /api/projects/{projectName}/previews/{cardKey}/screenshot	free	-	-	-
 /api/projects/{projectName}/prompt-rules	free	-	-	-
 /api/projects/{projectName}/proposals	free	-	-	-
@@ -431,6 +405,7 @@
 /api/projects/{projectName}/security/files/{**relPath}	free	-	-	-
 /api/projects/{projectName}/security/reviews	free	-	-	-
 /api/projects/{projectName}/security/reviews/{fileName}	free	-	-	-
+/api/projects/{projectName}/settings/effective	free	-	-	-
 /api/projects/{projectName}/skill-readiness	free	-	-	-
 /api/projects/{projectName}/skill-readiness/fix-task-preview	free	-	-	-
 /api/projects/{projectName}/skills	free	-	-	-
@@ -488,6 +463,14 @@
 /api/projects/{project}/chat/search	free	-	-	-
 /api/projects/{project}/chat/stats	free	-	-	-
 /api/projects/{project}/chat/turn/{turnId}	free	-	-	-
+/api/projects/{project}/dispatch/conflicts	free	-	-	-
+/api/projects/{project}/dispatch/forecasts	free	-	-	-
+/api/projects/{project}/dispatch/hub-files	free	-	-	-
+/api/projects/{project}/dispatch/mode	free	-	-	-
+/api/projects/{project}/dispatch/recuts	free	-	-	-
+/api/projects/{project}/dispatch/review	free	-	-	-
+/api/projects/{project}/dispatch/team-members	free	-	-	-
+/api/projects/{project}/distribution/fit	free	-	-	-
 /api/projects/{project}/environments/{environment}/secrets/	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{project}/environments/{environment}/secrets/{name}	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{project}/interventions	free	-	-	-
@@ -515,10 +498,16 @@
 /api/projects/{project}/test-runs/tests	free	-	-	-
 /api/projects/{project}/test-runs/tests/{testId}/history	free	-	-	-
 /api/pull-gates/runs/{runId}/{name}	free	-	-	-
+/api/quota-distribution/active	free	-	-	-
+/api/quota-distribution/allowances	free	-	-	-
+/api/quota-distribution/fit-outcomes	free	-	-	-
+/api/quota-distribution/rounds	free	-	-	-
+/api/quota-distribution/step-moves	free	-	-	-
 /api/quota/admission/{project}	free	-	-	-
 /api/runner/artifacts/limits	free	-	-	-
 /api/runner/auto-review-parallelism-recommendation	free	-	-	-
 /api/runner/auto-review-queue	free	-	-	-
+/api/runner/code-quality/projects/{project}/next	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/runner/coding-yield-recommendation	free	-	-	-
 /api/runner/global/orchestrator-session	free	-	-	-
 /api/runner/integration-lease/{projectName}/{integrationBranch}	free	-	-	-
@@ -528,7 +517,6 @@
 /api/runner/orchestrator-feed/entry	reachable	measured-zero	-	-
 /api/runner/post-merge/projects	reachable	measured-zero	-	-
 /api/runner/post-merge/projects/{project}	reachable	measured-zero	-	-
-/api/runner/release-candidates/{project}/{commit}	reachable	gap	Deploy and environments	Release candidate plan from Task Server source facts
 /api/runner/project-chat/status	free	-	-	-
 /api/runner/project-chat/usage	free	-	-	-
 /api/runner/project:{projectId}/orchestrator-chat	reachable	frozen	Orchestrator chat	Context from published Git facts
@@ -537,6 +525,7 @@
 /api/runner/project:{projectId}/orchestrator-chat/team-question	free	-	-	-
 /api/runner/project:{projectId}/orchestrator-chat/turns/{turnId}/events	free	-	-	-
 /api/runner/queue-starvation	free	-	-	-
+/api/runner/release-candidates/{project}/{commit}	reachable	gap	Deploy and environments	Release candidate plan from Task Server source facts
 /api/runner/status	free	-	-	-
 /api/runner/task:{projectId}/{taskKey}/orchestrator-chat	reachable	frozen	Orchestrator chat	Context from published Git facts
 /api/runner/task:{projectId}/{taskKey}/orchestrator-chat/follow-ups	free	-	-	-
@@ -562,6 +551,8 @@
 /api/secrets/workspace/	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/secrets/workspace/{name}	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/security/posture	free	-	-	-
+/api/settings/changes	free	-	-	-
+/api/settings/standards	free	-	-	-
 /api/supervisor/{project}/meta-cycle	free	-	-	-
 /api/supervisor/{project}/observation	free	-	-	-
 /api/supervisor/{project}/recent-events	free	-	-	-
@@ -569,8 +560,8 @@
 /api/system/execution-infrastructure	free	-	-	-
 /api/system/gate-capacity	free	-	-	-
 /api/system/gate-slots	free	-	-	-
-/api/system/readiness	free	-	-	-
 /api/system/host-recovery	free	-	-	-
+/api/system/readiness	free	-	-	-
 /api/system/restart	free	-	-	-
 /api/system/version	free	-	-	-
 /api/tags/	free	-	-	-
@@ -644,6 +635,19 @@
 /api/tasks/{jobId}/stop/{commandId}	free	-	-	-
 /api/tasks/{jobId}/timeline	free	-	-	-
 /api/tasks/{primaryId}/merge/candidates	free	-	-	-
+/api/team-members/installation/assignments/	free	-	-	-
+/api/team-members/installation/duties/{duty}	free	-	-	-
+/api/team-members/installation/instances/	free	-	-	-
+/api/team-members/installation/instances/{instanceId}	free	-	-	-
+/api/team-members/installation/instances/{instanceId}/decision-lessons	free	-	-	-
+/api/team-members/installation/instances/{instanceId}/decisions	free	-	-	-
+/api/team-members/installation/instances/{instanceId}/log	free	-	-	-
+/api/team-members/installation/instances/{instanceId}/log/verify	free	-	-	-
+/api/team-members/installation/instances/{instanceId}/profile	free	-	-	-
+/api/team-members/installation/model-watch/	free	-	-	-
+/api/team-members/installation/team/	free	-	-	-
+/api/team-members/installation/team/{role}	free	-	-	-
+/api/team-members/installation/team/{role}/receipt	free	-	-	-
 /api/telemetry/collectors/	free	-	-	-
 /api/token-pricing/route-models	free	-	-	-
 /api/token-pricing/unpriced-models	free	-	-	-
@@ -715,6 +719,7 @@
 /api/workspace/tokens/timeline	free	-	-	-
 /api/workspace/tokens/timeline/cached	free	-	-	-
 /api/workspaces	free	-	-	-
+/api/workspaces/{id}/settings	free	-	-	-
 /api/workspaces/{id}/team-members/	free	-	-	-
 /api/workspaces/{id}/team-members/brief	reachable	measured-zero	-	-
 /api/workspaces/{id}/team-members/brief/archive	reachable	measured-zero	-	-
@@ -731,28 +736,28 @@
 /api/workspaces/{id}/team-members/instances/{instanceId}/decisions	free	-	-	-
 /api/workspaces/{id}/team-members/instances/{instanceId}/log	free	-	-	-
 /api/workspaces/{id}/team-members/instances/{instanceId}/log/verify	free	-	-	-
-/api/workspaces/{id}/team-members/instances/{instanceId}/profile	free	-	-	-
 /api/workspaces/{id}/team-members/instances/{instanceId}/notes	free	-	-	-
+/api/workspaces/{id}/team-members/instances/{instanceId}/profile	free	-	-	-
 /api/workspaces/{id}/team-members/instances/{instanceId}/series	free	-	-	-
+/api/workspaces/{id}/team-members/issues	free	-	-	-
+/api/workspaces/{id}/team-members/issues/{issueId}	free	-	-	-
+/api/workspaces/{id}/team-members/issues/{issueId}/export	free	-	-	-
 /api/workspaces/{id}/team-members/items	free	-	-	-
 /api/workspaces/{id}/team-members/items/{itemId}	free	-	-	-
 /api/workspaces/{id}/team-members/manager-actions	free	-	-	-
 /api/workspaces/{id}/team-members/reports	free	-	-	-
 /api/workspaces/{id}/team-members/reports/ratings	free	-	-	-
+/api/workspaces/{id}/team-members/research-card-projects	free	-	-	-
 /api/workspaces/{id}/team-members/reviews	free	-	-	-
 /api/workspaces/{id}/team-members/steering/activation-preview	free	-	-	-
 /api/workspaces/{id}/team-members/steering/cases	free	-	-	-
 /api/workspaces/{id}/team-members/steering/operator-activation-preview	free	-	-	-
-/api/workspaces/{id}/team-members/research-card-projects	free	-	-	-
-/api/workspaces/{id}/team-members/issues	free	-	-	-
-/api/workspaces/{id}/team-members/issues/{issueId}	free	-	-	-
-/api/workspaces/{id}/team-members/issues/{issueId}/export	free	-	-	-
+/api/workspaces/{id}/team-members/{teamMemberId}/latest-run	free	-	-	-
 /api/workspaces/{id}/team-members/{teamMemberId}/refused-answers/{answerId}	free	-	-	-
 /api/workspaces/{id}/team-members/{teamMemberId}/sheet	free	-	-	-
-/api/workspaces/{id}/team-members/{teamMemberId}/latest-run	free	-	-	-
-/api/workspaces/{id}/settings	free	-	-	-
 /api/workspaces/{workspaceId}/decision-rules/	free	-	-	-
 /api/workspaces/{workspaceId}/decision-rules/versions/{versionId}/dry-run	free	-	-	-
+/api/workspaces/{workspaceId}/portraits/{sha256}	free	-	-	-
 /api/workspaces/{workspaceId}/projects/{projectId}/quota	free	-	-	-
 /api/workspaces/{workspaceId}/projects/{projectId}/quota/cards/{cardId}	free	-	-	-
 /api/workspaces/{workspaceId}/quota	free	-	-	-
@@ -764,7 +769,6 @@
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/export	free	-	-	-
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/outcomes	free	-	-	-
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/revision-proposal	free	-	-	-
-/api/workspaces/{workspaceId}/portraits/{sha256}	free	-	-	-
 /git/{workspace}/{project}.git/info/refs	free	-	-	-
 /healthz	free	-	-	-
 /healthz/container	free	-	-	-

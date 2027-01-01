@@ -23,9 +23,12 @@ public sealed class TeamMemberLeaseRunnerTests
         Assert.Null(await client.ClaimTeamMemberAsync("runner-idle", CancellationToken.None));
     }
 
-    [Fact]
-    public void Every_shipped_session_with_full_sources_and_the_project_guide_passes_runner_admission()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Every_shipped_session_with_full_sources_and_the_project_guide_passes_runner_admission(bool includeSkill)
     {
+        var preface = includeSkill ? "## Role skills\n\n" + new string('!', 12_000) + "\n\n" : "";
         var guide = new CardWritingGuide().RenderForAuthor(null);
         Assert.Contains("Writing a card", guide);
         var addition = new string('p', 4_000);
@@ -44,14 +47,28 @@ public sealed class TeamMemberLeaseRunnerTests
             Assert.True(sources.Count > 0 && omitted.Count > 0, role.Id);
             var grounds = new TeamMemberGroundsV1(1, "key", role.Id, role.Id, "workspace", role.Revision, entry.Digest,
                 sources, []) { ReportTemplate = role.Report.Template, OmittedSourceCount = omitted.Count };
-            var session = TeamMemberOccurrenceService.PrepareSession(member, grounds, "", guide + "\n" + addition + "\n\n");
+            var cardGuide = guide + "\n" + addition + "\n\n";
+            var session = TeamMemberOccurrenceService.PrepareSession(member, grounds, "", cardGuide,
+                sessionSkillPreface: preface);
             Assert.True(session is not null, role.Id);
             var lease = session.CreateLease(member, "claim", "model", "low", false, "session", [], "host", "codex");
             var wire = JsonSerializer.Deserialize<TeamMemberLeaseWire>(
                 JsonSerializer.Serialize(lease, JsonSerializerOptions.Web), JsonSerializerOptions.Web)!;
             Assert.Contains(addition, wire.Prompt);
-            Assert.Equal((24_000, 2_500), (wire.MaxInputTokens, wire.MaxOutputTokens));
+            var allowance = includeSkill ? TeamMemberLeaseProtocol.EstimateInputTokens(preface) : 0;
+            Assert.Equal((24_000 + allowance, 2_500), (wire.MaxInputTokens, wire.MaxOutputTokens));
+            Assert.Equal(wire.MaxInputTokens, session.Grounds.MaxInputTokens);
+            if (includeSkill)
+            {
+                var original = TeamMemberOccurrenceService.PrepareSession(member, grounds, "", cardGuide)!;
+                Assert.Equal(original.Grounds.Sources, session.Grounds.Sources);
+                Assert.Contains(preface, wire.Prompt);
+            }
             Assert.False(TeamMemberLeaseRunner.ExceedsLimits(wire), role.Id);
+            Assert.True(TeamMemberLeaseRunner.ExceedsLimits(wire with { MaxInputTokens = wire.MaxInputTokens + 1 }));
+            Assert.True(TeamMemberLeaseRunner.ExceedsLimits(wire with { SessionSkillInputTokens = -1 }));
+            Assert.True(TeamMemberLeaseRunner.ExceedsLimits(wire with
+                { SessionSkillInputTokens = TeamMemberLeaseProtocol.MaxSessionSkillInputTokens + 1 }));
         }
     }
 

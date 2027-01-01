@@ -40,7 +40,11 @@ public static partial class ToolUseFingerprint
     /// because a path can carry a credential-shaped value in a file or directory name.
     /// </summary>
     public static string NormalizePath(string? path)
-        => string.IsNullOrWhiteSpace(path) ? string.Empty : AbsolutePathPattern().Replace(path.Trim(), "<path>");
+    {
+        var value = path?.Trim() ?? string.Empty;
+        // A tool supplies one path, so spaces cannot delimit another argument.
+        return AbsolutePathPattern().Match(value) is { Success: true, Index: 0 } ? "<path>" : value;
+    }
 
     /// <summary>Fingerprint of a named tool call: the tool name and its shaped primary argument.</summary>
     public static string OfToolCall(string toolName, string? primaryArgument)
@@ -63,7 +67,7 @@ public static partial class ToolUseFingerprint
 
     // A "/" only starts a path at a token boundary, never mid-token: "scripts/agent-check.sh"
     // keeps its repository-relative shape, and only a leading "/", "~/" or drive letter generalizes.
-    [GeneratedRegex(@"(?<=^|[\s;&|()'""=])(?:~?/[^\s'""]*|[A-Za-z]:\\[^\s'""]*)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<=^|[\s;&|()'""=])(?:~?/|[A-Za-z]:\\)(?:\\\s|[^\s'""])*", RegexOptions.CultureInvariant)]
     private static partial Regex AbsolutePathPattern();
 
     [GeneratedRegex(@"\b\d+\b", RegexOptions.CultureInvariant)]

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Measures a repository commit for code quality signal (AGT-5781): size,
+       complexity, changes, repairs and links, read through git plumbing
+       rather than a checkout. No model call, no network access. Not part of
+       agent-taskboard.sln; runner/AgentRunner.csproj references it directly
+       so the measuring engine ships inside the already published runner
+       binary (see runner/CodeQualityMeasureCommand.cs). Run standalone with
+       `dotnet run` inside this folder. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <AssemblyName>CodeQualityMetrics</AssemblyName>
+    <RootNamespace>AgentStudio.CodeQualityMetrics</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="CodeQualityMetrics.Tests" />
+  </ItemGroup>
+
+</Project>

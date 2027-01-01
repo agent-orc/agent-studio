@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "release-manager",
-  "revision": "2026.12.3",
+  "revision": "2026.12.4",
   "places": ["workspace", "project"],
   "maxPerPlace": 1,
   "projectPlacementScope": "destination",
@@ -38,7 +38,7 @@
   },
   "triggers": ["deploy.completed"],
   "budget": {
-    "tokensPerWeek": 25000,
+    "tokensPerWeek": 300000,
     "sessionsPerWeek": 4,
     "proposalsPerWeek": 3,
     "draftCardsPerWeek": 1,

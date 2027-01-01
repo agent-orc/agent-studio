@@ -19,7 +19,6 @@ import { SettingsReview } from '../settings-review';
 export class ComparisonComponent {
   readonly review = inject(SettingsReview);
   readonly projects = input.required<Project[]>();
-  readonly different = input.required<Project[]>();
   readonly edit = output<{ name: string; id: string }>();
   readonly navigate = output<string>();
   readonly filter = signal('all');
@@ -36,8 +35,22 @@ export class ComparisonComponent {
     { label: 'All ' + this.projects().length, value: 'all' },
     { label: 'Different ' + this.different().length, value: 'different' },
   ]);
-  readonly columns = computed(() => columnIds.flatMap(id => this.review.byId().get(id) ?? []));
-  readonly visible = computed(() => this.filter() === 'all' ? this.projects() : this.different());
+  // Count differences in the table. Project details retain every saved override.
+  readonly rows = computed(() => this.projects().map(project => {
+    const differences = new Set<string>();
+    for (const [id, value] of project.values) {
+      if (!columnIds.includes(id)) continue;
+      const standard = this.review.byId().get(id)?.standard;
+      if (formatted(id, value, standard) !== formatted(id, standard, value)) differences.add(id);
+    }
+    return { ...project, differences };
+  }));
+  readonly different = computed(() => this.rows().filter(row => row.differences.size));
+  readonly columns = computed(() => columnIds.flatMap(id => {
+    const column = this.review.byId().get(id);
+    return column ? [{ ...column, count: this.rows().filter(row => row.differences.has(id)).length }] : [];
+  }));
+  readonly visible = computed(() => this.filter() === 'all' ? this.rows() : this.different());
   readonly suggestions = computed(() => suggestions(this.projects(), this.review.byId()).filter(item => {
     if (this.hidden().has(item.facts)) return false;
     try {

@@ -1364,6 +1364,7 @@ public sealed class RemoteReviewExecutor
     {
         var lease = _authority.Lease;
         var sequence = Interlocked.Increment(ref _renewSequence);
+        var activity = ReviewCodexActivity.Read(_slot.WorkerDirectory);
         var renewed = await _client.RenewReviewLeaseAsync(
             lease.AttemptId,
             new ReviewLeaseRenewRequest(
@@ -1373,7 +1374,8 @@ public sealed class RemoteReviewExecutor
                 lease.Fence,
                 $"review-renew:{lease.AttemptId}:{lease.Fence}:{_client.RunnerInstanceId}:{sequence}",
                 ttlSeconds,
-                AuthorityEpoch: lease.AuthorityEpoch),
+                AuthorityEpoch: lease.AuthorityEpoch,
+                CodexSteps: activity.Steps, CodexWaitingSteps: activity.Waiting),
             ct);
         if (exactContainerAuthority && (!SameAuthority(lease, renewed) || lease.AttemptId != renewed.AttemptId
             || lease.SubjectId != renewed.SubjectId || lease.HostId != renewed.HostId))

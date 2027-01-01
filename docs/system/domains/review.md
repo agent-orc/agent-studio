@@ -1291,9 +1291,11 @@ full review. A clean merge with no resolution carries every aspect.
 
 Concept cards on the remote plane receive one semantic `concept-fit` aspect.
 For one `docs/<topic>/` Dossier, the delivery may also add table rows in
-`docs/start/README.md` linking only into that directory. Review checks the
-index diff against the delivery merge base. Missing diff evidence for a
-changed index keeps the tool gates. For a contained delivery, `concept-fit`
+`docs/start/README.md` with one link into that directory in the first cell
+and plain text in the second. Review and placement use the same integration
+line and fall back to the recorded run base for an already merged delivery.
+Missing diff evidence for a changed index keeps the tool gates.
+For a contained delivery, `concept-fit`
 is the only planned aspect (AGT-3698): the plan carries no dependency
 preparation and no build, test or lint command, and lists `build-tests` (plus
 any other dropped tool aspect) as skipped with the reason. Installing and

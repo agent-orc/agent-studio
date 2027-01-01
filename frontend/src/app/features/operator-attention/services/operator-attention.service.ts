@@ -1,6 +1,6 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
+import { finalize, firstValueFrom, type Subscription } from 'rxjs';
 import { groupAttention, isAttentionDecision, type OperatorAttentionItem, type OperatorAttentionResponse } from '../models/operator-attention.model';
 import type { AcceptanceReadinessItem, AcceptanceReadinessReport } from '../../acceptance-readiness';
 import { credentialNeedsAttention, CredentialInventoryService, type CredentialInventory } from '../../credentials/credential-inventory.service';
@@ -51,7 +51,7 @@ export class OperatorAttentionService {
   private inFlight = false;
   private readOutdated = false;
   private backupInFlight = false;
-  private dossierInFlight = false;
+  private dossierRead?: Subscription;
   private lastDossierRead = 0;
 
   readonly items = computed<readonly OperatorAttentionItem[]>(() => [
@@ -192,14 +192,17 @@ export class OperatorAttentionService {
     this.setReadinessActive(false);
   }
 
-  refresh(forceDossiers = false): void {
-    if (!this.dossierInFlight && (forceDossiers || Date.now() - this.lastDossierRead >= 30_000)) {
-      const refreshList = forceDossiers || (this.readinessActive && this.lastDossierRead > 0);
-      this.dossierInFlight = true;
+  /** The desk forces a fresh snapshot after an answer, even during a poll. */
+  refresh(force = false): void {
+    if (force && this.inFlight) this.readOutdated = true;
+    const dossierDue = Date.now() - this.lastDossierRead >= 30_000;
+    const readingDossiers = this.dossierRead && !this.dossierRead.closed;
+    if (force || (dossierDue && !readingDossiers)) {
+      const refreshList = force || (this.readinessActive && this.lastDossierRead > 0);
+      this.dossierRead?.unsubscribe();
       this.lastDossierRead = Date.now();
-      this.docs.getDossierList({ refresh: refreshList }).subscribe({
+      this.dossierRead = this.docs.getDossierList({ refresh: refreshList }).subscribe({
         next: list => {
-          this.dossierInFlight = false;
           if (!Array.isArray(list?.items)) {
             this.recordRead('dossiers', false);
             this.lastDossierRead = 0;
@@ -223,7 +226,6 @@ export class OperatorAttentionService {
         },
         error: (error: unknown) => {
           if (attentionReadDenied(error)) this._dossiers.set([]);
-          this.dossierInFlight = false;
           this.recordRead('dossiers', false, attentionReadDenied(error));
           this.lastDossierRead = 0;
         },
@@ -252,16 +254,21 @@ export class OperatorAttentionService {
         },
       });
     }
-    if (this.inFlight) return;
+    if (!this.inFlight) this.readFacts();
+  }
+
+  private readFacts(): void {
     this.inFlight = true;
-    this.http.get<OperatorAttentionResponse>('/api/operator/attention').subscribe({
-      next: response => {
+    this.readOutdated = false;
+    this.http.get<OperatorAttentionResponse>('/api/operator/attention').pipe(
+      finalize(() => {
         this.inFlight = false;
-        if (this.readOutdated) {
-          this.readOutdated = false;
-          this.refresh();
-          return;
-        }
+        // A change during a poll needs one new read whether the poll succeeded or failed.
+        if (this.readOutdated) this.readFacts();
+      }),
+    ).subscribe({
+      next: response => {
+        if (this.readOutdated) return;
         if (!Array.isArray(response?.items)) {
           this.recordRead('attention', false);
           return;
@@ -272,10 +279,9 @@ export class OperatorAttentionService {
         if (this.readinessActive) void this.refreshReadiness();
       },
       error: (error: unknown) => {
-        if (attentionReadDenied(error)) this._facts.set([]);
-        this.inFlight = false;
-        this.readOutdated = false;
-        this.recordRead('attention', false, attentionReadDenied(error));
+        const denied = attentionReadDenied(error);
+        if (denied) this._facts.set([]);
+        if (denied || !this.readOutdated) this.recordRead('attention', false, denied);
       },
     });
   }

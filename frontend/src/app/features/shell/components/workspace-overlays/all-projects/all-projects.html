@@ -82,7 +82,7 @@
   } @else if (section() === 'standards' || project) {
     <app-standard-editor [knownHosts]="locations()" (loadLocations)="loadLocations.emit()" [projects]="projects()" [different]="different()" />
   } @else {
-    <app-project-comparison [projects]="projects()" [different]="different()" (edit)="openValue($event.name, $event.id)" (navigate)="navigate($event)" />
+    <app-project-comparison [projects]="projects()" (edit)="openValue($event.name, $event.id)" (navigate)="navigate($event)" />
   }
 </section>
 @if (edits) {
@@ -92,7 +92,7 @@
       <strong aria-live="polite">{{ edits }} {{ edits === 1 ? 'change' : 'changes' }} not saved</strong>
       @for (edit of names(); track edit.id) {
         <div>
-          <button type="button" class="link" (click)="navigate(fieldKey(edit.id))">{{ edit.label }}</button>
+          <button type="button" class="link" (click)="openDraft(edit.key)">{{ edit.label }}</button>
           {{ project?.name || 'Standards' }}: {{ historyValue(edit.id, edit.before, edit.next) }}.
           Applies to {{ edit.following }} {{ edit.following === 1 ? 'project' : 'projects' }}.
           {{ edit.kept }} {{ edit.kept === 1 ? 'keeps its' : 'keep their' }} own value.

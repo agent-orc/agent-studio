@@ -1,6 +1,4 @@
-using Markdig;
-using Markdig.Syntax;
-using Markdig.Syntax.Inlines;
+using System.Text.RegularExpressions;
 
 namespace AgentStudio.Concept;
 
@@ -28,7 +26,7 @@ internal static class ConceptIndex
             || lines.ReadLine() != $"--- a/{Path}" || lines.ReadLine() != $"+++ b/{Path}")
             return false;
 
-        var prefix = "../" + directory[ConceptWorkbenchContract.DossierPrefix.Length..] + "/";
+        var topic = directory[ConceptWorkbenchContract.DossierPrefix.Length..];
         var added = false;
         var inHunk = false;
         var precedingRow = false;
@@ -53,7 +51,7 @@ internal static class ConceptIndex
                 continue;
             }
             // A following row could be the header. Require table context above the insertion.
-            if (!precedingRow || !line.StartsWith('+') || !IsOwnRow(line[1..].Trim(), prefix)) return false;
+            if (!precedingRow || !line.StartsWith('+') || !IsOwnRow(line[1..], topic)) return false;
             afterAddition = true;
             added = true;
         }
@@ -74,20 +72,21 @@ internal static class ConceptIndex
             && !string.IsNullOrWhiteSpace(cells[1]) && !string.IsNullOrWhiteSpace(cells[2]);
     }
 
-    private static bool IsOwnRow(string row, string prefix)
-    {
-        if (!IsTableRow(row)) return false;
-        var markdown = Markdown.Parse(row);
-        if (markdown.Descendants<HtmlInline>().Any()) return false;
-        var links = markdown.Descendants<LinkInline>().ToList();
-        return links.Count > 0 && links.All(link =>
-            !link.IsImage && link.Url is { } target && LinksInside(target, prefix));
-    }
+    // Match the source line literally. Parsing a link across the cell separator
+    // would accept a row whose rendered first cell contains no link.
+    private const string PlainText = @"[\p{L}\p{N} .,()&'!?-]+(?:: [\p{L}\p{N} .,()&'!?-]+)*";
+    private static readonly Regex OwnRow = new(
+        @"\A\| \[(?<label>" + PlainText + @")\]\(\.\./(?<topic>[a-zA-Z0-9_-]+)/"
+        + @"(?:[a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*(?:[a-zA-Z0-9_-][a-zA-Z0-9._-]*)?"
+        + @"(?:#[a-zA-Z0-9_-]+)?\) \| (?<text>" + PlainText + @") \|\z",
+        RegexOptions.NonBacktracking);
 
-    private static bool LinksInside(string target, string prefix)
+    private static bool IsOwnRow(string row, string topic)
     {
-        if (!target.StartsWith(prefix, StringComparison.Ordinal)) return false;
-        var path = target[prefix.Length..].Split('#', '?')[0];
-        return !path.Contains('\\') && !path.Contains('%') && !path.Split('/').Contains("..");
+        var match = OwnRow.Match(row);
+        return match.Success && match.Groups["topic"].Value == topic
+            && !string.IsNullOrWhiteSpace(match.Groups["label"].Value)
+            && !string.IsNullOrWhiteSpace(match.Groups["text"].Value)
+            && !row.Contains("www.", StringComparison.OrdinalIgnoreCase);
     }
 }

@@ -54,6 +54,19 @@ describe('live structure renderer (AGT-4024)', () => {
   });
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+  it('shows used and free space in MiB on a half-full 1 GiB work disk', () => {
+    const data = virtualRunnerFixture();
+    const disk = data.nodes.find(node => node.kind === 'disk')!;
+    const device = disk.facts!.device!;
+    device.sizeBytes = 1024 ** 3;
+    device.filesystems[0].totalBytes = device.sizeBytes;
+    device.filesystems[0].freeBytes = 512 * 1024 ** 2;
+    const { scene, cam, draw, written } = setup(NO_SOURCES, data);
+    cam.go({ ...jumpView(cam, scene.byId.get(disk.id)!), k: 1 }, true);
+    draw(['perf']);
+    expect(written).toContain('512.0 MiB used · 512.0 MiB free');
+  });
+
   it('names every virtual runner box from overview and keeps full names for selection', () => {
     const data = virtualRunnerFixture();
     const vm = data.nodes.find(node => node.kind === 'vm')!;

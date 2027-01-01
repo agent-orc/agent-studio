@@ -225,6 +225,29 @@ public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpo
     }
 
     [Fact]
+    public async Task A_revised_plan_in_the_same_lane_requires_two_fresh_verdicts()
+    {
+        var model = new ScriptedAnswers { First = "accept", Second = ScriptedAnswers.NoQuota };
+        using var factory = BuildAcceptanceFactory(model);
+        using var owner = await OwnerClientAsync(factory);
+        var (project, _, _, folder) = await HoldCardAsync(factory, owner, "act");
+        var records = factory.Services.GetRequiredService<StudioDecisionStore>();
+        await PassAsync(factory);
+        var first = Assert.Single(records.List("card", "ALP-456"));
+
+        File.WriteAllText(Path.Combine(folder, "results", "status.md"), "A revised plan changes the release date.");
+        model.First = "reject";
+        model.Second = "accept";
+        await PassAsync(factory);
+
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+        Assert.Equal(TaskStates.HumanReview, scanner.FindJob("acceptance-card", project.StorageLocation)!.State);
+        Assert.Equal("acceptance-superseded", records.Read(first.Id)!.Timeline.Last().Kind);
+        Assert.Equal(4, model.Prompts.Count);
+        Assert.Equal(2, model.Prompts.Count(prompt => prompt.Contains("A revised plan changes the release date.")));
+    }
+
+    [Fact]
     public async Task A_new_delivery_closes_the_question_that_waits_for_a_verdict()
     {
         var model = new ScriptedAnswers { First = "accept", Second = ScriptedAnswers.NoQuota };

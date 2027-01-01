@@ -24,6 +24,17 @@ public sealed class TeamMemberCatalogueTests
     ];
 
     [Fact]
+    public void The_eight_weekly_budgets_fit_in_the_default_pool()
+    {
+        var catalogue = new TeamMemberCatalogue();
+        string[] roles = [.. AgentStudio.MorningRound.RoundTeam.Roles, "design-lead", "product-manager"];
+        var total = roles.Sum(role => catalogue.Find(role)!.Descriptor.Budget.TokensPerWeek);
+        Assert.Equal(3_450_000, total);
+        Assert.Equal(6_000_000L, TeamMemberSchedulingService.DefaultPool(null));
+        Assert.True(total <= TeamMemberSchedulingService.DefaultPool(null));
+    }
+
+    [Fact]
     [Trait("Category", "Guard")]
     public void Every_starter_descriptor_validates_against_the_schema()
     {
@@ -59,8 +70,7 @@ public sealed class TeamMemberCatalogueTests
     {
         var entries = new TeamMemberCatalogue().Entries.Select(entry => entry.Descriptor).ToList();
 
-        // The scout joins the catalogue with its former 110,000-token Watcher subceiling.
-        Assert.Equal(1_965_000, entries.Sum(descriptor => descriptor.Budget.TokensPerWeek));
+        Assert.Equal(4_760_000, entries.Sum(descriptor => descriptor.Budget.TokensPerWeek));
         Assert.Equal(["cost-controller", "deployment-hosting", "operations-warden"],
             entries.Where(descriptor => descriptor.StartsActive == true).Select(descriptor => descriptor.Id));
         Assert.Equal((23, 1, 2), (entries.Count(d => d.Kind == TeamMemberKinds.TeamMember), entries.Count(d => d.Kind == TeamMemberKinds.Presenter),
@@ -356,6 +366,29 @@ public sealed class TeamMemberCatalogueTests
         Assert.False(Assert.Single(parsed.Skills!).Required);
         Assert.Empty(TeamMemberDescriptorValidator.Validate(parsed));
         Assert.Equal(role.Digest, TeamMemberDescriptorDigest.Compute(parsed));
+    }
+
+    [Fact]
+    [Trait("Category", "Guard")]
+    public void Every_required_skill_of_a_shipped_descriptor_fits_the_session_skill_budget()
+    {
+        // AGT-5768: a required skill reaches every team member session within a 3,000 estimated-token
+        // budget. A shipped required declaration whose installed package exceeds it would starve a
+        // session of its other content, so it must never ship.
+        var installed = AgentStudio.Runner.RunSkillSelector.InstalledPackages();
+        var required = new TeamMemberCatalogue().Entries
+            .SelectMany(entry => (entry.Descriptor.Skills ?? [])
+                .Where(skill => skill.Required).Select(skill => (entry.Descriptor.Id, skill.Id)))
+            .ToArray();
+        foreach (var (roleId, skillId) in required)
+        {
+            var package = Assert.Single(installed, p => p.Sidecar?.Id == skillId);
+            Assert.True(package.Bundle is { Length: > 0 }, $"{roleId}'s required skill {skillId} has no delivered text.");
+            var tokens = AgentStudio.Runner.IntakeRunner.EstimateTokens(package.Bundle!.Length);
+            Assert.True(tokens <= AgentStudio.OrchestrationDecisions.TeamMemberSkillPolicy.Budget,
+                $"{roleId}'s required skill {skillId} is {tokens} estimated tokens, over the " +
+                $"{AgentStudio.OrchestrationDecisions.TeamMemberSkillPolicy.Budget}-token session skill budget.");
+        }
     }
 
     private static void AssertRejectedByDescriptorReaders(RoleSkillDeclaration[] skills, string field)

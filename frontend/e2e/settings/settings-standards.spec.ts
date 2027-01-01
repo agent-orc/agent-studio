@@ -12,7 +12,15 @@ async function capture(page: Page, view: string) {
       const extra = await panel.evaluate(node => node.scrollHeight - node.clientHeight);
       await page.setViewportSize({ width, height: height + extra + 8 });
     }
-    await panel.evaluate(node => node.scrollTop = 0);
+    if (view === 'testing' && width === 390) {
+      await page.getByRole('columnheader', { name: /Error stop/ })
+        .evaluate(node => node.scrollIntoView({ block: 'nearest', inline: 'end' }));
+    }
+    if (view === 'batch-draft') {
+      await page.getByTestId('standard-count-batchGate-maximumSize').evaluate(node => node.scrollIntoView({ block: 'center' }));
+    } else if (view !== 'speech-draft') {
+      await panel.evaluate(node => node.scrollTop = 0);
+    }
     if (view === 'overview') {
       const suggestion = page.getByRole('button', { name: /Suggested changes/ });
       if ((await suggestion.getAttribute('aria-expanded') === 'true') !== (width === 1440)) await suggestion.click();
@@ -20,6 +28,10 @@ async function capture(page: Page, view: string) {
     for (const theme of ['light', 'dark'] as const) {
       await setSettledTheme(page, theme);
       const selectors: Record<string, string[]> = {
+        testing: ['[data-testid="settings-baseline"] button', '[data-testid="project-values"]'],
+        'speech-search': ['[data-testid="settings-content"] strong'],
+        'speech-draft': ['[data-testid="all-projects-title"]', '[data-testid="settings-preview"]'],
+        'batch-draft': ['[data-testid="standard-count-batchGate-maximumSize"]', '[data-testid="settings-preview"]'],
         overview: ['[data-testid="settings-baseline"] button', '[data-testid="project-values"]', '[data-testid="own-value"]'],
         standards: ['[data-testid="standard-count-maxParallelism"]', '[data-testid="hint-maxParallelism"]', '[data-testid="own-values"] a'],
         preview: ['[data-testid="settings-save"]', '[data-testid="impact-project"]', '[data-testid="owner-needed"]'],
@@ -52,14 +64,18 @@ async function capture(page: Page, view: string) {
         expect(contrastRatio(track.bg, surface.bg), 'Off switch in ' + theme).toBeGreaterThanOrEqual(4.5);
       }
       if (process.env.JOB_RESULTS_DIR) {
-        await page.screenshot({path: join(process.env.JOB_RESULTS_DIR, view + '-after-' + width + '-' + theme + '.png'), animations:'disabled'});
+        const filename = 'after-' + width + '-' + theme + '.png';
+        const path = ['testing', 'speech-search', 'speech-draft', 'batch-draft'].includes(view)
+          ? join(process.env.JOB_RESULTS_DIR, view, filename)
+          : join(process.env.JOB_RESULTS_DIR, view + '-' + filename);
+        await page.screenshot({ path, animations: 'disabled' });
       }
     }
   }
   await page.setViewportSize({ width: 1440, height: 960 });
 }
 
-async function open(page: Page, refusal?: number) {
+async function open(page: Page, refusal?: number, mixedSpeech = false) {
   const names = ['Atlas', 'Harbour', 'Mercury', 'Beacon', 'Waypoint', 'Cedar'];
   const projects = names.map((displayName, index) => ({
     storageLocation: '/' + displayName, repositoryPath: null, displayName, name: displayName, id: 'p' + index, projectId: 'p' + index,
@@ -100,7 +116,7 @@ async function open(page: Page, refusal?: number) {
     row('betaReleaseBy', 'owner'), row('holdAutomatic', false), row('releaseAfterGreenDeploy', true),
     row('quickChanges', 'off'), row('quickScope', 'interface'), row('autonomyLevel', 2),
     row('waitOnQuotaEnabled', true), row('codingEmergencyLimitSeconds', 3600),
-    row('dailyUpdateAloud', true), row('readMorningRoundAloud', true), row('voiceConversation', false),
+    row('dailyUpdateAloud', !mixedSpeech), row('readMorningRoundAloud', true, mixedSpeech ? { Cedar: false } : {}), row('voiceConversation', false),
     row('crashRecoveryEnabled', true),
   ];
   let version = 21;
@@ -178,6 +194,39 @@ function watchErrors(page: Page) {
   });
   return errors;
 }
+
+test('overview differences, mixed speech and draft destinations', async ({ page }) => {
+  test.setTimeout(120000);
+  const errors = watchErrors(page);
+  await open(page, undefined, true);
+  const testing = page.getByRole('columnheader', { name: /Testing/ });
+  const search = page.getByRole('searchbox', { name: 'Find a setting' });
+  const draft = page.getByRole('group', { name: 'Draft changes' });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(testing).toContainText('1 of 6');
+  await expect(page.getByRole('button', { name: 'Different 5' })).toBeVisible();
+  await capture(page, 'testing');
+  await search.fill('Read updates aloud');
+  await expect(page.getByRole('button', { name: /Read updates aloud/ })).toContainText('Daily update Off · Morning round On');
+  await capture(page, 'speech-search');
+  await search.press('Escape');
+  await page.getByRole('button', { name: 'Cedar', exact: true }).click();
+  await page.getByTestId('project-detail-value').and(page.getByRole('button', { name: /Read updates aloud/ })).click();
+  await page.getByLabel('Read updates aloud', { exact: true }).click();
+  await draft.getByRole('button', { name: 'Read updates aloud' }).first().click();
+  await expect(page.getByRole('button', { name: 'Read updates aloud', expanded: true })).toBeFocused();
+  await expect(page.getByTestId('all-projects-title')).toHaveText('Cedar');
+  await expect(draft).toContainText('Cedar');
+  await capture(page, 'speech-draft');
+  await page.getByTestId('settings-discard').click();
+  await page.getByTestId('workspace-settings-rail-standards').click();
+  await page.getByRole('spinbutton', { name: 'Most cards in one batch' }).fill('6');
+  await draft.getByRole('button', { name: 'Most cards in one batch' }).click();
+  await expect(page.getByTestId('standard-count-batchGate-maximumSize')).toBeFocused();
+  await expect(page.getByTestId('hint-batchGate-maximumSize')).toBeVisible();
+  await capture(page, 'batch-draft');
+  expect(errors).toEqual([]);
+});
 
 test('discard restores the saved batch size after invalid input', async ({ page }) => {
   const errors = watchErrors(page);

@@ -31,6 +31,8 @@ public static partial class QuickChangePolicy
         "backend/Features/Cli/Selection/ModelSelectionPolicyStore.cs",
         "backend/Features/Clients/ClientIdentityStore.cs",
         "backend/Features/Clients/HostTelemetryStore.cs",
+        "backend/Features/CodeQuality/CodeQualityModels.cs",
+        "backend/Features/CodeQuality/CodeQualityStore.cs",
         "backend/Features/Concept/ConceptDeliveryPostSteps.cs",
         "backend/Features/Concept/ConceptPromotionService.cs",
         "backend/Features/Concept/ConceptSmallStoryContract.cs",

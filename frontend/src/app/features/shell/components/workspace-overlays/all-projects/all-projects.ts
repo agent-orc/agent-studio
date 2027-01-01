@@ -15,7 +15,7 @@ import { DialogComponent } from '@studio/ui/components/dialog/dialog.component';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { SECTION_LABELS, SETTINGS_GROUPS } from '../settings-navigation';
 import { type Batch, type Value, difference, original } from './catalogue';
-import { catalogue, changeLabel, formatted, groupStandards, readField } from './standard-rows';
+import { catalogue, changeLabel, formatted, groupStandards, readField, speechIds, speechValue } from './standard-rows';
 import { projectIndex } from './projects';
 import { ComparisonComponent } from './comparison/comparison';
 import { StandardEditorComponent } from './standard-editor/standard-editor';
@@ -63,11 +63,13 @@ export class AllProjectsComponent {
     const term = this.term();
     if (!term) return [];
     return groupStandards(this.review.snapshot()?.settings ?? []).flatMap(group => group.items.flatMap(field => {
-      const row = this.review.targets(field.id)[0];
-      const former = this.review.targets(field.id).map(setting => original[setting.id]?.label)
+      const settings = this.review.targets(field.id);
+      const row = settings[0];
+      const former = settings.map(setting => original[setting.id]?.label)
         .find(label => label && label !== field.label && label.toLowerCase().includes(term));
       if (!former && ![field.label, field.hint].some(text => text.toLowerCase().includes(term))) return [];
-      const standard = field.option ? formatted(field.key, readField(field, row.standard)) : formatted(field.id, row.standard);
+      const standard = speechIds.includes(field.id) ? speechValue(settings.map(setting => setting.standard))
+        : field.option ? formatted(field.key, readField(field, row.standard)) : formatted(field.id, row.standard);
       return [{ field, former, standard }];
     }));
   });
@@ -168,14 +170,14 @@ export class AllProjectsComponent {
     if (body) body.scrollTop = 0;
   }
 
+  openDraft(key: string): void {
+    this.find('');
+    this.jump.set(key);
+  }
+
   navigate(key: string): void {
     this.find('');
-    const project = this.review.project();
-    if (project && this.review.edits().length && project.id === key) {
-      this.jump.set(catalogue[project.id].key);
-      return;
-    }
-    if (project) this.review.reset();
+    if (this.review.project()) this.review.reset();
     this.review.project.set(null);
     this.jump.set(key);
     this.overlays.select('standards');
@@ -189,10 +191,6 @@ export class AllProjectsComponent {
 
   cancel(): void {
     if (!this.review.busy()) this.review.closePreview();
-  }
-
-  fieldKey(id: string): string {
-    return catalogue[id].key;
   }
 
   historyValue(id: string, before?: Value, after?: Value): string {
