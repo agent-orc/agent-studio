@@ -28,6 +28,7 @@ export function retentionRunResult(finished: boolean, errorCount: number, warnin
 })
 export class RetentionRunHistoryComponent implements OnInit {
   private readonly retention = inject(RetentionService);
+  private reloadId = 0;
   readonly runs = signal<RetentionRunSummary[]>([]);
   readonly schedule = signal<RetentionSchedule | null>(null);
   readonly details = signal<Record<string, RetentionRunDetail>>({});
@@ -38,6 +39,8 @@ export class RetentionRunHistoryComponent implements OnInit {
   ngOnInit(): void { void this.reload(); }
 
   async reload(): Promise<void> {
+    // Applying a plan can refresh history while the opening read is still pending.
+    const id = ++this.reloadId;
     this.loading.set(true);
     this.error.set(null);
     try {
@@ -45,12 +48,13 @@ export class RetentionRunHistoryComponent implements OnInit {
         firstValueFrom(this.retention.listRuns()),
         firstValueFrom(this.retention.getSchedule()).catch(() => null),
       ]);
+      if (id !== this.reloadId) return;
       this.runs.set(runs);
       this.schedule.set(schedule);
     } catch {
-      this.error.set('Run history could not be loaded.');
+      if (id === this.reloadId) this.error.set('Run history could not be loaded.');
     } finally {
-      this.loading.set(false);
+      if (id === this.reloadId) this.loading.set(false);
     }
   }
 
