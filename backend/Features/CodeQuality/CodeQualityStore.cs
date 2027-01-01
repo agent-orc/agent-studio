@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AgentStudio.CodeQualityMetrics;
@@ -156,7 +157,13 @@ public sealed class CodeQualityStore(string root, TimeProvider clock)
     private static T? ReadReport<T>(string path, JsonSerializerOptions options) where T : class
     {
         if (!File.Exists(path)) return null;
-        try { return JsonSerializer.Deserialize<T>(File.ReadAllBytes(path), options); }
+        try
+        {
+            ReadOnlySpan<byte> data = File.ReadAllBytes(path);
+            if (data.StartsWith(Encoding.UTF8.Preamble))
+                data = data[Encoding.UTF8.Preamble.Length..];
+            return JsonSerializer.Deserialize<T>(data, options);
+        }
         catch (JsonException ex)
         {
             SilentCatch.Note(ex, $"Unreadable code quality report {path}");

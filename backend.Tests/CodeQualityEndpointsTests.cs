@@ -165,6 +165,25 @@ public sealed class CodeQualityEndpointsTests : IDisposable
     }
 
     [Fact]
+    public void Coverage_with_a_utf8_bom_survives_restart_replay_and_pruning()
+    {
+        var store = new CodeQualityStore(_root, _clock);
+        var run = Run(Sha1, _clock.GetUtcNow());
+        store.SaveCoverage("demo", run);
+        var path = Assert.Single(Directory.GetFiles(Path.Combine(_root, "demo", "coverage")));
+        System.IO.File.WriteAllText(path, System.IO.File.ReadAllText(path), System.Text.Encoding.UTF8);
+        System.IO.File.SetLastWriteTimeUtc(path, run.MeasuredAtUtc.UtcDateTime.AddDays(-366));
+        store.SaveCoverage("demo", Run(Sha1, run.MeasuredAtUtc.AddHours(-1)));
+
+        var restarted = new CodeQualityStore(_root, _clock);
+        Assert.Equal(run.MeasuredAtUtc, restarted.Coverage("demo", Sha1)?.MeasuredAtUtc);
+        restarted.SaveCoverage("demo", run with { IncompleteSuites = ["cart-unit"] });
+        Assert.Empty(restarted.Coverage("demo", null)!.IncompleteSuites);
+        restarted.Prune();
+        Assert.Equal(run.MeasuredAtUtc, restarted.Coverage("demo", null)?.MeasuredAtUtc);
+    }
+
+    [Fact]
     public void Damaged_coverage_keeps_the_last_readable_run_until_replay()
     {
         var store = new CodeQualityStore(_root, _clock);
