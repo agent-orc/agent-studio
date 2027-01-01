@@ -1,3 +1,5 @@
+import { READ_CODING_CAPACITY } from '../../../../models/coding-host-capacity';
+import { of } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
@@ -24,6 +26,7 @@ describe('CliAdminPanelComponent (smoke)', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideRouter([]),
+        { provide: READ_CODING_CAPACITY, useValue: () => of(new Map()) },
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(CliAdminPanelComponent);
@@ -43,6 +46,7 @@ describe('CliAdminPanelComponent usage caps empty state', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideRouter([]),
+        { provide: READ_CODING_CAPACITY, useValue: () => of(new Map()) },
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(CliAdminPanelComponent);

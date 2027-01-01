@@ -7,3 +7,4 @@ export { CodexSignInDialogComponent } from './components/codex-sign-in-dialog/co
 export { ClaudeSignInDialogComponent } from './components/claude-sign-in-dialog/claude-sign-in-dialog';
 export { RemoteHostsService } from './services/remote-hosts.service';
 export { HOST_CLASS_LOCATIONS } from './models/coding-location';
+export { codingCapacityReader } from './services/read-runner-capabilities';

@@ -7,6 +7,7 @@
     <label class="ws-settings__picker" data-testid="workspace-settings-picker">
       <span>Settings section</span>
       <select #picker (change)="selectDestination(picker.value)" aria-label="Settings section">
+        @if (overlays.section() === 'codex-runs') { <option selected value="codex-runs">Codex runs per sign-in</option> }
         @for (group of groups; track group.id) {
           <optgroup [label]="group.label">
             @for (key of group.sections; track key) {
@@ -63,6 +64,11 @@
       }
     }
     @switch (overlays.section()) {
+      @case ('codex-runs') {
+        @defer (on immediate) {
+          <app-cli-admin-panel mode="codex-guide" />
+        }
+      }
       @case ('installation') {
         @defer (on immediate) {
           <app-installation-overview />
