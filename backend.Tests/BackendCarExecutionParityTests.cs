@@ -532,8 +532,10 @@ public sealed class BackendCarExecutionParityTests : IDisposable
         RequireNode();
         var fixture = Fixture.Load("p22-rate-limit.codex.fixture");
         var now = new DateTime(2026, 12, 22, 12, 0, 0, DateTimeKind.Utc);
-        var quota = new CodingAgentRunner.Quota.QuotaService([new ResetSoonProbe(CliTypes.Codex, now)]);
-        var waitStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lastFrame = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probeReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var quota = new CodingAgentRunner.Quota.QuotaService([new ResetSoonProbe(CliTypes.Codex, now, probeReady.Task)]);
+        var stopAccepted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var run = await StartFixtureAsync(
             fixture,
             new RunSettings
@@ -545,20 +547,29 @@ public sealed class BackendCarExecutionParityTests : IDisposable
                     Threshold = TimeSpan.FromMinutes(30),
                     QuotaService = quota,
                     TimeProvider = new FakeTimeProvider(now),
-                    DelayAsync = (_, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct),
+                    DelayAsync = (_, ct) =>
+                    {
+                        // Fail immediately if the bridge queued the event for a later line.
+                        stopAccepted.TrySetResult(false);
+                        return Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                    },
                 },
             },
-            onRunEvent: (_, _, evt) =>
+            onRunEvent: (service, key, evt) =>
             {
-                if (evt is CliRunEvent.QuotaWaitStarted) waitStarted.TrySetResult();
+                if (evt is CliRunEvent.TurnFailed) lastFrame.TrySetResult();
+                // Stop synchronously before CAR can register its delay.
+                if (evt is CliRunEvent.QuotaWaitStarted)
+                    stopAccepted.TrySetResult(service.Stop(key, RunStopReason.UserStop));
             });
 
-        await waitStarted.Task.WaitAsync(TimeSpan.FromSeconds(20));
-        Assert.True(SpinWait.SpinUntil(() => run.Spawner.SpawnedProcess?.HasExited == true, TimeSpan.FromSeconds(10)),
-            "CAR did not stop the CLI for the quota wait.");
-        Assert.False(run.Finished.IsCompleted);
-
-        Assert.True(run.Service.Stop(run.JobKey, RunStopReason.UserStop));
+        // Resolve quota after the last frame and process exit. No later
+        // output can deliver an event left waiting for a source line.
+        await lastFrame.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        await run.Spawner.SpawnedProcess!.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        probeReady.SetResult();
+        Assert.True(await stopAccepted.Task.WaitAsync(TimeSpan.FromSeconds(20)),
+            "Stop was not accepted from QuotaWaitStarted before the delay.");
         var final = await run.Finished.WaitAsync(TimeSpan.FromSeconds(20));
 
         Assert.Equal(RunStatuses.Stopped, final.Status);
@@ -575,12 +586,14 @@ public sealed class BackendCarExecutionParityTests : IDisposable
         Assert.Equal(1, run.Spawner.SpawnCount);
     }
 
-    private sealed class ResetSoonProbe(string cliType, DateTime now) : CodingAgentRunner.Quota.IQuotaProbe
+    private sealed class ResetSoonProbe(string cliType, DateTime now, Task ready) : CodingAgentRunner.Quota.IQuotaProbe
     {
         public string CliType => cliType;
 
-        public Task<CodingAgentRunner.Quota.QuotaSnapshot> ProbeAsync(CancellationToken ct)
-            => Task.FromResult(new CodingAgentRunner.Quota.QuotaSnapshot
+        public async Task<CodingAgentRunner.Quota.QuotaSnapshot> ProbeAsync(CancellationToken ct)
+        {
+            await ready.WaitAsync(ct);
+            return new CodingAgentRunner.Quota.QuotaSnapshot
             {
                 CliType = cliType,
                 FetchedAt = now,
@@ -593,7 +606,8 @@ public sealed class BackendCarExecutionParityTests : IDisposable
                         ResetAt = now.AddMinutes(10),
                     },
                 ],
-            });
+            };
+        }
     }
 
     private async Task<StartedRun> StartFixtureAsync(
