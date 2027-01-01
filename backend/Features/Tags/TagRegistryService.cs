@@ -176,7 +176,7 @@ public sealed class TagRegistryService
             var wasDeleted = _deletedSeedIds!.Contains(resolvedId);
             _cache!.Add(entry);
             _deletedSeedIds.Remove(resolvedId);
-            try { Persist(requireDurable, restoringSeed: wasDeleted); }
+            try { Persist(requireDurable, wasDeleted ? SeedChange.Restore : SeedChange.None); }
             catch (DirectoryDurabilityException)
             {
                 ReloadAfterUncertainWrite();
@@ -210,9 +210,10 @@ public sealed class TagRegistryService
             if (idx < 0) return false;
             var removed = _cache[idx];
             var wasDeleted = _deletedSeedIds!.Contains(removed.Id);
-            if (IsSeedId(removed.Id)) _deletedSeedIds.Add(removed.Id);
+            var deletingSeed = IsSeedId(removed.Id);
+            if (deletingSeed) _deletedSeedIds.Add(removed.Id);
             _cache.RemoveAt(idx);
-            try { Persist(requireDurable); }
+            try { Persist(requireDurable, deletingSeed ? SeedChange.Delete : SeedChange.None); }
             catch (DirectoryDurabilityException)
             {
                 ReloadAfterUncertainWrite();
@@ -318,7 +319,9 @@ public sealed class TagRegistryService
         return added;
     }
 
-    private void Persist(bool requireDurable = false, bool restoringSeed = false)
+    private enum SeedChange { None, Delete, Restore }
+
+    private void Persist(bool requireDurable = false, SeedChange seedChange = SeedChange.None)
     {
         var path = ResolveStorePath();
         if (path == null || _cache == null) return;
@@ -326,7 +329,7 @@ public sealed class TagRegistryService
         {
             // An explicit row wins over a tombstone on load. Suppress reseeding
             // before removing the row and keep that protection until a restore lands.
-            if (!restoringSeed) PersistDeletedSeedIds(path);
+            if (seedChange == SeedChange.Delete) PersistDeletedSeedIds(path);
             Writer.WriteJson(path, _cache, new JsonSerializerOptions { WriteIndented = true });
         }
         catch (Exception ex)
@@ -336,7 +339,7 @@ public sealed class TagRegistryService
             return;
         }
 
-        if (!restoringSeed) return;
+        if (seedChange != SeedChange.Restore) return;
         try { PersistDeletedSeedIds(path); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

@@ -403,6 +403,29 @@ public sealed class TagMaintenanceTests : IDisposable
     }
 
     [Fact]
+    public void UnrelatedTagSurvivesRestartWhenDeletedSeedMarkerCannotBeRewritten()
+    {
+        Directory.CreateDirectory(_root);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            { ["TaskRepository"] = _root }).Build();
+        TagRegistryService Restart() => new(NullLogger<TagRegistryService>.Instance, config);
+        var registry = Restart();
+        Assert.True(registry.Delete("incident", requireDurable: true));
+
+        var marker = Path.Combine(_root, "tags.deleted-seeds.json");
+        var savedMarker = marker + ".saved";
+        File.Move(marker, savedMarker);
+        Directory.CreateDirectory(marker);
+        registry.Create("release-check", "Release check", null, null);
+        Directory.Delete(marker);
+        File.Move(savedMarker, marker);
+
+        var restarted = Restart();
+        Assert.True(restarted.Exists("release-check"));
+        Assert.False(restarted.Exists("incident"));
+    }
+
+    [Fact]
     public void StrictRegistryFailureThrowsRestoresCacheAndCanBeRetried()
     {
         Directory.CreateDirectory(_root);
