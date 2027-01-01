@@ -5,7 +5,7 @@ import { PRESENTATION_PROPOSAL, presentationChanges } from '../../member-present
 import { countText, type DecideItem } from './decide-item';
 
 /** How an answer is sent. `elsewhere` cannot be answered on the phone. */
-export type DecideKind = 'card' | 'dossier' | 'delivery' | 'stuck' | 'approval' | 'hire' | 'revert' | 'member' | 'elsewhere';
+export type DecideKind = 'card' | 'dossier' | 'delivery' | 'stuck' | 'approval' | 'hire' | 'revert' | 'member' | 'experiment' | 'elsewhere';
 
 export interface DecideOption {
   readonly id: string;
@@ -199,6 +199,7 @@ export function detailQuestion(item: DecideItem, detail: DecisionDetail & { shor
   };
   if (item.group === 'accept' && delivery) return deliveryQuestion(detail, base);
   if (item.group === 'stuck' && delivery) return stuckQuestion(detail, base);
+  if (item.subjectKind === 'sub-app' && actions.has('review-sub-app')) return { ...base, kind: 'experiment' };
   if (actions.has('decide') && detail.cardRevision) return { ...base, kind: 'card', changeable: true, ownAnswer: !!detail.acceptsOwnAnswer };
   if (actions.has('decide-in-dossier') && detail.decisionId && detail.decisionKind)
     return { ...base, kind: 'dossier', changeable: true, ownAnswer: !!detail.acceptsOwnAnswer, multiple: detail.decisionKind === 'multi' };

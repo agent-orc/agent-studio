@@ -83,7 +83,7 @@ describe('runStateOf', () => {
 
   it('sees a later run that keeps the text of the day', () => {
     expect(runStateOf(entry(), [run('waiting', { finished: null })], 'I1', true).kind).toBe('running');
-    expect(runStateOf(entry(), [run('failed', { reason: 'over-limit' })], 'I1', true)).toMatchObject({ kind: 'failed', atUtc: '2026-12-28T07:30:00Z' });
+    expect(runStateOf(entry(), [run('failed', { reason: 'weekly-budget-used-up' })], 'I1', true)).toMatchObject({ kind: 'failed', atUtc: '2026-12-28T07:30:00Z' });
     expect(runStateOf(entry(), [run('failed', { finished: '2026-12-28T06:00:00Z' })], 'I1', true).kind, 'the text came after it').toBe('normal');
     expect(runStateOf(entry(), [run('waiting', { finished: null })], 'I2', true).kind, 'another member').toBe('normal');
   });

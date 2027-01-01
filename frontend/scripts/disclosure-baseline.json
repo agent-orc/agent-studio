@@ -10,6 +10,8 @@
   ],
   "enforced": [
     "src/app/features/shell/components/workspace-overlays/all-projects/all-projects.html",
+    "src/app/features/shell/components/workspace-overlays/all-projects/comparison/comparison.html",
+    "src/app/features/shell/components/workspace-overlays/all-projects/standard-editor/standard-editor.html",
     "src/app/components/more-options/more-options.component.html",
     "src/app/features/dossier-reader/components/dossier-decision-progress/dossier-decision-progress.html",
     "src/app/features/dossier-reader/components/dossier-decision-rail/dossier-decision-rail.html",
@@ -33,6 +35,7 @@
     "src/app/features/team-member-team/agent-role-catalogue/agent-role-catalogue.html",
     "src/app/features/team-member-team/team-manage/team-manage.html",
     "src/app/features/team-member-team/team-overview/team-overview.html",
+    "src/app/features/project-cycle-time/components/daily-use/daily-use.component.html",
     "src/app/features/project-cycle-time/components/cycle-time-task-run-time/cycle-time-task-run-time.component.html",
     "src/app/features/project-cycle-time/components/run-time-cards/run-time-cards.component.html",
     "src/app/features/improvements/components/improvements-page/improvements-page.component.html",

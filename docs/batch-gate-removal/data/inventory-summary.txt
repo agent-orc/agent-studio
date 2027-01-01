@@ -1,11 +1,11 @@
 {
-  "develop": "73ffcc3c88e831518435d8fddd25041a2a25acce",
-  "command": "python3 -I docs/batch-gate-removal/scripts/inventory.py 73ffcc3c88e831518435d8fddd25041a2a25acce",
+  "develop": "de298b1c9dfded71b8fb14395b51109042f491a9",
+  "command": "python3 -I docs/batch-gate-removal/scripts/inventory.py de298b1c9dfded71b8fb14395b51109042f491a9",
   "totals": {
     "product": {
       "shared": {
-        "files": 312,
-        "lines": 163540,
+        "files": 336,
+        "lines": 184612,
         "declarations": 0
       },
       "history": {
@@ -21,9 +21,9 @@
     },
     "test": {
       "shared": {
-        "files": 298,
-        "lines": 130203,
-        "declarations": 3179
+        "files": 312,
+        "lines": 140526,
+        "declarations": 3445
       },
       "history": {
         "files": 3,
@@ -31,9 +31,9 @@
         "declarations": 66
       },
       "strict": {
-        "files": 37,
-        "lines": 7895,
-        "declarations": 234
+        "files": 36,
+        "lines": 7577,
+        "declarations": 228
       }
     },
     "doc": {
@@ -126,22 +126,22 @@
   },
   "product-typesOutside": {
     "files": 73,
-    "lines": 50892,
+    "lines": 50896,
     "declarations": 0
   },
   "product-outside": {
     "files": 88,
-    "lines": 57147,
+    "lines": 57151,
     "declarations": 0
   },
   "product-literal": {
     "files": 174,
-    "lines": 77445,
+    "lines": 77449,
     "declarations": 0
   },
   "product-backend": {
     "files": 82,
-    "lines": 55455,
+    "lines": 55459,
     "declarations": 0
   },
   "test-path": {
@@ -176,15 +176,42 @@
       "declarations": 75
     },
     "rewrite": {
-      "files": 193,
-      "lines": 72890,
-      "declarations": 1668
+      "files": 280,
+      "lines": 114433,
+      "declarations": 2779
     },
     "keep": {
-      "files": 133,
-      "lines": 65254,
-      "declarations": 1736
+      "files": 59,
+      "lines": 33716,
+      "declarations": 885
     }
+  },
+  "keepReview": {
+    "read": {
+      "files": 94,
+      "lines": 48429,
+      "declarations": 1294
+    },
+    "movedToRewrite": {
+      "files": 35,
+      "lines": 14713,
+      "declarations": 409
+    },
+    "confirmedKeep": {
+      "files": 59,
+      "lines": 33716,
+      "declarations": 885
+    }
+  },
+  "gateKindTests": {
+    "files": 23,
+    "lines": 10421,
+    "declarations": 275
+  },
+  "runnerTests": {
+    "files": 15,
+    "lines": 11829,
+    "declarations": 317
   },
   "areas": {
     "decisions and wire": {
@@ -204,18 +231,23 @@
     },
     "other consumers": {
       "files": 166,
-      "lines": 95650,
+      "lines": 95692,
+      "declarations": 0
+    },
+    "runner": {
+      "files": 24,
+      "lines": 21007,
       "declarations": 0
     },
     "web": {
       "files": 94,
-      "lines": 25680,
+      "lines": 25703,
       "declarations": 0
     }
   },
   "outsideGate": {
     "files": 73,
-    "lines": 51186,
+    "lines": 51190,
     "declarations": 0
   },
   "outsideTests": {

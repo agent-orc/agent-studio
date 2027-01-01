@@ -7,6 +7,30 @@ namespace AgentStudio.Tests;
 public sealed class SessionContinuationLedgerStoreTests
 {
     [Fact]
+    public void Missing_generation_after_a_conflict_cannot_authorize_the_older_session()
+    {
+        var folder = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            SessionContinuationLedgerStore.Append(folder, new SessionContinuationLedgerEntry(
+                "attempt-1", "AGT-1", "codex", "repo", "/work", "branch",
+                "refs/heads/result", new string('a', 40), "host|home", null,
+                "session-1", "fresh-run", null, false, 0,
+                10, 2, 3, 15, 4, DateTime.UnixEpoch));
+            File.AppendAllText(Path.Combine(folder, SessionContinuationLedgerStore.LedgerFileName), "null\n");
+
+            var delta = new MechanicalRoundDelta(new string('b', 40),
+                "refs/heads/result", new string('a', 40), ["a.cs"], "Steer", "Verify");
+            SessionContinuationLedgerStore.SaveDelta(folder, delta);
+            Assert.NotNull(SessionContinuationLedgerStore.ConsumeDelta(folder));
+            Assert.Null(SessionContinuationLedgerStore.Latest(folder, entry => entry.AttemptId == "attempt-1",
+                out var found));
+            Assert.False(found);
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    [Fact]
     public void Fenced_generation_is_append_once_and_recovery_delta_is_single_use()
     {
         var folder = Path.Combine(Path.GetTempPath(), "session-ledger-test-" + Guid.NewGuid().ToString("N"));

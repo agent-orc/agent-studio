@@ -145,6 +145,31 @@ public sealed class IamAccessMiddlewareTests : IDisposable
     }
 
     [Fact]
+    public async Task Group_removal_while_reading_the_deployment_target_prevents_dispatch()
+    {
+        var member = Invite("group.member", new IamGrantRequest(IamRoles.Viewer, IamScope.ForProject("alpha")));
+        var group = _store.CreateGroup(new CreateGroupRequest("Developers", null, [member.UserId]), _ownerId);
+        _store.AddBinding(new IamBindingRequest(IamPrincipalKind.Group, group.Id, IamRoles.Developer, IamScope.ForProject("alpha")), _ownerId);
+
+        using var body = new DeploymentBody(() =>
+            _store.UpdateGroup(group.Id, new UpdateGroupRequest(null, null, []), _ownerId));
+        var outcome = await Invoke("POST", "/api/projects/{projectName}/deploy/releases/{releaseId}/deployments",
+            "/api/projects/alpha/deploy/releases/one/deployments", member, body: body);
+
+        Assert.Empty(Assert.Single(_store.ReadIamSnapshot().Groups).Members);
+        Assert.Equal((403, false), (outcome.Status, outcome.Called));
+    }
+
+    private sealed class DeploymentBody(Action onRead) : MemoryStream("""{"environmentId":"stage"}"""u8.ToArray())
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (Position == 0) onRead();
+            return base.ReadAsync(buffer, cancellationToken);
+        }
+    }
+
+    [Fact]
     public async Task Group_bindings_open_routes_for_members()
     {
         var member = Invite("group.member", new IamGrantRequest(IamRoles.Viewer, IamScope.ForProject("alpha")));
@@ -562,11 +587,12 @@ public sealed class IamAccessMiddlewareTests : IDisposable
     }
 
     private Task<Outcome> Invoke(string method, string pattern, string path, SignedIn user,
-        TaskScannerService? scanner = null, TaskIndexCache? index = null)
+        TaskScannerService? scanner = null, TaskIndexCache? index = null, Stream? body = null)
         => Run(method, pattern, path, context =>
         {
             context.Request.Headers.Cookie = new StringValues($"{AccessSecurityStore.SessionCookieName}={user.SessionToken}");
             context.Request.Headers["X-CSRF-Token"] = new StringValues(user.CsrfToken);
+            if (body is not null) context.Request.Body = body;
         }, scanner: scanner, index: index);
 
     private Task<Outcome> InvokeBearer(string method, string pattern, string path, string token)

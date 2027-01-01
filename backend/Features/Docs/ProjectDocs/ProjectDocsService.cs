@@ -214,7 +214,18 @@ public class ProjectDocsService
         if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
             || !IsLinkFreePath(baseDir, full)
             || !FilesystemPathBoundary.IsRegularFileUnder(baseDir, full)) return null;
-        return File.ReadAllText(full);
+        try
+        {
+            return File.ReadAllText(full);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The file passed the existence/boundary check above but became
+            // unreadable (deleted, permission change) before this read, same
+            // race ReadWikiFileResult already guards against below.
+            _logger.LogWarning(ex, "Security file {Path} could not be read", full);
+            return null;
+        }
     }
 
     public bool WriteSecurityFile(string projectName, string relPath, string content)
@@ -598,10 +609,13 @@ public class ProjectDocsService
             FormatETag("wiki-tree-" + sourceKey + "-" + signature));
 
         var files = ListWikiDocs(wikiDir);
-        var filesByRelPath = files.ToDictionary(
-            file => file.RelPath,
-            file => file,
-            StringComparer.OrdinalIgnoreCase);
+        // A case-sensitive filesystem (Linux) can hold two real files whose
+        // docs-relative paths differ only by case (e.g. "Guide.md" and
+        // "guide.md"); ToDictionary would throw on the duplicate
+        // case-insensitive key and crash the whole project's wiki projection.
+        // Indexing by assignment keeps the last-enumerated file instead.
+        var filesByRelPath = new Dictionary<string, WikiFileEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in files) filesByRelPath[file.RelPath] = file;
 
         var folders = new Dictionary<string, WikiFolderView>(StringComparer.OrdinalIgnoreCase);
         var folderPaths = new List<string> { string.Empty };
@@ -1180,7 +1194,11 @@ public class ProjectDocsService
         string full;
         try { full = Path.GetFullPath(Path.Combine(sourceDir, clean)); }
         catch { return false; }
-        if (!full.StartsWith(Path.GetFullPath(wikiDir), StringComparison.OrdinalIgnoreCase)) return false;
+        // A bare StartsWith(wikiDir) without a trailing separator would let a
+        // link into a sibling folder whose name happens to be prefixed by the
+        // wiki folder's name (e.g. "docs-internal") pass as "inside docs/";
+        // the shared boundary check compares whole path segments instead.
+        if (!FilesystemPathBoundary.IsPathUnderWithoutLinks(wikiDir, full)) return false;
         return File.Exists(full) || Directory.Exists(full)
             || File.Exists(full + ".md") || File.Exists(Path.Combine(full, "README.md")) || File.Exists(Path.Combine(full, "index.html"));
     }

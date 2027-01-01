@@ -42,6 +42,15 @@ internal static class JsonSchemaSubsetValidator
                 case "const":
                     if (!JsonElement.DeepEquals(rule, value)) errors.Add($"{path}: must be {rule.GetRawText()}.");
                     break;
+                case "anyOf":
+                    if (!rule.EnumerateArray().Any(option =>
+                    {
+                        var branchErrors = new List<string>();
+                        Validate(root, option, value, path, branchErrors);
+                        return branchErrors.Count == 0;
+                    }))
+                        errors.Add($"{path}: must match at least one anyOf branch.");
+                    break;
                 case "enum":
                     if (!rule.EnumerateArray().Any(option => JsonElement.DeepEquals(option, value)))
                         errors.Add($"{path}: {value.GetRawText()} is not one of {rule.GetRawText()}.");

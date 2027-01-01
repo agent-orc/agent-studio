@@ -71,19 +71,59 @@ internal sealed class LinuxStructureCollector(string proc, string sys, string do
 
     private HostBlockDevice[] Devices(IReadOnlyList<HostFilesystemUsageDto> mounts)
     {
-        var mountInfo = (ReadFile(Path.Combine(proc, "self/mountinfo")) ?? "").Split('\n')
-            .Select(line => line.Split(' ')).Where(fields => fields.Length > 6).ToArray();
-        return Dirs(Path.Combine(sys, "block"), "*").Where(dir => !File.Exists(Path.Combine(dir, "loop/backing_file"))
-                && Long(ReadFile(Path.Combine(dir, "size"))) > 0)
-            .Select(dir =>
+        var sources = new Dictionary<string, string>(StringComparer.Ordinal);
+        var disks = new List<(string Dir, long Sectors, HashSet<string> Numbers)>();
+        foreach (var dir in Dirs(Path.Combine(sys, "block"), "*"))
+        {
+            var number = ReadFile(Path.Combine(dir, "dev"))?.Trim();
+            // Linux reserves block majors 1 and 7 for RAM disks and loop devices.
+            var sectors = Long(ReadFile(Path.Combine(dir, "size")));
+            if (number?.Split(':')[0] is "1" or "7" || File.Exists(Path.Combine(dir, "loop/backing_file"))
+                || sectors is not > 0) continue;
+            var numbers = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var entry in Dirs(dir, "*").Prepend(dir))
             {
-                var devices = Dirs(dir, "*").Select(child => ReadFile(Path.Combine(child, "dev"))?.Trim())
-                    .Append(ReadFile(Path.Combine(dir, "dev"))?.Trim()).OfType<string>().ToHashSet();
-                var paths = mountInfo.Where(row => devices.Contains(row[2])).Select(row => row[4].Replace(@"\040", " ")).ToHashSet();
-                return new HostBlockDevice(Path.GetFileName(dir), Long(ReadFile(Path.Combine(dir, "size"))) * 512,
-                    ReadFile(Path.Combine(dir, "md/level"))?.Trim(), Dirs(Path.Combine(dir, "slaves"), "*").Select(p => Path.GetFileName(p)).ToArray(),
-                    mounts.Where(m => paths.Contains(m.Path)).ToArray());
-            }).ToArray();
+                var dev = entry == dir ? number : ReadFile(Path.Combine(entry, "dev"))?.Trim();
+                if (string.IsNullOrEmpty(dev)) continue;
+                numbers.Add(dev);
+                sources["/dev/" + Path.GetFileName(entry)] = dev;
+            }
+            if (number != null && ReadFile(Path.Combine(dir, "dm/name"))?.Trim() is { Length: > 0 } name)
+                sources["/dev/mapper/" + name] = number;
+            disks.Add((dir, sectors.Value, numbers));
+        }
+
+        var mountInfo = (ReadFile(Path.Combine(proc, "self/mountinfo")) ?? "").Split('\n')
+            .Select(line => line.Split(' ')).Where(fields => fields.Length > 6)
+            .Select(row => (Number: MountNumber(row, sources), Path: row[4].Replace(@"\040", " ")))
+            .OrderByDescending(row => row.Path.Length).ToArray();
+        // Resolve once across all mounts so a parent disk cannot claim a nested filesystem.
+        var usage = mounts.Select(sample => (Sample: sample, Number: mountInfo
+            .FirstOrDefault(row => HostStorage.ContainsPath(row.Path, sample.Path)).Number)).ToArray();
+        var result = new List<HostBlockDevice>();
+        foreach (var (dir, sectors, numbers) in disks)
+        {
+            var mounted = mountInfo.Any(row => numbers.Contains(row.Number));
+            var disk = new HostBlockDevice(Path.GetFileName(dir), sectors * 512,
+                ReadFile(Path.Combine(dir, "md/level"))?.Trim(), Dirs(Path.Combine(dir, "slaves"), "*").Select(Path.GetFileName).OfType<string>().ToArray(),
+                usage.Where(m => numbers.Contains(m.Number)).Select(m => m.Sample).ToArray()) { Mounted = mounted };
+            if (HostStorage.IsDataDevice(disk)) result.Add(disk);
+        }
+        // A shared filesystem such as virtiofs has a mount but no entry in /sys/block.
+        var shared = usage.Where(m => m.Number?.StartsWith("0:", StringComparison.Ordinal) == true).Select(m => m.Sample);
+        if (HostStorage.WorkFilesystem(shared) is { } work) result.Add(work);
+        return result.ToArray();
+    }
+
+    private static string MountNumber(string[] row, IReadOnlyDictionary<string, string> sources)
+    {
+        // Btrfs can report an anonymous filesystem number. The source follows
+        // the filesystem type after the variable-length optional fields.
+        if (!row[2].StartsWith("0:", StringComparison.Ordinal)) return row[2];
+        var separator = Array.IndexOf(row, "-", 6);
+        if (separator < 0 || separator + 2 >= row.Length) return row[2];
+        var source = row[separator + 2].Replace(@"\040", " ").Replace(@"\134", @"\");
+        return sources.GetValueOrDefault(source, row[2]);
     }
 
     private StudioContainerReading? Container(string dir, bool taskServerOnly = false)

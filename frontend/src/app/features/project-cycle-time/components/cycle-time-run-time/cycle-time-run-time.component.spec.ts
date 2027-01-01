@@ -7,6 +7,12 @@ import { CycleTimeRunTimeComponent } from './cycle-time-run-time.component';
 import { runTimeCardsFixture, runTimeDocsOnlyFixture, runTimeFixture } from './run-time-fixtures';
 import { dayColumns, formatHours, formatShare, shareSegments } from './run-time-format';
 
+function flushDailyUse(http: HttpTestingController): void {
+  for (const request of http.match(r => r.url === '/api/cycle-time/run-time/daily-use')) {
+    if (!request.cancelled) request.flush({ since: '2026-01-01', until: '2026-01-02', machines: [], days: [] });
+  }
+}
+
 describe('CycleTimeRunTimeComponent', () => {
   async function mount(window: '7d' | '30d' = '7d') {
     await TestBed.configureTestingModule({
@@ -35,6 +41,7 @@ describe('CycleTimeRunTimeComponent', () => {
     expect(root.querySelector('[data-testid="run-time-coverage"]')?.textContent).toContain('983');
     expect(root.querySelector('[data-metric="coding-model"] strong')?.textContent).toContain('14.3 %');
     expect(root.querySelector('[data-metric="review-median"] strong')?.textContent).toContain('13.3 min');
+    expect(root.querySelectorAll('[data-testid="run-time-resources"] tbody')).toHaveLength(3);
     const codingSegments = Array.from(root.querySelectorAll('[data-kind="coding"] [data-category]')).map(e => e.getAttribute('data-category'));
     expect(codingSegments).toEqual(['build', 'tests', 'lintGuards', 'e2e', 'other', 'model']);
     expect(root.querySelector('[data-testid="run-time-shares-table"] tr[data-category="build"]')?.textContent).toContain('415.3 h');
@@ -48,6 +55,23 @@ describe('CycleTimeRunTimeComponent', () => {
     expect(root.querySelector('[data-testid="run-time-review-outcomes"]')?.textContent).toContain('Pass 395');
     expect(root.querySelector('[data-metric="high-load"] strong')?.textContent).toContain('52.3 %');
     expect(root.querySelector('[data-testid="run-time-load-pressure-table"] tr[data-source="coding"][data-category="build"]')?.textContent).toContain('80.9 %');
+    flushDailyUse(http);
+    http.verify();
+  });
+
+  it('hides the resource section for older responses with no host readings field', async () => {
+    const { fixture, http } = await mount();
+    const legacy = runTimeFixture();
+    delete legacy.workerResources;
+    http.expectOne(r => r.url.endsWith('/run-time')).flush(legacy);
+    http.expectOne(r => r.url.endsWith('/cards')).flush(runTimeCardsFixture());
+    http.expectOne(r => r.url.endsWith('/docs-only')).flush(runTimeDocsOnlyFixture());
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.querySelector('[data-testid="run-time-resources"]')).toBeNull();
+    expect(root.querySelector('[data-metric="cpu"] strong')?.textContent).toContain('1,830 s');
+    flushDailyUse(http);
     http.verify();
   });
 
@@ -85,6 +109,7 @@ describe('CycleTimeRunTimeComponent', () => {
     fixture.componentInstance.openTask.subscribe(e => opened.push(e));
     (root.querySelector('[data-testid="run-time-card-table"] tr[data-task="CYC-101"] button') as HTMLButtonElement).click();
     expect(opened).toEqual([{ jobId: 'CYC-101', watchPath: '/srv/demo' }]);
+    flushDailyUse(http);
     http.verify();
   });
 
@@ -99,6 +124,7 @@ describe('CycleTimeRunTimeComponent', () => {
     const root: HTMLElement = fixture.nativeElement;
     expect(root.querySelector('[data-testid="run-time-cards-error"]')?.textContent).toContain('cards failed');
     expect(root.querySelector('[data-metric="coding-model"]')).not.toBeNull();
+    flushDailyUse(http);
     http.verify();
   });
 
@@ -128,6 +154,7 @@ describe('CycleTimeRunTimeComponent', () => {
     fixture.componentInstance.openTask.subscribe(e => opened.push(e));
     (root.querySelector('[data-testid="run-time-docs-only-cards"] tr[data-task="DOC-1"] button') as HTMLButtonElement).click();
     expect(opened).toEqual([{ jobId: 'DOC-1', watchPath: '/srv/demo' }]);
+    flushDailyUse(http);
     http.verify();
   });
 
@@ -166,6 +193,7 @@ describe('CycleTimeRunTimeComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     expect(root.querySelector('[data-testid="run-time-error"]')?.textContent).toContain('boom');
+    flushDailyUse(http);
     http.verify();
   });
 });

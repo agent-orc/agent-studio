@@ -133,7 +133,7 @@ public sealed class CardMoveService(CardMoveStore store, TaskScannerService scan
             var report = quota.GetCached();
             var windows = QuotaOutlook.Compute(report.Snapshots, caps, selectionPolicy.Get().ShortStepReservePoints,
                 now, TimeSpan.FromSeconds(report.TtlSeconds), history is null ? null : QuotaOutlookHistory.Read(history, scanner, report));
-            var usedPct = ProviderPreferencePolicy.MostUsedPercent(quota.GetRoutingEvidence(target.CliType).Snapshot);
+            var usedPct = ProviderPreferencePolicy.MostUsedPercent(quota.GetRoutingEvidence(target.CliType));
             var result = store.Transact<CardMoveResponse>(rows =>
             {
                 var repeated = rows.FirstOrDefault(m => m.Project == card.ProjectName && m.CardKey == facts.CardKey
@@ -198,7 +198,7 @@ public sealed class CardMoveService(CardMoveStore store, TaskScannerService scan
     {
         var card = Find(move.Project, move.CardKey);
         var reason = clock.GetUtcNow().UtcDateTime >= move.Until ? "expired" :
-            move.EndsAtUsedPct is { } limit && ProviderPreferencePolicy.MostUsedPercent(quota.GetRoutingEvidence(move.TargetCli).Snapshot) >= limit
+            move.EndsAtUsedPct is { } limit && ProviderPreferencePolicy.MostUsedPercent(quota.GetRoutingEvidence(move.TargetCli)) >= limit
                 ? "quota-limit" : card is null ? "card-not-found" : authority.WithRoutingFence(TaskIdentity.AuthorityKey(card), (_, claimed) =>
                     GuardCurrent(move, claimed));
         if (reason is null) return store.Read().FirstOrDefault(m => m.Id == move.Id && m.EndReason is null);

@@ -1,69 +1,74 @@
 @let project = review.project();
 @let plan = review.plan();
-@let draft = review.draft();
-@let edits = review.edits().length;
+@let edits = review.changedRows();
 @let busy = review.busy();
+@let reverting = review.proposal()?.revert;
+@let count = review.affected();
 <section #settingsBody class="content" aria-labelledby="all-projects-title" tabindex="0"
          data-testid="settings-content" (keydown)="containScrollKeys($event)">
   <header class="head">
-    <h2 id="all-projects-title" data-testid="all-projects-title">{{ plan ? 'Preview' : project ? project.name : sectionTitle() }}</h2>
-    @if (section() === 'overview' && !project) {
-      <button class="studio-button studio-button--secondary" type="button" (click)="standards()">Edit standards</button>
-    }
-  </header>
-  @if (review.message()) {
-    <p class="surface" role="status">{{ review.message() }}</p>
-  }
-  @if (review.error()) {
-    <div class="surface actions" role="alert">
-      <sui-status-indicator tone="danger" [label]="review.error()" [wrap]="true" />
-      @if (!review.snapshot()) {
-        <button class="studio-button studio-button--secondary" type="button" (click)="review.load(section() === 'changes')">Retry</button>
-      }
+    <div>
+      <h2 id="all-projects-title" data-testid="all-projects-title">{{ term() ? 'Search' : project ? project.name : sectionTitle() }}</h2>
+      @if (term()) { <p>All projects and workspace</p> }
+      @else if (project) {
+        <button type="button" class="link" (click)="closeValue()">Back to overview</button>
+        <a [href]="projectHref(project.name)">Project settings</a>
+      } @else if (section() === 'overview') {
+        <p>{{ different().length }} of {{ projects().length }} projects have own values. The others follow the standards.</p>
+      } @else if (section() === 'standards') { <p>How cards run in every project. A project can set its own value.</p> }
+      @else { <p>Who changed what.</p> }
     </div>
+    <label class="search">
+      <sui-studio-icon name="search" [size]="16" />
+      <input #search type="search" placeholder="Find a setting" aria-label="Find a setting" aria-keyshortcuts="/"
+             [value]="query()" (input)="find(search.value)" (keydown.escape)="find('')" />
+      @if (!term()) { <kbd>/</kbd> }
+    </label>
+  </header>
+  @if (!plan) {
+    @if (review.message()) { <p class="panel notice" role="status">{{ review.message() }}</p> }
+    @if (review.error()) {
+      <div class="panel actions notice" role="alert">
+        <sui-status-indicator tone="danger" [label]="review.error()" [wrap]="true" />
+        @if (!review.snapshot()) {
+          <button class="studio-button studio-button--secondary" type="button" (click)="review.load(section() === 'changes')">Retry</button>
+        }
+      </div>
+    }
   }
   @if (!review.snapshot()) {
     @if (busy) { <sui-loading-surface kind="rows" label="Loading settings" /> }
-  } @else if (plan) {
-    @if (review.proposal(); as proposal) {
-      <div class="surface actions">
-        <strong data-testid="preview-scope">{{ proposal.projectName || 'Standards' }}</strong>
-        @if (proposal.revert) { <span>Change back</span> }
-        @if (needsOwner()) { <sui-status-indicator tone="warning" testId="owner-needed" label="Owner required" /> }
-        @if (needsFactor()) { <sui-status-indicator tone="warning" testId="factor-needed" label="Second factor required" /> }
-      </div>
-    }
-    @for (change of review.impacts(); track change.id) {
-      <sui-setting-group [heading]="change.label">
-        <sui-setting-row [label]="difference(change.old, change.next)">
-          <span>{{ change.projects.length }} {{ change.projects.length === 1 ? 'project changes' : 'projects change' }}</span>
-        </sui-setting-row>
-        @if (change.projects.length) {
-          <div class="grid impact" data-testid="settings-impact">
-            <strong>Project</strong><strong>Before</strong><strong>After</strong>
-            @for (item of change.projects; track item.project) {
-              <span data-testid="impact-project">{{ item.project }}</span>
-              <span>{{ display(item.oldValue, item.newValue) }}</span>
-              <span>{{ display(item.newValue, item.oldValue) }}</span>
-            }
-          </div>
-        }
-        @if (change.kept.length) {
-          <sui-setting-row label="Keep their own value" [block]="true">
-            @for (item of change.kept; track item.project) { <span>{{ item.project }} · {{ display(item.value, change.old, change.next) }}</span> }
-          </sui-setting-row>
-        }
-      </sui-setting-group>
-    }
+  } @else if (term()) {
+    <section class="panel">
+      <h3 aria-live="polite">{{ matchHeading() }}</h3>
+      @for (result of searchResults(); track result.field.key) {
+        <button class="result" type="button" (click)="navigate(result.field.key)">
+          <span>
+            <small>All projects › {{ result.field.group }}</small>
+            <strong>{{ result.field.label }}</strong>
+            <span>{{ result.field.hint }}</span>
+            @if (result.former) { <small>Formerly “{{ result.former }}”</small> }
+          </span>
+          <span>{{ result.standard }}</span>
+        </button>
+      }
+      @for (page of pages(); track page) {
+        <button class="result" type="button" (click)="selectPage(page)">
+          <span><small>Workspace</small><strong>{{ labels[page] }}</strong></span>
+        </button>
+      }
+    </section>
   } @else if (section() === 'changes') {
-    <sui-setting-group heading="Recent changes" data-testid="changes-history">
+    <section class="panel" data-testid="changes-history">
+      <h3>Last changes</h3>
       @for (batch of review.history(); track batch.id) {
-        <sui-setting-row [label]="batch.project || 'Standards'">
-          <span settingHint class="author" data-testid="change-author">{{ batch.actor }} · {{ batch.atUtc | date:'medium' }}</span>
+        <sui-setting-row>
           <div settingHint data-testid="history-edits">
             @for (change of batch.changes; track change.id) {
-              <div>{{ info[change.id].label }} · {{ difference(change.oldValue, change.newValue) }}</div>
+              <strong>{{ changeLabel(change.id, change.oldValue, change.newValue) }}</strong>
+              <p>{{ historyValue(change.id, change.oldValue, change.newValue) }}</p>
             }
+            <small data-testid="change-author">{{ batch.project || 'Standards' }}. {{ batch.actor }}, {{ batch.atUtc | date:'medium' }}</small>
           </div>
           @if (review.reverted().has(batch.id)) {
             <sui-status-indicator tone="neutral" label="Changed back" />
@@ -72,150 +77,83 @@
                     [disabled]="busy" (click)="preview(batch)">Change back</button>
           }
         </sui-setting-row>
-      } @empty { <p class="empty">No changes yet.</p> }
-    </sui-setting-group>
+      } @empty { <p class="notice">No changes yet.</p> }
+    </section>
   } @else if (section() === 'standards' || project) {
-    @if (project) {
-      <div class="surface actions">
-        <button type="button" class="studio-button studio-button--secondary" (click)="closeValue()">Back to overview</button>
-        <a [href]="projectHref(project.name)">Project settings</a>
-      </div>
-    }
-    @for (group of groups(); track group.name) {
-      @if (!project || group.rows.includes(review.byId().get(project.id)!)) {
-        <sui-setting-group [heading]="group.name">
-          @for (row of group.rows; track row.id) {
-            @if (!project || row.id === project.id) {
-              @let value = current(row);
-              <sui-setting-row [label]="info[row.id].label" [controlId]="'standard-' + row.id">
-                <p settingHint [attr.data-testid]="'hint-' + row.id">{{ info[row.id].hint }}</p>
-                <div settingHint class="actions">
-                  @if (draft[row.id] !== undefined) { <sui-status-indicator tone="warning" testId="setting-unsaved" label="Not saved" /> }
-                  @if (project) { <span>Standard · {{ display(row.standard, value) }}</span> }
-                  @else if (row.own.length > 0) {
-                    <button type="button" class="count" [attr.data-testid]="'standard-count-' + row.id"
-                            [attr.aria-label]="info[row.id].label + ', ' + ownCount(row.own.length)"
-                            [attr.aria-expanded]="expanded() === row.id" (click)="toggle(row.id)">
-                      <app-disclosure-marker [open]="expanded() === row.id" />
-                      {{ ownCount(row.own.length) }}
-                    </button>
-                  } @else { <span>0 projects set their own value</span> }
-                </div>
-                @if (row.type === 'boolean' || row.type === 'object') {
-                  <select #switcher [id]="'standard-' + row.id" [disabled]="busy" (change)="change(row, switcher.value)">
-                    <option value="true" [selected]="display(value) === 'On'">On</option>
-                    <option value="false" [selected]="display(value) === 'Off'">Off</option>
-                  </select>
-                } @else if (info[row.id].options; as options) {
-                  <select #choice [id]="'standard-' + row.id" [disabled]="busy" (change)="change(row, choice.value)">
-                    @for (option of options; track option) {
-                      <option [value]="option" [selected]="value === option">{{ display(option) }}</option>
-                    }
-                  </select>
-                } @else {
-                  <input #control [type]="row.type === 'integer' ? 'number' : 'text'" [id]="'standard-' + row.id"
-                         [value]="value" [disabled]="busy" (input)="change(row, control.value)" />
-                }
-              </sui-setting-row>
-              @if (row.type === 'object') {
-                <sui-setting-row label="Batch options" hint="Edit the complete set of formation options as JSON." controlId="batch-options">
-                  <div class="setting-row__fields">
-                    <textarea #options id="batch-options" rows="6" [disabled]="busy"
-                      [value]="rejectedBatch() ?? json(value)" [attr.aria-invalid]="!!batchError()" (change)="editBatch(row, options.value)"></textarea>
-                    @if (batchError()) { <span role="alert">{{ batchError() }}</span> }
-                  </div>
-                </sui-setting-row>
-              }
-              @if (!project && expanded() === row.id) {
-                <div data-testid="own-values" class="grid" role="region" [attr.aria-label]="info[row.id].label + ' project values'">
-                  <strong>Project</strong><strong>Value</strong>
-                  @for (item of row.own; track item.project) {
-                    <a [href]="projectHref(item.project)">{{ item.project }}</a><span>{{ display(item.value, row.standard) }}</span>
-                  }
-                </div>
-              }
-            }
-          }
-        </sui-setting-group>
-      }
-    }
+    <app-standard-editor [knownHosts]="locations()" (loadLocations)="loadLocations.emit()" [projects]="projects()" [different]="different()" />
   } @else {
-    <div class="surface matrix" data-testid="project-comparison">
-      <p>{{ own().size }} of {{ count() }} {{ count() === 1 ? 'project has its' : 'projects have their' }} own values.</p>
-      <table aria-label="Project settings">
-        <thead>
-          <tr><th scope="col">Project</th>
-            @for (column of columns(); track column.id) {
-              <th scope="col"><span [cacTooltip]="info[column.id].hint">{{ info[column.id].label }}</span></th>
-            }
-          </tr>
-          <tr class="baseline" data-testid="settings-baseline">
-            <th scope="row">Standard</th>
-            @for (column of columns(); track column.id) {
-              <td><span class="mobile-label">{{ info[column.id].label }}</span>{{ display(column.standard) }}</td>
-            }
-          </tr>
-        </thead>
-        @for (group of workspaces(); track group.id) {
-          <tbody>
-            <tr class="workspace"><th scope="rowgroup" [attr.colspan]="columns().length + 1">{{ group.label }}</th></tr>
-            @for (row of group.rows; track row.id) {
-              <tr>
-                <th scope="row">
-                  <button class="count" data-testid="project-values" type="button" [attr.aria-expanded]="expanded() === row.id" (click)="toggle(row.id)">
-                    <app-disclosure-marker [open]="expanded() === row.id" />{{ row.name }}
-                  </button>
-                </th>
-                @for (column of columns(); track column.id) {
-                  @if (row.values.has(column.id)) {
-                    <td>
-                      <span class="mobile-label">{{ info[column.id].label }}</span>
-                      @let ownValue = display(row.values.get(column.id), column.standard);
-                      <button class="value" data-testid="own-value" type="button" [attr.aria-label]="row.name + ', ' + info[column.id].label + ', ' + ownValue"
-                              [cacTooltip]="'Open ' + info[column.id].label + ' for ' + row.name"
-                              (click)="openValue(row.name, column.id)">{{ ownValue }}</button>
-                    </td>
-                  } @else { <td class="inherited"><span>As standard</span></td> }
-                }
-              </tr>
-              @if (expanded() === row.id) {
-                <tr class="detail">
-                  <td [attr.colspan]="columns().length + 1">
-                    <div class="grid">
-                      @for (key of row.fields; track key) {
-                        @let ownValue = display(row.values.get(key), review.byId().get(key)?.standard);
-                        <span>{{ info[key].label }}</span>
-                        <button type="button" class="value" data-testid="project-detail-value"
-                                [attr.aria-label]="row.name + ', ' + info[key].label + ', ' + ownValue"
-                                (click)="openValue(row.name, key)">{{ ownValue }}</button>
-                      } @empty { <span>All values inherited</span> }
-                    </div>
-                    <a [href]="projectHref(row.name)">Project settings</a>
-                  </td>
-                </tr>
-              }
-            }
-          </tbody>
-        } @empty { <tbody><tr><td class="empty">No projects yet.</td></tr></tbody> }
-      </table>
-    </div>
+    <app-project-comparison [projects]="projects()" (edit)="openValue($event.name, $event.id)" (navigate)="navigate($event)" />
   }
 </section>
-@if (plan) {
-  <div class="surface actions footer" role="group" aria-label="Preview actions">
-    <button class="studio-button studio-button--ghost" type="button" [disabled]="busy" (click)="review.closePreview()">Back</button>
-    @if (review.verification()) {
-      <app-owner-step-up [purpose]="review.verification()" codeLabel="Verify and save" acceptedText=""
-                         [disabled]="busy" (verified)="review.save()" />
-    } @else {
-      <button class="studio-button studio-button--primary" data-testid="settings-save" type="button" [appPendingButton]="busy" pendingLabel="Saving…" (click)="review.save()">Save</button>
-    }
-  </div>
-} @else if (edits || batchError()) {
-  <div class="surface actions footer" role="group" aria-label="Draft changes">
-    <strong aria-live="polite">{{ edits }} {{ edits === 1 ? 'change' : 'changes' }}</strong>
-    <button class="studio-button studio-button--ghost studio-button--danger" data-testid="settings-discard" type="button" [disabled]="busy" (click)="discard()">Discard</button>
+@if (edits) {
+  <div class="actions drafts" role="group" aria-label="Draft changes">
+    <div class="summary">
+      @if (invalid()) { <p role="alert">Enter a number for each limit. Use 1 to 8 cards and 1 to 1440 minutes per batch.</p> }
+      <strong aria-live="polite">{{ edits }} {{ edits === 1 ? 'change' : 'changes' }} not saved</strong>
+      @for (edit of names(); track edit.id) {
+        <div>
+          <button type="button" class="link" (click)="openDraft(edit.key)">{{ edit.label }}</button>
+          {{ project?.name || 'Standards' }}: {{ historyValue(edit.id, edit.before, edit.next) }}.
+          Applies to {{ edit.following }} {{ edit.following === 1 ? 'project' : 'projects' }}.
+          {{ edit.kept }} {{ edit.kept === 1 ? 'keeps its' : 'keep their' }} own value.
+          @let open = expandedDrafts().has(edit.id);
+          <button type="button" class="affected" [attr.aria-expanded]="open" (click)="toggleDraft(edit.id)">
+            <app-disclosure-marker [open]="open" />Affected projects
+          </button>
+          @if (open) { <div>{{ edit.projects.join(', ') || 'None' }}</div> }
+        </div>
+      }
+    </div>
+    <button class="studio-button studio-button--ghost" data-testid="settings-discard" type="button" [disabled]="busy" (click)="review.reset()">Discard</button>
     <button class="studio-button studio-button--primary" data-testid="settings-preview" type="button" [appPendingButton]="busy" pendingLabel="Checking…"
-            [disabled]="!!batchError()" (click)="preview()">Preview</button>
+            [disabled]="invalid()" (click)="preview()">Preview</button>
   </div>
+}
+@if (plan) {
+  <sui-dialog [width]="680" [title]="reverting ? 'Change back' : 'Check before saving'" size="sm" testid="settings-preview-dialog"
+              [subtitle]="count + (count === 1 ? ' project will run differently.' : ' projects will run differently.')"
+              [closable]="!busy" (closeRequest)="cancel()" (backdropClick)="cancel()">
+    @if (review.message()) { <p role="status">{{ review.message() }}</p> }
+    <div class="actions">
+      @if (review.proposal()?.projectName; as name) { <strong data-testid="preview-scope">{{ name }}</strong> }
+      @if (needsOwner()) { <sui-status-indicator tone="warning" testId="owner-needed" label="Owner required" /> }
+      @if (needsFactor()) { <sui-status-indicator tone="warning" testId="factor-needed" label="Second factor required" /> }
+    </div>
+    @for (change of review.impacts(); track change.id) {
+      <section class="impact">
+        <h4>{{ change.label }}</h4>
+        <p>{{ historyValue(change.id, change.old, change.next) }}</p>
+        <table data-testid="settings-impact">
+          <thead><tr><th>Project</th><th>Now</th><th>After saving</th></tr></thead>
+          <tbody>
+            @for (entry of change.projects; track entry.project) {
+              <tr>
+                <td data-testid="impact-project">{{ entry.project }}</td>
+                <td>{{ formatted(change.id, entry.oldValue, entry.newValue) }}</td>
+                <td><strong>{{ formatted(change.id, entry.newValue, entry.oldValue) }}</strong></td>
+              </tr>
+            } @empty { <tr><td colspan="3">No project changes.</td></tr> }
+          </tbody>
+        </table>
+        @if (change.kept.length) {
+          <h4>Keep their own value</h4>
+          @for (entry of change.kept; track entry.project) {
+            <p>{{ entry.project }} · {{ formatted(change.id, entry.value, change.old, change.next) }}</p>
+          }
+        }
+      </section>
+    }
+    <div footer class="actions confirmation">
+      @if (review.error()) { <div role="alert">{{ review.error() }}</div> }
+      <span>You can change this back after saving.</span>
+      <button class="btn btn--ghost" type="button" [disabled]="busy" (click)="cancel()">Cancel</button>
+      @if (review.verification()) {
+        <app-owner-step-up [purpose]="review.verification()" codeLabel="Verify and save" acceptedText=""
+                           [disabled]="busy" (verified)="review.save()" />
+      } @else {
+        <button class="btn btn--primary" data-testid="settings-save" type="button" [appPendingButton]="busy" pendingLabel="Saving…"
+                (click)="review.save()">{{ reverting ? 'Change back' : 'Save for ' + count + (count === 1 ? ' project' : ' projects') }}</button>
+      }
+    </div>
+  </sui-dialog>
 }

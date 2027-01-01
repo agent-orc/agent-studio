@@ -66,11 +66,12 @@
 </section>
 
 @if (over(); as run) {
-  <app-dialog title="Not enough tokens today" size="sm" testid="round-setup-over" (closeRequest)="over.set(null)" (backdropClick)="over.set(null)">
-    <p class="over">{{ run.who }} needs about {{ run.needed }} tokens to write again. {{ run.left }} are left today.</p>
+  <app-dialog title="Weekly budget too low" size="sm" testid="round-setup-over" (closeRequest)="over.set(null)" (backdropClick)="over.set(null)">
+    <p class="over">{{ run.who }} needs about {{ run.needed }} tokens to write again. {{ run.left }} are left this week.
+      This run could exceed the budget by {{ run.extra }} tokens.</p>
     <div footer class="over__actions">
       <button type="button" class="btn btn--ghost" data-testid="round-setup-over-cancel" (click)="over.set(null)">Cancel</button>
-      <button type="button" class="btn btn--primary" data-testid="round-setup-over-allow" (click)="writeAgain(run.instanceId, run.who, true)">Write above the limit</button>
+      <button type="button" class="btn btn--primary" data-testid="round-setup-over-allow" (click)="writeAgain(run.instanceId, run.who, true)">Exceed budget once</button>
     </div>
   </app-dialog>
 }

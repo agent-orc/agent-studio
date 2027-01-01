@@ -5,13 +5,21 @@
 Agent role policies (`backend/Policies/team-members/*.role.v1.json`) and
 [team member descriptors](../../app/schemas/team-member.schema.json) accept the
 same optional `skills` array. An omitted or empty array declares no skills.
-Each entry requires these three fields.
+Each entry requires `kind`, `id` and `version`.
 
 | Field | Accepted value |
 |---|---|
 | `kind` | `area-best-practice`, `task-procedure`, `project-knowledge`, or `role-knowledge` |
 | `id` | `<namespace>/<name>`. Each part starts with a lowercase ASCII letter and contains lowercase ASCII letters and digits, with single hyphens between parts. |
 | `version` | A range over Semantic Versioning 2.0.0 versions, such as `^1.0.0` |
+| `required` | Optional boolean. The default is `false`. A value of `true` makes the declaration mandatory for the role. |
+
+Only a shipped policy in `backend/Policies/team-members/` may set
+`required: true`. Changing that requirement takes a new role revision.
+Owner templates, saved team templates and team data cannot declare required
+skills. A fork or hire inherits the base role's complete skill list, including
+the required flags. Writers omit `required` when false, preserving the serialized
+form and digest of existing descriptors.
 
 Declare each id at most once, even if its kind or range differs. Readers reject
 null blocks, null entries, unsupported kinds, malformed ids and malformed ranges.
@@ -24,8 +32,7 @@ build metadata require a full version.
 
 Descriptor revisions cover changes to the declarations. Omitting `skills`
 preserves the serialized form and digest of an older team member descriptor.
-A team member fork inherits its base descriptor's declarations. Team member
-sessions receive the declared skills as described in Team member sessions.
+Team member sessions receive the declared skills as described in Team member sessions.
 
 ## Package sidecar
 
@@ -38,7 +45,7 @@ same shape; a test validates every installed sidecar with both the schema and
 
 | Field | Accepted value |
 |---|---|
-| `schemaVersion` | Integer `1` |
+| `schemaVersion` | Integer `1` or `2` |
 | `id` | Qualified skill id from the role declarations |
 | `version` | A concrete Semantic Versioning 2.0.0 version, such as `1.0.0` |
 | `kind` | A skill kind from the role declarations |
@@ -51,7 +58,7 @@ same shape; a test validates every installed sidecar with both the schema and
 | `conflictsWith` | Optional array of distinct qualified skill ids that must not be delivered in the same run. It never names the skill itself or a required id. Absent means `[]`. |
 | `replaces` | Optional qualified id of the product skill a [workspace package](#workspace-skill-packages) is delivered instead of. It names another id and no id in `conflictsWith`. Readers reject an explicit `null`. |
 
-`schemaVersion` stays `1` with the relation fields (AGT-5254). Readers reject an
+Both versions support the relation fields (AGT-5254). Readers reject an
 explicit `null` for either field, a `requires` entry without `id` or `version`
 or with an unknown field, a malformed range, and a `conflictsWith` value that is
 not a qualified id. A sidecar without the fields reads as before.
@@ -62,9 +69,18 @@ Globs use `*` for any number of characters within a segment, `?` for one
 character, and a whole `**` segment for zero or more segments. Character classes,
 brace expansion, escaped separators and leading negation are unsupported.
 
-A trigger requires a listed mode and a repository-relative path that matches
-one of the globs in any path selector. An empty selector matches nothing.
-Validation rejects empty `anyOf`, empty `paths` clauses and empty `modes`.
+A card trigger requires a listed mode and a repository-relative path that matches
+one of the globs in any path selector. Each selector needs at least one path.
+Schema 1 requires nonempty `anyOf` and `modes` arrays and rejects `sessions`.
+
+Schema 2 adds optional `triggers.sessions`, an array of distinct team member
+session kinds drawn from `report`, `investigation`, `alarm`, `trigger` and `manual`.
+When it contains at least one kind, either or both card arrays may be empty.
+For example, `{"anyOf":[],"modes":[],"sessions":["report"]}` declares a skill
+for report sessions alone. A card run records `excluded-mode` for a declared
+skill with no card modes. Omitting `sessions` or supplying `[]` keeps the
+schema 1 requirements for both card arrays.
+
 The installation embeds package folders under `.agents/skills/`, excluding
 `scripts/` and `tests/` subtrees. A folder containing `skill.json` is discovered
 automatically, with its `SKILL.md` and declared delivery files. A folder without
@@ -281,6 +297,62 @@ and a receipt that cannot be stored finishes it with
 `skill` with its digest as version and its semantic version in `number`, plus
 the design rule source for `studio/design`. Team member chat turns are not
 sessions in this map.
+
+### Session-kind skills
+
+A second, independent selection (AGT-5768) delivers a declared skill by the
+session's session kind alone, through the pure `TeamMemberSkillPolicy` next to
+`RunSkillPolicy`. It ignores mode and repository paths, so it also reaches
+`card-planning`, `investigation` and `fleet-diagnosis` sessions, which the
+mode-based selection above never delivers to (their mode is `planning` or
+`research`, so that selection always records `excluded-mode` there). A package
+matches only through schema 2's `triggers.sessions`; a package without that
+field never matches any session kind.
+
+`TeamMemberSchedulingService.SessionKind` maps the occurrence's wake reason to
+one of the five session kinds `triggers.sessions` accepts:
+
+| Session kind | Wake reason |
+|---|---|
+| `manual` | A person's request (`run-now`, `manual.run`) |
+| `alarm` | A department alarm or an outlier trigger (the role's `alarms` list) |
+| `investigation` | The cadence investigation occurrence or an occurrence `TeamMemberSchedulingService.IsInvestigation` recognizes |
+| `trigger` | An unread event with no alarm, manual or investigation cause |
+| `report` | Everything else: the base cadence report and a self-set wake |
+
+Candidates come from the role's declarations and the catalogue entries that
+list the role, by ordinal skill id. Reasons are `included`, `excluded-session`
+(declared and has text, but its `triggers.sessions` does not list this session
+kind), `not-in-role` (a catalogue entry for this role the declarations do not
+name), `omitted-budget` and `source-missing` (a declared id outside the
+catalogue, or whose catalogue entry carries no text). The allowance is 3,000
+estimated tokens, `(chars+3)/4`; required candidates are placed first against
+it, so an optional skill never crowds out a required one. A role without
+declarations selects nothing: its prompt, receipt and version set stay
+unchanged.
+
+The selected texts open under the same `## Role skills` heading, after the
+charter and before the grounds. For sessions prepared by `PrepareSession`,
+Studio adds the lease estimate of the delivered preface, including its heading
+and separators, to the input allowance before trimming sources. The response
+to `POST /api/runner/team-members/claim` includes this addition in
+`maxInputTokens` and identifies it as `sessionSkillInputTokens`. An absent
+field means zero. The runner accepts an addition from 0 to 26,000 lease
+tokens and checks the full prompt against the resulting limit.
+
+A required candidate with reason
+`source-missing` or `omitted-budget` never blocks the session: it publishes a
+`skill.required-missing` floor item (kind `finding`, floor 80) naming the
+skill id, and the session runs without it. Studio keeps the drafts in the
+workspace schedule until the item store confirms publication. The report
+recovery sweep retries failed writes across session completion and restarts.
+The selection's whole receipt
+(`sessionId` as `attemptId`, `sessionKind` as `mode`, `roleId`, `roleRevision`
+and one candidate entry each with `skillId`, `version`, `contentDigest`,
+`tokenCount`, `reason` and `required`) is kept as one `skill-session`
+[version](decision-record-versions.md) entry on the run, whatever each
+candidate's reason, so a missing or budget-omitted required skill stays
+visible on the run.
 
 ## Workspace release status
 

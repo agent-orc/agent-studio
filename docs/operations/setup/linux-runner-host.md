@@ -2099,13 +2099,34 @@ the run summary shipped with the delivery:
 
 ```
 [runner] worker-envelope attempt=<id> applied=yes memoryLimit=enforced attachment=verified \
-  accounting=measured cpuSeconds=2000.5 peakTasks=271 memoryMax=14.0GiB memoryPeak=6.2GiB \
-  oomKills=0 cores=12 slots=4 coresPerSlot=3.00 cpuQuota=600% cpuWeight=100 tasksMax=1536 \
+  accounting=measured method=cgroup cpuSeconds=2000.5 peakTasks=271 memoryMax=14.0GiB memoryPeak=6.2GiB \
+  oomKills=0 memoryPeakBytes=6657199309 cores=12 slots=4 coresPerSlot=3.00 cpuQuota=600% cpuWeight=100 tasksMax=1536 \
   memoryMax=14.0GiB memoryHigh=12.6GiB memorySwapMax=0 killedLeftovers=0
 ```
 
-`applied=no` means the host could not carry an envelope; the line then names
-what is missing and the run continues uncapped. `memoryLimit` states memory
+`method=cgroup` reads CPU usage and peak bytes from the worker's kernel
+counters before cleanup. Each review has a parent cgroup with separate leaves
+for the worker and its commands. The parent's `cpu.stat` and `memory.peak`
+include every leaf and capture the highest simultaneous memory use.
+Reviews started with the older sibling layout retain their summed CPU time
+and report an unknown memory peak.
+
+On Linux without a worker cgroup, `method=process-tree` measures the worker
+and its descendants at launch, every five seconds and at completion. The
+runner reads user, system and waited child CPU ticks from `/proc/<pid>/stat`.
+A descendant seen before reparenting stays in the sample while its PID and
+start time match. Memory is the largest sampled sum of `Pss` from
+`smaps_rollup`, with resident bytes as the fallback per process. Short
+memory spikes can fall between samples. A shared, read-only cgroup mount
+and ordinary same-user process access suffice. A daemon restart leaves the
+detached sampler running. The journal and the coding log use `memoryPeak`
+for display and `memoryPeakBytes` for the byte count of the reading.
+Unobserved counters are unknown. Sampling changes neither `applied` nor
+`memoryLimit`. A process-tree run reports `applied=no` and
+`memoryLimit=not-enforced`.
+
+`applied=no` means the runner could not verify the CPU and task ceilings.
+`memoryLimit` states memory
 enforcement the same way, and `memoryPeak` and `oomKills` are what the worker
 reached and how often the kernel killed inside it. `cpuSeconds` is what the card
 actually cost, so a run that needed 2,000 CPU seconds of real work is

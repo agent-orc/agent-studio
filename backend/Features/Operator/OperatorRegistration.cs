@@ -160,6 +160,7 @@ internal static class OperatorRegistration
         registrations.AddSingleton<OperatorAttentionReadModel>();
         registrations.AddSingleton<DecisionDeskReadModel>();
         registrations.AddSingleton<DecisionBriefList>();
+        registrations.AddSingleton<SubAppReviews>();
         registrations.AddSingleton<DecisionDeskPersonSteps>();
         registrations.AddSingleton<DecisionDeskGapTransfer>();
         registrations.AddSingleton<DecisionDeskReceiptStore>();

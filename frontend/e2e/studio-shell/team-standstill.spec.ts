@@ -91,7 +91,7 @@ async function install(page: Page, options: { kinds: Kind[]; canRenew?: boolean 
   await page.route(team, route => json(route, { workspaceId: WORKSPACE, teamMembers: MEMBERS.map(member), modelCategories: [],
     permissionEndsAtUtc: state.kinds.includes('permission-ended') ? '2026-12-23T10:40:00Z' : '2027-01-03T09:00:00Z',
     permissionDuration: '7-days', standstill: standstill() }));
-  await page.route(`${team}/budget`, route => json(route, { poolTokens: 1_200_000, usedTokens: 0, startUtc: '2026-12-21T00:00:00Z',
+  await page.route(`${team}/budget`, route => json(route, { poolTokens: 6_000_000, usedTokens: 0, startUtc: '2026-12-21T00:00:00Z',
     endUtc: '2026-12-28T00:00:00Z', teamMembers: {} }));
   await page.route(`${team}/quinn/sheet`, route => json(route, { experience: 12, rank: 'Member', eligibility: 'Rank does not change grants', windows: [],
     revisions: [], value: null, sessions: [

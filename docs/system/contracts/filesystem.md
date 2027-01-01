@@ -499,10 +499,12 @@ waits for a run that a person started.
 The session of a member is a team member session with the wake cause
 `round.daily` or `round.manual`. The chief of staff starts when the others are
 finished, at the latest 20 minutes after them. A session that no host takes
-within 20 minutes of its start time ends with the reason `no-host`. All runs of
-one project and local day share 120,000 tokens; a session beyond them ends with
-`over-limit`. The sessions use the token pool of the workspace, but neither the
-weekly tokens nor the weekly sessions of their member.
+within 20 minutes of its start time ends with the reason `no-host`. The morning round uses the weekly token
+budget of each member across all projects. Texts, objections and the second look
+charge the workspace pool and the member's tokens from the same receipt. They
+consume no weekly session slots. Before starting a scheduled text Studio checks
+for 13,500 tokens. A member with fewer tokens is absent with reason
+`weekly-budget-used-up` ("Weekly budget used up"). The others continue.
 
 Studio reads the grounds inside the backend and gives every fact an id. The
 instructions come from two skills, `morning-round` and the one of the role:
@@ -533,24 +535,48 @@ proof. The round then stores one of these states:
 |---|---|
 | `raised` | A text of the day has an objection |
 | `none` | All members answered, or the second look did, and nobody objects |
-| `skipped` | Nobody was asked. `reason` is `over-limit`, `round-time-over` or `round-switched-off` |
+| `skipped` | Nobody was asked. `reason` is `round-time-over` or `round-switched-off`. Older runs can also carry `over-limit` |
 | `failed` | Nobody objected, but a member could not answer. `reason` is the one of the last failed session |
 
-The sessions count in the 120,000 tokens of the day with 3,500 expected tokens
-each. When they do not all fit, none starts. No session starts later than 34
+Each objection and the second look need 3,500 remaining weekly tokens at
+admission. Studio checks each author independently. No session starts later than 34
 minutes after the start of the run, so a round of 07:00 is ready by 07:40. The run
 stays open until then. A run without the chief of staff, or a day with a single
 text, asks nobody. A new text of a member ends the objections to its old one. A
 member keeps its own objection until it is asked again.
+
+#### Weekly balances and confirmation (AGT-5774)
+
+`memberBudgets` lists `{instanceId, roleId, tokensLeft}` for each staffed member in
+settings and each selected member in a plan. The balance uses the member's saved weekly
+allowance minus this week's usage, floored at zero. The plan's `tokensLeft`
+sums those balances. In a plan and an `over-limit` response, each selected member's
+`memberBudgets` entry also includes `estimatedTokens`. A report needs 13,500 tokens.
+When the chief of staff participates and at least two members would have reports
+today, each selected author needs another 3,500 for a possible objection. A report
+already on file from another current member counts. When objections are possible,
+the selected quality lead also needs 3,500 for a second look if nobody objects,
+for a total of 20,500. The plan's `estimatedTokens` sums the individual estimates.
+`requiresConfirmation` is true if any individual balance falls short, even when
+the sum covers the run. These
+fields replace `tokenLimit` and `tokensUsedToday` in clients that displayed them.
+
+The week starts on Monday at 00:00 UTC. A manual start rechecks the balances.
+A shortfall returns 409 before storing a run. The Owner can confirm once with
+`allowOverLimit: true`, using
+`scope: "members"` and the returned `instanceIds` to keep the selection fixed.
+The saved run and its session keys carry that approval through retries. A
+scheduled run always checks each balance. Actual usage counts even after
+confirmation, and workspace admission checks still apply.
 
 The routes below need the Owner role (`workspace.administer`). An unknown
 project answers 404 `not-found` and an unreadable file 500 `round-unreadable`.
 
 | Route under `/api/projects/{projectName}/morning-round` | Answer |
 |---|---|
-| `GET /settings` | `{enabled, days, start, tokenLimit, tokensUsedToday, nextRunUtc}` |
+| `GET /settings` | `{enabled, days, start, memberBudgets, nextRunUtc}` |
 | `PUT /settings` with `{enabled, days, start}` | The settings as above; 400 `invalid-settings` when a field is missing or unknown. Switching off ends the sessions that have not started with `round-switched-off` |
-| `POST /runs/plan` with `{scope, instanceIds?}` | `{instanceIds, estimatedTokens, tokensLeft}`; it starts nothing. With the chief of staff the estimate includes the objections |
+| `POST /runs/plan` with `{scope, instanceIds?}` | `{instanceIds, estimatedTokens, tokensLeft, memberBudgets, requiresConfirmation}`; it starts nothing. The estimate includes possible objections as described under weekly balances |
 | `POST /runs` with `{scope, instanceIds?, allowOverLimit?}` | 202 `{runId}` |
 | `GET /runs?limit=20` | The runs, newest first; `limit` is 1 to 100. `tokens` counts all sessions. `objectionSessions` lists those after the texts like `members`, with `step` (`objection` or `proof`) and the state `waiting`, `running`, `objected`, `none` or `failed`; `objections` is their result. Both are absent in a run that asked nobody |
 | `GET /skills` | The seven skills, the shared one first. `changedAtUtc` and `changedBy` are null when Studio has no Git history of the file |
@@ -558,7 +584,7 @@ project answers 404 `not-found` and an unreadable file 500 `round-unreadable`.
 `scope` is `all`, `members` with `instanceIds`, or `changed`: the members with a
 fact that is new, gone or has another value than in their last text, and the
 chief of staff when another member is among them. `POST /runs` refuses with 409
-`over-limit` (with `estimatedTokens` and `tokensLeft`), `run-active` (with
+`over-limit` (with the current plan), `run-active` (with
 `runId`), `switched-off` or `nothing-to-run`. Both `POST` routes answer 400
 `invalid-scope` or `unknown-member`, and 503 `studio-starting` while the cards
 are not loaded after a start.

@@ -80,6 +80,8 @@ export class DecisionOwnerConfirmComponent implements OnInit {
   }
 
   protected editReason(index: number, reason: string): void {
+    // The second factor names the exact request that was refused.
+    this.factor.set(null);
     this.update(index, { reason });
   }
 

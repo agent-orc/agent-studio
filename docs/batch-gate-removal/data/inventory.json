@@ -1,12 +1,12 @@
 {
   "summary": {
-    "develop": "73ffcc3c88e831518435d8fddd25041a2a25acce",
-    "command": "python3 -I docs/batch-gate-removal/scripts/inventory.py 73ffcc3c88e831518435d8fddd25041a2a25acce",
+    "develop": "de298b1c9dfded71b8fb14395b51109042f491a9",
+    "command": "python3 -I docs/batch-gate-removal/scripts/inventory.py de298b1c9dfded71b8fb14395b51109042f491a9",
     "totals": {
       "product": {
         "shared": {
-          "files": 312,
-          "lines": 163540,
+          "files": 336,
+          "lines": 184612,
           "declarations": 0
         },
         "history": {
@@ -22,9 +22,9 @@
       },
       "test": {
         "shared": {
-          "files": 298,
-          "lines": 130203,
-          "declarations": 3179
+          "files": 312,
+          "lines": 140526,
+          "declarations": 3445
         },
         "history": {
           "files": 3,
@@ -32,9 +32,9 @@
           "declarations": 66
         },
         "strict": {
-          "files": 37,
-          "lines": 7895,
-          "declarations": 234
+          "files": 36,
+          "lines": 7577,
+          "declarations": 228
         }
       },
       "doc": {
@@ -127,22 +127,22 @@
     },
     "product-typesOutside": {
       "files": 73,
-      "lines": 50892,
+      "lines": 50896,
       "declarations": 0
     },
     "product-outside": {
       "files": 88,
-      "lines": 57147,
+      "lines": 57151,
       "declarations": 0
     },
     "product-literal": {
       "files": 174,
-      "lines": 77445,
+      "lines": 77449,
       "declarations": 0
     },
     "product-backend": {
       "files": 82,
-      "lines": 55455,
+      "lines": 55459,
       "declarations": 0
     },
     "test-path": {
@@ -177,15 +177,42 @@
         "declarations": 75
       },
       "rewrite": {
-        "files": 193,
-        "lines": 72890,
-        "declarations": 1668
+        "files": 280,
+        "lines": 114433,
+        "declarations": 2779
       },
       "keep": {
-        "files": 133,
-        "lines": 65254,
-        "declarations": 1736
+        "files": 59,
+        "lines": 33716,
+        "declarations": 885
       }
+    },
+    "keepReview": {
+      "read": {
+        "files": 94,
+        "lines": 48429,
+        "declarations": 1294
+      },
+      "movedToRewrite": {
+        "files": 35,
+        "lines": 14713,
+        "declarations": 409
+      },
+      "confirmedKeep": {
+        "files": 59,
+        "lines": 33716,
+        "declarations": 885
+      }
+    },
+    "gateKindTests": {
+      "files": 23,
+      "lines": 10421,
+      "declarations": 275
+    },
+    "runnerTests": {
+      "files": 15,
+      "lines": 11829,
+      "declarations": 317
     },
     "areas": {
       "decisions and wire": {
@@ -205,18 +232,23 @@
       },
       "other consumers": {
         "files": 166,
-        "lines": 95650,
+        "lines": 95692,
+        "declarations": 0
+      },
+      "runner": {
+        "files": 24,
+        "lines": 21007,
         "declarations": 0
       },
       "web": {
         "files": 94,
-        "lines": 25680,
+        "lines": 25703,
         "declarations": 0
       }
     },
     "outsideGate": {
       "files": 73,
-      "lines": 51186,
+      "lines": 51190,
       "declarations": 0
     },
     "outsideTests": {
@@ -415,12 +447,13 @@
       "kind": "test",
       "lines": 1091,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchIntegrationReservationService"
       ],
-      "declarations": 21
+      "declarations": 21,
+      "scope": "BGR-2: Push recovery after restart with automatic push disabled, exact remote SHA and marker release. BGR-4: The waiting batch grant and its blocked then released assertions at 139 to 151. Test a surviving integration waiter instead."
     },
     {
       "path": "backend.Tests/AcceptanceIntegrationRoundTripTests.StrandingRecovery.cs",
@@ -434,9 +467,14 @@
         "BatchGateFormationOptions",
         "BatchGatePolicy",
         "BatchGateStore",
-        "PerTaskFallbackRules"
+        "PerTaskFallbackRules",
+        "batch gate kind"
       ],
-      "declarations": 8
+      "gateKindLines": [
+        552
+      ],
+      "declarations": 8,
+      "scope": "Keep stranded delivery recovery and history. Remove the live batch store setup after parity."
     },
     {
       "path": "backend.Tests/AcceptanceIntegrationRoundTripTests.UncoveredPublication.cs",
@@ -472,12 +510,13 @@
       "kind": "test",
       "lines": 252,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGate"
       ],
-      "declarations": 19
+      "declarations": 19,
+      "scope": "Keep missing-evidence refusal and archived classifications. Replace live batch stage with the strict per-card stage."
     },
     {
       "path": "backend.Tests/ActiveBatchMemberGuardPolicyTests.cs",
@@ -499,12 +538,13 @@
       "kind": "test",
       "lines": 163,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "batch-gate"
       ],
-      "declarations": 5
+      "declarations": 5,
+      "scope": "Keep skill budgets in BGR-2. Remove the operator-batch-gate row with the skill in BGR-4."
     },
     {
       "path": "backend.Tests/ApiTokenAccessTests.cs",
@@ -536,25 +576,27 @@
       "kind": "test",
       "lines": 130,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGatePilotService",
         "IGateHostProbe"
       ],
-      "declarations": 4
+      "declarations": 4,
+      "scope": "Keep disk admission and isolation in BGR-2. Replace the pilot service fixture in BGR-4."
     },
     {
       "path": "backend.Tests/Architecture/Fixtures/elapsed-assertion-baseline.txt",
       "kind": "test",
       "lines": 17,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "GateNarrowCheckRunnerTests"
       ],
-      "declarations": 0
+      "declarations": 0,
+      "scope": "BGR-2: Elapsed assertion guard and the narrow runner limit. BGR-4: Repoint the old base-check path at the extracted runner. Drop obsolete pilot entries only."
     },
     {
       "path": "backend.Tests/Architecture/Fixtures/machine-bound-process-baseline.txt",
@@ -612,19 +654,20 @@
       "kind": "test",
       "lines": 75,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateHostStartupCostTests"
       ],
-      "declarations": 0
+      "declarations": 0,
+      "scope": "BGR-2: Serial collection isolation and startup measurement constraints. BGR-4: Replace the pilot startup cost member at 69 when its fixture moves."
     },
     {
       "path": "backend.Tests/Architecture/Fixtures/state-file-writer-baseline.txt",
       "kind": "test",
       "lines": 171,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateLeaseService",
@@ -633,46 +676,50 @@
         "GateRunLedger",
         "RefMutationLeaseService"
       ],
-      "declarations": 0
+      "declarations": 0,
+      "scope": "BGR-2: Atomic writer limits for leases, ledger and surviving state. BGR-4: Rebase moved paths and remove only retired lease and ownership writers after verifying callers."
     },
     {
       "path": "backend.Tests/Architecture/LocalStateRootGuardTests.cs",
       "kind": "test",
       "lines": 47,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateStorageRoot"
       ],
-      "declarations": 2
+      "declarations": 2,
+      "scope": "Keep instance path isolation in BGR-2. Replace the batch storage factory with the archive root in BGR-4."
     },
     {
       "path": "backend.Tests/Architecture/MonolithDecisionBoundaryTests.cs",
       "kind": "test",
       "lines": 311,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGatePilotHostedService",
         "BatchGatePilotService"
       ],
-      "declarations": 10
+      "declarations": 10,
+      "scope": "Keep service registration guards in BGR-2. Remove the pilot mapping in BGR-4."
     },
     {
       "path": "backend.Tests/Architecture/TaskFolderAccessIsolationTest.cs",
       "kind": "test",
       "lines": 438,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateStorageRoot",
         "GateRunLedger",
         "HostStorageRetention"
       ],
-      "declarations": 5
+      "declarations": 5,
+      "scope": "Keep path access guards in BGR-2. Update the retired storage root entry in BGR-4."
     },
     {
       "path": "backend.Tests/Architecture/TempRootHygieneGuardTests.cs",
@@ -865,7 +912,11 @@
         "BatchGateBaseCheckPolicy",
         "BatchGateBaseCheckPolicyTests",
         "GateNarrowCheckPlanTests",
-        "GateNarrowCheckRunnerTests"
+        "GateNarrowCheckRunnerTests",
+        "batch gate kind"
+      ],
+      "gateKindLines": [
+        234
       ],
       "declarations": 13,
       "scope": "Move GateNarrowCheckPlanTests and GateNarrowCheckRunnerTests. Replace batch baseline carry with exact-commit coverage."
@@ -1068,15 +1119,20 @@
       "path": "backend.Tests/BatchGateGitReplayTests.cs",
       "kind": "test",
       "lines": 318,
-      "group": "strict",
+      "group": "shared",
       "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateGitReplayTests",
         "BatchReplayFailure",
-        "BatchReplayRoute"
+        "BatchReplayRoute",
+        "batch gate kind"
       ],
-      "declarations": 6
+      "gateKindLines": [
+        76
+      ],
+      "declarations": 6,
+      "scope": "Preserve exact-ref fencing and conflict evidence. Retire batch candidate refs and replay."
     },
     {
       "path": "backend.Tests/BatchGateHostOutageTests.cs",
@@ -1497,7 +1553,11 @@
         "BatchGateStore",
         "BatchIntegrationReservationService",
         "BatchPhase",
-        "IntegrationReservationKinds"
+        "IntegrationReservationKinds",
+        "batch gate kind"
+      ],
+      "gateKindLines": [
+        378
       ],
       "declarations": 8,
       "scope": "Keep per-task reservation identity and exclusion. Remove flight expiry and takeover."
@@ -1957,9 +2017,15 @@
         "ClaimedBatchGateRunner",
         "GateHostProbeResult",
         "IGateHostProbe",
-        "RefMutationLeaseService"
+        "RefMutationLeaseService",
+        "batch gate kind"
       ],
-      "declarations": 0
+      "gateKindLines": [
+        731,
+        737
+      ],
+      "declarations": 0,
+      "scope": "Keep shared runner helpers and move ordinary assertions. Remove pilot setup and batch-gate and batch-base request hooks."
     },
     {
       "path": "backend.Tests/BatchGatePolicyTests.cs",
@@ -2019,14 +2085,15 @@
       "kind": "test",
       "lines": 101,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateFailureClass",
         "BatchGateProbeClassifier",
         "BatchGateProbeClassifierTests"
       ],
-      "declarations": 11
+      "declarations": 11,
+      "scope": "BGR-2: All parsed report, missing report, wrong SHA, infrastructure and repeat failure checks, especially 82, 89 and 96. Move the entire suite to the shared classifier. BGR-4: Remove the pilot classifier binding only after shared equivalents pass. Preserve every verdict assertion."
     },
     {
       "path": "backend.Tests/BatchGatePublicationPolicyTests.cs",
@@ -2152,9 +2219,14 @@
         "BatchGatePilotService",
         "BatchGatePilotServiceTests",
         "BatchGateSelectionIntegrationTests",
-        "BatchGateStore"
+        "BatchGateStore",
+        "batch gate kind"
       ],
-      "declarations": 1
+      "gateKindLines": [
+        61
+      ],
+      "declarations": 1,
+      "scope": "Preserve changed-path selection on ordinary tasks. Retire cohort inputs."
     },
     {
       "path": "backend.Tests/BatchGateServiceRestartTests.cs",
@@ -2471,9 +2543,25 @@
         "GateRunLedger",
         "GateRunLedgerRow",
         "PerCardSuiteFollowUp",
-        "PerTaskSuiteFacts"
+        "PerTaskSuiteFacts",
+        "batch gate kind"
       ],
-      "declarations": 12
+      "gateKindLines": [
+        97,
+        130,
+        133,
+        134,
+        155,
+        164,
+        180,
+        198,
+        241,
+        271,
+        272,
+        273
+      ],
+      "declarations": 12,
+      "scope": "Keep ordinary reservation fairness, deadlines and archive metrics. Remove flight slots and live batch requests."
     },
     {
       "path": "backend.Tests/BatchPhaseTransitionPolicyTests.cs",
@@ -2555,12 +2643,13 @@
       "kind": "test",
       "lines": 90,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "batch gate"
       ],
-      "declarations": 4
+      "declarations": 4,
+      "scope": "BGR-2: Release eligibility for green, red, unfinished and unreadable full checks under ordinary gate names. BGR-4: Replace the three live batch check fixtures at 42 to 44."
     },
     {
       "path": "backend.Tests/BoardEndpointBenchmarks.MixedReplay.cs",
@@ -2610,7 +2699,8 @@
       "matches": [
         "RefMutationLeaseService"
       ],
-      "declarations": 21
+      "declarations": 21,
+      "scope": "Checkout integrity, repair retry and quarantine scheduling use shared ref leases."
     },
     {
       "path": "backend.Tests/ClaimedBatchGateRunnerTests.cs",
@@ -2629,21 +2719,32 @@
         "ClaimedBatchGateRunnerTests",
         "IBatchGateSubjectAuthority",
         "MonolithBatchGateSubjectAuthority",
-        "TaskServerBatchGateSubjectAuthority"
+        "TaskServerBatchGateSubjectAuthority",
+        "batch gate kind"
       ],
-      "declarations": 4
+      "gateKindLines": [
+        26,
+        107
+      ],
+      "declarations": 4,
+      "scope": "Protect claimed promotion evidence and failure handling on the shared executor in BGR-2. Retire claimed member dispatch in BGR-4."
     },
     {
       "path": "backend.Tests/ClaimedGateTransportTests.cs",
       "kind": "test",
       "lines": 251,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
-        "IBatchGateSubjectAuthority"
+        "IBatchGateSubjectAuthority",
+        "batch gate kind"
       ],
-      "declarations": 6
+      "gateKindLines": [
+        30
+      ],
+      "declarations": 6,
+      "scope": "BGR-2 protect bridge, canary, merge, promotion, evidence and fallback routing. BGR-4 remove only the claimed batch-base row."
     },
     {
       "path": "backend.Tests/CodingCapacityWaitProjectionTests.cs",
@@ -2655,7 +2756,8 @@
       "matches": [
         "GateRunLedger"
       ],
-      "declarations": 4
+      "declarations": 4,
+      "scope": "Per-task ledger time, queue capacity and stale plan projection."
     },
     {
       "path": "backend.Tests/ContinueRoundBaseEndpointTests.cs",
@@ -2711,7 +2813,8 @@
       "matches": [
         "batch-gate"
       ],
-      "declarations": 22
+      "declarations": 22,
+      "scope": "A concurrent integration record must survive migration. Its opaque ID exercises preservation."
     },
     {
       "path": "backend.Tests/DecisionDeskBatchTests.cs",
@@ -2730,12 +2833,13 @@
       "kind": "test",
       "lines": 461,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchPlan"
       ],
-      "declarations": 16
+      "declarations": 16,
+      "scope": "Keep invalid trigger rejection in BGR-2. Replace the BatchPlan example in BGR-4."
     },
     {
       "path": "backend.Tests/DeliveryFailureEvidenceTests.cs",
@@ -2747,7 +2851,8 @@
       "matches": [
         "FallbackGateEvidence"
       ],
-      "declarations": 9
+      "declarations": 9,
+      "scope": "Failed publication proof and delivery cleanup on ordinary cards."
     },
     {
       "path": "backend.Tests/DiskProbeBootstrap.cs",
@@ -2759,7 +2864,8 @@
       "matches": [
         "batch gate"
       ],
-      "declarations": 0
+      "declarations": 0,
+      "scope": "Disk admission for the test process. The pilot appears in a comment."
     },
     {
       "path": "backend.Tests/DispatchEndpointTests.cs",
@@ -2790,19 +2896,21 @@
       "matches": [
         "batch-gate"
       ],
-      "declarations": 7
+      "declarations": 7,
+      "scope": "Documentation-only path classification uses a sample HTML path."
     },
     {
       "path": "backend.Tests/DotNetReferenceSelectionTests.cs",
       "kind": "test",
       "lines": 1169,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "batch gate"
       ],
-      "declarations": 56
+      "declarations": 56,
+      "scope": "BGR-2: Empty selection emits no command, reports skipped candidates and explains the surviving full-suite fallback. BGR-4: Replace both promises that the batch gate runs the full suite at 857 and 861."
     },
     {
       "path": "backend.Tests/EmpiricalBatchPolicyTests.cs",
@@ -2850,13 +2958,14 @@
       "kind": "test",
       "lines": 57,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchBaseRedPolicy",
         "FallbackGateEvidence"
       ],
-      "declarations": 1
+      "declarations": 1,
+      "scope": "BGR-2: Compact evidence size, queue, SHA, budget and failed names. Keep fallback reads and test provisional admission evidence separately. BGR-4: Remove the pilot baseline policy dependency at 48 to 49 after extracting the shared parser."
     },
     {
       "path": "backend.Tests/Fixtures/batch-policy/formations-2026-11-03-04.txt",
@@ -2894,7 +3003,8 @@
       "matches": [
         "batch gate"
       ],
-      "declarations": 0
+      "declarations": 0,
+      "scope": "Archived prose in the source finding fixture."
     },
     {
       "path": "backend.Tests/Fixtures/dispatch/source-findings-RV-1.json",
@@ -2988,37 +3098,50 @@
       "kind": "test",
       "lines": 435,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "batchGate"
       ],
-      "declarations": 13
+      "declarations": 13,
+      "scope": "Keep elapsed-time attribution and archived segment decoding. Use current gate names for live waits."
     },
     {
       "path": "backend.Tests/FullCheckCapturePolicyTests.cs",
       "kind": "test",
       "lines": 72,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
-        "batch-gate"
+        "batch gate kind"
       ],
-      "declarations": 4
+      "gateKindLines": [
+        24,
+        25
+      ],
+      "declarations": 4,
+      "scope": "BGR-2 exercise full execution, cache exclusion, review exclusion and reporting with merge-into-main. BGR-4 drop the live batch-gate request."
     },
     {
       "path": "backend.Tests/FullCheckHistoryTests.cs",
       "kind": "test",
       "lines": 633,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "GateRunLedger",
-        "GateRunLedgerRow"
+        "GateRunLedgerRow",
+        "batch gate kind"
       ],
-      "declarations": 15
+      "gateKindLines": [
+        170,
+        171,
+        252
+      ],
+      "declarations": 15,
+      "scope": "BGR-2 use promotion for live capture and keep historical batch rows, cleanup and invalid reports. BGR-4 drop live batch requests."
     },
     {
       "path": "backend.Tests/GateEnvironmentRetryServiceTests.cs",
@@ -3032,7 +3155,8 @@
         "GateHostOutageMonitor",
         "RefMutationLeaseService"
       ],
-      "declarations": 48
+      "declarations": 48,
+      "scope": "Environment retries, cooldown, ladder and replay. Reservation injection serves ordinary integration."
     },
     {
       "path": "backend.Tests/GateFailureRouterTests.cs",
@@ -3044,7 +3168,8 @@
       "matches": [
         "GateHostOutageMonitor"
       ],
-      "declarations": 22
+      "declarations": 22,
+      "scope": "Shared failure fingerprints and bulk card moves."
     },
     {
       "path": "backend.Tests/GateQueueStallPolicyTests.cs",
@@ -3115,7 +3240,33 @@
         "GateRunLedgerRow",
         "GateRunLedgerTests",
         "LedgeredBuildTestGateRunner",
-        "SameCodeRerunPurposes"
+        "SameCodeRerunPurposes",
+        "batch gate kind"
+      ],
+      "gateKindLines": [
+        15,
+        16,
+        35,
+        37,
+        39,
+        46,
+        49,
+        56,
+        58,
+        73,
+        89,
+        91,
+        109,
+        120,
+        122,
+        137,
+        138,
+        145,
+        146,
+        154,
+        156,
+        208,
+        209
       ],
       "declarations": 10,
       "scope": "Keep usage, attribution and old rows. Replace the active batch lease fixture."
@@ -3125,26 +3276,28 @@
       "kind": "test",
       "lines": 311,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateFailureClass",
         "BatchGateProbeClassifier"
       ],
-      "declarations": 16
+      "declarations": 16,
+      "scope": "BGR-2: Shard merging, exact tested SHA after sibling cancellation, incompatible SHAs and both red classifications on the shared policy. BGR-4: Replace the two isolation classifier calls at 147 and 163 after parity. Keep shard failure and infrastructure verdicts."
     },
     {
       "path": "backend.Tests/GateTransportRecoveryTests.cs",
       "kind": "test",
       "lines": 609,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateFormationOptions",
         "GateHostOutageMonitor"
       ],
-      "declarations": 5
+      "declarations": 5,
+      "scope": "Keep develop and main recovery under per-card settings in BGR-2. Drop SetBatchGate in BGR-4."
     },
     {
       "path": "backend.Tests/GitStateIndexSupersededRunTests.cs",
@@ -3156,7 +3309,8 @@
       "matches": [
         "batch gate"
       ],
-      "declarations": 3
+      "declarations": 3,
+      "scope": "Superseded index reads under changing branch tips."
     },
     {
       "path": "backend.Tests/GlobalSearchDossierTests.cs",
@@ -3168,20 +3322,22 @@
       "matches": [
         "batch-gate"
       ],
-      "declarations": 7
+      "declarations": 7,
+      "scope": "Dossier search indexes a sample title and summary."
     },
     {
       "path": "backend.Tests/GreenDeployReleasePolicyTests.cs",
       "kind": "test",
       "lines": 214,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateBaseCheckSources",
         "BatchGateBaseVerdict"
       ],
-      "declarations": 11
+      "declarations": 11,
+      "scope": "Keep exact-SHA deploy checks and old source labels. Replace the live BatchGateBaseVerdict with a shared full-suite verdict."
     },
     {
       "path": "backend.Tests/GreenDeployReleaseTests.cs",
@@ -3245,31 +3401,34 @@
       "matches": [
         "Batch gate"
       ],
-      "declarations": 10
+      "declarations": 10,
+      "scope": "Git merge ranges and first-parent attribution for old merge titles."
     },
     {
       "path": "backend.Tests/IntegrationCompilePlanTests.cs",
       "kind": "test",
       "lines": 300,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchPreCheck"
       ],
-      "declarations": 14
+      "declarations": 14,
+      "scope": "Keep per-card compile plans in BGR-2. Remove the BatchPreCheck row in BGR-4."
     },
     {
       "path": "backend.Tests/IntegrationConflictCaptureTests.cs",
       "kind": "test",
       "lines": 237,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchMember"
       ],
-      "declarations": 4
+      "declarations": 4,
+      "scope": "Keep ordinary conflict capture and path ownership. Remove calls to ReplayBatchMember."
     },
     {
       "path": "backend.Tests/IntegrationConflictOwnershipTests.cs",
@@ -3282,7 +3441,8 @@
         "BatchIntegrationReservationService",
         "RefMutationLeaseService"
       ],
-      "declarations": 18
+      "declarations": 18,
+      "scope": "Conflict ownership, handoff and ordinary integration leases."
     },
     {
       "path": "backend.Tests/IntegrationConflictRecoveryTests.cs",
@@ -3313,13 +3473,14 @@
       "kind": "test",
       "lines": 418,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateExecutionFact",
         "BatchGateMetric"
       ],
-      "declarations": 15
+      "declarations": 15,
+      "scope": "BGR-2: Per-card receipts, reuse, unknown fields and archive tests for amortization, repeat probes and counting published members once at 177, 196 and 226. BGR-4: Remove live metric construction from ordinary receipt tests. Retain the historical retry and member assertions against restored records."
     },
     {
       "path": "backend.Tests/IntegrationLaneWithdrawalTests.cs",
@@ -3344,7 +3505,8 @@
       "matches": [
         "PendingIntegrationPush"
       ],
-      "declarations": 2
+      "declarations": 2,
+      "scope": "Only the exact approved push can recover a delivery."
     },
     {
       "path": "backend.Tests/IntegrationRoundReplayTests.cs",
@@ -3369,12 +3531,13 @@
       "kind": "test",
       "lines": 829,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "batch-map"
       ],
-      "declarations": 41
+      "declarations": 41,
+      "scope": "BGR-2: Per-card verification, ancestry and acceptance. Port the published mapping and gate pair at 389 to 445 including all eight negative rows to archive fixtures. BGR-4: Remove the live writer dependency. Keep the matching and rejection tests for old deliveries permanently."
     },
     {
       "path": "backend.Tests/InterruptedIntegrationGateRecoveryTests.cs",
@@ -3387,19 +3550,21 @@
         "BatchIntegrationReservationService",
         "RefMutationLeaseService"
       ],
-      "declarations": 38
+      "declarations": 38,
+      "scope": "Interrupted integration and compile-only guard receipts. The backend verification pilot is separate."
     },
     {
       "path": "backend.Tests/LocalStateStartupTests.cs",
       "kind": "test",
       "lines": 169,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "batch-gate"
       ],
-      "declarations": 9
+      "declarations": 9,
+      "scope": "BGR-2: Root normalization and one-time state migration, newer data precedence and legacy batch state imported intact at 107 to 121. BGR-4: Replace the live store path assertion at 42 with an archive root assertion. Keep the legacy source path for migration."
     },
     {
       "path": "backend.Tests/MergeIntoDevelopRunnerLateGateTests.cs",
@@ -3424,12 +3589,13 @@
       "kind": "test",
       "lines": 612,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchIntegrationReservationService"
       ],
-      "declarations": 15
+      "declarations": 15,
+      "scope": "BGR-2: Ordinary gate queue and run limits, project fairness and release after completion. BGR-4: Replace the batch reservation budget label at 477. Keep the next ordinary grant at 478 to 479."
     },
     {
       "path": "backend.Tests/MergeIntoDevelopRunnerTests.IntegrationQueueCap.cs",
@@ -3441,19 +3607,21 @@
       "matches": [
         "BatchIntegrationReservationService"
       ],
-      "declarations": 2
+      "declarations": 2,
+      "scope": "Both ordinary integration queue limits survive under the shared service."
     },
     {
       "path": "backend.Tests/MergeIntoDevelopRunnerTests.Publication.cs",
       "kind": "test",
       "lines": 954,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchIntegrationReservationService"
       ],
-      "declarations": 22
+      "declarations": 22,
+      "scope": "BGR-2: Pending push restart, superseded SHA, origin reconciliation, rejected remote, disabled push and independent project publication. BGR-4: Replace batch acquisitions at 61, 87, 516, 666 and 895 with ordinary contention and keep marker assertions."
     },
     {
       "path": "backend.Tests/MergeIntoDevelopRunnerTests.StackedIntegration.cs",
@@ -3466,56 +3634,61 @@
         "BatchIntegrationReservationService",
         "RefMutationLeaseService"
       ],
-      "declarations": 6
+      "declarations": 6,
+      "scope": "Stacked per-card integration and speculative invalidation use an ordinary reservation."
     },
     {
       "path": "backend.Tests/MonolithOrchestrationEndpointTests.cs",
       "kind": "test",
       "lines": 895,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchIntegrationReservationService",
         "IntegrationReservationKinds"
       ],
-      "declarations": 7
+      "declarations": 7,
+      "scope": "BGR-2: Integration wait reporting, deduplicated alerts, cancellation and alarm aging with per-card contenders. BGR-4: Retire the batch-one reservation, named wait reason and cancellation at 763 to 780."
     },
     {
       "path": "backend.Tests/MonolithOrchestrationRecoverySupersessionTests.cs",
       "kind": "test",
       "lines": 261,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "batch-plan"
       ],
-      "declarations": 6
+      "declarations": 6,
+      "scope": "Keep recovery fencing in BGR-2. Replace the BatchPlan occurrence in BGR-4."
     },
     {
       "path": "backend.Tests/MonolithTransitionProjectionTests.cs",
       "kind": "test",
       "lines": 41,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "DeferToBatch"
       ],
-      "declarations": 4
+      "declarations": 4,
+      "scope": "BGR-2: Finding and concern rounds to Ready, escalation to Escalated, human review, acceptance with integration and degradation with follow-up to HumanReview, infrastructure retry and halt to null. Keep coding completion, untyped failure and all three lifetime budget rows. BGR-4: Remove only the DeferToBatch to null row at line 16. Keep the projection theory and its other eight rows."
     },
     {
       "path": "backend.Tests/NetworkedModelDiscoveryTests.cs",
       "kind": "test",
       "lines": 113,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "batch-plan"
       ],
-      "declarations": 4
+      "declarations": 4,
+      "scope": "BGR-2: Replay sixty advisory ticks with a surviving model role. Require one discovery read, null suggestions and no warnings or exceptions. BGR-4: Replace the batch-plan-advisor lookup at 72 and the pilot replay fixture."
     },
     {
       "path": "backend.Tests/NoOpIntegrationTests.cs",
@@ -3545,12 +3718,13 @@
       "kind": "test",
       "lines": 225,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "batch-gate"
       ],
-      "declarations": 12
+      "declarations": 12,
+      "scope": "Keep host, lease and queue delays. Remove running cohort timeouts and panel advice."
     },
     {
       "path": "backend.Tests/OperatorAdmissionTests.cs",
@@ -3605,12 +3779,13 @@
       "kind": "test",
       "lines": 363,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchId"
       ],
-      "declarations": 14
+      "declarations": 14,
+      "scope": "Keep stale decision filtering and current task attention. Remove active red batch membership checks."
     },
     {
       "path": "backend.Tests/OperatorBatchTriageTests.cs",
@@ -3640,9 +3815,16 @@
         "BatchPhase",
         "BatchTriageReader",
         "GateRunLedger",
-        "GateRunLedgerRow"
+        "GateRunLedgerRow",
+        "batch gate kind"
       ],
-      "declarations": 19
+      "gateKindLines": [
+        389,
+        421,
+        452
+      ],
+      "declarations": 19,
+      "scope": "Keep ledger totals and ordinary operator permissions. Retire live batch triage fixtures."
     },
     {
       "path": "backend.Tests/OperatorDecisionPolicyTests.cs",
@@ -3691,12 +3873,13 @@
       "kind": "test",
       "lines": 257,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGate"
       ],
-      "declarations": 11
+      "declarations": 11,
+      "scope": "Keep environment incidents and ordinary stalls. Drop batch queue and missing executor labels."
     },
     {
       "path": "backend.Tests/OperatorOperationCatalogInventoryTests.cs",
@@ -3715,49 +3898,53 @@
       "kind": "test",
       "lines": 176,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGatePilotHostedService",
         "BatchGatePilotService"
       ],
-      "declarations": 11
+      "declarations": 11,
+      "scope": "Keep rollout defaults and refusal tests in BGR-2. Remove BatchPlan switch cases in BGR-4."
     },
     {
       "path": "backend.Tests/OrchestrationRolloutTests.cs",
       "kind": "test",
       "lines": 665,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "Batch gate"
       ],
-      "declarations": 20
+      "declarations": 20,
+      "scope": "BGR-2: Gate result shadow dispatch, target lane confirmation, withdrawal, unresolved comparisons, exact-once counters and engine cutover. BGR-4: Replace the batch success dispatch messages at 306, 334 and 358 with ordinary gate intent. Keep the general gate stage."
     },
     {
       "path": "backend.Tests/OrchestratorApi.Tests.csproj",
       "kind": "test",
       "lines": 158,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "batch-policy"
       ],
-      "declarations": 0
+      "declarations": 0,
+      "scope": "BGR-2: Keep test discovery and all ordinary fixture copying. Check surviving replay consumers before changing the project. BGR-4: Remove only the batch-policy fixture glob at 55 once the formation fixture has drained."
     },
     {
       "path": "backend.Tests/OrchestratorDecisionReceiptTests.cs",
       "kind": "test",
       "lines": 1830,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchPlan"
       ],
-      "declarations": 23
+      "declarations": 23,
+      "scope": "Keep decision receipts in BGR-2. Drop BatchPlan configuration in BGR-4."
     },
     {
       "path": "backend.Tests/PerCardReviewPlanTests.cs",
@@ -3776,7 +3963,7 @@
       "kind": "test",
       "lines": 149,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateOwnership",
@@ -3788,20 +3975,22 @@
         "PerTaskFallbackSubject",
         "PerTaskFallbackSubjectKind"
       ],
-      "declarations": 7
+      "declarations": 7,
+      "scope": "Keep exact candidate identity, refusal, retry and historical path decoding. Replace live batch ownership and replay inputs."
     },
     {
       "path": "backend.Tests/PipelineBaselineMetricsTests.cs",
       "kind": "test",
       "lines": 407,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateExecutionFact",
         "BatchGateMetric"
       ],
-      "declarations": 16
+      "declarations": 16,
+      "scope": "BGR-2: Per-card lead time, missing data, review, integration and full-suite attribution. Move published member share, red and green runs, candidate, isolation, fallback and base totals to historical inputs. BGR-4: Move live batch inputs to archive fixtures at 166 to 184 and 285 to 308. Keep archive totals and all ordinary suite counts."
     },
     {
       "path": "backend.Tests/PlatformCommitReplayTests.cs",
@@ -3813,7 +4002,8 @@
       "matches": [
         "RefMutationLeaseService"
       ],
-      "declarations": 5
+      "declarations": 5,
+      "scope": "Platform commit replay and ref fencing."
     },
     {
       "path": "backend.Tests/PostMergeFullCheckPriorityTests.cs",
@@ -3825,19 +4015,25 @@
       "matches": [
         "IBatchGateSubjectAuthority"
       ],
-      "declarations": 4
+      "declarations": 4,
+      "scope": "Shared full-check priority. The gate authority is a queue double."
     },
     {
       "path": "backend.Tests/PostMergeGateSchedulerTests.cs",
       "kind": "test",
       "lines": 862,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
-        "IBatchGateSubjectAuthority"
+        "IBatchGateSubjectAuthority",
+        "batch gate kind"
       ],
-      "declarations": 24
+      "gateKindLines": [
+        342
+      ],
+      "declarations": 24,
+      "scope": "BGR-2 keep merge priority, post-merge exclusion and fencing. BGR-4 replace the legacy Batch then Merge queue pair with two surviving ordinary subjects and retain FIFO."
     },
     {
       "path": "backend.Tests/PostMergeIncidentServiceTests.MissedFaults.cs",
@@ -3849,7 +4045,8 @@
       "matches": [
         "IBatchGateSubjectAuthority"
       ],
-      "declarations": 7
+      "declarations": 7,
+      "scope": "Missed faults with a no-gates authority double."
     },
     {
       "path": "backend.Tests/PostMergeIncidentServiceTests.QuarantineChecks.cs",
@@ -3861,7 +4058,8 @@
       "matches": [
         "IBatchGateSubjectAuthority"
       ],
-      "declarations": 16
+      "declarations": 16,
+      "scope": "Held quarantine, strict project exclusion and ordinary check host claims."
     },
     {
       "path": "backend.Tests/PostMergeTrainTests.cs",
@@ -3873,7 +4071,8 @@
       "matches": [
         "BatchIntegrationReservationService"
       ],
-      "declarations": 21
+      "declarations": 21,
+      "scope": "Post-merge train queue cap, coverage and exact receipt rules."
     },
     {
       "path": "backend.Tests/ProjectCycleTimeServiceTests.cs",
@@ -3894,24 +4093,26 @@
       "kind": "test",
       "lines": 490,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchPreCheck"
       ],
-      "declarations": 14
+      "declarations": 14,
+      "scope": "Keep ordinary stage dispatch in BGR-2. Drop the BatchPreCheck row in BGR-4."
     },
     {
       "path": "backend.Tests/ProjectTestSelectionTests.cs",
       "kind": "test",
       "lines": 357,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchPreCheck"
       ],
-      "declarations": 17
+      "declarations": 17,
+      "scope": "Keep affected suites and per-card selection in BGR-2. Drop the member union and batch pre-check fixture in BGR-4."
     },
     {
       "path": "backend.Tests/RefMutationLeaseServiceTests.cs",
@@ -3923,19 +4124,21 @@
       "matches": [
         "RefMutationLeaseService"
       ],
-      "declarations": 10
+      "declarations": 10,
+      "scope": "Shared ref mutation ownership, exclusion and recovery."
     },
     {
       "path": "backend.Tests/ReleaseCandidateGateTests.cs",
       "kind": "test",
       "lines": 166,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGatePublication"
       ],
-      "declarations": 9
+      "declarations": 9,
+      "scope": "BGR-2: Release modes, exact commit, red or missing checks and pre-main proof. Keep historical publication SHA match, mismatch and absence at 129 to 136 through the archive. BGR-4: Replace stale refusal guidance at 102 and remove the live batch evidence lookup. Archive proof alone must never authorize a new release."
     },
     {
       "path": "backend.Tests/RemoteBuildTestGateRunnerTests.cs",
@@ -3947,7 +4150,8 @@
       "matches": [
         "GateHostOutageMonitor"
       ],
-      "declarations": 36
+      "declarations": 36,
+      "scope": "Remote build and test placement and queue recovery."
     },
     {
       "path": "backend.Tests/RemoteConceptReviewTests.cs",
@@ -3983,7 +4187,8 @@
       "matches": [
         "GateHostOutageMonitor"
       ],
-      "declarations": 21
+      "declarations": 21,
+      "scope": "Remote orphan cancellation, restart and run ledger recovery."
     },
     {
       "path": "backend.Tests/RemotePipelineExecutionProjectionTests.cs",
@@ -4015,36 +4220,39 @@
       "kind": "test",
       "lines": 391,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "GateRunLedger"
       ],
-      "declarations": 21
+      "declarations": 21,
+      "scope": "BGR-2: Actionable concerns wait for a fix. Advisory and exhausted rounds proceed. Keep severity, parser and budget checks. BGR-4: Drop deferred admission and the batch decision flag at 146 to 161."
     },
     {
       "path": "backend.Tests/ReviewPlaneGateLogicTests.cs",
       "kind": "test",
       "lines": 528,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "batch-member"
       ],
-      "declarations": 14
+      "declarations": 14,
+      "scope": "BGR-2: Recheck admissibility on dequeue. Keep the blocker, invalidated review, still-owed delivery, supersession error and FIFO. Exercise missing attempt IDs with ordinary requests. BGR-4: Remove admitted and withdrawn batch members from the queue and final sequence at 338 to 382."
     },
     {
       "path": "backend.Tests/ReviewSettlementReissueRaceTests.cs",
       "kind": "test",
       "lines": 921,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "batch-member"
       ],
-      "declarations": 14
+      "declarations": 14,
+      "scope": "BGR-2: Keep refusal after lane exit or a new run lease, the current delivery and merge order. Test the lane rule without a review attempt on an ordinary delivery. BGR-4: Drop the batch member seed, enqueue, merge and order entry at 317 to 354."
     },
     {
       "path": "backend.Tests/RoutePermissionInventoryTests.cs",
@@ -4087,12 +4295,13 @@
       "kind": "test",
       "lines": 405,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchCandidate"
       ],
-      "declarations": 8
+      "declarations": 8,
+      "scope": "Keep single-card publication protection and missing or incompatible evidence in BGR-2. Remove PublishBatchCandidate comparisons in BGR-4."
     },
     {
       "path": "backend.Tests/ServerCheckoutIntegrationRecoveryTests.cs",
@@ -4105,7 +4314,8 @@
         "BatchIntegrationReservationService",
         "RefMutationLeaseService"
       ],
-      "declarations": 9
+      "declarations": 9,
+      "scope": "Remote checkout recovery and ordinary reservation setup."
     },
     {
       "path": "backend.Tests/ServingGenerationTests.cs",
@@ -4117,7 +4327,8 @@
       "matches": [
         "RefMutationLeaseService"
       ],
-      "declarations": 9
+      "declarations": 9,
+      "scope": "Serving generation transfer and rollback with shared ref leases."
     },
     {
       "path": "backend.Tests/StallInterventionAdapterTests.cs",
@@ -4139,24 +4350,26 @@
       "kind": "test",
       "lines": 619,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGate"
       ],
-      "declarations": 30
+      "declarations": 30,
+      "scope": "Keep slot safety and retry budgets. Remove batch reconciliation facts and effects."
     },
     {
       "path": "backend.Tests/StallInterventionScenarioTests.cs",
       "kind": "test",
       "lines": 1319,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "IBatchGateControl"
       ],
-      "declarations": 46
+      "declarations": 46,
+      "scope": "Keep task and host recovery. Remove stale member closure and the pilot control fake."
     },
     {
       "path": "backend.Tests/StudioColdHostRecoveryTests.cs",
@@ -4190,7 +4403,8 @@
       "matches": [
         "batch-gate"
       ],
-      "declarations": 38
+      "declarations": 38,
+      "scope": "Tag slug fallback and title formatting for arbitrary user input."
     },
     {
       "path": "backend.Tests/TaskProvenanceServiceTests.cs",
@@ -4202,19 +4416,21 @@
       "matches": [
         "BatchMember"
       ],
-      "declarations": 19
+      "declarations": 19,
+      "scope": "Git commit set membership means ancestry of the attributed commits on task, integration and release refs."
     },
     {
       "path": "backend.Tests/TeamMemberEndpointsTests.SkillLibrary.cs",
       "kind": "test",
       "lines": 292,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "batch-gate"
       ],
-      "declarations": 6
+      "declarations": 6,
+      "scope": "Keep operator library access in BGR-2. Drop the retired batch skill from the expected set in BGR-4."
     },
     {
       "path": "backend.Tests/TeamMemberEndpointsTests.Steering.cs",
@@ -4228,7 +4444,8 @@
         "GateRunLedgerRow",
         "GateRunSpan"
       ],
-      "declarations": 1
+      "declarations": 1,
+      "scope": "Steering permissions and gate ledger attribution."
     },
     {
       "path": "backend.Tests/TeamMemberEndpointsTests.SteeringCards.cs",
@@ -4242,7 +4459,8 @@
         "GateRunLedgerRow",
         "GateRunSpan"
       ],
-      "declarations": 1
+      "declarations": 1,
+      "scope": "Steering cards use an incident label as input. Preserve historical causes."
     },
     {
       "path": "backend.Tests/TeamMemberEndpointsTests.SteeringOutcomes.cs",
@@ -4256,19 +4474,21 @@
         "GateRunLedgerRow",
         "GateRunSpan"
       ],
-      "declarations": 5
+      "declarations": 5,
+      "scope": "Experiment outcomes, host cohorts, denominators and gate ledger attribution."
     },
     {
       "path": "backend.Tests/TestHostFactoryTests.cs",
       "kind": "test",
       "lines": 324,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGatePilotHostedService"
       ],
-      "declarations": 11
+      "declarations": 11,
+      "scope": "Keep host isolation checks in BGR-2. Retire pilot hosted service assertions in BGR-4."
     },
     {
       "path": "backend.Tests/TestingStrategySettingHandoffTests.cs",
@@ -4314,12 +4534,13 @@
       "kind": "test",
       "lines": 2036,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchPreCheckPlanner"
       ],
-      "declarations": 83
+      "declarations": 83,
+      "scope": "Keep bounded selection and ordinary verification commands in BGR-2. Remove the batch pre-check invocation in BGR-4."
     },
     {
       "path": "backend.Tests/WorkbenchDecisionServiceTests.cs",
@@ -4331,7 +4552,8 @@
       "matches": [
         "RefMutationLeaseService"
       ],
-      "declarations": 36
+      "declarations": 36,
+      "scope": "Decision staleness and scope with ref mutation protection."
     },
     {
       "path": "backend/Features/Bus/AgentMessageBusBridge.cs",
@@ -4341,7 +4563,7 @@
       "action": "keep/split",
       "area": "other consumers",
       "matches": [
-        "batchId"
+        "batch gate kind"
       ],
       "caller": "No external type caller found. Site backend/Features/Bus/AgentMessageBusBridge.cs:756",
       "callers": [],
@@ -4434,7 +4656,8 @@
       "area": "other consumers",
       "matches": [
         "BatchGatePublication",
-        "BatchGateStore"
+        "BatchGateStore",
+        "batch gate kind"
       ],
       "caller": "No external type caller found. Site backend/Features/Deploy/ReleaseCandidateEvidence.cs:13",
       "callers": [],
@@ -4519,7 +4742,7 @@
         "backend/Features/Tasks/TaskCrudEndpoints.OperatorMove.cs:83 (ActiveBatchMemberGuard)",
         "backend/Features/Tasks/TaskEndpointHelpers.cs:181 (ActiveBatchMemberGuardPolicy)",
         "backend/Features/Tasks/TaskStateMachine.cs:1051 (ActiveBatchMemberGuard)",
-        "backend/Features/Tasks/TaskTransitionService.cs:2227 (ActiveBatchMemberGuard)"
+        "backend/Features/Tasks/TaskTransitionService.cs:2231 (ActiveBatchMemberGuard)"
       ],
       "uses": "backend/Features/Gates/BatchGate/ActiveBatchMemberGuard.cs:35 (ActiveBatchMembership)"
     },
@@ -4912,7 +5135,7 @@
         "backend/Features/Runner/ApplierCanary/EngineApplierEffectProbe.cs:314 (BatchGateOwnershipStore)",
         "backend/Features/Runner/EngineBatchAdmission.cs:187 (BatchGateOwnership)",
         "backend/Features/Tasks/TaskStateMachine.cs:1064 (BatchGateOwnershipStore)",
-        "backend/Features/Tasks/TaskTransitionService.cs:2297 (BatchGateOwnership)"
+        "backend/Features/Tasks/TaskTransitionService.cs:2301 (BatchGateOwnership)"
       ],
       "uses": "backend/Features/Gates/BatchGate/BatchGateOwnershipStore.cs:72 (BatchGateDurableWrites)"
     },
@@ -4932,7 +5155,8 @@
         "BatchGateManifest",
         "BatchGatePilotService",
         "BatchGateRunRecord",
-        "FallbackGateEvidence"
+        "FallbackGateEvidence",
+        "batch gate kind"
       ],
       "caller": "backend/Features/Gates/GatesRegistration.cs:49 (BatchGatePilotService)",
       "callers": [
@@ -5875,7 +6099,8 @@
         "PerTaskFallbackSubjectKind",
         "PerTaskFallbackWaitKinds",
         "PerTaskFallbackWaitPolicy",
-        "RefMutationLeaseService"
+        "RefMutationLeaseService",
+        "batch gate kind"
       ],
       "caller": "backend/Features/Gates/GatesRegistration.cs:49 (BatchGatePilotService)",
       "callers": [
@@ -5949,7 +6174,8 @@
         "BatchReplayDisposition",
         "BatchReplayFailure",
         "BatchReplayResult",
-        "BatchReplayStrategies"
+        "BatchReplayStrategies",
+        "batch gate kind"
       ],
       "caller": "backend/Features/Operator/Decisions/OperatorDecisionFactSources.cs:192 (BatchGateManifest)",
       "callers": [
@@ -7629,7 +7855,8 @@
         "BatchPreCheckYield",
         "GateRunLedger",
         "GateRunLedgerRow",
-        "IBatchGateStateRecords"
+        "IBatchGateStateRecords",
+        "batch gate kind"
       ],
       "caller": "backend/Features/Gates/BatchGate/GateRunLedger.cs:224 (BatchMemberTimelineProjection)",
       "callers": [
@@ -7693,7 +7920,8 @@
         "BatchGatePolicy",
         "BatchGateRunRecord",
         "ClaimedBatchGateRunner",
-        "IBatchGateSubjectAuthority"
+        "IBatchGateSubjectAuthority",
+        "batch gate kind"
       ],
       "caller": "backend/Features/Gates/GatesRegistration.cs:41 (ClaimedBatchGateRunner)",
       "callers": [
@@ -7797,7 +8025,8 @@
         "IBatchGateStateRecords",
         "LedgeredBuildTestGateRunner",
         "PerCardSuiteFollowUp",
-        "SameCodeRerunPurposes"
+        "SameCodeRerunPurposes",
+        "batch gate kind"
       ],
       "caller": "backend/Features/Gates/BuildTestGateRunner.cs:653 (GateRunLedger)",
       "callers": [
@@ -7952,7 +8181,8 @@
         "BatchLaneAdmissionGateRunner",
         "BatchLaneAdmissionSnapshot",
         "BatchLaneAdmissionTimeoutException",
-        "BatchLaneWaiter"
+        "BatchLaneWaiter",
+        "batch gate kind"
       ],
       "caller": "backend/Features/Gates/GatesRegistration.cs:110 (BatchLaneAdmission)",
       "callers": [
@@ -7972,7 +8202,8 @@
       "matches": [
         "BatchGateProbeClassifier",
         "BatchPreCheck",
-        "GateRunLedger"
+        "GateRunLedger",
+        "batch gate kind"
       ],
       "caller": "No external type caller found. Site backend/Features/Gates/BuildTestGateRunner.cs:63",
       "callers": [],
@@ -8293,7 +8524,8 @@
         "BatchReplayFailure",
         "BatchReplayPolicy",
         "BatchReplayResult",
-        "BatchReplayRoute"
+        "BatchReplayRoute",
+        "batch gate kind"
       ],
       "caller": "backend/Features/Gates/BatchGate/BatchGatePilotService.FallbackAdmission.cs:137 (BatchReplayResult)",
       "callers": [
@@ -8830,7 +9062,7 @@
       "action": "keep/split",
       "area": "other consumers",
       "matches": [
-        "batch-gate"
+        "batch gate kind"
       ],
       "caller": "No external type caller found. Site backend/Features/Operator/Decisions/PlainReasonCatalog.cs:140",
       "callers": [],
@@ -9559,7 +9791,7 @@
     {
       "path": "backend/Features/Runner/RunnerEndpoints.cs",
       "kind": "product",
-      "lines": 800,
+      "lines": 823,
       "group": "shared",
       "action": "keep/split",
       "area": "other consumers",
@@ -9644,14 +9876,14 @@
     {
       "path": "backend/Features/Security/Iam/RoutePermissionCatalog.cs",
       "kind": "product",
-      "lines": 705,
+      "lines": 706,
       "group": "shared",
       "action": "keep/split",
       "area": "other consumers",
       "matches": [
         "batch-gate"
       ],
-      "caller": "No external type caller found. Site backend/Features/Security/Iam/RoutePermissionCatalog.cs:631",
+      "caller": "No external type caller found. Site backend/Features/Security/Iam/RoutePermissionCatalog.cs:632",
       "callers": [],
       "uses": null
     },
@@ -9677,7 +9909,7 @@
       "action": "keep/split",
       "area": "other consumers",
       "matches": [
-        "BatchGate"
+        "batch gate kind"
       ],
       "caller": "No external type caller found. Site backend/Features/Tasks/Acceptance/AcceptanceReadiness.cs:14",
       "callers": [],
@@ -9714,7 +9946,7 @@
     {
       "path": "backend/Features/Tasks/BatchMove/BatchMoveJob.cs",
       "kind": "product",
-      "lines": 488,
+      "lines": 502,
       "group": "shared",
       "action": "keep/split",
       "area": "other consumers",
@@ -9930,7 +10162,7 @@
     {
       "path": "backend/Features/Tasks/TaskTransitionService.cs",
       "kind": "product",
-      "lines": 3640,
+      "lines": 3644,
       "group": "shared",
       "action": "keep/split",
       "area": "other consumers",
@@ -9943,7 +10175,7 @@
       ],
       "caller": "No external type caller found. Site backend/Features/Tasks/TaskTransitionService.cs:49",
       "callers": [],
-      "uses": "backend/Features/Tasks/TaskTransitionService.cs:2227 (ActiveBatchMemberGuard)"
+      "uses": "backend/Features/Tasks/TaskTransitionService.cs:2231 (ActiveBatchMemberGuard)"
     },
     {
       "path": "backend/Features/TeamMembers/FleetOperatorPolicy.cs",
@@ -10037,7 +10269,8 @@
       "action": "keep/split",
       "area": "other consumers",
       "matches": [
-        "GateRunLedgerRow"
+        "GateRunLedgerRow",
+        "batch gate kind"
       ],
       "caller": "No external type caller found. Site backend/Features/TestRuns/FullCheckPolicy.cs:61",
       "callers": [],
@@ -10484,7 +10717,7 @@
       "action": "keep/split",
       "area": "decisions and wire",
       "matches": [
-        "batch-gate"
+        "batch gate kind"
       ],
       "caller": "No external type caller found. Site contracts/TaskServer.Contracts/GateContracts.cs:37",
       "callers": [],
@@ -10498,7 +10731,7 @@
       "action": "keep/split",
       "area": "decisions and wire",
       "matches": [
-        "BatchId"
+        "batch gate kind"
       ],
       "caller": "No external type caller found. Site contracts/TaskServer.Contracts/GateRules.cs:58",
       "callers": [],
@@ -10579,12 +10812,13 @@
       "kind": "test",
       "lines": 3836,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "operations",
       "matches": [
         "batch-gate"
       ],
-      "declarations": 0
+      "declarations": 0,
+      "scope": "Keep deploy window and push wait checks. Remove the batch-gate/state stub with the deployment preflight request."
     },
     {
       "path": "deploy/networked/host_adapter.py",
@@ -10605,12 +10839,13 @@
       "kind": "test",
       "lines": 1458,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "operations",
       "matches": [
         "batchId"
       ],
-      "declarations": 0
+      "declarations": 0,
+      "scope": "BGR-2: Deploy drain, running review, pending push and adapter extraction of push data. Keep fail-closed handling of incomplete ordinary gate state. BGR-4: Remove the flight timing windows, formed-batch fallback and in-batch member and flight-start projections at 1261 to 1301."
     },
     {
       "path": "docker-compose.yml",
@@ -12885,7 +13120,8 @@
       "matches": [
         "batchId"
       ],
-      "declarations": 1
+      "declarations": 1,
+      "scope": "Archive-all uses an asynchronous bulk move job."
     },
     {
       "path": "frontend/e2e/board/batch-withdraw-confirm.spec.ts",
@@ -12953,24 +13189,26 @@
       "kind": "test",
       "lines": 140,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch gate"
       ],
-      "declarations": 0
+      "declarations": 0,
+      "scope": "BGR-2: Operator permissions and access setup, including runner and review model access. BGR-4: Remove gate operation from the live role description at 17 with its catalogue entry."
     },
     {
       "path": "frontend/e2e/orchestrator/transition-rollout.spec.ts",
       "kind": "test",
       "lines": 112,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "DeferToBatch"
       ],
-      "declarations": 1
+      "declarations": 1,
+      "scope": "Keep warnings for missing transition proof. Replace BatchAdmission with a surviving transition."
     },
     {
       "path": "frontend/e2e/project/concept-remote-journey.spec.ts",
@@ -13001,12 +13239,13 @@
       "kind": "test",
       "lines": 178,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch gate"
       ],
-      "declarations": 2
+      "declarations": 2,
+      "scope": "Keep strict selection and post-merge defaults. Replace the cohort description with per-card checks."
     },
     {
       "path": "frontend/e2e/settings/access-area.spec.ts",
@@ -13018,31 +13257,34 @@
       "matches": [
         "batch gate"
       ],
-      "declarations": 16
+      "declarations": 16,
+      "scope": "Access settings and IAM operator batches exercise identity and permission flows."
     },
     {
       "path": "frontend/e2e/settings/access-pilot.fixture.ts",
       "kind": "test",
       "lines": 326,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch gate"
       ],
-      "declarations": 0
+      "declarations": 0,
+      "scope": "BGR-2: Access setup, identities, factor and token lifecycle mocks and role binding. BGR-4: Remove gate operation from the operator agent description at 21. Keep the access pilot."
     },
     {
       "path": "frontend/e2e/settings/settings-standards.spec.ts",
       "kind": "test",
       "lines": 294,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batchGate"
       ],
-      "declarations": 5
+      "declarations": 5,
+      "scope": "Keep validation, preview and discard on a surviving setting. Drop the batch editor and fixtures."
     },
     {
       "path": "frontend/e2e/studio-shell/decision-desk-batch.spec.ts",
@@ -13054,7 +13296,8 @@
       "matches": [
         "batch-member"
       ],
-      "declarations": 2
+      "declarations": 2,
+      "scope": "Decision desk bulk submission, stale selection and recovery use the move API."
     },
     {
       "path": "frontend/e2e/studio-shell/decision-owner-acceptance.spec.ts",
@@ -13066,19 +13309,21 @@
       "matches": [
         "batch-member"
       ],
-      "declarations": 2
+      "declarations": 2,
+      "scope": "Owner selection and individual refusal during bulk acceptance."
     },
     {
       "path": "frontend/e2e/studio-shell/operator-attention-list.spec.ts",
       "kind": "test",
       "lines": 1095,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch-gate"
       ],
-      "declarations": 15
+      "declarations": 15,
+      "scope": "Keep ordinary actions and filtering. Remove stuck batch links and isolation rows."
     },
     {
       "path": "frontend/e2e/task-detail/concept-accept-refusal.spec.ts",
@@ -13090,7 +13335,8 @@
       "matches": [
         "batch gate"
       ],
-      "declarations": 14
+      "declarations": 14,
+      "scope": "Written override reason is free text. Preserve the submitted string verbatim."
     },
     {
       "path": "frontend/e2e/task-detail/continue-round-panel.spec.ts",
@@ -13133,12 +13379,16 @@
       "kind": "test",
       "lines": 577,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
-        "batch gate"
+        "batch gate kind"
       ],
-      "declarations": 12
+      "gateKindLines": [
+        417
+      ],
+      "declarations": 12,
+      "scope": "Keep merge status and refusal recovery. Replace the batch-gate stage and drop the isolation hold."
     },
     {
       "path": "frontend/e2e/workspace/project-onboarding-basics.spec.ts",
@@ -13269,12 +13519,13 @@
       "kind": "test",
       "lines": 36,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch gate"
       ],
-      "declarations": 4
+      "declarations": 4,
+      "scope": "BGR-2: Review verdict, stalled operator decision, Ready exclusion, delivery integration, waiting operator, null-queue Review fallback and HumanReview exclusion. Split the final test by assertion. BGR-4: Remove explicit Batch verdict priority at 23 to 26 and only the batch gate reason to Batch verdict pair at 31 to 32. Keep the rest of the fallback test."
     },
     {
       "path": "frontend/src/app/components/task-live-status/task-live-next.ts",
@@ -13337,24 +13588,32 @@
       "kind": "test",
       "lines": 298,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
-        "batch-gate"
+        "batch gate kind"
       ],
-      "declarations": 19
+      "gateKindLines": [
+        254
+      ],
+      "declarations": 19,
+      "scope": "Keep the next round and override refusal. Replace the batch-gate stage with ordinary missing evidence."
     },
     {
       "path": "frontend/src/app/features/acceptance-readiness/models/acceptance-primary-reason.spec.ts",
       "kind": "test",
       "lines": 47,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
-        "batch-gate"
+        "batch gate kind"
       ],
-      "declarations": 5
+      "gateKindLines": [
+        27
+      ],
+      "declarations": 5,
+      "scope": "Keep review advice and remove the live batch-gate stage."
     },
     {
       "path": "frontend/src/app/features/acceptance-readiness/models/acceptance-primary-reason.ts",
@@ -14225,12 +14484,13 @@
       "kind": "test",
       "lines": 610,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch-member"
       ],
-      "declarations": 21
+      "declarations": 21,
+      "scope": "BGR-2: Ordinary moves, bulk job progress, stale lane refusal, optimistic rollback and acceptance recovery. BGR-4: Remove active-batch-member refusal, withdrawal confirmation and retry flag at 404 to 440."
     },
     {
       "path": "frontend/src/app/features/board/state/board-mutations.service.ts",
@@ -14305,12 +14565,13 @@
       "kind": "test",
       "lines": 172,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch gate"
       ],
-      "declarations": 12
+      "declarations": 12,
+      "scope": "BGR-2: Keep queue waits, gate capacity, targets and restored member counts, size, lifetime and solo metrics. BGR-4: Remove the live batchingEnabled switch and gate-off grouping copy at 116 to 122. Keep empty historical data distinct from zero."
     },
     {
       "path": "frontend/src/app/features/flow-health/state/flow-health.derive.ts",
@@ -14331,12 +14592,13 @@
       "kind": "test",
       "lines": 197,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "BatchGateReport"
       ],
-      "declarations": 0
+      "declarations": 0,
+      "scope": "Keep archived metrics and ordinary card fixtures. Remove live batch settings and report imports."
     },
     {
       "path": "frontend/src/app/features/magazine/magazine-view/magazine-view.ts",
@@ -14432,7 +14694,8 @@
       "matches": [
         "batch-member"
       ],
-      "declarations": 6
+      "declarations": 6,
+      "scope": "Owner confirmation and bulk outcome reconciliation."
     },
     {
       "path": "frontend/src/app/features/operator-attention/decision-desk/decision-queue.spec.ts",
@@ -14444,7 +14707,8 @@
       "matches": [
         "BatchCandidate"
       ],
-      "declarations": 2
+      "declarations": 2,
+      "scope": "Decision grouping chooses eligible review records for a bulk move."
     },
     {
       "path": "frontend/src/app/features/operator-attention/decision-desk/decision-queue.ts",
@@ -14479,12 +14743,17 @@
       "kind": "test",
       "lines": 153,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
-        "batch-record"
+        "batch gate kind"
       ],
-      "declarations": 13
+      "gateKindLines": [
+        94,
+        140
+      ],
+      "declarations": 13,
+      "scope": "Keep ordinary alert grouping and historical causes. Drop live batch targets."
     },
     {
       "path": "frontend/src/app/features/operator-attention/models/operator-attention.model.ts",
@@ -14505,36 +14774,39 @@
       "kind": "test",
       "lines": 62,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "BatchAdmission"
       ],
-      "declarations": 5
+      "declarations": 5,
+      "scope": "Keep missing effect severity. Replace the BatchAdmission fixture."
     },
     {
       "path": "frontend/src/app/features/project-detail/components/project-beta-release/project-beta-release.spec.ts",
       "kind": "test",
       "lines": 107,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch gate"
       ],
-      "declarations": 7
+      "declarations": 7,
+      "scope": "BGR-2: Keep missing-condition list, refusal and release controls with a surviving red full check. BGR-4: Replace the batch gate status expected at 61 together with TS269."
     },
     {
       "path": "frontend/src/app/features/project-detail/components/project-deploy-area/project-deploy-area.spec.ts",
       "kind": "test",
       "lines": 1102,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch gate"
       ],
-      "declarations": 45
+      "declarations": 45,
+      "scope": "BGR-2: Keep release refusal text, next step and exact-commit guidance for per-card checks. BGR-4: Replace the live pre-main or batch instruction in the response and expected text at 255 to 261."
     },
     {
       "path": "frontend/src/app/features/project-detail/components/project-settings-panel/project-settings-panel.component.ts",
@@ -14555,24 +14827,26 @@
       "kind": "test",
       "lines": 23,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch gate"
       ],
-      "declarations": 0
+      "declarations": 0,
+      "scope": "BGR-2: Keep the beta release fixture and red check with the surviving source used by TS267. BGR-4: Replace the live batch gate failure label at 17."
     },
     {
       "path": "frontend/src/app/features/shell/components/workspace-overlays/all-projects/all-projects.spec.ts",
       "kind": "test",
       "lines": 132,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batchGate"
       ],
-      "declarations": 4
+      "declarations": 4,
+      "scope": "Keep inheritance checks on an ordinary setting. Remove the batchGate standard."
     },
     {
       "path": "frontend/src/app/features/shell/components/workspace-overlays/all-projects/catalogue.ts",
@@ -14626,7 +14900,8 @@
       "matches": [
         "batch gate"
       ],
-      "declarations": 17
+      "declarations": 17,
+      "scope": "Override reason is operator input. Preserve exact SHA text round-trip."
     },
     {
       "path": "frontend/src/app/features/task-detail/components/continue-round-panel/continue-round-panel.component.spec.ts",
@@ -14713,12 +14988,13 @@
       "kind": "test",
       "lines": 762,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batchId"
       ],
-      "declarations": 43
+      "declarations": 43,
+      "scope": "Keep old diagnostic parsing for the archive. Drop live isolation prompts."
     },
     {
       "path": "frontend/src/app/features/task-detail/components/escalation-summary/escalation-summary.util.ts",
@@ -14847,12 +15123,16 @@
       "kind": "test",
       "lines": 403,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
-        "batch-gate"
+        "batch gate kind"
       ],
-      "declarations": 33
+      "gateKindLines": [
+        217
+      ],
+      "declarations": 33,
+      "scope": "Keep structured refusal decoding and archive errors. Drop live batch-gate retry instructions."
     },
     {
       "path": "frontend/src/app/features/task-detail/state/acceptance-refusal.model.ts",
@@ -15132,19 +15412,20 @@
       "matches": [
         "batchId"
       ],
-      "declarations": 49
+      "declarations": 49,
+      "scope": "Bulk move HTTP request, progress handle and steering intent."
     },
     {
       "path": "frontend/src/app/services/task.service.ts",
       "kind": "product",
-      "lines": 3992,
+      "lines": 4015,
       "group": "shared",
       "action": "keep/split",
       "area": "web",
       "matches": [
         "batchId"
       ],
-      "caller": "No external type caller found. Site frontend/src/app/services/task.service.ts:1289",
+      "caller": "No external type caller found. Site frontend/src/app/services/task.service.ts:1307",
       "callers": [],
       "uses": null
     },
@@ -15153,12 +15434,13 @@
       "kind": "test",
       "lines": 27,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch-isolation"
       ],
-      "declarations": 4
+      "declarations": 4,
+      "scope": "Keep actionable server errors. Retire active batch isolation wording."
     },
     {
       "path": "frontend/src/app/utils/server-error-message.ts",
@@ -15599,19 +15881,21 @@
       "matches": [
         "batch gate"
       ],
-      "declarations": 0
+      "declarations": 0,
+      "scope": "Shared disk space guard. Pilot only in the bootstrap comment."
     },
     {
       "path": "orchestrator-engine.Tests/StageHandlerTests.cs",
       "kind": "test",
       "lines": 239,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "decisions and wire",
       "matches": [
         "Batch_gate"
       ],
-      "declarations": 13
+      "declarations": 13,
+      "scope": "Keep ordinary review transitions in BGR-2. Remove the batch release trigger in BGR-4."
     },
     {
       "path": "orchestrator-engine/BatchPlanStage.cs",
@@ -15721,6 +16005,19 @@
       ]
     },
     {
+      "path": "runner.Tests/DeployHostCommandTests.cs",
+      "kind": "test",
+      "lines": 1125,
+      "group": "shared",
+      "action": "keep",
+      "area": "other consumers",
+      "matches": [
+        "\"gate\""
+      ],
+      "declarations": 18,
+      "scope": "Host deploy argument and identity checks."
+    },
+    {
       "path": "runner.Tests/DiskProbeBootstrap.cs",
       "kind": "test",
       "lines": 18,
@@ -15730,7 +16027,90 @@
       "matches": [
         "batch gate"
       ],
-      "declarations": 0
+      "declarations": 0,
+      "scope": "Shared disk admission. Pilot only in the bootstrap comment."
+    },
+    {
+      "path": "runner.Tests/FederatedDeployHostTests.cs",
+      "kind": "test",
+      "lines": 215,
+      "group": "shared",
+      "action": "keep",
+      "area": "other consumers",
+      "matches": [
+        "\"gate\""
+      ],
+      "declarations": 3,
+      "scope": "Federated host deployment, identity and release proof."
+    },
+    {
+      "path": "runner.Tests/HostAgentSupervisorTests.cs",
+      "kind": "test",
+      "lines": 318,
+      "group": "shared",
+      "action": "keep",
+      "area": "other consumers",
+      "matches": [
+        "\"gate\""
+      ],
+      "declarations": 10,
+      "scope": "Host role startup, drain, migration and restart."
+    },
+    {
+      "path": "runner.Tests/PostMergeFailedTestNamesTests.cs",
+      "kind": "test",
+      "lines": 222,
+      "group": "shared",
+      "action": "keep",
+      "area": "other consumers",
+      "matches": [
+        "FullCheckInstrumentation",
+        "FullCheckReport"
+      ],
+      "declarations": 5,
+      "scope": "Failed test name parsing for post-merge reports."
+    },
+    {
+      "path": "runner.Tests/PostMergeHostSchedulerTests.cs",
+      "kind": "test",
+      "lines": 1315,
+      "group": "shared",
+      "action": "keep",
+      "area": "other consumers",
+      "matches": [
+        "\"gate\""
+      ],
+      "declarations": 28,
+      "scope": "Post-merge host scheduling, credential reuse and executor placement."
+    },
+    {
+      "path": "runner.Tests/PostMergeRunIntegrationTests.cs",
+      "kind": "test",
+      "lines": 1870,
+      "group": "shared",
+      "action": "keep",
+      "area": "other consumers",
+      "matches": [
+        "FullCheckReport"
+      ],
+      "declarations": 42,
+      "scope": "Post-merge execution, quarantine outcomes, checkpoint handling and instrumentation."
+    },
+    {
+      "path": "runner.Tests/RemoteGateDaemonTests.cs",
+      "kind": "test",
+      "lines": 752,
+      "group": "shared",
+      "action": "rewrite",
+      "area": "other consumers",
+      "matches": [
+        "\"gate\"",
+        "GateClaimResponse",
+        "GateSubjectKinds",
+        "RemoteGateDaemon"
+      ],
+      "declarations": 14,
+      "scope": "BGR-2 add a promotion report assertion for a recognised suite on the ordinary path. Keep SHA, bundle proof, lease, restart, cleanup and post-merge tests in BGR-4. No existing Batch case."
     },
     {
       "path": "runner.Tests/RemoteReviewWorkspaceTests.Attribution.cs",
@@ -15742,7 +16122,548 @@
       "matches": [
         "BatchGatePilotService"
       ],
-      "declarations": 57
+      "declarations": 57,
+      "scope": "Crash attribution reads a simulated historical stack frame."
+    },
+    {
+      "path": "runner.Tests/RunnerCapabilityProbeTests.cs",
+      "kind": "test",
+      "lines": 952,
+      "group": "shared",
+      "action": "keep",
+      "area": "other consumers",
+      "matches": [
+        "\"gate\"",
+        "GateRegistrationCapabilities"
+      ],
+      "declarations": 33,
+      "scope": "Host capability and shared executor probes."
+    },
+    {
+      "path": "runner.Tests/RunnerServiceUnitTests.cs",
+      "kind": "test",
+      "lines": 1083,
+      "group": "shared",
+      "action": "keep",
+      "area": "other consumers",
+      "matches": [
+        "\"gate\""
+      ],
+      "declarations": 24,
+      "scope": "Role-specific service units, process limits and isolation."
+    },
+    {
+      "path": "runner.Tests/WorkContainers/AttemptContainmentTests.cs",
+      "kind": "test",
+      "lines": 1520,
+      "group": "shared",
+      "action": "keep",
+      "area": "other consumers",
+      "matches": [
+        "\"gate\""
+      ],
+      "declarations": 53,
+      "scope": "Attempt isolation, identity, permissions and workspace safety."
+    },
+    {
+      "path": "runner.Tests/WorkContainers/WorkContainerPolicyTests.cs",
+      "kind": "test",
+      "lines": 238,
+      "group": "shared",
+      "action": "keep",
+      "area": "other consumers",
+      "matches": [
+        "\"gate\""
+      ],
+      "declarations": 15,
+      "scope": "Container policy and resource admission."
+    },
+    {
+      "path": "runner.Tests/WorkContainers/WorkContainerProofTests.cs",
+      "kind": "test",
+      "lines": 170,
+      "group": "shared",
+      "action": "keep",
+      "area": "other consumers",
+      "matches": [
+        "\"gate\""
+      ],
+      "declarations": 3,
+      "scope": "Container startup proof and gate role limits."
+    },
+    {
+      "path": "runner.Tests/ZonePolicyCapabilityTests.cs",
+      "kind": "test",
+      "lines": 225,
+      "group": "shared",
+      "action": "keep",
+      "area": "other consumers",
+      "matches": [
+        "\"gate\""
+      ],
+      "declarations": 12,
+      "scope": "Zone policy capability reporting for all daemon roles."
+    },
+    {
+      "path": "runner/CliProcessReaper.cs",
+      "kind": "product",
+      "lines": 81,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "CliProcessReaper.ReapWorkspaceAsync"
+      ],
+      "caller": "runner/RemoteGateDaemon.cs:267 (CliProcessReaper.ReapWorkspaceAsync)",
+      "callers": [
+        "runner/RemoteGateDaemon.cs:267 (CliProcessReaper.ReapWorkspaceAsync)"
+      ],
+      "uses": null,
+      "scope": "Clean up interrupted workers on recovery.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/Execution/AttemptExecutionChoices.cs",
+      "kind": "product",
+      "lines": 134,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "new AttemptExecutionChoiceRecorder"
+      ],
+      "caller": "runner/RemoteGateDaemon.cs:286 (new AttemptExecutionChoiceRecorder)",
+      "callers": [
+        "runner/RemoteGateDaemon.cs:286 (new AttemptExecutionChoiceRecorder)"
+      ],
+      "uses": null,
+      "scope": "Keep durable execution choice before launch.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/FullCheckInstrumentation.cs",
+      "kind": "product",
+      "lines": 26,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "FullCheckInstrumentation",
+        "FullCheckInstrumentation.Instrument",
+        "FullCheckReport"
+      ],
+      "caller": "runner/RemoteGateDaemon.cs:424 (FullCheckInstrumentation.Instrument)",
+      "callers": [
+        "runner/RemoteGateDaemon.cs:424 (FullCheckInstrumentation.Instrument)"
+      ],
+      "uses": "runner/FullCheckInstrumentation.cs:6 (FullCheckInstrumentation)",
+      "scope": "Keep frontend JSON and backend TRX capture for promotion and post-merge.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/HostAgentSupervisor.cs",
+      "kind": "product",
+      "lines": 651,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "\"gate\"",
+        "GateClaimResponse",
+        "HostAgentSupervisor.ExecuteAsync",
+        "RemoteGateDaemon"
+      ],
+      "caller": "runner/Program.cs:47 (HostAgentSupervisor.ExecuteAsync)",
+      "callers": [
+        "runner/Program.cs:47 (HostAgentSupervisor.ExecuteAsync)"
+      ],
+      "uses": "runner/HostAgentSupervisor.cs:565 (GateClaimResponse)",
+      "scope": "Drain both persisted claim slots before restart.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/HostSourceCacheMaintenance.cs",
+      "kind": "product",
+      "lines": 162,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "HostSourceCacheMaintenance."
+      ],
+      "caller": "runner/RemoteGateDaemon.cs:39 (HostSourceCacheMaintenance.)",
+      "callers": [
+        "runner/RemoteGateDaemon.cs:39 (HostSourceCacheMaintenance.)"
+      ],
+      "uses": null,
+      "scope": "Stop cache maintenance with the daemon.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/HostTelemetrySampler.cs",
+      "kind": "product",
+      "lines": 304,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "new HostTelemetrySampler"
+      ],
+      "caller": "runner/RemoteGateDaemon.cs:41 (new HostTelemetrySampler)",
+      "callers": [
+        "runner/RemoteGateDaemon.cs:41 (new HostTelemetrySampler)"
+      ],
+      "uses": null,
+      "scope": "Keep executor telemetry for admission.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/PhysicalLaunch.cs",
+      "kind": "product",
+      "lines": 131,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "\"gate\"",
+        "PhysicalLaunchException"
+      ],
+      "caller": "runner/RemoteGateDaemon.cs:477 (PhysicalLaunchException)",
+      "callers": [
+        "runner/RemoteGateDaemon.cs:477 (PhysicalLaunchException)"
+      ],
+      "uses": "runner/PhysicalLaunch.cs:7 (PhysicalLaunchException)",
+      "scope": "Keep gate CPU allocation and launch failure reporting.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/PostMergeFailedTests.cs",
+      "kind": "product",
+      "lines": 76,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "FullCheckReport",
+        "PostMergeFailedTests.Read"
+      ],
+      "caller": "runner/PostMergeRunCommand.cs:1424 (PostMergeFailedTests.Read)",
+      "callers": [
+        "runner/PostMergeRunCommand.cs:1424 (PostMergeFailedTests.Read)"
+      ],
+      "uses": "runner/PostMergeFailedTests.cs:23 (FullCheckReport)",
+      "scope": "Keep post-merge failure names and safe retries from suite reports.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/PostMergeRunCommand.cs",
+      "kind": "product",
+      "lines": 2113,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "\"gate\"",
+        "FullCheckInstrumentation",
+        "FullCheckReport",
+        "new PostMergeRunCommand"
+      ],
+      "caller": "runner/RemoteGateDaemon.cs:403 (new PostMergeRunCommand)",
+      "callers": [
+        "runner/RemoteGateDaemon.cs:403 (new PostMergeRunCommand)"
+      ],
+      "uses": "runner/PostMergeRunCommand.cs:1970 (FullCheckInstrumentation)",
+      "scope": "Keep the separate post-merge protocol and its call to the shared instrumenter.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/ProcessRunner.cs",
+      "kind": "product",
+      "lines": 488,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "ProcessRunner.RunAsync"
+      ],
+      "caller": "runner/RemoteGateDaemon.cs:367 (ProcessRunner.RunAsync)",
+      "callers": [
+        "runner/RemoteGateDaemon.cs:367 (ProcessRunner.RunAsync)"
+      ],
+      "uses": null,
+      "scope": "Keep isolated execution and commit and tree checks.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/Program.cs",
+      "kind": "product",
+      "lines": 801,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "\"gate\"",
+        "RemoteGateDaemon",
+        "options.Role == \"gate\""
+      ],
+      "caller": "No external caller identified. Site runner/Program.cs:565 (options.Role == \"gate\")",
+      "callers": [],
+      "uses": "runner/Program.cs:569 (RemoteGateDaemon)",
+      "scope": "Start the gate daemon for the gate role.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/RemoteGateDaemon.cs",
+      "kind": "product",
+      "lines": 661,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "\"gate\"",
+        "FullCheckInstrumentation",
+        "FullCheckReport",
+        "GateClaimResponse",
+        "GateSubjectKinds",
+        "RecordGateExecutionChoiceAsync",
+        "RemoteGateDaemon",
+        "batch gate kind",
+        "new RemoteGateDaemon"
+      ],
+      "caller": "runner/Program.cs:569 (new RemoteGateDaemon)",
+      "callers": [
+        "runner/Program.cs:569 (new RemoteGateDaemon)"
+      ],
+      "uses": "runner/RemoteGateDaemon.cs:424 (FullCheckInstrumentation)",
+      "scope": "Keep promotion suite recognition, command reports, verification proof, leases and cleanup.",
+      "delivery": "BGR-2 prove promotion reports. BGR-4 drop only the Batch alternative at line 419 after drain."
+    },
+    {
+      "path": "runner/RemoteReviewWorkspace.cs",
+      "kind": "product",
+      "lines": 5776,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "\"gate\"",
+        "new RemoteReviewWorkspace"
+      ],
+      "caller": "runner/RemoteGateDaemon.cs:265 (new RemoteReviewWorkspace)",
+      "callers": [
+        "runner/RemoteGateDaemon.cs:265 (new RemoteReviewWorkspace)"
+      ],
+      "uses": null,
+      "scope": "Keep exact source checkout and cleanup for verification.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/RunnerCapabilityProbe.cs",
+      "kind": "product",
+      "lines": 2438,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "\"gate\"",
+        "GateRegistrationCapabilities"
+      ],
+      "caller": "runner/TaskServerClient.cs:265 (GateRegistrationCapabilities)",
+      "callers": [
+        "runner/TaskServerClient.cs:265 (GateRegistrationCapabilities)"
+      ],
+      "uses": "runner/RunnerCapabilityProbe.cs:456 (GateRegistrationCapabilities)",
+      "scope": "Advertise the gate executor, Git, bundles and post-merge support.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/RunnerDiskAdmission.cs",
+      "kind": "product",
+      "lines": 43,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "new RunnerDiskAdmission"
+      ],
+      "caller": "runner/RemoteGateDaemon.cs:40 (new RunnerDiskAdmission)",
+      "callers": [
+        "runner/RemoteGateDaemon.cs:40 (new RunnerDiskAdmission)"
+      ],
+      "uses": null,
+      "scope": "Pause claims under critical disk pressure.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/RunnerOptions.cs",
+      "kind": "product",
+      "lines": 869,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "\"gate\"",
+        "RunnerOptions.Parse"
+      ],
+      "caller": "runner/Program.cs:248 (RunnerOptions.Parse)",
+      "callers": [
+        "runner/Program.cs:248 (RunnerOptions.Parse)"
+      ],
+      "uses": null,
+      "scope": "Validate the gate identity and role.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/TaskServerClient.AttemptExecution.cs",
+      "kind": "product",
+      "lines": 27,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "RecordGateExecutionChoiceAsync"
+      ],
+      "caller": "runner/RemoteGateDaemon.cs:289 (RecordGateExecutionChoiceAsync)",
+      "callers": [
+        "runner/RemoteGateDaemon.cs:289 (RecordGateExecutionChoiceAsync)"
+      ],
+      "uses": "runner/TaskServerClient.AttemptExecution.cs:23 (RecordGateExecutionChoiceAsync)",
+      "scope": "Record the fenced verification execution choice.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/TaskServerClient.cs",
+      "kind": "product",
+      "lines": 2987,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "\"gate\"",
+        "ClaimGateAsync",
+        "GateClaimResponse",
+        "GateRegistrationCapabilities"
+      ],
+      "caller": "runner/RemoteGateDaemon.cs:100 (ClaimGateAsync)",
+      "callers": [
+        "runner/RemoteGateDaemon.cs:100 (ClaimGateAsync)"
+      ],
+      "uses": "runner/TaskServerClient.cs:1198 (ClaimGateAsync)",
+      "scope": "Keep claim, bundle download, renewal, phases, containment and report submission.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/WorkContainers/AttemptContainmentCapability.cs",
+      "kind": "product",
+      "lines": 48,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "\"gate\"",
+        "AttemptContainmentCapability.Decide"
+      ],
+      "caller": "runner/RemoteGateDaemon.cs:288 (AttemptContainmentCapability.Decide)",
+      "callers": [
+        "runner/RemoteGateDaemon.cs:288 (AttemptContainmentCapability.Decide)"
+      ],
+      "uses": null,
+      "scope": "Keep gate role containment selection.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/WorkContainers/RoleImageManifest.cs",
+      "kind": "product",
+      "lines": 290,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "\"gate\"",
+        "RoleImageManifest."
+      ],
+      "caller": "runner/WorkContainers/WorkContainerCommand.cs:102 (RoleImageManifest.)",
+      "callers": [
+        "runner/WorkContainers/WorkContainerCommand.cs:102 (RoleImageManifest.)"
+      ],
+      "uses": null,
+      "scope": "Keep the gate image role for verification.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/WorkContainers/WorkContainerCommand.cs",
+      "kind": "product",
+      "lines": 458,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "\"gate\"",
+        "WorkContainerCommand.RunAsync"
+      ],
+      "caller": "runner/Program.cs:126 (WorkContainerCommand.RunAsync)",
+      "callers": [
+        "runner/Program.cs:126 (WorkContainerCommand.RunAsync)"
+      ],
+      "uses": null,
+      "scope": "Keep the verification role and execution-choice route.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/WorkContainers/WorkContainerLaunchPlan.cs",
+      "kind": "product",
+      "lines": 456,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "\"gate\"",
+        "WorkContainerLaunchPlanner."
+      ],
+      "caller": "runner/WorkContainers/WorkContainerCommand.cs:357 (WorkContainerLaunchPlanner.)",
+      "callers": [
+        "runner/WorkContainers/WorkContainerCommand.cs:357 (WorkContainerLaunchPlanner.)"
+      ],
+      "uses": null,
+      "scope": "Keep restrictions on the gate startup probe.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/WorkContainers/WorkContainerProof.cs",
+      "kind": "product",
+      "lines": 652,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "\"gate\"",
+        "WorkContainerProof.RunAsync"
+      ],
+      "caller": "runner/WorkContainers/WorkContainerCommand.cs:285 (WorkContainerProof.RunAsync)",
+      "callers": [
+        "runner/WorkContainers/WorkContainerCommand.cs:285 (WorkContainerProof.RunAsync)"
+      ],
+      "uses": null,
+      "scope": "Keep gate startup and resource proof.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
+    },
+    {
+      "path": "runner/WorkerCgroup.cs",
+      "kind": "product",
+      "lines": 1335,
+      "group": "shared",
+      "action": "keep/split",
+      "area": "runner",
+      "matches": [
+        "WorkerCgroup.PreparePhysical"
+      ],
+      "caller": "runner/RemoteGateDaemon.cs:354 (WorkerCgroup.PreparePhysical)",
+      "callers": [
+        "runner/RemoteGateDaemon.cs:354 (WorkerCgroup.PreparePhysical)"
+      ],
+      "uses": null,
+      "scope": "Keep physical grants, command limits and release.",
+      "delivery": "BGR-2 verify shared work. BGR-4 retain."
     },
     {
       "path": "scripts/README.md",
@@ -15760,12 +16681,13 @@
       "kind": "test",
       "lines": 78,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "operations",
       "matches": [
         "batch-gate"
       ],
-      "declarations": 0
+      "declarations": 0,
+      "scope": "BGR-2: Keep restore verification for changed membership, duplicate publication and duplicate coding or review attempts on the exported archive. BGR-4: Replace the live batch directory setup at 29 to 49 and 68 to 76 with immutable archive data. Keep tamper rejection."
     },
     {
       "path": "scripts/monolith-networked-backup-work-verify.py",
@@ -15919,19 +16841,25 @@
       "matches": [
         "batch gate"
       ],
-      "declarations": 0
+      "declarations": 0,
+      "scope": "Shared disk space guard. The pilot reference is commentary."
     },
     {
       "path": "task-server.Tests/GateAuthorityTests.cs",
       "kind": "test",
       "lines": 435,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "decisions and wire",
       "matches": [
-        "batchId"
+        "batch gate kind"
       ],
-      "declarations": 11
+      "gateKindLines": [
+        40,
+        57
+      ],
+      "declarations": 11,
+      "scope": "BGR-2 keep immutable subjects, restart, fencing, retries and quotas. BGR-4 retire the combined candidate SHA and membership fact."
     },
     {
       "path": "task-server.Tests/GateSubjectKindRulesTests.cs",
@@ -15941,34 +16869,53 @@
       "action": "rewrite",
       "area": "decisions and wire",
       "matches": [
-        "batch-gate"
+        "batch gate kind"
+      ],
+      "gateKindLines": [
+        17,
+        18
       ],
       "declarations": 5,
-      "scope": "Keep ordinary wire kinds and old evidence decoding. Retire new batch dispatch."
+      "scope": "BGR-2 preserve ordinary mappings, bundle validation and replay. BGR-4 remove batch-gate and batch-base mappings and the batch ID fixture after compatibility checks."
     },
     {
       "path": "task-server.Tests/GateVerificationAuthorityTests.cs",
       "kind": "test",
       "lines": 774,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "decisions and wire",
       "matches": [
-        "batchId"
+        "batch gate kind"
       ],
-      "declarations": 21
+      "gateKindLines": [
+        21,
+        34,
+        37,
+        41
+      ],
+      "declarations": 21,
+      "scope": "BGR-2 keep bundle identity, host proof, lease loss and cross-host authority. BGR-4 retire the remote monolith member acceptance fact."
     },
     {
       "path": "task-server.Tests/RunnerCredentialBindingTests.cs",
       "kind": "test",
       "lines": 1516,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "decisions and wire",
       "matches": [
-        "BatchId"
+        "batch gate kind"
       ],
-      "declarations": 26
+      "gateKindLines": [
+        321,
+        341,
+        348,
+        1447,
+        1460
+      ],
+      "declarations": 26,
+      "scope": "BGR-2 split RunnerGateClaimBindingTests and RunnerGateClaimMissingPolicyTests. Keep Run, Merge, Promotion and PostMerge for both policy states. BGR-4 remove Batch false and true rows, subject binding digest and batch candidate setup after drain."
     },
     {
       "path": "task-server.Tests/StudioTaskLifecycleExtrasTests.cs",
@@ -15980,7 +16927,8 @@
       "matches": [
         "BatchId"
       ],
-      "declarations": 16
+      "declarations": 16,
+      "scope": "Studio multi-task move endpoint and result lookup."
     },
     {
       "path": "task-server/StudioTaskLifecycleExtrasEndpoints.cs",
@@ -16029,13 +16977,14 @@
       "kind": "test",
       "lines": 312,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateHostStartupCostTests",
         "BatchGateStartupCostTests"
       ],
-      "declarations": 0
+      "declarations": 0,
+      "scope": "BGR-2: Review, integration, affected-window filters and shared project selection. Prove the replacement machine-bound checks are discovered. BGR-4: Remove the pilot startup class selectors at 138 only after transferring startup cost coverage."
     },
     {
       "path": "testsupport/GitRepositoryTemplate.cs",
@@ -16265,12 +17214,13 @@
       "kind": "test",
       "lines": 423,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "operations",
       "matches": [
         "batchGate"
       ],
-      "declarations": 0
+      "declarations": 0,
+      "scope": "Keep task and operator command fixtures. Remove batch triage and member ejection stubs."
     },
     {
       "path": "tools/studio-op/test/working-set.test.mjs",

@@ -22,6 +22,10 @@ public static class ProjectCycleTimeEndpoints
 {
     public static void MapProjectCycleTimeEndpoints(this WebApplication app)
     {
+        app.MapGet("/api/cycle-time/run-time/daily-use", (string? machine, string? kind, string? period,
+            DailyUseStore daily, TimeProvider clock) =>
+            DailyUseEndpoint.Read(daily, clock.GetUtcNow(), machine, kind, period));
+
         app.MapGet("/api/projects/{projectName}/cycle-time", (
             string projectName,
             string? window,

@@ -33,13 +33,16 @@ public static class AgentRoleDescriptorJson
     };
 
     public static T Read<T>(JsonElement json) where T : AgentRoleDescriptorV1
+        => Read<T>(json, fromPolicy: false);
+
+    internal static T Read<T>(JsonElement json, bool fromPolicy) where T : AgentRoleDescriptorV1
     {
         var role = json.Deserialize<T>(Options) ?? throw new JsonException("An Agent role descriptor is a JSON object.");
         var errors = new List<string>();
         if (role.SchemaVersion != 1) errors.Add("schemaVersion must be 1.");
         if (!RoleSkillValidator.IsRoleId(role.Id))
             errors.Add("id must be a lowercase slug of at most 64 characters.");
-        RoleSkillValidator.Validate(role.Skills, errors);
+        RoleSkillValidator.Validate(role.Skills, errors, fromPolicy);
         if (errors.Count > 0) throw new JsonException(string.Join(" ", errors));
         return role;
     }
@@ -50,6 +53,6 @@ public static class AgentRoleDescriptorJson
             .GetManifestResourceStream($"Policies.team-members.{id}.role.v1.json")
             ?? throw new InvalidOperationException($"Agent role '{id}' is missing.");
         using var document = JsonDocument.Parse(stream);
-        return Read<T>(document.RootElement);
+        return Read<T>(document.RootElement, fromPolicy: true);
     }
 }

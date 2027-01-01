@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "deployment-hosting",
-  "revision": "2026.12.4",
+  "revision": "2026.12.5",
   "places": ["installation", "workspace", "project"],
   "projectPlacementScope": "destination",
   "title": "Deployment and hosting",
@@ -36,7 +36,7 @@
   },
   "triggers": ["deploy.completed", "environment.incident-open"],
   "budget": {
-    "tokensPerWeek": 70000,
+    "tokensPerWeek": 350000,
     "sessionsPerWeek": 10,
     "proposalsPerWeek": 4,
     "draftCardsPerWeek": 2,

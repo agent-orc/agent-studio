@@ -538,6 +538,25 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
     }
 
     [Fact]
+    public void Fork_and_hire_inherit_every_skill_of_the_shipped_role()
+    {
+        RoleSkillDeclaration[] skills =
+        [
+            new("role-knowledge", "studio/example", "^1.0.0", Required: true),
+            new("task-procedure", "studio/optional", "^2.0.0"),
+        ];
+        var basis = new TeamMemberCatalogue().Find(Warden)!.Descriptor with { Skills = skills };
+        var catalogue = new TeamMemberCatalogue([basis], fromPolicy: true);
+        var fork = Store(catalogue).Fork(Workspace, Warden, new TeamMemberForkRequest("night-warden"), Owner());
+        Assert.Equal(skills, Assert.Single(fork.Revisions).Descriptor.Skills);
+        Assert.Equal(skills, Store(catalogue).List(Workspace).TeamMembers.Single(row => row.Id == fork.Id).Descriptor.Skills);
+
+        var hire = new TeamMemberHiring("list", "balanced", "Focus", "Limits", "model", "medium",
+            14, 10, "owner", "A1", null, _clock.GetUtcNow().UtcDateTime);
+        Assert.Equal(skills, hire.Apply(basis).Skills);
+    }
+
+    [Fact]
     public void A_fork_is_independent_of_later_catalogue_revisions_until_the_owner_adopts_one()
     {
         var current = new TeamMemberCatalogue();
@@ -616,7 +635,7 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
             new(new TeamMemberAttributesOverrideV1(Focus: new Dictionary<string, int> { ["weather"] = 100 })),
             new(new TeamMemberAttributesOverrideV1(Focus: new Dictionary<string, int> { ["backups"] = 50, ["credentials"] = 40 })),
             new(new TeamMemberAttributesOverrideV1(Thoroughness: 6)),
-            new(Allowance: new TeamMemberAllowanceOverrideV1(TokensPerWeek: 2_000_000)),
+            new(Allowance: new TeamMemberAllowanceOverrideV1(TokensPerWeek: TeamMemberDescriptorValidator.MaxTokensPerWeek + 1)),
             new(Allowance: new TeamMemberAllowanceOverrideV1(MinutesPerSession: 30)),
             new(Scope: new TeamMemberScopeNarrowingV1(Areas: ["frontend.visual"])),
             new(Scope: new TeamMemberScopeNarrowingV1(Areas: [])),

@@ -98,6 +98,7 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
         using var writing = Writing();
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
+        if (step.TeamDecision is { } team && TeamFlowFinished(connection, transaction, id, team.Flow)) return false;
         if (linkedCard is not null)
         {
             using var card = Command(connection, transaction, """
@@ -145,12 +146,20 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
         using var open = Command(connection, transaction, """
-            SELECT sequence FROM (
-                SELECT sequence, body FROM decision_steps WHERE id = $id ORDER BY sequence DESC LIMIT 1
+            SELECT id, sequence FROM (
+                SELECT id, sequence, body FROM decision_steps
+                WHERE id = (SELECT id FROM decisions WHERE id = $id)
+                ORDER BY sequence DESC LIMIT 1
             ) WHERE json_extract(body, '$.status') = 'open'
             """, ("$id", id));
-        if (open.ExecuteScalar() is long sequence)
-            AddStep(connection, transaction, id, "resolve:" + sequence.ToString(CultureInfo.InvariantCulture), step, owner);
+        long sequence;
+        using (var reader = open.ExecuteReader())
+        {
+            if (!reader.Read()) return;
+            id = reader.GetString(0);
+            sequence = reader.GetInt64(1);
+        }
+        AddStep(connection, transaction, id, "resolve:" + sequence.ToString(CultureInfo.InvariantCulture), step, owner);
         transaction.Commit();
     }
 
@@ -341,6 +350,9 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
                 CREATE TABLE IF NOT EXISTS change_watch_done (
                     decision TEXT NOT NULL, kind TEXT NOT NULL, team TEXT NOT NULL, outcome TEXT NOT NULL,
                     PRIMARY KEY(decision, kind, team)
+                ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS sub_app_reviews (
+                    occurrence TEXT PRIMARY KEY, app TEXT NOT NULL, day TEXT NOT NULL, body TEXT NOT NULL
                 ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS change_claims (
                     kind TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL,

@@ -644,11 +644,17 @@ session and the routes of Studio. The design is the
 [sub-apps Dossier](../../studio-sub-apps/index.html). The code lives in
 `features/sub-apps/`:
 
-- `sub-app.registry.ts` holds one manifest per sub-app: `id`, `name`, `icon`,
-  `owner`, `state` (`experiment` or `adopted`), `since`, `reviewOn` (a day while
-  it is an experiment, else null), `reads`, `actions`, `phone` and the lazy
-  `load`. Update `reads` and `actions` with every route the page starts or stops
-  using. `sub-app.registry.spec.ts` checks the manifests.
+- `sub-apps.json` holds the shared `id`, `name`, `owner`, `state` (`experiment`
+  or `adopted`), `since` and first `reviewOn` (an ISO day for an experiment,
+  null for an adopted page). The backend embeds that file. `sub-app.registry.ts`
+  adds the icon, `reads`, `actions`, `phone` and lazy `load` for each id.
+  Update the route lists with every request the sub-app starts or stops making.
+  `sub-app.registry.spec.ts` checks the manifest against the shared entries.
+- Decide shows the Owner the experiment when its review day arrives.
+  `SubAppRootComponent` reads the [installation review dates](../../operations/operator-api.md#sub-app-experiments)
+  on entry. The Experiment label and the Studio menu show the server's date,
+  with the initial date as a fallback while offline. After a final choice
+  the page remains until the Backlog card changes its registration.
 - `SubAppRouteService` reads `#/apps/<id>/<sub-path>`, writes the canonical
   address and keeps other hash segments such as `filters=`. An `#/apps` address
   without a registered id opens the normal Studio. `enter()` notes the page it was
@@ -795,6 +801,12 @@ conversation (below) starts lookups. "Schedule and skills" saves at once.
   a project link to it from the card "Team" (`team-settings-card`).
 - That page is for the Owner (`AuthSessionState.owner`). Anybody else gets a sentence, and
   `MorningRoundService.open` stays false, so no round route is requested. The server decides as well.
+- Schedule shows weekly balances from `memberBudgets`. Run again uses the selected
+  members' individual `estimatedTokens` and balances to show each shortfall,
+  including the quality lead's possible second look. It shows the total when
+  estimates differ and uses `requiresConfirmation` from the plan. A conflict updates that
+  choice before the Owner can allow it once. Confirmation uses `members` with
+  the returned instance ids. See [Weekly balances and confirmation](../contracts/filesystem.md#weekly-balances-and-confirmation-agt-5774).
 - `RoundSetupService` reads `settings`, `runs`, `skills` and `board` below
   `/api/projects/{project}/morning-round/` on their own; a 404 shows "Not available in
   this version" in that card only. While members write it reads runs and settings

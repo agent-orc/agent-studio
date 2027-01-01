@@ -34,7 +34,6 @@ export interface RoundDay {
 /** The fields read from `GET /api/projects/{p}/morning-round/settings`. */
 export interface RoundSettings {
   readonly enabled: boolean;
-  readonly tokenLimit: number;
   readonly nextRunUtc: string | null;
 }
 

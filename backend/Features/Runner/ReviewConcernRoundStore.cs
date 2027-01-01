@@ -134,6 +134,7 @@ public static class ReviewConcernRoundStore
         {
             var current = Read(folderPath);
             if (current is null
+                || !current.StillOpen
                 || current.FixRunIndex is not null
                 || !string.Equals(current.ReviewAttemptId, reviewAttemptId, StringComparison.Ordinal))
                 return;
@@ -163,7 +164,7 @@ public static class ReviewConcernRoundStore
     {
         var path = Path.Combine(folderPath, FileName);
         var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        Directory.CreateDirectory(folderPath);
+        // A lane move can retire this path while the review is settling.
         File.WriteAllText(temp, JsonSerializer.Serialize(ledger, Json));
         File.Move(temp, path, overwrite: true);
     }

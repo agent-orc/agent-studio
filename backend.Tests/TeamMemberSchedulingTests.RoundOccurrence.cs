@@ -3,7 +3,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-// AGT-5544: the sessions of the morning round have a limit per project and day beside the weekly allowance.
+// AGT-5544: the sessions of the morning round use weekly tokens without using weekly sessions.
 public sealed partial class TeamMemberSchedulingTests
 {
     private static string RoundRef(string run, bool overLimit = false)
@@ -15,37 +15,39 @@ public sealed partial class TeamMemberSchedulingTests
             .SingleOrDefault();
 
     [Fact]
-    public void RoundOccurrence_uses_the_workspace_pool_and_not_the_weekly_allowance()
+    public void RoundOccurrence_charges_the_member_and_the_workspace_without_using_a_session()
     {
-        var member = Warden() with { ActivatedAt = Now, Allowance = Warden().Allowance with { TokensPerWeek = 1_000, SessionsPerWeek = 0 } };
+        var member = Warden() with { ActivatedAt = Now, Allowance = Warden().Allowance with { TokensPerWeek = 20_000, SessionsPerWeek = 0 } };
         var store = new TeamMemberSchedulingService(_root);
-        store.SetBudget("main", 5_000, 2, 1_000);
+        store.SetBudget("main", 20_000, 2, 20_000);
         var before = store.Budget("main", Now, null, [member]);
         var first = RoundSweep(store, Now, member, RoundRef("a"))!;
         Assert.Equal((TeamMemberOccurrenceStates.Admitted, RoundOccurrence.Manual), (first.State, first.WakeCause));
-        Run(store, first, Now, 4_500, 500);
+        Run(store, first, Now, 19_500, 500);
 
         var after = store.Budget("main", Now.AddMinutes(5), null, [member]);
-        Assert.Equal(before.TeamMembers[member.TeamMemberId], after.TeamMembers[member.TeamMemberId]);
-        Assert.Equal((before.UsedSessions, 5_000L), (after.UsedSessions, after.UsedTokens));
-        var second = RoundSweep(store, Now.AddMinutes(5), member, RoundRef("b"))!;
+        Assert.Equal(before.TeamMembers[member.TeamMemberId] with { UsedTokens = 20_000 }, after.TeamMembers[member.TeamMemberId]);
+        Assert.Equal((before.UsedSessions, 20_000L), (after.UsedSessions, after.UsedTokens));
+        var afterRestart = new TeamMemberSchedulingService(_root);
+        var replay = afterRestart.Budget("main", Now.AddMinutes(5), null, [member]);
+        Assert.Equal(after.TeamMembers[member.TeamMemberId], replay.TeamMembers[member.TeamMemberId]);
+        var second = RoundSweep(afterRestart, Now.AddMinutes(5), member, RoundRef("b", overLimit: true))!;
         Assert.Equal((TeamMemberOccurrenceStates.Waiting, "team-member-pool-exhausted"), (second.State, second.Reason));
     }
 
-    [Fact]
-    public void RoundOccurrence_beyond_the_limit_of_the_day_ends_with_that_reason()
+    [Theory]
+    [InlineData(null, 13_500, true)]
+    [InlineData(null, 13_499, false)]
+    [InlineData(RoundSteps.Objection, 3_500, true)]
+    [InlineData(RoundSteps.Proof, 3_499, false)]
+    public void Each_round_session_checks_its_own_weekly_balance(string? step, int left, bool fits)
     {
-        var member = Warden() with { ActivatedAt = Now };
+        var member = Warden() with { ActivatedAt = Now, Allowance = Warden().Allowance with { TokensPerWeek = left } };
         var store = new TeamMemberSchedulingService(_root);
-        Run(store, RoundSweep(store, Now, member, RoundRef("a"))!, Now, 110_000, 0);
-        var due = Now.AddMinutes(5);
-        var held = RoundSweep(store, due, member, RoundRef("b"))!;
-        Assert.Equal((TeamMemberOccurrenceStates.Waiting, RoundOccurrence.LimitReason), (held.State, held.Reason));
-        // A run that may pass the limit is not held, and neither is another day.
-        Assert.Equal(TeamMemberOccurrenceStates.Admitted, RoundSweep(store, due, member, RoundRef("c", overLimit: true))!.State);
-
-        var ended = Assert.Single(store.Sweep("main", due.AddMinutes(20), null, [], Events(), _ => Open, roundsOnly: true), row => row.Key == held.Key);
-        Assert.Equal((TeamMemberOccurrenceStates.Failed, RoundOccurrence.LimitReason), (ended.State, ended.Reason));
+        var reference = new RoundReference("PROJ-002", DateOnly.FromDateTime(Now), "run", Step: step);
+        var result = RoundSweep(store, Now, member, reference.ToString())!;
+        if (fits) Assert.Equal(TeamMemberOccurrenceStates.Admitted, result.State);
+        else Assert.Equal((TeamMemberOccurrenceStates.Failed, "weekly-budget-used-up"), (result.State, result.Reason));
     }
 
     [Fact]

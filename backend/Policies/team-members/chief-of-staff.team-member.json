@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "chief-of-staff",
-  "revision": "2026.12.5",
+  "revision": "2026.12.6",
   "places": ["installation", "workspace"],
   "title": "Chief of staff",
   "aspect": "management",
@@ -49,7 +49,7 @@
     "team-member.item-critical"
   ],
   "budget": {
-    "tokensPerWeek": 100000,
+    "tokensPerWeek": 500000,
     "sessionsPerWeek": 7,
     "proposalsPerWeek": 0,
     "draftCardsPerWeek": 0,

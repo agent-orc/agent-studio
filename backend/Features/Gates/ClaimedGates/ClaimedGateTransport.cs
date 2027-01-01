@@ -23,6 +23,10 @@ public sealed class ClaimedGateTransport(
 {
     internal TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>Bounds the best-effort cancel call below: an authority that lost
+    /// its host must not keep the caller's own cancellation from completing.</summary>
+    internal TimeSpan CancelGrace { get; set; } = TimeSpan.FromSeconds(30);
+
     public async Task<BuildTestGateResult> RunAsync(BuildTestGateRequest request,
         IReadOnlyList<string>? changedFiles, BuildProfile? profile, PostStepMode mode,
         TimeSpan timeout, CancellationToken ct)
@@ -75,9 +79,15 @@ public sealed class ClaimedGateTransport(
         catch (OperationCanceledException)
         {
             // Cancel makes the attempt terminal and releases its host grant; the
-            // holder's next renewal is fenced and stops its commands.
-            try { await gates.CancelAsync(status.Subject.SubjectId, CancellationToken.None).ConfigureAwait(false); }
-            catch (Exception cancel) when (cancel is HttpRequestException or InvalidDataException or IOException)
+            // holder's next renewal is fenced and stops its commands. Bounded:
+            // an authority that lost its host must not hang this cleanup forever.
+            try
+            {
+                using var grace = new CancellationTokenSource(CancelGrace);
+                await gates.CancelAsync(status.Subject.SubjectId, grace.Token).ConfigureAwait(false);
+            }
+            catch (Exception cancel) when (cancel is HttpRequestException or InvalidDataException
+                or IOException or OperationCanceledException)
             {
                 SilentCatch.Warn(cancel, "ClaimedGateTransport: cancel claimed gate subject");
             }

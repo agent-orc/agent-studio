@@ -792,8 +792,7 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
         var userId = principal.User.Id;
         lock (_gate)
         {
-            var state = StateLocked();
-            user = state.Users.FirstOrDefault(x => x.Id == userId && !x.Disabled)
+            user = FindActiveSession(userId, principal.Session.Id)?.User
                 ?? throw new SecurityOperationException(401, "authentication-required", "Sign in again.");
             if (_passwordChangeAttempts.TryGetValue(userId, out var attempt) && attempt.LockedUntil > Now)
                 throw new SecurityOperationException(429, "password-change-throttled", "Too many failed attempts. Try again later.");
@@ -807,9 +806,9 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             var newHash = matches ? _hashPassword(request.NewPassword ?? string.Empty) : null;
             lock (_gate)
             {
-                var state = StateLocked();
-                var current = state.Users.FirstOrDefault(x => x.Id == userId && !x.Disabled);
-                if (!ReferenceEquals(current, user))
+                var active = FindActiveSession(userId, principal.Session.Id)
+                    ?? throw new SecurityOperationException(401, "authentication-required", "Sign in again.");
+                if (!ReferenceEquals(active.User, user))
                     throw new SecurityOperationException(409, "password-changed", "Password changed. Sign in again.");
                 if (!matches)
                 {
@@ -819,6 +818,7 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
                     throw new SecurityOperationException(400, "current-password-invalid", "Current password is incorrect.");
                 }
                 _passwordChangeAttempts.Remove(userId);
+                var state = StateLocked();
                 var updated = user with
                 {
                     PasswordHash = newHash!,

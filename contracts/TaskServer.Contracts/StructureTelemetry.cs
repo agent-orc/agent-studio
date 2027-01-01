@@ -23,7 +23,58 @@ public sealed record WorkPlacementModesDto(string? DynamicPlacementMode, string?
 }
 
 public sealed record HostBlockDevice(string Device, long? SizeBytes, string? RaidLevel, IReadOnlyList<string> Members,
-    IReadOnlyList<HostFilesystemUsageDto> Filesystems);
+    IReadOnlyList<HostFilesystemUsageDto> Filesystems)
+{
+    // A partition may be mounted outside the installation paths sampled for usage.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Mounted { get; init; }
+}
+
+/// <summary>Storage visible to a runner, also applied to readings from older collectors.</summary>
+public static class HostStorage
+{
+    public static bool IsDataDevice(HostBlockDevice disk)
+    {
+        // Older reports have the kernel name and size but no major number or mount table.
+        if (Numbered(disk.Device, "ram") || Numbered(disk.Device, "zram") || Numbered(disk.Device, "loop"))
+            return false;
+        // A Kata guest can boot from a small, unmounted virtio image. Keep even a
+        // small disk when it has a mount, a sampled filesystem or array members.
+        return disk.Mounted == true || disk.Filesystems.Count > 0 || disk.Members.Count > 0
+            || disk.Device != "vda"
+            || disk.SizeBytes is not (> 0 and <= 128 * 1024 * 1024);
+    }
+
+    private static bool Numbered(string name, string prefix) =>
+        name.StartsWith(prefix, StringComparison.Ordinal) && name.Length > prefix.Length
+        && !name.AsSpan(prefix.Length).ContainsAnyExceptInRange('0', '9');
+
+    // Both paths come from the Linux guest, regardless of the server's operating system.
+    public static bool ContainsPath(string mount, string path) =>
+        !string.IsNullOrEmpty(mount) && !string.IsNullOrEmpty(path) && path.StartsWith(mount, StringComparison.Ordinal)
+        && (path.Length == mount.Length || mount.EndsWith('/') || path[mount.Length] == '/');
+
+    public static HostBlockDevice? WorkFilesystem(IEnumerable<HostFilesystemUsageDto>? mounts)
+    {
+        var work = mounts?.FirstOrDefault(m => m.Purpose == "runner work" && m.TotalBytes > 0);
+        return work is null ? null : new("Runner work", work.TotalBytes, null, [], [work]) { Mounted = true };
+    }
+
+    public static HostBlockDevice? WorkFilesystem(IEnumerable<HostBlockDevice> devices,
+        IReadOnlyList<HostFilesystemUsageDto>? mounts)
+    {
+        if (WorkFilesystem(mounts) is not { } work) return null;
+        // A legacy disk can back several mounts even when only one path was sampled.
+        // Only an explicit unmounted reading rules it out as backing storage.
+        var path = work.Filesystems[0].Path;
+        foreach (var disk in devices.Where(IsDataDevice))
+        {
+            if (disk.Mounted != false || disk.Filesystems.Any(m => ContainsPath(m.Path, path))) return null;
+        }
+        return work;
+    }
+}
+
 public sealed record CgroupReading(long? CpuUsageMicroseconds, long? MemoryBytes, double? CpuCoresUsed = null);
 public sealed record HostWorkerReading(string? CardKey, CgroupReading? Resources);
 public sealed record HostUnitReading(string Unit, CgroupReading Resources);
