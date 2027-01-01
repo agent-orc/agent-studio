@@ -37,9 +37,11 @@ public static class RoundRunMemberStates
 
 public sealed record RoundRunRequest(string? Scope, IReadOnlyList<string>? InstanceIds = null, bool? AllowOverLimit = null);
 
-public sealed record RoundMemberBudget(string InstanceId, string RoleId, long TokensLeft);
+public record RoundMemberBudget(string InstanceId, string RoleId, long TokensLeft);
+public sealed record RoundMemberEstimate(string InstanceId, string RoleId, long TokensLeft, long EstimatedTokens)
+    : RoundMemberBudget(InstanceId, RoleId, TokensLeft);
 public sealed record RoundRunPlan(IReadOnlyList<string> InstanceIds, long EstimatedTokens, long TokensLeft,
-    IReadOnlyList<RoundMemberBudget> MemberBudgets, bool RequiresConfirmation);
+    IReadOnlyList<RoundMemberEstimate> MemberBudgets, bool RequiresConfirmation);
 
 /// <summary>Who started a run: <c>schedule</c> or <c>person</c>.</summary>
 public sealed record RoundStartedBy(string Kind, string Name)

@@ -22,18 +22,24 @@
             </button>
           }
           @if (plan) {
-            <small class="choice__cost">About {{ plan.estimate.toLocaleString('en-US') }} tokens each</small>
-            <span class="balances" [id]="'round-balances-' + choice.scope">
-              <span class="balances__heading">Weekly tokens left</span>
-              @for (member of choice.balances; track member.id) {
-                <span class="balance" [attr.data-testid]="'round-run-balance-' + choice.scope + '-' + member.id" [class.low]="member.missing">
-                  <span>{{ member.name }}@if (member.missing) { needs {{ member.missing }} more}</span>
-                  <span>{{ member.left }}</span>
-                </span>
-              }
-            </span>
+            <small class="choice__cost">About {{ (plan.each ?? plan.total).toLocaleString('en-US') }} tokens {{ plan.each === null ? 'in total' : 'each' }}</small>
+            <table class="balances" [id]="'round-balances-' + choice.scope">
+              <thead>
+                <tr><th scope="col">Member</th><th scope="col">Estimate</th><th scope="col">Left this week</th></tr>
+              </thead>
+              <tbody>
+                @for (member of choice.balances; track member.id) {
+                  <tr [attr.data-testid]="'round-run-balance-' + choice.scope + '-' + member.id" [class.low]="member.missing">
+                    <th scope="row">{{ member.name }}@if (member.missing) { needs {{ member.missing }} more}</th>
+                    <td>{{ member.estimate }}</td>
+                    <td>{{ member.left }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
             @if (plan.overLimit) {
               <button type="button" class="btn" [attr.data-testid]="'round-run-confirm-' + choice.scope" [disabled]="!!starting()"
+                      [attr.aria-describedby]="'round-balances-' + choice.scope"
                       [appPendingButton]="starting() === choice.scope" pendingLabel="Starting" (click)="start(plan)">
                 Exceed weekly budget once for {{ choice.scope === 'changed' ? 'new figures' : 'all six' }}
               </button>

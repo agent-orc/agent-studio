@@ -41,9 +41,9 @@ export class RoundRunComponent {
       const seat = this.seats().find(candidate => candidate.role.id === row.roleId);
       const member = seat && ready(seat.member);
       const name = member?.id === row.instanceId ? member.name : seat?.role.title ?? row.roleId;
-      const shortfall = entry.estimate - row.tokensLeft;
+      const shortfall = row.estimatedTokens - row.tokensLeft;
       return {
-        id: row.instanceId, name, left: row.tokensLeft.toLocaleString('en-US'),
+        id: row.instanceId, name, estimate: row.estimatedTokens.toLocaleString('en-US'), left: row.tokensLeft.toLocaleString('en-US'),
         missing: shortfall > 0 ? shortfall.toLocaleString('en-US') : null,
       };
     }) : [];

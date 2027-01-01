@@ -2,13 +2,16 @@ import type { RoundMemberBudget } from '../../../../models/morning-round-setting
 
 export type RoundScope = 'changed' | 'all';
 
+/** Older plans used the same estimate for every writer. */
+type PlannedMember = RoundMemberBudget & { readonly estimatedTokens?: number };
+
 /** The answer of `POST /api/projects/{p}/morning-round/runs/plan`. */
 export interface RoundPlan {
   readonly instanceIds: readonly string[];
   readonly estimatedTokens: number;
   readonly tokensLeft: number;
   readonly requiresConfirmation: boolean;
-  readonly memberBudgets: readonly RoundMemberBudget[];
+  readonly memberBudgets: readonly PlannedMember[];
 }
 
 /** What the server made of a plan or a start. */
@@ -38,17 +41,20 @@ export function refusalOf(body: unknown): RoundOutcome<never> {
 export interface RoundChoice {
   readonly scope: RoundScope;
   readonly overLimit: boolean;
-  /** Expected tokens per writer, including a possible objection. */
-  readonly estimate: number;
-  readonly balances: readonly RoundMemberBudget[];
+  readonly total: number;
+  readonly each: number | null;
+  readonly balances: readonly Required<PlannedMember>[];
   /** Ids of the members that would write. */
   readonly instanceIds: readonly string[];
 }
 
 export function choiceOf(scope: RoundScope, plan: RoundPlan): RoundChoice {
   const count = plan.memberBudgets.length;
+  const average = count ? plan.estimatedTokens / count : 0;
+  const balances = plan.memberBudgets.map(row => ({ ...row, estimatedTokens: row.estimatedTokens ?? average }));
+  const uniform = balances.every(row => row.estimatedTokens === average);
   return {
-    scope, overLimit: plan.requiresConfirmation, instanceIds: plan.instanceIds, balances: plan.memberBudgets,
-    estimate: count ? plan.estimatedTokens / count : 0,
+    scope, overLimit: plan.requiresConfirmation, instanceIds: plan.instanceIds, balances,
+    total: plan.estimatedTokens, each: uniform ? average : null,
   };
 }

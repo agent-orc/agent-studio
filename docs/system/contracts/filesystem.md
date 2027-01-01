@@ -494,11 +494,15 @@ member keeps its own objection until it is asked again.
 `memberBudgets` lists `{instanceId, roleId, tokensLeft}` for each staffed member in
 settings and each selected member in a plan. The balance uses the member's saved weekly
 allowance minus this week's usage, floored at zero. The plan's `tokensLeft`
-sums those balances. `estimatedTokens` includes 13,500 per report plus 3,500 per
-author when the chief of staff participates and at least two members would have
-reports today. A report already on file from another current member counts.
-`requiresConfirmation` is true if
-any individual balance falls short, even when the sum covers the run. These
+sums those balances. In a plan and an `over-limit` response, each selected member's
+`memberBudgets` entry also includes `estimatedTokens`. A report needs 13,500 tokens.
+When the chief of staff participates and at least two members would have reports
+today, each selected author needs another 3,500 for a possible objection. A report
+already on file from another current member counts. When objections are possible,
+the selected quality lead also needs 3,500 for a second look if nobody objects,
+for a total of 20,500. The plan's `estimatedTokens` sums the individual estimates.
+`requiresConfirmation` is true if any individual balance falls short, even when
+the sum covers the run. These
 fields replace `tokenLimit` and `tokensUsedToday` in clients that displayed them.
 
 The week starts on Monday at 00:00 UTC. A manual start rechecks the balances.

@@ -7,7 +7,8 @@ describe('the choices of "Run again"', () => {
       instanceIds: ['I1', 'I2'], estimatedTokens: 27_000, tokensLeft: 52_000, requiresConfirmation: true,
       memberBudgets: [{ instanceId: 'I1', roleId: 'review-lead', tokensLeft: 2_000 }, { instanceId: 'I2', roleId: 'quality-lead', tokensLeft: 50_000 }],
     };
-    expect(choiceOf('all', plan)).toMatchObject({ overLimit: true, balances: plan.memberBudgets, estimate: 13_500 });
+    expect(choiceOf('all', plan)).toMatchObject({ overLimit: true, balances: plan.memberBudgets, each: 13_500 });
+    expect(choiceOf('all', plan).balances.map(row => row.estimatedTokens)).toEqual([13_500, 13_500]);
     expect(choiceOf('changed', { ...plan, requiresConfirmation: false }).overLimit).toBe(false);
   });
 });

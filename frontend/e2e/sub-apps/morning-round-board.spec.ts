@@ -52,6 +52,7 @@ function speech(state: RoundSpeech['state'] = 'ready', silent: readonly number[]
   }]) };
 }
 const budgets = TEAM.map((person, i) => ({ instanceId: `TMI-${i + 1}`, roleId: person.role, tokensLeft: i === 1 ? 5000 : 64_000 }));
+const allMembers = budgets.map(row => ({ ...row, estimatedTokens: row.roleId === 'quality-lead' ? 20_500 : 17_000 }));
 const settings = { enabled: true, days: 'working', start: '07:00', memberBudgets: budgets, nextRunUtc: '2026-12-29T06:00:00Z' };
 
 function run(states: readonly RunState[], finishedAtUtc: string | null = null) {
@@ -77,7 +78,10 @@ async function mockBoard(page: Page, change: Partial<Server> = {}): Promise<Serv
     day: { date: TODAY, members: TEAM.map((_, index) => written(index)) }, runs: [],
     plans: {
       changed: { status: 200, body: { instanceIds: ['TMI-5', 'TMI-6'], estimatedTokens: 27_000, tokensLeft: 128_000, memberBudgets: budgets.slice(4), requiresConfirmation: false } },
-      all: { status: 200, body: { instanceIds: TEAM.map((_, index) => `TMI-${index + 1}`), estimatedTokens: 102_000, tokensLeft: 325_000, memberBudgets: budgets, requiresConfirmation: true } },
+      all: { status: 200, body: {
+        instanceIds: budgets.map(row => row.instanceId), estimatedTokens: 105_500, tokensLeft: 325_000, requiresConfirmation: true,
+        memberBudgets: allMembers,
+      } },
     },
     start: { status: 202, body: { runId: 'RUN-2' } }, started: [], speech: speech(), sound: 20, ...change,
   };
@@ -430,7 +434,7 @@ test.describe('"Run again"', () => {
     await page.getByTestId('round-run').click();
     await expect(page.getByTestId('round-run-none-changed')).toHaveText('No figures changed since the last reports.');
     const all = page.getByTestId('round-run-all');
-    await expect(all).toContainText('About 17,000 tokens each');
+    await expect(all).toContainText('About 105,500 tokens in total');
     await expect(page.getByTestId('round-run-confirm-all')).toHaveAccessibleName('Exceed weekly budget once for all six');
     await expect(all).toContainText('Casey needs 12,000 more');
     await expect(all).toContainText('5,000');
@@ -440,6 +444,29 @@ test.describe('"Run again"', () => {
     await expect(page.getByTestId('round-run')).toHaveText('Running');
     expect(server.started).toEqual([{ scope: 'members', instanceIds: budgets.map(row => row.instanceId), allowOverLimit: true }]);
   });
+
+  for (const theme of ['light', 'dark'] as const) {
+    test(`the quality lead needs confirmation for the possible second look in ${theme}`, async ({ page }) => {
+      await mockRound(page);
+      const server = await mockBoard(page);
+      const members = allMembers.map(row => ({ ...row, tokensLeft: row.roleId === 'quality-lead' ? 17_000 : 64_000 }));
+      server.plans.changed = { status: 409, body: { errorCode: 'nothing-to-run', error: 'Nothing changed.' } };
+      server.plans.all = { status: 200, body: {
+        instanceIds: members.map(row => row.instanceId), estimatedTokens: 105_500, tokensLeft: 337_000,
+        memberBudgets: members, requiresConfirmation: true,
+      } };
+      await setTheme(page, theme);
+      await openRound(page);
+      await page.getByTestId('round-run').click();
+      const quality = page.getByTestId('round-run-balance-all-TMI-4');
+      await expect(quality.getByRole('cell')).toHaveText(['20,500', '17,000']);
+      await expect(quality).toContainText('Jordan needs 3,500 more');
+      await expect(page.getByTestId('round-run-all')).not.toContainText('Casey needs');
+      await expect(page.getByTestId('round-run-confirm-all')).toHaveAccessibleDescription(/Jordan needs 3,500 more/);
+      expect(server.started).toEqual([]);
+      await capture(page, `after-1440-${theme}`);
+    });
+  }
 
   test('a limit reached meanwhile asks again, and a refusal stands beside the button', async ({ page }) => {
     await mockRound(page);

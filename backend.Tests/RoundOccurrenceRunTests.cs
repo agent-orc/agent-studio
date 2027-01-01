@@ -279,6 +279,10 @@ public sealed class RoundOccurrenceRunTests : TeamMemberEndpointsTests
         var request = new { scope = "members", instanceIds = new[] { round.Member("chief-of-staff") } };
         var plan = await ReadOk(round.Owner.PostAsJsonAsync(round.Url + "/runs/plan", request));
         Assert.Equal(17_000L, plan.GetProperty("estimatedTokens").GetInt64());
+        var all = await ReadOk(round.Owner.PostAsJsonAsync(round.Url + "/runs/plan", new { scope = "all" }));
+        Assert.Equal(37_500L, all.GetProperty("estimatedTokens").GetInt64());
+        var quality = all.GetProperty("memberBudgets").EnumerateArray().Single(row => row.GetProperty("roleId").GetString() == "quality-lead");
+        Assert.Equal(20_500L, quality.GetProperty("estimatedTokens").GetInt64());
     }
 
     [Fact]

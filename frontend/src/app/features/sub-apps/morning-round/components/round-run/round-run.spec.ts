@@ -43,6 +43,23 @@ describe('RoundRunComponent', () => {
     return { fixture, element, press, project, start };
   }
 
+  it('shows the individual estimate and describes the shortfall before confirming a mixed plan', async () => {
+    const { element, press, start } = render({
+      instanceIds: ['m1', 'm2'], estimatedTokens: 37_500, tokensLeft: 52_000, requiresConfirmation: true,
+      memberBudgets: [
+        { instanceId: 'm1', roleId: 'chief-of-staff', tokensLeft: 35_000, estimatedTokens: 17_000 },
+        { instanceId: 'm2', roleId: 'quality-lead', tokensLeft: 17_000, estimatedTokens: 20_500 },
+      ],
+    });
+    await press('');
+    const balance = element('-balance-all-m2');
+    expect(element('-all').textContent).toContain('About 37,500 tokens in total');
+    expect(balance.textContent).toContain('needs 3,500 more');
+    expect(Array.from(balance.querySelectorAll('td'), cell => cell.textContent)).toEqual(['20,500', '17,000']);
+    expect(element('-confirm-all').getAttribute('aria-describedby')).toBe(balance.closest('table')?.id);
+    expect(start).not.toHaveBeenCalled();
+  });
+
   it('updates the balance in place after a refusal and confirms only the names shown', async () => {
     const { element, press, start } = render();
     await press('');

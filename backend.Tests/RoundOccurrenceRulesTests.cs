@@ -185,17 +185,28 @@ public sealed class RoundOccurrenceRulesTests
         Assert.Equal(confirm, plan.RequiresConfirmation);
     }
 
+    [Theory]
+    [InlineData(17_000, true)]
+    [InlineData(20_499, true)]
+    [InlineData(20_500, false)]
+    public void Only_the_quality_lead_needs_tokens_for_a_second_look_when_objections_are_possible(long left, bool confirm)
+    {
+        var quality = new RoundMemberBudget("q", RoundTeam.QualityLead, left);
+        var chief = new RoundMemberBudget("c", RoundTeam.ChiefOfStaff, 17_000);
+        var plan = RoundRunPolicy.Plan([chief, quality]);
+        Assert.Equal(confirm, plan.RequiresConfirmation);
+        Assert.Equal(37_500, plan.EstimatedTokens);
+        Assert.Equal([17_000L, 20_500L], plan.MemberBudgets.Select(member => member.EstimatedTokens));
+        Assert.Equal(17_000 + left, plan.TokensLeft);
+    }
+
     [Fact]
-    public void A_run_with_the_chief_of_staff_is_expected_to_ask_for_objections()
+    public void The_quality_lead_without_the_chief_needs_only_a_report()
     {
         var quality = new RoundMemberBudget("q", RoundTeam.QualityLead, 13_500);
-        var chief = new RoundMemberBudget("c", RoundTeam.ChiefOfStaff, 500_000);
-        Assert.False(RoundRunPolicy.Plan([quality]).RequiresConfirmation);
-        var plan = RoundRunPolicy.Plan([chief, quality]);
-        Assert.True(plan.RequiresConfirmation);
-        Assert.Equal(34_000, plan.EstimatedTokens);
-        Assert.Equal(513_500, plan.TokensLeft);
-        Assert.False(RoundRunPolicy.Plan([chief, quality with { TokensLeft = 17_000 }]).RequiresConfirmation);
+        var plan = RoundRunPolicy.Plan([quality]);
+        Assert.False(plan.RequiresConfirmation);
+        Assert.Equal(13_500, plan.EstimatedTokens);
     }
 
     private static StoredRoundRun Texts() => Run() with { Members = Run().Members.Select(member => member with { State = RoundRunMemberStates.Written }).ToArray() };

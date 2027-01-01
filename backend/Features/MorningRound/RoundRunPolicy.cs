@@ -160,13 +160,18 @@ internal static class RoundRunPolicy
         => last is null || current.Count != last.Values.Count
             || current.Any(entry => !last.Values.TryGetValue(entry.Key, out var before) || before != entry.Value);
 
-    /// <summary>An objection needs the chief of staff in the run and another author that day.</summary>
+    /// <summary>When objections are possible, the quality lead may also need a second look if nobody objects.</summary>
     internal static RoundRunPlan Plan(IReadOnlyList<RoundMemberBudget> members, bool hasOtherAuthor = false)
     {
-        var perMember = RoundOccurrence.SessionTokens;
-        if ((members.Count >= 2 || hasOtherAuthor) && members.Any(member => member.RoleId == RoundTeam.ChiefOfStaff))
-            perMember += RoundOccurrence.ObjectionTokens;
-        return new(members.Select(member => member.InstanceId).ToArray(), members.Count * perMember,
-            members.Sum(member => member.TokensLeft), members, members.Any(member => member.TokensLeft < perMember));
+        var objections = (members.Count >= 2 || hasOtherAuthor) && members.Any(member => member.RoleId == RoundTeam.ChiefOfStaff);
+        var budgets = members.Select(member =>
+        {
+            var estimate = RoundOccurrence.SessionTokens;
+            if (objections) estimate += RoundOccurrence.ObjectionTokens;
+            if (objections && member.RoleId == RoundTeam.QualityLead) estimate += RoundOccurrence.ObjectionTokens;
+            return new RoundMemberEstimate(member.InstanceId, member.RoleId, member.TokensLeft, estimate);
+        }).ToArray();
+        return new(budgets.Select(member => member.InstanceId).ToArray(), budgets.Sum(member => member.EstimatedTokens),
+            budgets.Sum(member => member.TokensLeft), budgets, budgets.Any(member => member.TokensLeft < member.EstimatedTokens));
     }
 }
