@@ -2001,6 +2001,10 @@ It is written only by review executors under a live lease. A successor, a
 review on another host, or a review of another commit with the same tree reuses
 green results of identical commands and runs the rest
 ([contract](../contracts/review-plane.md#verification-receipts-agt-4753)).
+A pending test also reruns the preceding builds it needs, in plan order.
+The worker uses the verification kind and the plan's dependency marks. A
+self-building `dotnet test` can reuse the build, and a fully green plan still
+skips every tool step. The grade identifies each replayed build as executed.
 Agent aspects always run again. The per-host `.verify-cache` store is gone.
 Workspace retention still removes old directories of it. Dependency
 preparation keeps its separate cache contract, and is skipped only when every
@@ -2008,6 +2012,9 @@ pending tool step is reused. The report then carries no preparation evidence
 and may still end as `Pass`
 ([rule](../contracts/review-plane.md#verification-receipts-agt-4753)).
 Reattachment within the same live attempt keeps its checkpoint.
+When a linked infrastructure retry escalates with a different cause, the
+card reason names the first failure and its summary before the retry failure.
+The latest failure still determines the escalation category and operator options.
 
 Before that per-card retry runs, the fleet-wide cause breaker
 (`backend/Features/Runner/CauseBreaker/`, AGT-W57) counts the failure by its
@@ -2856,9 +2863,11 @@ or a chained command keeps the full clean repeat. A successful class subset
 that does not report every previously failed test triggers a full repeat; a
 green exit without those tests is not flake proof. The original full-suite
 failure remains in the review evidence and the baseline comparison still
-determines attribution. For a planned `--no-build` test, fresh baseline
-worktrees and clean-repeat clones replay the preceding frozen build after
-dependency preparation so the test assembly exists.
+determines attribution. Fresh baseline worktrees, clean repeats and target merges run
+the same prerequisite builds as the candidate after dependency preparation.
+This includes tests that consume a bundle from an earlier build and
+`dotnet test --no-build`. A failed merge-base prerequisite names the build
+step and stops the comparison before the suite starts.
 A green clean repeat must show that the failed tests ran (AGT-3650). `dotnet
 test` names a passed test only at normal console verbosity, so the repeat adds
 `--logger "console;verbosity=normal"` unless the command already chose a
@@ -3153,8 +3162,8 @@ park deadlines. The fact clears when the retries start or their schedules end.
   `task-server.Tests/RemoteReviewAuthorityTests.cs`: a lint gate red on the merge
   base settles as `IntegrationBranchDefect`; red only on the delivery still
   settles as `ProductFailure`.
-- Isolated baseline worktrees and clean-repeat clones replay the frozen build
-  before a `--no-build` test. A compiler error is recorded under the build
+- Isolated baseline worktrees and clean-repeat clones replay each prerequisite
+  build before the test. A compiler error is recorded under the build
   step with its output. A red baseline build blocks the dependent test's
   comparison and retains `IntegrationBranchDefect`; a red clean-repeat build
   preserves the build fingerprint, so a delivery compile error remains

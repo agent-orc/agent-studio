@@ -152,8 +152,8 @@ public sealed class ReviewTargetedRerunPolicyTests
             ["-lc", "dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build"]);
         var plan = new ReviewPlanDto([build, test], ["build-tests"]);
 
-        Assert.Same(build, ReviewTargetedRerunPolicy.PrecedingBuild(plan, test));
-        Assert.Null(ReviewTargetedRerunPolicy.PrecedingBuild(
+        Assert.Same(build, Assert.Single(ReviewToolStepDependencies.PrerequisiteBuilds(plan, test)));
+        Assert.Empty(ReviewToolStepDependencies.PrerequisiteBuilds(
             new ReviewPlanDto([test], ["build-tests"]), test));
     }
 }

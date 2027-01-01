@@ -3302,18 +3302,16 @@ public sealed partial class RemoteReviewWorkspace
                 ["rev-parse", "HEAD^{tree}"],
                 environment,
                 ct);
-            var isolatedBuild = await BuildBeforeNoBuildAsync(
-                command, baselinePath, environment, "BaselineUnavailable", ct);
+            var isolatedBuild = await RunPrerequisiteBuildsAsync(
+                command, baselinePath, environment, "BaselineUnavailable",
+                baselineHead, baselineTree, workspaceRole, baselineSha, "verification", commands, artifacts, ct);
             if (isolatedBuild is { Execution.Process.Success: false })
             {
-                await AddIsolatedBuildEvidenceAsync(
-                    isolatedBuild, baselineHead, baselineTree, workspaceRole,
-                    baselineSha, "verification", commands, artifacts, ct);
                 var unavailable = BaselineUnavailable(
                     $"Isolated baseline build '{isolatedBuild.Build.StepId}' exited " +
                     $"{isolatedBuild.Execution.Process.ExitCode}; test step '{command.StepId}' could not run.",
                     baselineSha,
-                    command);
+                    isolatedBuild.Build);
                 throw await InfrastructureFailureAsync(
                     unavailable.Classification, unavailable.Message, commands, artifacts, ct);
             }
@@ -3485,15 +3483,11 @@ public sealed partial class RemoteReviewWorkspace
                 path, role, _subject.ExpectedResultSha, environment,
                 commands, artifacts, ct, restoreCache: false);
             var (head, tree) = await ReadSourceAsync();
-            var isolatedBuild = await BuildBeforeNoBuildAsync(
-                plannedCommand, path, environment, "CleanRepeatUnavailable", ct);
+            var isolatedBuild = await RunPrerequisiteBuildsAsync(
+                plannedCommand, path, environment, "CleanRepeatUnavailable",
+                head, tree, role, _baselineSha, "clean-repeat", commands, artifacts, ct);
             if (isolatedBuild is { Execution.Process.Success: false })
             {
-                if (!commands.Any(item => item.StepId == isolatedBuild.Build.StepId
-                    && item.Phase == "clean-repeat" && item.WorkspaceRole == role))
-                    await AddIsolatedBuildEvidenceAsync(
-                        isolatedBuild, head, tree, role, _baselineSha,
-                        "clean-repeat", commands, artifacts, ct);
                 return isolatedBuild.Execution;
             }
             if (afterUnreadableBaseline)
@@ -3870,13 +3864,12 @@ public sealed partial class RemoteReviewWorkspace
             var tree = await GitValueAtAsync(path, ["write-tree"], environment, ct);
             environment = BaselineProcessEnvironment(HashText(path), await DeclarationAtAsync(tree, ct, path));
             await ExecutePreparationAsync(path, role, target, environment, commands, artifacts, ct, restoreCache: false);
-            var isolatedBuild = await BuildBeforeNoBuildAsync(command, path, environment, "TargetMergeMeasurementIncomplete", ct);
+            var isolatedBuild = await RunPrerequisiteBuildsAsync(command, path, environment, "TargetMergeMeasurementIncomplete",
+                _subject.ExpectedResultSha, tree, role, target, "target-merge", commands, artifacts, ct);
             if (isolatedBuild is { Execution.Process.Success: false })
             {
-                await AddIsolatedBuildEvidenceAsync(isolatedBuild, _subject.ExpectedResultSha, tree,
-                    role, target, "target-merge", commands, artifacts, ct);
                 throw await InfrastructureFailureAsync("TargetMergeMeasurementIncomplete",
-                    $"Prerequisite build for {command.StepId} failed on the target merge {target}.", commands, artifacts, ct);
+                    $"Prerequisite build '{isolatedBuild.Build.StepId}' for {command.StepId} failed on the target merge {target}.", commands, artifacts, ct);
             }
             var execution = await RunCommandAsync(command, path, ct, environment);
             commands.Add(await AddCommandEvidenceAsync(command.StepId, command.Aspect, command.FileName, command.Arguments,
@@ -3927,13 +3920,11 @@ public sealed partial class RemoteReviewWorkspace
                 path, role, baselineSha, environment, commands, artifacts, ct, restoreCache: false);
             var head = await GitValueAtAsync(path, ["rev-parse", "HEAD"], environment, ct);
             var tree = await GitValueAtAsync(path, ["rev-parse", "HEAD^{tree}"], environment, ct);
-            var isolatedBuild = await BuildBeforeNoBuildAsync(
-                command, path, environment, "BaselineUnavailable", ct);
+            var isolatedBuild = await RunPrerequisiteBuildsAsync(
+                command, path, environment, "BaselineUnavailable",
+                head, tree, role, baselineSha, ReviewCachedBaselinePolicy.Phase, commands, artifacts, ct);
             if (isolatedBuild is { Execution.Process.Success: false })
             {
-                await AddIsolatedBuildEvidenceAsync(
-                    isolatedBuild, head, tree, role, baselineSha,
-                    ReviewCachedBaselinePolicy.Phase, commands, artifacts, ct);
                 return (isolatedBuild.Execution, true);
             }
             var execution = await RunCommandAsync(command, path, ct, environment);
@@ -3982,46 +3973,46 @@ public sealed partial class RemoteReviewWorkspace
         return messages;
     }
 
-    private async Task<IsolatedBuildResult?> BuildBeforeNoBuildAsync(
-        ReviewCommandDto command,
-        string workspacePath,
-        CommandEnvironment environment,
-        string classification,
-        CancellationToken ct)
+    private async Task<IsolatedBuildResult?> RunPrerequisiteBuildsAsync(
+        ReviewCommandDto command, string workspacePath, CommandEnvironment environment,
+        string classification, string head, string tree, string workspaceRole,
+        string? baselineSha, string phase,
+        ICollection<ReviewCommandEvidenceDto> commands,
+        ICollection<ReviewArtifactEvidenceDto> artifacts, CancellationToken ct)
     {
-        if (!command.Arguments.Any(argument => argument.Contains("--no-build", StringComparison.Ordinal)))
-            return null;
-        var build = ReviewTargetedRerunPolicy.PrecedingBuild(_subject.Plan, command);
-        if (build is null)
+        var builds = ReviewToolStepDependencies.PrerequisiteBuilds(_subject.Plan, command);
+        if (builds.Count == 0 && command.DependsOn is not { Count: 0 }
+            && ReviewToolStepDependencies.RequiresExternalBuild(command))
             throw new ReviewInfrastructureException(classification,
                 $"Isolated test '{command.StepId}' needs a build before --no-build, but the plan has no preceding build step.");
-        var execution = await RunCommandAsync(build, workspacePath, ct, environment);
-        if (MissingToolchain(execution.Process)
-            || TmpMountTornDownDuringBuild(execution.Process)
-            || execution.Signal is not null || execution.Process.ExitCode < 0)
-            throw new ReviewInfrastructureException(classification,
-                $"Isolated test build '{build.StepId}' could not complete: exit={execution.Process.ExitCode}; signal={execution.Signal ?? "none"}.");
-        _log($"review isolated test build step={build.StepId} for test={command.StepId} exit={execution.Process.ExitCode}");
-        return new IsolatedBuildResult(build, execution);
+
+        IsolatedBuildResult? last = null;
+        foreach (var build in builds)
+        {
+            var execution = await RunCommandAsync(build, workspacePath, ct, environment);
+            last = new IsolatedBuildResult(build, execution);
+            // Repeats can share a role. The report admits one record per role, phase and step.
+            if (!commands.Any(item => item.StepId == build.StepId && item.Phase == phase && item.WorkspaceRole == workspaceRole))
+                commands.Add(await AddCommandEvidenceAsync(
+                    build.StepId, build.Aspect, build.FileName, build.Arguments, head, tree, execution.Process,
+                    execution.StartedAt, execution.FinishedAt, execution.Signal, build.TimeoutSeconds,
+                    phase, workspaceRole, baselineSha, comparison: null, retryPerformed: phase == "clean-repeat",
+                    dependencyCacheHit: false, dependencyCache: null, artifacts, ct, build, envelope: execution.Envelope));
+            if (MissingToolchain(execution.Process)
+                || TmpMountTornDownDuringBuild(execution.Process)
+                || execution.Signal is not null || execution.Process.ExitCode < 0)
+                throw await InfrastructureFailureAsync(classification,
+                    $"Isolated build '{build.StepId}' for '{command.StepId}' in {workspaceRole} could not complete: " +
+                    $"exit={execution.Process.ExitCode}, signal={execution.Signal ?? "none"}.", commands, artifacts, ct);
+            _log($"review isolated build step={build.StepId} for test={command.StepId} exit={execution.Process.ExitCode}");
+            if (!execution.Process.Success) break;
+        }
+        return last;
     }
 
     private static bool IsBuildCommand(ReviewCommandDto command)
         => Path.GetFileName(command.FileName) == "dotnet" && command.Arguments.FirstOrDefault() == "build"
            || command.Arguments.Any(argument => argument.Contains("dotnet build", StringComparison.Ordinal));
-
-    private async Task AddIsolatedBuildEvidenceAsync(
-        IsolatedBuildResult build, string head, string tree, string workspaceRole,
-        string? baselineSha, string phase,
-        ICollection<ReviewCommandEvidenceDto> commands,
-        ICollection<ReviewArtifactEvidenceDto> artifacts, CancellationToken ct)
-        => commands.Add(await AddCommandEvidenceAsync(
-            build.Build.StepId, build.Build.Aspect, build.Build.FileName,
-            build.Build.Arguments, head, tree, build.Execution.Process,
-            build.Execution.StartedAt, build.Execution.FinishedAt,
-            build.Execution.Signal, build.Build.TimeoutSeconds, phase, workspaceRole,
-            baselineSha, comparison: null, retryPerformed: phase == "clean-repeat",
-            dependencyCacheHit: false, dependencyCache: null, artifacts, ct,
-            build.Build, envelope: build.Execution.Envelope));
 
     private async Task<DeliveryFailureDiagnosisResult> DiagnoseFailureAsync(
         ReviewCommandDto command,
@@ -5369,6 +5360,9 @@ public sealed partial class RemoteReviewWorkspace
         // The comparison mode decides what the cached baseline entry means
         // (failure names versus exit status only), so it belongs in the key.
         text.Append('\0').Append(command.BaselineMode);
+        // A pre-upgrade comparison may have measured the test without its outputs.
+        foreach (var build in ReviewToolStepDependencies.PrerequisiteBuilds(_subject.Plan, command))
+            text.Append("\0prerequisite=").Append(build.StepId).Append(':').Append(CommandHash(build, declared));
         return HashText(text.ToString());
     }
 
