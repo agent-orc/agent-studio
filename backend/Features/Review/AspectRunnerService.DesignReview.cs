@@ -46,6 +46,8 @@ public sealed partial class AspectRunnerService
         var rules = DesignReviewReferences.LoadSoftRules(repository).Rules.Where(rule => ids.Contains(rule.Id)).ToArray();
         if (rules.Length == 0) return verdict;
 
+        // A soft-rule waiver cannot resolve independent card-design findings.
+        if (LocalVisualScreenshotEvidence.ReadDesign(card.FolderPath) is not null) return verdict;
         var selected = LocalVisualScreenshotEvidence.Select(card.FolderPath, repository,
             _pipelineLog?.Read(card.FolderPath)?.StartedAt);
         var results = Path.Combine(card.FolderPath, "results");

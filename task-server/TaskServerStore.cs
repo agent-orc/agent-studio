@@ -114,6 +114,7 @@ public sealed partial class TaskServerStore
     private readonly TaskServerModelSelectionPoster? _selectionPoster;
     private readonly IModelRouteAdmission? _modelRouteAdmission;
     private readonly AgentStudio.Tokens.ITokenPricing? _reviewPricing;
+    private readonly CodexRunsPerSignInCache _codexRunsPerSignIn;
 
     public TaskServerStore(IOptions<TaskServerOptions> options, TimeProvider clock)
         : this(
@@ -143,7 +144,8 @@ public sealed partial class TaskServerStore
         TaskServerModelSelectionPoster? selectionPoster = null,
         IModelRouteAdmission? modelRouteAdmission = null,
         IOptionsMonitor<TaskServerOptions>? authorCheckOptions = null,
-        AgentStudio.Tokens.ITokenPricing? reviewPricing = null)
+        AgentStudio.Tokens.ITokenPricing? reviewPricing = null,
+        CodexRunsPerSignInCache? codexRunsPerSignIn = null)
     {
         _options = options.Value;
         _authorCheckOptions = authorCheckOptions;
@@ -155,6 +157,7 @@ public sealed partial class TaskServerStore
         _quotaVerdicts = workspaceQuota is null ? null : new WorkspaceQuotaVerdictCache(workspaceQuota, clock);
         _selectionPoster = selectionPoster;
         _modelRouteAdmission = modelRouteAdmission;
+        _codexRunsPerSignIn = codexRunsPerSignIn ?? new();
         _startedAt = UtcNow;
     }
 
@@ -1578,6 +1581,7 @@ public sealed partial class TaskServerStore
         else
             RequireWritable();
         ClaimResponse? response = null;
+        string hostId = request.RunnerId;
         var selectionReceipts = new List<object>();
         if (request.AvailableSlots > 0) await StartWorkspaceQuotaRefreshAsync(QuotaClaimKind.Coding, actorId, ct);
         await InWriteTransactionAsync(async (connection, transaction) =>
@@ -1598,6 +1602,7 @@ public sealed partial class TaskServerStore
                 ?? throw new InvalidOperationException(
                     $"Runtime capacity is missing for host '{capabilityRunner.HostId}'.");
             var advertisedCapacity = CapacityForRoleHost(runtimeCapacity, capabilityRunner.HostId);
+            hostId = capabilityRunner.HostId;
             var hostProjectPolicy = await ReadHostProjectPolicyAsync(
                 connection,
                 transaction,
@@ -2022,7 +2027,12 @@ public sealed partial class TaskServerStore
         if (_selectionPoster is not null)
             foreach (var receipt in selectionReceipts)
                 await _selectionPoster.PostAsync(receipt, CancellationToken.None);
-        return response!;
+        var codexPolicy = _codexRunsPerSignIn.ResolveForHost(hostId);
+        return response! with
+        {
+            CodexRunsPerSignIn = codexPolicy.Limit,
+            CodexRunsPerSignInPending = codexPolicy.Pending,
+        };
     }
 
     public async Task<LeaseResponse> RenewLeaseAsync(string runId, LeaseRenewRequest request, string actorId, CancellationToken ct)

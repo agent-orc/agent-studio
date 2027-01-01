@@ -12,6 +12,58 @@ namespace AgentStudio.Tests;
 public sealed partial class TeamMemberEndpointsSteeringTests
 {
     [Fact]
+    public async Task Fleet_diagnosis_delivers_the_selected_skill_and_keeps_its_input_allowance()
+    {
+        const string role = FleetOperatorPolicy.RoleId;
+        const string id = "studio/fleet-test";
+        const string instructions = "Compare the case evidence.";
+        var sidecar = new SkillSidecarV1(2, id, "1.0.0", "task-procedure", role, [role],
+            new([], [], [TeamMemberSessionKindSkills.Report]), []);
+        var package = new InstalledSkillPackage("studio-fleet-test", sidecar, instructions, instructions, null);
+        var catalogue = new TeamMemberCatalogue().Entries.Select(entry => entry.Descriptor.Id == role
+            ? entry.Descriptor with
+            {
+                Model = new("medium", "Light"),
+                Skills = [new RoleSkillDeclaration(sidecar.Kind, id, "^1.0.0")],
+            }
+            : entry.Descriptor);
+        using var factory = BuildFactory(configureServices: services =>
+        {
+            services.AddSingleton(new TeamMemberCatalogue(catalogue, fromPolicy: true));
+            services.AddSingleton(new WorkspaceSkillStore(_workspace, _clock, product: () => [package]));
+        });
+        var (workspace, activation, now) = await ActivateFleetAsync(factory);
+        var runner = FreeRunner(factory);
+        var project = RegisterAlpha(factory);
+        var services = factory.Services;
+        services.GetRequiredService<FleetDiagnosisGrounds>().Set(new(project, activation, "owner"),
+            [new("case:current", "operator-case", project.DisplayName, 100, "Unverified delivery.", true)
+                { Area = FleetOperatorPolicy.Acceptance }], _clock.GetUtcNow());
+        var scheduling = services.GetRequiredService<TeamMemberSchedulingService>();
+        var admitted = Assert.Single(scheduling.Sweep(workspace, now, null, [activation],
+            new Dictionary<string, IReadOnlyList<TeamMemberTrigger>>
+            {
+                [activation.TeamMemberId] = [new(now, FleetOperatorPolicy.DiagnosisTrigger, "case:current"),
+                    new(now, TeamMemberSchedulingService.ManualRunTrigger, "manual:fixture")],
+            }, _ => new("ok", true, [runner], true)));
+        Assert.Equal(TeamMemberSessionKindSkills.Report, TeamMemberSchedulingService.SessionKind(admitted));
+        var occurrences = services.GetRequiredService<TeamMemberOccurrenceService>();
+        var lease = await occurrences.ClaimAsync(new(runner, SkipRunnerInstance, FleetDiagnosisSupported: true,
+            RoutedProviderSupported: true), now, default);
+        var current = Assert.Single(scheduling.Receipts(workspace), row => row.Key == admitted.Key);
+        Assert.True(lease is not null, current.Reason ?? current.NoCalls.LastOrDefault()?.Reason);
+        var preface = "## Role skills\n\n" + instructions + "\n\n";
+        var allowance = TeamMemberLeaseProtocol.EstimateInputTokens(preface);
+        Assert.StartsWith(preface + "Diagnose the unresolved cases", lease.Prompt, StringComparison.Ordinal);
+        Assert.Equal(allowance, lease.SessionSkillInputTokens);
+        Assert.Equal(FleetOperatorPolicy.InputLimit(lease.Investigation) + allowance, lease.MaxInputTokens);
+        // The reply reaches schema validation even when the runner used the entire enlarged allowance.
+        Assert.Equal((false, "response-schema-invalid"), await occurrences.CompleteAsync(new(runner, workspace,
+            lease.Key, lease.ClaimToken, true, "[]", lease.MaxInputTokens, 20, lease.Model, UsageMetered: true),
+            now.AddSeconds(1), default));
+    }
+
+    [Fact]
     public async Task Required_skill_finding_survives_an_item_write_failure_and_session_completion()
     {
         _clock.Advance(TimeSpan.FromDays(14));

@@ -7,6 +7,70 @@ namespace AgentRunner.Tests;
 
 public sealed class VisualReviewScreenshotTests
 {
+    [Theory]
+    [InlineData(null)]
+    [InlineData("approved-6.png")]
+    public async Task Card_pictures_take_six_complete_pairs_in_brief_order_and_survive_worker_reload(string? invalid)
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"mockups-{Guid.NewGuid():N}");
+        try
+        {
+            var bytes = VisualScreenshotFixture.Png(1440, 900);
+            var fileNames = Enumerable.Range(1, 8).Reverse().Select(i => $"settings-{i}-after-1440-light.png")
+                .Concat(["a.png", "b.png", "c.png", "d.png"]).ToArray();
+            var images = Enumerable.Range(1, 8).Select(i =>
+                new DesignPicture($"settings-{i}", 1440, "light", $"attachments/approved-{i}.png")).ToArray();
+            var read = new List<string>();
+            var evidence = await VisualReviewScreenshotBundle.CaptureAsync(
+                fileNames.Select(file => Artifact(file, file, bytes)).ToArray(),
+                (item, _) => Task.FromResult<ArtifactContentDto?>(VisualScreenshotFixture.Content(item, bytes)),
+                root, default, new CardDesignReference("settings", images), (file, _) =>
+                {
+                    read.Add(file);
+                    return Task.FromResult(file == invalid ? Array.Empty<byte>() : bytes);
+                });
+
+            var comparison = VisualReviewScreenshotBundle.Comparison(root)!;
+            var expected = images.Where(image => image.FileName != invalid).Take(6).ToArray();
+            Assert.Equal(expected, comparison.Pairs.Select(pair => pair.Picture));
+            Assert.Equal(images.Take(invalid is null ? 6 : 7).Select(item => item.FileName), read);
+            Assert.Equal(12, Directory.GetFiles(Path.Combine(root, "visual-evidence"), "*.png").Length);
+            var prompt = VisualReviewScreenshotBundle.PromptSection(VisualReviewScreenshotBundle.LoadEvidence(root), root, root);
+            Assert.Contains("report every visible difference", prompt);
+            Assert.DoesNotContain("Increment 3 reference images", prompt);
+            Assert.Equal(invalid is null ? 2 : 1, comparison.Omitted.Count);
+            Assert.All(comparison.Omitted, name => Assert.Contains(name, prompt));
+            Assert.All(fileNames, name => Assert.Contains(name, evidence));
+            if (invalid is null) Assert.Empty(comparison.Concerns);
+            else Assert.Contains(invalid, Assert.Single(comparison.Concerns));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task An_unreadable_picture_and_wrong_theme_are_concerns_even_after_a_clean_model_verdict()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"mockups-{Guid.NewGuid():N}");
+        try
+        {
+            var bytes = VisualScreenshotFixture.Png(1440, 900);
+            var artifact = Artifact("one", "settings-after-1440-light.png", bytes);
+            await VisualReviewScreenshotBundle.CaptureAsync([artifact],
+                (item, _) => Task.FromResult<ArtifactContentDto?>(VisualScreenshotFixture.Content(item, bytes)),
+                root, default, new CardDesignReference("settings",
+                    [new("settings", 1440, "light", "attachments/bad.png"),
+                     new("settings", 1440, "dark", "attachments/good.png")]), (_, _) => Task.FromResult<byte[]>([1]));
+            var comparison = VisualReviewScreenshotBundle.Comparison(root)!;
+            var verdict = comparison.Enforce(new ReviewVerdictDto("visual-review", "pass", "clean", "OK"));
+            Assert.Equal("concerns", verdict.Status);
+            Assert.Contains("bad.png", verdict.Summary);
+            Assert.Contains("settings, 1440px, dark", verdict.Summary);
+            Assert.Empty(comparison.Pairs);
+            Assert.True(VisualReviewScreenshotBundle.HasReadableAfterScreenshot(root));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
     [Fact]
     public async Task Current_card_web_access_and_run_route_images_precede_their_baselines()
     {

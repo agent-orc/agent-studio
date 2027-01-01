@@ -78,6 +78,7 @@
 /api/cli/quota/changes/restore-requests	free	-	-	-
 /api/cli/quota/changes/{id:guid}	free	-	-	-
 /api/cli/quota/claude-parallel-limit	free	-	-	-
+/api/cli/quota/codex-runs-per-sign-in	free	-	-	-
 /api/cli/quota/history	free	-	-	-
 /api/cli/quota/model-routes	free	-	-	-
 /api/cli/quota/outlook	free	-	-	-
@@ -284,6 +285,7 @@
 /api/projects/{projectName}/checkout/status	reachable	gap	Registry and diagnostics	Repository facts from the Git fact store
 /api/projects/{projectName}/cli-context-modes	free	-	-	-
 /api/projects/{projectName}/cli-modes	free	-	-	-
+/api/projects/{projectName}/code-quality/coverage	free	-	-	-
 /api/projects/{projectName}/code-quality/dependencies	free	-	-	-
 /api/projects/{projectName}/code-quality/files	free	-	-	-
 /api/projects/{projectName}/code-quality/findings	free	-	-	-
@@ -473,6 +475,8 @@
 /api/projects/{project}/distribution/fit	free	-	-	-
 /api/projects/{project}/environments/{environment}/secrets/	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{project}/environments/{environment}/secrets/{name}	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
+/api/projects/{project}/impacted-tests/cards	free	-	-	-
+/api/projects/{project}/impacted-tests/cards/{cardKey}	free	-	-	-
 /api/projects/{project}/interventions	free	-	-	-
 /api/projects/{project}/operator-admission/route-change/requests/{id:guid}	free	-	-	-
 /api/projects/{project}/operator-admission/{family}/permits/{permit:guid}/capacity-trial	free	-	-	-
@@ -507,6 +511,7 @@
 /api/runner/artifacts/limits	free	-	-	-
 /api/runner/auto-review-parallelism-recommendation	free	-	-	-
 /api/runner/auto-review-queue	free	-	-	-
+/api/runner/code-quality/projects/{project}/coverage	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/runner/code-quality/projects/{project}/next	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/runner/coding-yield-recommendation	free	-	-	-
 /api/runner/global/orchestrator-session	free	-	-	-

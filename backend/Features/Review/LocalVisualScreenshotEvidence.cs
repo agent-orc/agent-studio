@@ -11,15 +11,20 @@ internal static class LocalVisualScreenshotEvidence
 {
     internal sealed record Selection(string[] Delivered, IReadOnlyList<DesignReviewReferences.ReferenceImage> References)
     {
+        public DesignComparison? Comparison { get; init; }
+        public List<CliOneShotImage> Mockups { get; init; } = [];
         public IReadOnlyList<string> Omitted { get; init; } = [];
     }
 
-    internal static Selection Select(string jobFolderPath, string? repositoryPath, DateTime? runStartedUtc = null)
+    internal static Selection Select(string jobFolderPath, string? repositoryPath, DateTime? runStartedUtc = null,
+        CardDesignReference? design = null)
     {
+        design ??= ReadDesign(jobFolderPath);
         var results = Path.Combine(jobFolderPath, "results");
         var directory = new DirectoryInfo(results);
-        if (!directory.Exists || directory.Attributes.HasFlag(FileAttributes.ReparsePoint)) return new([], []);
-        var files = directory.EnumerateFiles("*", new EnumerationOptions
+        var files = !directory.Exists || directory.Attributes.HasFlag(FileAttributes.ReparsePoint)
+            ? Enumerable.Empty<FileInfo>()
+            : directory.EnumerateFiles("*", new EnumerationOptions
             {
                 RecurseSubdirectories = true,
                 AttributesToSkip = FileAttributes.ReparsePoint,
@@ -29,19 +34,68 @@ internal static class LocalVisualScreenshotEvidence
         var selection = new VisualScreenshotSelection<FileInfo>(files, Name,
             file => runStartedUtc is null || file.LastWriteTimeUtc >= runStartedUtc);
         var delivered = new List<string>();
-        foreach (var file in selection.Candidates())
+        var mockups = new List<CliOneShotImage>();
+        foreach (var (file, picture) in selection.Candidates(design))
         {
-            if (delivered.Count == VisualReviewEvidence.MaximumImages) break;
             if (!IsReadableImage(file.FullName)) continue;
+            if (picture is null)
+            {
+                selection.Attach(Name(file));
+            }
+            else
+            {
+                var image = LoadPicture(jobFolderPath, picture);
+                selection.RecordPair(picture, Name(file), image is not null);
+                if (image is null) continue;
+                mockups.Add(image);
+            }
             delivered.Add(file.FullName);
-            selection.Attach(Name(file));
         }
-        var references = DesignReviewReferences.Select(repositoryPath,
+        var references = design is not null ? [] : DesignReviewReferences.Select(repositoryPath,
                 delivered.Select(path => Path.GetRelativePath(results, path).Replace('\\', '/')),
                 VisualReviewEvidence.MaximumImages - delivered.Count)
             .Where(reference => IsReadableImage(Path.Combine(repositoryPath!, reference.RelativePath)))
             .ToArray();
-        return new([.. delivered], references) { Omitted = selection.Omitted };
+        return new([.. delivered], references)
+        {
+            Omitted = selection.Omitted,
+            Comparison = selection.Comparison,
+            Mockups = mockups,
+        };
+    }
+
+    internal static CardDesignReference? ReadDesign(string folder)
+    {
+        var path = Path.Combine(folder, "prompt.md");
+        try
+        {
+            return FilesystemPathBoundary.IsRegularFileUnder(folder, path)
+                ? CardDesignReference.Parse(BoundedFileRead.ReadAllTextOrNull(path, BoundedFileRead.EvidenceTextBytes))
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static CliOneShotImage? LoadPicture(string folder, DesignPicture picture)
+    {
+        var path = Path.Combine(folder, picture.Image);
+        try
+        {
+            if (!FilesystemPathBoundary.IsRegularFileUnder(folder, path)) return null;
+            using var stream = File.OpenRead(path);
+            if (stream.Length is < 1 or > VisualReviewEvidence.MaximumImageBytes) return null;
+            var bytes = new byte[stream.Length];
+            stream.ReadExactly(bytes);
+            return VisualReviewEvidence.ImageMediaType(bytes, path) is { } mediaType
+                ? new CliOneShotImage(Convert.ToBase64String(bytes), mediaType) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private static bool IsReadableImage(string path)
@@ -79,9 +133,11 @@ internal static class LocalVisualScreenshotEvidence
         text.AppendLf("The numbered images above are attached to this model call in the same order. Inspect their pixels and cite each relevant filename and region.");
         if (selection.Omitted.Count > 0)
             text.AppendLf(VisualReviewEvidence.OmissionNote(selection.Omitted));
+        if (selection.Comparison is { } comparison)
+            text.Append(comparison.Prompt((i, _) => $"Image {paths.Length + i + 1}"));
         if (repositoryPath is not null)
             text.Append(DesignReviewReferences.PromptSection(DesignReviewReferences.LoadSoftRules(repositoryPath),
-                selection.References, (i, _) => $"Image {paths.Length + i + 1} (reference)"));
+                selection.References, (i, _) => $"Image {paths.Length + i + 1} (reference)", selection.Comparison is not null));
         return text.ToString();
     }
 
@@ -97,5 +153,6 @@ internal static class LocalVisualScreenshotEvidence
                 path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png"
                 : path.EndsWith(".webp", StringComparison.OrdinalIgnoreCase) ? "image/webp"
                 : "image/jpeg"))
+            .Concat(selection.Mockups)
             .ToArray();
 }

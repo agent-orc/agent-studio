@@ -308,13 +308,17 @@ that estimate. A card waiting for a busy host lists the places used by coding
 runs and by reviews on that host.
 
 Each host uses its own sign-ins. Each entry has three places by default.
-`RUNNER_CODEX_RUNS_PER_SIGN_IN` accepts 1 through 6. A report carries nullable
-`placesInUse` and `placeLimit` on each entry. An older entry without counts
-has one place, occupied when its signal is `busy`. New runners report `busy`
-only at the limit. Both capability handlers reject incomplete pairs, limits outside
-1 through 6, usage outside zero through the limit, and a `busy` signal inconsistent
-with the counts before replacing a report. Only Codex sign-in entries carry the
-pair. The Task Server stores both counts across restarts. The gate sums valid
+`RUNNER_CODEX_RUNS_PER_SIGN_IN` accepts 1 through 6. Only Codex sign-in entries
+can report `placesInUse` and `placeLimit`. An older entry without counts has
+one place, occupied when its signal is `busy`.
+
+Both capability handlers require the counts together, a `placeLimit` from 1
+through 6 and a nonnegative `placesInUse`. The signal must be `busy` exactly
+when `placesInUse >= placeLimit`. After a reduction, five places in use with
+a limit of three is a valid busy report. The entry contributes zero free
+places until usage falls below three. Both handlers reject inconsistent
+reports before replacing the previous one. The Task Server stores both
+counts across restarts. The gate sums valid
 limits and compares the sum with the greater of two counts. One counts coding
 leases and current Codex review steps. The other counts reported occupancy
 plus coding and review reservations on leases acquired after the report.
@@ -592,7 +596,7 @@ digest, with the chain length and head stored alongside it. Older scheduler
 files open with an empty chain. See the [Owner read API](tasks.md#team-member-catalogue-and-workspace-activation-pt-1).
 
 The runner uses `POST /api/runner/team-members/claim`,
-`POST /api/runner/team-members/history` and
+`POST /api/runner/team-members/history`, `POST /api/runner/team-members/tool-use` and
 `POST /api/runner/team-members/complete`. The corresponding
 `/api/runner/personas/` paths use the same runner identity, scopes,
 fenced claim token and lease key. Each legacy response carries the
@@ -724,6 +728,46 @@ as evidence in the next model turn. It supports two reads before the final
 report, shares the lease timeout across turns and totals their token usage.
 A response too large for the run context asks for a coarser or narrower read.
 Runners that omit the flag keep the single-turn protocol.
+
+#### Tool-use evidence and reads
+
+Only the Operations warden role may declare `tool-use.read`. This T0 read has
+a fixed free level and cannot be delegated through standing grants. A report
+session whose activation holds it receives the measured source
+`tool-use-digest`. Its `toolUseDigest.current` and `toolUseDigest.previous` fold
+the two consecutive seven-day windows ending at the occurrence window end.
+The fold covers the active projects allowed by both the role and the activation
+in the claimed workspace, limited to the assigned project for project placements.
+The whole source fits 10 KiB within the 18,000-byte source budget. The lowest
+ranks drop first across both windows and both rankings.
+
+A runner advertises `toolUseReadSupported: true` on claim. Only a lease returning
+that flag offers follow-up reads. Omitted flags default to false. The runner
+posts `runnerId`, `workspaceId`, `key`, `claimToken` and `query` to
+`POST /api/runner/team-members/tool-use` with its Claim credential and adds
+the JSON response as evidence on the next turn. The two successful reads
+allowed per claim have a separate count from history reads. The same deadline,
+prompt limit and accumulated usage apply across turns. A third request fails
+the runner session with `team-member-tool-use-turn-limit`.
+
+- `{"operation":"tool-use.read","query":{"kind":"sequence","runId":"...","fingerprint":"..."}}`
+  uses a value from a group's `runIds` with that group's `fingerprint`.
+  The server checks the saved grounds and current project scope. It reads
+  up to ten calls around the first match in that attempt, in order.
+  Each entry in `calls` has only `fingerprint`, `toolClass`, `exitCode`,
+  `durationMs` and `outputBytes`. Missing measurements are null.
+- `{"operation":"tool-use.read","query":{"kind":"finding","findingId":"..."}}`
+  accepts 1 to 128 ASCII letters, digits, periods, underscores or hyphens.
+  The server returns empty `history` until the finding ledger ships. Each response contains both
+  arrays, with the unused one empty.
+
+A missing or mismatched runner identity returns 401. A stale claim or exhausted
+read budget returns 409. A missing lease capability, activation right or live
+member grant returns 403. An invalid query returns 400 and a sequence outside
+the supplied evidence or unavailable in the log returns 404. The runner
+passes a 400 or 404 error code to the next turn. The server records only
+source references and digests for these reads. Call arguments and result
+text stay out of responses and receipts.
 
 #### Second try for an answer with a wrong format
 
@@ -1542,19 +1586,26 @@ preview links are bounded result artifacts. The Connector remains the browser
 edge, and the native host manager owns installation and service lifecycle. The
 Task Server remains the sole claim, lease, and report authority.
 
-For a claimed continuation, `RemoteTaskRunner` reads attachment references from
-the claimed follow-up prompt, downloads each task attachment through the
-task-key-based `GET /api/v1/runner/tasks/{taskKey}/attachments/{fileName}` read,
-and places it under `attachments/` in the prepared worktree before starting the
-CLI. Studio resolves the versioned URL through the same file handler and active
+Before the CLI starts on the first run and each later round, `RemoteTaskRunner`
+scans the card brief (`prompt.md`), claimed follow-up and mode framing for
+`attachments/<fileName>` references. It fetches each distinct name once per run
+through `GET /api/v1/runner/tasks/{taskKey}/attachments/{fileName}`. The log counts
+delivered files by the first source that names them, in that order. Fresh and
+resumed sessions on server and workstation runners use the same prepared worktree.
+
+Studio resolves the versioned URL through the same file handler and active
 lease check as the legacy `GET /api/tasks/{taskKey}/attachments/{fileName}` read.
 The response contains the attachment bytes and media type. A missing attachment
 returns HTTP 404. In networked Studio, a runner needs `runner.claim` and the
 card's current lease. The standalone Task Server continues to serve the
-versioned route directly. The runner adds exact paths to the checkout's Git
-exclude file so feedback crops remain available during the run without entering
-the result commit. A missing attachment fails preparation rather than launching
-an agent with an unreadable reference.
+versioned route directly.
+
+The runner adds each delivered path to the checkout's Git exclude file before
+publishing the bytes under `attachments/`. It reuses identical untracked files
+and replaces stale untracked copies. It preserves Git-tracked paths and symbolic
+links. For those conflicts and HTTP 404 responses, the runner logs the name,
+adds an unavailable-file notice to the CLI prompt and continues with the other
+references. Other download failures stop preparation before launch.
 
 The Environment view's `/api/v1/management/environment` read remains on the
 backend control host in both local and standalone Task Server deployments. Its
@@ -1563,12 +1614,23 @@ control host's installation, gate slots, and engine readiness.
 
 ### Scheduled coverage run
 
-`agent-host coverage-run` (`runner/CoverageRunCommand.cs`, AGT-3074) is an
-offline subcommand started by `agent-coverage-run.timer`. It never claims work
+`agent-host coverage-run` (`runner/CoverageRunCommand.cs`, AGT-3074) is a
+scheduled command started by `agent-coverage-run.timer`. It never claims work
 from the Task Server. `CoverageRunPlanner` turns `.agent-studio/project.yml`
 into prepare, build and the `release`-category suites; `CoverageRunAdmission`
 skips the run while the host holds coding, review or gate claims or load, and
 measures each integration-branch commit once. `--dry-run` prints the commands.
+A live run requires `COVERAGE_RUN_PROJECT`, `RUNNER_SERVER_URL` and the
+enrolled host's credential file or certificate. The scheduled Git settings
+still apply. The command records which reports each release suite produced,
+merges their executable lines, branches
+and methods, then [publishes to Studio](../contracts/filesystem.md#scheduled-coverage).
+The optional Quality Studio scan runs separately. Only a complete publication
+and any configured scan mark the commit measured. Old history entries from
+before Studio delivery leave the tip eligible for its first upload.
+An incomplete run keeps the other suites' counts, names the affected suites
+in the summary and exits 1. A failed delivery also exits 1. The next timer
+activation may retry either case. `--force` remeasures a completed tip.
 Setup: [Scheduled coverage run](../../operations/setup/linux-runner-host.md#scheduled-coverage-run).
 
 ### Claimable gate host and Task API
@@ -3217,6 +3279,31 @@ unreported claim expires with its lease and is queued again.
   ceiling and do not own independent capacity settings. Canonical Remote review
   work is admitted by the Review Executor and does not consume a Coding RUN
   slot.
+
+- A heavy Codex run uses the Studio limit for its host, then the Studio
+  limit for all hosts, then `RUNNER_CODEX_RUNS_PER_SIGN_IN`, then the
+  recommendation of 3 (`ProviderProcessAdmission.RecommendedCodexRunsPerSignIn`).
+  Update the server before the runners.
+
+  Both granted and empty coding claims return the Studio choice in
+  `codexRunsPerSignIn`. A number from 1 through 6 sets the limit. To clear
+  the choice, `POST /api/runner/claim` omits the field and
+  `POST /api/v1/runners/{id}/claims` returns `null`. Review-only and gate-only
+  hosts receive the same number or `null` on
+  `PUT /api/v1/runners/{id}/capabilities`. Older runners ignore these fields.
+
+  The Task Server reloads its last synchronized policy after a restart. If
+  it has no readable policy yet, v1 claims and capability responses carry
+  `codexRunsPerSignInPending: true`. The runner keeps its last adopted value
+  until synchronization succeeds. The pending flag is absent once the server
+  can supply a value or an authoritative reset.
+
+  On the next poll the runner replaces the file in `<CODEX_HOME>-sign-ins`
+  or removes it on reset, restoring the host variable or recommendation.
+  A failed update is retried on the next poll. Coding and review runners,
+  backend runs and existing workers read the shared value on each admission
+  decision. Lowering the limit lets running work finish and blocks new runs
+  until usage drops below the new limit.
 
 - Linux host resource enforcement belongs to agent-host-managed systemd units,
   separately for Coding and Review. Host-level cgroups are the hard CPU and I/O

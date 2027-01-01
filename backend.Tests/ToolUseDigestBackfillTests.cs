@@ -30,6 +30,37 @@ public sealed class ToolUseDigestBackfillTests : IDisposable
     }
 
     [Fact]
+    public void Sequence_uses_the_attempt_window_and_returns_only_ten_redacted_call_measurements()
+    {
+        var (watch, scanner, _, digests, recorder) = Setup();
+        var folder = SeedTask(watch, "AGT-17");
+        WriteSessions(folder, ("run_17", T0, T0.AddMinutes(21)));
+        var lines = new List<string>();
+        for (var index = 0; index < 17; index++)
+        {
+            var at = T0.AddMinutes(index + 1);
+            var command = index == 8 ? "agent-check.sh build" : "pwd";
+            lines.Add(Line(RunTimeBreakdownTests.CodexStarted(at, $"c{index}", command)));
+            lines.Add(Line(RunTimeBreakdownTests.CodexCompleted(at.AddSeconds(2), $"c{index}", command,
+                index == 8 ? 1 : 0, "hidden-message")));
+        }
+        WriteLog(folder, [.. lines]);
+        recorder.EnqueueCodingAttempt(scanner.ScanAllJobsWithArchive().Single(task => task.Key == "AGT-17"), "run_17", "runner-01");
+        Assert.Equal(1, recorder.DrainForTests());
+        var digest = Assert.Single(digests.Read(null, T0.AddDays(1)));
+        var fingerprint = Assert.Single(digest.FailedCalls).Fingerprint;
+        var calls = recorder.ToolUseSequence(digest, fingerprint);
+        Assert.Equal(10, calls.Count);
+        Assert.Equal(fingerprint, calls[5].Fingerprint);
+        Assert.Equal(1, calls[5].ExitCode);
+        Assert.Equal(2000d, calls[5].DurationMs);
+        Assert.Equal(14L, calls[5].OutputBytes);
+        Assert.DoesNotContain("hidden-message", JsonSerializer.Serialize(calls));
+        Assert.Empty(recorder.ToolUseSequence(digest, "missing"));
+        Assert.Empty(recorder.ToolUseSequence(digest with { WatchPath = watch + "-other" }, fingerprint));
+    }
+
+    [Fact]
     public void LiveCompletion_RecordsTheDigestBesideTheBreakdown()
     {
         var (watch, scanner, store, digests, recorder) = Setup();

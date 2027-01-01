@@ -91,8 +91,13 @@ public static class MeasurementRunner
         var pointsToTrouble = PointsToTrouble.Compute(publicFiles.Where(file => !file.IsTestFile).ToList(), repairedPaths);
         Trace(stopwatch, "points to trouble");
 
-        var rings = BuildRings(commitSnapshot, partKeys);
-        var baseRings = baseSnapshot is null ? [] : BuildRings(baseSnapshot, partKeys);
+        var graph = LinkGraph.Dependencies(publicFiles);
+        var baseGraph = baseSnapshot is null ? null : LinkGraph.Dependencies(baseSnapshot.Files
+            .Where(file => !file.LineCountOnly && !file.IsTestFile)
+            .Select(file => (file.Path, PartsAggregator.AssignPart(file.PartKey, partKeys),
+                file.Feature, (IReadOnlyList<string>)baseSnapshot.Edges.Uses[file.Path])));
+        var rings = BuildRings(graph.Links);
+        var baseRings = baseGraph is null ? [] : BuildRings(baseGraph.Links);
         Trace(stopwatch, "rings");
 
         // The acceptance budget names the measurement itself "without the older states of the
@@ -117,43 +122,25 @@ public static class MeasurementRunner
 
         return new MeasurementResult(SchemaVersions.Measurement, commit, baseCommit, options.BaseLabel,
             RepositoryState.Measured, run, parts, publicFiles, findings, rings, baseRings,
-            changeHistory.ChangedTogetherPairs, pointsToTrouble, changeHistory.Summary, trend);
+            changeHistory.ChangedTogetherPairs, pointsToTrouble, changeHistory.Summary, trend,
+            graph.Features, graph.Links, baseGraph?.Features, baseGraph?.Links);
     }
 
-    private static IReadOnlyList<FeatureRing> BuildRings(SnapshotBuilder.Snapshot snapshot, IReadOnlyList<string> partKeys)
+    private static IReadOnlyList<FeatureRing> BuildRings(IReadOnlyList<FeatureLink> links)
     {
-        // Product files only: a ring describes production architecture (item 5 "Ring"), and a flat
-        // test project (one file per class, no Features/ nesting) would otherwise turn every test
-        // file's own name into a one-off "feature" and swamp the graph.
-        var productFiles = snapshot.Files.Where(f => !f.LineCountOnly && !f.IsTestFile).ToList();
-        var byPart = productFiles.GroupBy(f => PartsAggregator.AssignPart(f.PartKey, partKeys), StringComparer.Ordinal);
-
         var rings = new List<FeatureRing>();
-        foreach (var partGroup in byPart)
+        foreach (var partGroup in links.Where(link => link.Part == link.ToPart).GroupBy(link => link.Part))
         {
-            var featureOfPath = partGroup.ToDictionary(f => f.Path, f => f.Feature, StringComparer.Ordinal);
             var graph = new Dictionary<string, List<(string To, int Weight)>>(StringComparer.Ordinal);
-            var weights = new Dictionary<(string, string), int>();
-            foreach (var file in partGroup)
+            foreach (var link in partGroup)
             {
-                var fromFeature = file.Feature;
-                var linkedFeatures = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var usedPath in snapshot.Edges.Uses[file.Path])
-                {
-                    if (!featureOfPath.TryGetValue(usedPath, out var toFeature) || toFeature == fromFeature
-                        || !linkedFeatures.Add(toFeature)) continue;
-                    weights[(fromFeature, toFeature)] = weights.GetValueOrDefault((fromFeature, toFeature)) + 1;
-                }
-            }
-            foreach (var ((from, to), weight) in weights)
-            {
-                if (!graph.TryGetValue(from, out var list)) graph[from] = list = [];
-                list.Add((to, weight));
-                if (!graph.ContainsKey(to)) graph[to] = [];
+                if (!graph.TryGetValue(link.FromFeature, out var list)) graph[link.FromFeature] = list = [];
+                list.Add((link.ToFeature, link.FileCount));
+                graph.TryAdd(link.ToFeature, []);
             }
             var partClock = Stopwatch.StartNew();
             var ring = Rings.Compute(partGroup.Key, graph);
-            Trace(partClock, $"ring for {partGroup.Key} ({graph.Count} features, {weights.Count} edges, " +
+            Trace(partClock, $"ring for {partGroup.Key} ({graph.Count} features, {partGroup.Count()} edges, " +
                 $"ring size {ring?.Features.Count ?? 0})");
             if (ring is not null) rings.Add(ring);
         }
@@ -191,20 +178,14 @@ public static class MeasurementRunner
         // --no-renames: the result's Status is only New, Changed or Unchanged (item 6), so a rename
         // must land on one deterministic side of that line rather than on git's similarity heuristic
         // or local `diff.renames` configuration (AGT-5781 fixture: "a renamed file").
-        var start = new ProcessStartInfo("git") { WorkingDirectory = git.RepositoryRoot, RedirectStandardOutput = true, UseShellExecute = false };
-        foreach (var arg in new[] { "diff", "--no-renames", "--name-status", baseCommit, commit }) start.ArgumentList.Add(arg);
-        using var process = new Process { StartInfo = start };
-        process.Start();
-        var output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit();
-        if (process.ExitCode != 0)
-            throw new InvalidOperationException($"git diff failed for {baseCommit} and {commit} (exit {process.ExitCode}).");
+        var output = git.Checked("diff", "--no-renames", "--name-status", "-z", baseCommit, commit);
+        var fields = GitReader.NullTerminated(output, "diff");
         var result = new Dictionary<string, char>(StringComparer.Ordinal);
-        foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        for (var i = 0; i < fields.Length; i += 2)
         {
-            var parts = line.Split('\t');
-            if (parts.Length < 2) continue;
-            result[parts[^1]] = parts[0][0];
+            if (i + 1 >= fields.Length || fields[i].Length != 1 || fields[i + 1].Length == 0)
+                throw new InvalidOperationException($"Incomplete git diff entry for {baseCommit} and {commit}.");
+            result[fields[i + 1]] = fields[i][0];
         }
         return result;
     }
@@ -215,6 +196,6 @@ public static class MeasurementRunner
         var run = new RunInfo("code-quality-metrics (no supported code)", RuntimeInformation.ProcessArchitecture.ToString(),
             Environment.ProcessorCount, stopwatch.ElapsedMilliseconds, process.PeakWorkingSet64);
         return new MeasurementResult(SchemaVersions.Measurement, commit, baseCommit, baseLabel, RepositoryState.NoSupportedCode,
-            run, [], [], [], [], [], [], [], new CommitHistorySummary(0, 0, 0), []);
+            run, [], [], [], [], [], [], [], new CommitHistorySummary(0, 0, 0), [], [], [], null, null);
     }
 }

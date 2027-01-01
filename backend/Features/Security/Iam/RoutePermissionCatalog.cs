@@ -254,7 +254,9 @@ public static class RoutePermissionCatalog
         Add("POST", IamPermissions.WorkspaceRead, "/api/v1/protocol/compatibility");
         Add("POST", IamPermissions.RunnerService,
             "/api/runner/claim", "/api/runner/completion", "/api/runner/events", "/api/runner/logs",
-            "/api/runner/orchestrator-decisions/**", "/api/runner/team-members/**", "/api/runner/project-chat/claim", "/api/runner/project-chat/renew",
+            "/api/runner/orchestrator-decisions/**", "/api/runner/team-members/claim", "/api/runner/team-members/complete",
+            TeamMemberHistoryOperation.RunnerPath, TeamMemberToolUseOperation.RunnerPath,
+            "/api/runner/project-chat/claim", "/api/runner/project-chat/renew",
             "/api/runner/project-chat/progress", "/api/runner/project-chat/complete", "/api/runner/model-calls/invocations", "/api/runner/replay/events",
             "/api/runner/post-merge/projects/{}/runs",
             "/api/clients/{}/runner-git-capability", "/api/deploy/jobs/**", "/api/deploy/gate-releases");
@@ -269,9 +271,13 @@ public static class RoutePermissionCatalog
         Add("GET", IamPermissions.WorkspaceRead, "/api/develop-states");
         Under("R", IamPermissions.ProjectRead, "/api/projects/{}/test-runs",
             "checks", "checks/{}", "tests", "tests/{}/history", "findings", "checks/{}/cards");
+        // AGT-5785: read-only, same role as the review report (ProjectRead).
+        Under("R", IamPermissions.ProjectRead, "/api/projects/{}/impacted-tests", "cards", "cards/{}");
         Under("R", IamPermissions.ProjectRead, "/api/projects/{}/code-quality",
-            "latest", "files", "dependencies", "findings");
+            "latest", "files", "coverage", "dependencies", "findings");
+        Add("GET", IamPermissions.RunnerService, "/api/runner/code-quality/projects/{}/coverage");
         Add("GET", IamPermissions.RunnerService, "/api/runner/code-quality/projects/{}/next");
+        Add("POST", IamPermissions.RunnerService, "/api/runner/code-quality/projects/{}/coverage");
         Add("POST", IamPermissions.RunnerService, "/api/runner/code-quality/projects/{}/measurements");
         Add("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/test-runs/findings/{}");
         Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/post-merge-runs");
@@ -506,7 +512,8 @@ public static class RoutePermissionCatalog
         Add("POST", IamPermissions.WorkspaceSettingsWrite, "/api/cli/quota/changes/**");
         Add("W", IamPermissions.WorkspaceSettingsWrite,
             "/api/workspaces/**", "/api/watch-paths/**", "/api/tags/**", "/api/admin/**",
-            "/api/cli/quota/caps", "/api/cli/quota/claude-parallel-limit", "/api/cli/quota/fallback-preference", "/api/cli/quota/model-routes",
+            "/api/cli/quota/caps", "/api/cli/quota/claude-parallel-limit", "/api/cli/quota/codex-runs-per-sign-in",
+            "/api/cli/quota/fallback-preference", "/api/cli/quota/model-routes",
             "/api/cli/quota/wait-policy", "/api/cli/maintenance-model", "/api/cli/model-routing/**",
             "/api/model-selection/policy/consumers/{}",
             "/api/model-selection/policy/reserve", "/api/model-selection/policy/pace/{}/{}",
@@ -534,7 +541,7 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.WorkspaceRead,
             "/api/cli/{}/models", "/api/cli/maintenance-model", "/api/cli/{}/effective-mode",
             "/api/cli/quota", "/api/cli/quota/outlook", "/api/cli/quota/caps", "/api/cli/quota/wait-policy",
-            "/api/cli/quota/claude-parallel-limit", "/api/cli/quota/model-routes");
+            "/api/cli/quota/claude-parallel-limit", "/api/cli/quota/codex-runs-per-sign-in", "/api/cli/quota/model-routes");
         Add("R", IamPermissions.WorkspaceOperate, "/api/cli/**");
         // These collections expose installation-wide prompts, runner identity,
         // recovery and operational records without per-project filtering.

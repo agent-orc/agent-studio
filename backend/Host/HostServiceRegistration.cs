@@ -12,6 +12,9 @@ internal static class HostServiceRegistration
 
         registrations.AddHttpContextAccessor();
         registrationOrder.Add(1570, () => registrations.AddHostedService<HostQuotaSyncService>());
+        registrations.AddSingleton<CodexRunsPerSignInSyncService>();
+        registrationOrder.Add(1571, () => registrations.AddHostedService(
+            services => services.GetRequiredService<CodexRunsPerSignInSyncService>()));
 
         // Bridges TaskChangeNotifier + TaskTransitionService move events onto TaskHub
         // (jobCreated / jobUpdated / jobMoved / jobDeleted / jobsReordered /

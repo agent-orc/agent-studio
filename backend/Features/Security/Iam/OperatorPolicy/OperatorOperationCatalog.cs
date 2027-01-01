@@ -31,6 +31,7 @@ public static class OperatorScopeKinds
 
 public static class OperatorOperationIds
 {
+    public const string ToolUseRead = TeamMemberToolUseOperation.Id;
     public const string Observe = "observe";
     public const string HostInspect = "host.inspect";
     public const string RouteRequestApply = "project.route-request.apply";
@@ -221,10 +222,11 @@ public static class OperatorOperationCatalog
     internal static IReadOnlyList<string> ScopedTeamMemberOperations { get; } =
         [.. SteeringPolicy.Operations, OperatorOperationIds.CardObject, OperatorOperationIds.GoalDraft, OperatorOperationIds.GoalPursue, OperatorOperationIds.CardPlan,
             OperatorOperationIds.DesignRuleChange, OperatorOperationIds.DesignReviewUi, OperatorOperationIds.CardAcceptance,
-            OperatorOperationIds.DistributionEscalate];
+            OperatorOperationIds.DistributionEscalate, OperatorOperationIds.ToolUseRead];
 
     public static readonly IReadOnlyList<OperatorOperation> Operations =
     [
+        new(OperatorOperationIds.ToolUseRead, OperatorTier.T0, OperatorScopeKinds.Workspace, "Read tool-use metrics"),
         new(OperatorOperationIds.Observe, OperatorTier.T0, OperatorScopeKinds.Workspace,
             "Read board, cards, runs, logs, metrics, host status, audit and credential metadata"),
         new(OperatorOperationIds.HostInspect, OperatorTier.T0, OperatorScopeKinds.Host, "Inspect a host"),
