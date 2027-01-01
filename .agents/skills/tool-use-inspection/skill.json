@@ -11,7 +11,8 @@
     "anyOf": [],
     "modes": [],
     "sessions": [
-      "investigation"
+      "investigation",
+      "alarm"
     ]
   },
   "deliveryFiles": []

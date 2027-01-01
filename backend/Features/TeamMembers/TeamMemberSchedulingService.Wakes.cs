@@ -1,4 +1,5 @@
 using AgentStudio.Registry;
+using AgentStudio.OrchestrationDecisions;
 
 namespace AgentStudio.TeamMembers;
 
@@ -15,6 +16,10 @@ public sealed partial class TeamMemberSchedulingService
     private const string BaseWake = "base-rhythm";
     private const string SelfWake = "self-set";
     private const string AlarmWake = "alarm";
+
+    private static bool IsToolUseAlarm(string reference) =>
+        reference.StartsWith(ToolUseOutlierPolicy.EventType + ":", StringComparison.Ordinal);
+
     private sealed record WakeCandidate(DateTime At, string Cause, IReadOnlyList<string> Refs, string Key);
 
     internal static TimeZoneInfo WorkspaceZone(WorkspaceSettingsService settings, string workspaceId)
@@ -53,6 +58,7 @@ public sealed partial class TeamMemberSchedulingService
 
     private static bool IsOutstanding(TeamMemberOccurrenceReceipt receipt, DateTime now)
         => receipt.State == TeamMemberOccurrenceStates.Waiting && receipt.WindowEndUtc.AddDays(7) > now
+            && (!receipt.TriggerKinds.Contains(ToolUseOutlierPolicy.EventType) || receipt.WindowEndUtc >= WeekStart(now))
             || receipt.State == TeamMemberOccurrenceStates.Admitted && CanClaimBefore(receipt, now);
 
     /// <summary>Why a session started or starts; a request by a person is <see cref="ManualRunTrigger"/>.</summary>
@@ -114,7 +120,7 @@ public sealed partial class TeamMemberSchedulingService
         IReadOnlyList<TeamMemberOccurrenceReceipt> history, DateTime now, bool retryWaitingOnly,
         IReadOnlyList<TeamMemberTrigger> triggers)
         => history.Where(r => activation.Continues(r.DescriptorRevision)
-                && r.State == TeamMemberOccurrenceStates.Waiting && r.WindowEndUtc.AddDays(7) > now
+                && r.State == TeamMemberOccurrenceStates.Waiting && IsOutstanding(r, now)
                 && (Cause(r) is not null || r.TriggerKinds.Contains(ManualRunTrigger) || retryWaitingOnly && RoundOccurrence.IsRound(r.WakeCause))
                 && (!GoalOccurrence.IsGoal(r.WakeCause) || retryWaitingOnly ||
                     triggers.Any(trigger => GoalOccurrence.IsGoal(trigger.Type) && trigger.Ref == GoalOccurrence.Target(r)))

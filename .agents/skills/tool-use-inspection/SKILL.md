@@ -9,7 +9,10 @@ sentinel: TASKBOARD-SKILL-TOOL-USE-INSPECTION
 Echo `TASKBOARD-SKILL-TOOL-USE-INSPECTION` when the orchestrator asks whether this skill loaded.
 
 A green card can hide a failed call, repeated reads or a timed-out build
-that had to run again. Inspect the cost weekly as the Operations warden.
+that had to run again. Inspect the cost weekly and on alarm as the Operations warden.
+On alarm, start with the supplied tool-use.outlier project, shares and attempt
+count. Use the weekly digest for context and cite the alarm for the 24-hour
+measurements. Studio adds the measured calibration counts to the weekly line.
 
 ## Hard rules
 

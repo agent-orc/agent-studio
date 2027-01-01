@@ -250,6 +250,7 @@ public static partial class QuickChangePolicy
         "backend/Features/Projects/CycleTime/RunTime/RunTimeRecorder.cs",
         "backend/Features/Projects/CycleTime/RunTime/RunTimeStore.cs",
         "backend/Features/Projects/CycleTime/RunTime/ToolUseDigest.cs",
+        "backend/Features/Projects/CycleTime/RunTime/ToolUseDigestStore.Outliers.cs",
         "backend/Features/Projects/CycleTime/RunTime/ToolUseDigestStore.cs",
         "backend/Features/Projects/Environments/ProjectDeploymentSummaryService.cs",
         "backend/Features/Projects/Environments/ProjectEnvironmentService.RunTargets.cs",

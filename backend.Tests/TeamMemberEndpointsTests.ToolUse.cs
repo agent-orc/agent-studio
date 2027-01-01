@@ -15,6 +15,99 @@ namespace AgentStudio.Tests;
 public sealed partial class TeamMemberEndpointsInstallationTests : TeamMemberEndpointsTests
 {
     [Fact]
+    public async Task Warden_counts_calibration_then_runs_two_budgeted_alarms_across_restart()
+    {
+        using var factory = BuildFactory();
+        var services = factory.Services;
+        var project = RegisterAlpha(factory);
+        var workspace = project.WorkspaceId;
+        using var owner = await OwnerClientAsync(factory);
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync($"/api/workspaces/{workspace}/team-members/operations-warden/activate", new { }));
+        var activation = services.GetRequiredService<TeamMemberActivationStore>().List(workspace).TeamMembers
+            .Single(row => row.Descriptor.Id == "operations-warden").Activation!;
+        var digests = services.GetRequiredService<ToolUseDigestStore>();
+        var occurrences = services.GetRequiredService<TeamMemberOccurrenceService>();
+        var scheduling = services.GetRequiredService<TeamMemberSchedulingService>();
+        var deployed = digests.DeployedAt;
+        DateTime Now() => _clock.GetUtcNow().UtcDateTime;
+        async Task RenewGrant()
+        {
+            using var current = await OwnerClientAsync(factory);
+            await ReadOk(current.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+            await ReadOk(current.PostAsJsonAsync($"/api/workspaces/{workspace}/team-members/renew-grants", new { }));
+            activation = services.GetRequiredService<TeamMemberActivationStore>().FindInstance(workspace, activation.InstanceId!)!;
+        }
+
+        ToolUseDigest Row(int i) => new()
+        {
+            AttemptId = "crossing-" + i, TaskKey = "AGT-1", WatchPath = project.StorageLocation,
+            StartedAt = Now().AddMinutes(-5), ComputedAt = Now(),
+            CheckCalls = 5, TimeoutReruns = [new("build", 1, 1)],
+        };
+        _clock.Advance(TimeSpan.FromDays(7));
+        digests.AppendMany(Enumerable.Range(1, 21).Select(Row).ToArray());
+        await RenewGrant();
+        var calibration = digests.Outliers(deployed, Now());
+        Assert.Equal(2, calibration.Count);
+        Assert.Empty(TeamMemberSweepCoordinator.ToolUseAlarms(calibration, [project]));
+        var weekly = new TeamMemberOccurrenceReceipt("test", workspace, activation.TeamMemberId,
+            activation.Descriptor.Id, activation.DescriptorRevision, Now(), Now(), TeamMemberOccurrenceStates.Admitted,
+            null, ["investigation"], "runner");
+        var grounds = occurrences.BuildGrounds(weekly, activation, Now());
+        Assert.Contains(grounds.Sources, source => source.Kind == "tool-use.calibration");
+        var counts = TeamMemberOccurrenceService.CalibrationLine(grounds, [])!;
+        Assert.Equal("tool-use", counts.Title);
+        Assert.Contains("timeout-rerun-share 2", counts.Body);
+        var measured = TeamMemberOccurrenceService.CalibrationLine(grounds, [counts with { Body = "Coverage complete." }])!;
+        Assert.Equal(counts.Body + " Coverage complete.", measured.Body);
+
+        _clock.Advance(TimeSpan.FromDays(7));
+        await RenewGrant();
+        var restarted = new ToolUseDigestStore(digests.Root, _clock);
+        Assert.Equal(deployed, restarted.DeployedAt);
+        restarted.AppendMany(Enumerable.Range(22, 22).Select(Row).ToArray());
+        var all = restarted.Outliers(deployed, Now());
+        Assert.Equal(5, all.Count);
+        Assert.Empty(TeamMemberSweepCoordinator.ToolUseAlarms(all, []));
+        var triggers = TeamMemberSweepCoordinator.ToolUseAlarms(all, [project]).ToArray();
+        Assert.Equal(3, triggers.Length);
+        var input = new Dictionary<string, IReadOnlyList<TeamMemberTrigger>>
+            { [activation.InstanceId ?? activation.TeamMemberId] = triggers };
+        for (var index = 0; index < 3; index++)
+        {
+            var sessions = scheduling.Sweep(workspace, Now(), null, [activation], input, _ => new("ok", true, ["runner"], true));
+            foreach (var row in sessions.Where(r => r.State == TeamMemberOccurrenceStates.Admitted))
+                scheduling.Complete(workspace, row.Key, 1, 1, 0, 0, null);
+        }
+        var alarms = scheduling.Receipts(workspace).Where(row => row.WakeCause == "alarm" &&
+            TeamMemberSchedulingService.UsesSession(row)).ToArray();
+        Assert.Equal(2, alarms.Length);
+        Assert.All(alarms, row =>
+        {
+            Assert.Equal(TeamMemberOccurrenceStates.Completed, row.State);
+            Assert.Equal("alarm", TeamMemberSchedulingService.SessionKind(row));
+        });
+        Assert.Equal(2, scheduling.Budget(workspace, Now(), null, [activation]).UsedSessions -
+            scheduling.Receipts(workspace).Count(row => row.WakeCause != "alarm" && TeamMemberSchedulingService.UsesSession(row)));
+        var alarm = occurrences.BuildGrounds(alarms[0], activation, Now());
+        var evidence = Assert.Single(alarm.Sources, source => source.Kind == "tool-use.outlier");
+        Assert.Equal(project.Id, evidence.Project);
+        var prompt = TeamMemberOccurrenceService.PrepareSession(activation, alarm, "", "")!.Prompt;
+        Assert.Contains("Inspect the measured tool-use.outlier", prompt);
+        var selection = TeamMemberSessionKindSkills.Select(activation, TeamMemberSchedulingService.SessionKind(alarms[0]), "test");
+        Assert.Equal("studio/tool-use-inspection", Assert.Single(selection!.Receipt.Candidates).SkillId);
+        Assert.Contains("TASKBOARD-SKILL-TOOL-USE-INSPECTION", selection.PromptText);
+
+        _clock.Advance(TimeSpan.FromDays(7));
+        digests.AppendMany(Enumerable.Range(44, 20).Select(Row).ToArray());
+        var next = digests.Outliers(TeamMemberSchedulingService.WeekStart(Now()), Now());
+        input[activation.InstanceId ?? activation.TeamMemberId] = TeamMemberSweepCoordinator.ToolUseAlarms(next, [project]).ToArray();
+        Assert.Single(scheduling.Sweep(workspace, Now(), null, [activation], input, _ => new("ok", true, ["runner"], true)),
+            row => row.WakeCause == "alarm" && row.State == TeamMemberOccurrenceStates.Admitted);
+    }
+
+    [Fact]
     public async Task Warden_evidence_is_scoped_bounded_and_reads_require_the_live_lease_and_grant()
     {
         const string role = "operations-warden";

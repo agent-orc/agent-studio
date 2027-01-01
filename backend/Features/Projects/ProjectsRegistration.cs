@@ -22,7 +22,8 @@ internal static class ProjectsRegistration
         // SecretsRegistration) through its optional constructor parameters.
         registrations.AddSingleton(sp => new AgentStudio.Projects.ToolUseDigestStore(
             AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
-                hostEnvironment.ContentRootPath, hostConfiguration["TaskRepository"], "tool-use-digest")));
+                hostEnvironment.ContentRootPath, hostConfiguration["TaskRepository"], "tool-use-digest"),
+            sp.GetRequiredService<TimeProvider>()));
         registrations.AddSingleton<AgentStudio.Projects.RunTimeRecorder>();
         registrationOrder.Add(280, () => registrations.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Projects.RunTimeRecorder>()));
         registrations.AddSingleton<AgentStudio.Projects.ProjectRunTimeService>();

@@ -1432,9 +1432,12 @@ public sealed partial class TeamMemberOccurrenceService
         // The platform writes this line, so no signal threshold applies to it.
         var lead = ImprovementScoutRole.Is(activation) ? ImprovementScoutRole.ReportLine(grounds,
             ReportedSources(receipt.WorkspaceId, activation, receipt.Key), publication.RefusedDrafts ?? []) : null;
+        var calibration = CalibrationLine(grounds, publication.Response.Items);
+        lead ??= calibration;
         var leadItemId = lead is null ? null : (await StoreAsync(lead, 0)).Id;
         foreach (var output in publication.Response.Items)
         {
+            if (calibration is not null && IsToolUseLine(output)) continue;
             var draft = TeamMemberGoals.DescribeDecision(output, grounds);
             var floor = draft.HardLimitConflict ? 100 : EvidenceFloor(draft, grounds);
             if (MeetsSignalThreshold(draft, floor, activation.Attributes.SignalThreshold)) await StoreAsync(draft, floor);
@@ -2001,6 +2004,8 @@ public sealed partial class TeamMemberOccurrenceService
                     ReserveToolUseSource(fact);
                 ReserveToolUseSource(digest);
             }
+            if (OutlierSource(receipt, activation) is { } evidence)
+                ReserveToolUseSource(evidence);
             if (WeeklyToolUseSection(receipt, activation) is { } section)
                 ReserveToolUseSource(section);
         }

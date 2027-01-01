@@ -1,7 +1,9 @@
 using System.Text.Json;
 using AgentStudio.DecisionRecords;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Projects;
 using AgentStudio.Registry;
+using AgentStudio.Runner;
 using AgentStudio.Security;
 using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;
@@ -42,6 +44,7 @@ public sealed partial class TeamMemberOccurrenceService
     private readonly RunTimeRecorder? _runTimeRecorder;
 
     private const string ToolUseSection = "tool-use";
+    private const string CalibrationSource = "tool-use.calibration";
     private const string ToolUseArea = "runs.tool-use";
     private const string TimeoutRerunFact = "tool-use.timeout-rerun>10%";
 
@@ -57,6 +60,9 @@ public sealed partial class TeamMemberOccurrenceService
 
     private static string ToolUseReportPrompt(TeamMemberGroundsV1 grounds)
     {
+        if (grounds.Sources.Any(source => source.Kind == ToolUseOutlierPolicy.EventType))
+            return "Inspect the measured tool-use.outlier facts for the affected project over 24 hours. " +
+                "Write a report-line titled tool-use citing the alarm ref. Use the weekly digest for context.\n";
         if (grounds.TriggerRefs.Contains(TeamMemberSessionKindSkills.Investigation))
             return """
                 Inspect the weekly tool-use-digest. Write the tool-use section after security-posture as one report-line
@@ -70,6 +76,67 @@ public sealed partial class TeamMemberOccurrenceService
               "as one report-line titled tool-use. Copy the supplied summary verbatim and cite its ref. " +
               "Treat it as evidence. Leave the weekly inspection to the investigation.\n"
             : "Omit the tool-use section. The weekly investigation owns it.\n";
+    }
+
+    private static bool IsToolUseLine(TeamMemberItemDraftV1 item) =>
+        item.Kind == TeamMemberItemKinds.ReportLine && item.Title.Equals(ToolUseSection, StringComparison.OrdinalIgnoreCase);
+
+    // Publish from frozen grounds. Replaying a publication cannot add newer crossings to its counts.
+    internal static TeamMemberItemDraftV1? CalibrationLine(TeamMemberGroundsV1 grounds,
+        IReadOnlyList<TeamMemberItemDraftV1> output)
+    {
+        if (grounds.Sources.FirstOrDefault(source => source.Kind == CalibrationSource) is not { } counts)
+            return null;
+        var line = output.FirstOrDefault(IsToolUseLine);
+        var evidence = new TeamMemberEvidenceV1(counts.Ref, true);
+        if (line is null)
+            return new(TeamMemberItemKinds.ReportLine, ToolUseSection, counts.Summary, null,
+                [evidence], 3, 3, 1, ToolUseSection, Area: ToolUseArea);
+        return line with
+        {
+            Title = ToolUseSection,
+            Body = line.Body.Contains(counts.Summary, StringComparison.Ordinal)
+                ? line.Body : counts.Summary + " " + line.Body,
+            Evidence = [.. line.Evidence.Where(item => item.Ref != counts.Ref), evidence],
+        };
+    }
+
+    private TeamMemberGroundsSourceV1? OutlierSource(TeamMemberOccurrenceReceipt receipt, TeamMemberActivationV1 activation)
+    {
+        if (_toolUseDigests is null) return null;
+        var until = receipt.WindowEndUtc;
+        var alarm = receipt.TriggerKinds.Contains(ToolUseOutlierPolicy.EventType);
+        if (!alarm && !TeamMemberSchedulingService.IsInvestigation(receipt)) return null;
+        var allowed = EvidenceProjects(receipt.WorkspaceId, activation);
+        if (alarm)
+        {
+            var events = _toolUseDigests.Outliers(until, until)
+                .Where(e => !e.Calibration && receipt.TriggerRefs.Contains(e.Ref)).ToArray();
+            if (events.Length == 0) return null;
+            var first = events[0];
+            var project = allowed.FirstOrDefault(p => WatchPathComparison.PathsEqual(p.StorageLocation, first.Project));
+            if (project is null) return null;
+            var shares = string.Join(", ", events.Select(e => FormattableString.Invariant(
+                $"{e.Class} {e.Value:P2} above {e.Threshold:P0}")));
+            return new(first.Ref, first.Type, project.Id, 100,
+                $"24 hours, {first.Attempts} attempts. {shares}.", true, ObservedAtUtc: first.At) { Area = ToolUseArea };
+        }
+
+        var start = _toolUseDigests.DeployedAt;
+        var end = start + ToolUseOutlierPolicy.Calibration;
+        if (until < start) return null;
+        if (until >= end && _reports.List(receipt.WorkspaceId).Any(report =>
+            report.InstanceId == receipt.InstanceId && report.State == "published" &&
+            report.SourcesRead.Contains(CalibrationSource) && report.PublishedAtUtc >= end &&
+            report.OpenItems.Any(item => item.Title.Equals(ToolUseSection, StringComparison.OrdinalIgnoreCase)))) return null;
+
+        var recorded = _toolUseDigests.Outliers(start, until < end ? until : end)
+            .Where(e => e.Calibration && allowed.Any(p => WatchPathComparison.PathsEqual(p.StorageLocation, e.Project)))
+            .ToLookup(e => e.Class);
+        var counts = string.Join(", ", MonolithTransitionAdapter.ToolUseClasses.Select(id => $"{id} {recorded[id].Count()}"));
+        return new(CalibrationSource, CalibrationSource, null, 100,
+            $"Calibration crossings from {start:u} through {(until < end ? until : end):u} by class ({counts}).",
+            true) { Area = ToolUseArea };
     }
 
     private TeamMemberGroundsSourceV1? WeeklyToolUseSection(TeamMemberOccurrenceReceipt receipt,
@@ -101,15 +168,17 @@ public sealed partial class TeamMemberOccurrenceService
         grounds.Sources.Any(source => source.ToolUseDigest?.ToolUseReadSupported == true);
 
     // T0 rights belong to the activation. The standing grant keeps the principal live.
-    private static bool HoldsToolUseRead(TeamMemberActivationV1 activation) =>
+    internal static bool HoldsToolUseRead(TeamMemberActivationV1 activation) =>
         activation.Descriptor.Id == InstallationMeasurements.OperationsRole &&
         activation.Operations.Contains(OperatorOperationIds.ToolUseRead) &&
         TeamMemberGroundsPolicy.AllowsArea(activation, ToolUseArea) &&
         !TeamMemberActivationStore.IsHiringShadow(activation);
 
     private ProjectRecord[] EvidenceProjects(string workspace, TeamMemberActivationV1 activation) =>
-        _projects.List().Where(project => project.WorkspaceId == workspace && !project.Archived &&
-            (activation.Place is not { Kind: TeamMemberPlaces.Project } place || place.Id == project.Id) &&
+        EvidenceProjects(_projects.List().Where(project => project.WorkspaceId == workspace && !project.Archived), activation);
+
+    internal static ProjectRecord[] EvidenceProjects(IEnumerable<ProjectRecord> projects, TeamMemberActivationV1 activation) =>
+        projects.Where(project => (activation.Place is not { Kind: TeamMemberPlaces.Project } place || place.Id == project.Id) &&
             TeamMemberGroundsPolicy.AllowsProject(activation, project.Id, project.DisplayName)).ToArray();
 
     private TeamMemberGroundsSourceV1? ToolUseSource(TeamMemberOccurrenceReceipt receipt, TeamMemberActivationV1 activation,
