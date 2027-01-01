@@ -1373,7 +1373,8 @@ public sealed class RemoteReviewExecutor
                 lease.Fence,
                 $"review-renew:{lease.AttemptId}:{lease.Fence}:{_client.RunnerInstanceId}:{sequence}",
                 ttlSeconds,
-                AuthorityEpoch: lease.AuthorityEpoch),
+                AuthorityEpoch: lease.AuthorityEpoch,
+                CodexSteps: ReviewCodexActivity.Read(_slot.WorkerDirectory)),
             ct);
         if (exactContainerAuthority && (!SameAuthority(lease, renewed) || lease.AttemptId != renewed.AttemptId
             || lease.SubjectId != renewed.SubjectId || lease.HostId != renewed.HostId))

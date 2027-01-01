@@ -914,6 +914,8 @@ public sealed partial class TaskServerStore
         string actorId,
         CancellationToken ct)
     {
+        if (request.CodexSteps < 0)
+            throw new ArgumentException("Codex step count must be non-negative.");
         // Draining stops new claims, but an already fenced review must retain
         // authority long enough to finish, report, and clean up.
         RequireWritable();
