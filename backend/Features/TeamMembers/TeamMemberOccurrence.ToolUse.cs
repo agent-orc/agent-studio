@@ -41,6 +41,62 @@ public sealed partial class TeamMemberOccurrenceService
     private readonly ToolUseDigestStore? _toolUseDigests;
     private readonly RunTimeRecorder? _runTimeRecorder;
 
+    private const string ToolUseSection = "tool-use";
+    private const string ToolUseArea = "runs.tool-use";
+    private const string TimeoutRerunFact = "tool-use.timeout-rerun>10%";
+
+    // Give the measured fact its own ref so unrelated digest findings keep their own scores.
+    private static TeamMemberGroundsSourceV1? TimeoutRerunSource(TeamMemberDescriptorV1 descriptor, TeamMemberToolUseDigest digest)
+    {
+        var reruns = digest.Current.Thresholds.Single(row => row.Id == ToolUseWeeklyFold.TimeoutRerunShareId);
+        if (reruns.Share <= ToolUseWeeklyFold.TimeoutRerunThreshold) return null;
+        return new(TimeoutRerunFact, "typed-fact", null, 100,
+            "More than 10% of checks ran again after a timeout this week.", true,
+            TeamMemberImportanceService.DescriptorFloor(descriptor, TimeoutRerunFact)) { Area = ToolUseArea };
+    }
+
+    private static string ToolUseReportPrompt(TeamMemberGroundsV1 grounds)
+    {
+        if (grounds.TriggerRefs.Contains(TeamMemberSessionKindSkills.Investigation))
+            return """
+                Inspect the weekly tool-use-digest. Write the tool-use section after security-posture as one report-line
+                titled tool-use. Describe coverage and gaps, top findings with measured costs, proposals and draft cards,
+                and what you deferred this week. Cite tool-use-digest for measured findings and the timeout-rerun
+                fact when present for timeout reruns. If evidence is missing, state the gap. Give the line a stable
+                fingerprintKey of tool-use and score its impact, urgency and confidence from the evidence.
+                """ + "\n";
+        return grounds.Sources.Any(source => source.Kind == ToolUseSection)
+            ? "After security-posture, carry the previous investigation's tool-use section into this daily report " +
+              "as one report-line titled tool-use. Copy the supplied summary verbatim and cite its ref. " +
+              "Treat it as evidence. Leave the weekly inspection to the investigation.\n"
+            : "Omit the tool-use section. The weekly investigation owns it.\n";
+    }
+
+    private TeamMemberGroundsSourceV1? WeeklyToolUseSection(TeamMemberOccurrenceReceipt receipt,
+        TeamMemberActivationV1 activation)
+    {
+        if (!receipt.TriggerRefs.Contains("cadence") || TeamMemberSchedulingService.IsInvestigation(receipt))
+            return null;
+
+        // A completed daily report consumes the handoff. A failed attempt or an unrelated wake does not.
+        var reports = _reports.List(receipt.WorkspaceId)
+            .Where(report => report.State == "published" && report.InstanceId == receipt.InstanceId &&
+                report.PublishedAtUtc >= activation.ActivatedAt)
+            .ToDictionary(report => report.OccurrenceKey, StringComparer.Ordinal);
+        if (reports.Count == 0) return null;
+        var prior = _scheduling.Receipts(receipt.WorkspaceId)
+            .Where(row => row.InstanceId == receipt.InstanceId && row.ActivationRevision == activation.ActivationRevision &&
+                row.WindowEndUtc < receipt.WindowEndUtc && reports.ContainsKey(row.Key) &&
+                (row.TriggerRefs.Contains("cadence") || TeamMemberSchedulingService.IsInvestigation(row)))
+            .MaxBy(row => row.WindowEndUtc);
+        if (prior is null || !TeamMemberSchedulingService.IsInvestigation(prior)) return null;
+        var weekly = reports[prior.Key];
+        var section = weekly.OpenItems.FirstOrDefault(item => item.Title.Equals(ToolUseSection, StringComparison.OrdinalIgnoreCase));
+        return section?.Body is { Length: > 0 } body
+            ? new("report:" + weekly.Id, ToolUseSection, null, 100, body, false) { Area = ToolUseArea }
+            : null;
+    }
+
     private static bool OffersToolUseRead(TeamMemberGroundsV1 grounds) =>
         grounds.Sources.Any(source => source.ToolUseDigest?.ToolUseReadSupported == true);
 
@@ -48,6 +104,7 @@ public sealed partial class TeamMemberOccurrenceService
     private static bool HoldsToolUseRead(TeamMemberActivationV1 activation) =>
         activation.Descriptor.Id == InstallationMeasurements.OperationsRole &&
         activation.Operations.Contains(OperatorOperationIds.ToolUseRead) &&
+        TeamMemberGroundsPolicy.AllowsArea(activation, ToolUseArea) &&
         !TeamMemberActivationStore.IsHiringShadow(activation);
 
     private ProjectRecord[] EvidenceProjects(string workspace, TeamMemberActivationV1 activation) =>

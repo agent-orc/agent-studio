@@ -67,11 +67,14 @@ public static class ImprovementEffectCalculator
 
     /// <summary>
     /// The value of a loss in a stored list. A list leaves out a loss without
-    /// hours, so a missing row is zero as soon as another row shows that cards finished.
+    /// hours. Lists predating the finished count need another row to show that cards finished.
     /// </summary>
     internal static double? MinutesPerCard(ImprovementLossList list, string lossKey)
-        => list.Losses.FirstOrDefault(loss => loss.Key == lossKey) is { } row ? row.MinutesPerCard
-            : list.Losses.Any(loss => loss.MinutesPerCard is not null) ? 0 : null;
+    {
+        if (list.Losses.FirstOrDefault(loss => loss.Key == lossKey) is { } row) return row.MinutesPerCard;
+        var finished = list.FinishedCards is { } count ? count > 0 : list.Losses.Any(loss => loss.MinutesPerCard is not null);
+        return finished ? 0 : null;
+    }
 
     internal static string Number(double? value)
         => value is { } number ? number.ToString("0.##", CultureInfo.InvariantCulture) : "no value";

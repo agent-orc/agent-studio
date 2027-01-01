@@ -433,6 +433,10 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
         Assert.Empty(handler.Routes);
         if (!configured) return;
 
+        var rolledBack = factory.Services.GetRequiredService<ProjectSettingsService>().Get(request.displayName);
+        Assert.Empty(rolledBack.IntegrationBranch);
+        Assert.Null(rolledBack.RepositoryVisibility);
+
         runner.Fail = false;
         using var created = await client.PostAsJsonAsync("/api/projects", request);
         Assert.True(created.StatusCode == HttpStatusCode.Created, await created.Content.ReadAsStringAsync());

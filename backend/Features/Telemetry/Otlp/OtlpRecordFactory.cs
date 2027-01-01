@@ -194,9 +194,10 @@ internal sealed class OtlpRecordFactory(OtlpLimits limits, long receivedUnixNano
         }
         else
         {
-            // Without a sum the stored mean would be wrong, so such a point is rejected.
+            // SummaryDataPoint.sum is a proto3 scalar with an implicit zero.
+            // Histogram sums are optional and can be unknown even with observations.
             count = point.Count ?? 0;
-            value = point.Sum ?? (count == 0 ? 0 : double.NaN);
+            value = point.Sum ?? (count == 0 || kind == MetricKind.Summary ? 0 : double.NaN);
             if (!double.IsFinite(value) || !double.IsFinite(count) || count < 0)
             {
                 Reject("Distribution data point has no finite count and sum.");

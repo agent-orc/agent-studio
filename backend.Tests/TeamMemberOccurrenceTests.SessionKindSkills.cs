@@ -131,7 +131,7 @@ public sealed partial class TeamMemberOccurrenceTests
     public void A_descriptor_without_skills_preserves_the_complete_session_prompt()
     {
         var member = Warden();
-        Assert.Null(member.Descriptor.Skills);
+        member = member with { Descriptor = member.Descriptor with { Skills = null } };
         var round = MorningRound();
         var grounds = SessionGrounds(member) with { Round = round };
         var before = round.Prompt + TeamMemberOccurrenceService.PromptGrounds(grounds with

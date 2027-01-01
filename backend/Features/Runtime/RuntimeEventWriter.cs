@@ -49,19 +49,7 @@ public sealed class RuntimeEventWriter
         var bytes = Encoding.UTF8.GetBytes(line + "\n");
 
         var sem = _fileLocks.GetOrAdd(path, _ => new SemaphoreSlim(1, 1));
-        await sem.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            await using var stream = new FileStream(
-                path, FileMode.Append, FileAccess.Write, FileShare.Read,
-                bufferSize: 4096, useAsync: true);
-            await stream.WriteAsync(bytes, ct).ConfigureAwait(false);
-            await stream.FlushAsync(ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            sem.Release();
-        }
+        await EventLogAppend.WriteAsync(path, bytes, sem, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -93,18 +81,6 @@ public sealed class RuntimeEventWriter
         var bytes = Encoding.UTF8.GetBytes(line + "\n");
 
         var sem = _fileLocks.GetOrAdd(sidecar, _ => new SemaphoreSlim(1, 1));
-        await sem.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            await using var stream = new FileStream(
-                sidecar, FileMode.Append, FileAccess.Write, FileShare.Read,
-                bufferSize: 4096, useAsync: true);
-            await stream.WriteAsync(bytes, ct).ConfigureAwait(false);
-            await stream.FlushAsync(ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            sem.Release();
-        }
+        await EventLogAppend.WriteAsync(sidecar, bytes, sem, ct).ConfigureAwait(false);
     }
 }

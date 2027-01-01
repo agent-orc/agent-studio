@@ -32,7 +32,7 @@ public sealed class WatcherCaseEngine
         DateTime nowUtc)
     {
         var updated = new List<WatcherCase>();
-        var readyForProposal = new List<WatcherCase>();
+        var readyForProposal = new Dictionary<string, WatcherCase>(StringComparer.Ordinal);
         var reopened = new List<WatcherCase>();
 
         foreach (var obs in observations)
@@ -68,11 +68,11 @@ public sealed class WatcherCaseEngine
                 && (obs.SinceUtc is not { } reported || episodeStart < reported)
                     ? episodeStart : obs.SinceUtc;
 
-            var mergedCards = obs.Subject is not null
-                ? obs.AffectedCards.Distinct(StringComparer.OrdinalIgnoreCase).ToList()
-                : (existing?.AffectedCards ?? [])
-                    .Union(obs.AffectedCards, StringComparer.OrdinalIgnoreCase)
-                    .ToList();
+            // Merge observations within this sweep only. Earlier sweeps can name
+            // cards that have since left the affected group.
+            var mergedCards = existing is not null && !isNewSweep && obs.Subject is null
+                ? existing.AffectedCards.Union(obs.AffectedCards, StringComparer.OrdinalIgnoreCase).ToList()
+                : obs.AffectedCards.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
             var updatedCase = new WatcherCase
             {
@@ -111,10 +111,12 @@ public sealed class WatcherCaseEngine
             var alreadyHasProposal = updatedCase.ProposalId != null;
             if (!obs.RepairOwned && !obs.WaitingForHumanDecision && !suppressed && !alreadyHasProposal
                 && updatedCase.SweepCount >= options.PersistenceSweepsBeforeProposal)
-                readyForProposal.Add(updatedCase);
+                readyForProposal[fingerprint] = updatedCase;
+            else
+                readyForProposal.Remove(fingerprint);
         }
 
-        return new WatcherIngestResult(updated, readyForProposal, reopened);
+        return new WatcherIngestResult(updated, readyForProposal.Values.ToList(), reopened);
     }
 
     public IReadOnlyList<WatcherCase> ResolveClearedOperationalCases(

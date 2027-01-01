@@ -129,7 +129,7 @@ public sealed partial class TeamMemberSchedulingTests : IDisposable
             .Select(Activate).ToArray();
         var store = new TeamMemberSchedulingService(_root);
         var allowed = store.Budget("main", Now, null, selected);
-        Assert.Equal(550_000, allowed.TeamMembers.Values.Sum(p => p.AllowanceTokens));
+        Assert.Equal(610_000, allowed.TeamMembers.Values.Sum(p => p.AllowanceTokens));
         Assert.True(allowed.TeamMembers.Values.Sum(p => p.AllowanceTokens) <= allowed.PoolTokens);
 
         var all = descriptors.Select(Activate).ToArray();
@@ -211,7 +211,7 @@ public sealed partial class TeamMemberSchedulingTests : IDisposable
     public void Replayed_week_budget_equals_completed_receipts_and_allowance_limits_sessions()
     {
         var activation = Warden() with { Allowance = Warden().Allowance with
-            { TokensPerWeek = 40, SessionsPerWeek = 2 } };
+            { TokensPerWeek = 40, SessionsPerWeek = 2, InvestigationsPerWeek = 0 } };
         var store = new TeamMemberSchedulingService(_root);
         var first = Assert.Single(store.Sweep("main", Now, null, [activation],
             Events(new TeamMemberTrigger(Now, TeamMemberSchedulingService.ManualRunTrigger, "evt-one")), _ => Open));

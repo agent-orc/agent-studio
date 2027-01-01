@@ -632,6 +632,7 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
             .WithWebHostBuilder(b =>
             {
                 b.UseEnvironment("Test");
+                b.WithoutAutomaticCheckout();
                 b.ConfigureTestServices(services =>
                 {
                     // These requests own claim and completion state. Background
