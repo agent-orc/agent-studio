@@ -417,6 +417,40 @@ public sealed partial class TaskIntegrationStatusServiceTests
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    public void BuildLookup_PublishedSecondaryAloneCannotProvePendingReviewedPrimary()
+    {
+        var studio = SeedDevelopMainRepo();
+        RunGit(studio, "checkout -q -b task/reviewed develop");
+        File.WriteAllText(Path.Combine(studio, "studio.txt"), "reviewed");
+        Commit(studio, "feat: studio delivery");
+        var primary = RunGit(studio, "rev-parse HEAD").Out.Trim();
+        var runner = SeedDevelopMainRepo();
+        File.WriteAllText(Path.Combine(runner, "runner.txt"), "published");
+        Commit(runner, "feat: runner delivery");
+        var secondary = RunGit(runner, "rev-parse main").Out.Trim();
+        var (service, project, log) = BuildMultiRepositoryService(studio, runner);
+        var job = Job("secondary-only", "AGT-5760", project, studio, log, commits:
+        [
+            Commit(secondary) with { Repository = "runner", RunAttemptId = "reviewed", DeliveryGeneration = 2 },
+        ]);
+        ReviewSubjectStore.Write(job.FolderPath, new ReviewSubjectRecord
+        {
+            TaskKey = job.Key!, Project = project, Repository = studio,
+            RunAttemptId = "reviewed", ResultSha = primary, AttemptChainId = "chain",
+        });
+
+        var status = service.BuildLookup([job])[job.TaskKey];
+
+        Assert.Equal(IntegrationStatuses.Partial, status.Status);
+        Assert.Contains(primary[..7], status.Detail);
+        Assert.True(Assert.Single(status.Repositories, repo => repo.Repository == "runner").OnIntegrationBranch);
+
+        RunGit(studio, $"branch -f develop {primary}");
+        Assert.Equal(IntegrationStatuses.Integrated, service.BuildLookup([job])[job.TaskKey].Status);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
     public void BuildLookup_ReplacedLegacyReviewCannotProveItsPendingSuccessor()
     {
         var repo = SeedDevelopMainRepo();

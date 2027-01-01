@@ -1069,8 +1069,7 @@ public sealed partial class TaskIntegrationStatusService
         // The immutable result of the current epoch is the first proof. A
         // failed merge attempt cannot override reachability on the published
         // target ref; an older attributed commit cannot prove this epoch.
-        if (subject is not null && ReviewSubjectStore.IsValidResultSha(subject.ResultSha)
-            && (groups.Count == 0 || groups.Count == 1 && IsPrimaryDelivery(groups[0], card.PrimaryKey, subject)))
+        TaskIntegrationStatus? CurrentResultStatus(ReviewSubjectRecord subject)
         {
             var subjectKey = card.PrimaryKey;
             if (subjectKey is not null && reaches.TryGetValue(subjectKey, out var subjectReach))
@@ -1123,7 +1122,16 @@ public sealed partial class TaskIntegrationStatusService
                     return MergedLocally(subjectReach.IntegrationBranch, DeliveryRefFor(job),
                         "current result is present locally", [Short(subject.ResultSha)]);
             }
+            return null;
         }
+
+        var reviewedPrimary = subject is not null && ReviewSubjectStore.IsValidResultSha(subject.ResultSha)
+            ? subject : null;
+        if (reviewedPrimary is not null
+            && (groups.Count == 0 || groups.Count == 1 && IsPrimaryDelivery(groups[0], card.PrimaryKey, reviewedPrimary))
+            && CurrentResultStatus(reviewedPrimary) is { } result)
+            return result;
+
         if (groups.Count == 0)
         {
             return card.PrimaryKey is not null
@@ -1182,6 +1190,30 @@ public sealed partial class TaskIntegrationStatusService
         if (currentTotal > 0 && missingByRepository.Count == 0
             && repositoryEntries.All(entry => entry.OnIntegrationBranch))
         {
+            // Secondary attributions cannot prove the reviewed result in the primary checkout.
+            if (reviewedPrimary is not null && !groups.Any(group => IsPrimaryDelivery(group, card.PrimaryKey, reviewedPrimary)))
+            {
+                if (card.PrimaryKey is null || !reaches.TryGetValue(card.PrimaryKey, out var primary)
+                    || !primary.IntegrationReachSucceeded)
+                    return UnavailableIfDelivered(ClassifyNotIntegrated(job, primaryBranch, deliveryRef, repositoryEntries));
+
+                var proof = CurrentResultStatus(reviewedPrimary);
+                if (proof is null)
+                {
+                    var repository = RepositoryLabel(reviewedPrimary.Repository, card.PrimaryKey.Root);
+                    return new TaskIntegrationStatus
+                    {
+                        Status = IntegrationStatuses.Partial,
+                        DeliveryRef = deliveryRef,
+                        IntegrationBranch = primaryBranch,
+                        Detail = $"missing by repository: {repository}: {Short(reviewedPrimary.ResultSha)}",
+                        Repositories = repositoryEntries,
+                    };
+                }
+                if (proof.Status == IntegrationStatuses.MergedLocally)
+                    return proof with { Repositories = repositoryEntries };
+            }
+
             var anchor = delivery!.Sha;
             var hasContentProof = repositoryEntries.SelectMany(entry => entry.Commits)
                 .Any(commit => commit.IntegrationRule == CommitIntegrationRules.IntegratedByContent);
