@@ -403,6 +403,90 @@ public sealed class PromptAdminServiceTests
     }
 
     [Fact]
+    public void Catalog_LegacyTextWithoutRevisionMergesWithMatchingTypedRevisionAfterReload()
+    {
+        using var home = new PromptTestHome();
+        const string name = "review-aspect-code-quality.md";
+        home.WriteDefault(name, "Shipped v2");
+        var settings = home.CreateProjectSettings();
+        settings.SetPipelineStep("Alpha", "aspect-code-quality", new PipelineStepSetting { Prompt = "Shared text" });
+        var revision = RuntimePromptService.ContentSha("Shipped v1");
+        settings.SetPipelineStep("Alpha", PipelineTypes.Bug, "aspect-code-quality", new PipelineStepSetting
+        {
+            Prompt = "Shared text",
+            PromptBaseDefaultSha = revision,
+        });
+
+        var admin = home.CreateAdminService(home.CreatePromptService(), home.CreateProjectSettings());
+        var detail = admin.GetDetail(name);
+        Assert.NotNull(detail);
+        var origin = Assert.Single(detail.ProjectOverrides);
+        Assert.Equal(new[] { PipelineTypes.Task, PipelineTypes.Bug, PipelineTypes.Feature }, origin.PipelineTypes);
+        Assert.Equal(revision, origin.BaseDefaultSha);
+        Assert.True(origin.DefaultChangedSinceOverride);
+        var item = Assert.Single(admin.GetCatalog().Items, i => i.Name == name);
+        Assert.Equal(1, item.ProjectOverrideCount);
+        Assert.True(item.DefaultChangedSinceOverride);
+    }
+
+    [Fact]
+    public void Catalog_LegacyAndTypedTextWithDistinctRecordedRevisionsKeepSeparateWarnings()
+    {
+        using var home = new PromptTestHome();
+        const string name = "review-aspect-code-quality.md";
+        home.WriteDefault(name, "Shipped v2");
+        var settings = home.CreateProjectSettings();
+        settings.SetPipelineStep("Alpha", "aspect-code-quality", new PipelineStepSetting
+        {
+            Prompt = "Shared text",
+            PromptBaseDefaultSha = RuntimePromptService.ContentSha("Shipped v1"),
+        });
+        settings.SetPipelineStep("Alpha", PipelineTypes.Bug, "aspect-code-quality", new PipelineStepSetting
+        {
+            Prompt = "Shared text",
+            PromptBaseDefaultSha = RuntimePromptService.ContentSha("Shipped v2"),
+        });
+
+        var admin = home.CreateAdminService(home.CreatePromptService(), home.CreateProjectSettings());
+        var detail = admin.GetDetail(name);
+        Assert.NotNull(detail);
+        Assert.Equal(2, detail.ProjectOverrides.Count);
+        var legacy = Assert.Single(detail.ProjectOverrides, o => o.PipelineTypes is [PipelineTypes.Task, PipelineTypes.Feature]);
+        var bug = Assert.Single(detail.ProjectOverrides, o => o.PipelineTypes is [PipelineTypes.Bug]);
+        Assert.True(legacy.DefaultChangedSinceOverride);
+        Assert.False(bug.DefaultChangedSinceOverride);
+        var item = Assert.Single(admin.GetCatalog().Items, i => i.Name == name);
+        Assert.Equal(detail.ProjectOverrides.Count, item.ProjectOverrideCount);
+    }
+
+    [Fact]
+    public void Catalog_UnrecordedLegacyRevisionStaysSeparateWhenTwoTypedRevisionsMatch()
+    {
+        using var home = new PromptTestHome();
+        const string name = "review-aspect-code-quality.md";
+        home.WriteDefault(name, "Shipped v2");
+        var settings = home.CreateProjectSettings();
+        settings.SetPipelineStep("Alpha", "aspect-code-quality", new PipelineStepSetting { Prompt = "Shared text" });
+        settings.SetPipelineStep("Alpha", PipelineTypes.Bug, "aspect-code-quality", new PipelineStepSetting
+        {
+            Prompt = "Shared text",
+            PromptBaseDefaultSha = RuntimePromptService.ContentSha("Shipped v1"),
+        });
+        settings.SetPipelineStep("Alpha", PipelineTypes.Feature, "aspect-code-quality", new PipelineStepSetting
+        {
+            Prompt = "Shared text",
+            PromptBaseDefaultSha = RuntimePromptService.ContentSha("Shipped v2"),
+        });
+
+        var admin = home.CreateAdminService(home.CreatePromptService(), home.CreateProjectSettings());
+        var detail = admin.GetDetail(name);
+        Assert.NotNull(detail);
+        Assert.Equal(3, detail.ProjectOverrides.Count);
+        Assert.Null(Assert.Single(detail.ProjectOverrides, o => o.PipelineTypes is [PipelineTypes.Task]).BaseDefaultSha);
+        Assert.Equal(new[] { PipelineTypes.Bug }, Assert.Single(detail.ProjectOverrides, o => o.DefaultChangedSinceOverride).PipelineTypes);
+    }
+
+    [Fact]
     public void Catalog_TwoPipelineTypesWithDifferentTextsListBoth()
     {
         using var home = new PromptTestHome();

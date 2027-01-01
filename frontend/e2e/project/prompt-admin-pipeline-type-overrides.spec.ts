@@ -1,36 +1,35 @@
 import { expect, test } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { setTheme } from '../helpers/theme';
+import { setSettledTheme } from '../helpers/theme';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
-/**
- * AGT-5851: the prompt admin page lists every project-stored replacement for
- * a pipeline step, including one scoped to a single pipeline type, and names
- * that type next to the project name. One override renders one origin row;
- * two pipeline types with different text render two, each carrying its own
- * type.
- */
 const RESULTS_DIR = process.env.JOB_RESULTS_DIR ?? 'test-results';
 const PROJECT = 'Fixture Project';
-const PROMPT = 'review-code.md';
+const STEP = 'aspect-code-quality';
+const CURRENT_REVISION = '2cfd8ede';
+const PROMPT = 'review-aspect-code-quality.md';
 const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 
-function baseOverride(patch: Record<string, unknown>) {
+function baseOverride(type: string, content: string, baseDefaultSha = CURRENT_REVISION) {
   return {
     projectName: PROJECT,
-    stepId: 'aspect-code-quality',
+    stepId: STEP,
     promptName: PROMPT,
-    content: 'Project review',
+    pipelineTypes: [type],
+    content,
     orphaned: false,
     matchesDefault: false,
+    baseDefaultSha,
+    defaultChangedSinceOverride: baseDefaultSha !== CURRENT_REVISION,
     addedLines: 1,
     removedLines: 1,
-    ...patch,
   };
 }
 
-function promptDetail(overrides: unknown[]) {
+type Override = ReturnType<typeof baseOverride>;
+
+function promptDetail(overrides: Override[]) {
   return {
     name: PROMPT,
     title: 'Review code',
@@ -42,7 +41,7 @@ function promptDetail(overrides: unknown[]) {
     overrideContent: null,
     baseDefaultContent: null,
     effectiveContent: 'Default review v2',
-    defaultSha: '2cfd8ede',
+    defaultSha: CURRENT_REVISION,
     baseDefaultSha: null,
     defaultChangedSinceOverride: false,
     overrideUpdatedAt: null,
@@ -52,17 +51,18 @@ function promptDetail(overrides: unknown[]) {
   };
 }
 
-function promptCatalog(overrideCount: number) {
+function promptCatalog(overrides: Override[]) {
   const calls = { totalCalls: 0, calls7d: 0, lastCalledAt: null, inputTokens: 0, costUsd: 0, costUsd7d: 0,
     unpricedCalls: 0, unpricedCalls7d: 0, currentVersionCalls: 0, isDead: false, daily: [], versions: [] };
   return { overrideDirectory: 'C:/fixtures/overrides', items: [{
     name: PROMPT, title: 'Review code', description: 'Project override', group: 'Review',
-    hasDefault: true, hasGlobalOverride: false, hasOverride: true, defaultChangedSinceOverride: false,
-    slots: [], usageCount: 1, calls, projectOverrideCount: overrideCount,
+    hasDefault: true, hasGlobalOverride: false, hasOverride: overrides.length > 0,
+    defaultChangedSinceOverride: overrides.some(entry => entry.defaultChangedSinceOverride),
+    slots: [], usageCount: 1, calls, projectOverrideCount: overrides.length, projectOverrides: overrides,
   }] };
 }
 
-test('prompt page names the pipeline type next to the project name, for one and two overrides', async ({ page }) => {
+test('prompt catalogue counts overridden prompts and warns only for the outdated pipeline type', async ({ page }) => {
   fs.mkdirSync(RESULTS_DIR, { recursive: true });
   const workspaces = [{
     id: 'WS-1', displayName: 'Fixture Workspace', sortOrder: 0, isDefault: true, color: null,
@@ -74,16 +74,15 @@ test('prompt page names the pipeline type next to the project name, for one and 
   const grouped = { backlog: [], preparation: [], orchestratorPrep: [], ready: [], progress: [], failedPickup: [],
     review: [], autoReview: [], humanReview: [], completed: [], archive: [] };
 
-  let overrides: unknown[] = [baseOverride({ pipelineTypes: ['bug'] })];
-  let overrideCount = 1;
+  let overrides: Override[] = [];
 
   await page.route('**/api/**', (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === '/api/admin/instructions') return route.fulfill(json({ items: [], owners: [],
       history: { state: 'unavailable', refreshedAt: null, reason: 'n/a', releasesKnown: false }, productStates: null }));
-    if (url.pathname === '/api/admin/instructions/detail') return route.fulfill({ status: 404, body: '' });
-    if (url.pathname === '/api/admin/git-telemetry') return route.fulfill({ status: 404, body: '' });
-    if (url.pathname === '/api/admin/board-source') return route.fulfill({ status: 404, body: '' });
+    if (['/api/admin/instructions/detail', '/api/admin/git-telemetry', '/api/admin/board-source'].includes(url.pathname)) {
+      return route.fulfill({ status: 204 });
+    }
     if (url.pathname.endsWith('/milestones')) return route.fulfill(json({ milestones: [], days: [], summary: { unreadCount: 0,
       openCourseCorrections: [], autonomyShare: null, teamMemberDecisions: 0, ownerDecisions: 0, codeChangeByArea: [] } }));
     if (url.pathname === '/api/v1/studio/auth/status') return route.fulfill(json({ profile: 'local', bootstrapRequired: false, authenticated: true, user: null }));
@@ -98,7 +97,7 @@ test('prompt page names the pipeline type next to the project name, for one and 
     if (url.pathname === '/api/v1/studio/board') return route.fulfill(json(grouped));
     if (url.pathname === '/api/watch-paths') return route.fulfill(json([{ name: PROJECT, path: 'C:/fixtures/project', rootPath: 'C:/fixtures/project', repositoryPath: 'C:/fixtures/project' }]));
     if (url.pathname === '/api/admin/prompts/coverage') return route.fulfill(json({ items: [], totalSites: 0, coveredSites: 0, pendingSites: 0 }));
-    if (url.pathname === '/api/admin/prompts') return route.fulfill(json(promptCatalog(overrideCount)));
+    if (url.pathname === '/api/admin/prompts') return route.fulfill(json(promptCatalog(overrides)));
     if (url.pathname.endsWith(`/${PROMPT}`)) return route.fulfill(json(promptDetail(overrides)));
     if (url.pathname.endsWith('/visual-evidence')) return route.fulfill(json({ project: PROJECT, capturedAt: '2026-07-10T00:00:00Z', unseenCount: 0, items: [] }));
     if (url.pathname.endsWith('/wiki/pulse')) return route.fulfill(json({
@@ -123,43 +122,64 @@ test('prompt page names the pipeline type next to the project name, for one and 
     return route.fulfill(json([]));
   });
   await stubMockedStudioSession(page, { auth: false });
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/#/projects/fixture-project/prompts');
-
+  await page.addInitScript(() => localStorage.setItem('atp.studio.sidebarCollapsed.v1', '1'));
   const promptList = page.getByTestId('prompt-admin-list');
-  await expect(promptList).toBeVisible({ timeout: 15_000 });
-  await page.getByTestId(`prompt-admin-item-${PROMPT}`).click();
-
   const origin = page.getByTestId('prompt-admin-detail-origin');
-  await expect(origin).toContainText(`${PROJECT} (Bug)`);
+  const banner = page.getByTestId('prompt-admin-project-drift-banner');
+  const summary = page.getByTestId('prompt-admin-inheritance-summary');
+  const table = page.getByTestId('prompt-admin-project-overrides');
+  const rows = table.getByTestId(`prompt-admin-project-override-${PROJECT}-${STEP}`);
+  const bug = baseOverride('bug', 'Bug-specific review');
+  const feature = baseOverride('feature', 'Feature-specific review');
+  const staleBug = baseOverride('bug', 'Shared review', '71b3ae19');
+  const currentFeature = baseOverride('feature', 'Shared review');
 
-  await setTheme(page, 'light');
-  await page.getByTestId('prompt-admin-panel').screenshot({
-    path: path.join(RESULTS_DIR, 'prompt-pipeline-type-one-override-light--mocked.png'),
-  });
-  await setTheme(page, 'dark');
-  await page.getByTestId('prompt-admin-panel').screenshot({
-    path: path.join(RESULTS_DIR, 'prompt-pipeline-type-one-override-dark--mocked.png'),
-  });
-
-  // Two pipeline types with different text for the same step: two origin entries.
-  overrides = [
-    baseOverride({ content: 'Bug-specific review', pipelineTypes: ['bug'] }),
-    baseOverride({ content: 'Feature-specific review', pipelineTypes: ['feature'] }),
-  ];
-  overrideCount = 2;
-  await page.reload();
-  await expect(promptList).toBeVisible({ timeout: 15_000 });
-  await page.getByTestId(`prompt-admin-item-${PROMPT}`).click();
-  await expect(origin).toContainText(`${PROJECT} (Bug)`);
-  await expect(origin).toContainText(`${PROJECT} (Feature)`);
-
-  await setTheme(page, 'light');
-  await page.getByTestId('prompt-admin-panel').screenshot({
-    path: path.join(RESULTS_DIR, 'prompt-pipeline-type-two-overrides-light--mocked.png'),
-  });
-  await setTheme(page, 'dark');
-  await page.getByTestId('prompt-admin-panel').screenshot({
-    path: path.join(RESULTS_DIR, 'prompt-pipeline-type-two-overrides-dark--mocked.png'),
-  });
+  for (const [view, entries] of [
+    ['one', [bug]],
+    ['two', [bug, feature]],
+    ['outdated', [staleBug, currentFeature]],
+  ] as const) {
+    overrides = [...entries];
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    if (view === 'one') await page.goto('/#/projects/fixture-project/prompts');
+    else await page.reload();
+    await expect(promptList).toBeVisible({ timeout: 15_000 });
+    const collapse = page.getByTestId('project-shell-back');
+    if (await collapse.isVisible()) await collapse.click();
+    await page.getByTestId(`prompt-admin-item-${PROMPT}`).click();
+    await expect(summary).toContainText('1 overridden');
+    await expect(summary).toContainText('0 inherited');
+    await expect(page.getByTestId(`prompt-admin-override-${PROMPT}`)).toContainText(PROJECT);
+    await expect(rows).toHaveCount(entries.length);
+    await expect(origin).toContainText(`${PROJECT} (Bug)`);
+    if (entries.length === 2) await expect(origin).toContainText(`${PROJECT} (Feature)`);
+    if (view === 'outdated') {
+      await expect(banner).toContainText(`${PROJECT} (Bug)`);
+      await expect(banner).not.toContainText('Feature');
+    } else {
+      await expect(banner).toHaveCount(0);
+    }
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 1000 });
+      for (const theme of ['light', 'dark'] as const) {
+        await setSettledTheme(page, theme);
+        // Scroll only the detail pane so the count stays visible on narrow screens.
+        const target = view === 'outdated' ? banner : table;
+        await target.evaluate(element => {
+          const pane = element.closest('main')!;
+          const offset = element.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+          pane.scrollTop += offset - (pane.clientHeight - element.clientHeight) / 2;
+        });
+        await expect(target).toBeInViewport({ ratio: 1 });
+        expect(await target.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        await page.screenshot({
+          path: path.join(RESULTS_DIR, `prompt-${view}`, `after-${width}-${theme}--mocked.png`),
+        });
+      }
+    }
+  }
+  expect(await page.pageErrors()).toEqual([]);
+  const errors = (await page.consoleMessages()).filter(message => message.type() === 'error');
+  expect(errors.map(message => message.text())).toEqual([]);
 });
