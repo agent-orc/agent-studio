@@ -38,14 +38,10 @@ public sealed class ProjectSteeringDocsLinkTests : IDisposable
     [Fact]
     public void ReadFile_UnreadableFile_ReturnsNullInsteadOfThrowing()
     {
-        // Permission checks are not enforced for root, and this suite does not
-        // run as root in CI/dev, so chmod reliably makes the file unreadable
-        // without needing an actual delete-during-read race.
         if (OperatingSystem.IsWindows()) return;
         Directory.CreateDirectory(_root);
         var path = Path.Combine(_root, "AGENTS.md");
         File.WriteAllText(path, "# Agents\n");
-        File.SetUnixFileMode(path, UnixFileMode.None);
 
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -57,8 +53,13 @@ public sealed class ProjectSteeringDocsLinkTests : IDisposable
         var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
         var docs = new ProjectSteeringDocsService(scanner, NullLogger<ProjectSteeringDocsService>.Instance);
 
+        File.SetUnixFileMode(path, UnixFileMode.None);
         try
         {
+            var readError = Record.Exception(() => File.ReadAllText(path));
+            if (readError is null) return; // Privileged processes can bypass Unix permissions.
+            Assert.IsType<UnauthorizedAccessException>(readError);
+
             Assert.Null(docs.ReadFile("alpha", "AGENTS.md"));
         }
         finally

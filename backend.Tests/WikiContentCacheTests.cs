@@ -143,9 +143,6 @@ public sealed class WikiContentCacheTests : IDisposable
     [Fact]
     public void ReadSecurityFile_UnreadableFile_ReturnsNullInsteadOfThrowing()
     {
-        // Permission checks are not enforced for root, and this suite does not
-        // run as root in CI/dev, so chmod reliably makes the file unreadable
-        // without needing an actual delete-during-read race.
         if (OperatingSystem.IsWindows()) return;
         var security = Directory.CreateDirectory(Path.Combine(
             _root, "docs", "operations", "security")).FullName;
@@ -154,6 +151,10 @@ public sealed class WikiContentCacheTests : IDisposable
         File.SetUnixFileMode(path, UnixFileMode.None);
         try
         {
+            var readError = Record.Exception(() => File.ReadAllText(path));
+            if (readError is null) return; // Privileged processes can bypass Unix permissions.
+            Assert.IsType<UnauthorizedAccessException>(readError);
+
             Assert.Null(_docs.ReadSecurityFile(ProjectName, "notes.md"));
         }
         finally
@@ -284,10 +285,9 @@ public sealed class WikiContentCacheTests : IDisposable
     [Fact]
     public void GetSnapshot_CaseOnlyDuplicateFileNames_DoesNotCrashTheWholeProjectFill()
     {
-        // Windows/macOS filesystems are case-insensitive: the second write would
-        // just overwrite "start.md" and never create two distinct pages there.
-        if (OperatingSystem.IsWindows()) return;
-        File.WriteAllText(Path.Combine(_root, "docs", "guide", "Start.md"), "# Start (capitalized)\n");
+        var capitalized = Path.Combine(_root, "docs", "guide", "Start.md");
+        if (File.Exists(capitalized)) return; // This volume resolves Start.md to the existing start.md.
+        File.WriteAllText(capitalized, "# Start (capitalized)\n");
 
         var tree = _docs.GetWikiTree(ProjectName);
 
