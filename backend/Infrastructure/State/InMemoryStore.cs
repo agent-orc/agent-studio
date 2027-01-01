@@ -147,8 +147,14 @@ public abstract class InMemoryStore<T> where T : class
         try
         {
             await using var stream = new FileStream(
-                path, FileMode.Append, FileAccess.Write, FileShare.Read,
+                path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read,
                 bufferSize: 4096, useAsync: true);
+            // Isolate an interrupted last row so it cannot consume the next record on replay.
+            if (stream.Length > 0)
+            {
+                stream.Seek(-1, SeekOrigin.End);
+                if (stream.ReadByte() != '\n') stream.WriteByte((byte)'\n');
+            }
             await stream.WriteAsync(bytes, ct).ConfigureAwait(false);
             await stream.FlushAsync(ct).ConfigureAwait(false);
         }
