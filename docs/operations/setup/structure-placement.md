@@ -150,7 +150,10 @@ sampled paths. Older reports omit it, so the map uses the reported filesystems,
 members and size. A work mount without a block device, such as virtiofs,
 appears once as `Runner work` with its measured capacity and free space in
 `filesystems[]`. For older VM reports the map can use the heartbeat's
-`filesystems[]` entry for `runner work`. The VM shows services above storage.
+`filesystems[]` entry for `runner work` only when no remaining data device
+could back the work path. A disk with unknown mount status can also host the
+work directory even if its only sample covers another path.
+The VM shows services above storage.
 At overview zoom the map shortens long names with an ellipsis. Select a box
 to read its full name.
 

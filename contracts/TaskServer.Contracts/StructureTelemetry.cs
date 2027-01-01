@@ -64,13 +64,12 @@ public static class HostStorage
         IReadOnlyList<HostFilesystemUsageDto>? mounts)
     {
         if (WorkFilesystem(mounts) is not { } work) return null;
-        // Mount-aware collectors report shared storage directly. For older reports,
-        // an unsampled data disk or a containing filesystem could own the work path.
+        // A legacy disk can back several mounts even when only one path was sampled.
+        // Only an explicit unmounted reading rules it out as backing storage.
         var path = work.Filesystems[0].Path;
         foreach (var disk in devices.Where(IsDataDevice))
         {
-            if (disk.Mounted == true || (disk.Mounted is null && disk.Filesystems.Count == 0)
-                || disk.Filesystems.Any(m => ContainsPath(m.Path, path))) return null;
+            if (disk.Mounted != false || disk.Filesystems.Any(m => ContainsPath(m.Path, path))) return null;
         }
         return work;
     }
