@@ -535,6 +535,7 @@ AgentStudio.Projection.IConversationEventSource | Singleton | AgentStudio.Projec
 AgentStudio.Projection.IConversationEventSource | Singleton | AgentStudio.Projection.RunnerEventSource
 AgentStudio.Projection.IConversationEventSource | Singleton | AgentStudio.Projection.SystemEventSource
 AgentStudio.Projection.SourceWatcher | Singleton | AgentStudio.Projection.SourceWatcher
+AgentStudio.Projects.DailyUseStore | Singleton | factory -> AgentStudio.Projects.DailyUseStore
 AgentStudio.Projects.EnvironmentFlowService | Singleton | AgentStudio.Projects.EnvironmentFlowService
 AgentStudio.Projects.EnvironmentHealthService | Singleton | AgentStudio.Projects.EnvironmentHealthService
 AgentStudio.Projects.HealthAlerts | Singleton | AgentStudio.Projects.HealthAlerts
@@ -1225,6 +1226,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Integration.PublishedGateEvidenceBackfill
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Gates.AuthorCheckProtectedWorkPublisher
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Projects.RunTimeRecorder
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Projects.DailyUseWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.ProjectChat.ProjectChatStartupService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Orchestrator.OrchestratorChatLegacyMigrationHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Management.StructureSnapshotService

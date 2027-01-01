@@ -243,6 +243,7 @@ public static partial class QuickChangePolicy
         "backend/Features/ProjectChat/ProjectChatStore.cs",
         "backend/Features/ProjectGraph/ProjectGraphDiscoveryService.cs",
         "backend/Features/ProjectGraph/ProjectGraphModels.cs",
+        "backend/Features/Projects/CycleTime/RunTime/DailyUseStore.cs",
         "backend/Features/Projects/CycleTime/RunTime/RunTimeBreakdown.cs",
         "backend/Features/Projects/CycleTime/RunTime/RunTimeRecorder.cs",
         "backend/Features/Projects/CycleTime/RunTime/RunTimeStore.cs",

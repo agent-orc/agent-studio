@@ -94,6 +94,7 @@
 /api/clients/{id}/telemetry	free	-	-	-
 /api/concept-docs/{topic}	free	-	-	-
 /api/crash-recovery/pending	free	-	-	-
+/api/cycle-time/run-time/daily-use	free	-	-	-
 /api/decision-records/	free	-	-	-
 /api/decision-records/changes	free	-	-	-
 /api/decision-records/citations	free	-	-	-

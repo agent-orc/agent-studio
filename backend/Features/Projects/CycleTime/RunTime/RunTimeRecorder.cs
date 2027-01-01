@@ -219,7 +219,8 @@ public sealed class RunTimeRecorder : BackgroundService
                     var attemptLines = attempt.Lines(lines).ToList();
                     if (needsDigest && RecordToolUseDigest(facts, attemptLines)) toolUseDigests++;
                     if (!needsBreakdown) continue;
-                    batch.Add(CodingRunTimeBuilder.Build(facts, attemptLines, Load(lookup, attempt.TelemetryKey), Now));
+                    var row = CodingRunTimeBuilder.Build(facts, attemptLines, Load(lookup, attempt.TelemetryKey), Now);
+                    batch.Add(row with { RunnerId = attempt.TelemetryKey });
                     coding++;
                 }
             }
@@ -288,7 +289,8 @@ public sealed class RunTimeRecorder : BackgroundService
         var lines = ReadCommandLines(task.FolderPath, attempt.Start - SessionSlack, attempt.Through + SessionSlack);
         var attemptLines = attempt.Lines(lines).ToList();
         RecordToolUseDigest(facts, attemptLines);
-        return CodingRunTimeBuilder.Build(facts, attemptLines, Load(LoadLookup(), attempt.TelemetryKey), Now);
+        var coding = CodingRunTimeBuilder.Build(facts, attemptLines, Load(LoadLookup(), attempt.TelemetryKey), Now);
+        return coding with { RunnerId = attempt.TelemetryKey ?? runnerId };
     }
 
     /// <summary>
