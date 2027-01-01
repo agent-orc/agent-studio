@@ -137,6 +137,12 @@ const features = [
   'Events',
 ];
 const parts = ['Studio server', 'Interface', 'Runner'];
+// The first file in each part contains all of that part's measured changes.
+const changedLines = [
+  { total: 32, covered: 0 },
+  { total: 178, covered: 89 },
+  { total: 306, covered: 306 },
+];
 function source(i: number) {
   const part = parts[i % 3];
   const feature = features[Math.floor(i / 3) % features.length];
@@ -176,13 +182,14 @@ function sample() {
       lines: { total: 511200, covered: 398000 - i * 9000 },
       branches: { total: 77200, covered: 49000 + i * 500 },
       methods: { total: 14322, covered: 12100 - i * 125 },
-      changedLines: { total: 516, covered: 420 - i * 25 },
+      changedLines: changedLines[i],
     };
     return {
       name,
       commit: { ...commit, coverage: coverageForPart },
       base: {
         ...commit,
+        coverage: { changedLines: { total: 516, covered: i === 0 ? 516 : 258 } },
         productLines: commit.productLines - 3456,
         filesOver80Branches: commit.filesOver80Branches - 3,
         filesOver500Lines: commit.filesOver500Lines + 1,
@@ -209,7 +216,9 @@ function sample() {
     lines: counts(1533600, 1167000),
     branches: counts(231600, 148500),
     methods: counts(42966, 35925),
-    changedLines: counts(1548, 1185),
+    changedLines: changedLines.reduce((sum, file) =>
+      counts(sum.total + file.total, sum.covered + file.covered),
+    ),
   };
   const latest = {
     ...fixture.latest,
@@ -300,6 +309,10 @@ async function serveQuality(page: Page) {
         );
         return json(route, {
           ...columns,
+          coverage: slice.map((_, j) => {
+            const measurement = changedLines[offset + j];
+            return measurement ? { changedLines: measurement } : null;
+          }),
           commit: latest.commit,
           total: files.length,
           page: index,
@@ -309,6 +322,59 @@ async function serveQuality(page: Page) {
     }
   });
 }
+
+function collectErrors(page: Page) {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  return errors;
+}
+
+test('Coverage comparison and added files', async ({ page }) => {
+  const errors = collectErrors(page);
+  await serveQuality(page);
+  await page.setViewportSize({ width: 1440, height: 950 });
+  await page.goto(url + 'code-quality?metric=changedLines');
+  const panel = page.getByTestId('project-shell-panel-code-quality');
+  const files = panel.getByTestId('metric-file');
+  await expect(files).toHaveCount(3);
+  await expect(files.first()).toContainText('Handler2.cs');
+  await expect(files.first()).toContainText('100 %');
+  await expect(files.nth(1)).toContainText('50 %');
+  await expect(files.last()).toContainText('0 %');
+  await expect(panel.getByText('+9.88 pp better', { exact: true })).toBeVisible();
+  for (const view of ['metrics', 'rules']) {
+    if (view === 'rules') {
+      await panel.getByRole('tab', { name: 'Rules' }).click();
+      const gate = panel
+        .getByTestId('quality-gate')
+        .filter({ hasText: 'No file without a test is added' });
+      await expect(gate).toContainText('0 new');
+      await expect(gate).toContainText('Met');
+    }
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 950 });
+      for (const theme of ['light', 'dark'] as const) {
+        await setSettledTheme(page, theme);
+        const focus =
+          view === 'metrics'
+            ? panel.getByTestId('metric-changedLines')
+            : panel.getByRole('heading', { name: 'Quality gates' });
+        await focus.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        const rows = view === 'metrics' ? files : panel.getByTestId('quality-gate');
+        expect(
+          await rows.evaluateAll((els) => els.every((el) => el.scrollWidth <= el.clientWidth + 1)),
+        ).toBe(true);
+        const folder = path.join(RESULTS_DIR, 'review-' + view);
+        fs.mkdirSync(folder, { recursive: true });
+        await page.screenshot({ path: path.join(folder, 'after-' + width + '-' + theme + '.png') });
+      }
+    }
+  }
+  expect(errors).toEqual([]);
+});
 
 async function checkReload(page: Page) {
   const current = page.url();
@@ -375,11 +441,7 @@ test('Run navigation, old bookmarks and saved report addresses', async ({ page }
 
 for (const width of [1440, 390]) {
   test('Quality report at ' + width, async ({ page }) => {
-    const errors: string[] = [];
-    page.on('pageerror', (err) => errors.push(err.message));
-    page.on('console', (message) => {
-      if (message.type() === 'error') errors.push(message.text());
-    });
+    const errors = collectErrors(page);
     await serveQuality(page);
     await page.setViewportSize({ width, height: 950 });
     await page.goto(url + 'improvements');

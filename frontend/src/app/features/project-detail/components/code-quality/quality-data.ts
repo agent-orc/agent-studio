@@ -75,6 +75,7 @@ export function partLabel(key: string) {
 
 export interface SourceFile {
   path: string;
+  status?: 'New' | 'Changed' | 'Unchanged';
   part: string;
   feature: string;
   isTestFile: boolean;
@@ -159,6 +160,7 @@ function unpack(page: Columns): SourceFile[] {
   if (!page.commit) throw new Error('Missing file measurement');
   return page.path.map((path, i) => ({
     path,
+    status: page.status?.[i],
     part: page.part[i],
     feature: page.feature[i],
     isTestFile: page.isTestFile[i],

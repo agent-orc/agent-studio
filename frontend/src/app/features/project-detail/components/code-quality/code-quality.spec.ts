@@ -95,6 +95,32 @@ describe('Code quality', () => {
     expect(content()).toContain('80 %');
     expect(content()).toContain('not measured');
   });
+  it.each([
+    ['New', '1 new', 'Not met'],
+    ['Changed', '0 new', 'Met'],
+    ['Unchanged', '0 new', 'Met'],
+    [undefined, 'not measured', 'Unknown'],
+  ])('checks file status %s only for the added-file gate', async (status, count, label) => {
+    const { component, flush, content } = await open('rules');
+    flush('files', { ...fixture.files, status: status && [status] });
+    flush('dependencies', fixture.dependencies);
+    const finding = { ...fixture.findings.items[0], isNew: true, isFixed: false };
+    flush('findings', {
+      ...fixture.findings,
+      total: 2,
+      items: [finding, { ...finding, rule: 'no-direct-test' }],
+    });
+    await component.whenStable();
+    component.detectChanges();
+    const host: HTMLElement = component.nativeElement;
+    const rows = Array.from(host.querySelectorAll('[data-testid="quality-gate"]'));
+    const gate = (name: string) => rows.find((row) => row.textContent?.includes(name));
+    expect(gate('No file becomes too long')?.textContent).toContain('1 new');
+    const added = gate('No file without a test is added');
+    expect(added?.querySelector('b')?.textContent).toBe(count);
+    expect(added?.querySelector('sui-status-indicator')?.textContent?.trim()).toBe(label);
+    expect(content()).toContain('New 2');
+  });
   it('shows no base and no invented new findings on the first check', async () => {
     const { component, flush, content } = await open('rules', {
       baseCommit: null,

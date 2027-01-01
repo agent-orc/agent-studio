@@ -38,13 +38,20 @@ function valid(value: number) {
 }
 const pageSize = 20;
 
-function gates(data: Latest, graph: Dependencies, items: Finding[]) {
+function gates(data: Latest, graph: Dependencies, items: Finding[], paths: Map<string, SourceFile>) {
   const result = rules.map((rule) => {
-    const added = items.filter((f) => f.rule === rule.id && f.isNew && !f.isFixed).length;
+    if (!data.baseCommit) return { name: rule.gate, met: null, value: 'No base' };
+    const findings = items.filter((f) => f.rule === rule.id && f.isNew && !f.isFixed);
+    const addedFiles = rule.id === 'no-direct-test';
+    if (addedFiles && findings.some((f) => !paths.get(f.path)?.status))
+      return { name: rule.gate, met: null, value: 'not measured' };
+    const added = addedFiles
+      ? findings.filter((f) => paths.get(f.path)?.status === 'New').length
+      : findings.length;
     return {
       name: rule.gate,
-      met: data.baseCommit ? added === 0 : null,
-      value: data.baseCommit ? String(added) + ' new' : 'No base',
+      met: added === 0,
+      value: String(added) + ' new',
     };
   });
   const changed = percent(coverage(data).changedLines);
@@ -85,7 +92,7 @@ export class RulesComponent {
   readonly minutes = signal(loadMinutes());
   readonly localOnly = signal(false);
   readonly rules = rules;
-  readonly gates = computed(() => gates(this.data(), this.graph(), this.items()));
+  readonly gates = computed(() => gates(this.data(), this.graph(), this.items(), this.paths()));
   readonly current = computed(() => this.items().filter((f) => !f.isFixed));
   readonly fresh = computed(() => this.current().filter((f) => f.isNew));
   readonly options = computed(() => [

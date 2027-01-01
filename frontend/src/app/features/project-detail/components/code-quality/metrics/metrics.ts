@@ -72,7 +72,7 @@ function read(metric: Metric, s: Snapshot, files?: SourceFile[]): Value {
   )
     return null;
   const rank = metric.rank;
-  return files.filter((f) => rank(f) > 0).length;
+  return files.filter((f) => (rank(f) ?? 0) > 0).length;
 }
 
 @Component({
@@ -118,11 +118,13 @@ export class MetricsComponent {
       this.current(),
     );
     const perPart = parts.map((p) => this.current()?.filter((f) => partLabel(f.part) === p.name));
-    snapshot.coverage = coverage(this.data());
+    const data = this.data();
+    snapshot.coverage = coverage(data);
     const base =
-      this.data().baseCommit && parts.length && parts.every((p) => p.base)
+      data.baseCommit && parts.length && parts.every((p) => p.base)
         ? summarize(parts.map((p) => p.base!))
         : null;
+    if (base) base.coverage = coverage(data, 'base');
     const scores = this.proof().scores;
     const hasFileCoverage = this.current()?.some((f) => f.coverage);
     return catalog.map((metric) => {
@@ -173,8 +175,11 @@ export class MetricsComponent {
     const files = metric.id === 'testFiles' ? this.files() : this.current();
     return (
       files
-        ?.map((f) => ({ path: f.path, value: rank(f) }))
-        .filter((r) => r.value > 0)
+        ?.flatMap((f) => {
+          const value = rank(f);
+          if (value == null || (value <= 0 && metric.id !== 'changedLines')) return [];
+          return [{ path: f.path, value }];
+        })
         .sort((a, b) => b.value - a.value || a.path.localeCompare(b.path))
         .slice(0, 6) ?? []
     );

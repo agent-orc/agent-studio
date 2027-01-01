@@ -25,7 +25,7 @@ export const topics = [
   'Warnings',
 ];
 type Measure = keyof Omit<Snapshot, 'coverage'>;
-type Rank = (file: SourceFile) => number;
+type Rank = (file: SourceFile) => number | null;
 export interface Metric {
   id: string;
   name: string;
@@ -123,13 +123,13 @@ export const tests = [
   { key: 'methods', label: 'Methods run by a test' },
   { key: 'changedLines', label: 'Changed lines run by a test' },
 ] as const;
-export function coverage(data: Latest): Coverage {
+export function coverage(data: Latest, revision: 'commit' | 'base' = 'commit'): Coverage {
   // Missing counts do not contribute zeros. Only combine complete part measurements.
-  const aggregate = data.coverage;
+  const aggregate = revision === 'commit' ? data.coverage : undefined;
   const result: Coverage = { ...aggregate };
   for (const { key } of tests) {
     if (result[key]) continue;
-    const counts = data.parts.map((p) => p.commit.coverage?.[key]);
+    const counts = data.parts.map((p) => p[revision]?.coverage?.[key]);
     if (counts.length && counts.every((c) => c != null))
       result[key] = counts.reduce(
         (sum, c) => ({ total: sum.total + c.total, covered: sum.covered + c.covered }),
@@ -218,7 +218,7 @@ export const catalog: Metric[] = [
       percent: true,
       direction: 'up',
       score: 'changed-line-coverage',
-      rank: (f) => openCount(f.coverage?.changedLines) ?? 0,
+      rank: (f) => percent(f.coverage?.changedLines),
     },
   ]),
   ...section('Watch', [
