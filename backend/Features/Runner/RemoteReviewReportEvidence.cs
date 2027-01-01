@@ -206,10 +206,12 @@ internal static class RemoteReviewReportEvidence
             if (round.Rechecks.Count > 0)
             {
                 text.AppendLine();
-                text.AppendLine("| Prior finding ID | Disposition | Evidence |");
-                text.AppendLine("| --- | --- | --- |");
+                text.AppendLine("| Prior finding ID | Disposition | Evidence | Subject | Reason |");
+                text.AppendLine("| --- | --- | --- | --- | --- |");
+                var subjects = round.OpenFindings.ToDictionary(item => item.Id!, item => item.Subject);
                 foreach (var recheck in round.Rechecks)
-                    text.AppendLine($"| {Cell(recheck.Id)} | {Cell(recheck.Disposition)} | {Cell(recheck.Evidence ?? "")} |");
+                    text.AppendLine($"| {Cell(recheck.Id)} | {Cell(recheck.Disposition)} | {Cell(recheck.Evidence ?? "")} | " +
+                        $"{Cell(subjects.GetValueOrDefault(recheck.Id, ""))} | {Cell(recheck.Reason ?? "")} |");
             }
         }
 

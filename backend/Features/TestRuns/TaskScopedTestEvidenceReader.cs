@@ -258,6 +258,11 @@ internal static class TaskScopedTestEvidenceReader
             FailureClassification: frontmatter.GetValueOrDefault("failureClassification"),
             Summary: frontmatter.GetValueOrDefault("summary"),
             VerdictRows: verdictRows,
+            FindingRechecks: ReadTable(text, "## Code quality findings")
+                .Where(row => row.Count >= 3 && TaskServer.Contracts.ReviewFindingIdentity.IsId(row[0])
+                    && row[1] is "addressed" or "still-present" or "withdrawn" or "not-rechecked")
+                .Select(row => new ReviewRecheckView(row[0], row[1], row.ElementAtOrDefault(3), row.ElementAtOrDefault(4)))
+                .ToArray(),
             BuildResult: buildResult,
             BuildResultLabel: buildResultLabel,
             BuildReason: buildReason,
@@ -660,6 +665,7 @@ internal sealed record RemoteReviewAttemptFacts(
     string? FailureClassification,
     string? Summary,
     IReadOnlyList<ReviewVerdictRow> VerdictRows,
+    IReadOnlyList<ReviewRecheckView> FindingRechecks,
     string BuildResult,
     string BuildResultLabel,
     string BuildReason,
