@@ -95,6 +95,9 @@ public sealed class ReviewFixRoundBaseTests : IDisposable
         Assert.Equal(ResultRef, replacement.Ref);
         Assert.Equal(ReviewedSha, replacement.CommitSha);
         Assert.Equal("rev_1", replacement.AttemptId);
+        Assert.Null(ReviewFixRoundBase.ForOperatorContinue(
+            Review(ResultRef, ReviewTerminalOutcome.ProductFailure),
+            Subject(ReviewedSha, ResultRef), stale with { RetainUntilIntegrated = true }, Now));
     }
 
     [Fact]

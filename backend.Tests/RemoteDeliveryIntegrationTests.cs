@@ -871,6 +871,7 @@ public sealed class RemoteDeliveryIntegrationCoordinatorTests
 
 public sealed class IntegrationRecoveryHandoffTests : IDisposable
 {
+    private readonly IConfiguration _configuration;
     private readonly string _root = Path.Combine(Path.GetTempPath(), "recovery-handoff-" + Guid.NewGuid().ToString("N"));
     private readonly TaskScannerService _scanner;
     private readonly TaskMutationService _mutations;
@@ -895,6 +896,7 @@ public sealed class IntegrationRecoveryHandoffTests : IDisposable
         TaskLayoutIndex.Rebuild(_root, NullLogger.Instance);
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         { ["WatchPaths:0:Name"] = "fixture", ["WatchPaths:0:Path"] = _root }).Build();
+        _configuration = config;
         _scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
             new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config));
         var notifier = new TaskChangeNotifier(NullLogger<TaskChangeNotifier>.Instance);
@@ -905,6 +907,48 @@ public sealed class IntegrationRecoveryHandoffTests : IDisposable
             notifier, NullLogger<TaskMutationService>.Instance);
         _states = new TaskStateMachine(_scanner, NullLogger<TaskStateMachine>.Instance,
             notifier: notifier, timeline: _timeline);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Trait("Category", "MachineBound")]
+    public async Task Conflict_recovery_claim_advances_only_to_a_delivery_containing_the_retained_resolution(bool automatic)
+    {
+        using var repo = new CheckoutFileFixture("conflict-delivery");
+        repo.Commit();
+        var savedSha = CheckoutFileFixture.Git(repo.Root, "rev-parse", "HEAD").Trim();
+        repo.Commit();
+        var latestSha = CheckoutFileFixture.Git(repo.Root, "rev-parse", "HEAD").Trim();
+        _configuration["WatchPaths:0:RootPath"] = repo.Root;
+        var git = new GitService(NullLogger<GitService>.Instance, _scanner, _configuration);
+        var job = Job();
+        var deliveryRef = Contract.FencedGitRefs.ImmutableResult("repair", 2, latestSha);
+        CheckoutFileFixture.Git(repo.Root, "update-ref", deliveryRef, latestSha);
+        var subject = _subject with { ResultSha = latestSha, ImmutableResultRef = deliveryRef, RunAttemptId = "repair" };
+        ReviewSubjectStore.Write(job.FolderPath, subject);
+        Assert.True(ContinuationBaseStore.Save(job.FolderPath, new ContinuationBaseRecord(
+            "refs/heads/saved", savedSha, ContinueRoundBasePolicy.Reason, "conflict", DateTime.UnixEpoch,
+            RetainUntilIntegrated: true)));
+        if (automatic)
+        {
+            var service = new IntegrationAgentRoundService(_scanner, _mutations, _states, _timeline,
+                NullLogger<IntegrationAgentRoundService>.Instance, git: git);
+            var result = await service.TryStartAsync(Request(job), Conflict());
+            Assert.True(result.Started, result.Reason);
+        }
+        else
+        {
+            var service = new TaskIntegrationRecoveryService(_scanner, _mutations, _states, _timeline,
+                NullLogger<TaskIntegrationRecoveryService>.Instance, git);
+            var result = service.Queue(job, new TaskIntegrationStatus
+            { IntegrationBranch = "develop", Status = IntegrationStatuses.ConflictSkipped }, "merge-conflict", "operator");
+            Assert.True(result.Queued, result.Error);
+        }
+        var claimed = Assert.IsType<ContinuationBaseRecord>(ContinuationBaseStore.ConsumeForClaim(Job().FolderPath));
+        Assert.Equal(latestSha, claimed.CommitSha);
+        Assert.Equal(subject.ImmutableResultRef, claimed.Ref);
+        Assert.True(claimed.RetainUntilIntegrated);
     }
 
     [Fact]

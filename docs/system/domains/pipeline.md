@@ -6182,7 +6182,14 @@ outbox receipt or marker cannot be inferred safely from arbitrary local history.
 An integration recovery saves `continuation-base.json` before superseding the
 review subject or making the task claimable. Its reason is
 `continue-round-result`, with the exact immutable delivery ref, SHA and source
-attempt. An older `review-fix-round` base cannot accidentally suppress the
+attempt. A queued repair, finding round, operator continuation or later conflict
+recovery advances that pin to a settled delivery only when Git confirms that
+the delivery contains the pinned commit. The replacement carries its own
+immutable ref, SHA and attempt and keeps `retainUntilIntegrated: true` through
+claims and completion until integration succeeds. A divergent delivery or an
+unreadable ancestry check preserves the resolution. The
+`continuation_base_recorded` timeline row records both SHAs and the check
+outcome. An older `review-fix-round` base cannot accidentally suppress the
 integration preparation. Explicit manual integration recovery uses the same pin
 and recovers missing conflict facts from the durable individual-conflict receipt;
 an unreadable or mismatched receipt refuses the handoff without removing it.
