@@ -78,12 +78,7 @@ internal sealed class DailyUseCollector(HostTelemetryStore telemetry, RunTimeSto
                 // Replay the attempts below. Saved percentiles cannot be combined across runners.
                 rows = rows.Values.Where(row => row.Host is not null).GroupBy(row => sources.Current(row.Machine))
                     .ToDictionary(group => group.Key.Id, group =>
-                    {
-                        // Keep the most complete saved day. Prefer the joined machine on equal coverage.
-                        var best = group.OrderByDescending(row => row.Host!.Hours)
-                            .ThenByDescending(row => row.Machine.Id == group.Key.Id).First();
-                        return best with { Machine = group.Key, Runs = [] };
-                    });
+                        new DailyUseRow(day, group.Key, DailyUse.JoinHosts(group.Key.Id, group), []));
             }
             foreach (var row in additions)
             {

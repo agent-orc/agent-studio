@@ -538,9 +538,12 @@ the same input leaves the file alone. New breakdowns can carry an optional
 public label follow the server brief. Unmatched runners keep their own safe
 name. A runner without any identity is grouped under `unknown`. When the
 inventory identifies a saved runner, the next pass joins its rows under the
-machine id and recomputes run statistics from the day's attempts. It uses
-retained telemetry to rebuild the host reading. After expiry it keeps the
-machine's saved reading or the runner reading with the most coverage.
+machine id and recomputes run statistics from the day's attempts. Studio keeps
+the highest known CPU, memory and slot peaks across saved rows and takes hours,
+means, CPU percentile and load from the row with the most coverage, breaking
+ties in favor of the machine row and then by id in ordinal order. Studio keeps
+this saved summary if replaying retained telemetry covers fewer hours or loses
+any peak.
 
 **Daily records.** Each `days` row has a UTC `day`, a `machine` with `id` and
 `name`, a nullable `host` and a `runs` array. Five-minute UTC intervals with

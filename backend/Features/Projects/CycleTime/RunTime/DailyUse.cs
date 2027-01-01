@@ -34,6 +34,20 @@ internal static class DailyUse
 
     internal sealed record Reading(string Series, bool Coding, HostTelemetrySample Sample);
 
+    internal static DailyHostUse JoinHosts(string machineId, IEnumerable<DailyUseRow> rows)
+    {
+        var saved = rows.OrderByDescending(row => row.Host!.Hours)
+            .ThenByDescending(row => row.Machine.Id == machineId)
+            .ThenBy(row => row.Machine.Id, StringComparer.Ordinal)
+            .Select(row => row.Host!).ToArray();
+        return saved[0] with
+        {
+            CpuMax = saved.Max(host => host.CpuMax),
+            MemoryMaxBytes = saved.Max(host => host.MemoryMaxBytes),
+            SlotsMax = saved.Max(host => host.SlotsMax),
+        };
+    }
+
     // Compaction can smooth out peaks even when every five-minute interval survives.
     internal static bool PreservesHistory(DailyHostUse saved, DailyHostUse replay)
         => replay.Hours >= saved.Hours
