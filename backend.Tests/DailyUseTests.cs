@@ -100,7 +100,8 @@ public sealed class DailyUseTests(ITestOutputHelper output) : IDisposable
         var complete = new DailyUseStore(Path.Combine(_root, "complete"), new AtomicJsonFileWriter());
         new DailyUseCollector(telemetry, runs, complete).Refresh(now, Machines);
         var days = Restart().Snapshot();
-        Assert.Equal(JsonSerializer.Serialize(complete.Snapshot()), JsonSerializer.Serialize(days));
+        Assert.Equal(JsonSerializer.Serialize(complete.Snapshot().OrderBy(pair => pair.Key)),
+            JsonSerializer.Serialize(days.OrderBy(pair => pair.Key)));
         Assert.False(days.ContainsKey(new(2026, 1, 2)));
         Assert.Equal("orphan", Assert.Single(days[new(2026, 1, 3)].Rows).Machine.Name);
         var row = Assert.Single(days[new(2026, 1, 1)].Rows);
@@ -114,6 +115,30 @@ public sealed class DailyUseTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(new DailyRunValues(2, 1.5, 2, 2), coding.Cores);
         Assert.Equal(new DailyRunValues(2, 2L << 30, 3L << 30, 3L << 30), coding.PeakBytes);
         Assert.Equal(1, row.Runs.Single(run => run.Kind == "review").Total);
+    }
+
+    [Fact]
+    public void Slot_peak_counts_only_coding_runners_busy_at_the_same_time()
+    {
+        var next = Start.AddMinutes(1);
+        var host = DailyUse.Host([
+            new("one", true, Point(Start, 22)),
+            new("two", true, Point(Start, 22) with { ActiveSlots = 0 }),
+            new("one", true, Point(next, 22) with { ActiveSlots = 0 }),
+            new("two", true, Point(next, 22)),
+            new("review", false, Point(next, 22) with { ActiveSlots = 4 }),
+        ]);
+        Assert.Equal(1, host.SlotsMean);
+        Assert.Equal(1, host.SlotsMax);
+    }
+
+    [Fact]
+    public void Repeated_samples_count_once_and_review_only_hosts_have_no_coding_slots()
+    {
+        var coding = new DailyUse.Reading("one", true, Point(Start, 22));
+        var review = new DailyUse.Reading("two", false, Point(Start, 22));
+        Assert.Equal(1, DailyUse.Host([coding, coding]).SlotsMax);
+        Assert.Equal(0, DailyUse.Host([review]).SlotsMax);
     }
 
     private sealed class FailSecond : IAtomicJsonFileWriter
@@ -145,6 +170,12 @@ public sealed class DailyUseTests(ITestOutputHelper output) : IDisposable
         var day = Assert.Single(result.Days);
         Assert.Equal("review", Assert.Single(day.Runs).Kind);
         Assert.Equal(22, day.Host!.CpuMean);
+        var response = JsonSerializer.SerializeToElement(result, JsonSerializerOptions.Web);
+        var host = response.GetProperty("days")[0].GetProperty("host");
+        Assert.Equal(0.08, host.GetProperty("hours").GetDouble());
+        Assert.Equal(4, host.GetProperty("load1").GetDouble());
+        Assert.Equal(1, host.GetProperty("slotsMean").GetDouble());
+        Assert.Equal(1, host.GetProperty("slotsMax").GetInt32());
         Assert.Equal(400, ((IStatusCodeHttpResult)DailyUseEndpoint.Read(restarted, now, null, "integration", "all")).StatusCode);
         Assert.Equal(400, ((IStatusCodeHttpResult)DailyUseEndpoint.Read(restarted, now, null, null, "7d")).StatusCode);
     }

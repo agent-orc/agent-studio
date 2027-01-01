@@ -547,8 +547,9 @@ runners can fill a missing metric. Occupied intervals divided by twelve give
 percentile and highest interval mean (`cpuMean`, `cpuP95`, `cpuMax`). It
 also records mean one-minute load (`load1`), mean and highest used memory
 in bytes (`memoryMeanBytes`, `memoryMaxBytes`) and mean and high occupied
-coding slots (`slotsMean`, `slotsMax`). Slot counts add across coding
-runners in an interval. Missing days stay blank in the charts and have no
+coding slots (`slotsMean`, `slotsMax`). The interval mean adds the coding
+runners' means. The daily high is the largest sum of coding slots observed
+at the same timestamp. Missing days stay blank in the charts and have no
 row in storage.
 
 **Per-run measurements.** Each `runs` entry covers one `kind` (`coding` or

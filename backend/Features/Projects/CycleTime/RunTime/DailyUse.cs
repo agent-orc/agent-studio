@@ -49,11 +49,14 @@ internal static class DailyUse
                 var memory = sources.Select(group => group.Where(r => r.Sample.MemoryUsedBytes >= 0)
                     .Select(r => r.Sample.MemoryUsedBytes).ToArray()).FirstOrDefault(values => values.Length > 0) ?? [];
                 var coding = sources.Where(group => group.First().Coding).ToArray();
+                // Add only simultaneous observations. A runner can hand off a slot within the interval.
+                var totals = interval.Where(r => r.Coding).GroupBy(r => r.Sample.Timestamp)
+                    .Select(at => at.GroupBy(r => r.Series).Sum(series => series.Last().Sample.ActiveSlots));
                 return new
                 {
                     Cpu = cpu, Load = load, Memory = memory.Average(v => (double?)v), Peak = memory.Max(),
                     Slots = coding.Sum(group => group.Average(r => r.Sample.ActiveSlots)),
-                    Most = coding.Sum(group => group.Max(r => r.Sample.ActiveSlots)),
+                    Most = totals.DefaultIfEmpty().Max(),
                 };
             }).ToArray();
         var processors = intervals.Select(point => point.Cpu).OfType<double>().Order().ToArray();
