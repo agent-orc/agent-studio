@@ -829,7 +829,12 @@ public partial class ProjectSettingsService
         EnsureLoaded();
         lock (_lock)
         {
-            var prior = branch is null ? null : ConfigureRepositoryLocked(projectName, branch, hosted);
+            // A previous attempt can leave its first write on disk if compensation
+            // failed. Repair it before allowing even a branchless claim to proceed.
+            if (_installation.PendingRegistrations?.TryGetValue(projectName, out var pending) == true)
+                RestoreRegistrationLocked(projectName, pending);
+
+            var prior = branch is null ? null : ConfigureRepositoryLocked(projectName, branch, hosted, registering: true);
             if (!_aliases.Remove(projectName, out var alias) && prior is null) return null;
             return Restore;
 
@@ -838,15 +843,40 @@ public partial class ProjectSettingsService
                 lock (_lock)
                 {
                     if (alias is not null) _aliases[projectName] = alias;
-                    if (prior is null) return;
-                    var current = _cache.GetValueOrDefault(projectName) ?? new ProjectSettings();
-                    SaveRepositoryLocked(projectName, current with
-                    {
-                        IntegrationBranch = prior.IntegrationBranch,
-                        RepositoryVisibility = hosted ? prior.RepositoryVisibility : current.RepositoryVisibility,
-                    });
+                    if (prior is not null && _installation.PendingRegistrations?.GetValueOrDefault(projectName) == prior)
+                        RestoreRegistrationLocked(projectName, prior);
                 }
             }
+        }
+    }
+
+    private void RestoreRegistrationLocked(string projectName, RegistrationDefaults prior)
+    {
+        var current = _cache.GetValueOrDefault(projectName) ?? new ProjectSettings();
+        _cache[projectName] = current with
+        {
+            IntegrationBranch = prior.Branch,
+            RepositoryVisibility = prior.Hosted ? prior.Visibility : current.RepositoryVisibility,
+        };
+        // Keep the restored values in memory if the write fails. The next claim
+        // must retry the durable restore before it can inherit these settings.
+        FinishRegistrationLocked(projectName);
+    }
+
+    internal void CompleteRegistration(string projectName)
+    {
+        lock (_lock) FinishRegistrationLocked(projectName);
+    }
+
+    private void FinishRegistrationLocked(string projectName)
+    {
+        var pending = _installation.PendingRegistrations;
+        if (pending is null || !pending.Remove(projectName, out var prior)) return;
+        try { Persist(requireDurability: true); }
+        catch
+        {
+            pending[projectName] = prior;
+            throw;
         }
     }
 
@@ -860,28 +890,33 @@ public partial class ProjectSettingsService
         }
     }
 
-    private ProjectSettings ConfigureRepositoryLocked(string key, string branch, bool hosted)
+    private RegistrationDefaults? ConfigureRepositoryLocked(string key, string branch, bool hosted, bool registering = false)
     {
-        var current = _cache.GetValueOrDefault(key) ?? new ProjectSettings();
-        SaveRepositoryLocked(key, current with
+        var prior = _cache.GetValueOrDefault(key);
+        var current = prior ?? new ProjectSettings();
+        RegistrationDefaults? restore = null;
+        if (registering)
+        {
+            // Write the undo values atomically with the provisional repository settings.
+            restore = new(current.IntegrationBranch, current.RepositoryVisibility, hosted);
+            var pending = _installation.PendingRegistrations ?? new(StringComparer.OrdinalIgnoreCase);
+            pending[key] = restore;
+            _installation = _installation with { PendingRegistrations = pending };
+        }
+        _cache[key] = current with
         {
             IntegrationBranch = branch,
             RepositoryVisibility = hosted ? ReviewRepositoryAccessPolicy.PrivateVisibility : current.RepositoryVisibility,
-        });
-        return current;
-    }
-
-    private void SaveRepositoryLocked(string key, ProjectSettings updated)
-    {
-        var prior = _cache.GetValueOrDefault(key);
-        _cache[key] = updated;
+        };
         try { Persist(requireDurability: true); }
         catch
         {
+            if (registering) _installation.PendingRegistrations!.Remove(key);
             if (prior is null) _cache.Remove(key);
             else _cache[key] = prior;
             throw;
         }
+        return restore;
     }
 
     /// <summary>

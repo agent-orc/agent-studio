@@ -1191,6 +1191,64 @@ public sealed class ProjectSettingsServiceTests : IDisposable
         Assert.Equal("private", reloaded.RepositoryVisibility);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Failed_hosted_rollback_does_not_pass_repository_settings_to_a_branchless_registration(bool restart)
+    {
+        var writer = new ControllableAtomicJsonFileWriter();
+        var service = Build(writer);
+        service.SetIntegrationBranch("Demo", "stable");
+        service.SetRepositoryVisibility("Demo", "public");
+        var restore = service.InitializeRegistration("Demo", "develop", hosted: true);
+        Assert.Equal("develop", service.Get("Demo").IntegrationBranch);
+        Assert.Equal("private", service.Get("Demo").RepositoryVisibility);
+
+        writer.ShouldFail = (_, _) => true;
+        Assert.Throws<IOException>(() => restore!());
+        Assert.Equal("stable", service.Get("Demo").IntegrationBranch);
+        Assert.Equal("public", service.Get("Demo").RepositoryVisibility);
+        Assert.Throws<IOException>(() => service.InitializeRegistration("Demo", null, hosted: false));
+        writer.ShouldFail = null;
+        if (restart) service = Build();
+        service.InitializeRegistration("DEMO", null, hosted: false);
+
+        foreach (var settings in new[] { service.Get("Demo"), Build().Get("Demo") })
+        {
+            Assert.Equal("stable", settings.IntegrationBranch);
+            Assert.Equal("public", settings.RepositoryVisibility);
+        }
+    }
+
+    [Fact]
+    public void Failed_registration_completion_leaves_rollback_available()
+    {
+        var writer = new ControllableAtomicJsonFileWriter();
+        var service = Build(writer);
+        var restore = service.InitializeRegistration("Demo", "develop", hosted: true);
+        writer.ShouldFail = (_, _) => true;
+        Assert.Throws<IOException>(() => service.CompleteRegistration("Demo"));
+
+        writer.ShouldFail = null;
+        restore!();
+        var settings = Build().Get("Demo");
+        Assert.Empty(settings.IntegrationBranch);
+        Assert.Null(settings.RepositoryVisibility);
+    }
+
+    [Fact]
+    public void Completed_registration_keeps_its_repository_settings_after_reload()
+    {
+        var service = Build();
+        service.InitializeRegistration("Demo", "develop", hosted: true);
+        service.CompleteRegistration("Demo");
+
+        var reloaded = Build();
+        reloaded.InitializeRegistration("Demo", null, hosted: false);
+        Assert.Equal("develop", reloaded.Get("Demo").IntegrationBranch);
+        Assert.Equal("private", reloaded.Get("Demo").RepositoryVisibility);
+    }
+
     private ProjectSettingsService Build(IAtomicJsonFileWriter? fileWriter = null)
     {
         var config = new ConfigurationBuilder()

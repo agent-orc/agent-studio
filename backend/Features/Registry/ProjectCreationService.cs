@@ -263,6 +263,7 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
                 projectSettings.SetExecutionSettings(created.DisplayName,
                     PickupModes.Paused, ExecutionLocations.Local, false);
             }
+            if (provisioned is null) projectSettings.CompleteRegistration(created.DisplayName);
         }
         catch (Exception ex)
         {
@@ -293,6 +294,7 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
                 if (!validation.Green)
                     throw new InvalidOperationException($"Template build failed: {validation.Summary}");
                 cancellationToken.ThrowIfCancellationRequested();
+                projectSettings.CompleteRegistration(created.DisplayName);
             }
             catch (Exception ex)
             {
