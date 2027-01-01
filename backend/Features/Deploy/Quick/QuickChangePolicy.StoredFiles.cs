@@ -476,6 +476,7 @@ public static partial class QuickChangePolicy
         "backend/Features/TeamMembers/TeamMemberSchedulingService.cs",
         "backend/Features/TeamMembers/TeamMemberValue.cs",
         "backend/Features/TeamMembers/TeamTemplate.cs",
+        "backend/Features/TeamMembers/ToolUseFindingLedger.cs",
         "backend/Features/Telemetry/Intake/TelemetryBatchJournal.cs",
         "backend/Features/Telemetry/Storage/TelemetryStore.Queries.cs",
         "backend/Features/Telemetry/Storage/TelemetryStore.cs",

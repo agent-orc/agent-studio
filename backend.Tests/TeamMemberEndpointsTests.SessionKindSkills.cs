@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.DecisionRecords;
 using AgentStudio.Runner;
+using AgentStudio.Projects;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TeamMembers;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,7 +18,8 @@ public sealed partial class TeamMemberEndpointsSteeringTests
         const string role = "operations-warden";
         using var factory = BuildFactory();
         var services = factory.Services;
-        var workspace = RegisterAlpha(factory).WorkspaceId;
+        var alpha = RegisterAlpha(factory);
+        var workspace = alpha.WorkspaceId;
         var team = $"/api/workspaces/{workspace}/team-members";
         using (var owner = await OwnerClientAsync(factory))
         {
@@ -39,6 +41,14 @@ public sealed partial class TeamMemberEndpointsSteeringTests
             new Dictionary<string, IReadOnlyList<TeamMemberTrigger>>(), _ => new("ok", true, [runner], true));
         var investigation = Assert.Single(admitted, TeamMemberSchedulingService.IsInvestigation);
         var daily = Assert.Single(admitted, row => row.TriggerRefs.Contains("cadence"));
+        var finding = ToolUseFindingKey.For("G5", "agent-check build");
+        services.GetRequiredService<ToolUseDigestStore>().Append(new ToolUseDigest
+        {
+            AttemptId = "build-review", TaskKey = "AGT-7", WatchPath = alpha.StorageLocation,
+            StartedAt = investigation.WindowEndUtc.AddDays(-1), CheckCalls = 5,
+            ChecksByFamily = new Dictionary<string, int> { [finding.Family] = 5 },
+            TimeoutReruns = [new(finding.Family, 2, 2)],
+        });
         var first = await occurrences.ClaimAsync(new(runner, SkipRunnerInstance, RoutedProviderSupported: true),
             now, default);
         Assert.NotNull(first);
@@ -75,14 +85,23 @@ public sealed partial class TeamMemberEndpointsSteeringTests
         Assert.True(candidate.GetProperty("required").GetBoolean());
         Assert.InRange(candidate.GetProperty("tokenCount").GetInt32(), 1, 2_000);
 
-        const string response = """
-            {"items":[{"kind":"report-line","title":"tool-use","body":"No recurring retries across the sampled runs.",
+        Assert.Contains(finding.FindingId, lease.Prompt);
+        var response = $$"""
+            {"items":[{"kind":"finding","title":"Build reruns","body":"Two reruns after timeouts.",
+            "project":null,"area":"runs.tool-use","evidence":[{"ref":"tool-use-digest","measured":true}],
+            "impact":4,"urgency":4,"confidence":1,"fingerprintKey":"build-timeout","findingId":"{{finding.FindingId}}"},
+            {"kind":"report-line","title":"tool-use","body":"Two of five builds ran again.",
             "project":null,"area":"runs.tool-use","evidence":[{"ref":"tool-use-digest","measured":true}],
             "impact":4,"urgency":4,"confidence":1,"fingerprintKey":"tool-use"}]}
             """;
         Assert.Equal((true, null), await occurrences.CompleteAsync(new(runner, workspace, lease.Key, lease.ClaimToken,
             true, response, 100, 20, lease.Model), now.AddSeconds(1), default));
 
+        var entryRow = Assert.Single(services.GetRequiredService<ToolUseFindingLedger>().Read(workspace,
+            TeamMemberOccurrenceService.FindingScope([alpha])));
+        Assert.Equal(finding.FindingId, entryRow.FindingId);
+        Assert.Equal(Assert.Single(services.GetRequiredService<TeamMemberItemStore>().List(workspace),
+            item => item.Title == "Build reruns").Id, Assert.Single(entryRow.ItemIds));
         var tomorrow = now.AddDays(1);
         _clock.SetUtcNow(tomorrow);
         var nextRunner = FreeRunner(factory);
@@ -91,7 +110,7 @@ public sealed partial class TeamMemberEndpointsSteeringTests
         var handoff = await occurrences.ClaimAsync(new(nextRunner, SkipRunnerInstance, RoutedProviderSupported: true), tomorrow, default);
         Assert.NotNull(handoff);
         Assert.Equal(next.Key, handoff.Key);
-        Assert.Contains("No recurring retries across the sampled runs.", handoff.Prompt);
+        Assert.Contains("Two of five builds ran again.", handoff.Prompt);
         Assert.DoesNotContain("TASKBOARD-SKILL-TOOL-USE-INSPECTION", handoff.Prompt);
         Assert.Contains("carry the previous investigation", handoff.Prompt);
         Assert.Equal((true, null), await occurrences.CompleteAsync(new(nextRunner, workspace, next.Key, handoff.ClaimToken,

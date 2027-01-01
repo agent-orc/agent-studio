@@ -226,6 +226,10 @@ public static class TeamMemberOutputValidator
                 return "fleet-diagnosis-only";
             if (item.Evidence.Any(e => e is null || !refs.Contains(e.Ref)))
                 return "reference-unresolvable";
+            if (item.FindingId is { } id && (item.Kind is not (TeamMemberItemKinds.Finding or TeamMemberItemKinds.Proposal) ||
+                !item.Evidence.Any(e => e.Ref == TeamMemberToolUseDigest.Source && e.Measured) ||
+                !grounds.Sources.Any(s => s.ToolUseDigest is { ScopeKey: not null } digest && digest.KeyFor(id) is not null)))
+                return "tool-use-finding-invalid";
             if (item.Project is not null && !projects.Contains(item.Project))
                 return "project-out-of-scope";
             if (item.Area is not null && !activation.Scope.Areas.Contains(item.Area,
@@ -398,10 +402,13 @@ public sealed partial class TeamMemberOccurrenceService
         WorkspaceSettingsService? workspaceSettings = null, TeamMemberCardPlanning? planning = null,
         QuotaStewardRounds? steward = null, WorkspaceSkillStore? workspaceSkills = null,
         ImprovementMissedFaultService? missedFaults = null, ImprovementEffectService? improvements = null,
-        IRoundSessions? rounds = null, ToolUseDigestStore? toolUseDigests = null, RunTimeRecorder? runTimeRecorder = null)
+        IRoundSessions? rounds = null, ToolUseDigestStore? toolUseDigests = null, RunTimeRecorder? runTimeRecorder = null,
+        ToolUseFindingLedger? toolUseLedger = null, DeliveryClaimSweep? deliveryClaims = null)
     {
         _missedFaults = missedFaults;
         _rounds = rounds;
+        _toolUseLedger = toolUseLedger;
+        _deliveryClaims = deliveryClaims;
         _toolUseDigests = toolUseDigests;
         _runTimeRecorder = runTimeRecorder;
         _improvements = improvements;
@@ -1432,12 +1439,30 @@ public sealed partial class TeamMemberOccurrenceService
         // The platform writes this line, so no signal threshold applies to it.
         var lead = ImprovementScoutRole.Is(activation) ? ImprovementScoutRole.ReportLine(grounds,
             ReportedSources(receipt.WorkspaceId, activation, receipt.Key), publication.RefusedDrafts ?? []) : null;
+        var weeklyDigest = grounds.Sources.Select(s => s.ToolUseDigest).OfType<TeamMemberToolUseDigest>().FirstOrDefault();
         var leadItemId = lead is null ? null : (await StoreAsync(lead, 0)).Id;
+        var investigation = TeamMemberSchedulingService.IsInvestigation(receipt) ? weeklyDigest : null;
+        var measured = investigation?.Current.OpenFindings.Any(f => f.After.HasValue) == true;
+        if (investigation is not null)
+        {
+            foreach (var alert in ToolUseAlerts(investigation))
+                await StoreAsync(alert, Math.Max(60, EvidenceFloor(alert, grounds)), alertItem: true);
+            if (measured && !publication.Response.Items.Any(IsToolUseLine))
+            {
+                var line = new TeamMemberItemDraftV1(TeamMemberItemKinds.ReportLine, ToolUseSection,
+                    "Weekly measurements", null, [new(TeamMemberToolUseDigest.Source, true)],
+                    3, 3, 1, ToolUseSection, Area: ToolUseArea);
+                await StoreAsync(WithMeasurements(line, investigation), 0);
+            }
+        }
         foreach (var output in publication.Response.Items)
         {
             var draft = TeamMemberGoals.DescribeDecision(output, grounds);
+            var measuredLine = measured && IsToolUseLine(draft);
+            if (measuredLine) draft = WithMeasurements(draft, investigation!);
             var floor = draft.HardLimitConflict ? 100 : EvidenceFloor(draft, grounds);
-            if (MeetsSignalThreshold(draft, floor, activation.Attributes.SignalThreshold)) await StoreAsync(draft, floor);
+            if (measuredLine || MeetsSignalThreshold(draft, floor, activation.Attributes.SignalThreshold))
+                await StoreAsync(draft, floor);
         }
         var goalReports = TeamMemberGoals.ReportsForPublication(publication.Response, grounds, breached);
         var report = _reports.SaveCompleted(receipt.WorkspaceId, receipt, activation, grounds,
@@ -1449,12 +1474,18 @@ public sealed partial class TeamMemberOccurrenceService
         await PublishLifecycleAsync(receipt.TeamMemberId, receipt.Key, "completed", null, ct, replayable: true);
         _scheduling.MarkReportPublished(receipt, [report.Id, .. completionItems.Select(item => item.ItemId)], memoryWrites, planResult);
 
-        async Task<TeamMemberItemV1> StoreAsync(TeamMemberItemDraftV1 draft, int floor)
+        async Task<TeamMemberItemV1> StoreAsync(TeamMemberItemDraftV1 draft, int floor, bool alertItem = false)
         {
             var item = _items.Upsert(receipt.WorkspaceId, activation.TeamMemberId,
                 receipt.RoleId, receipt.Key, draft, floor, now, grounds, replaySafe: true,
                 shadow: receipt.WindowEndUtc <= activation.ShadowUntil,
                 model: receipt.ActualModel ?? receipt.Model, thinkingLevel: receipt.ThinkingLevel);
+            if (draft.FindingId is { } finding)
+            {
+                if (_toolUseLedger is null || weeklyDigest?.ScopeKey is not { } scope || weeklyDigest.KeyFor(finding) is not { } key)
+                    throw new IOException("Missing saved tool-use evidence or ledger.");
+                _toolUseLedger.Publish(receipt.WorkspaceId, scope, key, item.Id, draft.Kind, now, alertItem);
+            }
             var change = item.History.First(change => change.OccurrenceKey == receipt.Key && change.AtUtc == now);
             completionItems.Add(new TeamMemberReportItemV1(item.Id, draft.Title, change.Importance) { Body = draft.Body });
             if (TeamMemberDecisionV1.Includes(item)) memoryWrites.Add(item.Id);
@@ -1999,6 +2030,12 @@ public sealed partial class TeamMemberOccurrenceService
                 if (TeamMemberSchedulingService.IsInvestigation(receipt) &&
                     TimeoutRerunSource(activation.Descriptor, digest.ToolUseDigest!) is { } fact)
                     ReserveToolUseSource(fact);
+                if (TeamMemberSchedulingService.IsInvestigation(receipt) &&
+                    digest.ToolUseDigest!.Current.OpenFindings.Any(f => f.AlertPending))
+                    ReserveToolUseSource(new(FindingNotImproved, "typed-fact", null, 100,
+                        "A tool-use fix missed its target in a full week with at least 20 attempts.", true,
+                        Math.Max(60, TeamMemberImportanceService.DescriptorFloor(activation.Descriptor, FindingNotImproved)))
+                        { Area = ToolUseArea });
                 ReserveToolUseSource(digest);
             }
             if (WeeklyToolUseSection(receipt, activation) is { } section)

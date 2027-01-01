@@ -32,6 +32,13 @@ public sealed record ToolUseWeeklyView(
     ToolUseWeeklyCoverage Coverage,
     IReadOnlyList<ToolUseWeeklyThreshold> Thresholds)
 {
+    public IReadOnlyList<ToolUseFindingSummary> OpenFindings { get; init; } = [];
+    public IReadOnlyList<ToolUseFindingKey> FindingKeys { get; init; } = [];
+
+    internal ToolUseWeeklyView TrimFinding() => FindingKeys.Count > 0
+        ? this with { FindingKeys = FindingKeys.SkipLast(1).ToArray() }
+        : this with { OpenFindings = OpenFindings.SkipLast(1).ToArray() };
+
     internal int Ranks => Math.Max(TopByWastedCalls.Count, TopByWastedSeconds.Count);
 
     internal ToolUseWeeklyView TakeRanks(int count) => this with
@@ -61,7 +68,7 @@ public static class ToolUseWeeklyFold
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public static ToolUseWeeklyView Fold(string project, string window, DateTime since, DateTime until,
-        IReadOnlyList<ToolUseDigest> digests)
+        IReadOnlyList<ToolUseDigest> digests, IReadOnlyList<ToolUseFindingSummary>? findings = null)
     {
         var totals = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var call in digests.SelectMany(d => d.Calls))
@@ -78,22 +85,7 @@ public static class ToolUseWeeklyFold
                 g.Select(x => x.Digest.TaskKey).Distinct(StringComparer.Ordinal).Take(MaxEvidencePerGroup).ToList()))
             .ToList();
 
-        var totalCalls = totals.Values.Sum();
-        var failedCalls = digests.SelectMany(d => d.FailedCalls).Sum(f => f.Count);
-        var checkCalls = digests.Sum(d => d.CheckCalls);
-        var reruns = digests.SelectMany(d => d.TimeoutReruns).Sum(r => r.Reruns);
-        // Older digests summed concurrent checks. Bound each attempt before mixing it with other runs.
-        var checkWallSeconds = digests.Sum(d => Math.Min(d.CheckWallSeconds, d.WallSecondsByClass.Values.Sum()));
-        var totalWallSeconds = digests.Sum(d => d.WallSecondsByClass.Values.Sum());
-        var statusTotal = StatusCommandSummary.Sum(digests.Select(d => d.StatusCommands).OfType<StatusCommandSummary>());
-
-        var thresholds = new List<ToolUseWeeklyThreshold>
-        {
-            Threshold(TimeoutRerunShareId, Share(reruns, checkCalls), TimeoutRerunThreshold),
-            Threshold(RepeatedStatusShareId, statusTotal.RepeatedStatusShare, RepeatedStatusThreshold),
-            Threshold(FailedCallShareId, Share(failedCalls, totalCalls), FailedCallThreshold),
-            Threshold(CheckWallTimeShareId, Share(checkWallSeconds, totalWallSeconds), CheckWallTimeThreshold),
-        };
+        var thresholds = Figures(digests).Select(f => Threshold(f.Id, Share(f.Part, f.Total), f.Limit)).ToArray();
 
         var coverage = new ToolUseWeeklyCoverage(
             digests.Count,
@@ -107,7 +99,11 @@ public static class ToolUseWeeklyFold
 
         var view = new ToolUseWeeklyView(project, window, since, until, totals,
             Top(groups, g => g.WastedCalls), Top(groups, g => g.WastedSeconds),
-            medianContext, coverage, thresholds);
+            medianContext, coverage, thresholds)
+        {
+            OpenFindings = findings ?? [],
+            FindingKeys = window == "current" ? ToolUseFindingKey.Candidates(digests) : [],
+        };
         return Bound(view);
     }
 
@@ -117,6 +113,8 @@ public static class ToolUseWeeklyFold
         var current = view;
         while (current.Ranks > 0 && Size(current) > MaxViewBytes)
             current = current.TakeRanks(current.Ranks - 1);
+        while (Size(current) > MaxViewBytes && (current.FindingKeys.Count > 0 || current.OpenFindings.Count > 0))
+            current = current.TrimFinding();
         return current;
     }
 
@@ -124,6 +122,30 @@ public static class ToolUseWeeklyFold
 
     private static List<ToolUseWeeklyWasteGroup> Top(IReadOnlyList<ToolUseWeeklyWasteGroup> groups, Func<ToolUseWeeklyWasteGroup, double> rank)
         => groups.OrderByDescending(rank).ThenBy(g => g.Fingerprint, StringComparer.Ordinal).Take(TopGroupCount).ToList();
+
+    internal sealed record Figure(string Id, double Part, double Total, double Limit);
+
+    internal static Figure[] Figures(IReadOnlyList<ToolUseDigest> digests, string family = "all")
+    {
+        var all = family == "all";
+        var checkCalls = digests.Sum(d => all ? d.CheckCalls : d.ChecksByFamily.GetValueOrDefault(family));
+        var totalCalls = all ? digests.SelectMany(d => d.Calls).Sum(c => c.Count) : checkCalls;
+        var failedCalls = all ? digests.SelectMany(d => d.FailedCalls).Sum(f => f.Count)
+            : digests.Sum(d => d.FailedChecksByFamily.GetValueOrDefault(family));
+        var reruns = digests.SelectMany(d => d.TimeoutReruns).Where(r => all || r.CheckFamily == family).Sum(r => r.Reruns);
+        // Older digests summed concurrent checks. Bound each attempt before mixing it with other runs.
+        var checkWallSeconds = digests.Sum(d => Math.Min(
+            all ? d.CheckWallSeconds : d.CheckSecondsByFamily.GetValueOrDefault(family), d.WallSecondsByClass.Values.Sum()));
+        var totalWallSeconds = digests.Sum(d => d.WallSecondsByClass.Values.Sum());
+        var statusTotal = StatusCommandSummary.Sum(digests.Select(d => d.StatusCommands).OfType<StatusCommandSummary>());
+
+        return [
+            new(TimeoutRerunShareId, reruns, checkCalls, TimeoutRerunThreshold),
+            new(RepeatedStatusShareId, statusTotal.RepeatedStatusCalls, statusTotal.CommandCalls, RepeatedStatusThreshold),
+            new(FailedCallShareId, failedCalls, totalCalls, FailedCallThreshold),
+            new(CheckWallTimeShareId, checkWallSeconds, totalWallSeconds, CheckWallTimeThreshold),
+        ];
+    }
 
     private static ToolUseWeeklyThreshold Threshold(string id, double share, double threshold)
         => new(id, Math.Round(share, 4), threshold, share >= threshold);

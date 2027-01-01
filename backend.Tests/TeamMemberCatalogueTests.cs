@@ -95,7 +95,7 @@ public sealed class TeamMemberCatalogueTests
         Assert.All(entries.Where(d => d.Kind == TeamMemberKinds.Manager), d => Assert.Equal(TeamMemberAutonomy.Decide, d.Attributes.Autonomy));
 
         var warden = entries.Single(descriptor => descriptor.Id == "operations-warden");
-        Assert.Equal(("2026.12.6", "operations", (string?)null, "high"),
+        Assert.Equal(("2026.12.7", "operations", (string?)null, "high"),
             (warden.Revision, warden.Aspect, warden.Model.CapabilityClass, warden.Model.Thinking));
         Assert.Equal(new TeamMemberBudgetV1(200_000, 13, 6, 3, 15, 1), warden.Budget);
         Assert.Equal(("P1D", "06:30", "P7D"), (warden.Cadence.Report, warden.Cadence.DueAtLocal, warden.Cadence.Window));
@@ -105,6 +105,7 @@ public sealed class TeamMemberCatalogueTests
         Assert.Contains("runs.tool-use", warden.Scope.Areas);
         Assert.Contains("skill.required-missing:80", warden.Floors);
         Assert.Contains("tool-use.timeout-rerun>10%:70", warden.Floors);
+        Assert.Contains("tool-use.finding-not-improved:60", warden.Floors);
         Assert.Equal(new RoleSkillDeclaration("task-procedure", "studio/tool-use-inspection", "^1.0.0", Required: true),
             Assert.Single(warden.Skills!));
         Assert.Subset(warden.Floors.ToHashSet(), new HashSet<string>
