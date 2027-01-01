@@ -12,6 +12,13 @@ export function formatShare(share: number | null | undefined): string {
   return `${(share * 100).toFixed(1)} %`;
 }
 
+const seconds = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+
+export function formatCpuTime(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return '–';
+  return value > 0 && value < 0.01 ? '<0.01 s' : `${seconds.format(value)} s`;
+}
+
 /** Hours with one decimal (`954.2 h`), or minutes below one hour (`42 min`). */
 export function formatHours(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return '–';

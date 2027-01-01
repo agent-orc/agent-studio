@@ -813,6 +813,32 @@ public sealed class RemoteReviewQuotaAuthorityTests(InitializedStoreFixture fixt
 
 public sealed class RemoteReviewSettlementAuthorityTests(InitializedStoreFixture fixture) : RemoteReviewAuthorityTestBase(fixture)
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Review_measurement_is_optional_and_part_of_the_replayed_report(bool measured)
+    {
+        using var temp = _fixture.CreateDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        await SeedReviewSubjectAsync(store);
+        await RegisterReviewerAsync(store, "review-a", "review-instance-a", "review-host-a");
+        var claim = await store.ClaimReviewAsync(
+            new ReviewClaimRequest("review-a", "review-instance-a"), "review-a", default);
+        var attempt = claim.Attempt!.AttemptId;
+        var request = PassingReport(claim) with
+        {
+            WorkerResources = measured ? new(2.5, 16777216, "process-tree") : null,
+        };
+        var json = JsonSerializer.Serialize(request, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Equal(measured, json.Contains("workerResources", StringComparison.Ordinal));
+        var accepted = await store.ReportReviewAsync(attempt, request, "review-a", default);
+        Assert.Equal(accepted, await store.ReportReviewAsync(attempt, request, "review-a", default));
+        var changed = request with { WorkerResources = new(3.5, 16777216, "process-tree") };
+        await Assert.ThrowsAsync<TaskServerConflictException>(() =>
+            store.ReportReviewAsync(attempt, changed, "review-a", default));
+    }
+
     [Fact]
     public async Task Fenced_review_cleanup_queues_full_envelope_decision_and_reaches_human_review_idempotently()
     {

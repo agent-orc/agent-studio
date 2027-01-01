@@ -29,8 +29,10 @@ public sealed class CodingDaemonRestartTests : IDisposable
         var origin = Path.Combine(_root, "origin.git");
         await CreateOriginAsync(origin, Path.Combine(_root, "seed"));
         var continueFile = Path.Combine(_root, "continue");
+        Skip.IfNot(File.Exists("/usr/bin/python3"), "The detached process fixture needs Python 3.");
         var options = Options(origin, continueFile);
         var lease = Lease(options);
+        WorkerResourceUsage beforeRestart;
         var server = new CodingRestartServer(lease, options.HandoffLeaseTtlSeconds);
         var logs = new ConcurrentQueue<string>();
 
@@ -42,6 +44,7 @@ public sealed class CodingDaemonRestartTests : IDisposable
             var slot = await WaitForWorkerAsync(options.StateDir, logs, stopFirst.Token);
             _worker = Process.GetProcessById(slot.ProcessId!.Value);
             await WaitForOutputAsync(slot, "before-restart", stopFirst.Token);
+            beforeRestart = await WaitForAccountingAsync(slot, stopFirst.Token);
 
             await stopFirst.CancelAsync();
             await firstRun.WaitAsync(TimeSpan.FromSeconds(15));
@@ -75,6 +78,9 @@ public sealed class CodingDaemonRestartTests : IDisposable
             logs,
             line => line.Contains("recovered 1 persisted slot(s)", StringComparison.Ordinal),
             stopReplacement.Token);
+        var afterRestart = WorkerCgroup.ObserveWorker(reattachedSlot.WorkerDirectory, _worker.Id);
+        Assert.True(afterRestart.Usage!.CpuSeconds >= beforeRestart.CpuSeconds);
+        Assert.True(afterRestart.Usage.MemoryPeakBytes >= beforeRestart.MemoryPeakBytes);
         await File.WriteAllTextAsync(continueFile, "continue", stopReplacement.Token);
         await server.Completion.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
@@ -82,6 +88,15 @@ public sealed class CodingDaemonRestartTests : IDisposable
         await replacementRun.WaitAsync(TimeSpan.FromSeconds(15));
 
         Assert.Contains("after-restart", server.LogBodies.ToString());
+        var envelope = Assert.Single(logs, line => line.Contains("worker-envelope attempt=", StringComparison.Ordinal));
+        Assert.Contains("method=process-tree", envelope);
+        Assert.Contains("memoryPeakBytes=", envelope);
+        Assert.Contains("applied=no memoryLimit=not-enforced", envelope);
+        var cpu = envelope.Split("cpuSeconds=")[1].Split(' ')[0];
+        var peak = envelope.Split("memoryPeakBytes=")[1].Split(' ')[0];
+        Assert.True(double.Parse(cpu, System.Globalization.CultureInfo.InvariantCulture) >= 0.4);
+        Assert.True(long.Parse(peak, System.Globalization.CultureInfo.InvariantCulture) >= beforeRestart.MemoryPeakBytes);
+        Assert.Contains("method=process-tree", server.LogBodies.ToString());
         Assert.Empty(new RunnerStateStore(options.StateDir).LoadAll());
     }
 
@@ -94,6 +109,7 @@ public sealed class CodingDaemonRestartTests : IDisposable
         var origin = Path.Combine(_root, "origin.git");
         await CreateOriginAsync(origin, Path.Combine(_root, "seed"));
         var continueFile = Path.Combine(_root, "continue");
+        Skip.IfNot(File.Exists("/usr/bin/python3"), "The detached process fixture needs Python 3.");
         var options = Options(origin, continueFile);
         var lease = Lease(options);
         var logs = new ConcurrentQueue<string>();
@@ -173,6 +189,7 @@ public sealed class CodingDaemonRestartTests : IDisposable
         RunnerName = "Coding restart runner",
         Hostname = "fixture-host",
         BackendName = "fake-task-server",
+        WorkerEnvelopeEnabled = false,
         GitRemote = origin,
         GitPushRemote = origin,
         WorkDir = Path.Combine(_root, "work"),
@@ -180,7 +197,17 @@ public sealed class CodingDaemonRestartTests : IDisposable
         BaseBranch = "main",
         ClaudeCliBin = CarStubCli.Write(
             Path.Combine(_root, "stubs"),
-            $"printf 'before-restart\\n'; while [ ! -f '{continueFile}' ]; do sleep 0.05; done; "
+            $"""
+            /usr/bin/python3 -c '
+            import os, sys, time
+            data = bytearray(48 * 1024**2)
+            end = time.process_time() + 0.4
+            while time.process_time() < end: pass
+            print("before-restart", flush=True)
+            while not os.path.exists(sys.argv[1]): time.sleep(0.05)
+            ' '{continueFile}'
+            """
+            + "\n"
             + "printf 'after-restart\\n[[TASK_DONE]]\\n'"),
         // Longer than one heartbeat plus its safety margin; a shorter lease ends
         // the first run at its first renewal.
@@ -232,6 +259,17 @@ public sealed class CodingDaemonRestartTests : IDisposable
             await Task.Delay(50, CancellationToken.None);
         }
         throw new TimeoutException("The detached worker did not start.\n" + string.Join('\n', logs));
+    }
+
+    private static async Task<WorkerResourceUsage> WaitForAccountingAsync(
+        PersistedRunnerSlot slot, CancellationToken stop)
+    {
+        while (true)
+        {
+            var usage = WorkerProcessAccounting.Read(slot.WorkerDirectory, slot.ProcessId)?.Usage;
+            if (usage is { CpuSeconds: >= 0.4, MemoryPeakBytes: >= 48 * 1024 * 1024 }) return usage;
+            await Task.Delay(100, stop);
+        }
     }
 
     private static async Task WaitForOutputAsync(

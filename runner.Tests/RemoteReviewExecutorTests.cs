@@ -305,6 +305,9 @@ public sealed class RemoteReviewExecutorTests : IDisposable
             usesDurableTaskServer: true, options: options);
         var state = new ReviewStateStore(options.StateDir);
         var slot = await CreateCompletedSlotAsync(state);
+        slot = slot with { ProcessId = 987654 };
+        WorkerProcessAccounting.Save(slot.WorkerDirectory, slot.ProcessId.Value, new(WorkerAttachment.Unavailable,
+            new WorkerResourceUsage(12.5, -1, MemoryPeakBytes: 123456, Method: "process-tree")));
         await SeedProductFailureResultAsync(slot);
         var executor = new RemoteReviewExecutor(options, client, state, _ => { })
         {
@@ -324,6 +327,10 @@ public sealed class RemoteReviewExecutorTests : IDisposable
         Assert.Equal(first.FailureClassification, reduced.FailureClassification);
         Assert.Equal(first.Verdicts, reduced.Verdicts);
         Assert.Equal(first.IdempotencyKey, reduced.IdempotencyKey);
+        Assert.Equal(new WorkerResourceMeasurement(12.5, 123456, "process-tree"), first.WorkerResources);
+        Assert.Equal(first.WorkerResources, reduced.WorkerResources);
+        Assert.Equal(first.WorkerResources, JsonSerializer.Deserialize<ReviewReportRequest>(
+            JsonSerializer.Serialize(first, Json), Json)!.WorkerResources);
         Assert.Equal(1, handler.CleanupAttempts);
         Assert.Empty(state.LoadAll());
     }

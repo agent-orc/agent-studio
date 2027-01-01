@@ -1131,6 +1131,8 @@ public static class ReviewToolchainFailurePolicy
         });
 }
 
+public sealed record WorkerResourceMeasurement(double? CpuSeconds, long? MemoryPeakBytes, string Method);
+
 public sealed record ReviewReportRequest(
     string ExecutorId,
     string InstanceId,
@@ -1162,6 +1164,8 @@ public sealed record ReviewReportRequest(
     /// <summary>AGT-4753: commands taken from verification receipts, minutes saved, and receipt conflicts.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReviewVerifyReuseSummaryDto? VerifyReuse { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public WorkerResourceMeasurement? WorkerResources { get; init; }
 }
 
 public sealed record ReviewTargetMergeConflictDto(string IntegrationTipSha, IReadOnlyList<string> Files)

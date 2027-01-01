@@ -52,6 +52,8 @@ public static partial class CodingRunTimeBuilder
         string? cli = null, model = null, thinking = null, outcome = null;
         double? preparation = null, cpuSeconds = null;
         int? cpuQuota = null;
+        long? memoryPeak = null;
+        string? method = null;
         DateTime? lastLine = null;
 
         foreach (var (ts, stream, text) in lines)
@@ -80,11 +82,35 @@ public static partial class CodingRunTimeBuilder
                 else if (EnvelopePattern().Match(text) is { Success: true } envelope
                          && string.Equals(envelope.Groups["attempt"].Value, facts.AttemptId, StringComparison.Ordinal))
                 {
-                    if (double.TryParse(envelope.Groups["cpu"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var cpu))
-                        cpuSeconds = cpu;
-                    if (envelope.Groups["quota"].Success
-                        && int.TryParse(envelope.Groups["quota"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var quota))
-                        cpuQuota = quota;
+                    long? peak = null;
+                    string? measuredBy = null;
+                    foreach (var token in envelope.Groups["fields"].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var pair = token.Split('=', 2);
+                        if (pair.Length != 2) continue;
+                        var value = pair[1];
+                        switch (pair[0])
+                        {
+                            case "cpuSeconds" when double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture,
+                                out var cpu) && double.IsFinite(cpu) && cpu > 0:
+                                cpuSeconds = cpu;
+                                break;
+                            case "cpuQuota" when int.TryParse(value.TrimEnd('%'), CultureInfo.InvariantCulture, out var quota):
+                                cpuQuota = quota;
+                                break;
+                            case "memoryPeakBytes" when long.TryParse(value, CultureInfo.InvariantCulture, out var bytes) && bytes > 0:
+                                peak = bytes;
+                                break;
+                            case "memoryPeak":
+                                peak ??= PeakBytes(value);
+                                break;
+                            case "method" when value is "cgroup" or "process-tree":
+                                measuredBy = value;
+                                break;
+                        }
+                    }
+                    memoryPeak = peak ?? memoryPeak;
+                    if (cpuSeconds is not null || memoryPeak is not null) method = measuredBy;
                 }
                 continue;
             }
@@ -153,6 +179,8 @@ public static partial class CodingRunTimeBuilder
             CommandSumSeconds = Round(clippedCommands.Sum(s => s.Seconds)),
             PreparationSeconds = preparation is null ? null : Round(preparation.Value),
             CpuSeconds = cpuSeconds,
+            MemoryPeakBytes = memoryPeak,
+            MeasurementMethod = method,
             CpuQuotaPercent = cpuQuota,
             Checks = checks,
             ComputedAt = computedAt,
@@ -248,6 +276,15 @@ public static partial class CodingRunTimeBuilder
         => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value)
            && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
+    private static long? PeakBytes(string value)
+    {
+        if (value.Length <= 3) return null;
+        var unit = value[^3..] switch { "MiB" => 1L << 20, "GiB" => 1L << 30, _ => 0 };
+        return unit > 0 && decimal.TryParse(value.AsSpan(0, value.Length - 3), NumberStyles.AllowDecimalPoint,
+                   CultureInfo.InvariantCulture, out var size) && size > 0 && size <= long.MaxValue / unit
+            ? (long)Math.Round(size * unit) : null;
+    }
+
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static double Round(double value) => Math.Round(value, 1);
@@ -261,7 +298,7 @@ public static partial class CodingRunTimeBuilder
     [GeneratedRegex(@"project-prepare completed\b.*?\bdurationMs=(?<ms>\d+)", RegexOptions.CultureInvariant)]
     private static partial Regex PreparePattern();
 
-    [GeneratedRegex(@"worker-envelope attempt=(?<attempt>\S+).*?\bcpuSeconds=(?<cpu>[\d.]+)(?:.*?\bcpuQuota=(?<quota>\d+)%)?", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"worker-envelope attempt=(?<attempt>\S+) (?<fields>.*)", RegexOptions.CultureInvariant)]
     private static partial Regex EnvelopePattern();
 
     [GeneratedRegex(@"^(?:Error: )?Exit code (?<code>\d+)", RegexOptions.CultureInvariant | RegexOptions.Multiline)]

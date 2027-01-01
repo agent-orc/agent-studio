@@ -419,8 +419,8 @@ public sealed class WorkerCgroupTests : IDisposable
         Assert.Contains("worker cgroup attach failed", diagnostics);
         var observation = WorkerCgroup.ObserveWorker(workerDirectory, process.Id);
         Assert.Equal(WorkerAttachment.Failed, observation.Attachment);
-        Assert.Equal(new WorkerResourceUsage(0, 0), observation.Usage);
-        Assert.StartsWith("applied=no memoryLimit=not-enforced attachment=failed accounting=measured", observation.Describe());
+        Assert.Null(observation.Usage);
+        Assert.Equal("applied=no memoryLimit=not-enforced attachment=failed accounting=unavailable", observation.Describe());
     }
 
     [Fact]
@@ -444,7 +444,63 @@ public sealed class WorkerCgroupTests : IDisposable
         var differentPid = WorkerCgroup.ObserveWorker(workerDirectory, 4321);
         Assert.Equal(WorkerAttachment.Unverified, differentPid.Attachment);
         Assert.Equal(0d, differentPid.Usage!.CpuSeconds);
+        Assert.Null(differentPid.Usage.Measurement);
+        Assert.Contains("cpuSeconds=unknown", differentPid.Describe());
         Assert.StartsWith("applied=no memoryLimit=not-enforced attachment=unverified accounting=measured", differentPid.Describe());
+    }
+
+    [Fact]
+    public void Review_usage_reads_the_joint_peak_before_release_and_survives_recovery()
+    {
+        var attempt = Path.Combine(_root, "review");
+        var root = FakeDelegatedRoot();
+        Directory.CreateDirectory(attempt);
+        var parent = WorkerCgroup.PrepareReviewCommands(attempt, root, Ignore)!;
+        var leaf = FakeWorkerLeaf(parent, WorkerCgroup.NameFor(attempt));
+        var options = RunnerOptionsFixture.WithSlots(1, 1, workDir: _root);
+        var group = WorkerCgroup.TryPrepare(options, attempt, Ignore, reviewParent: parent);
+        Assert.NotNull(group);
+        Assert.Equal(leaf, group.CgroupDirectory);
+        var commands = Directory.CreateDirectory(Path.Combine(parent, "worker-test-step")).FullName;
+        File.WriteAllText(Path.Combine(group.CgroupDirectory, "cpu.stat"), "usage_usec 1250000");
+        File.WriteAllText(Path.Combine(group.CgroupDirectory, "memory.peak"), "2000000");
+        File.WriteAllText(Path.Combine(commands, "cpu.stat"), "usage_usec 7500000");
+        File.WriteAllText(Path.Combine(commands, "memory.peak"), "4000000");
+        File.WriteAllText(Path.Combine(parent, "cpu.stat"), "usage_usec 8750000");
+        File.WriteAllText(Path.Combine(parent, "memory.peak"), "5500000");
+        Directory.Delete(commands, recursive: true);
+        var observed = WorkerCgroup.ObserveWorker(attempt, null);
+        Assert.Equal("cgroup", observed.Usage!.Method);
+        Assert.Equal(8.75, observed.Usage.CpuSeconds);
+        Assert.Equal(5500000, observed.Usage.MemoryPeakBytes);
+        Assert.Contains("method=cgroup", observed.Describe());
+        File.Delete(Path.Combine(parent, "memory.peak"));
+        Assert.Null(WorkerCgroup.ReadUsageFor(attempt)!.Measurement!.MemoryPeakBytes);
+        WorkerProcessAccounting.Save(attempt, 54321, observed);
+        Assert.True(WorkerCgroup.TryReleaseReviewFor(attempt, null, Ignore, out _, root,
+            path => Directory.Delete(path, recursive: true)));
+        Assert.False(Directory.Exists(parent));
+        Assert.Equal(observed, WorkerCgroup.ObserveWorker(attempt, 54321));
+        Assert.Null(WorkerCgroup.ObserveWorker(attempt, 54322).Usage);
+        File.WriteAllText(Path.Combine(attempt, "worker-usage-54321.json"), "{");
+        Assert.Null(WorkerCgroup.ObserveWorker(attempt, 54321).Usage);
+    }
+
+    [Fact]
+    public void Legacy_review_siblings_keep_cpu_but_have_no_joint_memory_peak()
+    {
+        var attempt = Path.Combine(_root, "legacy");
+        var root = FakeDelegatedRoot(WorkerCgroup.NameFor(attempt));
+        var group = WorkerCgroup.TryCreate(root, attempt, WorkerCgroup.NameFor(attempt),
+            WorkerResourceEnvelope.Compute(12, 2, 2), Ignore)!;
+        var commands = WorkerCgroup.PrepareReviewCommands(attempt, root, Ignore)!;
+        File.WriteAllText(Path.Combine(group.CgroupDirectory, "cpu.stat"), "usage_usec 1250000");
+        File.WriteAllText(Path.Combine(group.CgroupDirectory, "memory.peak"), "2000000");
+        File.WriteAllText(Path.Combine(commands, "cpu.stat"), "usage_usec 7500000");
+        File.WriteAllText(Path.Combine(commands, "memory.peak"), "4000000");
+        var usage = WorkerCgroup.ReadUsageFor(attempt)!;
+        Assert.Equal(8.75, usage.CpuSeconds);
+        Assert.Null(usage.Measurement!.MemoryPeakBytes);
     }
 
     [Fact]
@@ -1017,15 +1073,18 @@ public sealed class WorkerCgroupTests : IDisposable
         var delegated = Path.Combine(_root, "system.slice", "agent-runner.service");
         Directory.CreateDirectory(delegated);
         File.WriteAllText(Path.Combine(delegated, "cgroup.subtree_control"), "cpu pids");
-        foreach (var name in workerNames)
-        {
-            var child = Path.Combine(delegated, WorkerCgroup.WorkerPrefix + name);
-            Directory.CreateDirectory(child);
-            File.WriteAllText(Path.Combine(child, "cpu.max"), "max 100000");
-            File.WriteAllText(Path.Combine(child, "cpu.weight"), "100");
-            File.WriteAllText(Path.Combine(child, "pids.max"), "max");
-        }
+        foreach (var name in workerNames) FakeWorkerLeaf(delegated, name);
         return delegated;
+    }
+
+    private static string FakeWorkerLeaf(string parent, string name)
+    {
+        var child = Path.Combine(parent, WorkerCgroup.WorkerPrefix + name);
+        Directory.CreateDirectory(child);
+        File.WriteAllText(Path.Combine(child, "cpu.max"), "max 100000");
+        File.WriteAllText(Path.Combine(child, "cpu.weight"), "100");
+        File.WriteAllText(Path.Combine(child, "pids.max"), "max");
+        return child;
     }
 
     /// <summary>
@@ -1034,7 +1093,7 @@ public sealed class WorkerCgroupTests : IDisposable
     /// run-*.scope with AGENT_STUDIO_TEST_CGROUP_ROOT set to its absolute cgroup
     /// path opts into moving that test run into a leaf and enabling controllers.
     /// </summary>
-    private static string? WritableDelegatedSubtree()
+    internal static string? WritableDelegatedSubtree()
     {
         if (!OperatingSystem.IsLinux()) return null;
         try

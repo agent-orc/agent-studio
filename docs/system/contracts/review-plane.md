@@ -227,6 +227,17 @@ stores the policy-normalized concept report for orchestration.
 
 ## Two-phase report hand-off (AGT-2762)
 
+**Worker resources.** The single-attempt report accepts an optional
+`workerResources` object with `cpuSeconds` (number), `memoryPeakBytes`
+(integer) and `method` (`cgroup` or `process-tree`). An unavailable counter
+is null. The runner omits the object when both are unknown. Older senders
+can omit it and older receivers ignore the extra property. Task Server
+hashes the serialized request, and the monolith includes the field in its
+canonical submitted-report hash. The runner saves the measurement in the
+review slot before releasing the cgroup and reuses it on submission retries,
+including a reduced artifact report. Omitting a null object preserves the
+serialized form of earlier reports.
+
 `POST .../report` used to settle the attempt authority and project the
 evidence (task-folder grade markdown, aspect files, command logs, workspace
 evidence commit, timeline entries) into the task folder in the same request.
