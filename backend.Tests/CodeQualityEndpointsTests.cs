@@ -165,6 +165,48 @@ public sealed class CodeQualityEndpointsTests : IDisposable
     }
 
     [Fact]
+    public void Coverage_with_a_utf8_bom_survives_restart_replay_and_pruning()
+    {
+        var store = new CodeQualityStore(_root, _clock);
+        var run = Run(Sha1, _clock.GetUtcNow());
+        store.SaveCoverage("demo", run);
+        var path = Assert.Single(Directory.GetFiles(Path.Combine(_root, "demo", "coverage")));
+        System.IO.File.WriteAllText(path, System.IO.File.ReadAllText(path), System.Text.Encoding.UTF8);
+        System.IO.File.SetLastWriteTimeUtc(path, run.MeasuredAtUtc.UtcDateTime.AddDays(-366));
+        store.SaveCoverage("demo", Run(Sha1, run.MeasuredAtUtc.AddHours(-1)));
+
+        var restarted = new CodeQualityStore(_root, _clock);
+        Assert.Equal(run.MeasuredAtUtc, restarted.Coverage("demo", Sha1)?.MeasuredAtUtc);
+        restarted.SaveCoverage("demo", run with { IncompleteSuites = ["cart-unit"] });
+        Assert.Empty(restarted.Coverage("demo", null)!.IncompleteSuites);
+        restarted.Prune();
+        Assert.Equal(run.MeasuredAtUtc, restarted.Coverage("demo", null)?.MeasuredAtUtc);
+    }
+
+    [Fact]
+    public void Damaged_coverage_keeps_the_last_readable_run_until_replay()
+    {
+        var store = new CodeQualityStore(_root, _clock);
+        var first = Run(Sha1, _clock.GetUtcNow());
+        var second = Run(Sha1, first.MeasuredAtUtc.AddHours(1));
+        store.SaveCoverage("demo", first);
+        store.SaveCoverage("demo", second);
+        var newest = Directory.GetFiles(Path.Combine(_root, "demo", "coverage")).Order(StringComparer.Ordinal).Last();
+        System.IO.File.WriteAllText(newest, """{"commit":""");
+
+        var restarted = new CodeQualityStore(_root, _clock);
+        Assert.Equal(first.MeasuredAtUtc, restarted.Coverage("demo", Sha1)!.MeasuredAtUtc);
+        restarted.SaveCoverage("demo", second);
+        Assert.Equal(second.MeasuredAtUtc, restarted.Coverage("demo", Sha1)!.MeasuredAtUtc);
+        System.IO.File.WriteAllText(newest, "");
+        Assert.Equal(first.MeasuredAtUtc, restarted.Coverage("demo", null)!.MeasuredAtUtc);
+        Assert.Null(restarted.Coverage("demo", Sha1)!.ScheduledSuites);
+        _clock.Advance(TimeSpan.FromDays(366));
+        restarted.Prune();
+        Assert.Equal(first.MeasuredAtUtc, restarted.Coverage("demo", null)!.MeasuredAtUtc);
+    }
+
+    [Fact]
     public void Read_prefers_the_same_commit_after_restart_and_suppresses_a_different_base()
     {
         var store = new CodeQualityStore(_root, _clock);
@@ -346,6 +388,28 @@ public sealed class CodeQualityEndpointsTests : IDisposable
         Assert.Equal(CodeQualityStore.SaveResult.Replay,
             host.Services.GetRequiredService<CodeQualityStore>().Save(project, Measurement(Sha1)));
         Assert.Equal(1, host.Services.GetRequiredService<CodeQualityStore>().Latest(project)!.Measurement.SchemaVersion);
+    }
+
+    [Fact]
+    public async Task Simultaneous_measurements_of_one_commit_publish_one_complete_record()
+    {
+        var store = new CodeQualityStore(_root, _clock);
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<(string Path, CodeQualityStore.SaveResult Result)> Save(string path)
+        {
+            var measurement = Measurement(Sha1, [File(path)]);
+            await start.Task;
+            return (path, store.Save("demo", measurement));
+        }
+
+        var attempts = Task.WhenAll(Save("first.cs"), Save("second.cs"));
+        start.SetResult();
+        var results = await attempts;
+
+        var winner = Assert.Single(results, attempt => attempt.Result == CodeQualityStore.SaveResult.Stored);
+        Assert.Single(results, attempt => attempt.Result == CodeQualityStore.SaveResult.Replay);
+        var latest = new CodeQualityStore(_root, _clock).Latest("demo")!;
+        Assert.Equal(winner.Path, Assert.Single(latest.Measurement.Files).Path);
     }
 
     [Fact]
@@ -533,6 +597,26 @@ public sealed class CodeQualityEndpointsTests : IDisposable
         Assert.True(due!.Due);
         Assert.Null(due.BaseCommit);
         Assert.Null(due.BaseLabel);
+    }
+
+    [Fact]
+    public void Unreadable_pending_measurement_keeps_the_previous_pointer_and_allows_retry()
+    {
+        var store = new CodeQualityStore(_root, _clock);
+        store.Save("demo", Measurement(Sha1));
+        _clock.Advance(TimeSpan.FromHours(13));
+        Assert.Null(store.Reserve("demo", Sha2, _clock.GetUtcNow()).Reason);
+        System.IO.File.WriteAllText(Path.Combine(_root, "demo", Sha2 + ".json"), """{"project":""");
+
+        var restarted = new CodeQualityStore(_root, _clock);
+        restarted.Prune();
+        Assert.Equal(Sha1, restarted.Latest("demo")!.Measurement.Commit);
+        Assert.True(System.IO.File.Exists(Path.Combine(_root, "demo", "pending")));
+        _clock.Advance(TimeSpan.FromHours(13));
+        Assert.Null(restarted.Reserve("demo", Sha2, _clock.GetUtcNow()).Reason);
+        Assert.Equal(CodeQualityStore.SaveResult.Stored, restarted.Save("demo", Measurement(Sha2)));
+        Assert.False(System.IO.File.Exists(Path.Combine(_root, "demo", "pending")));
+        Assert.Equal(Sha2, new CodeQualityStore(_root, _clock).Latest("demo")!.Measurement.Commit);
     }
 
     [Fact]
