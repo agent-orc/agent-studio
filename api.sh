@@ -345,7 +345,9 @@ proc_listen_table() {
       for (socket in ports)
         if (!(socket in visible)) print "unknown", ports[socket]
     }' "${tables[@]}" - < <(
-      find /proc/[0-9]*/fd/ -maxdepth 1 -type l -printf '%p %l\n' 2>/dev/null
+      # Filter before printing. An open file path can contain a newline and
+      # forge a second row, while socket links have kernel-generated targets.
+      find /proc/[0-9]*/fd/ -maxdepth 1 -type l -lname 'socket:*' -printf '%p %l\n' 2>/dev/null
     )
 }
 

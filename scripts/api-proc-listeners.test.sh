@@ -18,6 +18,11 @@ if [[ "${1:-}" == --check ]]; then
   require_port_inspection
   [[ -z "$(listener_pids)" ]]
   PORT="$3"
+  # Check the refusal before stop can signal the PID in the forged row.
+  if owners="$(listener_pids 2>&1)"; then
+    echo "Expected an unknown owner on port $PORT, got '$owners'" >&2
+    exit 1
+  fi
   for command in cmd_status cmd_stop; do
     if output="$("$command" 2>&1)"; then
       echo "Expected $command to refuse port $PORT" >&2
@@ -68,7 +73,13 @@ ports = [sock.getsockname()[1] for sock in (ipv4, ipv6, hidden, closed)]
 closed.close()
 sender, receiver = socket.socketpair()
 sender.sendmsg([b"x"], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [hidden.fileno()]))])
+inode = os.fstat(hidden.fileno()).st_ino
 hidden.close()
+
+# An open file can put a plausible descriptor row after a newline in its path.
+directory = os.path.join(sys.argv[2], f"open\n/proc/{os.getpid()}/fd")
+os.makedirs(directory)
+decoy = open(os.path.join(directory, f"9 socket:[{inode}]"), "w")
 
 subprocess.run(["bash", "scripts/api-proc-listeners.test.sh", "--check", *map(str, ports)],
                cwd=sys.argv[1], env=dict(os.environ, TEST_PATH=sys.argv[2]), check=True)
