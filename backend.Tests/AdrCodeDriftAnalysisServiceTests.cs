@@ -45,6 +45,54 @@ public class AdrCodeDriftAnalysisServiceTests : IDisposable
     // ------------------------------------------------------------------
 
     [Fact]
+    public void SelectScope_RescansRenamedDeletedAndReplacedDocuments()
+    {
+        var svc = new AdrCodeDriftAnalysisService();
+        Assert.Empty(svc.SelectScope("demo", _projectRoot, _repoRoot).Docs);
+        WriteRepoFile("README.md", "# Review 🌍\n[missing](gone.md)");
+        WriteRepoFile("ROADMAP.md", "# Plan");
+        WriteRepoFile("AGENTS.md", "# Rules");
+        Assert.Equal(3, svc.SelectScope("demo", _projectRoot, _repoRoot).Docs.Count);
+
+        File.Move(Path.Combine(_repoRoot, "README.md"), Path.Combine(_repoRoot, "Old README 🌍.md"));
+        File.Delete(Path.Combine(_repoRoot, "ROADMAP.md"));
+        var agents = Path.Combine(_repoRoot, "AGENTS.md");
+        File.Delete(agents);
+        Directory.CreateDirectory(agents);
+        Assert.Empty(svc.SelectScope("demo", _projectRoot, _repoRoot).Docs);
+    }
+
+    [Fact]
+    public void SelectScope_NonObjectTaskJsonUsesDirectoryNameAndKeepsOtherEvidence()
+    {
+        WriteJob("6-completed", "incomplete", "Original title");
+        WriteJob("6-completed", "shipped", "Shipped");
+        File.WriteAllText(Path.Combine(_projectRoot, "6-completed", "incomplete", "task.json"), "null");
+
+        var scope = new AdrCodeDriftAnalysisService().SelectScope("demo", _projectRoot, _repoRoot);
+
+        Assert.Contains(scope.RecentTasks, t => t.JobId == "incomplete" && t.Title == "incomplete");
+        Assert.Contains(scope.RecentTasks, t => t.JobId == "shipped" && t.Title == "Shipped");
+    }
+
+    [Fact]
+    public async Task BuildReport_LongMarkdownHeading_PreservesFullBodyAndReadableSummary()
+    {
+        var svc = new AdrCodeDriftAnalysisService();
+        var scope = svc.SelectScope("demo", _projectRoot, _repoRoot);
+        var prefix = new string('a', 999);
+        var markdown = $"# {prefix}🌍 [broken](missing.md)\n\nEvidence";
+        var report = svc.BuildReport(scope, svc.TryParseAgentResponse(markdown), "long-heading",
+            new DateTime(2026, 5, 5, 13, 0, 0, DateTimeKind.Utc));
+        var store = new ReportStore<DriftReport>();
+        await store.AppendAsync(_projectRoot, "demo", report, markdown);
+
+        var fresh = new ReportStore<DriftReport>();
+        Assert.Equal(prefix, fresh.GetById(_projectRoot, "demo", report.ReportId)!.Summary);
+        Assert.Equal(markdown, fresh.ReadMarkdown(_projectRoot, "demo", report.ReportId));
+    }
+
+    [Fact]
     public void SelectScope_PicksUpAdrArchiveAndArchitectureNotesWhenPresentAndSkipsMissingFiles()
     {
         Directory.CreateDirectory(Path.Combine(_repoRoot, "docs"));
