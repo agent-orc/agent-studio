@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Pipeline;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -98,6 +99,72 @@ public sealed class OnDemandPostStepServiceTests : IDisposable
         Assert.True(File.Exists(Path.Combine(
             resultFolder,
             $"{PipelineCatalogue.AgentsWikiSyncStepId}-attempt-003.md")));
+    }
+
+    [Fact]
+    public async Task RunAsync_MixedCaseStep_UsesOneCatalogueIdentityAcrossRetries()
+    {
+        Directory.CreateDirectory(_root);
+        var task = new TaskInfo { Id = "AGT-4", FolderPath = _root, State = TaskStates.Completed };
+        var project = new WatchPathEntry { Name = "demo", Path = _root, RootPath = _root };
+        var service = CreateService();
+        const string id = PipelineCatalogue.WikiMaintenanceStepId;
+        var alias = id.ToUpperInvariant();
+        Assert.True(OnDemandPostStepService.IsSupported(alias));
+
+        var first = await service.RunAsync(task, project, "PROJ-001", alias, true, default);
+        var second = await service.RunAsync(task, project, "PROJ-001", id, true, default);
+
+        Assert.Equal(id, first.StepId);
+        Assert.Equal(first.StepLabel, second.StepLabel);
+        Assert.Equal("Skipped", first.Status);
+        Assert.Equal($"results/post-steps/{id}-attempt-001.md", first.ArtifactRef);
+        Assert.Equal([id], service.ReadPlan(_root));
+        Assert.Equal(2, second.Attempt);
+        Assert.Equal([first.Id, second.Id], service.ReadAttempts(_root).Select(row => row.Id));
+        Assert.True(File.Exists(Path.Combine(_root, "results", "post-steps", $"{id}-attempt-001.md")));
+    }
+
+    [Theory]
+    [InlineData("{")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    public async Task RunAsync_DamagedPlan_PreservesOriginalUntilRepaired(string damaged)
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(_root, ".metadata"));
+        var path = Path.Combine(dir.FullName, OnDemandPostStepService.PlanFileName);
+        File.WriteAllText(path, damaged);
+        var service = CreateService();
+
+        Assert.Empty(service.ReadPlan(_root));
+        var task = new TaskInfo { Id = "AGT-5", FolderPath = _root, State = TaskStates.Completed };
+        var project = new WatchPathEntry { Name = "demo", Path = _root, RootPath = _root };
+        const string id = PipelineCatalogue.AgentsWikiSyncStepId;
+        await Assert.ThrowsAsync<JsonException>(() =>
+            service.RunAsync(task, project, "PROJ-001", id, true, default));
+        Assert.Equal(damaged, File.ReadAllText(path));
+
+        File.WriteAllText(path, """{"stepIds":[]}""");
+        var retry = await CreateService().RunAsync(task, project, "PROJ-001", id, true, default);
+        Assert.Equal(1, retry.Attempt);
+        Assert.Equal([id], CreateService().ReadPlan(_root));
+    }
+
+    [Fact]
+    public void ReadPlan_RetiredStepAndOldCasing_KeepOnlyCurrentCatalogueIds()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(_root, ".metadata"));
+        var path = Path.Combine(dir.FullName, OnDemandPostStepService.PlanFileName);
+        var id = PipelineCatalogue.WikiLearningsStepId;
+        File.WriteAllText(path, JsonSerializer.Serialize(new
+        {
+            stepIds = new[] { "post-retired", id.ToUpperInvariant(), id },
+        }));
+        var service = CreateService();
+
+        Assert.Equal([id], service.ReadPlan(_root));
+        service.AddToPlan(_root, PipelineCatalogue.AgentsWikiSyncStepId);
+        Assert.Equal([id, PipelineCatalogue.AgentsWikiSyncStepId], CreateService().ReadPlan(_root));
     }
 
     private static OnDemandPostStepService CreateService() => new(
