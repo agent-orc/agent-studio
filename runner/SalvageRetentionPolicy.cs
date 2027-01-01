@@ -152,7 +152,10 @@ internal sealed record SalvageEntry(
     DateTime CreatedAt,
     long SizeBytes,
     bool? OnIntegrationBranch = null,
-    string? Sha = null);
+    string? Sha = null)
+{
+    internal SalvageTarballIdentity? TarballIdentity { get; init; }
+}
 
 public enum SalvageCardLifecycle { Unknown, Missing, Open, Terminal }
 

@@ -190,9 +190,10 @@ public sealed class SalvageRetentionSweeperTests : IDisposable
     }
 
     [Theory]
-    [InlineData(100, 0)]
-    [InlineData(200, -40)]
-    public async Task Sweep_keeps_a_replacement_snapshot_written_after_inventory(int bytes, int days)
+    [InlineData(100, 0, false)]
+    [InlineData(200, -40, false)]
+    [InlineData(100, -40, true)]
+    public async Task Sweep_keeps_a_replacement_snapshot_written_after_inventory(int bytes, int days, bool publishByRename)
     {
         const string name = "AGT-1-0100.tgz";
         Write(name, 100, Now.AddDays(-40));
@@ -203,7 +204,9 @@ public sealed class SalvageRetentionSweeperTests : IDisposable
             {
                 if (!replaced)
                 {
-                    Write(name, bytes, Now.AddDays(days));
+                    Write(publishByRename ? "incoming" : name, bytes, Now.AddDays(days));
+                    if (publishByRename)
+                        File.Move(Path.Combine(_salvage, "incoming"), Path.Combine(_salvage, name), overwrite: true);
                     replaced = true;
                 }
                 return [];
@@ -213,7 +216,8 @@ public sealed class SalvageRetentionSweeperTests : IDisposable
 
         Assert.Equal(0, sweep.TarballsDeleted);
         Assert.Equal(1, sweep.Failures);
-        Assert.Equal(bytes, new FileInfo(Path.Combine(_salvage, name)).Length);
+        Assert.Equal(0, sweep.TarballBytesDeleted);
+        Assert.Equal(new byte[bytes], File.ReadAllBytes(Path.Combine(_salvage, name)));
     }
 
     [Fact]

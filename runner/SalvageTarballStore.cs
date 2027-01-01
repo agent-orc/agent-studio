@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using Microsoft.Win32.SafeHandles;
 
 namespace AgentRunner;
 
@@ -53,6 +55,10 @@ internal static partial class SalvageTarballStore
             ct.ThrowIfCancellationRequested();
             FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
             count++;
+            var candidate = TryParseName(info.Name, out var projectId, out var cardKey);
+            var identity = candidate && info is FileInfo && info.LinkTarget is null
+                ? SalvageTarballIdentity.Read(path)
+                : null;
             var modified = info.LastWriteTimeUtc;
             if (oldestAt is null || modified < oldestAt)
             {
@@ -70,10 +76,13 @@ internal static partial class SalvageTarballStore
             };
             size += entrySize;
 
-            if (isRegularFile && TryParseName(info.Name, out var projectId, out var cardKey))
+            if (isRegularFile && candidate)
             {
                 tarballs.Add(new SalvageEntry(
-                    SalvageEntryKind.Tarball, info.Name, projectId, cardKey, modified, entrySize));
+                    SalvageEntryKind.Tarball, info.Name, projectId, cardKey, modified, entrySize)
+                {
+                    TarballIdentity = identity,
+                });
             }
             else
             {
@@ -88,7 +97,7 @@ internal static partial class SalvageTarballStore
     /// Delete one tarball. The path must resolve to a regular file directly
     /// inside the salvage root; anything else is refused.
     /// </summary>
-    public static bool TryDelete(string root, SalvageEntry entry, out string? error)
+    public static bool TryDelete(string root, SalvageEntry entry, out string? error, Action? beforeClaim = null)
     {
         error = null;
         var fullRoot = Path.GetFullPath(root);
@@ -108,13 +117,36 @@ internal static partial class SalvageTarballStore
                 error = "entry is a link";
                 return false;
             }
-            if (info.LastWriteTimeUtc != entry.CreatedAt || info.Length != entry.SizeBytes)
+            if (entry.TarballIdentity is not { } expected
+                || SalvageTarballIdentity.Read(path) != expected || !MatchesInventory(info, entry))
             {
                 error = "tarball changed since inventory";
                 return false;
             }
-            info.Delete();
-            return true;
+            beforeClaim?.Invoke();
+            // Claim the name with a same-directory rename. A publisher can reuse
+            // the public path immediately, so never unlink that path.
+            var claimed = Path.Combine(fullRoot, $".salvage-{Guid.NewGuid():N}.tmp");
+            File.Move(path, claimed, overwrite: true);
+            var deleted = false;
+            try
+            {
+                var file = new FileInfo(claimed);
+                if (!expected.SameFile(SalvageTarballIdentity.Read(claimed)) || !MatchesInventory(file, entry))
+                {
+                    error = "tarball changed since inventory";
+                    return false;
+                }
+                file.Delete();
+                deleted = true;
+                return true;
+            }
+            finally
+            {
+                // Never overwrite another publication during rollback. On a
+                // collision the claimed file stays recoverable outside retention.
+                if (!deleted) File.Move(claimed, path, overwrite: false);
+            }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -122,6 +154,10 @@ internal static partial class SalvageTarballStore
             return false;
         }
     }
+
+    private static bool MatchesInventory(FileInfo file, SalvageEntry entry)
+        => (file.Attributes & FileAttributes.ReparsePoint) == 0
+            && file.LastWriteTimeUtc == entry.CreatedAt && file.Length == entry.SizeBytes;
 
     private static long DirectorySize(DirectoryInfo directory, CancellationToken ct)
     {
@@ -146,6 +182,80 @@ internal static partial class SalvageTarballStore
             return 0;
         }
     }
+}
+
+// File names, lengths and write times can all be reused by a publisher.
+// The change time also detects in-place edits, but a rename itself can change it.
+internal sealed record SalvageTarballIdentity(
+    ulong Device, ulong FileId, long BirthTime, long ChangeTime, uint ChangeNanoseconds)
+{
+    internal bool SameFile(SalvageTarballIdentity? other)
+        => other is not null && Device == other.Device && FileId == other.FileId && BirthTime == other.BirthTime;
+
+    internal static SalvageTarballIdentity? Read(string path)
+    {
+        if (OperatingSystem.IsLinux())
+        {
+            const int currentDirectory = -100, noFollow = 0x100;
+            const uint typeInodeAndChange = 0x181, birth = 0x800;
+            if (Statx(currentDirectory, path, noFollow, typeInodeAndChange | birth, out var file) != 0
+                || (file.Mask & typeInodeAndChange) != typeInodeAndChange || (file.Mode & 0xf000) != 0x8000)
+                return null;
+            return new(((ulong)file.Major << 32) | file.Minor, file.Inode,
+                (file.Mask & birth) == 0 ? 0 : file.BirthSeconds * 1_000_000_000 + file.BirthNanoseconds,
+                file.ChangeSeconds, file.ChangeNanoseconds);
+        }
+        if (OperatingSystem.IsMacOS())
+        {
+            if (MacFileMetadata.Read(path, out var file) != 0 || file.IsDirectory) return null;
+            return new(file.Device, file.FileId, File.GetCreationTimeUtc(path).Ticks, 0, 0);
+        }
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                using var handle = File.OpenHandle(path, share: FileShare.ReadWrite | FileShare.Delete);
+                if (!GetFileInformationByHandle(handle, out var file)) return null;
+                return new(file.Volume, ((ulong)file.IndexHigh << 32) | file.IndexLow, file.Creation, 0, 0);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // A locked file can still be counted, but cannot be selected for deletion.
+                return null;
+            }
+        }
+        return null;
+    }
+
+    // Linux statx and Windows BY_HANDLE_FILE_INFORMATION have fixed layouts.
+    [StructLayout(LayoutKind.Explicit, Size = 256)]
+    private struct LinuxStatus
+    {
+        [FieldOffset(0)] public uint Mask;
+        [FieldOffset(28)] public ushort Mode;
+        [FieldOffset(32)] public ulong Inode;
+        [FieldOffset(80)] public long BirthSeconds;
+        [FieldOffset(88)] public uint BirthNanoseconds;
+        [FieldOffset(96)] public long ChangeSeconds;
+        [FieldOffset(104)] public uint ChangeNanoseconds;
+        [FieldOffset(136)] public uint Major;
+        [FieldOffset(140)] public uint Minor;
+    }
+
+    [DllImport("libc", EntryPoint = "statx")]
+    private static extern int Statx(int directory, string path, int flags, uint mask, out LinuxStatus status);
+
+    [StructLayout(LayoutKind.Explicit, Size = 52)]
+    private struct WindowsInformation
+    {
+        [FieldOffset(4)] public long Creation;
+        [FieldOffset(28)] public uint Volume;
+        [FieldOffset(44)] public uint IndexHigh;
+        [FieldOffset(48)] public uint IndexLow;
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern bool GetFileInformationByHandle(SafeFileHandle file, out WindowsInformation information);
 }
 
 internal sealed record SalvageTarballInventory(
