@@ -149,11 +149,9 @@ export class CreateTaskFormService {
   }
 
   /**
-   * Project-UXUI panel "Create follow-up" / per-row "Task" action.
-   * Pre-fills the dialog with a prompt body composed from a council
-   * note or design overview, plus a panel-supplied title.
+   * Project panels supply the title and prompt. The operator reviews both before submitting.
    */
-  openUxuiFollowUp(
+  openProjectFollowUp(
     event: { projectName: string; prefill: string; title: string },
     watchPaths: readonly WatchPathEntry[],
   ): void {

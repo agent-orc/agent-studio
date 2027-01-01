@@ -83,6 +83,7 @@ function read(metric: Metric, s: Snapshot, files?: SourceFile[]): Value {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class MetricsComponent {
+  readonly city = output<Query>();
   readonly data = input.required<Latest>();
   readonly project = input.required<string>();
   readonly files = input<SourceFile[]>();
@@ -188,7 +189,7 @@ export class MetricsComponent {
         ?.flatMap((f) => {
           const value = rank(f);
           if (value == null || (value <= 0 && metric.id !== 'changedLines')) return [];
-          return [{ path: f.path, value }];
+          return [{ path: f.path, value, product: !f.isTestFile && /[.](cs|ts)$/i.test(f.path) }];
         })
         .sort((a, b) => b.value - a.value || a.path.localeCompare(b.path))
         .slice(0, 6) ?? []

@@ -93,6 +93,23 @@ exclusion is in state `noSupportedCode`.
   A score of 50 is chance. A higher score means the metric
   tracks which files needed a fix.
 
+## Code city
+
+The [Code city tab](../../../frontend/src/app/features/project-detail/components/code-quality/city/city.ts)
+opens the project report with `?view=city`. The `question` key selects one of
+`risk`, `split`, `good`, `breaking`, `reach`, `apart`, `ring` or `added`.
+A missing question opens risk. `file` is the URL-encoded repository path.
+`question=own` keeps colour, height and part in the address. `flat=1` looks
+straight down. Metrics can pass a metric id to rank the same files.
+
+[Question rules](../../../frontend/src/app/features/project-detail/components/code-quality/city/questions.ts)
+use the stored pairs and cuts, in cut order within each part. Answer counts
+are files, pairs or links to cut. A ring includes every member feature even
+when it has no cut. The deploy question counts each file once across new rules.
+Files without a line denominator skip coverage-dependent questions. Older
+file responses can use the coverage read when its coverage commit matches
+the report. Opening a card fills the existing form for review and manual save.
+
 ## Base and trend
 
 The base is the commit of the last successful production deploy; when the

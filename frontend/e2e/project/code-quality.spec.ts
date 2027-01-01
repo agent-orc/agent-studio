@@ -258,7 +258,7 @@ function sample() {
   return { latest, dependencies, items };
 }
 
-async function serveQuality(page: Page) {
+async function serveQuality(page: Page, city = false) {
   const { latest, dependencies, items } = sample();
   await page.route(/\/code-quality\//, (route) => {
     const target = new URL(route.request().url());
@@ -267,8 +267,26 @@ async function serveQuality(page: Page) {
     const offset = (index - 1) * pageSize;
     const slice = files.slice(offset, offset + pageSize);
     switch (target.pathname.split('/').pop()) {
+      case 'coverage':
+        return json(route, { measured: false, files: [] });
       case 'latest':
-        return json(route, latest);
+        return json(
+          route,
+          city
+            ? {
+                ...latest,
+                rings: dependencies.rings,
+                changedTogetherPairs: [
+                  {
+                    fileA: files[0].path,
+                    fileB: files[3].path,
+                    part: files[0].part,
+                    coChangeCount: 18,
+                  },
+                ],
+              }
+            : latest,
+        );
       case 'dependencies':
         return json(route, dependencies);
       case 'findings':
@@ -291,6 +309,9 @@ async function serveQuality(page: Page) {
                   return [3, 6, 9, 12, 33]
                     .filter((_, k) => pos % (2 + k) < 2)
                     .map((n) => files[(pos + n) % files.length].path);
+                if (city && key === 'branches' && pos % 83 === 0) return 216;
+                if (city && key === 'usedByCount') return pos % 23;
+                if (city && key === 'repairs') return pos % 13 === 0 ? 2 : 0;
                 if (key === 'repairs') return pos % 7 === 0 ? 1 : 0;
                 if (key === 'usedByCount')
                   return [3, 6, 9, 12, 33].filter(
@@ -310,6 +331,11 @@ async function serveQuality(page: Page) {
         return json(route, {
           ...columns,
           coverage: slice.map((_, j) => {
+            if (city)
+              return {
+                lines: { total: 100, covered: (offset + j) % 4 === 0 ? 93 : 54 },
+                branches: { total: 50, covered: 30 },
+              };
             const measurement = changedLines[offset + j];
             return measurement ? { changedLines: measurement } : null;
           }),
@@ -534,3 +560,289 @@ for (const width of [1440, 390]) {
     expect(errors).toEqual([]);
   });
 }
+
+test('City entry points', async ({ page }) => {
+  await serveQuality(page);
+  const panel = page.getByTestId('project-shell-panel-code-quality');
+  for (const view of ['metrics', 'rules', 'dependencies']) {
+    await page.goto(
+      url + 'code-quality?view=' + view + (view === 'metrics' ? '&metric=changedLines' : ''),
+    );
+    const focus =
+      view === 'metrics'
+        ? panel.getByTestId('metric-file').first()
+        : view === 'rules'
+          ? panel.locator('tbody tr').last()
+          : panel.getByRole('heading', { name: 'Cut these links first' });
+    await expect(focus).toBeVisible();
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const theme of ['light', 'dark'] as const) {
+        await setSettledTheme(page, theme);
+        await focus.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        const folder = path.join(RESULTS_DIR, 'entry-' + view);
+        fs.mkdirSync(folder, { recursive: true });
+        await page.screenshot({
+          path: path.join(
+            folder,
+            (process.env.CITY_BEFORE ? 'before-' : 'after-') + width + '-' + theme + '.png',
+          ),
+        });
+      }
+    }
+    if (view === 'dependencies') {
+      await panel.getByRole('button', { name: /in the city/ }).click();
+      await expect(page).toHaveURL(/question=ring/);
+    } else {
+      const file = panel.locator('button.city-link').first();
+      await file.click();
+      await expect(page).toHaveURL(/file=/);
+      await expect(page.locator('app-city-inspector h2')).toBeVisible();
+    }
+  }
+});
+
+async function openCity(page: Page) {
+  await serveQuality(page, true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(url + 'code-quality');
+  await expect(page.getByTestId('metric-changes')).toBeVisible();
+  const tab = page.getByRole('tab', { name: 'Code city', exact: true });
+  await tab.click();
+  const city = page.locator('app-code-city');
+  await expect(city.getByRole('radio')).toHaveCount(8);
+  return { city, tab, canvas: city.locator('canvas') };
+}
+
+test('Code city keyboard, building, draft and pictures', async ({ page }) => {
+  test.setTimeout(180000);
+  const errors = collectErrors(page);
+  const { city, canvas } = await openCity(page);
+  const radios = city.getByRole('radio');
+  const inspector = city.locator('app-city-inspector');
+  await expect(canvas).toBeVisible();
+  await radios.first().focus();
+  for (let i = 0; i < 8; i++) {
+    await expect(radios.nth(i)).toBeChecked();
+    await expect(inspector.locator('li').first()).not.toContainText('No matches');
+    await page.keyboard.press('ArrowRight');
+  }
+  await expect(radios.first()).toBeChecked();
+  const draft = city.getByRole('button', { name: 'Create card for the first three' });
+  await draft.click();
+  await expect(page.getByTestId('create-title')).toHaveValue(/risky/);
+  await expect(page.getByTestId('create-prompt')).toHaveValue(/Handler.*\.cs[\s\S]*branches/);
+  await page.getByTestId('create-dialog-close').click();
+  await city.getByRole('button', { name: 'Flat', exact: true }).click();
+  await expect(page).toHaveURL(/flat=1/);
+  await page.waitForTimeout(720);
+  const box = (await canvas.boundingBox())!;
+  // The centre of the plan can fall in a street. Pick a hovered building.
+  for (const x of [0.5, 0.55, 0.42, 0.3, 0.72]) {
+    await canvas.hover({ position: { x: box.width * x, y: box.height * 0.42 } });
+
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    if (await city.locator('.tip').isVisible()) break;
+  }
+  await expect(city.locator('.tip')).toBeVisible();
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(inspector.getByRole('heading').first()).toContainText('Handler');
+  await inspector.getByRole('button', { name: /Back to/ }).click();
+  await city.getByRole('button', { name: '3D', exact: true }).click();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setSettledTheme(page, theme);
+      for (const [view, i] of [
+        ['risk', 0],
+        ['good', 2],
+        ['ring', 6],
+        ['file', 0],
+        ['own', -1],
+      ] as const) {
+        if (view === 'own') await city.getByRole('button', { name: 'Own view' }).click();
+        else await radios.nth(i).evaluate((el: HTMLInputElement) => el.click());
+        if (view === 'file') {
+          await inspector.locator('button.file').first().click();
+          await expect(page).toHaveURL(/file=/);
+          await expect(inspector.getByRole('heading').first()).toContainText('Handler');
+        }
+        if (view === 'good') await expect(draft).toHaveCount(0);
+        if (view === 'own') await expect(inspector.locator('li')).toHaveCount(14);
+        await city.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+        await city.locator('aside').evaluate((el) => (el.scrollTop = 0));
+        // Wait for the 620 ms camera flight to finish before capturing the frame.
+        await page.waitForTimeout(740);
+        const folder = path.join(RESULTS_DIR, 'city-' + view);
+        fs.mkdirSync(folder, { recursive: true });
+        if (width === 390) {
+          const measured = await city.evaluate((el) => {
+            const map = el.querySelector<HTMLElement>('.stage')!;
+            const height = map.clientHeight;
+
+            return { height, full: el.scrollHeight };
+          });
+          expect(Math.abs(measured.height - 900 * 0.62)).toBeLessThan(2);
+          await inspector.locator('li,dd').last().scrollIntoViewIfNeeded();
+          await expect(inspector.locator('li,dd').last()).toBeInViewport();
+          // Keep the 900 px phone's stage height when extending the capture to include the inspector.
+          await city
+            .locator('.stage')
+            .evaluate(
+              (el: HTMLElement, height) => (el.style.height = height + 'px'),
+              measured.height,
+            );
+          await city.locator('aside').evaluate((el) => (el.scrollTop = 0));
+          await page.setViewportSize({ width, height: measured.full + 180 });
+          await city.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+          const bounds = (await city.boundingBox())!;
+          await page.screenshot({
+            clip: {
+              x: 0,
+              y: Math.max(0, Math.floor(bounds.y)),
+              width,
+              height: Math.ceil(bounds.height),
+            },
+            path: path.join(folder, 'after-' + width + '-' + theme + '.png'),
+          });
+          await page.setViewportSize({ width, height: 900 });
+          await city
+            .locator('.stage')
+            .evaluate((el: HTMLElement) => el.style.removeProperty('height'));
+        } else
+          await page.screenshot({
+            path: path.join(folder, 'after-' + width + '-' + theme + '.png'),
+          });
+        expect.soft(await city.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThan(2);
+        if (view === 'risk') {
+          const audit = await new AxeBuilder({ page })
+            .include('app-code-city')
+            .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+            .analyze();
+          expect
+            .soft(
+              audit.violations.map((v) => [v.id, v.nodes.slice(0, 2).map((n) => n.failureSummary)]),
+            )
+            .toEqual([]);
+        }
+      }
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
+test('Code city keeps the list without WebGL', async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+      value: function (type: string, ...args: unknown[]) {
+        return type === 'webgl2' ? null : Reflect.apply(original, this, [type, ...args]);
+      },
+    });
+  });
+  const { city } = await openCity(page);
+  await expect(city.getByText(/WebGL is unavailable/)).toBeVisible();
+  await city.locator('button.file').first().click();
+  await checkReload(page);
+  await expect(city.getByText('Open branches', { exact: true })).toBeVisible();
+  await page.goto(url + 'code-quality?view=metrics&metric=changes');
+  await page.getByRole('button', { name: /Show in the city/ }).click();
+  await expect(page).toHaveURL(/metric=changes/);
+  await expect(city.locator('li')).toHaveCount(14);
+});
+
+test('Code city frame rate and renderer lifetime', async ({ page }) => {
+  test.setTimeout(150000);
+  await page.addInitScript(() => {
+    const gl = WebGL2RenderingContext.prototype;
+    const draws = gl.drawElementsInstanced;
+    const times: number[] = [];
+    const contexts = new Set<WebGL2RenderingContext>();
+    Object.assign(window, { cityFrames: times, cityContexts: contexts });
+    gl.drawElementsInstanced = function (...args) {
+      if (args[4] === 6300) {
+        times.push(performance.now());
+        contexts.add(this);
+      }
+      return draws.apply(this, args);
+    };
+  });
+  await serveQuality(page, true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(url + 'code-quality');
+  const metrics = page.getByRole('tab', { name: 'Metrics', exact: true });
+  const city = page.getByRole('tab', { name: 'Code city', exact: true });
+  await expect(page.getByTestId('metric-changes')).toBeVisible();
+  await city.evaluate((el) =>
+    el.addEventListener('click', () => performance.mark('start-city'), { once: true }),
+  );
+  await city.click();
+  await page.waitForFunction(
+    () => (window as Window & { cityFrames?: number[] }).cityFrames?.length,
+  );
+  const canvas = page.locator('app-city-stage canvas');
+  const rect = (await canvas.boundingBox())!;
+  const x = rect.x + rect.width / 2,
+    y = rect.y + rect.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  const start = Date.now();
+  while (Date.now() - start < 5000)
+    await page.mouse.move(
+      x + 80 * Math.sin((Date.now() - start) / 420),
+      y + 30 * Math.cos((Date.now() - start) / 420),
+    );
+  await page.mouse.up();
+  const result = await page.evaluate(() => {
+    const w = window as Window & {
+      cityFrames?: number[];
+      cityContexts?: Set<WebGL2RenderingContext>;
+    };
+    const times = w.cityFrames!;
+    const context = [...w.cityContexts!][0],
+      info = context.getExtension('WEBGL_debug_renderer_info');
+    const gpu = info
+      ? context.getParameter(info.UNMASKED_RENDERER_WEBGL)
+      : context.getParameter(context.RENDERER);
+    return {
+      gpu,
+      width: innerWidth,
+      height: innerHeight,
+      dpr: devicePixelRatio,
+      firstMs: times[0] - performance.getEntriesByName('start-city')[0].startTime,
+      fps: ((times.length - 1) * 1000) / (times[times.length - 1] - times[0]),
+    };
+  });
+
+  for (let i = 0; i < 10; i++) {
+    await metrics.click();
+    await expect(canvas).toHaveCount(0);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            [
+              ...(window as Window & { cityContexts?: Set<WebGL2RenderingContext> }).cityContexts!,
+            ].filter((c) => !c.isContextLost()).length,
+        ),
+      )
+      .toBe(0);
+    if (i < 9) {
+      await city.click();
+      await expect(canvas).toBeVisible();
+    }
+  }
+  fs.mkdirSync(RESULTS_DIR, { recursive: true });
+  fs.writeFileSync(
+    path.join(RESULTS_DIR, 'city-performance.json'),
+    JSON.stringify({ ...result, files: files.length, cycles: 10, liveContexts: 0 }, null, 2),
+  );
+  expect(result.firstMs).toBeLessThan(2000);
+  if (!/swiftshader|llvmpipe|software/i.test(result.gpu)) expect(result.fps).toBeGreaterThan(30);
+});

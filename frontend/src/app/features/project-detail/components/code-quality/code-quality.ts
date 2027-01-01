@@ -6,12 +6,14 @@ import {
   HostListener,
   computed,
   input,
+  output,
   inject,
   signal,
 } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/loading-surface/loading-surface.component';
 import { PaneTabsComponent } from '@studio/ui/components/pane-tabs/pane-tabs.component';
+import { CityComponent } from './city/city';
 import { MetricsComponent } from './metrics/metrics';
 import { DependenciesComponent } from './dependencies/dependencies';
 import { RulesComponent } from './rules/rules';
@@ -31,6 +33,7 @@ import {
     DatePipe,
     LoadingSurfaceComponent,
     PaneTabsComponent,
+    CityComponent,
     MetricsComponent,
     DependenciesComponent,
     RulesComponent,
@@ -43,6 +46,7 @@ import {
 })
 export class CodeQualityComponent {
   private readonly api = inject(QualityApi);
+  readonly followUp = output<{ title: string; prefill: string }>();
   readonly projectName = input.required<string>();
   readonly root = computed(
     () => '/api/projects/' + encodeURIComponent(this.projectName()) + '/code-quality',
@@ -63,9 +67,11 @@ export class CodeQualityComponent {
   private readonly graphRequest = computed(() =>
     ['dependencies', 'rules'].includes(this.view()) ? this.request() : undefined,
   );
-  private readonly findingRequest = computed(() =>
-    this.view() === 'rules' ? this.request() : undefined,
-  );
+  private readonly findingRequest = computed(() => {
+    const request = this.request();
+    if (!request || !['city', 'rules'].includes(this.view())) return undefined;
+    return { ...request, fresh: this.view() === 'city' };
+  });
   readonly files = rxResource({
     params: this.fileRequest,
     stream: ({ params }) => this.api.files(params.root, params.commit),
@@ -76,7 +82,7 @@ export class CodeQualityComponent {
   });
   readonly findings = rxResource({
     params: this.findingRequest,
-    stream: ({ params }) => this.api.findings(params.root, params.commit),
+    stream: ({ params }) => this.api.findings(params.root, params.commit, params.fresh),
   });
 
   @HostListener('window:hashchange')

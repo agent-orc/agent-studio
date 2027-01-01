@@ -7,11 +7,11 @@ import { catalog, groups, evidence } from './metrics/catalog';
 import type { Latest } from './quality-data';
 
 describe('Code quality', () => {
-  beforeEach(() => {
-    TestBed.configureTestingModule({
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
       imports: [CodeQualityComponent],
       providers: [provideHttpClient(), provideHttpClientTesting()],
-    });
+    }).compileComponents();
   });
   async function open(view = 'metrics', overrides: Partial<Latest> = {}) {
     const component = TestBed.createComponent(CodeQualityComponent);

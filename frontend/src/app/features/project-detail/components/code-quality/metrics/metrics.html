@@ -56,12 +56,11 @@
       </label>
       <label
         >Topic
-        <select
-          #topic
-          (change)="filter({ topic: topic.value })"
-        >
+        <select #topic (change)="filter({ topic: topic.value })">
           @for (option of topics; track option) {
-            <option [selected]="option === (route().topic || topics[0])" [value]="option">{{ option }}</option>
+            <option [selected]="option === (route().topic || topics[0])" [value]="option">
+              {{ option }}
+            </option>
           }
         </select>
       </label>
@@ -129,10 +128,32 @@
                   @if (files()) {
                     @for (file of top(); track file.path) {
                       <div class="line" data-testid="metric-file">
-                        <code>{{ file.path }}</code
-                        ><b>{{ file.value | number: '1.0-2' }}{{ row.id === 'changedLines' ? ' %' : '' }}</b>
+                        @if (file.product) {
+                          <button
+                            type="button"
+                            class="city-link"
+                            (click)="city.emit({ file: file.path, metric: row.id })"
+                          >
+                            <code>{{ file.path }}</code>
+                          </button>
+                        } @else {
+                          <code>{{ file.path }}</code>
+                        }
+                        <b
+                          >{{ file.value | number: '1.0-2'
+                          }}{{ row.id === 'changedLines' ? ' %' : '' }}</b
+                        >
                       </div>
-                    } @empty {
+                    }
+                    @if (top().length) {
+                      <button
+                        type="button"
+                        class="btn btn--ghost"
+                        (click)="city.emit({ metric: row.id })"
+                      >
+                        Show in the city
+                      </button>
+                    } @else {
                       No matching files.
                     }
                   } @else {
