@@ -91,9 +91,9 @@
                data-testid="prompt-admin-project-drift-banner">
             <div>
               <strong>Project override based on outdated shipped default - review needed.</strong>
-              @for (origin of staleProjectOverrides(d); track origin.projectName + origin.stepId) {
+              @for (origin of staleProjectOverrides(d); track projectOriginLabel(origin) + origin.stepId) {
                 <span class="prompts__muted prompts__origin-line">
-                  {{ origin.projectName }} · {{ origin.stepId }} · based on
+                  {{ projectOriginLabel(origin) }} · {{ origin.stepId }} · based on
                   {{ shortSha(origin.baseDefaultSha ?? null) }}, current shipped
                   {{ shortSha(d.defaultSha) }}
                 </span>

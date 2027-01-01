@@ -139,6 +139,8 @@ export interface PromptProjectOverride {
   removedLines: number;
   baseDefaultSha?: string | null;
   defaultChangedSinceOverride?: boolean;
+  /** Pipeline types whose effective step configuration resolves to this text. */
+  pipelineTypes?: string[];
 }
 
 export interface PromptReviewResult {
