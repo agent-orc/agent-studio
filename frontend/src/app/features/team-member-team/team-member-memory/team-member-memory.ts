@@ -188,11 +188,12 @@ export class TeamMemberMemoryComponent {
 
   async change(row: NoteRow, action: 'edit' | 'delete' | 'propose', previewId?: string): Promise<void> {
     if (this.pending()) return;
+    const endpoint = this.endpoint();
     this.pending.set(action + row.note.id);
     this.actionError.set('');
     this.message.set('');
     this.proposedCard.set(null);
-    const url = this.endpoint() + '/notes/' + encodeURIComponent(row.note.id);
+    const url = endpoint + '/notes/' + encodeURIComponent(row.note.id);
     try {
       if (action === 'edit') {
         const edit = this.edit();
@@ -202,19 +203,23 @@ export class TeamMemberMemoryComponent {
           ...fields, revision, expires: fields.expires || null,
           areas: fields.areas.split(',').map(area => area.trim()).filter(Boolean),
         }, { headers: changePreviewHeaders(previewId) }));
+        if (endpoint !== this.endpoint()) return;
         this.edit.set(null);
         this.message.set('Edit queued for the daily Git batch.');
       } else if (action === 'delete') {
         await firstValueFrom(this.http.delete(url, { params: { revision: row.revision }, headers: changePreviewHeaders(previewId) }));
+        if (endpoint !== this.endpoint()) return;
         this.confirmingDelete.set(null);
         this.message.set('Deletion queued for the daily Git batch.');
       } else {
         const card = await firstValueFrom(this.http.post<{ taskKey: string }>(url + '/propose-rule', { revision: row.revision }));
+        if (endpoint !== this.endpoint()) return;
         this.proposedCard.set(card.taskKey);
       }
       this.notePreview.set(null);
       this.retryLoad();
     } catch (failure) {
+      if (endpoint !== this.endpoint()) return;
       const error = failure as { error?: { message?: string; detail?: string } };
       this.actionError.set(error.error?.message ?? error.error?.detail ?? 'The note action could not be completed.');
     } finally { this.pending.set(''); }
