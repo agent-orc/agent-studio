@@ -38,7 +38,8 @@ public sealed record PersistedReviewSlot(
     int ConsecutiveReducedReportFailures = 0,
     // AGT-3647: how often this attempt's worker was started again after it
     // died without a result. Bounded by DurableReviewProcess.MaximumWorkerRelaunches.
-    int WorkerRelaunches = 0)
+    int WorkerRelaunches = 0,
+    WorkerResourceMeasurement? WorkerResources = null)
 {
     public string AttemptId => Claim.Attempt?.AttemptId
                                ?? throw new InvalidDataException("Persisted review claim has no attempt.");

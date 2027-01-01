@@ -41,7 +41,8 @@ internal readonly record struct BoardReviewActivity(
     string? HostId = null,
     DateTime? TerminalAt = null,
     int? PendingInfrastructureRetryNumber = null,
-    ReviewLeaseExpiryRecovery? LeaseExpiryRecovery = null);
+    ReviewLeaseExpiryRecovery? LeaseExpiryRecovery = null,
+    int CodexPlaces = 0);
 
 internal readonly record struct BoardRunActivity(
     string TaskKey,
@@ -1167,7 +1168,8 @@ public sealed partial class AttemptAuthorityService
         }
     }
 
-    public AttemptWriteResult RenewReview(AttemptWriteReference write, string executorId, int? requestedTtlSeconds)
+    public AttemptWriteResult RenewReview(AttemptWriteReference write, string executorId, int? requestedTtlSeconds,
+        int? codexSteps = null)
     {
         lock (_gate)
         {
@@ -1188,6 +1190,7 @@ public sealed partial class AttemptAuthorityService
                 review.Lease.ExpiresAt = requestedExpiry;
             review.Lease.LastHeartbeat = now;
             review.Lease.LastSuccessfulReviewHeartbeatAt = now;
+            review.Lease.CodexSteps = codexSteps;
             review.IdempotencyKeys.Add(deliveryKey);
             PersistLocked(branchRetentionFactsUnchanged: true);
             return new AttemptWriteResult(AttemptWriteStatus.Accepted, review.AttemptId, ReviewAttempt: ToDto(review));
@@ -2687,8 +2690,7 @@ public sealed partial class AttemptAuthorityService
     }
 
     /// <summary>
-    /// AGT-5481: every active coding run, and every active review whose plan
-    /// starts a Codex agent. A review process needs its own sign-in.
+    /// Coding leases reserve one place. Reviews report parallel Codex steps on renewal.
     /// </summary>
     internal IReadOnlyList<HostSignInLease> ListHostSignInLeases()
     {
@@ -2699,15 +2701,23 @@ public sealed partial class AttemptAuthorityService
                 => state == AttemptLifecycleState.Leased && lease is not null && lease.ExpiresAt > now;
             return _state.RunAttempts.Where(run => Active(run.State, run.Lease))
                 .Select(run => new HostSignInLease(run.TaskKey, run.Lease!.ExecutorId, run.Lease.HostId,
-                    run.Lease.AcquiredAt, run.Lease.SignInPool))
-                .Concat(_state.ReviewAttempts.Where(review => Active(review.State, review.Lease)
-                        && review.Subject.Plan?.Commands.Any(command =>
-                            AgentStudio.TaskServer.Contracts.ReviewCommandKinds.IsAgent(command.ExecutionKind)
-                            && CliTypes.Normalize(command.CliType) == CliTypes.Codex) == true)
+                    run.Lease.AcquiredAt, run.Lease.SignInPool, WaitingForCapacity: run.Lease.CapacityWait is not null))
+                .Concat(_state.ReviewAttempts.Where(review => Active(review.State, review.Lease))
                     .Select(review => new HostSignInLease(review.TaskKey, review.Lease!.ExecutorId, review.Lease.HostId,
-                        review.Lease.AcquiredAt, CliTypes.Codex)))
+                        review.Lease.AcquiredAt, CliTypes.Codex, ReviewPlaces: ReviewCodexPlaces(review)))
+                    .Where(lease => lease.ReviewPlaces > 0))
                 .ToArray();
         }
+    }
+
+    private static int ReviewCodexPlaces(ReviewAttemptRecord review)
+    {
+        if (review.Lease?.CodexSteps is { } count) return count;
+        // An older worker or a lost observation leaves the plan as the only evidence.
+        var planned = review.Subject.Plan?.Commands.Any(command =>
+            AgentStudio.TaskServer.Contracts.ReviewCommandKinds.IsAgent(command.ExecutionKind)
+            && CliTypes.Normalize(command.CliType) == CliTypes.Codex);
+        return planned == true ? 1 : 0;
     }
 
     private IEnumerable<(string Kind, string Id, string Key, AttemptLeaseRecord Lease)> ActiveExecutorLeases(DateTime now)
@@ -3137,7 +3147,8 @@ public sealed partial class AttemptAuthorityService
                 NormalizeNull(review.Lease?.HostId), review.TerminalAt,
                 review.PendingInfrastructureRetryNumber,
                 _state.CurrentRunByTask.TryGetValue(review.TaskKey, out var runId)
-                    && Same(runId, review.SourceRunAttemptId) ? review.LeaseExpiryRecovery : null);
+                    && Same(runId, review.SourceRunAttemptId) ? review.LeaseExpiryRecovery : null,
+                review.State == AttemptLifecycleState.Leased ? ReviewCodexPlaces(review) : 0);
         return builder.ToImmutable();
     }
 
@@ -5167,6 +5178,8 @@ public sealed partial class AttemptAuthorityService
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public RunnerProcessInventory? Inventory { get; set; }
         public DateTime? LastSuccessfulReviewHeartbeatAt { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? CodexSteps { get; set; }
         public string? ExecutorDisplayName { get; set; }
         public string? BackendName { get; set; }
         public int ProcessId { get; set; }

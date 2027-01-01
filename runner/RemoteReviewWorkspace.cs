@@ -102,7 +102,8 @@ public sealed partial class RemoteReviewWorkspace
         Action<string> log,
         Func<string, Task<FailureFingerprintHistoryDto?>>? historyReader = null,
         Func<DateTime>? utcNow = null,
-        ISourceFactsClient? sourceFacts = null)
+        ISourceFactsClient? sourceFacts = null,
+        string? workerDirectory = null)
     {
         _options = options;
         _subject = subject;
@@ -133,7 +134,8 @@ public sealed partial class RemoteReviewWorkspace
             ArtifactPath,
             HomePath,
             log,
-            subject.ModelCallProjectId);
+            subject.ModelCallProjectId,
+            workerDirectory);
     }
 
     /// <summary>Test seam: agent aspects run through <paramref name="agentCommands"/>.</summary>

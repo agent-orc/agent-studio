@@ -105,7 +105,8 @@ public sealed class AcceptanceTeamDecisions
     internal async Task DecideAsync(TaskInfo card, ProjectRecord project, TeamResolution resolution,
         string holdReason, CancellationToken ct)
     {
-        var revision = Revision(card);
+        var delivery = ReadDelivery(card);
+        var revision = Revision(card, delivery);
         var source = $"{Kind}:{project.Id}:{card.Key ?? card.Id}:{revision}";
         var id = records.FindId(source);
         if (id is null)
@@ -119,7 +120,7 @@ public sealed class AcceptanceTeamDecisions
             var grounds = new StudioAcceptanceGrounds(revision, card.EnteredLaneAt,
                 resolution.Right.Mode != TeamDecisionRight.Act, card.Id, card.WatchPath,
                 holdReason, plan, resolution.TeamVersion,
-                Evidence(card, evidence, holdReason, transitions.ReadDocsOnlyEvidence(card)));
+                Evidence(card, evidence, holdReason, transitions.ReadDocsOnlyEvidence(card), delivery));
             id = records.Create(source, project.Id, $"Should held card {card.Key ?? card.Id} be accepted?",
                 [new(Accept, "Accept the delivery"), new(Reject, "Request another round")],
                 new StudioDecisionPlaces { CardKeys = [card.Key ?? card.Id] },
@@ -163,10 +164,17 @@ public sealed class AcceptanceTeamDecisions
             new WatchPathEntry { Name = card.ProjectName, Path = card.WatchPath }, card.State, bypassMemo: true);
     }
 
-    private string Revision(TaskInfo card) => AcceptanceReadinessService.GenerationFence(
+    private string Revision(TaskInfo card, ReviewDelivery? delivery = null)
+    {
         // Legacy cards have no durable lane stamp. Activity timestamps can
         // change when the decision writes its own timeline or completion claim.
-        card with { EnteredLaneAt = card.RecordedLaneEntryAt ?? DateTime.UnixEpoch }, authority);
+        var generation = AcceptanceReadinessService.GenerationFence(
+            card with { EnteredLaneAt = card.RecordedLaneEntryAt ?? DateTime.UnixEpoch }, authority);
+        // A plan can be revised in place without publishing a new run or changing lanes.
+        delivery ??= ReadDelivery(card);
+        return CanonicalFields.Sha256Hex(generation, delivery.Brief, delivery.ResultStatus,
+            delivery.Deliverable, delivery.ResultEvidence);
+    }
 
     private async Task ApplyAsync(StudioDecisionRecord record, ProjectRecord project, TeamDecisionRight right, CancellationToken ct)
     {
@@ -369,28 +377,36 @@ public sealed class AcceptanceTeamDecisions
     private static string VerdictReasons(StudioDecisionRecord record) => string.Join("\n",
         Verdicts(record).Select(step => $"{step.TeamDecision!.MemberId}: {step.Choice}. {step.Reasons}"));
 
-    // AGT-5228: both reviewers see whether docs-only evidence stands in for build and test evidence.
-    internal static string Evidence(TaskInfo card, AcceptanceReadinessItem readiness, string holdReason,
-        DocsOnlyAcceptanceEvidence? docsOnly)
+    private sealed record ReviewDelivery(string? Brief, string? ResultStatus, string? Deliverable, string? ResultEvidence);
+
+    private static ReviewDelivery ReadDelivery(TaskInfo card)
     {
         var deliverable = NamedDeliverableReader.Read(card).Path;
         var resultEvidence = deliverable?.StartsWith("results/", StringComparison.Ordinal) == true
             && deliverable != "results/status.md"
             && Path.GetExtension(deliverable).ToLowerInvariant() is ".txt" or ".md" or ".html" or ".json"
             ? ReadText(card, deliverable) : null;
-        return JsonSerializer.Serialize(new
+        return new(ReadText(card, "prompt.md"), ReadText(card, "results/status.md"), deliverable, resultEvidence);
+    }
+
+    // AGT-5228: both reviewers see whether docs-only evidence stands in for build and test evidence.
+    internal static string Evidence(TaskInfo card, AcceptanceReadinessItem readiness, string holdReason,
+        DocsOnlyAcceptanceEvidence? docsOnly)
+        => Evidence(card, readiness, holdReason, docsOnly, ReadDelivery(card));
+
+    private static string Evidence(TaskInfo card, AcceptanceReadinessItem readiness, string holdReason,
+        DocsOnlyAcceptanceEvidence? docsOnly, ReviewDelivery delivery)
+        => JsonSerializer.Serialize(new
         {
             card.Title, card.Summary, card.Kind, card.Mode, card.TaskType,
-            Brief = ReadText(card, "prompt.md"),
-            ResultStatus = ReadText(card, "results/status.md"),
+            delivery.Brief, delivery.ResultStatus,
             card.Commits, Readiness = readiness, HoldReason = holdReason,
-            Deliverable = deliverable, ResultEvidence = resultEvidence,
+            delivery.Deliverable, delivery.ResultEvidence,
             AcceptanceEvidence = docsOnly is null ? null : new
             {
                 docsOnly.EvidenceClass, docsOnly.Satisfied, docsOnly.Reason, docsOnly.ReviewId, docsOnly.IntegrationSha,
             },
         }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-    }
 
     private static string? ReadText(TaskInfo card, string relative)
     {

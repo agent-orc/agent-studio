@@ -14,7 +14,7 @@ internal static class RoundSteps
 }
 
 /// <summary>
-/// The run a round session belongs to. <paramref name="OverLimit"/> lets the run pass the token limit of the day;
+/// The run a round session belongs to. <paramref name="OverLimit"/> records manual approval to exceed weekly budgets;
 /// <paramref name="Step"/> is null for a session that writes a text, else one of <see cref="RoundSteps"/>.
 /// </summary>
 internal sealed record RoundReference(string ProjectId, DateOnly Date, string RunId, bool OverLimit = false, string? Step = null)
@@ -35,17 +35,12 @@ internal sealed record RoundReference(string ProjectId, DateOnly Date, string Ru
     };
 }
 
-/// <summary>
-/// The sessions of the morning round (AGT-5544). They run outside the weekly allowance of their member and
-/// within the pool of the workspace; <see cref="TokensPerDay"/> limits them per project and local day.
-/// </summary>
+/// <summary>Round sessions spend their member's weekly tokens without using a weekly session.</summary>
 internal static class RoundOccurrence
 {
     internal const string Daily = "round.daily";
     internal const string Manual = "round.manual";
 
-    /// <summary>The token limit of all runs of one project and day.</summary>
-    internal const long TokensPerDay = 120_000;
     /// <summary>What a session is expected to use, before it has reported its tokens.</summary>
     internal const long SessionTokens = 13_500;
     /// <summary>The same for a session that may object to a colleague.</summary>
@@ -53,7 +48,7 @@ internal static class RoundOccurrence
     /// <summary>A session that no host has taken this long after its start time does not start any more.</summary>
     internal static readonly TimeSpan StartWithin = TimeSpan.FromMinutes(20);
 
-    internal const string LimitReason = "over-limit";
+    internal const string WeeklyBudgetUsedUp = "weekly-budget-used-up";
     internal const string NoHost = "no-host";
     internal const string SwitchedOff = "round-switched-off";
     internal const string TextRefused = "round-text-refused";
@@ -83,23 +78,10 @@ internal static class RoundOccurrence
     internal static string Key(string workspaceId, string member, string cause, string reference) =>
         "round:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{workspaceId}|{member}|{cause}|{reference}")));
 
-    internal static long TokensUsed(string projectId, DateOnly date, IEnumerable<TeamMemberOccurrenceReceipt> receipts)
-        => Sessions(projectId, date, receipts).Sum(row => row.BudgetTokens);
-
-    /// <summary>Whether one more session would pass the limit of the day; a started one counts with at least its expected tokens.</summary>
-    internal static bool PassesLimit(RoundReference round, IEnumerable<TeamMemberOccurrenceReceipt> receipts) =>
-        !round.OverLimit && ExpectedTokens(round) + Sessions(round.ProjectId, round.Date, receipts).Sum(row =>
-            row.State is TeamMemberOccurrenceStates.Admitted or TeamMemberOccurrenceStates.Claimed
-                ? Math.Max(row.BudgetTokens, ExpectedTokens(Target(row)!)) : row.BudgetTokens) > TokensPerDay;
-
-    private static long ExpectedTokens(RoundReference round) => round.Step is null ? SessionTokens : ObjectionTokens;
+    internal static long ExpectedTokens(RoundReference round) => round.Step is null ? SessionTokens : ObjectionTokens;
 
     /// <summary>Why a session that never started ends: no host took it, or the condition that held it back.</summary>
     internal static string UnstartedReason(TeamMemberOccurrenceReceipt receipt) => receipt.State == TeamMemberOccurrenceStates.Waiting
         && receipt.Reason is { } reason and not ("runner-slot-unavailable" or "team-member-occurrence-open"
             or "workspace-occurrences-full" or "ready-card-waiting" or "model-route-wait") ? reason : NoHost;
-
-    private static IEnumerable<TeamMemberOccurrenceReceipt> Sessions(string projectId, DateOnly date,
-        IEnumerable<TeamMemberOccurrenceReceipt> receipts) =>
-        receipts.Where(row => Target(row) is { } round && round.ProjectId == projectId && round.Date == date);
 }

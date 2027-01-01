@@ -163,7 +163,8 @@ function template(text: string): RegExp {
 }
 
 export function unlisted(traffic: Traffic, routes: readonly string[]): string[] {
-  const listed = routes.map(template);
+  // Only the shell's independent restart poll is outside the round manifest.
+  const listed = [...routes, 'GET /api/system/restart'].map(template);
   return [...new Set(traffic.sent.map(request => `${request.method} ${request.path}`))].filter(sent => !listed.some(route => route.test(sent)));
 }
 

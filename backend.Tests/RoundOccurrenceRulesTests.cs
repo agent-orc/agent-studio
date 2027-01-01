@@ -131,7 +131,7 @@ public sealed class RoundOccurrenceRulesTests
     [Fact]
     public void Everybody_with_a_text_is_asked_once_and_the_quality_lead_again_when_all_have_none()
     {
-        var facts = new RoundObjectionFacts(true, ["chief-1", "quality-1"], 40_000);
+        var facts = new RoundObjectionFacts(true, ["chief-1", "quality-1"]);
         var asked = RoundRunPolicy.WithObjections(Texts(), facts, SevenInBerlin.AddMinutes(10));
         Assert.Equal([("chief-1", RoundSteps.Objection), ("quality-1", RoundSteps.Objection)], asked.ObjectionSessions!.Select(row => (row.InstanceId, row.Step!)));
         Assert.False(RoundRunPolicy.IsDone(asked));
@@ -162,24 +162,51 @@ public sealed class RoundOccurrenceRulesTests
     public void Nobody_is_asked_without_a_reason_to_or_the_means()
     {
         string[] both = ["chief-1", "quality-1"];
-        Assert.Null(Ask(new(true, ["quality-1"], 0)).ObjectionSessions);
-        Assert.Null(RoundRunPolicy.WithObjections(Texts() with { Members = [Texts().Members[1]] }, new(true, both, 0), SevenInBerlin).ObjectionSessions);
-        Assert.Null(RoundRunPolicy.WithObjections(Run(), new(true, both, 0), SevenInBerlin).ObjectionSessions);
-        Assert.Null(Ask(new(true, both, 113_000)).Objections);
-        Assert.Equal(new(RoundObjectionStates.Skipped, RoundOccurrence.LimitReason), Ask(new(true, both, 113_001)).Objections);
-        Assert.Null(RoundRunPolicy.WithObjections(Texts() with { OverLimit = true }, new(true, both, 130_000), SevenInBerlin).Objections);
-        Assert.Equal(new(RoundObjectionStates.Skipped, RoundOccurrence.SwitchedOff), Ask(new(false, both, 0)).Objections);
-        Assert.Equal(new(RoundObjectionStates.Skipped, RoundOccurrence.TimeOver), Ask(new(true, both, 0), 34).Objections);
-        Assert.True(RoundRunPolicy.IsDone(Ask(new(true, both, 0), 34)));
+        Assert.Null(Ask(new(true, ["quality-1"])).ObjectionSessions);
+        Assert.Null(RoundRunPolicy.WithObjections(Texts() with { Members = [Texts().Members[1]] }, new(true, both), SevenInBerlin).ObjectionSessions);
+        Assert.Null(RoundRunPolicy.WithObjections(Run(), new(true, both), SevenInBerlin).ObjectionSessions);
+        Assert.Null(Ask(new(true, both)).Objections);
+        Assert.Equal(new(RoundObjectionStates.Skipped, RoundOccurrence.SwitchedOff), Ask(new(false, both)).Objections);
+        Assert.Equal(new(RoundObjectionStates.Skipped, RoundOccurrence.TimeOver), Ask(new(true, both), 34).Objections);
+        Assert.True(RoundRunPolicy.IsDone(Ask(new(true, both), 34)));
 
         static StoredRoundRun Ask(RoundObjectionFacts facts, int minutes = 33) => RoundRunPolicy.WithObjections(Texts(), facts, SevenInBerlin.AddMinutes(minutes));
     }
 
-    [Fact]
-    public void A_run_with_the_chief_of_staff_is_expected_to_ask_for_objections()
+    [Theory]
+    [InlineData(13_499, true)]
+    [InlineData(13_500, false)]
+    [InlineData(16_999, false)]
+    public void The_chief_alone_needs_only_a_report_when_there_is_no_other_text(long left, bool confirm)
     {
-        Assert.Equal(6 * 13_500, RoundRunPolicy.Estimate(6, false, []));
-        Assert.Equal(6 * 17_000, RoundRunPolicy.Estimate(6, true, []));
+        var chief = new RoundMemberBudget("c", RoundTeam.ChiefOfStaff, left);
+        var plan = RoundRunPolicy.Plan([chief]);
+        Assert.Equal(13_500, plan.EstimatedTokens);
+        Assert.Equal(confirm, plan.RequiresConfirmation);
+    }
+
+    [Theory]
+    [InlineData(17_000, true)]
+    [InlineData(20_499, true)]
+    [InlineData(20_500, false)]
+    public void Only_the_quality_lead_needs_tokens_for_a_second_look_when_objections_are_possible(long left, bool confirm)
+    {
+        var quality = new RoundMemberBudget("q", RoundTeam.QualityLead, left);
+        var chief = new RoundMemberBudget("c", RoundTeam.ChiefOfStaff, 17_000);
+        var plan = RoundRunPolicy.Plan([chief, quality]);
+        Assert.Equal(confirm, plan.RequiresConfirmation);
+        Assert.Equal(37_500, plan.EstimatedTokens);
+        Assert.Equal([17_000L, 20_500L], plan.MemberBudgets.Select(member => member.EstimatedTokens));
+        Assert.Equal(17_000 + left, plan.TokensLeft);
+    }
+
+    [Fact]
+    public void The_quality_lead_without_the_chief_needs_only_a_report()
+    {
+        var quality = new RoundMemberBudget("q", RoundTeam.QualityLead, 13_500);
+        var plan = RoundRunPolicy.Plan([quality]);
+        Assert.False(plan.RequiresConfirmation);
+        Assert.Equal(13_500, plan.EstimatedTokens);
     }
 
     private static StoredRoundRun Texts() => Run() with { Members = Run().Members.Select(member => member with { State = RoundRunMemberStates.Written }).ToArray() };

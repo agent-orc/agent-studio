@@ -134,6 +134,40 @@ public sealed class CarWorkerExecutionTests : IDisposable
         }
     }
 
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    [Trait("Category", "ReviewFlaky")]
+    public async Task A_review_aspect_waits_through_the_card_deadline_and_launches_on_codex()
+    {
+        if (NodeMissing()) return;
+        var userHome = Path.Combine(_root, "review-user");
+        var home = Directory.CreateDirectory(Path.Combine(userHome, ".codex")).FullName;
+        File.WriteAllText(Path.Combine(home, "auth.json"), "{}");
+        var clock = new FakeTimeProvider();
+        var pool = new ProviderProcessAdmission(home, Path.Combine(userHome, ".claude"), clock, codexLimit: 1);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var busy = await pool.AcquireAsync("codex", true, null, deadline.Token);
+        var worker = Directory.CreateDirectory(Path.Combine(_root, "review-worker")).FullName;
+        var spawner = new FixtureSpawner(Fixture.Load("p1-happy-done.codex.fixture").Path);
+        var activity = new ReviewCodexActivity(worker, _ => { });
+        activity.Start();
+        var launch = CarWorkerExecution.RunAsync(new DetachedJobSpec("node", [], worker, "review", worker,
+                20, "codex", RunId: "aspect"), worker, (_, _) => { },
+            options => options with { CodexPath = "node", Spawner = spawner },
+            cleanContextRoot: Path.Combine(_root, "review-contexts"), cleanContextUserHome: userHome,
+            stopToken: deadline.Token, processAdmission: pool, reviewActivity: activity);
+
+        Assert.Equal(1, ReviewCodexActivity.Read(worker));
+        clock.Advance(TimeSpan.FromMinutes(11));
+        Assert.False(launch.IsCompleted);
+        Assert.Null(spawner.Spawned);
+        busy.Dispose();
+        clock.Advance(TimeSpan.FromMilliseconds(250));
+        Assert.True((await launch).Result.Success);
+        Assert.NotEmpty(spawner.Environment!["CODEX_HOME"]!);
+        Assert.Equal(0, ReviewCodexActivity.Read(worker));
+    }
+
     // AGT-5481: the worker tells its daemon about the wait, ends it after the
     // limit without an agent process, and records the admission otherwise.
     [Theory]

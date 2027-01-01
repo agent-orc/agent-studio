@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { setTheme } from '../helpers/theme';
+import { setSettledTheme, setTheme } from '../helpers/theme';
 import { runTimeCardsFixture, runTimeDocsOnlyFixture, runTimeFixture } from '../../src/app/features/project-cycle-time/components/cycle-time-run-time/run-time-fixtures';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 import { integrationLaneFixture } from '../../src/app/features/project-cycle-time/components/integration-lane/integration-lane-fixtures';
@@ -452,12 +452,32 @@ test('cycle time rail renders aggregates, composition, drill-down, and both them
 });
 
 test('run time section shows shares, hours per day, checks, host load, builds and waits per card in both themes and on a phone', async ({ page }, testInfo) => {
+  const errors: string[] = [];
+  page.on('pageerror', err => errors.push(err.message));
+  page.on('console', message => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  page.on('requestfailed', request => {
+    if (request.failure()?.errorText !== 'net::ERR_ABORTED') errors.push(request.url());
+  });
+  await page.route('**/api/usage/cockpit**', route => json(route, {}));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`/#/projects/${PROJECT_ID}/cycle-time`);
   const section = page.getByTestId('cycle-time-run-time');
   await expect(section).toBeVisible({ timeout: 20_000 });
 
   await expect(page.getByTestId('run-time-coverage')).toContainText('983');
+  const resources = section.getByTestId('run-time-resources');
+  const coding = resources.getByRole('rowgroup').filter({ hasText: 'Coding' });
+  await expect(coding).toContainText('940 / 983');
+  await expect(coding).toContainText('6.4 GiB');
+  const review = resources.getByRole('rowgroup').filter({ hasText: '602 / 975' });
+  await expect(review).toContainText('421 s');
+  await expect(review).toContainText('601 / 975');
+  await expect(review).toContainText('4.0 GiB');
+  const unknown = resources.getByRole('rowgroup').filter({ hasText: '0 / 25' });
+  await expect(unknown.getByRole('cell', { name: 'No readings' })).toHaveCount(2);
   await expect(section.locator('[data-metric="coding-model"] strong')).toHaveText('14.3 %');
   await expect(section.locator('[data-metric="integration-median"] strong')).toHaveText('7.2 min');
   const codingSegments = section.locator('[data-testid="run-time-shares"] [data-kind="coding"] .rts__segment');
@@ -493,21 +513,34 @@ test('run time section shows shares, hours per day, checks, host load, builds an
     const height = await section.evaluate(el => el.scrollHeight);
     await page.setViewportSize({ width, height: Math.min(8000, height + 800) });
     await section.evaluate(el => el.scrollIntoView({ block: 'start' }));
+    const metrics = await resources.evaluate(el => {
+      const area = el.parentElement!;
+      const panel = el.closest<HTMLElement>('[data-testid="cycle-time-run-time"]')!;
+      const widths = [...el.querySelectorAll('th,td')].map(cell => cell.scrollWidth - cell.clientWidth);
+      return {
+        width: area.clientWidth,
+        pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        sectionOverflow: panel.scrollWidth - panel.clientWidth,
+        tableOverflow: area.scrollWidth - area.clientWidth,
+        cellOverflow: Math.max(...widths),
+      };
+    });
+    await testInfo.attach(`${name}--bounds`, { body: JSON.stringify(metrics), contentType: 'application/json' });
+    expect(metrics.sectionOverflow).toBeLessThanOrEqual(1);
+    expect(metrics.tableOverflow).toBeLessThanOrEqual(1);
+    expect(metrics.pageOverflow).toBeLessThanOrEqual(1);
+    expect(metrics.cellOverflow).toBeLessThanOrEqual(1);
     const shot = path.join(RESULTS_DIR, `${name}.png`);
     await section.screenshot({ path: shot });
     await testInfo.attach(name, { path: shot, contentType: 'image/png' });
   };
-  for (const theme of ['light', 'dark'] as const) {
-    await setTheme(page, theme);
-    await shoot(1280, `project-cycle-time--run-time--1280--${theme}--mocked`);
+  for (const width of [1280, 390]) {
+    for (const theme of ['light', 'dark'] as const) {
+      await setSettledTheme(page, theme);
+      await shoot(width, `project-cycle-time--run-time--${width}--${theme}--mocked`);
+    }
   }
-
-  await setTheme(page, 'light');
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(section).toBeVisible();
-  const overflow = await section.evaluate(el => el.scrollWidth - el.clientWidth);
-  expect(overflow).toBeLessThanOrEqual(1);
-  await shoot(390, 'project-cycle-time--run-time--390--light--mocked');
+  expect(errors).toEqual([]);
 });
 
 test('integration lane section splits the time after coding and names what held the longest waits', async ({ page }, testInfo) => {

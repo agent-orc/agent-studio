@@ -5,7 +5,7 @@ import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-mark
 import { studioProjectSlug } from '../../../../../../core/navigation/studio-project-slug.util';
 import { SettingsReview } from '../settings-review';
 import type { Standard } from '../catalogue';
-import { catalogue, choices, formatted, groupStandards, more, readField, speechIds, writeField, type Field } from '../standard-rows';
+import { catalogue, choices, formatted, groupStandards, more, readField, speechIds, speechValue, writeField, type Field } from '../standard-rows';
 import type { Project } from '../projects';
 
 @Component({
@@ -74,8 +74,7 @@ export class StandardEditorComponent {
       const names = new Set(settings.flatMap(item => item.own.map(entry => entry.project)));
       return Array.from(names, project => {
         const values = settings.map(item => item.own.find(entry => entry.project === project)?.value ?? item.standard);
-        return { project, label: values[0] === values.at(-1) ? formatted(field.id, values[0])
-          : 'Daily update ' + formatted(field.id, values[0]) + ' · Morning round ' + formatted(field.id, values[1]) };
+        return { project, label: speechValue(values) };
       });
     }
     const row = settings[0];

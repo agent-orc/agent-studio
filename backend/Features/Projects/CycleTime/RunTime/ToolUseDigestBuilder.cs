@@ -35,6 +35,7 @@ public static partial class ToolUseDigestBuilder
         public required string Fingerprint;
         public string? Path;
         public string? CheckFamily;
+        public string? SessionId;
         public bool IsCheck;
         public required DateTime Start;
         public DateTime? End;
@@ -50,6 +51,9 @@ public static partial class ToolUseDigestBuilder
 
     private sealed record PollingEvent(string CheckFamily, PollingKind Kind);
 
+    private delegate bool OpenCall(string id, string name, string toolClass, string? argument, string? path,
+        DateTime ts, string? sessionId = null);
+
     public static ToolUseDigest Build(
         CodingAttemptFacts facts,
         IEnumerable<(DateTime Timestamp, string Stream, string Text)> lines,
@@ -59,7 +63,7 @@ public static partial class ToolUseDigestBuilder
         var segments = new List<(DateTime Start, DateTime? End)>();
         var openById = new Dictionary<string, Call>(StringComparer.Ordinal);
         var finished = new List<Call>();
-        var openChecks = new List<(string Id, string Family)>();
+        var openChecks = new List<Call>();
         var polling = new List<PollingEvent>();
         string? cli = null, outcome = null;
         DateTime? lastLine = null;
@@ -75,28 +79,27 @@ public static partial class ToolUseDigestBuilder
             return result;
         }
 
-        bool Open(string id, string toolName, string toolClass, string? primaryArgument, string? path, DateTime ts)
+        bool Open(string id, string toolName, string toolClass, string? primaryArgument, string? path, DateTime ts,
+            string? sessionId = null)
         {
             if (openById.ContainsKey(id)) return false;
             // A shell fingerprint keeps the Do item 3 shape (executable, subcommand, repo-relative
             // paths); a non-shell tool is named, because its argument alone (a path, a pattern) would not say which tool ran.
+            var normalizedPath = path is null ? null : ToolUseFingerprint.NormalizePath(path);
             var fingerprint = RedactCounting(toolClass == ToolUseClasses.Shell
                 ? ToolUseFingerprint.Shape(primaryArgument)
-                : ToolUseFingerprint.OfToolCall(toolName, primaryArgument));
-            // A persisted path is normalized (a path outside the repository becomes <path>) and
-            // redacted the same way a fingerprint is, because a file or directory name can carry
-            // an external path or a credential-shaped value just as a command argument can.
-            var normalizedPath = path is null ? null : RedactCounting(ToolUseFingerprint.NormalizePath(path));
+                : ToolUseFingerprint.OfToolCall(toolName, normalizedPath ?? primaryArgument));
             var isCheck = toolClass == ToolUseClasses.Shell && RunTimeClassifier.Classify(primaryArgument).IsCheck;
             var family = isCheck ? ToolUseFingerprint.CheckFamily(primaryArgument) : null;
             var call = new Call
             {
-                Id = id, Class = toolClass, Fingerprint = fingerprint, Path = normalizedPath,
-                CheckFamily = family, IsCheck = isCheck, Start = ts,
+                Id = id, Class = toolClass, Fingerprint = fingerprint,
+                Path = normalizedPath is null ? null : RedactCounting(normalizedPath),
+                CheckFamily = family, IsCheck = isCheck, Start = ts, SessionId = sessionId,
             };
             openById[id] = call;
-            if (family is not null) openChecks.Add((id, family));
-            DetectPolling(toolClass, primaryArgument, ts);
+            if (family is not null) openChecks.Add(call);
+            DetectPolling(toolClass, primaryArgument, sessionId);
             return true;
         }
 
@@ -111,7 +114,7 @@ public static partial class ToolUseDigestBuilder
             openChecks.RemoveAll(c => c.Id == id);
         }
 
-        void DetectPolling(string toolClass, string? primaryArgument, DateTime ts)
+        void DetectPolling(string toolClass, string? primaryArgument, string? sessionId)
         {
             if (toolClass != ToolUseClasses.Shell || string.IsNullOrWhiteSpace(primaryArgument)) return;
             var kind = SleepPattern().IsMatch(primaryArgument) ? PollingKind.Sleep
@@ -119,8 +122,7 @@ public static partial class ToolUseDigestBuilder
                 : StatusPattern().IsMatch(primaryArgument) ? PollingKind.Status
                 : (PollingKind?)null;
             if (kind is null) return;
-            var family = openChecks.Count > 0 ? openChecks[^1].Family : ToolUsePolling.NoOpenCheck;
-            polling.Add(new PollingEvent(family, kind.Value));
+            polling.Add(new PollingEvent(WaitedFamily(openChecks, sessionId), kind.Value));
         }
 
         foreach (var (ts, stream, text) in lines)
@@ -186,6 +188,9 @@ public static partial class ToolUseDigestBuilder
         }
 
         var ordered = finished.OrderBy(c => c.Start).ToList();
+        var windows = segments.Select(s => (s.Start, End: s.End ?? attemptEnd)).Where(s => s.End > s.Start).ToList();
+        var checks = ordered.Where(c => c.IsCheck).Select(c => new RunTimeSpan(c.Start, c.End ?? attemptEnd, c.Class));
+        var checkSeconds = RunTimeIntervals.UnionSeconds(RunTimeIntervals.Clip(checks, windows).Select(s => (s.Start, s.End)));
         return new ToolUseDigest
         {
             AttemptId = facts.AttemptId,
@@ -200,12 +205,11 @@ public static partial class ToolUseDigestBuilder
             StatusCommands = statusCommands,
             TimeoutReruns = BuildTimeoutReruns(ordered),
             LargeOutputs = BuildLargeOutputs(ordered),
-            WallSecondsByClass = BuildWallTime(segments, ordered, attemptEnd),
+            WallSecondsByClass = BuildWallTime(windows, ordered, attemptEnd),
             Waste = BuildWaste(ordered, attemptEnd),
             MedianOutputBytes = MedianOf(ordered.Where(c => c.OutputBytes is not null).Select(c => (double)c.OutputBytes!.Value).ToList()),
             CheckCalls = ordered.Count(c => c.IsCheck),
-            CheckWallSeconds = Math.Round(ordered.Where(c => c.IsCheck)
-                .Sum(c => Math.Max(0, ((c.End ?? attemptEnd) - c.Start).TotalSeconds)), 1),
+            CheckWallSeconds = Math.Round(checkSeconds, 1),
             Coverage = new ToolUseCoverage(cli ?? facts.Cli, Version, framesSkipped, redactionsApplied),
             BuilderVersion = Version,
             ComputedAt = computedAt,
@@ -214,8 +218,7 @@ public static partial class ToolUseDigestBuilder
 
     // ---- Claude frames ----
 
-    private static void ReadClaudeToolUse(JsonElement root, DateTime ts,
-        Func<string, string, string, string?, string?, DateTime, bool> open)
+    private static void ReadClaudeToolUse(JsonElement root, DateTime ts, OpenCall open)
     {
         foreach (var block in ContentBlocks(root))
         {
@@ -266,9 +269,9 @@ public static partial class ToolUseDigestBuilder
     // ---- Codex frames ----
 
     private static void ReadCodexItem(JsonElement root, string type, DateTime ts,
-        Func<string, string, string, string?, string?, DateTime, bool> open,
+        OpenCall open,
         Action<string, DateTime, int?, bool, bool, long?> close,
-        List<PollingEvent> polling, List<(string Id, string Family)> openChecks)
+        List<PollingEvent> polling, List<Call> openChecks)
     {
         if (!root.TryGetProperty("item", out var item) || item.ValueKind != JsonValueKind.Object) return;
         var itemType = Str(item, "type");
@@ -278,7 +281,10 @@ public static partial class ToolUseDigestBuilder
         if (itemType == "command_execution")
         {
             var command = Str(item, "command");
-            open(id, "command_execution", ToolUseClasses.Shell, command, null, ts);
+            var session = SessionId(item);
+            if (!open(id, "command_execution", ToolUseClasses.Shell, command, null, ts, session)
+                && session is not null && openChecks.Find(c => c.Id == id) is { } check)
+                check.SessionId = session;
             if (type == "item.completed")
             {
                 var output = Str(item, "aggregated_output") ?? string.Empty;
@@ -297,10 +303,9 @@ public static partial class ToolUseDigestBuilder
             // The same call id repeats across item.started, item.updated and item.completed;
             // count its poll only the first time this id is seen, or a started/completed pair
             // for one empty write_stdin call would otherwise count as two polls.
-            if (isNewCall && string.Equals(name, "write_stdin", StringComparison.Ordinal) && IsEmptyWriteStdin(item))
+            if (isNewCall && name == "write_stdin" && IsEmptyWriteStdin(item, out var session))
             {
-                var family = openChecks.Count > 0 ? openChecks[^1].Family : ToolUsePolling.NoOpenCheck;
-                polling.Add(new PollingEvent(family, PollingKind.EmptyWriteStdin));
+                polling.Add(new PollingEvent(WaitedFamily(openChecks, session), PollingKind.EmptyWriteStdin));
             }
             if (type == "item.completed")
             {
@@ -313,22 +318,34 @@ public static partial class ToolUseDigestBuilder
         }
     }
 
-    private static bool IsEmptyWriteStdin(JsonElement item)
+    private static string WaitedFamily(List<Call> checks, string? session)
     {
-        if (item.TryGetProperty("chars", out var direct))
-            return direct.ValueKind == JsonValueKind.String && direct.GetString()?.Length is 0;
-        if (!item.TryGetProperty("arguments", out var arguments)) return false;
-        if (arguments.ValueKind == JsonValueKind.Object)
-            return arguments.TryGetProperty("chars", out var nested) && nested.ValueKind == JsonValueKind.String
-                   && nested.GetString()?.Length is 0;
-        if (arguments.ValueKind != JsonValueKind.String) return false;
-        try
+        // Older frames omit the session. Only a single open check is unambiguous then.
+        var check = session is null
+            ? (checks.Count == 1 ? checks[0] : null)
+            : checks.FindLast(c => (c.SessionId ?? c.Id) == session);
+        return check?.CheckFamily ?? ToolUsePolling.NoOpenCheck;
+    }
+
+    private static string? SessionId(JsonElement item)
+        => item.ValueKind == JsonValueKind.Object && item.TryGetProperty("session_id", out var value)
+           && value.ValueKind is JsonValueKind.Number or JsonValueKind.String ? value.ToString() : null;
+
+    private static bool IsEmptyWriteStdin(JsonElement item, out string? session)
+    {
+        session = SessionId(item);
+        if (!item.TryGetProperty("arguments", out var arguments)) return Str(item, "chars") == "";
+        if (arguments.ValueKind == JsonValueKind.String)
         {
-            using var parsed = JsonDocument.Parse(arguments.GetString() ?? "{}");
-            return parsed.RootElement.TryGetProperty("chars", out var chars) && chars.ValueKind == JsonValueKind.String
-                   && chars.GetString()?.Length is 0;
+            try
+            {
+                using var parsed = JsonDocument.Parse(arguments.GetString()!);
+                arguments = parsed.RootElement.Clone();
+            }
+            catch (JsonException) { return false; }
         }
-        catch (JsonException) { return false; }
+        session ??= SessionId(arguments);
+        return (Str(item, "chars") ?? Str(arguments, "chars")) == "";
     }
 
     // ---- G1 to G8 ----
@@ -397,7 +414,7 @@ public static partial class ToolUseDigestBuilder
         {
             if (!calls[i].IsCheck || !calls[i].TimedOut || calls[i].CheckFamily is not { } family) continue;
             var entry = result.GetValueOrDefault(family);
-            var rerun = calls.Skip(i + 1).Any(c => c.CheckFamily == family);
+            var rerun = calls[i].End is { } end && calls.Skip(i + 1).Any(c => c.CheckFamily == family && c.Start > end);
             result[family] = (entry.Timeouts + 1, entry.Reruns + (rerun ? 1 : 0));
         }
         return result.Select(p => new ToolUseTimeoutRerun(p.Key, p.Value.Timeouts, p.Value.Reruns))
@@ -440,9 +457,8 @@ public static partial class ToolUseDigestBuilder
         => values.Count == 0 ? null : Math.Round(CycleTimeStatistics.Median(values.OrderBy(v => v).ToList()), 1);
 
     private static IReadOnlyDictionary<string, double> BuildWallTime(
-        List<(DateTime Start, DateTime? End)> segments, IReadOnlyList<Call> calls, DateTime attemptEnd)
+        IReadOnlyList<(DateTime Start, DateTime End)> windows, IReadOnlyList<Call> calls, DateTime attemptEnd)
     {
-        var windows = segments.Select(s => (s.Start, End: s.End ?? attemptEnd)).Where(s => s.End > s.Start).ToList();
         if (windows.Count == 0) return new Dictionary<string, double>();
         var spans = calls.Select(c =>
         {

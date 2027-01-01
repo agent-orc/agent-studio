@@ -295,10 +295,17 @@ to a runner whose host has a free place on a valid Codex sign-in. `CodexSignInGa
 the `codex-sign-in:<id>` entries of the last capability report and the active
 leases of the host, and `CodexSignInAdmissionPolicy` decides. Coding leases
 record their provider in `signInPool`; a lease without this field counts by the
-CLI of its card. Codex agent reviews on the host count too. A refused card stays
-in Ready with code `codex-sign-in-busy` or `codex-sign-in-required` and pickup
+CLI of its card. A refused card stays in Ready with code `codex-sign-in-busy` or `codex-sign-in-required` and pickup
 hold `sign-in-wait`, and the claim goes on with the next card. A runner that
 reports no such entry claims as before.
+
+AGT-5792: the review worker counts each parallel Codex aspect from the time it
+requests a place until it releases the place. Builds, tests and other providers
+contribute zero. The daemon reads the worker's atomic `review-codex-steps` count
+on lease renewal. A missing or unreadable count leaves one place reserved for
+a review with a Codex agent in its plan. The next accepted heartbeat replaces
+that estimate. A card waiting for a busy host lists the places used by coding
+runs and by reviews on that host.
 
 Each host uses its own sign-ins. Each entry has three places by default.
 `RUNNER_CODEX_RUNS_PER_SIGN_IN` accepts 1 through 6. A report carries nullable
@@ -308,8 +315,10 @@ only at the limit. Both capability handlers reject incomplete pairs, limits outs
 1 through 6, usage outside zero through the limit, and a `busy` signal inconsistent
 with the counts before replacing a report. Only Codex sign-in entries carry the
 pair. The Task Server stores both counts across restarts. The gate sums valid
-limits and compares that sum with the greater of active leases and reported
-occupancy plus leases acquired after the report. Execution Hosts disables
+limits and compares the sum with the greater of two counts. One counts coding
+leases and current Codex review steps. The other counts reported occupancy
+plus coding and review reservations on leases acquired after the report.
+Execution Hosts disables
 renewal as soon as one place is in use. A full host reports that all places for
 its Codex sign-ins are in use. Coding slots, CPU and memory still apply.
 
@@ -323,6 +332,14 @@ the entry. At runner start and before a place is taken, an entry whose
 all its places are free. A worker compares the credential at launch with the
 file after an authentication failure. It retries once after a concurrent
 renewal, or excludes the unchanged credential until a fresh sign-in.
+
+A Codex review aspect waits for a place on the selected provider for as long
+as the review is live. While it waits, it holds a shared lock on
+`.review-wait.lock` in the host's sign-in pool. A new heavy coding process
+must pass an exclusive check on this file under the admission lock. This gives
+the next place to a waiting aspect even between reports. Taking a place,
+cancellation and process exit release priority. The per-entry locks still
+enforce the configured limit.
 
 The detached worker writes its wait to `provider-admission.json` in its worker
 directory. The lease heartbeat sends it as `capacityWait` (reason and start
@@ -2613,6 +2630,20 @@ unreported claim expires with its lease and is queued again.
   delegation, killing only what is attributable to a generation it is not
   adopting and older than the run timeout. Membership in the unit cgroup is the
   only signal, never a process name.
+- **Coding and review worker accounting.** Verified workers report cgroup
+  counters. A review places its worker leaf and command leaves under one
+  attempt parent. Its hierarchical CPU and memory peak counters include
+  commands whose leaves have already been removed. Without a verified
+  attachment, `WorkerProcessAccounting` runs in
+  the detached Linux worker at launch, every five seconds and before publishing
+  the result. It atomically replaces `worker-usage-<pid>.json` in the attempt
+  directory. A replacement daemon reads the same PID's totals while the
+  detached worker continues sampling. Missing or unreadable values stay unknown.
+  `WorkerCgroup.ObserveWorker` supplies both `worker-envelope` lines. Coding
+  ships the line in the system log. Review saves the optional measurement in
+  the slot before cleanup and includes it in the fenced report. See the
+  [report contract](../contracts/review-plane.md#two-phase-report-hand-off-agt-2762)
+  and [run-time report](../../concepts/cycle-time-stage-model.md#run-time).
 - `runner/WorkerMemoryThrottleWatch.cs`, `runner/WorkerMemoryThrottle.cs`,
   `runner/WorkerCommandTree.cs`, and `runner/WorkerPressureObserver.cs`: what
   the daemon does about a worker the kernel slows down at `memory.high`

@@ -113,7 +113,7 @@ internal sealed class DurableReviewProcess
             managedHost
                 ? [typeof(DurableReviewProcess).Assembly.Location, "--detached-review-worker", specPath]
                 : ["--detached-review-worker", specPath],
-            WorkerCgroup.TryPrepare(options, slot.WorkerDirectory, writeLog, claim.PhysicalGrant),
+            WorkerCgroup.TryPrepare(options, slot.WorkerDirectory, writeLog, claim.PhysicalGrant, commands),
             slot.WorkerDirectory);
         var start = new ProcessStartInfo
         {
@@ -492,8 +492,9 @@ internal sealed class DurableReviewProcess
                        Json)
                    ?? throw new InvalidDataException($"Detached review spec is empty: {specPath}");
         var directory = Path.GetDirectoryName(specPath)!;
+        await using var accounting = WorkerProcessAccounting.Start(directory);
         var options = WorkerOptions(spec);
-        var workspace = new RemoteReviewWorkspace(options, spec.Subject, spec.Lease, _ => { });
+        var workspace = new RemoteReviewWorkspace(options, spec.Subject, spec.Lease, _ => { }, workerDirectory: directory);
         if (ReadOfferedReceipts(directory) is { } offered) workspace.EnableVerifyReceipts(offered);
         // AGT-3647: an identity from an earlier worker means the daemon started
         // this attempt again after that worker died. The daemon proved the tree
@@ -565,6 +566,7 @@ internal sealed class DurableReviewProcess
 
         if (result.FailureClassification == "DiskFull")
             await RunnerDiskAdmission.WaitForRecoveryAsync(options, Console.Error.WriteLine, CancellationToken.None);
+        if (accounting is not null) await accounting.DisposeAsync();
         if (!await WriteAtomicAsync(
             Path.Combine(directory, "review-result.json"),
             JsonSerializer.Serialize(result, Json)))

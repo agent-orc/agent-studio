@@ -28,7 +28,7 @@ function render(owner: boolean) {
   const read = new ReadStatus(() => undefined);
   read.succeed();
   const inputs = { workspace, read, owner, ready: true, memberCount: 8, roleCount: 30,
-    rights: rights(), totals: { used: 29135, allocated: 495000, pool: 1200000 } };
+    rights: rights(), totals: { used: 29135, allocated: 495000, pool: 6000000 } };
   for (const [name, value] of Object.entries(inputs)) fixture.componentRef.setInput(name, value);
   const opened: TeamManageTarget[] = [];
   const run: TeamManageAction[] = [];
@@ -64,7 +64,7 @@ describe('TeamManageComponent', () => {
     expect(text('manage-workspace-row')).toBe('Team of the workspace 8 members, last changed on 21 December 2020');
     expect(text('manage-catalogue-row')).toContain('30 roles, 2 templates, 41 skills');
     expect(text('manage-issue-row')).toContain('A quiet week, 20 December');
-    expect(text('manage-budget-row')).toContain('29,135 of 1,200,000 used, 495,000 allocated to members');
+    expect(text('manage-budget-row')).toContain('29,135 of 6,000,000 used, 495,000 allocated to members');
 
     const select = root.querySelector<HTMLSelectElement>('[data-testid="manage-project"]')!;
     expect([...select.options].map(option => option.value)).toEqual(['agt', 'web']);

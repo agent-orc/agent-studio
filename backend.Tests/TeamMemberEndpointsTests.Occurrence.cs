@@ -166,7 +166,8 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
                 .Find(workspaceId, proposal.Id)!.DecisionId);
 
             _clock.Advance(TimeSpan.FromMinutes(1));
-            quota.SetLimits(workspaceId, null, new QuotaLimits(1_000_000, null, null));
+            // The team pool gets one tenth of the workspace limit. Let it cover the active allowance.
+            quota.SetLimits(workspaceId, null, new QuotaLimits(10L * activation.Allowance.TokensPerWeek, null, null));
             var admitted = Sweep(WorkspaceQuotaPolicy.Ok);
             Assert.Equal((wait.Key, TeamMemberOccurrenceStates.Admitted), (admitted.Key, admitted.State));
             var lease = await occurrences.ClaimAsync(new TeamMemberLeaseClaimRequest(runnerId, instanceId),

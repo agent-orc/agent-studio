@@ -74,6 +74,25 @@ public sealed class LinuxStructureCollectorTests : IDisposable
         Assert.Equal(expected == "Runner work" ? 3 : 2, devices.Count);
     }
 
+    [Theory]
+    [InlineData("/dev/sda1", "sda", "sda1")]
+    [InlineData("/dev/vda", "vda", null)]
+    [InlineData("/dev/mapper/jobs", "dm-0", null)]
+    public void Btrfs_work_mount_with_anonymous_number_belongs_to_its_source_disk(string source, string disk, string? partition)
+    {
+        Write($"sys/block/{disk}/size", "4194304");
+        Write($"sys/block/{disk}/dev", "8:0");
+        if (partition != null) Write($"sys/block/{disk}/{partition}/dev", "8:1");
+        if (disk == "dm-0") Write("sys/block/dm-0/dm/name", "jobs\n");
+        Write("proc/self/mountinfo", $"35 1 0:44 /jobs /data rw shared:1 - btrfs {source} rw,subvol=/jobs");
+        var work = new HostFilesystemUsageDto("runner work", "/data/jobs", 50, 100);
+        var devices = Collector().Read(_at, "host", "Coding", "coding", [work], new Dictionary<string, string>()).Devices;
+        var owner = Assert.Single(devices);
+        Assert.Equal(disk, owner.Device);
+        Assert.True(owner.Mounted);
+        Assert.Equal(work, Assert.Single(owner.Filesystems));
+    }
+
     [Fact]
     public void Keeps_data_devices_and_a_small_virtio_disk_mounted_by_partition()
     {

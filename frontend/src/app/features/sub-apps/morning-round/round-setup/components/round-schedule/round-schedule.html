@@ -19,13 +19,14 @@
         <app-segmented-control ariaLabel="Start" [options]="startOptions" [value]="shown.start" (valueChange)="setup.setSchedule({ start: $event })" /></div>
       @if (setup.scheduleFailure(); as failure) { <p class="problem" role="alert" data-testid="round-setup-schedule-error">{{ failure }}</p> }
     </div>
-    @if (used(); as day) {
-      <div class="limit" data-testid="round-setup-tokens">
-        <b>{{ day.sum }}</b>
-        <div class="limit__track" aria-hidden="true"><i [class.over]="day.over" [style.width.%]="day.percent"></i></div>
-        <span class="quiet">{{ day.words }}</span>
-      </div>
-    }
+    <div class="balances" data-testid="round-setup-tokens">
+      <b>Weekly tokens left</b>
+      @for (member of balances(); track member.id) {
+        <div><span>{{ member.who }} </span><span>{{ member.left }}</span></div>
+      } @empty {
+        <span class="quiet">No member budgets available.</span>
+      }
+    </div>
   } @else {
     <div class="next">
       <h2 id="round-setup-schedule">Schedule</h2>

@@ -192,7 +192,7 @@ async function mockBootApis(page: Page, currentProject: () => ProjectFixture): P
   await page.route('**/api/projects/*/voice-conversation', route => fulfillJson(route, { enabled: false, keyStored: false, canEdit: true }));
   await page.route('**/api/projects/*/daily-update/setting', route => fulfillJson(route, { enabled: false, canEdit: true }));
   await page.route('**/api/projects/*/morning-round/settings', route => fulfillJson(route, {
-    enabled: false, days: 'working', start: '07:00', tokenLimit: 120000, tokensUsedToday: 0, nextRunUtc: null,
+    enabled: false, days: 'working', start: '07:00', memberBudgets: [], nextRunUtc: null,
   }));
   await page.route('**/api/projects/*/morning-round', route => fulfillJson(route, {
     projectId: currentProject().id, date: null, members: [],
