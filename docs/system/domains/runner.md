@@ -305,9 +305,12 @@ Each host uses its own sign-ins. Each entry has three places by default.
 `placesInUse` and `placeLimit` on each entry. An older entry without counts
 has one place, occupied when its signal is `busy`. New runners report `busy`
 only at the limit. Both capability handlers reject incomplete pairs, limits outside
-1 through 6, usage outside zero through the limit, and a `busy` signal inconsistent
-with the counts before replacing a report. Only Codex sign-in entries carry the
-pair. The Task Server stores both counts across restarts. The gate sums valid
+1 through 6, negative usage, and a `busy` signal inconsistent with the counts -
+busy exactly when usage is at or above the limit - before replacing a report.
+Usage above the limit is accepted as full, not invalid: a limit lowered while
+runs above it are still finishing reports this way for a while. Only Codex
+sign-in entries carry the pair. The Task Server stores both counts across
+restarts. The gate sums valid
 limits and compares that sum with the greater of active leases and reported
 occupancy plus leases acquired after the report. Execution Hosts disables
 renewal as soon as one place is in use. A full host reports that all places for
@@ -3187,18 +3190,24 @@ unreported claim expires with its lease and is queued again.
   work is admitted by the Review Executor and does not consume a Coding RUN
   slot.
 
-- How many heavy Codex runs may share one sign-in is resolved centrally too:
-  a Studio value for the named host, else a Studio value for all hosts, else
-  the host's own `RUNNER_CODEX_RUNS_PER_SIGN_IN`, else the recommendation of 3
-  (`ProviderProcessAdmission.RecommendedCodexRunsPerSignIn`). Both claim planes
-  echo the resolved limit on every poll, granted or not, so "no choice" is
-  explicit rather than an absent field. A runner adopts a changed value from
-  its next poll without a daemon restart, by writing it into the
-  `<CODEX_HOME>-sign-ins` pool folder; every process sharing that sign-in
-  (coding runner, review runner, backend-hosted runs, and a worker already
-  running) reads the same value on its next admission decision, and a lowered
-  limit never cancels already-running work - it only blocks a new start until
-  usage drops below it.
+- How many heavy Codex runs may share one sign-in is resolved in this order: a
+  Studio value for the named host, else a Studio value for all hosts, else the
+  host's own `RUNNER_CODEX_RUNS_PER_SIGN_IN`, else the recommendation of 3
+  (`ProviderProcessAdmission.RecommendedCodexRunsPerSignIn`). Only the first
+  two steps are a Studio choice; both coding claim planes and the capability
+  advertisement (`PUT /api/v1/runners/{id}/capabilities`) echo that result -
+  a whole number, or an explicit `null` for "no choice" rather than an absent
+  field - on every poll, granted or not. The remaining two steps (the host's
+  own variable, then the recommendation) are resolved on the host itself once
+  it sees "no choice". Echoing the result on capability advertisement, not
+  only on a coding claim, is what lets a review- or gate-only host - which
+  never sends a coding claim - adopt a changed value too. A runner adopts a
+  changed value from its next poll without a daemon restart, by writing it
+  into the `<CODEX_HOME>-sign-ins` pool folder; every process sharing that
+  sign-in (coding runner, review runner, backend-hosted runs, and a worker
+  already running) reads the same value on its next admission decision, and a
+  lowered limit never cancels already-running work - it only blocks a new
+  start until usage drops below it.
 
 - Linux host resource enforcement belongs to agent-host-managed systemd units,
   separately for Coding and Review. Host-level cgroups are the hard CPU and I/O

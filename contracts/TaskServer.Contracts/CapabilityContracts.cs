@@ -566,7 +566,12 @@ public sealed record RunnerCapabilitySnapshotDto(
     IReadOnlyList<HeldCapabilityDto>? HeldCapabilities = null,
     IReadOnlyList<string>? ProviderAuthorizationVetoes = null,
     IReadOnlyList<PinnedCodingProviderReadinessDto>? PinnedCodingProviders = null,
-    CentralClaimLoadThresholdDto? ClaimLoadThreshold = null);
+    CentralClaimLoadThresholdDto? ClaimLoadThreshold = null,
+    // AGT-5789: how many heavy Codex runs may share one sign-in, echoed here too (not only on the
+    // coding claim planes) so a review- or gate-only host - which never sends a coding claim -
+    // still adopts a changed value from its regular capability advertisement. Null means "no
+    // choice". An older runner ignores it.
+    int? CodexRunsPerSignIn = null);
 
 /// <summary>Admission evidence for an explicitly pinned CLI using its default model.</summary>
 public sealed record PinnedCodingProviderReadinessDto(string Provider, DateTime? ReadyUntil, string? Refusal);

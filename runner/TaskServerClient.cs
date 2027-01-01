@@ -1097,14 +1097,16 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     /// AGT-5789: adopts the limit this poll answer carried (or "no choice", null) by writing it into
     /// the sign-in pool, so every process sharing it - including one already running - uses it on
     /// its next admission decision without a restart. Skips the write when unchanged from the last
-    /// poll, so a steady value does not re-touch the file every 30 seconds.
+    /// poll, so a steady value does not re-touch the file every 30 seconds. Records adoption only
+    /// once the pool file actually reflects it, so a failed write or delete is retried on the next
+    /// poll instead of being skipped forever as "already adopted".
     /// </summary>
     private void AdoptCodexRunsPerSignIn(int? limit)
     {
         if (limit is not (null or (>= 1 and <= ProviderProcessAdmission.MaximumCodexLimit))) return;
         if (_adoptedCodexRunsPerSignIn == limit) return;
-        _adoptedCodexRunsPerSignIn = limit;
-        ProviderProcessAdmission.WriteAdoptedRunsPerSignIn(ProviderProcessAdmission.ResolveCodexHome(), limit);
+        if (ProviderProcessAdmission.WriteAdoptedRunsPerSignIn(ProviderProcessAdmission.ResolveCodexHome(), limit))
+            _adoptedCodexRunsPerSignIn = limit;
     }
 
     private static RuntimeCapacityCache? ConfigureRuntimeCapacityCache(
@@ -1867,6 +1869,9 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         _advertisementRoundTripMs = Math.Round(roundTrip.Elapsed.TotalMilliseconds, 1);
         AdoptRoleMaxParallelism(snapshot?.RoleMaxParallelism);
         AdoptClaimLoadThreshold(snapshot?.ClaimLoadThreshold);
+        // AGT-5789: every role advertises capabilities, including a review- or gate-only host that
+        // never sends a coding claim and so never reaches the other AdoptCodexRunsPerSignIn calls.
+        AdoptCodexRunsPerSignIn(snapshot?.CodexRunsPerSignIn);
         if (snapshot is not null)
         {
             foreach (var sent in capabilities.Where(item => item.Category == "model-acceptance"))

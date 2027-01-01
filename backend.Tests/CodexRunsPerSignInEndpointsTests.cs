@@ -191,6 +191,45 @@ public sealed class CodexRunsPerSignInEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task An_omitted_version_is_refused_even_on_a_fresh_policy()
+    {
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+
+        // The fresh policy's real version is 0, the same value an omitted "version" would bind
+        // to by default - this must still be refused, not coincide and succeed.
+        using var refused = await http.PutAsync(QuotaPath,
+            new StringContent("""{"limit":5,"hosts":{}}""", Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Null((await GetViewAsync(http)).Limit);
+    }
+
+    [Fact]
+    public async Task An_incomplete_body_is_refused_and_does_not_erase_host_overrides()
+    {
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        await AdvertiseCodexHostAsync(factory, http, KnownHost, "ok", placesInUse: 1, placeLimit: 3);
+        var first = await PutAsync(http, 5, new Dictionary<string, int?> { [KnownHost] = 2 }, 0);
+
+        using var missingHosts = await http.PutAsync(QuotaPath, new StringContent(
+            $$"""{"limit":5,"version":{{first.Version}}}""", Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.BadRequest, missingHosts.StatusCode);
+
+        using var missingVersion = await http.PutAsync(QuotaPath,
+            new StringContent("""{"limit":5,"hosts":{}}""", Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.BadRequest, missingVersion.StatusCode);
+
+        var view = await GetViewAsync(http);
+        Assert.Equal(5, view.Limit);
+        var host = Assert.Single(view.Hosts);
+        Assert.Equal(2, host.Override);
+    }
+
+    [Fact]
     public async Task A_stale_version_is_a_conflict_and_changes_nothing()
     {
         using var factory = BuildFactory();

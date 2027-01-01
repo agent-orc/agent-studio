@@ -12,6 +12,15 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
     private readonly Action<string> _log = log ?? Console.Error.WriteLine;
     private readonly ConcurrentDictionary<int, bool> _reportedLinkFailures = new();
 
+    /// <summary>
+    /// The limit this instance admits with now. <see cref="ForHost"/> replaces this with a
+    /// closure that re-reads <see cref="ResolveCodexLimit"/> on every call, so a long-lived
+    /// instance (an <see cref="AcquireAsync"/> wait loop, or one explicitly passed between
+    /// callers) picks up a changed adoption without a restart. A directly constructed instance
+    /// (tests) keeps the fixed value it was given.
+    /// </summary>
+    private Func<int> _resolveCodexLimit = () => codexLimit;
+
     public DateTime UtcNow => _clock.GetUtcNow().UtcDateTime;
 
     public const int ClaudeHeavyLimit = 6;
@@ -58,11 +67,19 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
     {
         var home = userHome ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var codexHome = ResolveCodexHome(userHome);
-        return new(
+        var resolvedLog = log ?? Console.Error.WriteLine;
+        var envValue = Environment.GetEnvironmentVariable(CodexLimitSetting);
+        var admission = new ProviderProcessAdmission(
             codexHome,
             (userHome is null ? Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") : null) ?? Path.Combine(home, ".claude"),
-            codexLimit: ResolveCodexLimit(codexHome, Environment.GetEnvironmentVariable(CodexLimitSetting), log ?? Console.Error.WriteLine),
-            log: log);
+            log: log)
+        {
+            // Every admission decision re-reads the pool file through this closure (not a value
+            // captured once here), so an instance kept alive across polls - an AcquireAsync wait
+            // loop, or one explicitly passed between callers - still sees a lowered limit.
+            _resolveCodexLimit = () => ResolveCodexLimit(codexHome, envValue, resolvedLog),
+        };
+        return admission;
     }
 
     /// <summary>
@@ -99,24 +116,31 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
     /// <summary>
     /// AGT-5789: the runner calls this after adopting a poll-delivered value (or "no choice", as
     /// <paramref name="limit"/> null) so every process sharing this sign-in pool uses it without a
-    /// restart. Written with an atomic replace; "no choice" removes the file.
+    /// restart. Written with an atomic replace; "no choice" removes the file. Returns whether the
+    /// pool file now reflects <paramref name="limit"/>, so a caller that only records adoption on
+    /// success retries a failed write or delete on its next poll instead of skipping it forever.
     /// </summary>
-    public static void WriteAdoptedRunsPerSignIn(string codexHome, int? limit)
+    public static bool WriteAdoptedRunsPerSignIn(string codexHome, int? limit)
     {
         var path = AdoptedRunsPerSignInPath(codexHome);
         if (limit is null)
         {
-            try { File.Delete(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-            return;
+            try { File.Delete(path); return true; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
         }
-        CreatePrivateDirectory(PoolDirectoryFor(codexHome));
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(temporary, limit.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            File.Move(temporary, path, overwrite: true);
+            CreatePrivateDirectory(PoolDirectoryFor(codexHome));
+            var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temporary, limit.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                File.Move(temporary, path, overwrite: true);
+            }
+            finally { File.Delete(temporary); }
         }
-        finally { File.Delete(temporary); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        return true;
     }
 
     private string PoolDirectory => PoolDirectoryFor(codexHome);
@@ -286,22 +310,29 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
 
     public IReadOnlyList<CodexSignInState> CodexInventory()
         => CodexHomes().Select(entry => new CodexSignInState(entry.Id, IsSignedIn(entry.Home),
-            CountUsed(entry.Home), codexLimit)).ToArray();
+            CountUsed(entry.Home), _resolveCodexLimit())).ToArray();
 
     public ProviderProcessLease? TryCodexProbe(int id)
     {
         var home = CodexHomes().FirstOrDefault(entry => entry.Id == id).Home;
-        return home is null || !File.Exists(Path.Combine(home, "auth.json")) ? null : TryOnePlace(home, id);
+        if (home is null || !File.Exists(Path.Combine(home, "auth.json"))) return null;
+        CreatePrivateDirectory(PoolDirectory);
+        // Same admission lock as TryCodex, so a probe and a claim (or two probes) never both
+        // read CountUsed below the limit and then lock different low places, overshooting it.
+        using var gate = TryLock(Path.Combine(PoolDirectory, ".admission.lock"));
+        return gate is null ? null : TryOnePlace(home, id);
     }
 
     private ProviderProcessLease? TryOnePlace(string home, int id)
     {
         SeparateCodexCredential(id, home);
         // A new run starts only while fewer places (over all six) are in use than the limit
-        // allows. Since fewer than codexLimit places are held in total, one of the low-indexed
-        // places below codexLimit must be free (pigeonhole), so the loop below always finds one.
-        if (CountUsed(home) >= codexLimit) return null;
-        for (var index = 0; index < codexLimit; index++)
+        // allows. Since fewer than limit places are held in total, one of the low-indexed
+        // places below limit must be free (pigeonhole), so the loop below always finds one.
+        // Callers hold the admission lock, so this check-then-act is not racing another caller.
+        var limit = _resolveCodexLimit();
+        if (CountUsed(home) >= limit) return null;
+        for (var index = 0; index < limit; index++)
         {
             var handle = TryPlace(home, index);
             if (handle is not null) return new(home, handle, codexId: id);

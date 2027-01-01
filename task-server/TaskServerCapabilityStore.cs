@@ -850,7 +850,10 @@ public sealed partial class TaskServerStore
                 ActiveGateCount: activeGateCount,
                 Containers: telemetry?.Containers,
                 ProviderAuthorizationVetoes: vetoesByHost[runner.HostId].ToArray(),
-                PinnedCodingProviders: pinnedCodingProviders));
+                PinnedCodingProviders: pinnedCodingProviders,
+                // AGT-5789: every role advertises capabilities on this same path, so a
+                // review- or gate-only host adopts a changed limit here, not only on a coding claim.
+                CodexRunsPerSignIn: _codexRunsPerSignIn?.ResolveForHost(runner.HostId)));
         }
         return result;
     }

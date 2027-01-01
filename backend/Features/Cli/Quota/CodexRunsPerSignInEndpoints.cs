@@ -48,9 +48,12 @@ public sealed class CodexRunsPerSignInVersionConflictException(long currentVersi
 }
 
 /// <summary>Body of <c>PUT /api/cli/quota/codex-runs-per-sign-in</c>. A host missing from
-/// <see cref="Hosts"/>, or named with a null value, has no override.</summary>
+/// <see cref="Hosts"/>, or named with a null value, has no override. All three fields are
+/// required on the wire - a default <see cref="JsonElement"/> (kind <see cref="JsonValueKind.Undefined"/>)
+/// marks a field the client omitted, which the endpoint refuses rather than treating as a value
+/// (zero for <see cref="Version"/>, or an empty replacement for <see cref="Hosts"/>).</summary>
 public sealed record CodexRunsPerSignInRequest(
-    JsonElement Limit, IReadOnlyDictionary<string, JsonElement>? Hosts, long Version);
+    JsonElement Limit = default, JsonElement Hosts = default, JsonElement Version = default);
 
 public sealed record CodexRunsPerSignInHostView(
     string Hostname, string DisplayName, int? Override, int? LimitInForce, string Source,
@@ -84,9 +87,13 @@ public static class CodexRunsPerSignInEndpoints
         {
             if (!TryReadLimit(request.Limit, out var limit))
                 return Results.BadRequest(new { error = InvalidLimitMessage });
+            if (!TryReadVersion(request.Version, out var version))
+                return Results.BadRequest(new { error = "The version of the last read is required." });
+            if (!TryReadHosts(request.Hosts, out var rawHosts))
+                return Results.BadRequest(new { error = "Hosts must be an object of host to limit, or null." });
             var known = KnownHosts(registry);
             var overrides = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (host, value) in request.Hosts ?? new Dictionary<string, JsonElement>())
+            foreach (var (host, value) in rawHosts)
             {
                 if (string.IsNullOrWhiteSpace(host) || !known.Contains(host))
                     return Results.BadRequest(new { error = $"Unknown host '{host}'." });
@@ -96,7 +103,7 @@ public static class CodexRunsPerSignInEndpoints
             }
             try
             {
-                policy.SetCodexRunsPerSignIn(request.Version, limit, overrides, previous => audit.Append(new(
+                policy.SetCodexRunsPerSignIn(version, limit, overrides, previous => audit.Append(new(
                     ControlPlaneAuditStreams.Operator, OperatorEndpoints.Actor(context), "codex-runs-per-sign-in-set",
                     "applied", "codexRunsPerSignIn",
                     Details: new { previous = new { limit = previous.Limit, hostOverrides = previous.HostOverrides }, limit, hosts = overrides })));
@@ -124,6 +131,25 @@ public static class CodexRunsPerSignInEndpoints
         if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var number)) return false;
         limit = number;
         return CodexRunsPerSignInSetting.IsValid(limit);
+    }
+
+    // An absent version binds to a default JsonElement (kind Undefined), not the number 0, so an
+    // incomplete body cannot coincide with a fresh policy's real version of 0.
+    private static bool TryReadVersion(JsonElement value, out long version)
+    {
+        version = 0;
+        return value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out version);
+    }
+
+    // An absent hosts map binds to a default JsonElement (kind Undefined), not null, so an
+    // incomplete body cannot be read as an explicit, intentional replacement with no overrides.
+    private static bool TryReadHosts(JsonElement hosts, out Dictionary<string, JsonElement> entries)
+    {
+        entries = new(StringComparer.OrdinalIgnoreCase);
+        if (hosts.ValueKind == JsonValueKind.Null) return true;
+        if (hosts.ValueKind != JsonValueKind.Object) return false;
+        foreach (var property in hosts.EnumerateObject()) entries[property.Name] = property.Value;
+        return true;
     }
 
     private static HashSet<string> KnownHosts(V1ReviewExecutorRegistry registry)
