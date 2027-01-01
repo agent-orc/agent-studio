@@ -4,7 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../../../models/step-up.model';
 import { refusedStepUp, stepUpMessage } from '../../../../../services/step-up-error';
 import type { Batch, Plan, Snapshot, Standard, Value } from './catalogue';
-import { changeLabel, speechIds } from './standard-rows';
+import { changeLabel, changeSummary, speechIds } from './standard-rows';
 
 type Patch = Record<string, Value>;
 interface Proposal {
@@ -46,7 +46,7 @@ export class SettingsReview {
     const project = this.project()?.name;
     const before = this.saved(row);
     const next = this.draft()[id];
-    return { id, label: changeLabel(id, before, next), before, next,
+    return { id, ...changeSummary(id, before, next), before, next,
       following: project ? 1 : row.following, kept: project ? 0 : row.own.length };
   }));
   readonly impacts = computed(() => this.plan()?.changes.map(change => {
