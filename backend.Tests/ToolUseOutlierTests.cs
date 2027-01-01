@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Projects;
 using Microsoft.Extensions.Time.Testing;
@@ -124,6 +125,31 @@ public sealed class ToolUseOutlierTests : IDisposable
     }
 
     [Fact]
+    public void Earlier_damaged_day_allows_today_to_be_read_and_recovers_once_after_restart()
+    {
+        var store = new ToolUseDigestStore(_root, _clock);
+        var firstDay = Now;
+        var path = Path.Combine(_root, "outliers", FormattableString.Invariant($"{firstDay:yyyy-MM-dd}.json"));
+        File.WriteAllText(path, "[");
+        store.AppendMany(Enumerable.Range(1, 19).Select(i => Row(i)).ToArray());
+        Assert.Throws<JsonException>(() => store.Append(Row(20)));
+
+        // Publication checks the preceding UTC day for replays.
+        _clock.Advance(TimeSpan.FromDays(2));
+        store.AppendMany(Enumerable.Range(21, 20).Select(i => Row(i)).ToArray());
+        var today = new ToolUseDigestStore(_root, _clock).Outliers(Now.Date, Now);
+        Assert.Equal(4, today.Count);
+        Assert.All(today, row => Assert.Equal(Now, row.At));
+        Assert.Throws<JsonException>(() => store.Outliers(firstDay, Now));
+
+        File.WriteAllText(path, "[]");
+        var restarted = new ToolUseDigestStore(_root, _clock);
+        var recovered = restarted.Outliers(firstDay, Now);
+        Assert.Equal(4, recovered.Count(row => row.At == firstDay));
+        Assert.Equal(8, restarted.Outliers(firstDay, Now).Count);
+    }
+
+    [Fact]
     public void Failed_publication_recovers_the_stored_digest_once_after_restart()
     {
         var store = new ToolUseDigestStore(_root, _clock);
@@ -131,6 +157,7 @@ public sealed class ToolUseOutlierTests : IDisposable
         var path = Path.Combine(_root, "outliers", "2027-01-04.json");
         Directory.CreateDirectory(path);
         Assert.ThrowsAny<IOException>(() => store.Append(Row(20)));
+        Assert.ThrowsAny<IOException>(() => store.Outliers(Now.Date, Now));
         Directory.Delete(path);
         var recovered = new ToolUseDigestStore(_root, _clock);
         Assert.Equal(4, recovered.Outliers(Now.Date, Now).Count);
