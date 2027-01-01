@@ -34,6 +34,147 @@ public sealed class StudioBackupTests(ITestOutputHelper output) : IDisposable
     public void Dispose() => _fixture.Dispose();
 
     [Fact]
+    public void A_growing_journal_retries_and_a_deleted_source_is_reported_as_vanished()
+    {
+        var source = Path.Combine(_fixture.Home, "events.jsonl");
+        var spool = Path.Combine(_fixture.Root, "snapshot");
+        File.WriteAllText(source, "first\nsecond");
+        var capture = BackupSnapshotReader.Capture(source, spool, attempt =>
+        {
+            if (attempt == 1) File.AppendAllText(source, " line\nthird");
+        });
+        Assert.Equal(2, capture.Attempts);
+        Assert.Equal(BackupCaptureKind.JournalPrefix, capture.Kind);
+        Assert.Equal("first\nsecond line\n", File.ReadAllText(spool));
+        Assert.Equal(BackupCaptureKind.Vanished,
+            BackupSnapshotReader.Capture(source, spool, _ => File.Delete(source)).Kind);
+    }
+
+    [Fact]
+    public async Task A_file_deleted_after_capture_keeps_its_complete_snapshot()
+    {
+        var source = Path.Combine(_fixture.Home, "rotating.log");
+        File.WriteAllText(source, "complete\nunfinished");
+        var service = _fixture.Service(_clock, null);
+        service.AfterCapture = path =>
+        {
+            if (path == source) File.Delete(path);
+        };
+
+        var record = await service.CreateAsync("test", default);
+
+        Assert.False(File.Exists(source));
+        Assert.Equal("complete\n", Encoding.UTF8.GetString(_fixture.ReadArchive(record.Id)["home/rotating.log"]));
+        Assert.Equal("verified", (await service.VerifyAsync(record.Id, "test", default)).Outcome);
+    }
+
+    [Fact]
+    public async Task Interrupted_checksum_write_does_not_publish_or_delay_the_next_scheduled_backup()
+    {
+        var catalog = _fixture.Catalog;
+        var service = _fixture.Service(_clock, null, retention: 1);
+        await service.RunDueAsync(default);
+        var previous = Assert.Single(service.List());
+        _clock.Advance(service.Options.Interval);
+        string? blocked = null;
+        service.AfterCapture = _ =>
+        {
+            if (blocked is not null) return;
+            var partial = Directory.EnumerateFiles(catalog.Directory, "*" + BackupCatalog.ArchiveSuffix + ".partial").Single();
+            blocked = partial[..^".partial".Length] + ".sha256.tmp";
+            Directory.CreateDirectory(blocked);
+        };
+
+        await service.RunDueAsync(default);
+        Assert.Equal("failed", catalog.ReadState().LastRun?.Outcome);
+        Assert.Equal(previous.Id, Assert.Single(service.List()).Id);
+        Directory.Delete(blocked!);
+
+        // A process exit just before the archive rename leaves both sidecars and the partial file.
+        const string interrupted = "studio-backup-20261109T060000Z-000001";
+        File.WriteAllText(catalog.ArchivePath(interrupted) + ".partial", "interrupted");
+        File.WriteAllText(catalog.ChecksumPath(interrupted), "unfinished");
+        var metadata = Path.Combine(catalog.Directory, interrupted + ".json");
+        File.WriteAllText(metadata, "{}");
+        _clock.Advance(BackupSchedulePolicy.RetryAfterFailure);
+        var restarted = _fixture.Service(_clock, null, retention: 1);
+        await restarted.RunDueAsync(default);
+        var newest = restarted.List()[0];
+        Assert.NotEqual(previous.Id, newest.Id);
+        Assert.False(File.Exists(metadata));
+        Assert.False(File.Exists(catalog.ChecksumPath(interrupted)));
+        Assert.False(File.Exists(catalog.ArchivePath(interrupted) + ".partial"));
+        Assert.True(File.Exists(catalog.ChecksumPath(newest.Id)));
+        Assert.Equal("verified", (await restarted.VerifyAsync(newest.Id, "test", default)).Outcome);
+        Assert.Equal(1, restarted.ApplyRetention(1, dryRun: false, "test").Removed);
+        AssertLocalArchives([newest.Id], [previous.Id]);
+        Assert.Single(Directory.EnumerateFiles(catalog.Directory, "*" + BackupCatalog.ArchiveSuffix));
+    }
+
+    [Fact]
+    public async Task Replacing_a_directory_target_requires_a_complete_copy_at_the_new_destination()
+    {
+        Directory.CreateDirectory(_fixture.OffHost);
+        var first = _fixture.Service(_clock, new DirectoryBackupTarget(_fixture.OffHost));
+        var record = await first.CreateAsync("test", default);
+        Assert.Equal("uploaded", record.Upload?.State);
+
+        var replacement = Path.Combine(_fixture.Root, "replacement");
+        Directory.CreateDirectory(replacement);
+        var service = _fixture.Service(_clock, new DirectoryBackupTarget(replacement));
+        var overview = service.Overview();
+        Assert.Equal("pending", overview.OffHost.State);
+        Assert.Equal("pending", Assert.Single(overview.Backups).OffHost);
+        Assert.Null(overview.OffHost.LastUploadedId);
+        Assert.Equal(1, service.CountPendingUploads(overview.OffHost));
+
+        // Stop the second write after the archive has reached the new mount.
+        var checksum = Path.Combine(replacement, record.FileName + ".sha256");
+        Directory.CreateDirectory(checksum + ".partial");
+        Assert.Equal(0, await service.UploadPendingAsync(false, "test", default));
+        Assert.True(File.Exists(Path.Combine(replacement, record.FileName)));
+        Assert.False(File.Exists(checksum));
+        Assert.Equal("failed", service.Overview().OffHost.State);
+        Assert.Equal(1, Assert.Single(service.List()).Upload?.Attempts);
+        Directory.Delete(checksum + ".partial");
+        _clock.Advance(TimeSpan.FromMinutes(15));
+        Assert.Equal(1, await service.UploadPendingAsync(false, "test", default));
+        Assert.Equal(File.ReadAllBytes(_fixture.Catalog.ArchivePath(record.Id)),
+            File.ReadAllBytes(Path.Combine(replacement, record.FileName)));
+        Assert.Equal(File.ReadAllText(_fixture.Catalog.ChecksumPath(record.Id)), File.ReadAllText(checksum));
+        Assert.Equal("current", service.Overview().OffHost.State);
+        Assert.Equal(0, await service.UploadPendingAsync(false, "test", default));
+    }
+
+    [Fact]
+    public async Task Failed_secret_key_installation_rolls_back_restored_files_and_allows_retry()
+    {
+        var secret = _fixture.CreateSecretKey();
+        var record = await _fixture.Service(_clock, null, secretKey: secret).CreateAsync("test", default);
+        var host = Directory.CreateDirectory(Path.Combine(_fixture.Root, "host")).FullName;
+        var home = Path.Combine(host, "home");
+        var workspace = Path.Combine(host, "workspace");
+        var keys = Path.Combine(host, "keys");
+        File.WriteAllText(keys, "blocked");
+        var target = Path.Combine(keys, "secret.kek");
+        string[] args = ["restore", "--key", _fixture.KeyFile, "--archive", _fixture.Catalog.ArchivePath(record.Id),
+            "--secret-key", _fixture.SecretKeyFile, "--secret-key-target", target,
+            "--target", "workspace=" + workspace, "--target", "home=" + home];
+        var error = new StringWriter();
+        var configuration = _fixture.Configuration();
+        Assert.Equal(1, StudioBackupCommand.Run(args, TextWriter.Null, error, configuration));
+        Assert.Contains("keys", error.ToString());
+        Assert.False(Directory.Exists(workspace) && Directory.EnumerateFileSystemEntries(workspace).Any());
+        Assert.False(Directory.Exists(home) && Directory.EnumerateFileSystemEntries(home).Any());
+        Assert.Equal("blocked", File.ReadAllText(keys));
+
+        File.Delete(keys);
+        Assert.Equal(0, StudioBackupCommand.Run(args, TextWriter.Null, error, configuration));
+        Assert.True(File.Exists(Path.Combine(workspace, ".metadata", "projects.json")));
+        Assert.True(File.Exists(target));
+    }
+
+    [Fact]
     public async Task Backup_manifest_reports_only_confirmed_fingerprints_and_dates()
     {
         var source = _fixture.CreateSecretKey();

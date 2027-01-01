@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using AgentStudio.CliHosting.Security;
 using AgentStudio.Secrets;
 using AgentStudio.Security;
 
@@ -208,16 +209,20 @@ public static class StudioBackupCommand
             output.WriteLine($"warning: no --secret-key given; sealed secrets need the escrowed key {manifest.SecretKeyId}.");
         }
 
-        var result = BackupRestore.Restore(archive, key,
-            new BackupRestorePlan(destinations, CloneCheckouts: !options.ContainsKey("no-clone")), output.WriteLine);
-        if (secretMaterial is not null && secretTarget is not null)
+        var plan = new BackupRestorePlan(destinations, CloneCheckouts: !options.ContainsKey("no-clone"))
         {
-            OwnerOnlyAccess.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(secretTarget))!);
-            using var stream = OwnerOnlyAccess.CreateNewFile(secretTarget);
-            stream.Write(System.Text.Encoding.ASCII.GetBytes(Convert.ToBase64String(secretMaterial)));
-            CryptographicOperations.ZeroMemory(secretMaterial);
-            output.WriteLine($"Installed the secret store key at {secretTarget}.");
+            InstallSecretKey = secretMaterial is not null && secretTarget is not null
+                ? () => ProtectedLocalFile.WriteAtomically(Path.GetFullPath(secretTarget), Convert.ToBase64String(secretMaterial), overwrite: false)
+                : null,
+        };
+        BackupRestoreResult result;
+        try { result = BackupRestore.Restore(archive, key, plan, output.WriteLine); }
+        finally
+        {
+            if (secretMaterial is not null) CryptographicOperations.ZeroMemory(secretMaterial);
         }
+        if (plan.InstallSecretKey is not null)
+            output.WriteLine($"Installed the secret store key at {secretTarget}.");
         var summary = $"Restored backup {result.Manifest.Id}: {result.FilesRestored} files, "
                       + $"{result.CheckoutsCloned} checkouts cloned, skipped sources: "
                       + (result.SkippedSources.Count == 0 ? "none" : string.Join(", ", result.SkippedSources)) + ".";
