@@ -23,7 +23,7 @@ public sealed class CodexRunsPerSignInCache
     private readonly object _gate = new();
     private readonly string? _path;
     private int? _global;
-    private Dictionary<string, int> _hostOverrides = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, int>? _hostOverrides;
 
     public CodexRunsPerSignInCache(IOptions<TaskServerOptions>? options = null)
     {
@@ -32,7 +32,7 @@ public sealed class CodexRunsPerSignInCache
         try
         {
             var persisted = JsonSerializer.Deserialize<CodexRunsPerSignInCacheUpdateRequest>(File.ReadAllText(_path));
-            if (persisted is null) return;
+            if (persisted?.HostOverrides is null) return;
             _global = persisted.Global;
             _hostOverrides = new(persisted.HostOverrides, StringComparer.OrdinalIgnoreCase);
         }
@@ -44,29 +44,32 @@ public sealed class CodexRunsPerSignInCache
         var normalized = new Dictionary<string, int>(hostOverrides, StringComparer.OrdinalIgnoreCase);
         lock (_gate)
         {
+            Persist(global, normalized);
             _global = global;
             _hostOverrides = normalized;
         }
-        Persist(global, normalized);
     }
 
     private void Persist(int? global, IReadOnlyDictionary<string, int> hostOverrides)
     {
         if (_path is null) return;
+        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+        var temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            var temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             File.WriteAllText(temporary, JsonSerializer.Serialize(new CodexRunsPerSignInCacheUpdateRequest(global, hostOverrides)));
             File.Move(temporary, _path, overwrite: true);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        finally { File.Delete(temporary); }
     }
 
-    /// <summary>The host's own override, else the all-hosts value, else null ("no choice").</summary>
-    public int? ResolveForHost(string hostId)
+    /// <summary>A synchronized empty map allows a reset. A missing map means the first sync is pending.</summary>
+    public (int? Limit, bool Pending) ResolveForHost(string hostId)
     {
         lock (_gate)
-            return _hostOverrides.TryGetValue(hostId, out var hostLimit) ? hostLimit : _global;
+        {
+            if (_hostOverrides is null) return (null, true);
+            return (_hostOverrides.TryGetValue(hostId, out var hostLimit) ? hostLimit : _global, false);
+        }
     }
 }

@@ -114,7 +114,7 @@ public sealed partial class TaskServerStore
     private readonly TaskServerModelSelectionPoster? _selectionPoster;
     private readonly IModelRouteAdmission? _modelRouteAdmission;
     private readonly AgentStudio.Tokens.ITokenPricing? _reviewPricing;
-    private readonly CodexRunsPerSignInCache? _codexRunsPerSignIn;
+    private readonly CodexRunsPerSignInCache _codexRunsPerSignIn;
 
     public TaskServerStore(IOptions<TaskServerOptions> options, TimeProvider clock)
         : this(
@@ -157,7 +157,7 @@ public sealed partial class TaskServerStore
         _quotaVerdicts = workspaceQuota is null ? null : new WorkspaceQuotaVerdictCache(workspaceQuota, clock);
         _selectionPoster = selectionPoster;
         _modelRouteAdmission = modelRouteAdmission;
-        _codexRunsPerSignIn = codexRunsPerSignIn;
+        _codexRunsPerSignIn = codexRunsPerSignIn ?? new();
         _startedAt = UtcNow;
     }
 
@@ -1581,6 +1581,7 @@ public sealed partial class TaskServerStore
         else
             RequireWritable();
         ClaimResponse? response = null;
+        string hostId = request.RunnerId;
         var selectionReceipts = new List<object>();
         if (request.AvailableSlots > 0) await StartWorkspaceQuotaRefreshAsync(QuotaClaimKind.Coding, actorId, ct);
         await InWriteTransactionAsync(async (connection, transaction) =>
@@ -1601,9 +1602,7 @@ public sealed partial class TaskServerStore
                 ?? throw new InvalidOperationException(
                     $"Runtime capacity is missing for host '{capabilityRunner.HostId}'.");
             var advertisedCapacity = CapacityForRoleHost(runtimeCapacity, capabilityRunner.HostId);
-            // AGT-5789: mirrored from Studio's model-selection policy by the backend sync
-            // service, since the standalone Task Server has no access to that store.
-            var codexRunsPerSignIn = _codexRunsPerSignIn?.ResolveForHost(capabilityRunner.HostId);
+            hostId = capabilityRunner.HostId;
             var hostProjectPolicy = await ReadHostProjectPolicyAsync(
                 connection,
                 transaction,
@@ -1684,7 +1683,6 @@ public sealed partial class TaskServerStore
                     Message: capabilityAdmission.Message,
                     ReconciliationActions: reconciliationActions,
                     RuntimeCapacity: advertisedCapacity,
-                    CodexRunsPerSignIn: codexRunsPerSignIn,
                     PlacementReason: capabilityAdmission.Reason ?? "host-capability-unavailable",
                     ReprobeCapabilities: capabilityAdmission.Required
                         .Where(key => key.StartsWith("provider-auth:", StringComparison.Ordinal))
@@ -1698,7 +1696,6 @@ public sealed partial class TaskServerStore
                     Message: "Runner has no available execution slot.",
                     ReconciliationActions: reconciliationActions,
                     RuntimeCapacity: advertisedCapacity,
-                    CodexRunsPerSignIn: codexRunsPerSignIn,
                     PlacementReason: "host-slots-unavailable");
                 return;
             }
@@ -1709,7 +1706,6 @@ public sealed partial class TaskServerStore
                     Message: HostProjectPolicyMissingMessage(capabilityRunner.HostId),
                     ReconciliationActions: reconciliationActions,
                     RuntimeCapacity: advertisedCapacity,
-                    CodexRunsPerSignIn: codexRunsPerSignIn,
                     PlacementReason: HostProjectPolicyMissingReason);
                 return;
             }
@@ -1724,7 +1720,6 @@ public sealed partial class TaskServerStore
                 response = new ClaimResponse("empty",
                     Message: reservation.Admission.Message,
                     ReconciliationActions: reconciliationActions, RuntimeCapacity: advertisedCapacity,
-                    CodexRunsPerSignIn: codexRunsPerSignIn,
                     PlacementReason: reservation.Admission.Reason);
                 return;
             }
@@ -1734,7 +1729,6 @@ public sealed partial class TaskServerStore
                 response = new ClaimResponse("empty",
                     Message: "The host has no free coding slot.",
                     ReconciliationActions: reconciliationActions, RuntimeCapacity: advertisedCapacity,
-                    CodexRunsPerSignIn: codexRunsPerSignIn,
                     PlacementReason: "host-capacity-full");
                 return;
             }
@@ -1808,7 +1802,6 @@ public sealed partial class TaskServerStore
                     Message: canaryRefusal ?? accountWait?.Reason ?? modelRefusal ?? "No admissible task is ready.",
                     ReconciliationActions: reconciliationActions,
                     RuntimeCapacity: advertisedCapacity,
-                    CodexRunsPerSignIn: codexRunsPerSignIn,
                     PlacementReason: canaryRefusal ?? accountWait?.Rule ?? placementReason,
                     ModelSelection: canaryRefusal is null ? accountWait : null);
                 return;
@@ -2015,7 +2008,6 @@ public sealed partial class TaskServerStore
                 RequiredCapabilities: capabilityAdmission.Required,
                 CanaryCapabilities: capabilityAdmission.Canaries,
                 RuntimeCapacity: advertisedCapacity,
-                CodexRunsPerSignIn: codexRunsPerSignIn,
                 ModelFallback: providerContinuation?.Fallback,
                 ContinuationBaseRef: startingRef ?? mechanicalBase.Ref ?? providerContinuation?.BaseRef,
                 ContinuationBaseSha: startingSha ?? mechanicalBase.Sha ?? providerContinuation?.BaseSha,
@@ -2035,7 +2027,12 @@ public sealed partial class TaskServerStore
         if (_selectionPoster is not null)
             foreach (var receipt in selectionReceipts)
                 await _selectionPoster.PostAsync(receipt, CancellationToken.None);
-        return response!;
+        var codexPolicy = _codexRunsPerSignIn.ResolveForHost(hostId);
+        return response! with
+        {
+            CodexRunsPerSignIn = codexPolicy.Limit,
+            CodexRunsPerSignInPending = codexPolicy.Pending,
+        };
     }
 
     public async Task<LeaseResponse> RenewLeaseAsync(string runId, LeaseRenewRequest request, string actorId, CancellationToken ct)

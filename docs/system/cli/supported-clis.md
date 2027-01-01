@@ -383,10 +383,10 @@ below the new limit, since all six physical places are always counted.
 
 The runner reports `codex-sign-in:<entry-number>` with `placesInUse` and
 `placeLimit`. Both counts must be present together on a Codex sign-in entry.
-Usage ranges from zero to the configured limit of 1 through 6. More places
-reported in use than the limit allows is accepted as full/busy, never
-rejected as invalid - a lowered limit can leave more places occupied than it
-allows until usage drains. The server otherwise rejects malformed or
+`placeLimit` ranges from 1 through 6. The runner reports `busy` exactly when
+`placesInUse >= placeLimit`. Usage can exceed the limit while runs finish
+after a reduction. The server counts that entry as full.
+The server otherwise rejects malformed or
 contradictory counts before replacing the last report. Execution Hosts shows
 the count and enables renewal only at zero.
 `credentialHealth` reports `valid` or `invalid`. The `signal` is `busy` when

@@ -45,6 +45,37 @@ public sealed class ConnectivityCapabilityStorageTests
     }
 
     [Fact]
+    public async Task Polls_preserve_the_pool_until_sync_and_then_distinguish_an_override_from_a_reset()
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 10, 16, 12, 0, 0, TimeSpan.Zero));
+        var cache = new CodexRunsPerSignInCache();
+        var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }),
+            clock, new ApplicationResultFinalizationSummaryGenerator(), null, null, codexRunsPerSignIn: cache);
+        await store.InitializeAsync();
+        await store.RegisterRunnerAsync("runner-a", new RegisterRunnerRequest(
+            "runner", "host-a", "instance-a", "1.0.0", TaskServerProtocol.Current,
+            [ReviewCapabilities.CodingExecutor]), "test", default);
+
+        async Task Poll(long generation, bool pending, int? limit)
+        {
+            var snapshot = await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+                "runner-a", "instance-a", CapabilityProtocol.CurrentSchemaVersion,
+                clock.GetUtcNow().UtcDateTime, 300, generation,
+                [new AdvertisedCapabilityDto("codex-sign-in:1", "codex-sign-in", "ready", Identity: "1", Signal: "ok")]), "test", default);
+            var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a", AvailableSlots: 0), "test", default);
+            Assert.Equal((pending, limit), (snapshot.CodexRunsPerSignInPending, snapshot.CodexRunsPerSignIn));
+            Assert.Equal((pending, limit), (claim.CodexRunsPerSignInPending, claim.CodexRunsPerSignIn));
+        }
+
+        await Poll(1, true, null);
+        cache.Update(5, new Dictionary<string, int> { ["host-a"] = 2 });
+        await Poll(2, false, 2);
+        cache.Update(null, new Dictionary<string, int>());
+        await Poll(3, false, null);
+    }
+
+    [Fact]
     public async Task Occupancy_round_trips_and_a_legacy_report_clears_the_counts()
     {
         using var temp = new TempDirectory();

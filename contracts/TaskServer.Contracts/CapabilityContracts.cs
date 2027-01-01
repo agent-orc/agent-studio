@@ -571,7 +571,10 @@ public sealed record RunnerCapabilitySnapshotDto(
     // coding claim planes) so a review- or gate-only host - which never sends a coding claim -
     // still adopts a changed value from its regular capability advertisement. Null means "no
     // choice". An older runner ignores it.
-    int? CodexRunsPerSignIn = null);
+    int? CodexRunsPerSignIn = null,
+    // Until the first policy sync, preserve the runner's last adopted value.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    bool CodexRunsPerSignInPending = false);
 
 /// <summary>Admission evidence for an explicitly pinned CLI using its default model.</summary>
 public sealed record PinnedCodingProviderReadinessDto(string Provider, DateTime? ReadyUntil, string? Refusal);

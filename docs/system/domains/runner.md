@@ -301,16 +301,17 @@ hold `sign-in-wait`, and the claim goes on with the next card. A runner that
 reports no such entry claims as before.
 
 Each host uses its own sign-ins. Each entry has three places by default.
-`RUNNER_CODEX_RUNS_PER_SIGN_IN` accepts 1 through 6. A report carries nullable
-`placesInUse` and `placeLimit` on each entry. An older entry without counts
-has one place, occupied when its signal is `busy`. New runners report `busy`
-only at the limit. Both capability handlers reject incomplete pairs, limits outside
-1 through 6, negative usage, and a `busy` signal inconsistent with the counts -
-busy exactly when usage is at or above the limit - before replacing a report.
-Usage above the limit is accepted as full, not invalid: a limit lowered while
-runs above it are still finishing reports this way for a while. Only Codex
-sign-in entries carry the pair. The Task Server stores both counts across
-restarts. The gate sums valid
+`RUNNER_CODEX_RUNS_PER_SIGN_IN` accepts 1 through 6. Only Codex sign-in entries
+can report `placesInUse` and `placeLimit`. An older entry without counts has
+one place, occupied when its signal is `busy`.
+
+Both capability handlers require the counts together, a `placeLimit` from 1
+through 6 and a nonnegative `placesInUse`. The signal must be `busy` exactly
+when `placesInUse >= placeLimit`. After a reduction, five places in use with
+a limit of three is a valid busy report. The entry contributes zero free
+places until usage falls below three. Both handlers reject inconsistent
+reports before replacing the previous one. The Task Server stores both
+counts across restarts. The gate sums valid
 limits and compares that sum with the greater of active leases and reported
 occupancy plus leases acquired after the report. Execution Hosts disables
 renewal as soon as one place is in use. A full host reports that all places for
@@ -3190,24 +3191,30 @@ unreported claim expires with its lease and is queued again.
   work is admitted by the Review Executor and does not consume a Coding RUN
   slot.
 
-- How many heavy Codex runs may share one sign-in is resolved in this order: a
-  Studio value for the named host, else a Studio value for all hosts, else the
-  host's own `RUNNER_CODEX_RUNS_PER_SIGN_IN`, else the recommendation of 3
-  (`ProviderProcessAdmission.RecommendedCodexRunsPerSignIn`). Only the first
-  two steps are a Studio choice; both coding claim planes and the capability
-  advertisement (`PUT /api/v1/runners/{id}/capabilities`) echo that result -
-  a whole number, or an explicit `null` for "no choice" rather than an absent
-  field - on every poll, granted or not. The remaining two steps (the host's
-  own variable, then the recommendation) are resolved on the host itself once
-  it sees "no choice". Echoing the result on capability advertisement, not
-  only on a coding claim, is what lets a review- or gate-only host - which
-  never sends a coding claim - adopt a changed value too. A runner adopts a
-  changed value from its next poll without a daemon restart, by writing it
-  into the `<CODEX_HOME>-sign-ins` pool folder; every process sharing that
-  sign-in (coding runner, review runner, backend-hosted runs, and a worker
-  already running) reads the same value on its next admission decision, and a
-  lowered limit never cancels already-running work - it only blocks a new
-  start until usage drops below it.
+- A heavy Codex run uses the Studio limit for its host, then the Studio
+  limit for all hosts, then `RUNNER_CODEX_RUNS_PER_SIGN_IN`, then the
+  recommendation of 3 (`ProviderProcessAdmission.RecommendedCodexRunsPerSignIn`).
+  Update the server before the runners.
+
+  Both granted and empty coding claims return the Studio choice in
+  `codexRunsPerSignIn`. A number from 1 through 6 sets the limit. To clear
+  the choice, `POST /api/runner/claim` omits the field and
+  `POST /api/v1/runners/{id}/claims` returns `null`. Review-only and gate-only
+  hosts receive the same number or `null` on
+  `PUT /api/v1/runners/{id}/capabilities`. Older runners ignore these fields.
+
+  The Task Server reloads its last synchronized policy after a restart. If
+  it has no readable policy yet, v1 claims and capability responses carry
+  `codexRunsPerSignInPending: true`. The runner keeps its last adopted value
+  until synchronization succeeds. The pending flag is absent once the server
+  can supply a value or an authoritative reset.
+
+  On the next poll the runner replaces the file in `<CODEX_HOME>-sign-ins`
+  or removes it on reset, restoring the host variable or recommendation.
+  A failed update is retried on the next poll. Coding and review runners,
+  backend runs and existing workers read the shared value on each admission
+  decision. Lowering the limit lets running work finish and blocks new runs
+  until usage drops below the new limit.
 
 - Linux host resource enforcement belongs to agent-host-managed systemd units,
   separately for Coding and Review. Host-level cgroups are the hard CPU and I/O

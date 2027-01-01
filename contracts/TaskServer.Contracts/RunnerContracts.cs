@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace AgentStudio.TaskServer.Contracts;
 
@@ -211,7 +212,10 @@ public sealed record ClaimResponse(
     // AGT-5789: how many heavy Codex runs may share one sign-in, echoed on every poll (granted or
     // not) so the daemon adopts a change without a restart. Null means "no choice": the daemon
     // keeps its own RUNNER_CODEX_RUNS_PER_SIGN_IN or the recommendation. An older daemon ignores it.
-    int? CodexRunsPerSignIn = null);
+    int? CodexRunsPerSignIn = null,
+    // Until the first policy sync, preserve the runner's last adopted value.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    bool CodexRunsPerSignInPending = false);
 
 /// <summary>A run-scoped sibling route selected after a provider refusal.</summary>
 public sealed record ProviderModelFallback(

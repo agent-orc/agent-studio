@@ -336,7 +336,9 @@ Both answer with:
 | `hosts` | One entry per host known from a capability report or a stored override: `hostname`, `displayName`, `override`, `limitInForce`, `source` (`host`, `all`, `host-variable` or `recommended`), `validSignIns`, `placesInUse`, `hostSlotsInForce`, `runsAtMost`, and `state` (`applied`, `pending` or `offline`). An unknown value is `null`, never 0. |
 
 `PUT` accepts a whole number from 1 to 6 or an explicit `null` for `limit` and
-for each named host in `hosts`; a host missing from `hosts` has no override.
+for each named host in `hosts`. The body must include `limit`, `hosts` and
+`version`. A host omitted from the replacement map loses its override.
+An empty map or an explicit `null` for `hosts` clears all overrides.
 An out-of-range or non-integer value, an unknown host, or an incomplete body
 answers 400 with `error` and leaves the stored value as it is. A stale
 `version` answers 409 and changes nothing. A caller without the right gets

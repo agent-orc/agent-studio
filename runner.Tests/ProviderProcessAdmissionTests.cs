@@ -260,41 +260,51 @@ public sealed class ProviderProcessAdmissionTests : IDisposable
     {
         var home = Directory.CreateDirectory(Path.Combine(_root, ".codex")).FullName;
         File.WriteAllText(Path.Combine(home, "auth.json"), "{}");
-        var sixRuns = new ProviderProcessAdmission(home, Path.Combine(_root, ".claude"), codexLimit: 6);
+        var worker = Pool;
+        var probe = Pool;
+        Assert.True(ProviderProcessAdmission.WriteAdoptedRunsPerSignIn(home, 6));
         var held = new List<FileStream>();
         try
         {
             for (var index = 0; index < 5; index++)
                 held.Add(File.Open(Path.Combine(home, index == 0 ? ".studio-heavy.lock" : $".studio-heavy-{index + 1}.lock"),
                     FileMode.Create, FileAccess.ReadWrite, FileShare.None));
-            Assert.Equal((5, 6, false), (sixRuns.CodexInventory().Single().PlacesInUse,
-                sixRuns.CodexInventory().Single().PlaceLimit, sixRuns.CodexInventory().Single().Full));
+            Assert.Equal((5, 6, false), (worker.CodexInventory().Single().PlacesInUse,
+                worker.CodexInventory().Single().PlaceLimit, worker.CodexInventory().Single().Full));
 
-            var threeRuns = new ProviderProcessAdmission(home, Path.Combine(_root, ".claude"), codexLimit: 3);
+            Assert.True(ProviderProcessAdmission.WriteAdoptedRunsPerSignIn(home, 3));
+            Assert.Equal(3, worker.CodexInventory().Single().PlaceLimit);
+            Assert.Equal(3, probe.CodexInventory().Single().PlaceLimit);
             // No run already holding one of the five places ends; the lowered limit only blocks
             // new ones, and the report is accepted and counted as full even though 5 > 3.
-            Assert.Equal(5, threeRuns.CodexInventory().Single().PlacesInUse);
-            Assert.True(threeRuns.CodexInventory().Single().Full);
-            Assert.Null(threeRuns.TryCodexProbe(1));
-            Assert.Null(threeRuns.ReserveCodexSignIn(1));
+            Assert.Equal(5, worker.CodexInventory().Single().PlacesInUse);
+            Assert.True(worker.CodexInventory().Single().Full);
+            Assert.Null(worker.TryCodexProbe(1));
+            Assert.Null(worker.ReserveCodexSignIn(1));
 
             held[0].Dispose();
             held.RemoveAt(0);
             // Four places are still in use: still not fewer than the limit of 3.
-            Assert.Equal(4, threeRuns.CodexInventory().Single().PlacesInUse);
-            Assert.Null(threeRuns.TryCodexProbe(1));
+            Assert.Equal(4, worker.CodexInventory().Single().PlacesInUse);
+            Assert.Null(worker.TryCodexProbe(1));
 
             held[0].Dispose();
             held.RemoveAt(0);
             // Three places in use is still not fewer than the limit of 3.
-            Assert.Equal(3, threeRuns.CodexInventory().Single().PlacesInUse);
-            Assert.Null(threeRuns.TryCodexProbe(1));
+            Assert.Equal(3, worker.CodexInventory().Single().PlacesInUse);
+            Assert.Null(worker.TryCodexProbe(1));
 
             held[0].Dispose();
             held.RemoveAt(0);
             // Two places in use is fewer than the limit of 3: a new run may start.
-            using var started = threeRuns.TryCodexProbe(1);
+            using (var gate = File.Open(Path.Combine(home + "-sign-ins", ".admission.lock"),
+                       FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            {
+                Assert.Null(probe.TryCodexProbe(1));
+            }
+            using var started = probe.TryCodexProbe(1);
             Assert.NotNull(started);
+            Assert.Null(worker.TryCodexProbe(1));
         }
         finally
         {

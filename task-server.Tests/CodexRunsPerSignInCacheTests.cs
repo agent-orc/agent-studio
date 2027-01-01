@@ -20,10 +20,14 @@ public sealed class CodexRunsPerSignInCacheTests : IDisposable
     }
 
     [Fact]
-    public void A_fresh_cache_with_no_storage_has_no_choice()
+    public void A_fresh_cache_waits_for_sync_before_resetting_the_runner()
     {
         var cache = new CodexRunsPerSignInCache();
-        Assert.Null(cache.ResolveForHost("any-host"));
+        Assert.True(cache.ResolveForHost("any-host").Pending);
+        cache.Update(null, new Dictionary<string, int>());
+        var reset = cache.ResolveForHost("any-host");
+        Assert.False(reset.Pending);
+        Assert.Null(reset.Limit);
     }
 
     [Fact]
@@ -32,8 +36,8 @@ public sealed class CodexRunsPerSignInCacheTests : IDisposable
         var cache = NewCache();
         cache.Update(5, new Dictionary<string, int> { ["forge-1"] = 2 });
 
-        Assert.Equal(2, cache.ResolveForHost("forge-1"));
-        Assert.Equal(5, cache.ResolveForHost("other-host"));
+        Assert.Equal(2, cache.ResolveForHost("forge-1").Limit);
+        Assert.Equal(5, cache.ResolveForHost("other-host").Limit);
     }
 
     [Fact]
@@ -42,13 +46,13 @@ public sealed class CodexRunsPerSignInCacheTests : IDisposable
         var options = NewOptions();
         var before = new CodexRunsPerSignInCache(options);
         before.Update(1, new Dictionary<string, int>());
-        Assert.Equal(1, before.ResolveForHost("forge-1"));
+        Assert.Equal(1, before.ResolveForHost("forge-1").Limit);
 
         // A fresh process (a restart) constructs a new, empty in-memory cache before the
         // backend's next sync push reaches it - it must still answer the last known policy,
         // not "no choice", which could admit more runs than the actually-stored limit of 1.
         var afterRestart = new CodexRunsPerSignInCache(options);
-        Assert.Equal(1, afterRestart.ResolveForHost("forge-1"));
+        Assert.Equal(1, afterRestart.ResolveForHost("forge-1").Limit);
     }
 
     [Fact]
@@ -60,7 +64,25 @@ public sealed class CodexRunsPerSignInCacheTests : IDisposable
         before.Update(null, new Dictionary<string, int>());
 
         var afterRestart = new CodexRunsPerSignInCache(options);
-        Assert.Null(afterRestart.ResolveForHost("forge-1"));
+        Assert.False(afterRestart.ResolveForHost("forge-1").Pending);
+        Assert.Null(afterRestart.ResolveForHost("forge-1").Limit);
+    }
+
+    [Fact]
+    public void Failed_persistence_keeps_the_last_confirmed_limit_until_retry()
+    {
+        var cache = NewCache();
+        cache.Update(2, new Dictionary<string, int>());
+        Directory.Delete(_root, recursive: true);
+        File.WriteAllText(_root, "blocked");
+        Assert.ThrowsAny<IOException>(() => cache.Update(null, new Dictionary<string, int>()));
+        Assert.Equal(2, cache.ResolveForHost("forge-1").Limit);
+
+        File.Delete(_root);
+        cache.Update(null, new Dictionary<string, int>());
+        var reset = NewCache().ResolveForHost("forge-1");
+        Assert.False(reset.Pending);
+        Assert.Null(reset.Limit);
     }
 
     private CodexRunsPerSignInCache NewCache() => new(NewOptions());

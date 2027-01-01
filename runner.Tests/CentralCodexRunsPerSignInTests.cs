@@ -42,12 +42,10 @@ public sealed class CentralCodexRunsPerSignInTests : IDisposable
         await client.ClaimAsync(LegacyRequest(), CancellationToken.None);
         Assert.Equal(5, ResolvedLimit());
 
-        // Another process sharing the pool re-resolves its limit fresh on its own next
-        // admission check (ProviderProcessAdmission.ForHost is never cached), so it too
-        // picks up the change without a restart.
+        var worker = ProviderProcessAdmission.ForHost();
         server.CodexRunsPerSignIn = 2;
         await client.ClaimAsync(LegacyRequest(), CancellationToken.None);
-        Assert.Equal(2, ResolvedLimit());
+        Assert.Equal(2, worker.CodexInventory().Single().PlaceLimit);
 
         // "No choice" removes the adopted file and returns the host to its own value/recommendation.
         server.CodexRunsPerSignIn = null;
@@ -67,6 +65,15 @@ public sealed class CentralCodexRunsPerSignInTests : IDisposable
         server.CodexRunsPerSignIn = 4;
         await client.ClaimAsync(LegacyRequest("runner-v1"), CancellationToken.None);
         Assert.Equal(4, ResolvedLimit());
+
+        server.CodexRunsPerSignIn = null;
+        server.Pending = true;
+        await client.ClaimAsync(LegacyRequest("runner-v1"), CancellationToken.None);
+        Assert.Equal(4, ResolvedLimit());
+
+        server.Pending = false;
+        await client.ClaimAsync(LegacyRequest("runner-v1"), CancellationToken.None);
+        Assert.Equal(ProviderProcessAdmission.RecommendedCodexRunsPerSignIn, ResolvedLimit());
 
         server.CodexRunsPerSignIn = 6;
         await client.ClaimAsync(LegacyRequest("runner-v1"), CancellationToken.None);
@@ -99,9 +106,40 @@ public sealed class CentralCodexRunsPerSignInTests : IDisposable
         Assert.Equal(4, ResolvedLimit());
 
         server.CodexRunsPerSignIn = null;
+        server.Pending = true;
         await client.AdvertiseCapabilitiesAsync(
             [new AdvertisedCapabilityDto(CapabilityProtocol.ReviewExecutor, "executor")], null, 2, CancellationToken.None);
+        Assert.Equal(4, ResolvedLimit());
+
+        server.Pending = false;
+        await client.AdvertiseCapabilitiesAsync(
+            [new AdvertisedCapabilityDto(CapabilityProtocol.ReviewExecutor, "executor")], null, 3, CancellationToken.None);
         Assert.Equal(ProviderProcessAdmission.RecommendedCodexRunsPerSignIn, ResolvedLimit());
+    }
+
+    [Fact]
+    public async Task Identical_polls_retry_a_failed_write_and_a_failed_reset()
+    {
+        var server = new LegacyClaimServer { CodexRunsPerSignIn = 2 };
+        using var http = new HttpClient(server) { BaseAddress = new Uri("http://task-server") };
+        using var client = new TaskServerClient(http, "runner-legacy", options: null);
+        var path = ProviderProcessAdmission.AdoptedRunsPerSignInPath(ProviderProcessAdmission.ResolveCodexHome());
+
+        // A directory at the destination prevents both replacement and deletion.
+        Directory.CreateDirectory(path);
+        await client.ClaimAsync(LegacyRequest(), CancellationToken.None);
+        Directory.Delete(path);
+        await client.ClaimAsync(LegacyRequest(), CancellationToken.None);
+        Assert.Equal("2", File.ReadAllText(path));
+
+        server.CodexRunsPerSignIn = null;
+        File.Move(path, path + ".saved");
+        Directory.CreateDirectory(path);
+        await client.ClaimAsync(LegacyRequest(), CancellationToken.None);
+        Directory.Delete(path);
+        File.Move(path + ".saved", path);
+        await client.ClaimAsync(LegacyRequest(), CancellationToken.None);
+        Assert.False(File.Exists(path));
     }
 
     [Fact]
@@ -154,12 +192,13 @@ public sealed class CentralCodexRunsPerSignInTests : IDisposable
     private sealed class V1ClaimServer : HttpMessageHandler
     {
         public int? CodexRunsPerSignIn { get; set; }
+        public bool Pending { get; set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri?.AbsolutePath ?? string.Empty;
             if (path.StartsWith("/api/v1/runners/", StringComparison.Ordinal) && path.EndsWith("/claims", StringComparison.Ordinal))
-                return Task.FromResult(Ok(new ClaimResponse("empty", CodexRunsPerSignIn: CodexRunsPerSignIn)));
+                return Task.FromResult(Ok(new ClaimResponse("empty", CodexRunsPerSignIn: CodexRunsPerSignIn, CodexRunsPerSignInPending: Pending)));
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("{}") });
         }
 
@@ -172,6 +211,7 @@ public sealed class CentralCodexRunsPerSignInTests : IDisposable
     {
         private static readonly DateTime FixedInstant = new(2026, 12, 31, 12, 0, 0, DateTimeKind.Utc);
         public int? CodexRunsPerSignIn { get; set; }
+        public bool Pending { get; set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -183,7 +223,7 @@ public sealed class CentralCodexRunsPerSignInTests : IDisposable
                     "runner-review-only", "review-host", "review-host", "review-host:fixture", "1.0.0",
                     TaskServerProtocol.Current, "active", FixedInstant, FixedInstant,
                     new RemoteHostAdmissionDto("review-host", "admitted", null, null, null, null),
-                    [], null, CodexRunsPerSignIn: CodexRunsPerSignIn)));
+                    [], null, CodexRunsPerSignIn: CodexRunsPerSignIn, CodexRunsPerSignInPending: Pending)));
             }
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("{}") });
         }

@@ -27,8 +27,7 @@ public sealed class CodexRunsPerSignInSyncService(
         }
     }
 
-    /// <summary>Best-effort: a failed push leaves the Task Server cache stale (degrading to "no
-    /// choice" there once it empties) rather than failing the caller's own request.</summary>
+    /// <summary>A failed push leaves runners on their last policy until the next sync.</summary>
     public async Task PushOnceAsync(CancellationToken ct)
     {
         if (!TaskServerPlaneProxy.IsConfigured(configuration)) return;
@@ -36,8 +35,9 @@ public sealed class CodexRunsPerSignInSyncService(
         {
             var setting = policy.Get().CodexRunsPerSignIn;
             var client = clients.CreateClient(TaskServerPlaneProxy.ClientName);
-            await client.PutAsJsonAsync("/api/v1/codex-runs-per-sign-in-cache",
+            using var response = await client.PutAsJsonAsync("/api/v1/codex-runs-per-sign-in-cache",
                 new CodexRunsPerSignInCacheUpdateRequest(setting.Limit, setting.HostOverrides), ct);
+            response.EnsureSuccessStatusCode();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
         catch (Exception exception)
