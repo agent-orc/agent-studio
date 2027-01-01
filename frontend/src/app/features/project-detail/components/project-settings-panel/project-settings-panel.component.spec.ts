@@ -59,6 +59,105 @@ async function settingsWithoutCheckout(project: RegistryProjectSummary, section 
  * inject() wiring, broken signal init, decorator metadata regressions.
  */
 describe('ProjectSettingsPanelComponent (smoke)', () => {
+  const library = urlProject();
+  const other = urlProject({ id: 'PROJ-3', displayName: 'Garden', shortCode: 'GAR' });
+  const registry = [{ id: 'ws-default', displayName: 'Default', isDefault: true, projects: [library, other] }];
+
+  async function openSettings(section = 'settings/repository') {
+    await TestBed.configureTestingModule({
+      imports: [ProjectSettingsPanelComponent],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(),
+        provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(ProjectSettingsPanelComponent);
+    fixture.componentRef.setInput('section', section);
+    const select = (name: string) => {
+      fixture.componentRef.setInput('projectName', name);
+      fixture.detectChanges();
+    };
+    select('Library');
+    const http = TestBed.inject(HttpTestingController);
+    const basics = () => fixture.debugElement.query(By.directive(ProjectBasicsCardComponent))
+      .componentInstance as ProjectBasicsCardComponent;
+    const loadBasics = (name: string, branch: string) => {
+      http.expectOne(req => req.url === '/api/v1/workspaces' && req.params.has('includeArchived')).flush(registry);
+      http.expectOne('/api/projects/settings?project=' + name).flush({ [name]: { integrationBranch: branch } });
+      fixture.detectChanges();
+    };
+    return { fixture, select, http, basics, loadBasics };
+  }
+
+  it('keeps the active repository and its draft when the previous registry read finishes last', async () => {
+    const { fixture, select, http, basics, loadBasics } = await openSettings();
+    const late = http.expectOne(req => req.url === '/api/v1/workspaces' && req.params.has('includeArchived'));
+    http.expectOne('/api/projects/settings?project=Library').flush({});
+    select('Garden');
+    loadBasics('Garden', 'main');
+    basics().repository()!.branch.set('garden-draft');
+    if (!late.cancelled) late.flush(registry);
+    fixture.detectChanges();
+    expect(basics().project()?.id).toBe(other.id);
+    expect(basics().repository()!.branch()).toBe('garden-draft');
+  });
+
+  it('finishes queued repository writes on the original project after switching', async () => {
+    const { select, http, basics, loadBasics } = await openSettings();
+    loadBasics('Library', 'main');
+    const repository = basics().repository()!;
+    repository.visibility.set('private');
+    repository.branch.set('release');
+    basics().save();
+    const visibility = http.expectOne('/api/projects/Library/repository-visibility');
+    select('Garden');
+    loadBasics('Garden', 'trunk');
+    visibility.flush({ repositoryVisibility: 'private' });
+    http.expectNone('/api/projects/Garden/integration-branch');
+    const branch = http.expectOne('/api/projects/Library/integration-branch');
+    expect(branch.request.body).toEqual({ branch: 'release' });
+    branch.flush({ integrationBranch: 'release' });
+    expect(basics().repository()!.branch()).toBe('trunk');
+    expect(basics().savedMessage()).toBeNull();
+    expect(basics().saving()).toBe(false);
+  });
+
+  it('uses the selected project id for Wiki writes even after an earlier settings response', async () => {
+    const { fixture, select, http } = await openSettings('settings/general');
+    http.expectOne(req => req.url === '/api/v1/workspaces?includeArchived=true').flush(registry);
+    const late = http.expectOne('/api/git/inventory?project=Library&view=branches');
+    select('Garden');
+    http.expectOne('/api/git/inventory?project=Garden&view=branches').flush({ branches: [{ name: 'trunk' }] });
+    if (!late.cancelled) late.flush({ branches: [{ name: 'library-only' }] });
+    fixture.detectChanges();
+    const picker = fixture.nativeElement.querySelector('#project-settings-wiki-source-select') as HTMLSelectElement;
+    expect(picker.disabled).toBe(true);
+    http.expectOne(req => req.url === '/api/v1/workspaces?includeArchived=true').flush(registry);
+    fixture.detectChanges();
+    expect(Array.from(picker.options, option => option.value)).toEqual(['', 'trunk']);
+    picker.value = 'trunk';
+    picker.dispatchEvent(new Event('change'));
+    const write = http.expectOne('/api/projects/PROJ-3');
+    expect(write.request.method).toBe('PUT');
+    expect(write.request.body.wikiSourceBranch).toBe('trunk');
+    http.expectNone('/api/projects/PROJ-2');
+    select('Library');
+    write.flush({ wikiSourceBranch: 'trunk' });
+    expect(fixture.componentInstance.wikiSourceBranch()).toBe('');
+    expect(fixture.componentInstance.wikiSourceSaving()).toBe(false);
+  });
+
+  it('keeps a staged branch when the setup checklist refreshes for the same project', async () => {
+    const { fixture, http, basics, loadBasics } = await openSettings();
+    loadBasics('Library', 'main');
+    const field = fixture.nativeElement.querySelector('#project-integration-branch-input') as HTMLInputElement;
+    field.value = 'draft';
+    field.dispatchEvent(new Event('input'));
+    fixture.componentInstance.reloadBuildProfileGate();
+    for (const read of http.match('/api/projects/Library/build-profile')) read.flush(CHECKOUT_MISSING_GATE);
+    fixture.detectChanges();
+    expect(basics().repository()!.branch()).toBe('draft');
+    expect(basics().pageChanges()).toEqual(['Integration branch']);
+  });
+
   it('links review aspects to Deploy Run steps for this project', async () => {
     await TestBed.configureTestingModule({
       imports: [ProjectSettingsPanelComponent],
@@ -134,6 +233,13 @@ describe('ProjectSettingsPanelComponent (smoke)', () => {
       expect(setupLinks).toEqual([]);
       expect(verifyNotice).toBeNull();
     });
+
+  it('keeps the complete long project name and the empty repository value in Basics', async () => {
+    const displayName = 'Library' + 'North'.repeat(20);
+    const { host } = await settingsWithoutCheckout(urlProject({ displayName, repositoryUrl: null }), 'settings');
+    expect(host.querySelector('[data-testid="project-settings-basics-project-name"]')?.textContent).toContain(displayName);
+    expect(host.querySelector('[data-testid="project-settings-basics-repository-url"]')?.textContent).toContain('No repository');
+  });
 
   it('asks only for the repository URL while it is missing, never for a path', async () => {
     const { host, checkoutNotices, setupLinks } = await settingsWithoutCheckout(urlProject({ repositoryUrl: null }));
