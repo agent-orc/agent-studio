@@ -543,6 +543,20 @@ test('a closed stdout pipe exits cleanly instead of crashing with an EPIPE stack
     assert.ok(!/EPIPE|Unhandled 'error' event/.test(stderr), `an EPIPE crashed studio-op instead of exiting cleanly:\n${stderr}`);
   });
 
+// A closed stderr pipe must not turn a failing command into a false success: the EPIPE from
+// writing the refusal is the reader's failure, not studio-op's answer.
+test('a closed stderr pipe during a failing command keeps the failing exit code',
+  { skip: process.platform === 'win32' && 'POSIX pipe semantics only' }, async () => {
+    const home = makeHome();
+    const child = spawn(process.execPath, [bin, 'frobnicate'], { env: environment(home), windowsHide: true });
+    let stdout = '';
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    // Close the read end before studio-op writes its refusal, so that write answers EPIPE.
+    child.stderr.destroy();
+    const code = await new Promise(resolve => child.on('close', resolve));
+    assert.equal(code, EXIT.USAGE, `a closed stderr pipe must not mask the unknown-command failure:\n${stdout}`);
+  });
+
 test('routing rejects an unknown subcommand before reading Studio', async () => {
   const requestsBefore = studio.requests.length;
   const result = await run(['routing', 'frobnicate', '--json'], { home: makeHome() });

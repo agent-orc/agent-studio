@@ -1601,6 +1601,13 @@ refusals. A script written before that branches on the numbers below now.
 The watch codes 20 to 29 and 130 come from `watch --decisions`; the
 continuous `watch` only uses 0, 9, 28 and the request codes above.
 
+A reader that stops early, for example `studio-op ... | head`, closes the
+pipe; the next write to stdout or stderr then answers EPIPE. `studio-op`
+swallows that one error instead of crashing with a stack trace, but the
+closed pipe never changes the exit code above: a command that was going to
+fail still exits with its failing code even when the write of its own
+refusal hits the closed pipe.
+
 ## Known gaps
 
 - Clear an orphaned integration conflict reservation. AGT-4700 and AGT-4701 cover server recovery and report remaining holds through integration health.
