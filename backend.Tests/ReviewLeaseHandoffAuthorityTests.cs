@@ -311,6 +311,28 @@ public sealed class ReviewLeaseHandoffAuthorityTests : IDisposable
     }
 
     [Fact]
+    public void Review_heartbeat_replay_and_restart_keep_the_accepted_aspect_count_until_the_next_heartbeat()
+    {
+        var service = NewService();
+        ClaimedReview(service, out var claimed);
+        var lease = claimed.Lease!;
+        var request = new Contract.ReviewLeaseRenewRequest("reviewer", "review-host:1234", lease.LeaseId,
+            claimed.LastFence, "count", AuthorityEpoch: claimed.AuthorityEpoch, CodexSteps: 2);
+        IResult Send(Contract.ReviewLeaseRenewRequest body) => new RenewReviewLeaseHandler(service)
+            .Handle(new DefaultHttpContext(), claimed.AttemptId, body);
+
+        Assert.IsType<Contract.ApiError>(Assert.IsAssignableFrom<IValueHttpResult>(Send(request with { CodexSteps = -1 })).Value);
+        Assert.Empty(service.ListHostSignInLeases());
+        Assert.IsType<Contract.ReviewLeaseDto>(Assert.IsAssignableFrom<IValueHttpResult>(Send(request)).Value);
+        service = NewService();
+        Assert.Equal(2, Assert.Single(service.ListHostSignInLeases()).ReviewPlaces);
+        Send(request with { CodexSteps = 0 });
+        Assert.Equal(2, Assert.Single(service.ListHostSignInLeases()).ReviewPlaces);
+        Send(request with { IdempotencyKey = "finished", CodexSteps = 0 });
+        Assert.Empty(service.ListHostSignInLeases());
+    }
+
+    [Fact]
     public void Lease_handlers_refuse_a_stale_fence_and_renew_the_current_lease()
     {
         var service = NewService();

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "quality-lead",
-  "revision": "2026.12.5",
+  "revision": "2026.12.6",
   "places": ["installation", "workspace", "project"],
   "title": "Quality lead",
   "aspect": "quality",
@@ -48,7 +48,7 @@
     "batch.isolating"
   ],
   "budget": {
-    "tokensPerWeek": 120000,
+    "tokensPerWeek": 600000,
     "sessionsPerWeek": 7,
     "proposalsPerWeek": 3,
     "draftCardsPerWeek": 2,

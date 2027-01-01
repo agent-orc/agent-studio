@@ -581,6 +581,7 @@ internal sealed class DurableAgentProcess
         var spec = JsonSerializer.Deserialize<DetachedJobSpec>(await File.ReadAllTextAsync(specPath), Json)
             ?? throw new InvalidDataException($"Detached job spec is empty: {specPath}");
         var directory = Path.GetDirectoryName(specPath)!;
+        await using var accounting = WorkerProcessAccounting.Start(directory);
         using (var current = Process.GetCurrentProcess())
         {
             var identity = new DetachedWorkerIdentity(
@@ -656,6 +657,7 @@ internal sealed class DurableAgentProcess
             guard?.ReadSummary(Append),
             memoryLimit,
             processResult.RunnerFailureReason);
+        if (accounting is not null) await accounting.DisposeAsync();
         await WriteAtomicAsync(resultPath, JsonSerializer.Serialize(result, Json));
         return processResult.ExitCode;
     }

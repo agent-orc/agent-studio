@@ -12,8 +12,8 @@ import { loaded } from '../../models/setup-part';
 import { RoundSetupService } from '../../services/round-setup.service';
 import { SetupPartNoteComponent } from '../setup-part-note/setup-part-note';
 
-/** A run that needs more tokens than the day has left, waiting for the Owner. */
-interface OverLimit { readonly instanceId: string; readonly who: string; readonly needed: string; readonly left: string }
+/** A run that needs more tokens than the member has left this week, waiting for the Owner. */
+interface OverLimit { readonly instanceId: string; readonly who: string; readonly needed: string; readonly left: string; readonly extra: string }
 
 /** Who wrote when today, with which skills and tokens. One member can write again. */
 @Component({
@@ -69,7 +69,11 @@ export class RoundTodayComponent {
     if (this.projectId() !== project) return;
     if (answer.kind === 'refused') this.refused.set({ instanceId, sentence: answer.sentence });
     else if (answer.kind === 'over-limit') {
-      this.over.set({ instanceId, who, needed: tokenText(answer.estimatedTokens), left: tokenText(answer.tokensLeft) });
+      this.over.set({
+        instanceId, who, needed: answer.estimatedTokens.toLocaleString('en-US'),
+        left: answer.tokensLeft.toLocaleString('en-US'),
+        extra: (answer.estimatedTokens - answer.tokensLeft).toLocaleString('en-US'),
+      });
     }
   }
 

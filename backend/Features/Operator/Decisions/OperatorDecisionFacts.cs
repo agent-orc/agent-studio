@@ -69,7 +69,7 @@ public static class OperatorDecisionFacts
                 {
                     DecisionId = decision.DecisionId,
                     DecisionSource = $"card:{task.TaskKey}:{decision.History.Count}",
-                    DecisionOptions = decision.Options.Select(option =>
+                    DecisionOptions = (decision.Options ?? []).Select(option =>
                         new StudioDecisionOption(option.Id.Trim(), option.Label,
                             string.Join("\n", new[] { option.Consequences, option.Effort, option.Risk }.OfType<string>())))
                         .ToArray(),

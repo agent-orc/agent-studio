@@ -534,7 +534,7 @@ public sealed partial class InstanceDeployService
                 var previous = index == 0 ? null : live[index - 1];
                 if (previous is null)
                     resolved[release.Id] = release with { CardsResolved = true };
-                else if (_git.TryIsAncestor(repo, release.CommitSha, release.CommitSha) == true)
+                else if (_git.TryIsAncestor(repo, previous.CommitSha, release.CommitSha) == true)
                 {
                     var range = _git.ListRangeCommits(repo, release.CommitSha, previous.CommitSha, RangeWindow);
                     var landed = InstanceRangeCards.Map(range, release.CommitSha, cards, prior);

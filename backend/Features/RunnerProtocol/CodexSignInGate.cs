@@ -6,7 +6,8 @@ namespace AgentStudio.RunnerProtocol;
 /// <summary>A lease that may use a provider sign-in of its host.</summary>
 /// <param name="SignInPool">Null when the lease was written before the pool was recorded.</param>
 internal sealed record HostSignInLease(
-    string TaskKey, string ExecutorId, string HostId, DateTime AcquiredAt, string? SignInPool);
+    string TaskKey, string ExecutorId, string HostId, DateTime AcquiredAt, string? SignInPool,
+    int ReviewPlaces = 0, bool WaitingForCapacity = false);
 
 /// <summary>The Codex sign-ins one connected coding runner last reported.</summary>
 internal sealed record CodexSignInReport(
@@ -40,24 +41,38 @@ internal sealed class CodexSignInGate(
     {
         var own = _reports.Value.FirstOrDefault(report => report.RunnerId == runnerId);
         if (own is null) return null;
-        var decision = Decide(own);
+        var (usage, codingInUse) = Usage(own);
+        var decision = MonolithTransitionAdapter.CodexSignIn(usage);
         if (decision.Admit) return null;
         var free = _reports.Value.FirstOrDefault(report => !SameHost(report.HostId, own.HostId)
-            && servesProject(report.RunnerId, report.RunnerName) && Decide(report).Admit);
-        var here = decision.Reason == CodexSignInAdmissionPolicy.RequiredReason
-            ? $"No Codex sign-in on {own.HostId} is valid"
-            : $"All places for Codex sign-ins on {own.HostId} are in use";
-        return (decision.Reason, free is not null
-            ? $"{here}. {free.HostId} has a free place for Codex and can take the card."
-            : decision.Reason == CodexSignInAdmissionPolicy.RequiredReason
-                ? $"{here}. Sign in to Codex on that host."
-                : "All places for Codex sign-ins on the connected hosts are in use.");
+            && servesProject(report.RunnerId, report.RunnerName) && MonolithTransitionAdapter.CodexSignIn(Usage(report).Facts).Admit);
+        var required = decision.Reason == CodexSignInAdmissionPolicy.RequiredReason;
+        var here = required
+            ? $"No Codex sign-in on {own.HostId} is valid."
+            : free is null ? "All places for Codex sign-ins on the connected hosts are in use."
+                : $"All places for Codex sign-ins on {own.HostId} are in use.";
+        if (!required)
+            here += " " + Breakdown(own.HostId, codingInUse, usage.ReviewPlaces);
+        if (free is not null)
+            return (decision.Reason, $"{here} {free.HostId} has a free place for Codex and can take the card.");
+        return (decision.Reason, required ? $"{here} Sign in to Codex on that host." : here);
     }
 
-    private CodexSignInDecision Decide(CodexSignInReport report)
-        => MonolithTransitionAdapter.CodexSignIn(new CodexSignInFacts(report.Entries, report.ReportedAt,
-            _codexLeases.Value.Where(lease => SameHost(HostOf(lease), report.HostId))
-                .Select(lease => lease.AcquiredAt).ToArray()));
+    internal static string Breakdown(string host, int coding, long reviews)
+        => $"On {host}, coding runs use {Places(coding)} and reviews use {Places(reviews)}.";
+
+    private static string Places(long count) => count == 1 ? "1 place" : $"{count} places";
+
+    private (CodexSignInFacts Facts, int CodingInUse) Usage(CodexSignInReport report)
+    {
+        var local = _codexLeases.Value.Where(lease => SameHost(HostOf(lease), report.HostId)).ToArray();
+        // Waiting runs reserve places for admission but do not use them yet.
+        var facts = new CodexSignInFacts(report.Entries, report.ReportedAt,
+            local.Where(lease => lease.ReviewPlaces == 0).Select(lease => lease.AcquiredAt).ToArray(),
+            local.Where(lease => lease.ReviewPlaces > 0)
+                .Select(lease => new CodexReviewReservation(lease.AcquiredAt, lease.ReviewPlaces)).ToArray());
+        return (facts, local.Count(lease => lease.ReviewPlaces == 0 && !lease.WaitingForCapacity));
+    }
 
     // A lease names the host as the claim did; the registration is the common name of its identities.
     private string HostOf(HostSignInLease lease) => registry.HostIdOf(lease.ExecutorId) ?? lease.HostId;

@@ -118,20 +118,22 @@ public sealed class ConceptDeliveryPostStepsTests : IDisposable
 
     private const string IndexPath = "docs/start/README.md";
     private const string ExistingRow = "| Existing | [Page](../existing/index.html) |\n";
-    private const string OwnRow = "| Delivery | [Dossier](../" + Topic + "/index.html) |\n";
+    private const string OwnRow = "| [Delivery](../" + Topic + "/index.html) | Dossier |\n";
 
     [Theory]
     [Trait("Category", "MachineBound")]
     [InlineData(ExistingRow + OwnRow, null)]
     [InlineData(OwnRow + ExistingRow, null)]
-    [InlineData(OwnRow + ExistingRow + "| Details | [Section](../delivery-contract/index.html#details) |\n", null)]
+    [InlineData(OwnRow + ExistingRow + "| [Section](../delivery-contract/index.html#details) | Details |\n", null)]
+    [InlineData(ExistingRow + "| [Delivery | Dossier](../delivery-contract/index.html) |\n", IndexPath)]
+    [InlineData(ExistingRow + "| Delivery | [Dossier](../delivery-contract/index.html) |\n", IndexPath)]
     [InlineData("| Edited | [Page](../existing/index.html) |\n" + OwnRow, IndexPath)]
     [InlineData("", IndexPath)]
-    [InlineData(ExistingRow + "| Another | [Page](../other/index.html) |\n", IndexPath)]
+    [InlineData(ExistingRow + "| [Page](../other/index.html) | Another |\n", IndexPath)]
     [InlineData(ExistingRow + "| Mixed | [Own](../delivery-contract/index.html) [Other](../other/index.html) |\n", IndexPath)]
     [InlineData(ExistingRow + "See [Dossier](../delivery-contract/index.html)\n", IndexPath)]
     [InlineData(ExistingRow + OwnRow + "Also read this.\n", IndexPath)]
-    [InlineData(ExistingRow + "| Escape | [Page](../delivery-contract/../other/index.html) |\n", IndexPath)]
+    [InlineData(ExistingRow + "| [Page](../delivery-contract/../other/index.html) | Escape |\n", IndexPath)]
     [InlineData(ExistingRow + OwnRow, "docs/file.md")]
     [InlineData(ExistingRow + OwnRow, "docs/second/index.html")]
     [InlineData(ExistingRow + OwnRow, "docs/start/other.md")]
@@ -171,11 +173,7 @@ public sealed class ConceptDeliveryPostStepsTests : IDisposable
     private async Task AssertReviewAndPlacementAsync(string sha, IReadOnlyList<string> pickup, string? refusedFile)
     {
         var card = SeedCard();
-        var config = new ConfigurationBuilder().Build();
-        var prompts = new RuntimePromptService(config, NullLogger<RuntimePromptService>.Instance);
-        var aspects = new AspectRunnerService(prompts, NullLogger<AspectRunnerService>.Instance);
-        var plan = new RemoteReviewPlanBuilder(aspects, config, _git).Build(
-            card, _repository, null, "develop", sha, changedFiles: pickup, immutableResultRef: "task/concept-delivery");
+        var plan = ReviewPlan(card, sha, pickup);
         var result = await _steps.IntegrateAsync(card, Request(sha), () =>
         {
             Assert.Null(refusedFile);
@@ -187,7 +185,7 @@ public sealed class ConceptDeliveryPostStepsTests : IDisposable
             Assert.Null(result.PostStepParkReason);
             Assert.Equal(Entrypoint, ConceptWorkbenchStore.Read(card.FolderPath)?.RepoRelativeEntrypoint);
             Assert.Equal(SteerPendingKinds.ConceptSightReview, SteerPendingMarker.TryRead(card.FolderPath)?.Kind);
-            Assert.Equal(["concept-fit"], plan.RequiredAspects);
+            AssertDossierPlan(plan);
         }
         else
         {
@@ -276,6 +274,43 @@ public sealed class ConceptDeliveryPostStepsTests : IDisposable
         Assert.DoesNotContain("found 2 topic directories", reason);
     }
 
+    private static void AssertDossierPlan(AgentStudio.TaskServer.Contracts.ReviewPlanDto plan)
+    {
+        Assert.Equal(["concept-fit"], plan.RequiredAspects);
+        Assert.Equal(RemoteReviewPlanBuilder.ConceptDossierSkipReason("docs/" + Topic),
+            Assert.Single(plan.SkippedAspects!, item => item.Aspect == "build-tests").Reason);
+    }
+
+    private AgentStudio.TaskServer.Contracts.ReviewPlanDto ReviewPlan(
+        TaskInfo card, string sha, IReadOnlyList<string> pickup)
+    {
+        var config = new ConfigurationBuilder().Build();
+        var prompts = new RuntimePromptService(config, NullLogger<RuntimePromptService>.Instance);
+        var aspects = new AspectRunnerService(prompts, NullLogger<AspectRunnerService>.Instance);
+        return new RemoteReviewPlanBuilder(aspects, config, _git).Build(
+            card, _repository, null, "refs/heads/develop", sha, changedFiles: pickup,
+            immutableResultRef: "task/concept-delivery");
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Review_and_placement_use_the_lane_when_local_develop_lags_origin_and_the_lane()
+    {
+        SeedDeliveryThatMergedDevelopBetweenRounds(touchProductCode: false);
+        Git("fetch", "origin", "develop");
+        Git("checkout", "-b", "lane", "origin/develop");
+        File.WriteAllText(Path.Combine(_repository, "src/lane.cs"), "// lane\n");
+        Git("add", "--all");
+        Git("commit", "-m", "integration lane advances beyond origin");
+        Git("update-ref", GitService.IntegrationLaneRef("develop"), "HEAD");
+        Git("checkout", "task/concept-delivery");
+        Git("merge", "--no-ff", "-m", "merge integration lane", "lane");
+        var sha = Git("rev-parse", "HEAD");
+        Git("checkout", "main");
+
+        await AssertReviewAndPlacementAsync(sha, ["src/lane.cs"], null);
+    }
+
     [Fact]
     public async Task Dossier_not_named_by_the_card_results_is_refused_with_the_missing_reference()
     {
@@ -289,9 +324,17 @@ public sealed class ConceptDeliveryPostStepsTests : IDisposable
     }
 
     [Fact]
-    public async Task Replayed_integration_of_an_already_merged_dossier_is_not_refused()
+    public Task Replayed_integration_of_an_already_merged_dossier_is_not_refused()
+        => AssertReplayAsync(OwnRow, allowed: true);
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public Task Replayed_integration_keeps_tool_gates_for_a_link_spanning_two_cells()
+        => AssertReplayAsync("| [Delivery | Dossier](../delivery-contract/index.html) |\n", allowed: false);
+
+    private async Task AssertReplayAsync(string row, bool allowed)
     {
-        var resultSha = SeedDelivery(touchProductCode: false);
+        var resultSha = SeedDelivery(touchProductCode: false, ExistingRow + row);
         var baseSha = Git("rev-parse", "main");
         var mergedSha = MergeIntoDevelop(resultSha);
         var card = SeedCard();
@@ -302,11 +345,24 @@ public sealed class ConceptDeliveryPostStepsTests : IDisposable
             CompletedAtUtc = Now,
         });
 
-        var result = await _steps.IntegrateAsync(card, Request(resultSha), () => Task.FromResult(
-            MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.AlreadyMerged) with { ContainmentSha = mergedSha }));
+        var plan = ReviewPlan(card, resultSha, []);
+        var result = await _steps.IntegrateAsync(card, Request(resultSha), () =>
+        {
+            Assert.True(allowed);
+            return Task.FromResult(MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.AlreadyMerged)
+                with { ContainmentSha = mergedSha });
+        });
 
+        if (!allowed)
+        {
+            Assert.Contains(IndexPath, RemoteDeliveryParkReason.For(result));
+            Assert.Contains(plan.Commands, command => command.Aspect == "build-tests");
+            Assert.Null(ConceptWorkbenchStore.Read(card.FolderPath));
+            return;
+        }
         Assert.Null(result.PostStepParkReason);
         Assert.Equal(mergedSha, ConceptWorkbenchStore.Read(card.FolderPath)?.CommitSha);
+        AssertDossierPlan(plan);
     }
 
     [Fact]

@@ -10,6 +10,8 @@
   ],
   "enforced": [
     "src/app/features/shell/components/workspace-overlays/all-projects/all-projects.html",
+    "src/app/features/shell/components/workspace-overlays/all-projects/comparison/comparison.html",
+    "src/app/features/shell/components/workspace-overlays/all-projects/standard-editor/standard-editor.html",
     "src/app/components/more-options/more-options.component.html",
     "src/app/features/dossier-reader/components/dossier-decision-progress/dossier-decision-progress.html",
     "src/app/features/dossier-reader/components/dossier-decision-rail/dossier-decision-rail.html",

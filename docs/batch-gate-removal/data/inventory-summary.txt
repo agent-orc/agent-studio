@@ -176,14 +176,31 @@
       "declarations": 75
     },
     "rewrite": {
-      "files": 245,
-      "lines": 99720,
-      "declarations": 2370
+      "files": 280,
+      "lines": 114433,
+      "declarations": 2779
     },
     "keep": {
+      "files": 59,
+      "lines": 33716,
+      "declarations": 885
+    }
+  },
+  "keepReview": {
+    "read": {
       "files": 94,
       "lines": 48429,
       "declarations": 1294
+    },
+    "movedToRewrite": {
+      "files": 35,
+      "lines": 14713,
+      "declarations": 409
+    },
+    "confirmedKeep": {
+      "files": 59,
+      "lines": 33716,
+      "declarations": 885
     }
   },
   "gateKindTests": {

@@ -38,8 +38,9 @@ public static class SessionContinuationLedgerStore
         {
             try
             {
-                latest = JsonSerializer.Deserialize<SessionContinuationLedgerEntry>(line, Json) ?? latest;
-                if (!found && latest is not null && matches is not null) found = matches(latest);
+                latest = JsonSerializer.Deserialize<SessionContinuationLedgerEntry>(line, Json)
+                    ?? throw new JsonException("Session continuation row was empty.");
+                if (!found && matches is not null) found = matches(latest);
             }
             catch (JsonException exception)
             {

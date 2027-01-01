@@ -1,0 +1,52 @@
+@use '../cycle-time-run-time/run-time' as rt;
+
+:host {
+  display: block;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+@include rt.table;
+
+.resources__host {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  padding-block: var(--studio-spacing-1);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+}
+
+.resources__host strong {
+  color: var(--studio-fg-strong);
+  overflow-wrap: anywhere;
+}
+
+.resources__quota { margin-inline-start: auto; }
+
+.rt-table .resources__missing { color: var(--studio-fg-muted); }
+
+.rt-table [scope='rowgroup'] {
+  background: var(--studio-surface-muted);
+  white-space: normal;
+}
+
+.resources__note {
+  margin: var(--studio-spacing-2) 0 0;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  line-height: 1.45;
+}
+
+@container (max-width: 32rem) {
+  .rt-table td,
+  .rt-table th {
+    padding-inline: var(--studio-spacing-1);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .resources__host { column-gap: var(--studio-spacing-2); }
+  .resources__quota { margin-inline-start: 0; }
+}
