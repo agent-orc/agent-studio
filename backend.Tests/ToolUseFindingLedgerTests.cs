@@ -119,6 +119,59 @@ public sealed class ToolUseFindingLedgerTests : IDisposable
         Assert.Empty(windows);
     }
 
+    [Theory]
+    [InlineData(1, "improved")]
+    [InlineData(8, "not-improved")]
+    public void Proposal_linked_during_measurement_gets_its_own_comparison_after_restart(int reruns, string verdict)
+    {
+        var store = new ToolUseFindingLedger(_directory, new AtomicJsonFileWriter());
+        var first = new TeamMemberItemV1("draft", "warden", "operations-warden", "proposal", "Build", "Fix", null,
+            [], 4, 4, 1, 0, 60, "stable", "accepted", Fix.AddDays(-9), Fix, [], PromotedTaskKey: "AGT-7");
+        var second = first with { Id = "follow-up", CreatedAtUtc = Fix.AddDays(1), PromotedTaskKey = "AGT-8" };
+        var resolved = first with { Id = "issue", Kind = "finding", State = "resolved", PromotedTaskKey = null };
+        var samples = Week(-1, 8).Concat(Week(1, reruns)).Concat(Week(8, 1)).ToArray();
+        ToolUseFix? Integrated(string card) => card switch
+        {
+            "AGT-7" => new("abc", Fix),
+            "AGT-8" => new("def", Fix.AddDays(7)),
+            _ => throw new InvalidOperationException(),
+        };
+        store.Publish("main", "alpha", Key, resolved.Id, resolved.Kind, Fix.AddDays(-10));
+        store.Publish("main", "alpha", Key, first.Id, first.Kind, first.CreatedAtUtc);
+        store.Refresh("main", "alpha", [first], Integrated, Fix.AddDays(1), (_, _) => samples);
+        store.Publish("main", "alpha", Key, second.Id, second.Kind, second.CreatedAtUtc);
+        store.Refresh("main", "alpha", [first, second], Integrated, Fix.AddDays(7), (_, _) => samples);
+        var measured = Assert.Single(store.Read("main", "alpha"));
+        Assert.Equal(verdict, measured.State);
+        if (measured.Summary.AlertPending)
+            store.Publish("main", "alpha", Key, "alert", "finding", Fix.AddDays(7), alert: true);
+
+        var reopened = new ToolUseFindingLedger(_directory, new AtomicJsonFileWriter());
+        reopened.Publish("main", "alpha", Key, second.Id, second.Kind, second.CreatedAtUtc);
+        var items = new[] { resolved, first, second };
+        reopened.Refresh("main", "alpha", items, _ => null, null, (_, _) => throw new InvalidOperationException());
+        var proposed = Assert.Single(reopened.Read("main", "alpha"));
+        Assert.Equal("proposed", proposed.State);
+        Assert.Equal("AGT-8", proposed.CardKey);
+        Assert.Null(proposed.Before);
+        Assert.Null(proposed.AlertItemId);
+        reopened.Refresh("main", "alpha", items, Integrated, Fix.AddDays(14), (_, _) => samples);
+        var row = Assert.Single(reopened.Read("main", "alpha"));
+        Assert.Equal("AGT-8", row.CardKey);
+        Assert.Equal("def", row.FixCommit);
+        Assert.Equal("improved", row.State);
+        Assert.Equal(Fix.AddDays(7), row.Before!.Until);
+        Assert.Equal(reruns / 20d, row.Before.Share);
+        Assert.Equal(.05, row.After!.Share);
+        var prior = Assert.Single(row.EarlierFixes);
+        Assert.Equal("AGT-7", prior.CardKey);
+        Assert.Equal("abc", prior.FixCommit);
+        Assert.Equal(verdict, prior.State);
+        Assert.Equal(measured.After, prior.After);
+        reopened.Refresh("main", "alpha", items, Integrated, Fix.AddDays(21), (_, _) => throw new InvalidOperationException());
+        Assert.Single(Assert.Single(reopened.Read("main", "alpha")).EarlierFixes);
+    }
+
     [Fact]
     public void Resolved_findings_close_without_erasing_the_item_link()
     {

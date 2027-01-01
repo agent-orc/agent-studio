@@ -24,21 +24,22 @@ public sealed record ToolUseFinding(string FindingId, string Class, string Famil
     internal ToolUseFinding Link(string itemId, bool proposal)
     {
         if (ItemIds.Contains(itemId)) return this;
-        if ((proposal || State == "closed") && After is not null && Before is not null && FixedAt.HasValue)
-        {
-            var prior = new ToolUseComparison(CardKey!, FixCommit!, FixedAt.Value, Before, After,
-                ToolUseMeasurementPolicy.Verdict(Key, Before, After));
-            return this with
-            {
-                State = proposal ? "proposed" : "new", ItemIds = [.. ItemIds, itemId], CardKey = null,
-                FixCommit = null, FixedAt = null, Before = null, After = null, AlertItemId = null,
-                EarlierFixes = [.. EarlierFixes, prior],
-            };
-        }
+        var linked = this with { ItemIds = [.. ItemIds, itemId] };
+        if (proposal || State == "closed") return linked.StartNext(proposal ? "proposed" : "new");
+        return linked;
+    }
+
+    internal ToolUseFinding StartNext(string state)
+    {
+        if (After is null || Before is null || FixedAt is null)
+            return State is "new" or "closed" ? this with { State = state } : this;
+
+        var prior = new ToolUseComparison(CardKey!, FixCommit!, FixedAt.Value, Before, After,
+            ToolUseMeasurementPolicy.Verdict(Key, Before, After));
         return this with
         {
-            ItemIds = [.. ItemIds, itemId],
-            State = State is "new" or "closed" ? (proposal ? "proposed" : "new") : State,
+            State = state, CardKey = null, FixCommit = null, FixedAt = null,
+            Before = null, After = null, AlertItemId = null, EarlierFixes = [.. EarlierFixes, prior],
         };
     }
 
@@ -103,22 +104,25 @@ public sealed class ToolUseFindingLedger(string root, IAtomicJsonFileWriter writ
         foreach (var row in Read(workspace, scope).Where(r => r.State != "closed"))
         {
             var linked = items.Where(i => row.ItemIds.Contains(i.Id)).ToArray();
+            // A proposal can be promoted while the current fix is still awaiting its first full week.
+            var pending = linked.Where(i => i.PromotedTaskKey is { } card &&
+                (row.After is null || card != row.CardKey) &&
+                !row.EarlierFixes.Any(fix => fix.CardKey == card)).ToArray();
+            var next = row.After is not null && pending.Length > 0 ? row.StartNext("proposed") : row;
             if (linked.Length == row.ItemIds.Count &&
                 linked.Any(i => i.Kind == TeamMemberItemKinds.Finding && i.State == TeamMemberProposalLifecycle.Resolved)
-                && linked.All(i => !TeamMemberItemStates.IsDecidable(i.State)) && row.State != "fix-landed"
-                && (row.State != "proposed" || linked.All(i => i.PromotedTaskKey is null)))
+                && linked.All(i => !TeamMemberItemStates.IsDecidable(i.State)) && next.State != "fix-landed"
+                && (next.State != "proposed" || pending.Length == 0))
             {
                 Change(workspace, scope, row.FindingId, current =>
                     current is not null && current.State == row.State && current.ItemIds.SequenceEqual(row.ItemIds)
                         ? current with { State = "closed" } : current!);
                 continue;
             }
-            if (row.State is not ("proposed" or "fix-landed")) continue;
-            var next = row;
-            if (row.FixCommit is null)
+            if (next.State is not ("proposed" or "fix-landed")) continue;
+            if (next.FixCommit is null)
             {
-                foreach (var proposal in linked.Where(i => i.PromotedTaskKey != null &&
-                    !row.EarlierFixes.Any(fix => fix.CardKey == i.PromotedTaskKey)).OrderByDescending(i => i.CreatedAtUtc))
+                foreach (var proposal in pending.OrderByDescending(i => i.CreatedAtUtc))
                 {
                     var card = proposal.PromotedTaskKey!;
                     next = next with { CardKey = next.CardKey ?? card };
@@ -128,7 +132,8 @@ public sealed class ToolUseFindingLedger(string root, IAtomicJsonFileWriter writ
                 }
             }
             if (next != row)
-                Change(workspace, scope, row.FindingId, current => current is { State: "proposed", FixCommit: null }
+                Change(workspace, scope, row.FindingId, current => current is not null &&
+                    current.State == row.State && current.FixCommit == row.FixCommit
                     ? next with { ItemIds = current.ItemIds } : current!);
             if (weekEnd is not { } end || next.State != "fix-landed") continue;
             var measured = next.Measure(end, read);
