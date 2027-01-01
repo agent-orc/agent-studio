@@ -94,16 +94,31 @@ public sealed class JsonlAppender : IJsonlAppender
         }
         var bytes = Encoding.UTF8.GetBytes(line + "\n");
 
-        await using var stream = new FileStream(
-            path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read,
-            bufferSize: 4096, useAsync: true);
+        await using var stream = OpenForAppend(path);
         // Isolate an interrupted last row so it cannot consume the next record on replay.
-        if (stream.Length > 0)
+        if (stream.CanRead && stream.Length > 0)
         {
             stream.Seek(-1, SeekOrigin.End);
             if (stream.ReadByte() != '\n') stream.WriteByte((byte)'\n');
         }
         await stream.WriteAsync(bytes, ct).ConfigureAwait(false);
         await stream.FlushAsync(ct).ConfigureAwait(false);
+    }
+
+    private static FileStream OpenForAppend(string path)
+    {
+        try
+        {
+            return new FileStream(
+                path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read,
+                bufferSize: 4096, useAsync: true);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Write-only logs support appending without inspecting the previous row.
+            return new FileStream(
+                path, FileMode.Append, FileAccess.Write, FileShare.Read,
+                bufferSize: 4096, useAsync: true);
+        }
     }
 }

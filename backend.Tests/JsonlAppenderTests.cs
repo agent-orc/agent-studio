@@ -107,6 +107,26 @@ public class JsonlAppenderTests : IDisposable
     }
 
     [Fact]
+    public async Task AppendAsync_ExistingWriteOnlyLogPreservesPreviousRows()
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root") return;
+        var path = Path.Combine(_root, "write-only.jsonl");
+        await File.WriteAllTextAsync(path, "{\"id\":1}\n");
+        var mode = File.GetUnixFileMode(path);
+        try
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserWrite);
+            await new JsonlAppender().AppendAsync(path, new { id = 2 });
+        }
+        finally
+        {
+            File.SetUnixFileMode(path, mode);
+        }
+
+        Assert.Equal("{\"id\":1}\n{\"id\":2}\n", await File.ReadAllTextAsync(path));
+    }
+
+    [Fact]
     public async Task AppendAsync_DeniedDirectoryLeavesPreviousRowsReadableAndAllowsRetry()
     {
         if (OperatingSystem.IsWindows() || Environment.UserName == "root") return;
