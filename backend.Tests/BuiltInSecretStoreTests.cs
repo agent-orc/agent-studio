@@ -164,6 +164,43 @@ public sealed class BuiltInSecretStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Failed_version_publication_cleans_staging_and_keeps_the_previous_version_readable_on_retry()
+    {
+        var scope = SecretScope.Workspace;
+        var store = Store();
+        await Append(store, scope, "MAIL", _value);
+        var blocked = VersionPath(store, scope, "MAIL", 2);
+        Directory.CreateDirectory(blocked);
+
+        var failure = await Record.ExceptionAsync(() => Append(store, scope, "MAIL", _value + "-two"));
+        Assert.True(failure is IOException or UnauthorizedAccessException);
+        Assert.Empty(Directory.EnumerateFiles(store.Root, "*.tmp", SearchOption.AllDirectories));
+        Directory.Delete(blocked);
+
+        var reopened = Store();
+        Assert.Equal(_value, Encoding.UTF8.GetString(await reopened.ReadValueAsync(scope, "MAIL", 1, default)));
+        await Append(reopened, scope, "MAIL", _value + "-two");
+        Assert.Equal(_value + "-two", Encoding.UTF8.GetString(await reopened.ReadValueAsync(scope, "MAIL", 2, default)));
+    }
+
+    [Theory]
+    [InlineData("ciphertext")]
+    [InlineData("wrappedKey")]
+    [InlineData("nonce")]
+    [InlineData("wrapNonce")]
+    public async Task Restored_version_with_a_null_field_reports_an_integrity_failure(string field)
+    {
+        var store = Store();
+        await Append(store, SecretScope.Workspace, "MAIL", _value);
+        var node = Sealed(store, SecretScope.Workspace, "MAIL", 1);
+        node[field] = null;
+        File.WriteAllText(VersionPath(store, SecretScope.Workspace, "MAIL", 1), node.ToJsonString());
+
+        await Assert.ThrowsAsync<SecretIntegrityException>(() =>
+            Store().ReadValueAsync(SecretScope.Workspace, "MAIL", 1, default));
+    }
+
+    [Fact]
     public async Task Each_version_has_its_own_data_key_and_nonce()
     {
         var store = Store();
