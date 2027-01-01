@@ -14,6 +14,7 @@ public sealed class SalvageRetentionSweeperTests : IDisposable
     private readonly string _state;
     private readonly string _workDir;
     private readonly List<string> _logs = [];
+    private readonly TarballFixtureIdentities _identities = new();
 
     public SalvageRetentionSweeperTests()
     {
@@ -258,7 +259,8 @@ public sealed class SalvageRetentionSweeperTests : IDisposable
                 return [];
             },
             _logs.Add,
-            () => now);
+            () => now,
+            readIdentity: _identities.Read);
 
         var sweep = await sweeper.SweepOnceAsync(CancellationToken.None);
 
@@ -286,7 +288,10 @@ public sealed class SalvageRetentionSweeperTests : IDisposable
                 {
                     Write(publishByRename ? "incoming" : name, bytes, Now.AddDays(days));
                     if (publishByRename)
+                    {
                         File.Move(Path.Combine(_salvage, "incoming"), Path.Combine(_salvage, name), overwrite: true);
+                        _identities.Replaced(name);
+                    }
                     replaced = true;
                 }
                 return [];
@@ -373,7 +378,8 @@ public sealed class SalvageRetentionSweeperTests : IDisposable
                 else if (line.StartsWith("salvage-retention deleted kind=tarball entry=AGT-2-", StringComparison.Ordinal))
                     active.Add("AGT-1");
             },
-            () => Now);
+            () => Now,
+            readIdentity: _identities.Read);
 
         var sweep = await sweeper.SweepOnceAsync(CancellationToken.None);
 
@@ -546,7 +552,8 @@ public sealed class SalvageRetentionSweeperTests : IDisposable
             refs,
             activeCardKeys ?? (() => []),
             _logs.Add,
-            () => Now);
+            () => Now,
+            readIdentity: _identities.Read);
 
     private RunnerOptions Options(string mode = SalvageRetentionSweeper.ModeApply, int sweepHours = 6) => new()
     {

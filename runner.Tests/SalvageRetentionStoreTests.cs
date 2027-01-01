@@ -100,6 +100,7 @@ public sealed class SalvageRetentionStoreTests : IDisposable
     [Fact]
     public void Delete_refuses_a_link_and_removes_a_regular_tarball()
     {
+        var identities = new TarballFixtureIdentities();
         var target = Path.Combine(_root, "target.bin");
         File.WriteAllText(target, "keep");
         File.CreateSymbolicLink(Path.Combine(_root, "AGT-1-0200.tgz"), target);
@@ -107,8 +108,8 @@ public sealed class SalvageRetentionStoreTests : IDisposable
 
         Assert.False(SalvageTarballStore.TryDelete(_root, Entry("AGT-1-0200.tgz"), out _));
         Assert.True(File.Exists(target));
-        var entry = Assert.Single(SalvageTarballStore.Inventory(_root).Tarballs);
-        Assert.True(SalvageTarballStore.TryDelete(_root, entry, out var error));
+        var entry = Assert.Single(SalvageTarballStore.Inventory(_root, readIdentity: identities.Read).Tarballs);
+        Assert.True(SalvageTarballStore.TryDelete(_root, entry, out var error, readIdentity: identities.Read));
         Assert.Null(error);
         Assert.False(File.Exists(Path.Combine(_root, "AGT-1-0100.tgz")));
     }
@@ -118,19 +119,24 @@ public sealed class SalvageRetentionStoreTests : IDisposable
     [InlineData("agt-1-20260720-140052.tgz")]
     public void Delete_preserves_a_replacement_published_after_the_last_path_check(string name)
     {
+        var identities = new TarballFixtureIdentities();
         Write(name, 4, FixtureTime);
-        var entry = Assert.Single(SalvageTarballStore.Inventory(_root).Tarballs);
+        var entry = Assert.Single(SalvageTarballStore.Inventory(_root, readIdentity: identities.Read).Tarballs);
         var path = Path.Combine(_root, name);
         var incoming = Path.Combine(_root, "incoming");
         File.WriteAllText(incoming, "keep");
-        Assert.Single(SalvageTarballStore.Inventory(_root).Tarballs);
         File.SetLastWriteTimeUtc(incoming, FixtureTime);
 
         var removed = SalvageTarballStore.TryDelete(_root, entry, out var error,
-            beforeClaim: () => File.Move(incoming, path, overwrite: true));
+            beforeClaim: () =>
+            {
+                File.Move(incoming, path, overwrite: true);
+                identities.Replaced(name);
+            },
+            readIdentity: identities.Read);
 
         Assert.False(removed);
-        Assert.NotNull(error);
+        Assert.Equal("tarball changed since inventory", error);
         Assert.Equal("keep", File.ReadAllText(path));
         Assert.Single(Directory.EnumerateFileSystemEntries(_root));
     }
@@ -264,4 +270,29 @@ public sealed class SalvageRetentionStoreTests : IDisposable
             updated ?? FixtureTime.AddDays(-30),
             ArchiveState: archiveState,
             ArchivedAt: archivedAt);
+}
+
+// Some Linux test volumes omit STATX_BTIME. On those volumes model a file ID
+// that survives a claim rename and changes when the fixture publishes a replacement.
+internal sealed class TarballFixtureIdentities
+{
+    private readonly Dictionary<string, ulong> _ids = new();
+    private ulong _nextId;
+
+    public void Replaced(string name) => _ids[name] = ++_nextId;
+
+    public SalvageTarballIdentity? Read(string path, out bool missingBirthTime)
+    {
+        var identity = SalvageTarballIdentity.Read(path, out missingBirthTime);
+        if (!missingBirthTime) return identity;
+
+        missingBirthTime = false;
+        var name = Path.GetFileName(path);
+        if (!_ids.TryGetValue(name, out var id))
+        {
+            id = ++_nextId;
+            _ids.Add(name, id);
+        }
+        return new SalvageTarballIdentity(Device: 1, FileId: id, BirthTime: 123);
+    }
 }
