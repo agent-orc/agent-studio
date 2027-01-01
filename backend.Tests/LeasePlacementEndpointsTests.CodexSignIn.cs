@@ -3,6 +3,7 @@ extern alias Runner;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using AgentStudio.Cli;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Runner;
 using AgentStudio.RunnerProtocol;
 using AgentStudio.Shared;
@@ -201,6 +202,105 @@ public sealed partial class LeasePlacementEndpointsTests
         Assert.Equal((CliTypes.Claude, ModelIds.ClaudeOpus56), (current.CliType, current.Model));
         Assert.Null(current.PendingIntent);
         Assert.NotNull(QuotaFallbackMarker.TryRead(current.FolderPath));
+    }
+
+    private void SeedQuotaFallback()
+    {
+        SeedReviewedRound(CliTypes.Claude, ModelIds.ClaudeOpus56);
+        var folder = Path.Combine(_watchPath, TaskStates.HumanReview, "LP-ROUND");
+        PatchCard(folder, card =>
+        {
+            card["cliType"] = CliTypes.Codex;
+            card["agent"] = CliTypes.Codex;
+            card["model"] = ModelIds.Gpt62Sol;
+            card["thinkingLevel"] = "high";
+            card["pinMode"] = "preference";
+        });
+        var previous = new SessionEvent
+        {
+            RunAttemptId = "run_earlier", Kind = "start", Cli = "remote-runner", ExecutionCli = CliTypes.Claude,
+            Model = ModelIds.ClaudeOpus56, ThinkingLevel = "medium", CapturedSessionId = "fixture-session",
+            RouteChange = "claude / " + ModelIds.ClaudeOpus56 + " / medium. The previous provider reached its quota.",
+            Result = "done",
+        };
+        var path = TaskPaths.SessionEventsLog(folder);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(previous,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)) + "\n");
+    }
+
+    [Fact]
+    public async Task Review_follow_up_returns_to_Codex_after_a_Claude_quota_fallback()
+    {
+        SeedQuotaFallback();
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await PrepareSignInHostAsync(client, http, factory);
+        await AdvertiseRoundHostAsync(http, client, "ok");
+        await ContinueReviewedRoundAsync(factory, http, null, null);
+        var claim = await ClaimWithSuccessfulPreflightAsync(client, Claim("review-return"));
+
+        Assert.Equal("LP-ROUND", KeyOf(claim));
+        Assert.Equal((CliTypes.Codex, ModelIds.Gpt62Sol, "high"),
+            (claim.RunSpec!.CliType, claim.RunSpec.Model, claim.RunSpec.ThinkingLevel));
+        Assert.Null(claim.PreviousSession);
+        Assert.Equal("card-route-available", claim.FreshRunReason);
+        var run = LatestRun("LP-ROUND");
+        Assert.Contains("codex / " + ModelIds.Gpt62Sol + " / high", run.RouteChange);
+        Assert.Contains("Started a fresh session", run.RouteChange);
+        var replay = await client.ClaimAsync(Claim("review-return"), CancellationToken.None);
+        Assert.Equal(claim.Lease!.AttemptId, replay.Lease!.AttemptId);
+        Assert.Equal(claim.FreshRunReason, replay.FreshRunReason);
+        Assert.Null(replay.PreviousSession);
+    }
+
+    [Fact]
+    public async Task Busy_Codex_continues_the_Claude_substitute_session()
+    {
+        SeedQuotaFallback();
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await PrepareSignInHostAsync(client, http, factory);
+        await AdvertiseRoundHostAsync(http, client, "busy");
+        await ContinueReviewedRoundAsync(factory, http, null, null);
+        var claim = await ClaimWithSuccessfulPreflightAsync(client, Claim("review-busy"));
+
+        Assert.Equal("LP-ROUND", KeyOf(claim));
+        Assert.Equal(CliTypes.Claude, claim.RunSpec!.CliType);
+        Assert.Equal("fixture-session", claim.PreviousSession?.CapturedSessionId);
+        Assert.Null(claim.FreshRunReason);
+    }
+
+    [Fact]
+    public void Quota_hold_keeps_the_substitute_until_the_card_route_passes_admission()
+    {
+        SeedQuotaFallback();
+        using var factory = BuildFactory();
+        var services = factory.Services;
+        var card = services.GetRequiredService<TaskScannerService>().FindJob("LP-ROUND", _watchPath)!;
+        var service = services.GetRequiredService<IModelSelectionService>();
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        var coding = CodingSelectionCalls.For(card, ProjectName, 0, now, null, preview: true);
+        QuotaAdmissionPlan Select(int used) => service.Select(coding with
+        {
+            SnapshotOverride = cli => new QuotaSnapshot
+            {
+                CliType = cli!, FetchedAt = now,
+                Windows = [new QuotaWindow { Label = "Weekly", UsedPct = cli == CliTypes.Codex ? used : 10,
+                    ResetAt = now.AddDays(1) }],
+            },
+        }).Admission;
+
+        var held = Select(100);
+        Assert.True(held.ShouldLaunch, held.Reason);
+        Assert.Equal(CliTypes.Claude, held.CliType);
+        Assert.True(held.ContinuesSession);
+        var recovered = Select(10);
+        Assert.Equal(CliTypes.Codex, recovered.CliType);
+        Assert.True(recovered.ReturnedToCardRoute);
+        Assert.False(recovered.ContinuesSession);
     }
 
     private void SeedReviewedRound(string cli, string model)
