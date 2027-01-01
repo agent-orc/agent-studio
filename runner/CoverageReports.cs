@@ -112,17 +112,27 @@ internal sealed class CoverageReports
                 var counts = summary?.Split('(', ')').ElementAtOrDefault(1)?.Split('/');
                 var total = counts is { Length: 2 } ? int.Parse(counts[1], CultureInfo.InvariantCulture) : conditions.Count;
                 if (total is < 0 or > 10000) throw new FormatException("Invalid branch count.");
-                if (conditions.Count > 0 && total % conditions.Count == 0)
+                var covered = counts is { Length: 2 } ? int.Parse(counts[0], CultureInfo.InvariantCulture) : (int?)null;
+                var width = conditions.Count == 0 ? 0 : total / conditions.Count;
+                var outcomes = new List<(string Key, int Covered)>();
+                foreach (var condition in conditions)
                 {
-                    foreach (var condition in conditions)
-                    {
-                        var percent = double.Parse(((string)condition.Attribute("coverage")!).TrimEnd('%'), CultureInfo.InvariantCulture);
-                        var width = total / conditions.Count;
-                        SetBranches($"{number}:{condition.Attribute("number")?.Value}", width, (int)Math.Round(width * percent / 100));
-                    }
+                    var coverage = condition.Attribute("coverage")?.Value ?? throw new FormatException("Missing condition coverage.");
+                    var percent = double.Parse(coverage.TrimEnd('%'), CultureInfo.InvariantCulture);
+                    outcomes.Add(($"{number}:{condition.Attribute("number")?.Value}", (int)Math.Round(width * percent / 100)));
                 }
-                else if (counts is { Length: 2 })
-                    SetBranches(number.ToString(CultureInfo.InvariantCulture), total, int.Parse(counts[0], CultureInfo.InvariantCulture));
+
+                // A jump and a switch can have different widths. Use the same line key across suites
+                // even when one suite's rounded percentages happen to match the fraction.
+                if (covered is int reported && (total != 2 * conditions.Count || outcomes.Sum(o => o.Covered) != reported))
+                {
+                    SetBranches(number.ToString(CultureInfo.InvariantCulture), total, reported);
+                }
+                else
+                {
+                    foreach (var outcome in outcomes)
+                        SetBranches(outcome.Key, width, outcome.Covered);
+                }
             }
 
             void SetBranches(string key, int total, int covered)

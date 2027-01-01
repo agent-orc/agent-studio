@@ -536,6 +536,61 @@ public sealed class CoverageRunTests : IDisposable
         Assert.Null(reports.Counts("app/Other.cs", null));
     }
 
+    [Fact]
+    public void Cobertura_preserves_the_line_fraction_for_a_jump_and_a_switch()
+    {
+        var reports = new CoverageReports(["Widget.cs"]);
+        var path = Path.Combine(_root, "mixed.cobertura.xml");
+        File.WriteAllText(path, """
+            <coverage><class filename="Widget.cs"><lines>
+              <line number="1" hits="1" condition-coverage="50% (3/6)">
+                <conditions>
+                  <condition number="0" type="jump" coverage="50%"/>
+                  <condition number="1" type="switch" coverage="50%"/>
+                </conditions>
+              </line>
+            </lines></class></coverage>
+            """);
+
+        Assert.True(reports.Add(path));
+        Assert.Equal(new CoverageCount(3, 6), reports.Counts("Widget.cs", null)!.Branches);
+
+        // A second suite covers every outcome on the same line.
+        File.WriteAllText(path, File.ReadAllText(path).Replace("50%", "100%").Replace("(3/6)", "(6/6)"));
+        Assert.True(reports.Add(path));
+        Assert.Equal(new CoverageCount(6, 6), reports.Counts("Widget.cs", null)!.Branches);
+    }
+
+    [Fact]
+    public async Task Missing_condition_coverage_marks_only_the_malformed_suite_incomplete()
+    {
+        var (checkout, _) = await CreateCheckoutAsync();
+        var commit = (await Git(checkout, "rev-parse", "HEAD")).Trim();
+        var malformed = Path.Combine(_root, "malformed.cobertura.xml");
+        File.WriteAllText(malformed, """
+            <coverage><class filename="Existing.cs"><lines>
+              <line number="1" hits="1"/>
+              <line number="2" hits="1" condition-coverage="50% (1/2)">
+                <conditions><condition number="0"/></conditions>
+              </line>
+            </lines></class></coverage>
+            """);
+        var valid = Path.Combine(_root, "valid.cobertura.xml");
+        File.WriteAllText(valid, """
+            <coverage><class filename="Existing.cs"><lines><line number="1" hits="0"/></lines></class></coverage>
+            """);
+        using var studio = new RecordingStudio();
+        using var http = studio.Client();
+        var publisher = new CoveragePublication(http, "demo", checkout, TextWriter.Null);
+        await publisher.PublishAsync(commit, new SteppingClock().GetUtcNow(),
+            [new("bad", CoverageRunPlanner.SuiteKind, 0, 1, false), new("good", CoverageRunPlanner.SuiteKind, 0, 1, false)],
+            new Dictionary<string, string[]> { ["bad"] = [malformed], ["good"] = [valid] }, default);
+
+        var upload = Assert.Single(studio.Uploads);
+        Assert.Equal(["bad"], upload.IncompleteSuites);
+        Assert.Equal(new CoverageCount(0, 1), upload.Files.Single(f => f.Path == "Existing.cs").Counts!.Lines);
+    }
+
     private sealed class RecordingStudio : HttpMessageHandler
     {
         public List<CoverageUpload> Uploads { get; } = [];
