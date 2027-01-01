@@ -135,6 +135,7 @@ public sealed partial class RemoteTaskRunnerRestartTests : IDisposable
         var work = Path.Combine(_root, "runner-work");
         var state = Path.Combine(_root, "state");
         var stub = CarStubCli.Write(state, """
+            cat >/dev/null
             printf '%s\n' "$@" >> "$JOB_RESULTS_DIR/extension-arguments.txt"
             printf '%s\n' '[[TASK_DONE]]'
             """);
@@ -162,7 +163,7 @@ public sealed partial class RemoteTaskRunnerRestartTests : IDisposable
         slot = store.Save(slot with
         {
             BaseSha = workspace.BaseSha,
-            RunSpec = new(CliType: cli, ContextMode: "shared", SkillSelection: selection),
+            RunSpec = new(CliType: cli, ContextMode: "shared", SkillSelection: selection, RunTimeoutSeconds: 50),
             Phase = "running",
         });
         var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);

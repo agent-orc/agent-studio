@@ -156,6 +156,56 @@ public static partial class ReviewToolStepDependencies
                _ => false,
            };
 
+    /// <summary>
+    /// Outputs required in a fresh checkout. Resolve honors explicit independence
+    /// and falls back to serial order for old or invalid dependency marks.
+    /// </summary>
+    public static IReadOnlyList<ReviewCommandDto> PrerequisiteBuilds(ReviewPlanDto? plan, string stepId)
+        => plan?.Commands.FirstOrDefault(command => command.StepId == stepId) is { } test
+            ? PrerequisiteBuilds(plan, test) : [];
+
+    public static IReadOnlyList<ReviewCommandDto> PrerequisiteBuilds(ReviewPlanDto plan, ReviewCommandDto test)
+    {
+        if (!IsTool(test)) return [];
+        var noBuild = RequiresExternalBuild(test);
+        var isTest = test.VerifyKind is { } kind
+            ? kind == nameof(ProjectStageKind.Test)
+            : noBuild || test.Aspect == "test" || test.Aspect == "build-tests"
+                && test.CompareToBaseline && !ReviewBaselineModes.IsExitStatus(test.BaselineMode);
+        if (!isTest) return [];
+
+        var (executable, arguments) = Invocation(test);
+        if (!noBuild && executable == "dotnet" && arguments.FirstOrDefault() == "test") return [];
+
+        var dependencies = Resolve(plan.Commands);
+        if (!dependencies.TryGetValue(test.StepId, out var earlier)) return [];
+        var needed = earlier.ToHashSet(StringComparer.Ordinal);
+        var builds = new List<ReviewCommandDto>();
+        // Walk backwards so a marked build can itself require an earlier build.
+        foreach (var command in plan.Commands.Reverse())
+        {
+            if (!needed.Contains(command.StepId) || !IsTool(command) || !IsBuild(command)) continue;
+            builds.Add(command);
+            needed.UnionWith(dependencies[command.StepId]);
+        }
+        builds.Reverse();
+        return builds;
+    }
+
+    public static bool RequiresExternalBuild(ReviewCommandDto command)
+        => command.Arguments.Any(argument => argument.Contains("--no-build", StringComparison.Ordinal));
+
+    // Before VerifyKind, the planner encoded the distinction in the comparison
+    // mode. Uncompared legacy steps used the literal dotnet build invocation.
+    private static bool IsBuild(ReviewCommandDto command)
+        => command.VerifyKind is { } kind ? kind == nameof(ProjectStageKind.Build)
+            : command.Aspect == "build"
+              || command.Aspect == "build-tests" && command.CompareToBaseline
+                 && ReviewBaselineModes.IsExitStatus(command.BaselineMode)
+              || Path.GetFileName(command.FileName) is "dotnet" or "sh" or "bash" or "dash"
+                 && command.Arguments.Any(argument => argument.Contains("dotnet build", StringComparison.Ordinal)
+                     || argument == "build");
+
     private static bool IsTool(ReviewCommandDto command) => !ReviewCommandKinds.IsAgent(command.ExecutionKind);
 
     // Classify only a whole, literal invocation. Operators or expansions

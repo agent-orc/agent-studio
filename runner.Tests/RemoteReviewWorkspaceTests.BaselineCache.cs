@@ -24,6 +24,78 @@ namespace AgentRunner.Tests;
 /// </summary>
 public sealed partial class RemoteReviewWorkspaceBaselineCacheTests : RemoteReviewWorkspaceTests
 {
+    [Fact]
+    public async Task Second_clean_repeat_blocked_by_a_shared_build_reports_the_failed_build()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var (_, sha) = await SeedSubjectBranchAsync();
+        var marker = Path.Combine(_root, "first-clean-build");
+        var build = new ReviewCommandDto("compile", "build-tests", PosixShell.RequirePath(),
+            ["-c", $"case \"$PWD\" in */clean-repeat-*) " +
+                $"if [ -f '{marker}' ]; then echo 'compile failed' >&2; exit 3; fi; touch '{marker}';; esac"],
+            CompareToBaseline: true, BaselineMode: ReviewBaselineModes.ExitStatus) { VerifyKind = "Build" };
+        ReviewCommandDto Suite(string id) => BaselineCommand(
+            $"if grep -q subject product.txt; then echo '  Failed Product.{id} [1 ms]'; exit 1; fi") with
+            { StepId = id, VerifyKind = "Test" };
+        var workspace = Workspace("attempt-shared-build", sha, [build, Suite("First"), Suite("Second")], 26658,
+            resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main").Workspace;
+        await workspace.PrepareAsync(null!, default);
+
+        var report = Report(await workspace.ExecutePlanAsync(default), workspace);
+
+        Assert.Contains(report.Commands, item => item is { WorkspaceRole: "clean-repeat", StepId: "First", ExitCode: 1 });
+        Assert.DoesNotContain(report.Commands, item => item is { WorkspaceRole: "clean-repeat", StepId: "Second" });
+        var failed = Assert.Single(report.Commands, item => item is
+            { Phase: "clean-repeat", WorkspaceRole: "clean-repeat", StepId: "compile" });
+        Assert.Equal(3, failed.ExitCode);
+        var stderr = Assert.Single(report.Artifacts, item => item.Name == "clean-repeat.compile.stderr.log");
+        Assert.Equal(failed.StderrSha256, stderr.Sha256);
+        Assert.Contains("compile failed", await File.ReadAllTextAsync(Path.Combine(workspace.ArtifactPath, stderr.Name)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Merge_base_rebuilds_local_outputs_before_a_non_dotnet_suite(bool brokenBuild)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var (_, sha) = await SeedSubjectBranchAsync();
+        var compile = new ReviewCommandDto("compile", "build-tests", PosixShell.RequirePath(),
+            ["-c", "touch intermediate"], CompareToBaseline: true, BaselineMode: ReviewBaselineModes.ExitStatus)
+            { VerifyKind = "Build" };
+        var bundle = compile with
+        {
+            StepId = "bundle",
+            Arguments = ["-c", (brokenBuild ? "grep -q subject product.txt || exit 3; " : "")
+                + "test -f intermediate && touch dist"],
+        };
+        var test = new ReviewCommandDto("suite", "build-tests", PosixShell.RequirePath(),
+            ["-c", "test -f dist || exit 2; rm dist intermediate; " +
+                "if grep -q subject product.txt; then echo '  Failed Product.Cart [1 ms]'; exit 1; fi; " +
+                "echo 'Passed! - Failed: 0, Passed: 1, Skipped: 0, Total: 1'"],
+            CompareToBaseline: true) { VerifyKind = "Test" };
+        var workspace = Workspace("attempt-bundle", sha, [compile, bundle, test], 26650,
+            resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main").Workspace;
+        await workspace.PrepareAsync(null!, default);
+
+        if (brokenBuild)
+        {
+            var failure = await Assert.ThrowsAsync<ReviewInfrastructureException>(() => workspace.ExecutePlanAsync(default));
+            Assert.Equal("BaselineUnavailable", failure.Classification);
+            Assert.Contains("baseline build 'bundle'", failure.Message, StringComparison.Ordinal);
+            Assert.Contains(failure.Evidence!.Commands, item => item.StepId == "bundle"
+                && item.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal) && item.ExitCode == 3);
+            Assert.DoesNotContain(failure.Evidence!.Commands, item => item.StepId == "suite"
+                && item.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal));
+            return;
+        }
+
+        var evidence = await workspace.ExecutePlanAsync(default);
+        var baseline = evidence.Commands.Where(item => item.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal));
+        Assert.Equal(["compile", "bundle", "suite"], baseline.Select(item => item.StepId));
+        Assert.All(baseline, item => Assert.Equal(0, item.ExitCode));
+    }
+
     /// <summary>
     /// AGT-5326: a review on runner-01 held nine baseline checkouts of 3 GB
     /// each. Each step's baseline records how many checkouts exist while it

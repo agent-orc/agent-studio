@@ -60,6 +60,30 @@ public sealed class ReviewToolStepDependenciesTests
            $"{project} --no-build --filter \"{filter}\"";
 
     [Theory]
+    [InlineData("verify-5", "verify-1", "verify-2")]
+    [InlineData("verify-8", "verify-3")]
+    public void Studio_replays_only_the_builds_of_the_pending_suite(string stepId, params string[] expected)
+    {
+        var tools = RepositoryPlan().Where(command => !ReviewCommandKinds.IsAgent(command.ExecutionKind))
+            .Select(command => command with
+            {
+                VerifyKind = command.StepId switch
+                {
+                    "verify-1" or "verify-2" or "verify-3" => "Build",
+                    "verify-4" => "Lint",
+                    _ => "Test",
+                },
+            }).ToArray();
+        var plan = new ReviewPlanDto(ReviewToolStepDependencies.Mark(tools, Scripts.GetValueOrDefault), ["build-tests"]);
+        var hits = tools.Where(command => command.StepId != stepId)
+            .Select(command => command.StepId).ToArray();
+
+        var kept = ReviewVerifyReceiptReuse.WithoutBuildsOfExecutedTests(plan.Commands, plan, hits);
+        Assert.Equal(expected, hits.Except(kept));
+        Assert.Equal(expected, ReviewToolStepDependencies.PrerequisiteBuilds(plan, stepId).Select(build => build.StepId));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void Repository_plan_runs_frontend_and_lint_beside_the_dotnet_build_and_tests_after_it(bool legacy)

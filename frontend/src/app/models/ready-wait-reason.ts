@@ -126,6 +126,7 @@ export const CLAUDE_CAP_HEADLINE = 'Waiting for a free Claude slot';
 
 /** AGT-5481: no connected host has a free, valid Codex sign-in for the card. */
 export const SIGN_IN_WAIT_HEADLINE = 'Waiting for a free place on a Codex sign-in';
+export const QUOTA_RESET_HEADLINE = 'Waiting for quota reset';
 
 const KIND_ORDER: Record<ReadyWaitKind, number> = { hold: 0, runner: 1, queued: 2 };
 

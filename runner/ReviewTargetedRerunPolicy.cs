@@ -103,12 +103,6 @@ internal static partial class ReviewTargetedRerunPolicy
             : string.Join('|', classes.Select(name => $"FullyQualifiedName~{name}."));
     }
 
-    internal static ReviewCommandDto? PrecedingBuild(ReviewPlanDto plan, ReviewCommandDto test)
-        => plan.Commands.TakeWhile(command => command.StepId != test.StepId)
-            .LastOrDefault(command => Path.GetFileName(command.FileName) is "dotnet" or "sh" or "bash" or "dash"
-                && command.Arguments.Any(argument => argument.Contains("dotnet build", StringComparison.Ordinal)
-                    || argument == "build"));
-
     internal static string? PassedTestName(string line)
         => PassedTest().Match(TestConsoleOutput.StripAnsi(line)) is { Success: true } match ? match.Groups["name"].Value : null;
 

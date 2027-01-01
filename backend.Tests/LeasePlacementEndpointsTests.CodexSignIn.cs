@@ -369,6 +369,10 @@ public sealed partial class LeasePlacementEndpointsTests
         await PrepareSignInHostAsync(client, http, factory);
         await AdvertiseSignInsAsync(http, client, RunnerId, "ok");
 
+        // The legacy registration has no central limit capability. Its single free place still admits a card.
+        var view = await http.GetFromJsonAsync<CodexRunsPerSignInResponse>(CodexRunsPerSignInEndpoints.Path);
+        Assert.Equal("not-updated", Assert.Single(view!.Hosts).State);
+
         // Both claims read the same capability report, which calls the entry free.
         Assert.Equal("LP-X-1", KeyOf(await ClaimWithSuccessfulPreflightAsync(client, Claim("x1"))));
         Assert.Equal("LP-C-3", KeyOf(await client.ClaimAsync(Claim("c3"), CancellationToken.None)));

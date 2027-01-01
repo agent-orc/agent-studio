@@ -261,10 +261,11 @@ public sealed partial class TaskServerStore
         CancellationToken ct,
         Action<SelectionResult>? onRouteWait = null,
         Action<SelectionResult>? onRouteSelected = null,
-        bool requirePrimaryProvider = false)
+        bool requirePrimaryProvider = false, Action<EffectiveClaimRoute>? onEffectiveRoute = null)
     {
-        var (provider, model, isPrimary, thinking, fixedRoute, cleanContext, usesSavedCli) = await ReadEffectiveModelRouteAsync(
-            connection, transaction, taskId, runnerId, ct);
+        var effective = await ReadEffectiveModelRouteAsync(connection, transaction, taskId, runnerId, ct);
+        var (provider, model, isPrimary, thinking, fixedRoute, cleanContext, usesSavedCli) = effective;
+        onEffectiveRoute?.Invoke(effective);
         var selected = await SelectTaskRouteAsync(connection, transaction, taskId, runnerId, provider, model,
             thinking, ct, fixedRoute: fixedRoute);
         if (selected is { ShouldLaunch: false })
@@ -367,7 +368,10 @@ public sealed partial class TaskServerStore
     /// fallback, then the card's primary fields.
     /// </summary>
     private sealed record EffectiveClaimRoute(string Provider, string? Model, bool IsPrimary,
-        string? Thinking, bool FixedRoute, bool CleanContext, bool UsesSavedCli = false);
+        string? Thinking, bool FixedRoute, bool CleanContext, bool UsesSavedCli = false)
+    {
+        public required SessionRouteOrigin Origin { get; init; }
+    }
 
     private async Task<EffectiveClaimRoute> ReadEffectiveModelRouteAsync(
         SqliteConnection connection,
@@ -378,8 +382,9 @@ public sealed partial class TaskServerStore
     {
         string? savedCli;
         string? primaryModel;
+        string? primaryThinking;
         await using (var command = Command(connection, """
-            SELECT NULLIF(lower(trim(cli_type)), ''), NULLIF(trim(model), '')
+            SELECT NULLIF(lower(trim(cli_type)), ''), NULLIF(trim(model), ''), thinking_level
               FROM task_studio_fields WHERE task_id = $task;
             """, transaction, ("$task", taskId)))
         await using (var reader = await command.ExecuteReaderAsync(ct))
@@ -387,6 +392,7 @@ public sealed partial class TaskServerStore
             var found = await reader.ReadAsync(ct);
             savedCli = found && !reader.IsDBNull(0) ? reader.GetString(0) : null;
             primaryModel = found && !reader.IsDBNull(1) ? reader.GetString(1) : null;
+            primaryThinking = found && !reader.IsDBNull(2) ? reader.GetString(2) : null;
         }
         var primaryCli = savedCli ?? "claude";
         var delta = await ReadUnclaimedMechanicalDeltaAsync(connection, transaction, taskId, ct);
@@ -396,11 +402,13 @@ public sealed partial class TaskServerStore
         var fallback = mechanical is null && intent?.Receipt.ExplicitSelection != true
             ? await ReadProviderFallbackForClaimAsync(connection, transaction, taskId, runnerId, ct) : null;
         var route = ModelSelectionPlanner.ClaimRoute(mechanical, intent, fallback?.Fallback);
-        if (!route.HasRoute) return new(primaryCli, primaryModel, true, null, false, false, savedCli is not null);
+        var origin = new SessionRouteOrigin(new(primaryCli, primaryModel, primaryThinking), fallback?.Fallback is not null);
+        if (!route.HasRoute)
+            return new(primaryCli, primaryModel, true, null, false, false, savedCli is not null) { Origin = origin };
         var provider = string.IsNullOrWhiteSpace(route.CliType) ? primaryCli : route.CliType.Trim().ToLowerInvariant();
         return new(provider, route.Model, provider == primaryCli
             && string.Equals(route.Model, primaryModel, StringComparison.OrdinalIgnoreCase),
-            route.ThinkingLevel, true, route.CleanContext);
+            route.ThinkingLevel, true, route.CleanContext) { Origin = origin };
     }
 
     /// <summary>

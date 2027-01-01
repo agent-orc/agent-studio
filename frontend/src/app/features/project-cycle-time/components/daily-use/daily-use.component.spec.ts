@@ -3,6 +3,8 @@ import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
+import dailyResponse from '../../../../../../../testdata/daily-use.json';
+import type { DailyHost } from '../../models/daily-use.model';
 import { DailyUseComponent } from './daily-use.component';
 
 describe('DailyUseComponent', () => {
@@ -20,6 +22,24 @@ describe('DailyUseComponent', () => {
     fixture.detectChanges();
     return { fixture, http, root };
   }
+
+  it('renders the response executed by DailyUseEndpoint through the report model', () => {
+    const { fixture, http, root } = setup();
+    http.expectOne('/api/cycle-time/run-time/daily-use?period=30d').flush(dailyResponse);
+    fixture.detectChanges();
+    const host: DailyHost = dailyResponse.days[0].host;
+    expect(fixture.componentInstance.report()?.days[0].host).toEqual(host);
+    expect(root.querySelector('[data-testid="daily-reading"]')?.textContent).toContain('0.08 h covered');
+    root.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click();
+    fixture.detectChanges();
+    const cells = root.querySelectorAll('tbody tr[aria-current="date"] td');
+    expect(Array.from(cells, cell => cell.textContent?.trim())).toEqual([
+      expect.stringMatching(/0\.08 h$/), expect.stringMatching(/22% \/ 22% \/ 22%$/),
+      expect.stringMatching(/8\.0 GiB \/ 8\.0 GiB$/), expect.stringMatching(/4$/), expect.stringMatching(/1 \/ 1$/),
+    ]);
+    expect(root.textContent).toContain('2 / 2 / 2');
+    http.verify();
+  });
 
   it('leaves days empty, shows coverage and sampled runs, and replaces the period', () => {
     const { fixture, http, root } = setup();

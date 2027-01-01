@@ -939,6 +939,7 @@ internal static class RunnerCapabilityProbe
                 log?.Invoke("CLI version probe failed to start.");
                 return null;
             }
+            var elapsed = Stopwatch.StartNew();
             Task<string> stdout;
             Task<string>? stderr = null;
             if (firstStdoutLineOnly)
@@ -955,7 +956,6 @@ internal static class RunnerCapabilityProbe
                 stdout = process.StandardOutput.ReadToEndAsync();
                 stderr = process.StandardError.ReadToEndAsync();
             }
-            var elapsed = Stopwatch.StartNew();
             if (!process.WaitForExit(timeoutMilliseconds))
             {
                 try { process.Kill(entireProcessTree: true); } catch { }

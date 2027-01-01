@@ -1771,26 +1771,19 @@ public sealed partial class TaskServerStore
             if (string.IsNullOrWhiteSpace(failed.BaselineSha) || failed.BaselineExitCode is null)
                 return ("ReviewInfra", "BaselineEvidenceMissing");
             var clean = ReviewRepeatFilterPolicy.DecidingRepeat(failed, request.Commands);
-            var precedingBuild = failed.Arguments.Any(argument =>
-                    argument.Contains("--no-build", StringComparison.Ordinal))
-                ? subject.Plan.Commands.TakeWhile(step => step.StepId != failed.StepId)
-                    .LastOrDefault(step => Path.GetFileName(step.FileName) is "dotnet" or "sh" or "bash" or "dash"
-                        && step.Arguments.Any(argument => argument.Contains("dotnet build", StringComparison.Ordinal)
-                            || argument == "build"))
-                : null;
+            var prerequisites = ReviewToolStepDependencies.PrerequisiteBuilds(subject.Plan, failed.StepId);
             if (clean is null && failed.Diagnosis.Classification == IntegrationBranchDefectOutcome
-                && failed.BaselineExitCode is > 0 && precedingBuild is not null
-                && request.Commands.Any(command => command.StepId == precedingBuild.StepId
+                && failed.BaselineExitCode is > 0 && prerequisites.Count > 0
+                && request.Commands.Any(command => prerequisites.Any(build => build.StepId == command.StepId)
                     && command.Phase == "verification"
                     && command.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal)
                     && command.BaselineSha == failed.BaselineSha
                     && command.ExitCode is > 0))
                 continue;
-            if (clean is null && failed.Arguments.Any(argument =>
-                    argument.Contains("--no-build", StringComparison.Ordinal)))
+            if (clean is null && prerequisites.Count > 0)
             {
                 clean = request.Commands.FirstOrDefault(command =>
-                    command.StepId == precedingBuild?.StepId
+                    prerequisites.Any(build => build.StepId == command.StepId)
                     && command.Phase == "clean-repeat"
                     && command.WorkspaceRole == "clean-repeat"
                     && command.ExitCode is > 0);

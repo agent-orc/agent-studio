@@ -11,7 +11,8 @@ internal sealed record HostSignInLease(
 
 /// <summary>The Codex sign-ins one connected coding runner last reported.</summary>
 internal sealed record CodexSignInReport(
-    string RunnerId, string RunnerName, string HostId, DateTime ReportedAt, IReadOnlyList<CodexSignInEntry> Entries);
+    string RunnerId, string RunnerName, string HostId, DateTime ReportedAt, IReadOnlyList<CodexSignInEntry> Entries,
+    bool SupportsCentralLimit, int HostSlotsInForce);
 
 /// <summary>
 /// AGT-5481: gathers the facts for <see cref="CodexSignInAdmissionPolicy"/> during

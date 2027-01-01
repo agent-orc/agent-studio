@@ -1,6 +1,8 @@
 import type { RemoteHost } from './remote-host.model';
 
-export function roleSlotTotal(host: RemoteHost): number | null {
+export function roleSlotTotal(host: Pick<RemoteHost,
+  'serviceRole' | 'reviewPlane' | 'roleMaxParallelism' | 'runtimeCapacity' | 'effectiveMaxParallelism'
+  | 'activeTaskCount' | 'availableSlots'>): number | null {
   if (host.serviceRole === 'review'
     && host.reviewPlane?.currentCeiling !== null
     && host.reviewPlane?.currentCeiling !== undefined) {

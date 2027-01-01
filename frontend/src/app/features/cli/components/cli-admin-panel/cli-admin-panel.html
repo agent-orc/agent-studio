@@ -1,3 +1,6 @@
+@if (mode() === 'codex-guide') {
+  <app-codex-guide />
+} @else {
 <div class="cli-admin" data-testid="cli-admin-panel">
   <header class="cli-admin__header">
     <div>
@@ -160,6 +163,11 @@
       <app-claude-parallel-limit />
     </section>
 
+    <section class="cli-admin__section" data-testid="codex-runs" tabindex="-1"
+             [appEvidenceTarget]="evidenceRoute.at('/workspace/settings/guardrails', 'codex-runs')">
+      <app-codex-runs />
+    </section>
+
     @if (mode() === 'quota') {
       <ng-container [ngTemplateOutlet]="forecast" />
     }
@@ -243,3 +251,4 @@
     <app-quota-forecast-panel />
   </section>
 </ng-template>
+}

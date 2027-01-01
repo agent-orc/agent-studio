@@ -411,11 +411,12 @@ public sealed class IntegrationAgentRoundService
         var previous = $"{job.Model ?? "default"}/{job.ThinkingLevel ?? "default"}";
         var lastRun = SessionContinuationLedgerStore.Latest(job.FolderPath);
         var lastRunMatches = lastRun?.AttemptId == subject.RunAttemptId;
-        var model = (lastRunMatches ? lastRun?.Model : null) ?? job.Execution?.Model ?? job.Model;
-        var cli = (lastRunMatches ? lastRun?.Provider : null) ?? job.CliType ?? job.Agent;
-        if (!_mutations.SetIntegrationConflictRoute(job.Id, cli, model, job.WatchPath))
+        var fallback = lastRunMatches && lastRun?.RouteOrigin?.IsFallback == true;
+        var model = fallback ? job.Model : (lastRunMatches ? lastRun?.Model : null) ?? job.Execution?.Model ?? job.Model;
+        var cli = (lastRunMatches && !fallback ? lastRun?.Provider : null) ?? job.CliType ?? job.Agent;
+        if (!fallback && !_mutations.SetIntegrationConflictRoute(job.Id, cli, model, job.WatchPath))
             return Task.FromResult(Failed("The integration conflict route could not be persisted."));
-        var selected = $"{model ?? "default"}/medium";
+        var selected = fallback ? previous : $"{model ?? "default"}/medium";
         SessionContinuationLedgerStore.SaveDelta(job.FolderPath, new AgentStudio.TaskServer.Contracts.MechanicalRoundDelta(
             result.ConflictReport?.IntegrationTipSha ?? result.PreviousIntegrationSha ?? string.Empty,
             subject.ImmutableResultRef ?? subject.ResultRef!,
@@ -466,7 +467,8 @@ public sealed class IntegrationAgentRoundService
                 ["legacyRecoveryRoundsCounted"] = Invariant(budget.LegacyRounds),
                 ["previousRoute"] = previous,
                 ["selectedRoute"] = selected,
-                ["routeReason"] = "same CLI and model as the delivery run; medium reasoning",
+                ["routeReason"] = fallback ? "Retry the card route after a fallback."
+                    : "same CLI and model as the delivery run; medium reasoning",
                 ["cliType"] = cli,
                 ["conflictId"] = conflictId,
                 ["integrationTipSha"] = tip,

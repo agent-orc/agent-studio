@@ -49,6 +49,7 @@ public sealed class RunnerReleaseIdentityWireTests
         var heartbeat = handler.Read<CapabilityAdvertisementRequest>("/api/v1/runners/runner/capabilities");
 
         Assert.NotNull(registration.Release);
+        Assert.Contains("codex-runs-per-sign-in", registration.Capabilities!);
         Assert.NotNull(heartbeat.Release);
         Assert.Equal(CapabilityProtocol.LegacySchemaVersion, heartbeat.SchemaVersion);
         Assert.Null(heartbeat.CredentialHealthVersion);
