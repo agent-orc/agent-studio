@@ -328,6 +328,175 @@ public sealed class RemoteReviewAspectParallelismTests : IDisposable
     }
 
     [Theory]
+    [InlineData("addressed", "Pass")]
+    [InlineData("still-present", "ProductFailure")]
+    public async Task Earlier_defect_in_base_is_checked_at_delivery_even_when_only_feature_changes(
+        string disposition, string outcome)
+    {
+        var prior = Prior(1);
+        var finder = Aspect(1) with
+        {
+            StepId = "aspect-code-quality", Aspect = "code-quality",
+            FindingVerifier = new("claude", "claude-opus-5-5", "medium", true),
+        };
+        var runner = new FakeAspectRunner(_time);
+        runner.Reply = command =>
+        {
+            if (command.StepId == ReviewFindingVerificationPolicy.StepId)
+            {
+                Assert.Contains(prior.Id!, command.Prompt);
+                return new ProcessResult(0, """
+                    REVIEW_FINDING_VERDICT {"id":1,"verdict":"confirmed","evidence":"product.txt:1","reason":"The original reader still drops this header."}
+                    """, "");
+            }
+            Assert.Contains("1: immutable product", command.Prompt);
+            Assert.Contains("feature.txt", command.Prompt);
+            return new ProcessResult(0, Recheck(prior, disposition) + PassMarker, "");
+        };
+        var workspace = await PreparedAsync("prior-in-base", [finder], runner, open: [prior]);
+        var evidence = await workspace.ExecutePlanAsync(default).WaitAsync(Patience);
+        Assert.Equal(outcome, evidence.Outcome);
+        var verdict = Assert.Single(evidence.Verdicts);
+        if (disposition == "addressed")
+            Assert.Equal("addressed", Assert.Single(verdict.FindingRechecks!).Disposition);
+        else
+            Assert.Equal("block", Assert.Single(verdict.FindingVerification!.Findings).Disposition);
+    }
+
+    [Fact]
+    public async Task Omitted_excerpt_cannot_be_closed_with_a_nonexistent_line_even_on_retry()
+    {
+        var open = Enumerable.Range(1, 200).Select(Prior).ToArray();
+        var runner = new FakeAspectRunner(_time);
+        runner.Reply = command =>
+        {
+            var answer = Recheck(open[0], "addressed").Replace("product.txt:1", "product.txt:500");
+            return new ProcessResult(0, answer + PassMarker, "");
+        };
+        var workspace = await PreparedAsync("omitted",
+            [Aspect(1) with { StepId = "aspect-code-quality", Aspect = "code-quality" }], runner, open: open);
+        var evidence = await workspace.ExecutePlanAsync(default).WaitAsync(Patience);
+
+        Assert.Contains(open[0].Id + " product.txt Read [excerpt omitted", runner.Prompts.First());
+        var answers = Assert.Single(evidence.Verdicts).FindingRechecks!;
+        var invalid = Assert.Single(answers, answer => answer.Id == open[0].Id);
+        Assert.Equal("not-rechecked", invalid.Disposition);
+        Assert.Equal("Input limit", invalid.Reason);
+        Assert.Equal(2, runner.Started.Count);
+    }
+
+    [Theory]
+    [InlineData(false, false, 1)]
+    [InlineData(true, false, 1)]
+    [InlineData(true, true, 1)]
+    [InlineData(false, false, 200)]
+    [InlineData(true, false, 200)]
+    public async Task Recurrence_blocks_at_settlement_without_a_verifier(bool retry, bool followUp, int count)
+    {
+        var open = Enumerable.Range(1, count).Select(Prior).ToArray();
+        var prior = open[0];
+        var prompt = CodeQualityReviewPolicy.ProtocolHeading;
+        var marker = PassMarker;
+        if (followUp)
+        {
+            prompt = CodeQualityReviewPolicy.WithPreviousFinding(prompt, "previous",
+                new("code-quality", "block", CodeQualityReviewPolicy.Confirmed, prior.Violation, prior.Evidence, prior.Contract));
+            marker = PassMarker.Replace("status=pass;", "status=pass; classification=quality-rechecked;");
+        }
+        var finder = Aspect(1) with
+        {
+            StepId = "aspect-code-quality", Aspect = "code-quality", Prompt = prompt,
+        };
+        var runner = new FakeAspectRunner(_time);
+        runner.Reply = command =>
+        {
+            var answer = Recheck(prior, "still-present");
+            if (command.StepId != finder.StepId) return new ProcessResult(0, retry ? answer : "", "");
+            return new ProcessResult(0, retry ? marker : answer + marker, "");
+        };
+        var workspace = await PreparedAsync("no-verifier", [finder], runner, open: open);
+        var evidence = await workspace.ExecutePlanAsync(default).WaitAsync(Patience);
+        if (count > 1)
+            Assert.Contains(prior.Id + " product.txt Read [excerpt omitted", runner.Prompts.First());
+        Assert.Equal("ProductFailure", evidence.Outcome);
+        Assert.Equal(retry || count > 1 ? 2 : 1, runner.Started.Count);
+
+        var report = new ReviewReportRequest("executor", "instance", "lease", 1, "report",
+            evidence.Outcome, null, null, evidence.Workspace, workspace.EnvironmentEvidence(),
+            evidence.Commands, evidence.Artifacts, evidence.Verdicts);
+        var normalized = ReviewVerdictCitationPolicy.NormalizeReport(report, ["code-quality"],
+            new ReviewPlanDto([finder], ["code-quality"]), open);
+        var settled = ReviewFindingIdentity.Record(normalized, "task", new(open, []), normalized.Outcome);
+        var recurrence = Assert.Single(settled.FindingRound!.Rechecks, item => item.Disposition == "still-present");
+        Assert.Equal(prior.Id, recurrence.Id);
+        Assert.Equal(count, settled.FindingRound.Rechecks.Count);
+        Assert.Equal(count, settled.FindingRound.OpenFindings.Count);
+    }
+
+    [Fact]
+    public async Task Recheck_questions_repeat_once_only_for_the_two_missing_ids()
+    {
+        var prior = Enumerable.Range(1, 5).Select(Prior).ToArray();
+        var runner = new FakeAspectRunner(_time);
+        runner.Reply = command =>
+        {
+            if (command.StepId == "aspect-code-quality")
+                return new ProcessResult(0, string.Concat(prior.Take(3).Select(item => Recheck(item, "addressed")))
+                    + Recheck(prior[3], "addressed").Replace("product.txt:1", "no location") + PassMarker, "");
+            Assert.DoesNotContain("feature.txt", command.Prompt);
+            Assert.All(prior.Take(3), item => Assert.DoesNotContain(item.Id!, command.Prompt));
+            Assert.All(prior.Skip(3), item => Assert.Contains(item.Id!, command.Prompt));
+            Assert.Contains("immutable product", command.Prompt);
+            return new ProcessResult(0, Recheck(prior[3], "addressed"), "");
+        };
+        var workspace = await PreparedAsync("missing-two",
+            [Aspect(1) with { StepId = "aspect-code-quality", Aspect = "code-quality" }], runner, open: prior);
+        var evidence = await workspace.ExecutePlanAsync(default).WaitAsync(Patience);
+        Assert.Equal(["aspect-code-quality", "aspect-code-quality-recheck"], runner.Started);
+        var answers = Assert.Single(evidence.Verdicts).FindingRechecks!;
+        Assert.Equal(4, answers.Count(item => item.Disposition == "addressed"));
+        Assert.Equal("No model answer", Assert.Single(answers, item => item.Id == prior[4].Id).Reason);
+    }
+
+    [Fact]
+    public async Task Missing_source_and_out_of_range_evidence_never_close_the_old_finding()
+    {
+        var deleted = Prior(1) with { Evidence = "gone.txt:1", Subject = "gone.txt Read" };
+        var current = Prior(2);
+        var runner = new FakeAspectRunner(_time);
+        runner.Reply = command =>
+        {
+            Assert.Contains("File missing", command.Prompt);
+            Assert.Contains(current.Id!, command.Prompt);
+            var records = Recheck(deleted, "addressed").Replace("product.txt:1", "gone.txt:1")
+                + Recheck(current, "addressed").Replace("product.txt:1", "product.txt:500");
+            return new ProcessResult(0, records + PassMarker, "");
+        };
+        var workspace = await PreparedAsync("deleted",
+            [Aspect(1) with { StepId = "aspect-code-quality", Aspect = "code-quality" }], runner, open: [deleted, current]);
+        var receipt = await workspace.ExecutePlanAsync(default).WaitAsync(Patience);
+        var answers = Assert.Single(receipt.Verdicts).FindingRechecks!;
+        Assert.Equal("Pass", receipt.Outcome);
+        Assert.Equal(2, runner.Started.Count);
+        Assert.Equal(["Material missing", "No model answer"], answers.Select(answer => answer.Reason));
+        Assert.All(answers, answer => Assert.Equal("not-rechecked", answer.Disposition));
+    }
+
+    private const string PassMarker = "[[ASPECT_VERDICT: status=pass; summary=Checked the repair.; evidence_checked=product.txt:1; missing=none]]";
+
+    private static ReviewFindingClaim Prior(int index)
+        => new("product.txt Read", "Preserve the header", $"Header {index} is skipped", "product.txt:1")
+        {
+            Id = "rfi_" + index.ToString("x64"),
+        };
+
+    private static string Recheck(ReviewFindingClaim claim, string disposition)
+        => "REVIEW_FINDING_RECHECK " + System.Text.Json.JsonSerializer.Serialize(new
+        {
+            id = claim.Id, disposition, evidence = "product.txt:1 Inspected header handling.",
+        }) + "\n";
+
+    [Theory]
     [InlineData("confirmed", "ProductFailure", "block")]
     [InlineData("unconfirmed", "Pass", "concern")]
     [InlineData("unavailable", "Pass", "concern")]
@@ -725,7 +894,8 @@ public sealed class RemoteReviewAspectParallelismTests : IDisposable
         string attemptId,
         IReadOnlyList<ReviewCommandDto> plan,
         IReviewAgentCommandRunner runner,
-        int aspectParallelism = ReviewAspectFanOut.MaximumParallelism)
+        int aspectParallelism = ReviewAspectFanOut.MaximumParallelism,
+        IReadOnlyList<ReviewFindingClaim>? open = null)
     {
         var sha = await SeedOriginAsync();
         var now = _time.GetUtcNow().UtcDateTime;
@@ -745,7 +915,7 @@ public sealed class RemoteReviewAspectParallelismTests : IDisposable
                 plan,
                 plan.Select(command => command.Aspect).ToArray(),
                 IntegrationRef: "refs/heads/main"),
-            now);
+            now) { OpenFindings = open };
         var lease = new ReviewLeaseDto(
             "lease-" + attemptId,
             attemptId,

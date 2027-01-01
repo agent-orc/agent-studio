@@ -28,6 +28,8 @@
       }
     </sui-setting-group>
   }
+  <!-- Keep drafts and pending saves with the project that opened the topic. -->
+  @for (project of [projectName()]; track project) {
   @switch (section()) {
     @case ('settings') {
       <sui-setting-group heading="Basics" data-testid="project-settings-basics">
@@ -55,8 +57,8 @@
       </p>
     }
     @case ('settings/general') {
-      <app-project-basics-card [projectName]="projectName()" topic="general" [nextStep]="nextStep()" (saved)="reloadBuildProfileGate()" />
-      @if (auth.owner() ? projectId() : null; as id) { <app-team-settings-card [projectName]="projectName()" [projectId]="id" /> }
+      <app-project-basics-card [projectName]="project" topic="general" [nextStep]="nextStep()" (saved)="reloadBuildProfileGate()" />
+      @if (auth.owner() ? projectId() : null; as id) { <app-team-settings-card [projectName]="project" [projectId]="id" /> }
       @if (auth.status()?.profile === 'networked' ? projectId() : null; as id) {
         <sui-setting-group heading="Retention rules" data-testid="project-retention-rules">
           <sui-setting-row [block]="true"><app-retention-rules-table scope="project" [projectId]="id" /></sui-setting-row>
@@ -79,9 +81,9 @@
           }
         </sui-setting-row>
       </sui-setting-group>
-      <app-morning-round-speech-settings [projectName]="projectName()" />
-      <app-daily-update-settings [projectName]="projectName()" />
-      <app-project-detail [projectName]="projectName()" view="settings" settingsTopic="general" />
+      <app-morning-round-speech-settings [projectName]="project" />
+      <app-daily-update-settings [projectName]="project" />
+      <app-project-detail [projectName]="project" view="settings" settingsTopic="general" />
     }
     @case ('settings/repository') {
       <section class="setting-stack" id="project-setup-checkout" aria-label="Checkout and integration branch">
@@ -90,7 +92,7 @@
             <app-project-build-profile-contradiction-notice [contradictions]="gate.contradictions" />
           }
         }
-        <app-project-basics-card [projectName]="projectName()" topic="repository" [nextStep]="nextStep()"
+        <app-project-basics-card [projectName]="project" topic="repository" [nextStep]="nextStep()"
                                  [checkoutFolderMissing]="checkoutFolderMissing()" (saved)="reloadBuildProfileGate()" />
       </section>
       <sui-setting-group heading="GitHub access">
@@ -100,7 +102,7 @@
       </sui-setting-group>
     }
     @case ('settings/agents') {
-      <app-project-basics-card [projectName]="projectName()" topic="agents" [nextStep]="nextStep()" (saved)="reloadBuildProfileGate()" />
+      <app-project-basics-card [projectName]="project" topic="agents" [nextStep]="nextStep()" (saved)="reloadBuildProfileGate()" />
       <sui-setting-group heading="Workspace defaults">
         <sui-setting-row label="Default agent" hint="Used when neither the project nor the task names an agent." data-testid="project-settings-default-agent">
           <app-cli-model-selector
@@ -125,10 +127,10 @@
           </sui-setting-row>
         }
       </sui-setting-group>
-      <app-project-detail [projectName]="projectName()" view="settings" settingsTopic="agents" />
-      <app-voice-conversation-settings [projectName]="projectName()" />
+      <app-project-detail [projectName]="project" view="settings" settingsTopic="agents" />
+      <app-voice-conversation-settings [projectName]="project" />
       <section data-testid="studio-cli-permission-modes" aria-label="CLI permission modes">
-        <app-project-detail [projectName]="projectName()" view="cli" />
+        <app-project-detail [projectName]="project" view="cli" />
       </section>
     }
     @case ('settings/execution') {
@@ -138,12 +140,12 @@
         }
       }
       <section id="project-setup-verify" aria-label="Detected stack and verify commands">
-        <app-project-execution-definition [projectName]="projectName()" [detectOnOpen]="!!buildProfileGate() && buildProfileGate()?.verifyDefinition?.state !== 'checkout-missing'" />
+        <app-project-execution-definition [projectName]="project" [detectOnOpen]="!!buildProfileGate() && buildProfileGate()?.verifyDefinition?.state !== 'checkout-missing'" />
       </section>
       <section id="project-setup-execution" aria-label="Execution host and pickup mode">
-        <app-execution-assignment-card [projectName]="projectName()" [nextStep]="nextStep()" (saved)="reloadBuildProfileGate()" />
+        <app-execution-assignment-card [projectName]="project" [nextStep]="nextStep()" (saved)="reloadBuildProfileGate()" />
       </section>
-      <app-parallel-execution-card [projectName]="projectName()" />
+      <app-parallel-execution-card [projectName]="project" />
       <sui-setting-group heading="Usage limits">
         <sui-setting-row label="Usage caps" hint="Automatic pickup stops when the usage of a CLI crosses its cap." data-testid="project-settings-usage-caps">
           @if (capRows().length > 0) {
@@ -183,25 +185,26 @@
         </sui-setting-row>
       </sui-setting-group>
       @if (workspaceId() && projectId()) { @defer { <app-workspace-quota [workspaceId]="workspaceId()!" [projectId]="projectId()" /> } }
-      <app-project-detail [projectName]="projectName()" view="settings" settingsTopic="execution" />
+      <app-project-detail [projectName]="project" view="settings" settingsTopic="execution" />
     }
     @case ('settings/review') {
       <app-quality-studio-connection-settings />
-      <app-acceptance-rail-settings [projectName]="projectName()" />
-      <app-green-deploy-release-settings [projectName]="projectName()" />
-      <app-batch-settings [project]="projectName()" />
-      <app-brief-check-settings-card [projectName]="projectName()" />
-      <app-project-detail [projectName]="projectName()" view="settings" settingsTopic="review" />
+      <app-acceptance-rail-settings [projectName]="project" />
+      <app-green-deploy-release-settings [projectName]="project" />
+      <app-batch-settings [project]="project" />
+      <app-brief-check-settings-card [projectName]="project" />
+      <app-project-detail [projectName]="project" view="settings" settingsTopic="review" />
     }
     @case ('settings/deploy') {
-      <app-deploy-class-settings [projectName]="projectName()" />
-      <app-incident-webhook-settings [projectName]="projectName()" />
-      <app-workload-trust-settings [projectName]="projectName()" />
+      <app-deploy-class-settings [projectName]="project" />
+      <app-incident-webhook-settings [projectName]="project" />
+      <app-workload-trust-settings [projectName]="project" />
       <sui-setting-group heading="URL preview" description="Detect, test, and save the command and readiness target used by embedded previews."
                          id="url-preview-quick-setup" data-testid="url-preview-quick-setup">
-        <sui-setting-row [block]="true"><app-project-urls-panel [projectName]="projectName()" [quickSetup]="true" /></sui-setting-row>
+        <sui-setting-row [block]="true"><app-project-urls-panel [projectName]="project" [quickSetup]="true" /></sui-setting-row>
       </sui-setting-group>
     }
+  }
   }
   </fieldset>
 </section>

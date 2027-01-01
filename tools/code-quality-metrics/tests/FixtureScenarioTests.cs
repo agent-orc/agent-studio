@@ -101,6 +101,9 @@ public class FixtureScenarioTests
         var result = MeasurementRunner.Run(new MeasurementOptions(fixture.RepoPath, commit, null, null, SkipTrendBackfill: true));
 
         Assert.Null(result.BaseCommit);
+        Assert.Equal(commit, result.Trend[^1].Commit);
+        var withHistory = MeasurementRunner.Run(new MeasurementOptions(fixture.RepoPath, commit, null, null));
+        Assert.All(withHistory.Trend, point => Assert.Equal(commit, point.Commit));
         Assert.All(result.Parts, part => Assert.Null(part.Base));
         Assert.All(result.Files, file => Assert.Equal(FileStatus.Unchanged, file.Status));
     }

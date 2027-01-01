@@ -378,6 +378,42 @@ public class ConversationProjectionTests
     }
 
     [Fact]
+    public async Task Projector_SeesAnOlderVerdictReplacedDuringProjection()
+    {
+        var dir = Directory.CreateTempSubdirectory("review-replacement-");
+        try
+        {
+            var info = new TaskInfo { Id = "job-review", FolderPath = dir.FullName };
+            var older = Path.Combine(dir.FullName, "aspect-tests.md");
+            var newer = Path.Combine(dir.FullName, "aspect-code.md");
+            var replacement = Path.Combine(dir.FullName, "replacement.md");
+            var time = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            File.WriteAllText(older, "original verdict");
+            File.WriteAllText(newer, "other verdict");
+            File.WriteAllText(replacement, "revised verdict");
+            File.SetLastWriteTimeUtc(older, time);
+            File.SetLastWriteTimeUtc(replacement, time.AddMinutes(1));
+            File.SetLastWriteTimeUtc(newer, time.AddMinutes(2));
+
+            // Replace the file after the review source read it but before the cache publishes.
+            var replace = new StubSource("replace", [], () => File.Move(replacement, older, overwrite: true));
+            var projector = new ConversationProjector(
+                [new AutoReviewSource(), replace], new MarkdigRenderer(), new ConversationCache(),
+                scanner: null!, hub: null, logger: NullLogger<ConversationProjector>.Instance);
+
+            var first = await InvokeProjectInternalAsync(projector, info);
+            Assert.Contains(first.Events, e => e.BodyHtml.Contains("original verdict"));
+            var second = await InvokeProjectInternalAsync(projector, info);
+            Assert.Contains(second.Events, e => e.BodyHtml.Contains("revised verdict"));
+            Assert.Contains(second.Events, e => e.BodyHtml.Contains("other verdict"));
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Projector_SecondCall_ServesFromCache()
     {
         var renderer = new MarkdigRenderer();
@@ -425,14 +461,17 @@ public class ConversationProjectionTests
         private readonly IReadOnlyList<RawSourceEvent> _events;
         public int ReadCount { get; private set; }
         public string SourceKind { get; }
-        public StubSource(string kind, IReadOnlyList<RawSourceEvent> events)
+        private readonly Action? _onFirstRead;
+        public StubSource(string kind, IReadOnlyList<RawSourceEvent> events, Action? onFirstRead = null)
         {
+            _onFirstRead = onFirstRead;
             SourceKind = kind;
             _events = events;
         }
         public Task<IReadOnlyList<RawSourceEvent>> ReadAsync(TaskInfo jobInfo, CancellationToken ct)
         {
             ReadCount++;
+            if (ReadCount == 1) _onFirstRead?.Invoke();
             return Task.FromResult(_events);
         }
         public DateTime GetSourceMTimeUtc(TaskInfo jobInfo) => new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);

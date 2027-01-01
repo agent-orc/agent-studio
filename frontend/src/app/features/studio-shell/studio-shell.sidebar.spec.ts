@@ -53,7 +53,7 @@ describe('StudioShellComponent Increment 3 sidebar (AGT-5019)', () => {
     expect(layout).toEqual([
       { label: 'Work', items: ['Overview', 'Journal', 'Taskboard', 'Projects', 'Goals', 'Decisions', 'Progress & Story', 'Benchmark', 'Chat'] },
       { label: 'Context', items: ['Documents', 'Wiki', 'Team', 'Instructions'] },
-      { label: 'Run', items: ['Development', 'Delivery', 'Operations', 'Insights'] },
+      { label: 'Run', items: ['Development', 'Delivery', 'Builds & tests', 'Code quality', 'Operations', 'Insights'] },
       { label: 'Administration', items: ['Users', 'Installation', 'Workspace settings', 'Style system'] },
     ]);
   });

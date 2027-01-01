@@ -66,7 +66,7 @@ test('shows the Increment 3 sidebar, header and footer and none of the retired c
   expect(layout).toEqual([
     { label: 'Work', items: ['Overview', 'Journal', 'Taskboard', 'Projects', 'Goals', 'Decisions', 'Progress & Story', 'Benchmark', 'Chat'] },
     { label: 'Context', items: ['Documents', 'Wiki', 'Team', 'Instructions'] },
-    { label: 'Run', items: ['Development', 'Delivery', 'Operations', 'Insights'] },
+    { label: 'Run', items: ['Development', 'Delivery', 'Builds & tests', 'Code quality', 'Operations', 'Insights'] },
     { label: 'Administration', items: ['Users', 'Installation', 'Workspace settings', 'Style system'] },
   ]);
   await expect(page.getByTestId('studio-nav-taskboard')).toHaveAttribute('aria-current', 'page');
