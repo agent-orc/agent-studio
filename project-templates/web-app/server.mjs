@@ -48,8 +48,8 @@ export async function createHandler(pool, migrations, { version, trustEdge = fal
     response.setHeader('content-security-policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     const origin = originOf(request);
     if (!origin) return reply(response, 400, { error: 'Invalid host.' });
+    const route = request.url.split('?')[0];
     try {
-      const route = request.url.split('?')[0];
       if (request.method === 'GET') {
         if (route === '/healthz') return reply(response, 200, { status: 'ok' });
         if (route === '/readyz') {
@@ -86,7 +86,11 @@ export async function createHandler(pool, migrations, { version, trustEdge = fal
       }
       return reply(response, 404, { error: 'Not found.' });
     } catch (error) {
-      console.error(JSON.stringify({ level: 'error', message: 'Request failed', type: error.name }));
+      // Log the operation and SQLSTATE or system code without request data, SQL or connection details.
+      const operation = ['/login', '/register', '/logout', '/session'].includes(route) ? route : 'other';
+      const code = /^[A-Z0-9_]{3,48}$/.test(error.code) ? error.code : undefined;
+      const source = error.stack?.match(/\b(?:auth|db|server)\.mjs:\d+:\d+/)?.[0];
+      console.error(JSON.stringify({ level: 'error', message: 'Request failed', operation, type: error.name, code, source }));
       if (!response.headersSent) reply(response, 500, { error: 'Internal error.' });
       else response.destroy();
     }

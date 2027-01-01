@@ -350,7 +350,7 @@ Both answer with:
 | `recommended`, `minLimit`, `maxLimit` | 3, 1 and 6. |
 | `canChange` | Whether the caller may use `PUT`. |
 | `version` | The stored revision; a `PUT` must name the version it read. |
-| `hosts` | One entry per registered coding host or host with a stored override: `hostname`, `displayName`, `override`, `limitInForce`, `source` (`host`, `all`, `host-variable` or `recommended`), `validSignIns`, `placesInUse`, `hostSlotsInForce`, `runsAtMost`, and `state` (`applied`, `pending`, `not-updated` or `offline`). |
+| `hosts` | One entry per host with a coding registration, a current Codex report or a stored override: `hostname`, `displayName`, `override`, `limitInForce`, `source` (`host`, `all`, `host-variable` or `recommended`), `validSignIns`, `placesInUse`, `hostSlotsInForce`, `runsAtMost`, and `state` (`applied`, `pending`, `not-updated` or `offline`). |
 
 A coding runner that registers without `codex-runs-per-sign-in` shows
 `not-updated`. It keeps its existing claim behavior. An updated runner shows
@@ -365,8 +365,9 @@ sign-ins has a ceiling of zero. Without a current Codex report the host shows
 for each named host in `hosts`. The body must include `limit`, `hosts` and
 `version`. A host omitted from the replacement map loses its override.
 An empty map or an explicit `null` for `hosts` clears all overrides.
-Each named host must have a current Codex report or a stored override. This
-lets callers keep, change or clear an offline host's override. An unknown
+Each named host must have a coding registration, a current Codex report or a
+stored override. Callers can set an override before the first report or
+keep, change or clear an offline host's override. An unknown
 host, an out-of-range or non-integer value, or an incomplete body returns
 400 with `error` and leaves the stored value as it is. A stale
 `version` answers 409 and changes nothing. A caller without the right gets

@@ -137,12 +137,14 @@ for (const width of [390, 1440]) {
         await target.evaluate(el => el.scrollIntoView({block: 'center'}));
         await capture(view + '-after');
       };
-      await snapshot('setting', setting);
+      await expect(help).toHaveCSS('border-radius', '4px');
+      await snapshot('setting', help);
       await page.goto('/#/workspace/settings/codex-runs');
       await expect(guide.getByText('Host slots · Unknown')).toBeVisible();
       await expect(guide.getByText('Cards at the same time')).toContainText('Missing data for 1 host');
       await expect(guide.getByText('Not enough readings yet')).toHaveCount(2);
-      await snapshot('simulator', guide.getByText('Cards at the same time'));
+      await expect(guide.getByText('Host slots missing')).toBeVisible();
+      await snapshot('simulator', guide.getByText('Host slots · Unknown'));
       expect(pageErrors).toEqual([]);
     });
   }

@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { PHONES, expectNoHorizontalOverflow, json, load, mockBackend, phoneCapture, setTheme } from '../helpers/mobile-phone';
+import { PHONES, expectFixedHeadingFits, expectNoHorizontalOverflow, json, load, mockBackend, phoneCapture, setTheme } from '../helpers/mobile-phone';
 
 /**
  * AGT-5447: push messages in the phone menu. The browser side is a stubbed
@@ -110,6 +110,13 @@ async function openMessages(page: Page, address = '/#/m/decide'): Promise<void> 
   await page.getByTestId('mobile-menu-button').tap();
   await page.getByTestId('mobile-messages').tap();
 }
+
+test('a 120-character word fits the messages heading at both phone widths', async ({ page }) => {
+  await stubBrowser(page);
+  await studio(page);
+  await openMessages(page);
+  await expectFixedHeadingFits(page.getByRole('dialog', { name: 'Messages' }).getByRole('heading', { level: 2 }));
+});
 
 test('switches messages on with two taps, changes them, sends a test and switches them off', async ({ page }) => {
   await stubBrowser(page);

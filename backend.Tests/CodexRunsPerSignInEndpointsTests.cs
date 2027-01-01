@@ -244,6 +244,37 @@ public sealed class CodexRunsPerSignInEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_global_change_accepts_all_listed_hosts_before_their_first_report()
+    {
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        await RegisterRunnerAsync(http, "coding-one", KnownHost, Contract.ReviewCapabilities.CodingExecutor);
+
+        var view = await GetViewAsync(http);
+        Assert.Equal(KnownHost, Assert.Single(view.Hosts).Hostname);
+        var hosts = view.Hosts.ToDictionary(host => host.Hostname, host => host.Override);
+        var saved = await PutAsync(http, 5, hosts, view.Version);
+
+        Assert.Equal(5, saved.Limit);
+        Assert.Null(Assert.Single(saved.Hosts).Override);
+    }
+
+    [Fact]
+    public async Task A_registered_coding_host_can_have_an_override_before_its_first_report()
+    {
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        await RegisterRunnerAsync(http, "coding-one", KnownHost, Contract.ReviewCapabilities.CodingExecutor);
+
+        await PutAsync(http, null, new Dictionary<string, int?> { [KnownHost] = 2 }, 0);
+
+        var host = Assert.Single((await GetViewAsync(http)).Hosts);
+        Assert.Equal((KnownHost, 2, "offline"), (host.Hostname, host.Override, host.State));
+    }
+
+    [Fact]
     public async Task An_unknown_host_is_refused_and_changes_nothing()
     {
         using var factory = BuildFactory();

@@ -3,7 +3,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'fs';
 import * as path from 'path';
 import type { NowResponse } from '../../src/app/features/mobile/pages/now/models/now.model';
-import { emptyCopy } from '../helpers/mobile-phone';
+import { emptyCopy, expectFixedHeadingFits } from '../helpers/mobile-phone';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 import { CODING_SERVER, NO_BACKUP, STUDIO_SERVER, TEST_SERVER, serversOf } from '../../src/app/features/mobile/testing/server-fixtures';
 
@@ -131,6 +131,11 @@ async function capture(page: Page, name: string): Promise<void> {
 }
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+
+test('a 120-character word fits the now heading at both phone widths', async ({ page }) => {
+  await open(page, HEALTHY);
+  await expectFixedHeadingFits(page.getByTestId('mobile-page-title'));
+});
 
 test('healthy: the technology, then the work, then the days, and the usage behind its button', async ({ page }) => {
   const backend = await open(page, HEALTHY);
