@@ -83,19 +83,44 @@ public sealed record ToolUseFinding(string FindingId, string Class, string Famil
     public ToolUseFinding Measure(DateTime end, Func<DateTime, DateTime, IReadOnlyList<ToolUseDigest>> read)
     {
         if (!AwaitingMeasurement || FixedAt is not { } fix || fix > end) return this;
-        var before = Before ?? ToolUseMeasurementPolicy.Measure(Key, fix.AddDays(-7), fix, read(fix.AddDays(-7), fix));
-        if (before is null) return this with { State = MissingBaseline };
+        var result = MeasurePeriod(fix, Before, end, null, read);
+        return this with { Before = result.Before, After = result.After, State = result.State };
+    }
+
+    internal ToolUseFinding RetryEarlierFixes(DateTime end, Func<DateTime, DateTime, IReadOnlyList<ToolUseDigest>> read)
+    {
+        ToolUseComparison[]? updated = null;
+        for (var i = 0; i < EarlierFixes.Count; i++)
+        {
+            var prior = EarlierFixes[i];
+            if (prior.State != MissingBaseline) continue;
+            var nextFix = i + 1 < EarlierFixes.Count ? EarlierFixes[i + 1].FixedAt : FixedAt;
+            var result = MeasurePeriod(prior.FixedAt, prior.Before, end, nextFix, read);
+            if (result.After is null) continue;
+            updated ??= EarlierFixes.ToArray();
+            updated[i] = prior with { Before = result.Before, After = result.After, State = result.State };
+        }
+        return updated is null ? this : this with { EarlierFixes = updated };
+    }
+
+    private (ToolUseMeasurement? Before, ToolUseMeasurement? After, string State) MeasurePeriod(
+        DateTime fix, ToolUseMeasurement? before, DateTime end, DateTime? nextFix,
+        Func<DateTime, DateTime, IReadOnlyList<ToolUseDigest>> read)
+    {
+        before ??= ToolUseMeasurementPolicy.Measure(Key, fix.AddDays(-7), fix, read(fix.AddDays(-7), fix));
+        if (before is null) return (null, null, MissingBaseline);
 
         // Anchor to the investigation boundary, even when a refresh missed one or more folds.
         for (var weeks = (end - fix).Days / 7; weeks > 0; weeks--)
         {
             var start = end.AddDays(-7 * weeks);
+            if (start >= nextFix) break;
             var until = start.AddDays(7);
             var after = ToolUseMeasurementPolicy.Measure(Key, start, until, read(start, until));
             if (after is not { Attempts: >= 20 }) continue;
-            return this with { Before = before, After = after, State = ToolUseMeasurementPolicy.Verdict(Key, before, after) };
+            return (before, after, ToolUseMeasurementPolicy.Verdict(Key, before, after));
         }
-        return this with { Before = before, State = "fix-landed" };
+        return (before, null, "fix-landed");
     }
 }
 
@@ -145,8 +170,13 @@ public sealed class ToolUseFindingLedger(string root, IAtomicJsonFileWriter writ
         Func<DateTime, DateTime, IReadOnlyList<ToolUseDigest>> read)
     {
         // Card lookup and log backfill run outside the write gate. Merge concurrent item links on save.
-        foreach (var row in Read(workspace, scope).Where(r => r.State != "closed"))
+        foreach (var stored in Read(workspace, scope).Where(r => r.State != "closed"))
         {
+            var row = weekEnd is { } boundary ? stored.RetryEarlierFixes(boundary, read) : stored;
+            if (row != stored)
+                Change(workspace, scope, row.FindingId, current => current is not null && current.State != "closed" &&
+                    current.FixCommit == stored.FixCommit && current.EarlierFixes.SequenceEqual(stored.EarlierFixes)
+                    ? current with { EarlierFixes = row.EarlierFixes } : current!);
             var linked = items.Where(i => row.ItemIds.Contains(i.Id)).ToArray();
             // A proposal can be promoted while the current fix is still awaiting its first full week.
             var pending = linked.OrderByDescending(i => i.CreatedAtUtc)
