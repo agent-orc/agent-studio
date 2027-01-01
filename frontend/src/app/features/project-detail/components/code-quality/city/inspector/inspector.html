@@ -34,7 +34,7 @@
           <strong>{{ edge.from }} → {{ edge.to.split('/').slice(1).join('/') }}</strong>
         }
         @for (file of answer.cut ? answer.files.slice(0, 1) : answer.files; track file.path) {
-          <button class="file" type="button" [title]="file.path" (click)="pickFile.emit(file.path)">
+          <button class="file" type="button" [appTooltip]="file.path" (click)="pickFile.emit(file.path)">
             <b>{{ name(file) }}</b> · {{ file.feature }}
           </button>
         }
