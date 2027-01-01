@@ -168,11 +168,12 @@ export class ProjectHubUrlService {
       if (!project) return;
       const { rail: section, deployView } = resolveProjectSection(tab.section);
       const sameDestination = current?.project.id === project.id && current.section === section;
+      const currentQuery = sameDestination ? current.query : '';
       const query = section === 'wiki'
         ? wikiTargetQuery(tab.wikiTarget)
-        : section === 'deploy'
-          ? (deployView === 'steps' ? DEPLOY_STEPS_QUERY : (sameDestination ? current.query : ''))
-          : section.startsWith('settings/') ? (tab.settingKey ? '?field=' + encodeURIComponent(tab.settingKey) : '') : (sameDestination ? current.query : '');
+        : section === 'deploy' && deployView === 'steps' ? DEPLOY_STEPS_QUERY
+        : section === 'deploy' && isDeployStepsQuery(currentQuery) ? ''
+        : section.startsWith('settings/') ? (tab.settingKey ? '?field=' + encodeURIComponent(tab.settingKey) : '') : currentQuery;
       const sameTarget = sameDestination && current?.query === query;
       const next = withProjectHubRoute(window.location.hash, project.id, section, query);
       this.writeHash(next, sameTarget && current?.legacySlug ? 'replace' : 'push');

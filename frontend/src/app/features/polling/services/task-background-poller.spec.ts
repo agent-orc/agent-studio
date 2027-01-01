@@ -63,6 +63,22 @@ describe('TaskBackgroundPoller', () => {
     poller.ngOnDestroy();
   });
 
+  it('skips an hour of hidden ticks and resumes on the next visible tick', () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    const poller = new TestPoller();
+    try {
+      poller.syncTo(task(TaskState.Progress));
+      vi.advanceTimersByTime(3_600_000);
+      expect(poller.fetchCount).toBe(1);
+      hidden.mockReturnValue(false);
+      vi.advanceTimersByTime(1000);
+      expect(poller.fetchCount).toBe(2);
+    } finally {
+      poller.ngOnDestroy();
+      hidden.mockRestore();
+    }
+  });
+
   it('does not overlap requests when a response takes longer than the interval', () => {
     const poller = new TestPoller();
     const response = new Subject<number>();
