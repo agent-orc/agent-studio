@@ -42,9 +42,15 @@
         <tr><th>Project</th><th>Step</th><th>Diff vs file prompt</th><th>Override</th></tr>
       </thead>
       <tbody>
-        @for (item of d.projectOverrides; track item.projectName + item.stepId) {
+        @for (item of d.projectOverrides;
+              track item.projectName + item.stepId + (item.pipelineTypes ?? []).join(',')) {
           <tr [attr.data-testid]="'prompt-admin-project-override-' + item.projectName + '-' + item.stepId">
-            <td><strong>{{ item.projectName }}</strong></td>
+            <td>
+              <strong>{{ item.projectName }}</strong>
+              @if (item.pipelineTypes?.length) {
+                <span class="prompt-review__muted"> ({{ pipelineTypeLabel(item.pipelineTypes) }})</span>
+              }
+            </td>
             <td><code>{{ item.stepId }}</code></td>
             <td>
               @if (item.matchesDefault) {

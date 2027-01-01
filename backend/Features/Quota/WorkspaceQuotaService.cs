@@ -135,7 +135,12 @@ public sealed class WorkspaceQuotaService
             if (_loadedStamp == stamp) return;
             _loadedStamp = stamp;
             var read = JsonSerializer.Deserialize<State>(File.ReadAllText(_path));
-            if (read is not null) _state = read;
+            if (read is not { Workspaces: not null, Projects: not null, Overrides: not null, Environments: not null }
+                || read.Workspaces.Values.Any(value => value is null) || read.Projects.Values.Any(value => value is null)
+                || read.Cards?.Values.Any(value => value is null) == true || read.Dispatches?.Values.Any(value => value is null) == true
+                || read.Audits?.Any(value => value is null) == true || read.Deploys?.Any(value => value is null) == true)
+                throw new JsonException("Incomplete workspace quota settings.");
+            _state = read;
             _stateReadError = null;
             _stateKnown = true;
         }
@@ -152,15 +157,37 @@ public sealed class WorkspaceQuotaService
     private const string UnknownStateMessage = "Quota settings could not be read and no earlier settings are known. "
         + "New work waits until an owner repairs the quota settings file.";
 
-    private void Save()
+    private static Dictionary<string, T> Copy<T>(Dictionary<string, T> source)
+        => new(source, source.Comparer);
+
+    // Writers copy the collections they edit. Publish the new state only after the rename succeeds.
+    private void Save(State next)
     {
         if (!_stateKnown) throw new InvalidOperationException(UnknownStateMessage);
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         var temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(_state));
-        File.Move(temporary, _path, true);
-        var file = new FileInfo(_path);
-        _loadedStamp = (file.LastWriteTimeUtc, file.Length);
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(stream, next);
+                stream.Flush(flushToDisk: true);
+            }
+            var file = new FileInfo(temporary);
+            var stamp = (file.LastWriteTimeUtc, file.Length);
+            File.Move(temporary, _path, true);
+            _state = next;
+            _loadedStamp = stamp;
+        }
+        catch
+        {
+            try { File.Delete(temporary); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger?.LogWarning(ex, "workspace-quota-temporary-delete-failed path={Path}", temporary);
+            }
+            throw;
+        }
     }
 
     public void SetLimits(string workspaceId, string? projectId, QuotaLimits? limits)
@@ -175,11 +202,12 @@ public sealed class WorkspaceQuotaService
         lock (_gate)
         {
             Reload();
-            var map = projectId is null ? _state.Workspaces : _state.Projects;
+            var current = projectId is null ? _state.Workspaces : _state.Projects;
+            var map = Copy(current);
             var key = projectId ?? workspaceId;
             if (limits is null) map.Remove(key);
             else map[key] = limits;
-            Save();
+            Save(projectId is null ? _state with { Workspaces = map } : _state with { Projects = map });
         }
     }
 
@@ -199,12 +227,11 @@ public sealed class WorkspaceQuotaService
         lock (_gate)
         {
             Reload();
-            var cards = _state.Cards ?? new Dictionary<string, CardBudget>();
+            var cards = _state.Cards is null ? new Dictionary<string, CardBudget>() : Copy(_state.Cards);
             var key = projectId + "/" + task.Id;
             if (budget is { Usd: null, UncachedTokens: null }) cards.Remove(key);
             else cards[key] = budget;
-            _state = _state with { Cards = cards };
-            Save();
+            Save(_state with { Cards = cards });
         }
     }
 
@@ -266,13 +293,12 @@ public sealed class WorkspaceQuotaService
         lock (_gate)
         {
             Reload();
-            foreach (var expired in _state.Overrides.Where(item => item.Value <= now.UtcDateTime).Select(item => item.Key).ToList())
-                _state.Overrides.Remove(expired);
-            _state.Overrides[projectId ?? workspaceId] = expiry;
+            var overrides = _state.Overrides.Where(item => item.Value > now.UtcDateTime)
+                .ToDictionary(item => item.Key, item => item.Value, _state.Overrides.Comparer);
+            overrides[projectId ?? workspaceId] = expiry;
             var audits = (_state.Audits ?? []).Where(entry => entry.At >= now - AuditRetention).ToList();
             audits.Add(WorkspaceQuotaPolicy.OverrideEntry(_clock, workspaceId, projectId, actor, reason, expiry));
-            _state = _state with { Audits = audits.TakeLast(MaxAudits).ToList() };
-            Save();
+            Save(_state with { Overrides = overrides, Audits = audits.TakeLast(MaxAudits).ToList() });
         }
     }
 
@@ -310,10 +336,12 @@ public sealed class WorkspaceQuotaService
         {
             Reload();
             var key = projectId + "/" + environmentId;
-            if (running) _state.Environments[key] = _clock.GetUtcNow().ToString("O");
-            else _state.Environments.Remove(key);
-            _state.Dispatches?.Remove(key);
-            Save();
+            var environments = Copy(_state.Environments);
+            if (running) environments[key] = _clock.GetUtcNow().ToString("O");
+            else environments.Remove(key);
+            var dispatches = _state.Dispatches is null ? null : Copy(_state.Dispatches);
+            dispatches?.Remove(key);
+            Save(_state with { Environments = environments, Dispatches = dispatches });
         }
     }
 
@@ -337,8 +365,9 @@ public sealed class WorkspaceQuotaService
             if (_state.Environments.ContainsKey(key)) return false;
             if (HostingRefusalLocked(project, workspaceProjectIds) is { } refusal)
                 throw new InvalidOperationException(refusal);
-            _state.Environments[key] = _clock.GetUtcNow().ToString("O");
-            Save();
+            var environments = Copy(_state.Environments);
+            environments[key] = _clock.GetUtcNow().ToString("O");
+            Save(_state with { Environments = environments });
             return true;
         }
     }
@@ -388,12 +417,14 @@ public sealed class WorkspaceQuotaService
             Reload();
             var key = project.Id + "/" + environmentId;
             if (!_state.Environments.ContainsKey(key)) return;
-            var dispatches = _state.Dispatches ?? new(StringComparer.OrdinalIgnoreCase);
-            if (!reserved && !dispatches.ContainsKey(key)) return;
-            if (reserved) _state.Environments[key] = dispatchStartedAt.ToUniversalTime().ToString("O");
+            if (!reserved && _state.Dispatches?.ContainsKey(key) != true) return;
+            var dispatches = _state.Dispatches is null
+                ? new Dictionary<string, QuotaHostingDispatch>(StringComparer.OrdinalIgnoreCase)
+                : Copy(_state.Dispatches);
+            var environments = Copy(_state.Environments);
+            if (reserved) environments[key] = dispatchStartedAt.ToUniversalTime().ToString("O");
             dispatches[key] = new(project.DisplayName, environmentId, workflow, dispatchStartedAt.UtcDateTime, runId, repository, gitRef);
-            _state = _state with { Dispatches = dispatches };
-            Save();
+            Save(_state with { Dispatches = dispatches, Environments = environments });
         }
     }
 
@@ -409,14 +440,9 @@ public sealed class WorkspaceQuotaService
             var dispatches = _state.Dispatches;
             if (dispatches?.GetValueOrDefault(key) is not { RunId: null } dispatch
                 || dispatch.DispatchedAt != dispatchedAt) return;
+            dispatches = Copy(dispatches);
             dispatches[key] = dispatch with { RunId = runId };
-            try { Save(); }
-            catch
-            {
-                // Keep the next reconciliation eligible to persist the ID again.
-                dispatches[key] = dispatch;
-                throw;
-            }
+            Save(_state with { Dispatches = dispatches });
         }
     }
 
@@ -445,9 +471,11 @@ public sealed class WorkspaceQuotaService
             var key = project.Id + "/" + environmentId;
             if (_state.Dispatches?.GetValueOrDefault(key) is not { } owner
                 || owner.DispatchedAt != dispatchedAt) return false;
-            _state.Dispatches.Remove(key);
-            if (!succeeded) _state.Environments.Remove(key);
-            Save();
+            var dispatches = Copy(_state.Dispatches);
+            dispatches.Remove(key);
+            var environments = Copy(_state.Environments);
+            if (!succeeded) environments.Remove(key);
+            Save(_state with { Dispatches = dispatches, Environments = environments });
             return true;
         }
     }
@@ -518,8 +546,7 @@ public sealed class WorkspaceQuotaService
             var deploys = (_state.Deploys ?? []).Where(item => item.StartedAt >= floor
                 && !(item.ProjectId == project.Id && item.JobId == jobId)).ToList();
             deploys.Add(new(project.Id, jobId, environmentId, now, null));
-            _state = _state with { Deploys = deploys };
-            Save();
+            Save(_state with { Deploys = deploys });
         }
     }
 
@@ -534,8 +561,9 @@ public sealed class WorkspaceQuotaService
             var index = deploys.FindLastIndex(item => item.ProjectId == project.Id && item.JobId == jobId
                 && item.CompletedAt is null);
             if (index < 0) return;
+            deploys = [.. deploys];
             deploys[index] = deploys[index] with { CompletedAt = _clock.GetUtcNow().UtcDateTime };
-            Save();
+            Save(_state with { Deploys = deploys });
         }
     }
 

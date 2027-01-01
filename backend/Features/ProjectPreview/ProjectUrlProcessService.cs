@@ -687,7 +687,10 @@ public sealed class ProjectUrlProcessService : IProjectUrlProcessStarter, IProje
             using var request = new HttpRequestMessage(HttpMethod.Get, target);
             request.Options.Set(ProjectUrlDestinationConnector.ProjectUrlOption, (project.Id, url.Id));
             using var client = _httpFactory.CreateClient("project-url-readiness");
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            // ResponseHeadersRead ends HttpClient's timeout as soon as the headers arrive.
+            using var probe = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            probe.CancelAfter(client.Timeout);
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, probe.Token);
             var status = (int)response.StatusCode;
             if (status >= 400)
                 return basis with
@@ -705,7 +708,7 @@ public sealed class ProjectUrlProcessService : IProjectUrlProcessStarter, IProje
                     RecommendedAction = "Allow the Agent Studio origin in the page's frame policy, or open it externally.",
                     HttpStatus = status, ContentReady = true, IframeReady = false, FramePolicy = framePolicy,
                 };
-            var bytes = await ReadBoundedAsync(response.Content, 4096, cancellationToken);
+            var bytes = await ReadBoundedAsync(response.Content, 4096, probe.Token);
             var media = response.Content.Headers.ContentType?.MediaType ?? "";
             var sample = Encoding.UTF8.GetString(bytes);
             var meaningfulHtml = Regex.IsMatch(sample,
@@ -730,13 +733,13 @@ public sealed class ProjectUrlProcessService : IProjectUrlProcessStarter, IProje
             };
         }
         catch (Exception ex) when (ex is HttpRequestException && ex.GetBaseException() is not ProjectUrlDestinationDeniedException
-            || ex is TaskCanceledException && !cancellationToken.IsCancellationRequested)
+            || ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
             return basis with
             {
                 Classification = ProjectUrlDiagnosisClasses.Timeout,
                 Summary = "The port accepted a connection, but the HTTP readiness check did not complete.",
-                RecommendedAction = "Verify the health target and readiness timeout.", TimedOut = ex is TaskCanceledException,
+                RecommendedAction = "Verify the health target and readiness timeout.", TimedOut = ex is OperationCanceledException,
                 StderrTail = Redact(ex.Message),
             };
         }

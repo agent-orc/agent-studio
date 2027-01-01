@@ -346,6 +346,126 @@ public sealed class PromptAdminServiceTests
         Assert.Equal("Default prompt", detail.EffectiveContent);
     }
 
+    [Fact]
+    public void Catalog_IncludesTypedOverrideAfterProjectSettingsReload()
+    {
+        using var home = new PromptTestHome();
+        const string name = "review-aspect-code-quality.md";
+        home.WriteDefault(name, "Default prompt");
+        home.CreateProjectSettings().SetPipelineStep("Alpha", PipelineTypes.Bug, "aspect-code-quality",
+            new PipelineStepSetting { Prompt = "Bug-specific prompt" });
+        var admin = home.CreateAdminService(home.CreatePromptService(), home.CreateProjectSettings());
+
+        var detail = admin.GetDetail(name);
+        Assert.NotNull(detail);
+        Assert.Equal("Bug-specific prompt", Assert.Single(detail.ProjectOverrides).Content);
+    }
+
+    [Fact]
+    public void Catalog_IncludesUntypedOverrideFromAnOlderFile()
+    {
+        using var home = new PromptTestHome();
+        const string name = "review-aspect-code-quality.md";
+        home.WriteDefault(name, "Default prompt");
+        home.CreateProjectSettings().SetPipelineStep(
+            "Alpha", "aspect-code-quality", new PipelineStepSetting { Prompt = "Legacy file prompt" });
+        var admin = home.CreateAdminService(home.CreatePromptService(), home.CreateProjectSettings());
+
+        var detail = admin.GetDetail(name);
+        Assert.NotNull(detail);
+        var origin = Assert.Single(detail.ProjectOverrides);
+        Assert.Equal("Legacy file prompt", origin.Content);
+        Assert.Equal(
+            new[] { PipelineTypes.Task, PipelineTypes.Bug, PipelineTypes.Feature },
+            origin.PipelineTypes);
+    }
+
+    [Fact]
+    public void Catalog_SameTextInLegacyAndTypedFormAppearsOnce()
+    {
+        using var home = new PromptTestHome();
+        const string name = "review-aspect-code-quality.md";
+        home.WriteDefault(name, "Default prompt");
+        var settings = home.CreateProjectSettings();
+        settings.SetPipelineStep(
+            "Alpha", "aspect-code-quality", new PipelineStepSetting { Prompt = "Shared text" });
+        settings.SetPipelineStep(
+            "Alpha", PipelineTypes.Bug, "aspect-code-quality", new PipelineStepSetting { Prompt = "Shared text" });
+        var admin = home.CreateAdminService(home.CreatePromptService(), settings);
+
+        var detail = admin.GetDetail(name);
+        Assert.NotNull(detail);
+        var origin = Assert.Single(detail.ProjectOverrides);
+        Assert.Equal("Shared text", origin.Content);
+        Assert.Equal(
+            new[] { PipelineTypes.Task, PipelineTypes.Bug, PipelineTypes.Feature },
+            origin.PipelineTypes);
+    }
+
+    [Fact]
+    public void Catalog_TwoPipelineTypesWithDifferentTextsListBoth()
+    {
+        using var home = new PromptTestHome();
+        const string name = "review-aspect-code-quality.md";
+        home.WriteDefault(name, "Default prompt");
+        var settings = home.CreateProjectSettings();
+        settings.SetPipelineStep(
+            "Alpha", PipelineTypes.Bug, "aspect-code-quality", new PipelineStepSetting { Prompt = "Bug text" });
+        settings.SetPipelineStep(
+            "Alpha", PipelineTypes.Feature, "aspect-code-quality", new PipelineStepSetting { Prompt = "Feature text" });
+        var admin = home.CreateAdminService(home.CreatePromptService(), settings);
+
+        var detail = admin.GetDetail(name);
+        Assert.NotNull(detail);
+        Assert.Equal(2, detail.ProjectOverrides.Count);
+        var bug = Assert.Single(detail.ProjectOverrides, o => o.Content == "Bug text");
+        var feature = Assert.Single(detail.ProjectOverrides, o => o.Content == "Feature text");
+        Assert.Equal(new[] { PipelineTypes.Bug }, bug.PipelineTypes);
+        Assert.Equal(new[] { PipelineTypes.Feature }, feature.PipelineTypes);
+
+        var catalogItem = Assert.Single(admin.GetCatalog().Items, i => i.Name == name);
+        Assert.Equal(2, catalogItem.ProjectOverrideCount);
+        Assert.Equal(catalogItem.ProjectOverrideCount, catalogItem.ProjectOverrides.Count);
+    }
+
+    [Fact]
+    public void Catalog_SameTextDifferentBaseRevisionKeepsDriftStatusPerType()
+    {
+        using var home = new PromptTestHome();
+        const string name = "review-aspect-code-quality.md";
+        home.WriteDefault(name, "Shipped v1");
+        var settings = home.CreateProjectSettings();
+        settings.SetPipelineStep("Alpha", PipelineTypes.Bug, "aspect-code-quality", new PipelineStepSetting
+        {
+            Prompt = "Shared text",
+            PromptBaseDefaultSha = RuntimePromptService.ContentSha("Shipped v1"),
+            PromptBaseDefaultContent = "Shipped v1",
+        });
+        home.WriteDefault(name, "Shipped v2");
+        settings.SetPipelineStep("Alpha", PipelineTypes.Feature, "aspect-code-quality", new PipelineStepSetting
+        {
+            Prompt = "Shared text",
+            PromptBaseDefaultSha = RuntimePromptService.ContentSha("Shipped v2"),
+            PromptBaseDefaultContent = "Shipped v2",
+        });
+
+        var admin = home.CreateAdminService(home.CreatePromptService(), settings);
+        var detail = admin.GetDetail(name);
+        Assert.NotNull(detail);
+
+        Assert.Equal(2, detail.ProjectOverrides.Count);
+        var bug = Assert.Single(detail.ProjectOverrides, o => o.PipelineTypes is [PipelineTypes.Bug]);
+        var feature = Assert.Single(detail.ProjectOverrides, o => o.PipelineTypes is [PipelineTypes.Feature]);
+        Assert.Equal("Shared text", bug.Content);
+        Assert.Equal("Shared text", feature.Content);
+        Assert.True(bug.DefaultChangedSinceOverride);
+        Assert.False(feature.DefaultChangedSinceOverride);
+
+        var catalogItem = Assert.Single(admin.GetCatalog().Items, i => i.Name == name);
+        Assert.Equal(2, catalogItem.ProjectOverrideCount);
+        Assert.Equal(catalogItem.ProjectOverrideCount, catalogItem.ProjectOverrides.Count);
+    }
+
     private sealed class PromptTestHome : IDisposable
     {
         private readonly string _root = Path.Combine(Path.GetTempPath(), $"prompt-admin-tests-{Guid.NewGuid():N}");
