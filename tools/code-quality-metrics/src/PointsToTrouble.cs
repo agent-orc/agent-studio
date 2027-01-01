@@ -21,7 +21,7 @@ public static class PointsToTrouble
     }
 
     /// <summary>Area under the ROC curve for "repaired" vs "other", as a 0-100 score; 50 is chance.</summary>
-    internal static double Auc(IEnumerable<double> repairedValues, IEnumerable<double> otherValues)
+    public static double Auc(IEnumerable<double> repairedValues, IEnumerable<double> otherValues)
     {
         var repaired = repairedValues.ToArray();
         var other = otherValues.ToArray();

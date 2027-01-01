@@ -270,8 +270,10 @@ public static class RoutePermissionCatalog
         Under("R", IamPermissions.ProjectRead, "/api/projects/{}/test-runs",
             "checks", "checks/{}", "tests", "tests/{}/history", "findings", "checks/{}/cards");
         Under("R", IamPermissions.ProjectRead, "/api/projects/{}/code-quality",
-            "latest", "files", "dependencies", "findings");
+            "latest", "files", "coverage", "dependencies", "findings");
+        Add("GET", IamPermissions.RunnerService, "/api/runner/code-quality/projects/{}/coverage");
         Add("GET", IamPermissions.RunnerService, "/api/runner/code-quality/projects/{}/next");
+        Add("POST", IamPermissions.RunnerService, "/api/runner/code-quality/projects/{}/coverage");
         Add("POST", IamPermissions.RunnerService, "/api/runner/code-quality/projects/{}/measurements");
         Add("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/test-runs/findings/{}");
         Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/post-merge-runs");

@@ -1563,12 +1563,23 @@ control host's installation, gate slots, and engine readiness.
 
 ### Scheduled coverage run
 
-`agent-host coverage-run` (`runner/CoverageRunCommand.cs`, AGT-3074) is an
-offline subcommand started by `agent-coverage-run.timer`. It never claims work
+`agent-host coverage-run` (`runner/CoverageRunCommand.cs`, AGT-3074) is a
+scheduled command started by `agent-coverage-run.timer`. It never claims work
 from the Task Server. `CoverageRunPlanner` turns `.agent-studio/project.yml`
 into prepare, build and the `release`-category suites; `CoverageRunAdmission`
 skips the run while the host holds coding, review or gate claims or load, and
 measures each integration-branch commit once. `--dry-run` prints the commands.
+A live run requires `COVERAGE_RUN_PROJECT`, `RUNNER_SERVER_URL` and the
+enrolled host's credential file or certificate. The scheduled Git settings
+still apply. The command records which reports each release suite produced,
+merges their executable lines, branches
+and methods, then [publishes to Studio](../contracts/filesystem.md#scheduled-coverage).
+The optional Quality Studio scan runs separately. Only a complete publication
+and any configured scan mark the commit measured. Old history entries from
+before Studio delivery leave the tip eligible for its first upload.
+An incomplete run keeps the other suites' counts, names the affected suites
+in the summary and exits 1. A failed delivery also exits 1. The next timer
+activation may retry either case. `--force` remeasures a completed tip.
 Setup: [Scheduled coverage run](../../operations/setup/linux-runner-host.md#scheduled-coverage-run).
 
 ### Claimable gate host and Task API

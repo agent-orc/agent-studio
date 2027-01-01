@@ -371,6 +371,30 @@ upload returns 409 during the reservation or within 12 hours of a save.
 A runner not bound to the named project is
 refused with 403. Both routes require `RunnerService`.
 
+#### Scheduled coverage
+
+The enrolled host uses `/api/runner/code-quality/projects/{project}/coverage`
+with its service credential. Both operations require `RunnerService` and an
+enrolled principal bound to the resolved project. Studio returns 403 for a
+missing or mismatched principal after authentication, 404 for an unknown
+project and 400 for invalid input. The GET requires `runner.claim` and POST
+requires `runner.completion`.
+
+- `GET ?tipCommit={sha}` accepts a full 40-digit Git SHA and returns
+  `baseCommit` and `baseLabel` using the production deployment rule above.
+  Both are null without a deploy. This lookup reserves no measurement.
+- `POST` takes `commit`, `measuredAtUtc`, `baseCommit`, `baseLabel`,
+  `incompleteSuites` (empty for a complete run) and `files`. Each product file
+  supplies its unique repository-relative `path`, `part`, `feature`, 60-day
+  `repairs`, `isNew` and nullable `counts`. Counts give `covered` and `total`
+  for `lines`, `branches`, `methods` and, with a base, `changedLines`.
+  Missing evidence gives null counts. Studio validates paths, counts and
+  commit shapes and returns 204 after publishing the snapshot. The sibling
+  `coverage/<UTC ticks>-<commit>.json` file is written atomically. Replaying a
+  run preserves the first payload. A later attempt has its own timestamp.
+  The daily measurement sweep also removes coverage older than 365 days and
+  keeps the newest run. Existing measurement files need no migration.
+
 #### Code quality reads
 
 Read GET operations use `ProjectRead` under
@@ -380,10 +404,11 @@ Read GET operations use `ProjectRead` under
 | --- | --- |
 | `/latest` | Everything but the per-file list: schema version, commit, base commit and label, repository state, run info, per-part metrics, changed-together pairs, points-to-trouble scores, commit history summary and trend, plus the file and finding counts. An unmeasured project answers 200 with `measured:false` and a `reason` explaining why (no deploy, no supported code, or simply not measured yet), never 404. |
 | `/files` | Column-based and paged: one array per column (`path`, `part`, `feature`, `isTestFile`, `lines`, `branches`, `longestMethodLines`, `mostBranchesInMethod`, `deepestNesting`, `duplicateLines`, `changes`, `repairs`, `status`) instead of one object per file, so repeated part and feature names compress well and a reader only pays for the columns it asks for. |
+| `/coverage` | Returns `measured`, `state` (unmeasured, complete or incomplete), `measurementCommit`, `recordedAtUtc`, `coverageCommit`, `measuredAtUtc`, `baseCommit`, `baseLabel`, `incompleteSuites`, `summary`, `parts`, `changedFiles` with open lines, `openBranchesByFeature` and `files`. Returns 200 with a null summary and empty lists before the first upload. |
 | `/dependencies` | Features and links for the measured commit's ring and, when a base exists, the base's ring too (`rings`, `baseRings`), alongside the commit, base commit and base label. |
 | `/findings?state=new\|fixed\|all` | Paged rule findings (`too-complex`, `file-too-long`, `no-direct-test`). `state` defaults to `all`; `new` and `fixed` compare against the base. |
 
-All four use the same `page`/`pageSize` convention as test history
+The original four operations use the same `page`/`pageSize` convention as test history
 (`page=1&pageSize=50` default, page 1 to 10,000,000, size 1 to 200). None of
 these reads starts a Git process; a failed or aborted measurement never
 changes the result of the full check it followed.

@@ -147,6 +147,31 @@ public sealed class GitReader(string repositoryRoot)
         return entries;
     }
 
+    /// <summary>New-side hunk ranges. Deletions have no executable lines in the measured tree.</summary>
+    public Dictionary<string, List<(int Start, int End)>> ChangedLines(string baseCommit, string commit)
+    {
+        var (exit, output, _) = Run("-c", "core.quotePath=false", "diff", "--no-renames", "--no-color",
+            "--no-ext-diff", "--no-textconv", "--unified=0", baseCommit, commit, "--");
+        if (exit != 0) throw new InvalidOperationException($"git diff failed for {baseCommit} and {commit}.");
+        var ranges = new Dictionary<string, List<(int, int)>>(StringComparer.Ordinal);
+        string? path = null;
+        foreach (var line in output.Split('\n'))
+        {
+            if (line.StartsWith("diff --git ", StringComparison.Ordinal)) path = null;
+            else if (line.StartsWith("+++ b/", StringComparison.Ordinal)) path = line[6..].TrimEnd('\t');
+            else if (path is not null && line.StartsWith("@@ ", StringComparison.Ordinal))
+            {
+                var range = line.Split(' ', 4)[2][1..].Split(',');
+                var start = int.Parse(range[0], System.Globalization.CultureInfo.InvariantCulture);
+                var count = range.Length == 1 ? 1 : int.Parse(range[1], System.Globalization.CultureInfo.InvariantCulture);
+                if (count == 0) continue;
+                if (!ranges.TryGetValue(path, out var changes)) ranges[path] = changes = [];
+                changes.Add((start, start + count));
+            }
+        }
+        return ranges;
+    }
+
     private (int ExitCode, string StdOut, string StdErr) Run(params string[] args)
     {
         var start = new ProcessStartInfo("git")

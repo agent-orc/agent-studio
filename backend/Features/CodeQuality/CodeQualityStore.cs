@@ -122,6 +122,34 @@ public sealed class CodeQualityStore(string root, TimeProvider clock)
         return JsonSerializer.Deserialize<CodeQualityRecord>(File.ReadAllText(path), Json);
     }
 
+    // Sortable UTC timestamps keep coverage independent of the measurement reservation and pointer.
+    // Publishing one immutable file also makes an interrupted upload safe to replay.
+    private string CoverageDir(string project) => Path.Combine(ProjectDir(project), "coverage");
+
+    public void SaveCoverage(string project, CoverageUpload upload)
+    {
+        lock (_writer)
+        {
+            var name = FormattableString.Invariant($"{upload.MeasuredAtUtc.UtcTicks:D19}-{upload.Commit}.json");
+            var path = Path.Combine(CoverageDir(project), name);
+            if (!File.Exists(path)) AtomicWrite(path, upload);
+        }
+    }
+
+    public CoverageUpload? Coverage(string project, string? commit)
+    {
+        lock (_writer)
+        {
+            var dir = CoverageDir(project);
+            if (!Directory.Exists(dir)) return null;
+            var files = Directory.GetFiles(dir, "*.json");
+            var matching = commit is null ? null : files.Where(path => path.EndsWith($"-{commit}.json", StringComparison.OrdinalIgnoreCase))
+                .Max(StringComparer.Ordinal);
+            var path = matching ?? files.Max(StringComparer.Ordinal);
+            return path is null ? null : JsonSerializer.Deserialize<CoverageUpload>(File.ReadAllText(path), Json);
+        }
+    }
+
     /// <summary>Deletes measurement files older than the retention window. At most once a day
     /// (mirrors <c>FullCheckStore</c>'s sweep guard), and never the file the pointer names.</summary>
     public void Prune()
@@ -135,6 +163,14 @@ public sealed class CodeQualityStore(string root, TimeProvider clock)
             foreach (var dir in Directory.EnumerateDirectories(root))
             {
                 Recover(dir);
+                var coverage = Path.Combine(dir, "coverage");
+                if (Directory.Exists(coverage))
+                {
+                    var runs = Directory.GetFiles(coverage, "*.json");
+                    var newest = runs.Max(StringComparer.Ordinal);
+                    foreach (var run in runs)
+                        if (run != newest && File.GetLastWriteTimeUtc(run) < cutoffUtc) File.Delete(run);
+                }
                 var pointerPath = PointerPath(dir);
                 var keep = File.Exists(pointerPath)
                     ? JsonSerializer.Deserialize<CodeQualityLatestPointer>(File.ReadAllText(pointerPath), Json)?.Commit

@@ -283,6 +283,7 @@
 /api/projects/{projectName}/checkout/status	reachable	gap	Registry and diagnostics	Repository facts from the Git fact store
 /api/projects/{projectName}/cli-context-modes	free	-	-	-
 /api/projects/{projectName}/cli-modes	free	-	-	-
+/api/projects/{projectName}/code-quality/coverage	free	-	-	-
 /api/projects/{projectName}/code-quality/dependencies	free	-	-	-
 /api/projects/{projectName}/code-quality/files	free	-	-	-
 /api/projects/{projectName}/code-quality/findings	free	-	-	-
@@ -506,6 +507,7 @@
 /api/runner/artifacts/limits	free	-	-	-
 /api/runner/auto-review-parallelism-recommendation	free	-	-	-
 /api/runner/auto-review-queue	free	-	-	-
+/api/runner/code-quality/projects/{project}/coverage	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/runner/code-quality/projects/{project}/next	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/runner/coding-yield-recommendation	free	-	-	-
 /api/runner/global/orchestrator-session	free	-	-	-

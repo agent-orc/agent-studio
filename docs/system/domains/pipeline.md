@@ -3319,10 +3319,15 @@ suite-specific results directories); `frontend-coverage` runs
 `agent-host coverage-run` (AGT-3074) runs these suites on a runner host at
 night, one at a time under `nice`, against the integration branch tip in a
 dedicated checkout, skips while the host has claimed work or load, and then
-asks Quality Studio to ingest the reports, which tags them with the measured
-commit. Setup and logs:
+publishes the union of the three Cobertura suites and frontend LCOV to
+Studio. A failed or missing suite marks the run incomplete. The remaining
+reports still contribute. The runner obtains the successful production
+deploy base independently of the full check's measurement window. It computes
+changed executable lines and repair history in the dedicated checkout.
+The optional Quality Studio scan uses the same checkout and reports.
+Setup and logs:
 [Scheduled coverage run](../../operations/setup/linux-runner-host.md#scheduled-coverage-run).
-Register the Quality Studio coverage sensor with
+For an optional second destination, register the Quality Studio coverage sensor with
 `reportPaths = coverage/dotnet/**/*.cobertura.xml;coverage/frontend/lcov.info`.
 The sensor ingests these reports after test execution; it does not run a second
 test suite. `scripts/register-quality-studio-coverage.mjs` updates an existing
