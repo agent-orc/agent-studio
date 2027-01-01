@@ -65,8 +65,12 @@ internal static class TaskAttachmentMaterializer
 
         var relative = $"attachments/{name}";
         var git = RunnerGitDeadlines.FromEnvironment();
-        // Check the index even if a tracked file has been deleted from disk.
-        var tracked = await git.RunAsync(["ls-files", "--cached", "--", ":(icase,literal)" + relative], workspacePath, ct);
+        // Match the checkout's case rules even if a tracked file has been deleted from disk.
+        var ignoreCase = await git.RunAsync(
+            ["config", "--bool", "--default", "false", "core.ignoreCase"], workspacePath, ct);
+        if (!ignoreCase.Success) throw new IOException($"Cannot read core.ignoreCase: {ignoreCase.StdErr}");
+        var pathspec = bool.Parse(ignoreCase.StdOut) ? ":(icase,literal)" : ":(literal)";
+        var tracked = await git.RunAsync(["ls-files", "--cached", "--", pathspec + relative], workspacePath, ct);
         if (!tracked.Success) throw new IOException($"Cannot check tracked attachments: {tracked.StdErr}");
         if (tracked.StdOut.Length > 0) return "tracked by Git";
 

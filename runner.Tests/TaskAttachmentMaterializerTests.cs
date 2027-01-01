@@ -132,6 +132,45 @@ public sealed class TaskAttachmentMaterializerTests
         finally { ResilientDirectory.TryDelete(root); }
     }
 
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_tracked_case_variant_blocks_delivery_only_when_the_checkout_ignores_case(bool ignoreCase)
+    {
+        var root = Directory.CreateTempSubdirectory("runner-case-").FullName;
+        try
+        {
+            await GitAsync(root, "init");
+            const string tracked = "attachments/Page.png";
+            const string requested = "attachments/page.png";
+            Directory.CreateDirectory(Path.Combine(root, "attachments"));
+            await File.WriteAllTextAsync(Path.Combine(root, tracked), "tracked");
+            await GitAsync(root, "add", tracked);
+            var destination = Path.Combine(root, requested);
+            Skip.If(!ignoreCase && File.Exists(destination), "The filesystem aliases case variants.");
+            await GitAsync(root, "config", "core.ignoreCase", ignoreCase ? "true" : "false");
+
+            using var http = new HttpClient(new CropHandler([42])) { BaseAddress = new Uri("http://task-server") };
+            using var client = new TaskServerClient(http, "runner-1", usesDurableTaskServer: true);
+            var missing = new List<string>();
+            var delivery = await TaskAttachmentMaterializer.MaterializeAsync(client, "FIX-1",
+                requested, null, null, root, 1024, CancellationToken.None, (name, _) => missing.Add(name));
+
+            Assert.Equal("tracked", await File.ReadAllTextAsync(Path.Combine(root, tracked)));
+            if (ignoreCase)
+            {
+                Assert.Empty(delivery.Paths);
+                Assert.Equal("page.png", Assert.Single(missing));
+                return;
+            }
+            Assert.Empty(missing);
+            Assert.Equal(destination, Assert.Single(delivery.Paths));
+            Assert.Equal(new byte[] { 42 }, await File.ReadAllBytesAsync(destination));
+            Assert.Empty(await GitAsync(root, "status", "--porcelain", "--untracked-files=all", "--", requested));
+        }
+        finally { ResilientDirectory.TryDelete(root); }
+    }
+
     [Fact]
     public async Task An_override_of_the_git_exclusion_stops_delivery_before_private_bytes_are_written()
     {
