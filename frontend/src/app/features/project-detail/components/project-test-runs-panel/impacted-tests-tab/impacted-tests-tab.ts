@@ -74,7 +74,11 @@ export class ImpactedTestsTabComponent {
   private readonly unlimitedOutcome = computed<ImpactedTestsLimitOutcome | null>(() => {
     const data = this.audit.value();
     if (!data?.audit) return null;
-    const totalSeconds = data.audit.files.reduce((sum, file) => sum + file.estimatedSeconds, 0);
+    // Zero on an audit written before this field existed: fall back to summing the (possibly
+    // capped) file list rather than show a total of zero seconds, mirroring the endpoint's own
+    // fallback for the same stored record.
+    const totalSeconds = data.audit.totalSeconds
+      || data.audit.files.reduce((sum, file) => sum + file.estimatedSeconds, 0);
     return {
       limitMinutes: 0, isReviewLimit: false, filesRun: data.audit.totalMatchedFiles,
       filesMatched: data.audit.totalMatchedFiles, filesWaiting: 0, runSeconds: totalSeconds, totalSeconds,

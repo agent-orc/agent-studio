@@ -49,5 +49,11 @@ public sealed record ImpactedTestSelectionAudit
 
     public IReadOnlyList<ImpactedTestFileAudit> Files { get; init; } = [];
     public int TotalMatchedFiles { get; init; }
+    /// <summary>
+    /// The true total estimated seconds across every matched file, even one the
+    /// <see cref="FileCap"/>-file cap on <see cref="Files"/> leaves out. Zero on an audit
+    /// written before this field existed; a reader falls back to summing <see cref="Files"/>.
+    /// </summary>
+    public decimal TotalSeconds { get; init; }
     public int TimeLimitMinutes { get; init; } = DefaultTimeLimitMinutes;
 }

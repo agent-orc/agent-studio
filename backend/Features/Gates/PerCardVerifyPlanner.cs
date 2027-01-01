@@ -188,20 +188,43 @@ public static class PerCardVerifyPlanner
                         ? frequency.GetValueOrDefault(type, 1) : 1)).ToArray(),
             })
             .ToArray();
-        // A change that only touches its own mandatory/convention test file, with
-        // nothing for the closest-first ranking to order or cut, has nothing new
-        // for this tab to say: that file runs the same way with or without the
-        // budgeted .NET review path, so surfacing it here would make an otherwise
-        // equivalent plan look selection-specific.
-        if (ranked.Length == 0) return null;
-        var ordered = partOfChange.OrderBy(file => file.Path, StringComparer.Ordinal)
-            .Concat(ranked.OrderBy(file => file.Order)).ToArray();
+        // A change that touches nothing at all for the tab to say — no mandatory
+        // file and no closest-first ranking to order or cut — has nothing new to
+        // show here: an empty plan runs the same way with or without the
+        // budgeted .NET review path.
+        if (ranked.Length == 0 && partOfChange.Length == 0) return null;
+        var orderedPartOfChange = partOfChange.OrderBy(file => file.Path, StringComparer.Ordinal).ToArray();
+        var orderedRanked = ranked.OrderBy(file => file.Order).ToArray();
+        var totalSeconds = orderedPartOfChange.Sum(file => file.EstimatedSeconds)
+            + orderedRanked.Sum(file => file.EstimatedSeconds);
+        var slots = Math.Max(0, ImpactedTestSelectionAudit.FileCap - orderedPartOfChange.Length);
         return new ImpactedTestSelectionAudit
         {
-            Files = ordered.Take(ImpactedTestSelectionAudit.FileCap).ToArray(),
-            TotalMatchedFiles = ordered.Length,
+            Files = [.. orderedPartOfChange, .. CapByGroup(orderedRanked, slots)],
+            TotalMatchedFiles = orderedPartOfChange.Length + orderedRanked.Length,
+            TotalSeconds = totalSeconds,
             TimeLimitMinutes = DotNetReviewBudget.DefaultLimitMinutes,
         };
+    }
+
+    /// <summary>
+    /// AGT-5785: caps a closest-first-ordered (ascending <see cref="ImpactedTestFileAudit.Order"/>)
+    /// list to roughly <paramref name="slots"/> entries without ever splitting a partial-class
+    /// group (every row sharing one <see cref="ImpactedTestFileAudit.Order"/>) across the cut —
+    /// a split group would misreport its combined cost to <see cref="DotNetReviewCut.Selected"/>
+    /// when the stored audit is later replayed.
+    /// </summary>
+    internal static IReadOnlyList<ImpactedTestFileAudit> CapByGroup(
+        IReadOnlyList<ImpactedTestFileAudit> rankedAscending, int slots)
+    {
+        if (slots <= 0) return [];
+        var kept = new List<ImpactedTestFileAudit>();
+        foreach (var group in rankedAscending.GroupBy(file => file.Order))
+        {
+            if (kept.Count >= slots) break;
+            kept.AddRange(group);
+        }
+        return kept;
     }
 
     internal static IEnumerable<(VerifyCommand? Command, string[] Classes)> ReviewBatches(

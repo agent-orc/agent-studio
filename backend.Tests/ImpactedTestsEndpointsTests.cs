@@ -6,6 +6,7 @@ using AgentStudio.Gates;
 using AgentStudio.Integration;
 using AgentStudio.Projects;
 using AgentStudio.Registry;
+using AgentStudio.Review;
 using AgentStudio.Security;
 using AgentStudio.Shared;
 using AgentStudio.Tasks;
@@ -203,6 +204,18 @@ public sealed class ImpactedTestsEndpointsTests : IDisposable
                 ],
             },
         });
+        // The figure judges the chosen time limit itself, not only the card on screen: a fault
+        // another card caused is still eligible, matched against that other card's own stored
+        // selection — here a cheap file that fits every limit.
+        WriteGate(other.Folder, 1, "gate-21", Now.AddHours(-1), new TestSelectionAudit
+        {
+            ImpactedTests = new ImpactedTestSelectionAudit
+            {
+                TimeLimitMinutes = 10,
+                TotalMatchedFiles = 1,
+                Files = [new() { Path = "backend.Tests/OtherCheapTests.cs", Order = 1, EstimatedSeconds = 1.0m, Classes = ["Demo.CheapTests"] }],
+            },
+        });
         var store = factory.Services.GetRequiredService<PostMergeRunStore>();
         store.UpdateIncidents(project.Id, _ =>
         [
@@ -210,14 +223,14 @@ public sealed class ImpactedTestsEndpointsTests : IDisposable
             Fault("Demo.ExpensiveTests.Case_fails", card.Identity, "run-2", Now.AddDays(-10)),
             // Older than 60 days: excluded.
             Fault("Demo.CheapTests.Old_case", card.Identity, "run-3", Now.AddDays(-61)),
-            // A different card's fault: excluded.
+            // A different card's fault: still included, matched against that card's own audit.
             Fault("Demo.CheapTests.Other_card", other.Identity, "run-4", Now.AddDays(-5)),
         ]);
 
         var payload = await Get(client, $"/api/projects/{project.Id}/impacted-tests/cards/{card.Identity}");
 
         var redTests = payload.GetProperty("redTests").EnumerateArray().ToArray();
-        Assert.Equal(2, redTests.Length);
+        Assert.Equal(3, redTests.Length);
         var cheap = Assert.Single(redTests, row => row.GetProperty("testName").GetString() == "Demo.CheapTests.Case_fails");
         Assert.Equal("backend.Tests/CheapTests.cs", cheap.GetProperty("matchedFilePath").GetString());
         Assert.True(cheap.GetProperty("limits").EnumerateArray().All(row => row.GetProperty("found").GetBoolean()));
@@ -225,10 +238,13 @@ public sealed class ImpactedTestsEndpointsTests : IDisposable
         var expensiveLimits = expensive.GetProperty("limits").EnumerateArray()
             .ToDictionary(row => row.GetProperty("limitMinutes").GetInt32(), row => row.GetProperty("found").GetBoolean());
         Assert.Equal((false, true), (expensiveLimits[10], expensiveLimits[20]));
+        var otherCard = Assert.Single(redTests, row => row.GetProperty("testName").GetString() == "Demo.CheapTests.Other_card");
+        Assert.Equal("backend.Tests/OtherCheapTests.cs", otherCard.GetProperty("matchedFilePath").GetString());
+        Assert.True(otherCard.GetProperty("limits").EnumerateArray().All(row => row.GetProperty("found").GetBoolean()));
 
         var limits = payload.GetProperty("limits").EnumerateArray()
             .ToDictionary(row => row.GetProperty("limitMinutes").GetInt32(), row => row.GetProperty("earlierRedCaught").GetInt32());
-        Assert.Equal((1, 2), (limits[10], limits[20]));
+        Assert.Equal((2, 3), (limits[10], limits[20]));
 
         static PostMergeIncident Fault(string test, string card, string run, DateTimeOffset red)
             => new("fp-" + run, "repair", "FixForward", red, null, "merge", [test], [], OriginalTaskId: card)
@@ -236,6 +252,77 @@ public sealed class ImpactedTestsEndpointsTests : IDisposable
                 TestId = test,
                 MissedFault = new(PostMergeMissedFaultReasons.NotSelected, test, card, "review", null, run, "merge", red),
             };
+    }
+
+    [Fact]
+    public async Task Legacy_mode_preserves_the_recorded_selected_and_deferred_decision_at_the_review_limit()
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        var project = Project(factory);
+        var card = SeedCard(factory, "Legacy partial-class deferral");
+        WriteGate(card.Folder, 1, "gate-40", Now.AddHours(-1), new TestSelectionAudit
+        {
+            Reasons =
+            [
+                "fast .NET review: time budget selected 1 optional files (estimated 100.0 s), 2 deferred to the post-merge routine suite (estimated 800.0 s), limit 600 s.",
+                "fast .NET review: selected backend.Tests/CheapTests.cs (estimated 100.0 s)",
+                // Two parts of one partial class the review deferred together (combined 800 s
+                // exceeds the 500 s left after the selected file): the free-text reasons record
+                // each part on its own line with no shared group, so naively replaying them one
+                // file at a time would wrongly let the first 400 s part fit in the 500 s left over.
+                "fast .NET review: deferred backend.Tests/BigTests.Part1.cs (estimated 400.0 s)",
+                "fast .NET review: deferred backend.Tests/BigTests.Part2.cs (estimated 400.0 s)",
+            ],
+        });
+
+        var payload = await Get(client, $"/api/projects/{project.Id}/impacted-tests/cards/{card.Identity}");
+
+        Assert.Equal("legacy", payload.GetProperty("mode").GetString());
+        var limits = payload.GetProperty("limits").EnumerateArray()
+            .ToDictionary(row => row.GetProperty("limitMinutes").GetInt32());
+        Assert.True(limits[10].GetProperty("isReviewLimit").GetBoolean());
+        Assert.Equal((1, 2, 100.0m), (limits[10].GetProperty("filesRun").GetInt32(),
+            limits[10].GetProperty("filesWaiting").GetInt32(), limits[10].GetProperty("runSeconds").GetDecimal()));
+        Assert.Equal(900.0m, limits[10].GetProperty("totalSeconds").GetDecimal());
+    }
+
+    [Fact]
+    public void LegacyAudit_groups_every_selected_row_and_every_deferred_row_so_the_review_limit_replays_exactly()
+    {
+        var audit = new TestSelectionAudit
+        {
+            Reasons =
+            [
+                "fast .NET review: time budget selected 1 optional files (estimated 100.0 s), 2 deferred to the post-merge routine suite (estimated 800.0 s), limit 600 s.",
+                "fast .NET review: selected backend.Tests/CheapTests.cs (estimated 100.0 s)",
+                "fast .NET review: deferred backend.Tests/BigTests.Part1.cs (estimated 400.0 s)",
+                "fast .NET review: deferred backend.Tests/BigTests.Part2.cs (estimated 400.0 s)",
+            ],
+        };
+
+        var result = ImpactedTestsEndpoints.LegacyAudit(audit);
+
+        Assert.NotNull(result);
+        Assert.Equal(3, result!.TotalMatchedFiles);
+        Assert.Equal(900.0m, result.TotalSeconds);
+        var byPath = result.Files.ToDictionary(file => file.Path, StringComparer.Ordinal);
+        Assert.Equal(1, byPath["backend.Tests/CheapTests.cs"].Order);
+        Assert.Equal(2, byPath["backend.Tests/BigTests.Part1.cs"].Order);
+        Assert.Equal(2, byPath["backend.Tests/BigTests.Part2.cs"].Order);
+        var selected = AgentStudio.Gates.DotNetReviewCut.Selected(result.Files, limitMinutes: 10);
+        Assert.Equal(["backend.Tests/CheapTests.cs"], selected.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void LegacyAudit_is_null_when_no_reason_describes_a_matched_file()
+    {
+        var audit = new TestSelectionAudit
+        {
+            Reasons = ["fast .NET review: time budget selected 0 optional files (estimated 0.0 s), 0 deferred to the post-merge routine suite (estimated 0.0 s), limit 600 s."],
+        };
+
+        Assert.Null(ImpactedTestsEndpoints.LegacyAudit(audit));
     }
 
     [Fact]

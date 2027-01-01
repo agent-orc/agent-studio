@@ -23,6 +23,8 @@ interface ImpactedTestSelectionAudit {
   files: ImpactedTestFileAudit[];
   /** True total even when `files` is capped. */
   totalMatchedFiles: number;
+  /** True total estimated seconds across every matched file, even one `files` omits under the cap. */
+  totalSeconds: number;
   /** The slider's default position — the limit the real review used. */
   timeLimitMinutes: number;
 }
@@ -91,7 +93,11 @@ export function selectedPaths(files: readonly ImpactedTestFileAudit[], limitMinu
   let remaining = limitMinutes * 60_000;
   for (const order of [...groups.keys()].sort((a, b) => a - b)) {
     const group = groups.get(order)!;
-    const cost = group.reduce((sum, file) => sum + file.estimatedSeconds, 0) * 1000;
+    // Round each file's own seconds-to-milliseconds conversion before summing, so the same
+    // decimal values that fit exactly on the server (decimal arithmetic) fit exactly here too —
+    // summing the seconds as floats first (e.g. 0.1 + 0.2) can drift past an exact millisecond
+    // boundary and disagree with the server's own cut for that group.
+    const cost = group.reduce((sum, file) => sum + Math.round(file.estimatedSeconds * 1000), 0);
     if (cost > remaining) continue;
     for (const file of group) selected.add(file.path);
     remaining -= cost;

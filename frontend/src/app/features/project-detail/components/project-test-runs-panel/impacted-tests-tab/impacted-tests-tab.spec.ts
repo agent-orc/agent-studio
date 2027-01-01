@@ -17,7 +17,7 @@ const structuredAudit: ImpactedTestsCardAudit = {
       { path: 'backend.Tests/BarTests.cs', project: 'backend.Tests', order: 1, partOfChange: false,
         estimatedSeconds: 150, cases: 5, matchedTypes: [{ type: 'Bar', testFileCount: 1 }], classes: ['BarTests'] },
     ],
-    totalMatchedFiles: 2, timeLimitMinutes: 10,
+    totalMatchedFiles: 2, totalSeconds: 151, timeLimitMinutes: 10,
   },
   limits: [
     { limitMinutes: 2, isReviewLimit: false, filesRun: 1, filesMatched: 2, filesWaiting: 1, runSeconds: 1, totalSeconds: 151, earlierRedCaught: 0 },
@@ -36,7 +36,7 @@ const legacyAudit: ImpactedTestsCardAudit = {
   audit: {
     files: [{ path: 'backend.Tests/OldTests.cs', project: 'backend.Tests', order: 1, partOfChange: false,
       estimatedSeconds: 3, cases: 0, matchedTypes: [], classes: [] }],
-    totalMatchedFiles: 1, timeLimitMinutes: 10,
+    totalMatchedFiles: 1, totalSeconds: 3, timeLimitMinutes: 10,
   },
   limits: [
     { limitMinutes: 2, isReviewLimit: false, filesRun: 1, filesMatched: 1, filesWaiting: 0, runSeconds: 3, totalSeconds: 3, earlierRedCaught: 0 },

@@ -215,6 +215,55 @@ public sealed class DotNetReferenceSelectionTests : IDisposable
             atReviewLimit.Order(StringComparer.Ordinal));
     }
 
+    [Fact]
+    public void Mandatory_only_change_still_has_an_impacted_tests_audit_with_its_own_row()
+    {
+        BackendRepository();
+        const string path = "backend.Tests/FooTests.cs";
+        Write(path, "namespace AgentStudio.Tests;\npublic sealed class FooTests\n{\n    [Fact]\n    public void Runs() { }\n}\n");
+
+        // The change touches only the test file itself: nothing else in the suite names a
+        // changed type, so the closest-first ranking has nothing to order — the audit must
+        // still report the mandatory row rather than disappear entirely.
+        var plan = FastScope([path]);
+        var audit = plan.Audit.ImpactedTests;
+
+        Assert.NotNull(audit);
+        var row = Assert.Single(audit!.Files);
+        Assert.True(row.PartOfChange);
+        Assert.Equal(path, row.Path);
+        Assert.Equal(1, audit.TotalMatchedFiles);
+    }
+
+    [Fact]
+    public void CapByGroup_never_splits_a_partial_class_group_across_the_cut()
+    {
+        ImpactedTestFileAudit Row(string path, int order) => new() { Path = path, Order = order, EstimatedSeconds = 1m };
+        var ranked = new[]
+        {
+            Row("A.cs", 1),
+            Row("B1.cs", 2), Row("B2.cs", 2), Row("B3.cs", 2),
+            Row("C.cs", 3),
+        };
+
+        // Order 1 (one row) fits the 3-slot budget; order 2's whole group (three rows) would
+        // overshoot it, so the cut keeps the whole group together instead of splitting it at
+        // B2 — a split would misreport the group's combined cost when the cap audit is replayed.
+        var capped = PerCardVerifyPlanner.CapByGroup(ranked, slots: 3);
+
+        Assert.Equal(["A.cs", "B1.cs", "B2.cs", "B3.cs"], capped.Select(file => file.Path));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void CapByGroup_keeps_nothing_when_there_is_no_slot_left(int slots)
+    {
+        var ranked = new[] { new ImpactedTestFileAudit { Path = "A.cs", Order = 1, EstimatedSeconds = 1m } };
+
+        Assert.Empty(PerCardVerifyPlanner.CapByGroup(ranked, slots));
+    }
+
     [Theory]
     [InlineData(248, true, "597.8")]
     [InlineData(249, false, "600.2")]
