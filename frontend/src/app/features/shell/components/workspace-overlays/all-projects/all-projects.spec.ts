@@ -47,6 +47,99 @@ describe('AllProjectsComponent', () => {
     expect(baseline.querySelectorAll('button')).toHaveLength(4);
   });
 
+  it('keeps both speech edits in the project when following the morning override draft', async () => {
+    const { fixture, root } = await render('overview');
+    const review = fixture.componentInstance.review;
+    const template = review.byId().get('testing')!;
+    review.snapshot.set({ version: 3, settings: speechIds.map((id, index) => ({
+      ...template, id, type: 'boolean', standard: index === 1,
+      own: index ? [{ project: 'Project 1', value: false }] : [],
+    })) });
+    fixture.detectChanges();
+    root.querySelectorAll<HTMLButtonElement>('[data-testid="project-values"]')[1].click();
+    fixture.detectChanges();
+    root.querySelector<HTMLButtonElement>('[data-testid="project-detail-value"]')!.click();
+    fixture.detectChanges();
+    root.querySelector<HTMLInputElement>('#standard-dailyUpdateAloud')!.click();
+    fixture.detectChanges();
+    const edits = { dailyUpdateAloud: true, readMorningRoundAloud: true };
+    expect(review.draft()).toEqual(edits);
+    root.querySelector<HTMLButtonElement>('[aria-label="Draft changes"] button')!.click();
+    await fixture.whenStable();
+    expect(review.project()).toEqual({ name: 'Project 1', id: 'readMorningRoundAloud' });
+    expect(review.draft()).toEqual(edits);
+    expect(document.activeElement).toBe(root.querySelector('#row-dailyUpdateAloud button'));
+    root.querySelector<HTMLButtonElement>('[data-testid="settings-preview"]')!.click();
+    const http = TestBed.inject(HttpTestingController);
+    const preview = http.expectOne('/api/settings/preview');
+    expect(preview.request.body).toEqual({ projectName: 'Project 1', changes: edits });
+    preview.flush({ version: 3, changes: [] });
+    await fixture.whenStable();
+    http.verify();
+  });
+
+  it('opens and focuses the first batch option named by the draft', async () => {
+    const { fixture, root } = await render('standards');
+    const change = (option: string, value: string) => {
+      const field = root.querySelector<HTMLInputElement>('#standard-batchGate-' + option)!;
+      field.value = value;
+      field.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+    };
+    change('maximumSize', '5');
+    const link = root.querySelector<HTMLButtonElement>('[aria-label="Draft changes"] button')!;
+    expect(link.textContent).toBe('Most cards in one batch');
+    link.click();
+    await fixture.whenStable();
+    const size = root.querySelector('#standard-batchGate-maximumSize-details');
+    expect(document.activeElement).toBe(size);
+    expect(size?.getAttribute('aria-expanded')).toBe('true');
+    change('deadlineMinutes', '20');
+    expect(link.textContent).toBe('Most cards in one batch, Longest wait for a batch');
+    link.click();
+    await fixture.whenStable();
+    expect(document.activeElement).toBe(size);
+  });
+
+  it('shows both standards in search when speech values differ', async () => {
+    const { fixture, root } = await render('overview');
+    const review = fixture.componentInstance.review;
+    const template = review.byId().get('testing')!;
+    review.snapshot.set({ version: 3, settings: speechIds.map((id, index) => ({
+      ...template, id, type: 'boolean', standard: index === 1, own: [],
+    })) });
+    const search = root.querySelector<HTMLInputElement>('input[type=search]')!;
+    search.value = 'Morning round';
+    search.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    const result = root.querySelector('[data-testid="settings-content"] section button')!;
+    expect(result.textContent).toContain('Daily update Off · Morning round On');
+    expect(result.textContent).toContain('Formerly “Morning round”');
+  });
+
+  it('counts effective differences and keeps matching overrides available in project details', async () => {
+    const { fixture, root } = await render('overview');
+    const review = fixture.componentInstance.review;
+    const settings = review.snapshot()!.settings;
+    review.snapshot.set({ version: 3, settings: [{ ...settings[0], standard: 'strict', own: [
+      { project: 'Project 0', value: 'strict' }, { project: 'Project 1', value: 'fast' },
+    ] }] });
+    fixture.detectChanges();
+    expect(root.querySelector('thead small')?.textContent).toContain('1 of 3');
+    const rows = root.querySelectorAll('tbody tr');
+    expect(rows[1].querySelector('[data-testid="own-value"]')).toBeNull();
+    expect(rows[1].lastElementChild?.textContent?.trim()).toBe('');
+    expect(rows[2].lastElementChild?.textContent?.trim()).toBe('1');
+    root.querySelector<HTMLButtonElement>('[data-testid="project-values"]')!.click();
+    fixture.detectChanges();
+    const detail = root.querySelector<HTMLButtonElement>('[data-testid="project-detail-value"]')!;
+    expect(detail.textContent).toContain('Strict');
+    detail.click();
+    fixture.detectChanges();
+    expect(review.project()).toEqual({ name: 'Project 0', id: 'testing' });
+    expect(review.byId().get('testing')?.own).toHaveLength(2);
+  });
+
   it('opens the projects and values for the selected standard', async () => {
     const { root, fixture } = await render('standards');
     const count = root.querySelector<HTMLButtonElement>('[data-testid="standard-count-testing"]')!;

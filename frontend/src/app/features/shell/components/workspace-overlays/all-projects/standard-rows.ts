@@ -120,10 +120,20 @@ export function formatted(id: string, value: Value | undefined, ...references: (
   return text + ' ' + (amount === 1 ? unit.slice(0, -1) : unit);
 }
 
-export function changeLabel(id: string, before: Value | undefined, after: Value | undefined): string {
-  if (id !== 'batchGate') return catalogue[id]?.label ?? id;
+export function speechValue(values: Value[]): string {
+  return values[0] === values.at(-1) ? formatted(speechIds[0], values[0])
+    : 'Daily update ' + formatted(speechIds[0], values[0]) + ' · Morning round ' + formatted(speechIds[1], values[1]);
+}
+
+export function changeSummary(id: string, before: Value | undefined, after: Value | undefined) {
+  const field = catalogue[id];
+  if (id !== 'batchGate') return { key: field?.key ?? id, label: field?.label ?? id };
   const changed = fields.filter(f => f.id === id && readField(f, before) !== readField(f, after));
-  return changed.map(f => f.label).join(', ') || catalogue[id].label;
+  return { key: changed[0]?.key ?? field.key, label: changed.map(item => item.label).join(', ') || field.label };
+}
+
+export function changeLabel(id: string, before: Value | undefined, after: Value | undefined): string {
+  return changeSummary(id, before, after).label;
 }
 
 export function groupStandards(rows: Standard[]) {

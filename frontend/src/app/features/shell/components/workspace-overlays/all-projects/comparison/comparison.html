@@ -39,7 +39,7 @@
             <th scope="col">
               <button type="button" [attr.aria-describedby]="description() === column.id ? 'column-hint' : null" [cacTooltip]="info[column.id].hint"
                       (click)="describe(column)">{{ names[column.id] }}</button>
-              <small>{{ column.own.length }} of {{ total }}</small>
+              <small>{{ column.count }} of {{ total }}</small>
             </th>
           }
           <th scope="col">Different</th>
@@ -62,7 +62,7 @@
               </button><small>{{ row.workspace }}</small>
             </th>
             @for (column of columns(); track column.id) {
-              @if (row.values.has(column.id)) {
+              @if (row.differences.has(column.id)) {
                 @let value = row.values.get(column.id);
                 @let detail = formatted(column.id, value, column.standard);
                 <td>
@@ -71,7 +71,7 @@
                 </td>
               } @else { <td><span aria-hidden="true" class="dot">·</span><span class="sr">As standard</span></td> }
             }
-            <td><strong>{{ row.values.size || '' }}</strong></td>
+            <td><strong>{{ row.differences.size || '' }}</strong></td>
           </tr>
           @if (expanded() === row.id) {
             <tr class="detail">
