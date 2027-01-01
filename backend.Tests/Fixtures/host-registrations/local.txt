@@ -76,6 +76,8 @@ AgentStudio.Clients.ApiHostDiskService | Singleton | AgentStudio.Clients.ApiHost
 AgentStudio.Clients.ClientIdentityStore | Singleton | AgentStudio.Clients.ClientIdentityStore
 AgentStudio.Clients.HostStartAdmission | Singleton | AgentStudio.Clients.HostStartAdmission
 AgentStudio.Clients.HostTelemetryStore | Singleton | AgentStudio.Clients.HostTelemetryStore
+AgentStudio.CodeQuality.CodeQualityService | Singleton | AgentStudio.CodeQuality.CodeQualityService
+AgentStudio.CodeQuality.CodeQualityStore | Singleton | factory -> AgentStudio.CodeQuality.CodeQualityStore
 AgentStudio.Concept.ConceptDeliveryPostSteps | Singleton | AgentStudio.Concept.ConceptDeliveryPostSteps
 AgentStudio.Concept.ConceptPromotionService | Singleton | AgentStudio.Concept.ConceptPromotionService
 AgentStudio.Configuration.OrchestratorConfigService | Singleton | AgentStudio.Configuration.OrchestratorConfigService

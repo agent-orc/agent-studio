@@ -1655,6 +1655,8 @@ public sealed class AccessSecurityMiddleware
             || path.StartsWith("/api/runner/post-merge/projects/", StringComparison.OrdinalIgnoreCase))
             return HttpMethods.IsGet(method) || path.EndsWith("/claim", StringComparison.OrdinalIgnoreCase) ? RunnerScopes.Claim
                 : path.EndsWith("/grant", StringComparison.OrdinalIgnoreCase) ? RunnerScopes.Lease : RunnerScopes.Completion;
+        if (path.StartsWith("/api/runner/code-quality/projects/", StringComparison.OrdinalIgnoreCase))
+            return HttpMethods.IsGet(method) ? RunnerScopes.Claim : RunnerScopes.Completion;
         return GateRunnerScope(method, path);
     }
 

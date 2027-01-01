@@ -1,0 +1,154 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using AgentStudio.CodeQualityMetrics;
+using AgentStudio.Infrastructure.Persistence;
+
+namespace AgentStudio.CodeQuality;
+
+/// <summary>
+/// Item 11: one JSON file per measurement, beside the full check history. A per-project
+/// <c>latest.json</c> pointer answers `latest`/`files`/`dependencies` without listing the
+/// directory. Replaying the same commit keeps the first record (no second file, pointer unmoved).
+/// </summary>
+public sealed class CodeQualityStore(string root, TimeProvider clock)
+{
+    private const int RetentionDays = 365;
+    private readonly object _writer = new();
+    private DateOnly _lastSweep;
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+    };
+
+    private string ProjectDir(string project) => Path.Combine(root, SafeSegment(project));
+
+    private static string SafeSegment(string value) =>
+        string.Concat(value.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '_'));
+
+    private static string MeasurementPath(string dir, string commit) => Path.Combine(dir, commit + ".json");
+
+    private static string PointerPath(string dir) => Path.Combine(dir, "latest.json");
+
+    private static readonly TimeSpan Window = TimeSpan.FromHours(12);
+    private sealed record Reservation(string Commit, DateTimeOffset Started);
+    private static string ReservationPath(string dir) => Path.Combine(dir, "pending");
+
+    // A pending record doubles as the recovery marker between the two durable writes.
+    private Reservation? Recover(string dir)
+    {
+        var path = ReservationPath(dir);
+        if (!File.Exists(path)) return null;
+        var pending = JsonSerializer.Deserialize<Reservation>(File.ReadAllText(path), Json)
+            ?? throw new InvalidDataException("Invalid code quality reservation.");
+        if (File.Exists(MeasurementPath(dir, pending.Commit)))
+        {
+            AtomicWrite(PointerPath(dir), new CodeQualityLatestPointer(pending.Commit));
+            File.Delete(path);
+            return null;
+        }
+        return pending;
+    }
+
+    private static string? Blocked(CodeQualityRecord? latest, Reservation? pending, string commit, DateTimeOffset now)
+    {
+        if (latest is not null && now - latest.RecordedAtUtc < Window)
+            return "measured another commit within the last 12 hours";
+        if (pending is not null && now - pending.Started < Window && pending.Commit != commit)
+            return "another measurement is in progress";
+        return null;
+    }
+
+    public (CodeQualityRecord? Latest, string? Reason) Reserve(string project, string commit, DateTimeOffset now)
+    {
+        var dir = ProjectDir(project);
+        commit = commit.ToLowerInvariant();
+        lock (_writer)
+        {
+            var pending = Recover(dir);
+            var latest = Latest(project);
+            if (File.Exists(MeasurementPath(dir, commit))) return (latest, "already measured");
+            if (pending?.Commit == commit && now - pending.Started < Window)
+                return (latest, "measurement in progress");
+            var reason = Blocked(latest, pending, commit, now);
+            if (reason is not null) return (latest, reason);
+            AtomicWrite(ReservationPath(dir), new Reservation(commit, now));
+            return (latest, null);
+        }
+    }
+
+    public enum SaveResult { Stored, Replay, Conflict }
+
+    public SaveResult Save(string project, MeasurementResult measurement)
+    {
+        var dir = ProjectDir(project);
+        var commit = measurement.Commit.ToLowerInvariant();
+        lock (_writer)
+        {
+            var pending = Recover(dir);
+            var now = clock.GetUtcNow();
+            var path = MeasurementPath(dir, commit);
+            var latest = Latest(project);
+            if (File.Exists(path))
+            {
+                // Older stores may have written a record without a recovery marker.
+                var original = Read(project, commit) ?? throw new InvalidDataException("Missing code quality record.");
+                if (latest is null || original.RecordedAtUtc > latest.RecordedAtUtc)
+                    AtomicWrite(PointerPath(dir), new CodeQualityLatestPointer(commit));
+                return SaveResult.Replay;
+            }
+            if (Blocked(latest, pending, commit, now) is not null) return SaveResult.Conflict;
+            AtomicWrite(ReservationPath(dir), new Reservation(commit, now));
+            AtomicWrite(path, new CodeQualityRecord(project, now, measurement with { Commit = commit }));
+            AtomicWrite(PointerPath(dir), new CodeQualityLatestPointer(commit));
+            File.Delete(ReservationPath(dir));
+            return SaveResult.Stored;
+        }
+    }
+
+    public CodeQualityRecord? Latest(string project)
+    {
+        var dir = ProjectDir(project);
+        var pointerPath = PointerPath(dir);
+        if (!File.Exists(pointerPath)) return null;
+        var pointer = JsonSerializer.Deserialize<CodeQualityLatestPointer>(File.ReadAllText(pointerPath), Json);
+        return pointer?.Commit is null ? null : Read(project, pointer.Commit);
+    }
+
+    public CodeQualityRecord? Read(string project, string commit)
+    {
+        var path = MeasurementPath(ProjectDir(project), commit);
+        if (!File.Exists(path)) return null;
+        return JsonSerializer.Deserialize<CodeQualityRecord>(File.ReadAllText(path), Json);
+    }
+
+    /// <summary>Deletes measurement files older than the retention window. At most once a day
+    /// (mirrors <c>FullCheckStore</c>'s sweep guard), and never the file the pointer names.</summary>
+    public void Prune()
+    {
+        var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+        lock (_writer)
+        {
+            if (_lastSweep == today) return;
+            if (!Directory.Exists(root)) return;
+            var cutoffUtc = clock.GetUtcNow().UtcDateTime.AddDays(-RetentionDays);
+            foreach (var dir in Directory.EnumerateDirectories(root))
+            {
+                Recover(dir);
+                var pointerPath = PointerPath(dir);
+                var keep = File.Exists(pointerPath)
+                    ? JsonSerializer.Deserialize<CodeQualityLatestPointer>(File.ReadAllText(pointerPath), Json)?.Commit
+                    : null;
+                foreach (var path in Directory.EnumerateFiles(dir, "*.json"))
+                {
+                    if (path == pointerPath || Path.GetFileNameWithoutExtension(path) == keep) continue;
+                    if (File.GetLastWriteTimeUtc(path) < cutoffUtc) File.Delete(path);
+                }
+            }
+            _lastSweep = today;
+        }
+    }
+
+    private static void AtomicWrite<T>(string path, T value) =>
+        DurableFile.WriteAllText(path, JsonSerializer.Serialize(value, Json));
+}

@@ -269,6 +269,10 @@ public static class RoutePermissionCatalog
         Add("GET", IamPermissions.WorkspaceRead, "/api/develop-states");
         Under("R", IamPermissions.ProjectRead, "/api/projects/{}/test-runs",
             "checks", "checks/{}", "tests", "tests/{}/history", "findings", "checks/{}/cards");
+        Under("R", IamPermissions.ProjectRead, "/api/projects/{}/code-quality",
+            "latest", "files", "dependencies", "findings");
+        Add("GET", IamPermissions.RunnerService, "/api/runner/code-quality/projects/{}/next");
+        Add("POST", IamPermissions.RunnerService, "/api/runner/code-quality/projects/{}/measurements");
         Add("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/test-runs/findings/{}");
         Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/post-merge-runs");
         // AGT-4760: the Owner's environment-fault lift and the owner or operator run-again request.

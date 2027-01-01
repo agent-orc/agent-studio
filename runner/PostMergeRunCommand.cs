@@ -1,9 +1,11 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Security.Cryptography;
 using System.Text;
+using AgentStudio.CodeQualityMetrics;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 
@@ -1332,6 +1334,7 @@ public sealed class PostMergeRunCommand
             _output.WriteLine("post-merge: receiving host declined the test reports");
             await Post(terminal, ct);
         }
+        await TryMeasureCodeQualityAsync(terminal, ct);
         CleanupWorkspace(CommandWorkspace);
         lock (_journalGate)
         {
@@ -2028,6 +2031,86 @@ public sealed class PostMergeRunCommand
     internal Func<TimeSpan, CancellationToken, Task> ReceiptDelay { get; init; } = Task.Delay;
 
     private string StateUrl() => $"api/runner/post-merge/projects/{Uri.EscapeDataString(_options.StateProjectId ?? _options.Project)}";
+    private string CodeQualityUrl() =>
+        $"api/runner/code-quality/projects/{Uri.EscapeDataString(_options.StateProjectId ?? _options.Project)}";
+
+    /// <summary>
+    /// AGT-5781 item 2: best-effort, additive to the check itself. Asks Studio whether a new
+    /// commit of develop is due for a measurement (rate limiting lives server-side), and if so
+    /// spawns this runner's own binary under <c>nice</c> as a <c>code-quality-measure</c> child
+    /// process - never inside the Studio server - and posts the result. Runs after the terminal
+    /// receipt is delivered, so a failure here never changes the check's own outcome.
+    /// </summary>
+    private async Task TryMeasureCodeQualityAsync(PostMergeRunRecord terminal, CancellationToken ct)
+    {
+        if (terminal.Status == "running") return;
+        string? outPath = null, previousTrendPath = null;
+        try
+        {
+            var due = await Request(token => _http.GetFromJsonAsync<CodeQualityDueResponse>(
+                CodeQualityUrl() + "/next?tipCommit=" + Uri.EscapeDataString(terminal.TipSha), Json, token), ct);
+            if (due is not { Due: true }) return;
+
+            outPath = Path.Combine(Path.GetTempPath(), $"code-quality-{terminal.TipSha}.json");
+            if (due.PreviousTrend is { Count: > 0 })
+            {
+                previousTrendPath = Path.Combine(Path.GetTempPath(), $"code-quality-trend-{terminal.TipSha}.json");
+                await File.WriteAllTextAsync(previousTrendPath, JsonSerializer.Serialize(due.PreviousTrend, Json), ct);
+            }
+
+            var exitCode = await RunMeasurementProcessAsync(terminal.TipSha, due.BaseCommit, due.BaseLabel,
+                previousTrendPath, outPath, ct);
+            if (exitCode != 0 || !File.Exists(outPath)) return;
+
+            using var content = new StringContent(await File.ReadAllTextAsync(outPath, ct),
+                Encoding.UTF8, "application/json");
+            using var response = await Request(token => _http.PostAsync(CodeQualityUrl() + "/measurements", content, token), ct);
+            if (!response.IsSuccessStatusCode)
+                _output.WriteLine($"post-merge: code quality measurement declined ({(int)response.StatusCode})");
+        }
+        catch (Exception exception)
+        {
+            _output.WriteLine($"post-merge: code quality measurement unavailable: {exception.Message}");
+        }
+        finally
+        {
+            TryDelete(outPath);
+            TryDelete(previousTrendPath);
+        }
+    }
+
+    private static void TryDelete(string? path)
+    {
+        if (path is null) return;
+        try { File.Delete(path); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+    }
+
+    private async Task<int> RunMeasurementProcessAsync(string commit, string? baseCommit, string? baseLabel,
+        string? previousTrendPath, string outPath, CancellationToken ct)
+    {
+        var arguments = new List<string> { "code-quality-measure", "--repo", _options.Checkout, "--commit", commit, "--out", outPath };
+        if (baseCommit is not null) { arguments.Add("--base"); arguments.Add(baseCommit); }
+        if (baseLabel is not null) { arguments.Add("--base-label"); arguments.Add(baseLabel); }
+        if (previousTrendPath is not null) { arguments.Add("--previous-trend"); arguments.Add(previousTrendPath); }
+
+        var binary = RunnerReleaseIdentity.CurrentBinaryPath;
+        var start = new ProcessStartInfo(OperatingSystem.IsWindows() ? binary : "nice")
+        { CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        if (!OperatingSystem.IsWindows())
+        {
+            // Never inside the Studio server, and never competing with it for CPU either.
+            start.ArgumentList.Add("-n");
+            start.ArgumentList.Add("19");
+            start.ArgumentList.Add(binary);
+        }
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+
+        using var process = new Process { StartInfo = start };
+        process.Start();
+        await process.WaitForExitAsync(ct);
+        return process.ExitCode;
+    }
     private async Task Post(PostMergeRunRecord run, CancellationToken ct)
     {
         // The server starts the custody at the first receipt it records, also when its answer was lost.

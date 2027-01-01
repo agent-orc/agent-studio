@@ -1,0 +1,114 @@
+# Code Quality Domain Map
+
+Version: 2027-01-01
+Status: System-of-record map for code-quality measurement changes.
+
+Use this when a change touches the `tools/code-quality-metrics` measuring
+library, the `backend/Features/CodeQuality` storage and read endpoints, the
+runner's `code-quality-measure` subcommand or its post-merge trigger, or the
+`/api/projects/{project}/code-quality/**` routes.
+
+## Entry Points
+
+- [tools/code-quality-metrics/src/MeasurementRunner.cs](../../../tools/code-quality-metrics/src/MeasurementRunner.cs)
+  is the measuring library's top-level orchestration. It takes a repository, a
+  commit and an optional base commit, reads the commit's files through git
+  plumbing (`git ls-tree`, `git cat-file --batch`, `git log`, `git diff`) and
+  never a checkout, and returns one `MeasurementResult`.
+- [docs/app/schemas/code-quality-measurement.schema.json](../../app/schemas/code-quality-measurement.schema.json)
+  pins the measurement's wire shape.
+- [backend/Features/CodeQuality/CodeQualityStore.cs](../../../backend/Features/CodeQuality/CodeQualityStore.cs)
+  is the durable store: one JSON file per measurement, a per-project
+  `latest.json` pointer, 365-day retention.
+- [backend/Features/CodeQuality/CodeQualityEndpoints.cs](../../../backend/Features/CodeQuality/CodeQualityEndpoints.cs)
+  maps the read routes (`ProjectRead`) and the runner's due-check and
+  ingestion routes (`RunnerService`).
+- [runner/CodeQualityMeasureCommand.cs](../../../runner/CodeQualityMeasureCommand.cs)
+  is the hidden subcommand the runner spawns under `nice`; the trigger itself
+  lives in `runner/PostMergeRunCommand.cs`'s `TryMeasureCodeQualityAsync`.
+- [docs/system/contracts/filesystem.md](../contracts/filesystem.md) has the
+  read-route parameter and response contract.
+
+## What is measured
+
+A project's `.cs` and `.ts` files count as product code; `.html`/`.scss`
+count lines only. Generated files (`.g.cs`, `.Designer.cs`, `.d.ts`) and the
+`dist`, `api-client`, `docs` and `artifacts` folders are excluded, by rule,
+not by naming any one repository's folder. A project with no such file after
+exclusion is in state `noSupportedCode`.
+
+- **Part**: the top 4 top-level folders by product lines, capitalized and
+  with hyphens turned to spaces for display; every other folder's files fall
+  into "Other parts". A `<name>.Tests` or `<name>.Test` sibling folds into
+  `<name>`.
+- **Feature**: the folder directly below `Features/` or `features/`; for a
+  file without one, the second folder or the top folder for a flat path.
+- **Test file**: a folder ending `Test`, `Tests`, `testing` or `e2e`, or a
+  file ending `Tests.cs` or `.spec.ts`.
+- **Lines** exclude blank lines after one pass replaces each line comment,
+  block comment, single-quoted string and double-quoted string with a space.
+  Backticks remain. **Branches** count matches of the following expression.
+
+  ```regex
+  \b(?:if|for|foreach|while|case|catch|when)\b|&&|\|\||\?\?|\?(?=[^.?:\[>),;])
+  ```
+
+  Method complexity starts at one and adds the branches in the body.
+  Repeated ten-line windows ignore spaces and tabs. Overlaps count once.
+- **Link**: C# resolves capitalized identifiers against top-level classes,
+  interfaces, structs, records, enums and delegates declared at line starts.
+  A local declaration shadows other files. The current namespace, its parents,
+  regular and static imports, and global imports in the same top-level folder
+  are visible. TypeScript resolves imports relative to the importing file
+  or through the nearest enclosing tsconfig's baseUrl and paths. A direct
+  test uses this same graph. Each directed pair of distinct product features
+  counts once, weighted by distinct importing files.
+- **Change** / **repair**: history counts every non-merge commit touching
+  product code in the preceding 60 days, including paths since deleted.
+  Only commits touching at most 40 product files contribute to file counters.
+  An optional bracketed label can precede `fix`, `repair`, `revert` or `hotfix`
+  at the start of a title. The words `fix`, `fixes`, `fixed`, `repair` and
+  `regression` also count anywhere in a title.
+- **Changed together**: file pairs in different features of the same part,
+  co-occurring in 4 or more commits of 2 to 15 product files; the top 24 by
+  co-occurrence count.
+- **Ring**: the largest set of a part's features that all reach each other
+  through links (a strongly connected component of the feature graph).
+  **Links to cut**: up to 10 links of at most 12 files each, ranked by how
+  many features their removal frees from the ring.
+- **Points to trouble**: for each of `changes`, `branches-times-changes`,
+  `lines` and `branches`, the AUC between the metric's value on repaired
+  files and on other product files. The score is the share of pairs where the
+  repaired file scores higher. Ties count half. Files with no changes participate.
+  A score of 50 is chance. A higher score means the metric
+  tracks which files needed a fix.
+
+## Base and trend
+
+The base is the commit of the last successful production deploy; when the
+measured commit is that deploy, the base is the deploy before it. Without a
+deploy there is no base, and every commit-vs-base difference is absent. The
+base's deploy label (e.g. "Deploy 100") is resolved from deploy history by
+`CodeQualityService.ResolveBase` and carried through the measurement
+unchanged; the measuring library itself has no knowledge of deploys.
+
+The trend holds one state per 5 days over the last 40 days (up to 8
+buckets). Each measurement fills at most 2 missing older buckets by
+re-measuring the nearest commit to that bucket's date; this backfill is
+excluded from the measurement's reported time.
+
+## Schedule and host
+
+A host runs a measurement only after it finished a full check of develop,
+with `nice`, and never inside the Studio server. A project gets at most one
+measurement of a new commit of develop in any 12-hour window; older trend
+states and a missing base do not count toward this limit. Studio answers
+`GET /api/runner/code-quality/projects/{project}/next?tipCommit=<sha>`
+(`RunnerService`, refused for a host not enrolled for that project) with
+whether a measurement is due, the base, and the prior measurement's trend to
+carry forward. A due response reserves the project and commit for up to 12
+hours. The server checks retained records before granting a reservation.
+The runner then spawns itself as `code-quality-measure` under
+`nice` and posts the result to
+`POST /api/runner/code-quality/projects/{project}/measurements`. A failed or
+aborted measurement never changes the result of the full check itself.
