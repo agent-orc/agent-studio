@@ -277,6 +277,16 @@ public sealed class ImprovementEffectTests : IDisposable
     }
 
     [Fact]
+    public void A_week_with_finished_cards_and_no_losses_reaches_the_target()
+    {
+        var after = ImprovementLossList.Empty with { Day = L.AddDays(8), FinishedCards = 3 };
+        var effect = ImprovementEffectCalculator.Evaluate(new TaskImprovement { LossKey = Loss, TargetMinutesPerCard = 20 },
+            LiveAt, day => day == after.Day ? after : List(day, 29.4), [])!;
+
+        Assert.Equal(("better", 0.0, true), (effect.Outcome, effect.AfterMinutesPerCard, effect.TargetReached));
+    }
+
+    [Fact]
     public void A_loss_without_a_row_counts_as_zero_only_when_cards_finished()
     {
         var improvement = new TaskImprovement { LossKey = Loss, TargetMinutesPerCard = 20 };
