@@ -162,6 +162,7 @@ internal sealed record SalvageEntry(
     string? Sha = null)
 {
     internal SalvageTarballIdentity? TarballIdentity { get; init; }
+    internal bool MissingBirthTime { get; init; }
 }
 
 public enum SalvageCardLifecycle { Unknown, Missing, Open, Terminal }

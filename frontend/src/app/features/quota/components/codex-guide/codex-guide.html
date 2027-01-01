@@ -1,0 +1,87 @@
+<header>
+  <h2>Codex runs per sign-in</h2>
+  <a href="#/workspace/settings/guardrails?focus=codex-runs">Back to the setting</a>
+</header>
+<h3>Three limits</h3>
+<div class="limits">
+  <p><strong>Host slots</strong>Memory and cores determine how many cards a host can run. Adjust its coding slots in Environment.</p>
+  <p><strong>Places in the sign-in</strong>Multiply valid sign-ins by runs per sign-in. A host choice overrides the choice for all hosts. The lower of places and slots decides.</p>
+  <p><strong>Weekly quota</strong>Cards and reviews spend the same allowance. More work uses it faster. The weekly reset restores it.</p>
+</div>
+<h3>Try it with your hosts</h3>
+<p>Changes here are temporary. Nothing is saved. Each sign-in uses the number you choose.</p>
+@if (settings(); as current) {
+  @if (!current.hosts.length) { <p>No hosts yet. Maple is an example host with five slots and one sign-in.</p> }
+  <sui-segmented-control ariaLabel="Runs per sign-in" [options]="options()"
+    [value]="limit() ?? current.recommended" (valueChange)="limit.set($event)" />
+  <p class="key">Filled shapes show running cards. Empty shapes show unused capacity.</p>
+  @for (row of rows(); track row.host.hostname) {
+    <div class="host">
+      <strong>{{ row.host.displayName }}</strong>
+      <div>
+        Sign-in places · {{ row.places ?? 'Unknown' }}
+        <div class="marks" aria-hidden="true">
+          @for (mark of marks(row.places ?? 0); track mark) {
+            <i [class.full]="mark < (row.runs ?? 0)"></i>
+          }
+          @if ((row.places ?? 0) > 36) { +{{ row.places! - 36 }} }
+        </div>
+      </div>
+      <div>
+        Host slots · {{ row.slots ?? 'Unknown' }}
+        <div class="marks slots" aria-hidden="true">
+          @for (mark of marks(row.slots ?? 0); track mark) {
+            <i [class.full]="mark < (row.runs ?? 0)"></i>
+          }
+          @if ((row.slots ?? 0) > 36) { +{{ row.slots! - 36 }} }
+        </div>
+      </div>
+      <div class="adjust">
+        <button type="button" class="studio-button studio-button--secondary"
+          [attr.aria-label]="'Remove a slot on ' + row.host.displayName" [disabled]="!row.slots"
+          (click)="changeSlots(row.host.hostname, row.slots! - 1)">−</button>
+        <button type="button" class="studio-button studio-button--secondary"
+          [attr.aria-label]="'Add a slot on ' + row.host.displayName"
+          (click)="changeSlots(row.host.hostname, (row.slots ?? 0) + 1)">+</button>
+      </div>
+      <div>
+        <strong>{{ row.runs ?? 'Unknown' }} {{ row.runs === 1 ? 'card' : 'cards' }}</strong>
+        {{ row.reason }}
+      </div>
+    </div>
+  }
+  <div class="metrics" aria-live="polite">
+    <div>Cards at the same time<strong>{{ total().runs }}</strong>
+      @if (total().missing) { Missing data for {{ total().missing }} {{ total().missing === 1 ? 'host' : 'hosts' }}. }
+    </div>
+    <div>Weekly Codex quota per hour (estimate)
+      @if (estimate(); as reading) { <strong>{{ reading.perHour | number:'1.0-2' }}%</strong> }
+      @else { <span>Not enough readings yet</span> }
+    </div>
+    <div>Hours until the rest is used up (estimate)
+      @if (estimate(); as reading) { <strong>{{ reading.hours | number:'1.0-2' }} h</strong> }
+      @else { <span>Not enough readings yet</span> }
+    </div>
+  </div>
+  <p>The estimate uses the recent weekly rate, including reviews, divided by the places in use now and multiplied by the simulated cards.</p>
+} @else if (settings() === null) {
+  <p role="alert">Could not load the hosts. Reload this page to try again.</p>
+} @else {
+  <p role="status">Reading hosts…</p>
+}
+<div class="explanation">
+  <section>
+    <h3>How it works</h3>
+    <app-codex-walkthrough />
+  </section>
+  <section>
+    <h3>What a waiting card says</h3>
+    <dl>
+      @for (reason of reasons; track reason[0]) {
+        <dt>{{ reason[0] }}</dt>
+        <dd>{{ reason[1] }}</dd>
+      }
+    </dl>
+  </section>
+</div>
+<a href="#/workspace/settings/guardrails?focus=codex-runs">Back to the setting</a>

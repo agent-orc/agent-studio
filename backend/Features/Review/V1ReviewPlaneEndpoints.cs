@@ -2630,7 +2630,8 @@ public static class V1ReviewPlaneEndpoints
                         (_, _, _, _, { } restartReason) => (HumanReviewEscalationCategories.Environmental, restartReason),
                         _ => exhausted,
                     };
-                    var escalationReason = $"{reason} {chain.Headline}";
+                    var escalationReason = ReviewAttemptChainSummary.RetryReason(
+                        authority.ReviewInfrastructureChain(review.AttemptId), $"{reason} {chain.Headline}");
                     var moved = await escalation.EscalateAsync(
                         task.Id,
                         task.WatchPath,
@@ -3510,7 +3511,10 @@ public static class V1ReviewPlaneEndpoints
                         ? Contract.ReviewBaselineModes.TestFailures
                         : Contract.ReviewBaselineModes.ExitStatus,
                     WorkingSubdir: command.WorkingSubdir,
-                    RequiredTests: command.RequiredTests), stage);
+                    RequiredTests: command.RequiredTests)
+                {
+                    VerifyKind = command.Kind.ToString(),
+                }, stage);
             })
             .ToList();
         // AGT-2981: a delivery that can change the Compose stack renders it.
