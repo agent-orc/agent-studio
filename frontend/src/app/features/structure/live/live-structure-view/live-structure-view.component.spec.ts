@@ -72,6 +72,25 @@ describe('LiveStructureViewComponent', () => {
     expect(root.querySelector('[data-testid="live-details-name"]')!.textContent).toBe('Agent Studio installation');
   });
 
+  it('reserves room for storage only while the selected service shares its VM with a disk', () => {
+    const { fixture, root } = setup();
+    const data = virtualRunnerFixture();
+    const runner = data.nodes.find(node => node.kind === 'host-service')!;
+    const panel = root.querySelector<HTMLElement>('[data-testid="live-panel"]')!;
+    fixture.componentRef.setInput('data', data);
+    fixture.detectChanges();
+    root.querySelector<HTMLButtonElement>(`[data-outline-id="${runner.id}"]`)!.click();
+    fixture.componentInstance.phone.set(true);
+    fixture.componentInstance.toggleSheet();
+    fixture.detectChanges();
+    expect(panel.dataset['sheet']).toBe('open');
+    expect(panel.classList.contains('lsv__panel--vm-service')).toBe(true);
+    fixture.componentRef.setInput('data', { ...data, nodes: data.nodes.filter(node => node.kind !== 'disk'), revision: 2 });
+    fixture.detectChanges();
+    expect(panel.dataset['sheet']).toBe('open');
+    expect(panel.classList.contains('lsv__panel--vm-service')).toBe(false);
+  });
+
   it('keeps the selected runner and its full title when a refresh reorders siblings', () => {
     const { fixture, view, root } = setup();
     const data = virtualRunnerFixture();

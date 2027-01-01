@@ -429,9 +429,10 @@ export class LiveRenderer {
     const [name] = p.title(node.name, w - pinned - 16, titleFont);
     p.text(name, x + 16, y + 8, titleFont, pal.ink);
     const nameEnd = x + 16 + p.tw(name, titleFont) + 10;
-    const value = worst ? p.pick([node.parent?.kind === 'vm' ? `${gib(worst.usedBytes)} used · ${gib(worst.freeBytes)} free` : null,
-      `${percent(diskUsed(worst))} · ${gib(worst.usedBytes)} of ${gib(worst.totalBytes)}`, percent(diskUsed(worst))], x + w - pinned - nameEnd, valueFont)
-      : p.pick([node.source?.facts?.device?.sizeBytes != null ? gib(node.source.facts.device.sizeBytes) : null, 'disk use not observed', 'not observed'], x + w - pinned - nameEnd, valueFont);
+    const usage = worst && node.parent?.kind === 'vm' ? `${size(worst.usedBytes)} used · ${size(worst.freeBytes)} free` : null;
+    const value = worst ? p.pick([usage, usage?.replaceAll('.0 MiB', ' MiB') ?? null,
+      `${percent(diskUsed(worst))} · ${size(worst.usedBytes)} of ${size(worst.totalBytes)}`, percent(diskUsed(worst))], x + w - pinned - nameEnd, valueFont)
+      : p.pick([node.source?.facts?.device?.sizeBytes != null ? size(node.source.facts.device.sizeBytes) : null, 'disk use not observed', 'not observed'], x + w - pinned - nameEnd, valueFont);
     if (value) { p.text(value, x + w - pinned, y + 8, valueFont, !worst ? pal.ink3 : pressure && layers.warnings ? (pressure === 'danger' ? pal.danger : pal.warn) : pal.ink, 'right'); shown++; }
     const role = value ? p.pick([node.role], x + w - pinned - p.tw(value, valueFont) - 12 - nameEnd, p.font(400, 11, true)) : null;
     if (role) p.text(role, nameEnd, y + 8.5, p.font(400, 11, true), pal.ink2);
@@ -484,7 +485,7 @@ export class LiveRenderer {
     }
     if (segmented && y + 14 <= bottom) {
       // The segments in their order, named with their size. One that does not fit ends the row; none is cut.
-      const disk = node.disks[0], free = `free ${gib(disk.freeBytes)}`;
+      const disk = node.disks[0], free = `free ${size(disk.freeBytes)}`;
       let sx = x;
       const limit = x + w - p.tw(free, font) - 16;
       for (const location of present) {
