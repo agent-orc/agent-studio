@@ -309,6 +309,48 @@ control-plane audit log; without that entry the change is taken back. Saving the
 value in force again writes nothing. The limit inside each host is separate, see
 [Subscription process admission](../system/cli/supported-clis.md#subscription-process-admission).
 
+## Codex runs per sign-in
+
+`/api/cli/quota/codex-runs-per-sign-in` (AGT-5789) holds how many heavy Codex
+runs may share one sign-in: one optional value for all hosts, and optional
+overrides for named hosts (keyed by the hostname their runners report). A
+missing choice at either scope means "no choice" there: the host keeps its
+own `RUNNER_CODEX_RUNS_PER_SIGN_IN` or the recommendation of 3. The server
+updates this setting before any runner does; a runner adopts a changed value
+from its next poll without a restart, see
+[Subscription process admission](../system/cli/supported-clis.md#subscription-process-admission).
+
+| Route | Right | Body |
+|---|---|---|
+| `GET` | `workspace.read` | None |
+| `PUT` | `workspace.settings.write`, as for `PUT /api/cli/quota/caps` | `{ "limit": 4, "hosts": { "forge-7": 2 }, "version": 1 }` |
+
+Both answer with:
+
+| Field | Content |
+|---|---|
+| `limit` | The value for all hosts without their own override. `null` means no choice. |
+| `recommended`, `minLimit`, `maxLimit` | 3, 1 and 6. |
+| `canChange` | Whether the caller may use `PUT`. |
+| `version` | The stored revision; a `PUT` must name the version it read. |
+| `hosts` | One entry per host known from a capability report or a stored override: `hostname`, `displayName`, `override`, `limitInForce`, `source` (`host`, `all`, `host-variable` or `recommended`), `validSignIns`, `placesInUse`, `hostSlotsInForce`, `runsAtMost`, and `state` (`applied`, `pending` or `offline`). An unknown value is `null`, never 0. |
+
+`PUT` accepts a whole number from 1 to 6 or an explicit `null` for `limit` and
+for each named host in `hosts`. The body must include `limit`, `hosts` and
+`version`. A host omitted from the replacement map loses its override.
+An empty map or an explicit `null` for `hosts` clears all overrides.
+An out-of-range or non-integer value, an unknown host, or an incomplete body
+answers 400 with `error` and leaves the stored value as it is. A stale
+`version` answers 409 and changes nothing. A caller without the right gets
+403. Saving the same values again writes nothing; otherwise each change
+writes one `codex-runs-per-sign-in-set` entry with the actor, `previous` and
+the new values to the control-plane audit log, and a change without that
+entry is taken back. Lowering the limit ends no run: a host's reservation
+always counts all six physical places, so a new start only waits until usage
+there drops below the new limit. The host's `placesInUse` counts all reported
+runs on valid sign-ins, including runs above a lowered limit. For example,
+five runs under a new limit of three still count as five.
+
 ## Now
 
 `GET /api/operator/now` (AGT-5398) answers the page Operations of the

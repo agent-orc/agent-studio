@@ -308,13 +308,17 @@ that estimate. A card waiting for a busy host lists the places used by coding
 runs and by reviews on that host.
 
 Each host uses its own sign-ins. Each entry has three places by default.
-`RUNNER_CODEX_RUNS_PER_SIGN_IN` accepts 1 through 6. A report carries nullable
-`placesInUse` and `placeLimit` on each entry. An older entry without counts
-has one place, occupied when its signal is `busy`. New runners report `busy`
-only at the limit. Both capability handlers reject incomplete pairs, limits outside
-1 through 6, usage outside zero through the limit, and a `busy` signal inconsistent
-with the counts before replacing a report. Only Codex sign-in entries carry the
-pair. The Task Server stores both counts across restarts. The gate sums valid
+`RUNNER_CODEX_RUNS_PER_SIGN_IN` accepts 1 through 6. Only Codex sign-in entries
+can report `placesInUse` and `placeLimit`. An older entry without counts has
+one place, occupied when its signal is `busy`.
+
+Both capability handlers require the counts together, a `placeLimit` from 1
+through 6 and a nonnegative `placesInUse`. The signal must be `busy` exactly
+when `placesInUse >= placeLimit`. After a reduction, five places in use with
+a limit of three is a valid busy report. The entry contributes zero free
+places until usage falls below three. Both handlers reject inconsistent
+reports before replacing the previous one. The Task Server stores both
+counts across restarts. The gate sums valid
 limits and compares the sum with the greater of two counts. One counts coding
 leases and current Codex review steps. The other counts reported occupancy
 plus coding and review reservations on leases acquired after the report.
@@ -3224,6 +3228,31 @@ unreported claim expires with its lease and is queued again.
   ceiling and do not own independent capacity settings. Canonical Remote review
   work is admitted by the Review Executor and does not consume a Coding RUN
   slot.
+
+- A heavy Codex run uses the Studio limit for its host, then the Studio
+  limit for all hosts, then `RUNNER_CODEX_RUNS_PER_SIGN_IN`, then the
+  recommendation of 3 (`ProviderProcessAdmission.RecommendedCodexRunsPerSignIn`).
+  Update the server before the runners.
+
+  Both granted and empty coding claims return the Studio choice in
+  `codexRunsPerSignIn`. A number from 1 through 6 sets the limit. To clear
+  the choice, `POST /api/runner/claim` omits the field and
+  `POST /api/v1/runners/{id}/claims` returns `null`. Review-only and gate-only
+  hosts receive the same number or `null` on
+  `PUT /api/v1/runners/{id}/capabilities`. Older runners ignore these fields.
+
+  The Task Server reloads its last synchronized policy after a restart. If
+  it has no readable policy yet, v1 claims and capability responses carry
+  `codexRunsPerSignInPending: true`. The runner keeps its last adopted value
+  until synchronization succeeds. The pending flag is absent once the server
+  can supply a value or an authoritative reset.
+
+  On the next poll the runner replaces the file in `<CODEX_HOME>-sign-ins`
+  or removes it on reset, restoring the host variable or recommendation.
+  A failed update is retried on the next poll. Coding and review runners,
+  backend runs and existing workers read the shared value on each admission
+  decision. Lowering the limit lets running work finish and blocks new runs
+  until usage drops below the new limit.
 
 - Linux host resource enforcement belongs to agent-host-managed systemd units,
   separately for Coding and Review. Host-level cgroups are the hard CPU and I/O

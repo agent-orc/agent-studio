@@ -323,6 +323,8 @@ public sealed class RoutePermissionInventoryTests(RoutePermissionInventoryTests.
     [InlineData("GET", "/api/system/execution-infrastructure", IamPermissions.WorkspaceOperate)]
     [InlineData("GET", "/api/cli/quota/claude-parallel-limit", IamPermissions.WorkspaceRead)]
     [InlineData("PUT", "/api/cli/quota/claude-parallel-limit", IamPermissions.WorkspaceSettingsWrite)]
+    [InlineData("GET", "/api/cli/quota/codex-runs-per-sign-in", IamPermissions.WorkspaceRead)]
+    [InlineData("PUT", "/api/cli/quota/codex-runs-per-sign-in", IamPermissions.WorkspaceSettingsWrite)]
     [InlineData("GET", "/api/system/gate-capacity", IamPermissions.WorkspaceOperate)]
     [InlineData("PUT", "/api/system/gate-capacity", IamPermissions.WorkspaceAdminister)]
     [InlineData("GET", "/api/agent-rules", IamPermissions.WorkspaceOperate)]

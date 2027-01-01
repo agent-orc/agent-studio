@@ -202,6 +202,7 @@
     "POST /api/v1/steering/projects/{projectId}/tasks/{taskIdentity}/continuations -> orchestration:write",
     "POST /api/v1/work-permits/{permitId}/accept -> runs:write",
     "POST /api/v1/workspaces -> tasks:write",
+    "PUT /api/v1/codex-runs-per-sign-in-cache -> tasks:write",
     "PUT /api/v1/hosts/{hostId}/placement-advertisement -> runs:write",
     "PUT /api/v1/hosts/{hostId}/project-policy -> tasks:write",
     "PUT /api/v1/hosts/{hostId}/runtime-capacity -> tasks:write",

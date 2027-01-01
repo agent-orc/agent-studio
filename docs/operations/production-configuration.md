@@ -17,7 +17,7 @@ A persisted rollout decision takes precedence over its `Orchestration:Transition
 
 Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH` ahead of their `TaskServer:` counterparts. These deployment variables appear on their own rows. The runner image starts the host in `--poll` mode.
 
-`RUNNER_CODEX_RUNS_PER_SIGN_IN` sets the number of heavy Codex processes per sign-in on a host. The default is 3. Use an integer from 1 to 6 on every service that shares that pool. Any other value stops runner startup. Host coding and review slots still apply.
+`RUNNER_CODEX_RUNS_PER_SIGN_IN` sets the number of heavy Codex processes per sign-in on a host. The default is 3. Use an integer from 1 to 6 on every service that shares that pool. Any other value stops runner startup. Host coding and review slots still apply. A Studio choice at `/api/cli/quota/codex-runs-per-sign-in` (for a named host, then for all hosts) takes precedence over this variable, and the server always updates before runners; a runner adopts a changed value from its next poll without a restart.
 
 `Quota:TtlSeconds` (10 minutes) is how long a Claude or Codex host reading counts for admission near a limit. A reading counts for 45 minutes when every window reports a percentage and every percentage is below 70. An unconfirmed reading, for example after a run reported a usage limit, never gets the 45 minutes. A failed try leaves the last good reading valid until its own end. Both limits of the longer time are constants in [HostQuotaCoordinator.cs](../../contracts/TaskServer.Contracts/HostQuotaCoordinator.cs). Hosts still refresh a reading 150 seconds before `Quota:TtlSeconds` ends, after 7.5 minutes by default.
 

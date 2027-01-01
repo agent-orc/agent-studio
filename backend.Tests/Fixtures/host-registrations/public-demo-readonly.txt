@@ -293,6 +293,7 @@ AgentStudio.Goals.GoalPauseReader | Singleton | AgentStudio.Goals.GoalPauseReade
 AgentStudio.Goals.GoalService | Singleton | factory -> AgentStudio.Goals.GoalService
 AgentStudio.Goals.GoalStateService | Singleton | factory -> AgentStudio.Goals.GoalStateService
 AgentStudio.Goals.IGoalChronicle | Singleton | AgentStudio.Milestones.MilestoneGoalChronicle
+AgentStudio.Host.CodexRunsPerSignInSyncService | Singleton | AgentStudio.Host.CodexRunsPerSignInSyncService
 AgentStudio.Host.GitStateHubBroadcaster | Singleton | AgentStudio.Host.GitStateHubBroadcaster
 AgentStudio.Host.OrchestratorContextHubBroadcaster | Singleton | AgentStudio.Host.OrchestratorContextHubBroadcaster
 AgentStudio.Host.StructureHubBroadcaster | Singleton | AgentStudio.Host.StructureHubBroadcaster
@@ -1254,6 +1255,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Tasks.Park
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Docs.WikiCacheWarmupService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Docs.WikiPublicationSyncService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Host.HostQuotaSyncService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Host.CodexRunsPerSignInSyncService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tasks.TaskWatcherService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Projection.SourceWatcher
 Microsoft.Extensions.Hosting.IHostedService | Singleton | Microsoft.AspNetCore.Hosting.GenericWebHostService
