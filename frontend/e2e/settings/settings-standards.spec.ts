@@ -1,9 +1,40 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import { setSettledTheme, sampleColours } from '../helpers/theme';
 import { contrastRatio } from '../helpers/contrast';
 
+// Every card shares one surface that differs from the page. Only the row with the standards is tinted.
+async function checkCards(page: Page, view: string) {
+  for (const theme of ['light', 'dark'] as const) {
+    await setSettledTheme(page, theme);
+    const canvas = (await sampleColours(page, '[data-testid="settings-content"]')).bg;
+    const cards = '[data-testid="settings-content"] section';
+    const card = (await sampleColours(page, cards)).bg;
+    expect(card, view + ' card in ' + theme).not.toBe(canvas);
+    for (let index = 0; index < await page.locator(cards).count(); index++) {
+      expect((await sampleColours(page, cards, index)).bg).toBe(card);
+    }
+    if (view !== 'overview') continue;
+    expect((await sampleColours(page, '[data-testid="settings-suggestions"]')).bg).toBe(card);
+    const cells = '[data-testid="project-comparison"] tr:not([data-testid="settings-baseline"]) :is(th, td)';
+    for (let index = 0; index < await page.locator(cells).count(); index++) {
+      expect((await sampleColours(page, cells, index)).bg).toBe(card);
+    }
+    expect((await sampleColours(page, '[data-testid="settings-baseline"] td')).bg).not.toBe(card);
+  }
+}
+
+// Left edge of the text, without the padding of its element.
+async function textLeft(target: Locator) {
+  return target.evaluate(node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return range.getBoundingClientRect().left;
+  });
+}
+
 async function capture(page: Page, view: string) {
+  await page.mouse.move(0, 0);
   const panel = page.getByTestId('settings-content');
   for (const width of [1440, 390]) {
     const height = width === 390 ? 900 : 960;
@@ -23,7 +54,8 @@ async function capture(page: Page, view: string) {
     }
     if (view === 'overview') {
       const suggestion = page.getByRole('button', { name: /Suggested changes/ });
-      if ((await suggestion.getAttribute('aria-expanded') === 'true') !== (width === 1440)) await suggestion.click();
+      if (await suggestion.getAttribute('aria-expanded') === 'true') await suggestion.click();
+      await page.mouse.move(0, 0);
     }
     for (const theme of ['light', 'dark'] as const) {
       await setSettledTheme(page, theme);
@@ -213,7 +245,8 @@ test('overview differences, mixed speech and draft destinations', async ({ page 
   await page.getByRole('button', { name: 'Cedar', exact: true }).click();
   await page.getByTestId('project-detail-value').and(page.getByRole('button', { name: /Read updates aloud/ })).click();
   await page.getByLabel('Read updates aloud', { exact: true }).click();
-  await draft.getByRole('button', { name: 'Read updates aloud' }).first().click();
+  await expect(draft).toContainText('1 change not saved');
+  await draft.getByRole('button', { name: 'Read updates aloud' }).click();
   await expect(page.getByRole('button', { name: 'Read updates aloud', expanded: true })).toBeFocused();
   await expect(page.getByTestId('all-projects-title')).toHaveText('Cedar');
   await expect(draft).toContainText('Cedar');
@@ -271,7 +304,21 @@ test('overview, preview, save and change back', async ({ page }) => {
   await expect(page.getByText(/5 of 6 projects have own values/)).toBeVisible();
   const suggest = page.getByRole('button', { name: /Suggested changes/ });
   await expect(suggest).toHaveAttribute('aria-expanded', 'false');
-  await suggest.click();
+  await page.mouse.move(0, 0);
+  await checkCards(page, 'overview');
+  await suggest.press('Enter');
+  await expect(suggest).toHaveAttribute('aria-expanded', 'true');
+  await checkCards(page, 'overview');
+  const baseline = page.getByTestId('settings-baseline');
+  await expect(baseline.getByRole('button', { name: /, Off$/ })).toHaveCSS('font-weight', '400');
+  const own = page.getByTestId('own-value').and(page.getByRole('button', { name: /^Harbour, Accept finished/ }));
+  await expect(own).toHaveCSS('font-weight', '600');
+  const heading = page.getByRole('columnheader', { name: /Auto-accept/ });
+  const column = await textLeft(heading.getByRole('button'));
+  expect(await textLeft(heading.locator('small'))).toBeCloseTo(column, 0);
+  expect(await textLeft(baseline.getByRole('button', { name: /, Off$/ }))).toBeCloseTo(column, 0);
+  expect((await own.boundingBox())!.x).toBeCloseTo(column, 0);
+  await expect(page.getByRole('columnheader', { name: 'Different' })).toHaveCSS('text-align', 'end');
   await capture(page, 'overview');
   await page.keyboard.press('/');
   const search = page.getByRole('searchbox', { name: 'Find a setting' });
@@ -303,6 +350,11 @@ test('overview, preview, save and change back', async ({ page }) => {
   await expect(page.getByRole('region', { name: 'Cards at the same time project values' })).toContainText('Mercury');
   await page.getByRole('region', { name: 'Cards at the same time project values' }).scrollIntoViewIfNeeded();
   await page.keyboard.press('Tab');
+  await checkCards(page, 'standards');
+  const name = page.locator('label[for="standard-maxParallelism-details"]');
+  await expect(name).toHaveCSS('font-weight', '600');
+  await expect(name).toHaveCSS('font-size', '14px');
+  expect(await textLeft(name)).toBeCloseTo(await textLeft(page.getByRole('heading', { name: 'Start of a run' })), 0);
   await capture(page, 'standards');
   await expect(page.getByTestId('own-values').getByRole('link', { name: 'Mercury' })).toBeVisible();
   await edit(page);
@@ -316,6 +368,15 @@ test('overview, preview, save and change back', async ({ page }) => {
   await expect(page.getByText('Changes saved.')).toBeVisible();
   await page.getByTestId('workspace-settings-rail-changes').click();
   await expect(page.getByText(/Rhea/)).toBeVisible();
+  await checkCards(page, 'changes');
+  const entry = page.getByTestId('history-edits').locator('strong');
+  await expect(entry).toHaveCSS('font-weight', '600');
+  await expect(entry).toHaveCSS('font-size', '14px');
+  expect(await textLeft(entry)).toBeCloseTo(await textLeft(page.getByRole('heading', { name: 'Last changes' })), 0);
+  const undo = page.getByRole('button', { name: 'Change back' });
+  const resting = await undo.evaluate(node => getComputedStyle(node).backgroundColor);
+  await undo.hover();
+  await expect(undo).not.toHaveCSS('background-color', resting);
   await capture(page, 'changes');
   await page.getByRole('button', { name: 'Change back' }).first().press('Enter');
   await expect(page.getByTestId('settings-preview-dialog')).toContainText('5 cards → 2 cards');

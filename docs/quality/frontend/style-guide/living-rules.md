@@ -90,6 +90,11 @@ The default compact row behavior is unchanged for a single overflow menu.
   [status display inventory](../../design/status-display-inventory.md).
 - Deck-Panel mixin adoption is incremental. Do not add nested panels while
   migrating legacy shells.
+- The light theme in `frontend/src/styles.scss` paints the legacy class names
+  `.panel`, `.sheet`, `.dialog` and `.modal` in the page colour, and this
+  overrides component styles. Give a card in a new component its own class with
+  `m.deck-panel` (example: `.settings-card` in the all-projects settings) until
+  that global rule is removed.
 - The page-level components of the Access page pilot (section, outline, data
   grid, master and detail, neutral chip, confirm in place, secret reveal, row
   context menu) are proposals until the owner has reviewed that page. Their
