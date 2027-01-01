@@ -41,6 +41,37 @@ public sealed class WorkerProcessAccountingTests(ITestOutputHelper output)
         Assert.Equal(detached.MemoryPeakBytes, final.MemoryPeakBytes);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Detached_subtree_keeps_its_cpu_when_the_parent_exits(bool childSurvives)
+    {
+        var tree = new ProcessTreeUsage(100);
+        var processes = new Dictionary<int, ProcessTreeCpu.Stat>
+        {
+            [100] = new(90, 50, 1, 1),
+            [101] = new(100, 25, 2, 1),
+        };
+        tree.Sample(processes, _ => null);
+        processes[101] = new(1, 100, 2, 1);
+        processes[102] = new(101, 200, 3, 1);
+        processes[103] = new(102, 50, 4, 1);
+        Assert.Equal(4, tree.Sample(processes, _ => null)!.CpuSeconds);
+
+        processes.Remove(101);
+        if (childSurvives)
+            processes[102] = new(1, 250, 3, 1);
+        else
+            processes.Remove(102);
+        processes.Remove(103);
+        processes[100] = new(90, 75, 1, 1);
+        Assert.Equal(4.25, tree.Sample(processes, _ => null)!.CpuSeconds);
+
+        processes.Remove(102);
+        processes[100] = new(90, 125, 1, 1);
+        Assert.Equal(4.75, tree.Sample(processes, _ => null)!.CpuSeconds);
+    }
+
     [SkippableFact]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
     public async Task Reaped_children_count_even_when_all_finish_inside_one_interval()

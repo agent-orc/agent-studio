@@ -2614,7 +2614,10 @@ unreported claim expires with its lease and is queued again.
   adopting and older than the run timeout. Membership in the unit cgroup is the
   only signal, never a process name.
 - **Coding and review worker accounting.** Verified workers report cgroup
-  counters. Without a verified attachment, `WorkerProcessAccounting` runs in
+  counters. A review places its worker leaf and command leaves under one
+  attempt parent. Its hierarchical CPU and memory peak counters include
+  commands whose leaves have already been removed. Without a verified
+  attachment, `WorkerProcessAccounting` runs in
   the detached Linux worker at launch, every five seconds and before publishing
   the result. It atomically replaces `worker-usage-<pid>.json` in the attempt
   directory. A replacement daemon reads the same PID's totals while the

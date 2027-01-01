@@ -450,29 +450,57 @@ public sealed class WorkerCgroupTests : IDisposable
     }
 
     [Fact]
-    public void Review_usage_includes_the_commands_sibling_subtree_before_release()
+    public void Review_usage_reads_the_joint_peak_before_release_and_survives_recovery()
     {
         var attempt = Path.Combine(_root, "review");
-        var root = FakeDelegatedRoot(WorkerCgroup.NameFor(attempt));
+        var root = FakeDelegatedRoot();
         Directory.CreateDirectory(attempt);
-        var group = WorkerCgroup.TryCreate(root, attempt, WorkerCgroup.NameFor(attempt),
-            WorkerResourceEnvelope.Compute(12, 2, 2), Ignore)!;
-        var commands = WorkerCgroup.PrepareReviewCommands(attempt, root, Ignore)!;
+        var parent = WorkerCgroup.PrepareReviewCommands(attempt, root, Ignore)!;
+        var leaf = FakeWorkerLeaf(parent, WorkerCgroup.NameFor(attempt));
+        var options = RunnerOptionsFixture.WithSlots(1, 1, workDir: _root);
+        var group = WorkerCgroup.TryPrepare(options, attempt, Ignore, reviewParent: parent);
+        Assert.NotNull(group);
+        Assert.Equal(leaf, group.CgroupDirectory);
+        var commands = Directory.CreateDirectory(Path.Combine(parent, "worker-test-step")).FullName;
         File.WriteAllText(Path.Combine(group.CgroupDirectory, "cpu.stat"), "usage_usec 1250000");
-        File.WriteAllText(Path.Combine(group.CgroupDirectory, "memory.peak"), "123456");
+        File.WriteAllText(Path.Combine(group.CgroupDirectory, "memory.peak"), "2000000");
         File.WriteAllText(Path.Combine(commands, "cpu.stat"), "usage_usec 7500000");
-        File.WriteAllText(Path.Combine(commands, "memory.peak"), "20000000");
+        File.WriteAllText(Path.Combine(commands, "memory.peak"), "4000000");
+        File.WriteAllText(Path.Combine(parent, "cpu.stat"), "usage_usec 8750000");
+        File.WriteAllText(Path.Combine(parent, "memory.peak"), "5500000");
+        Directory.Delete(commands, recursive: true);
         var observed = WorkerCgroup.ObserveWorker(attempt, null);
         Assert.Equal("cgroup", observed.Usage!.Method);
         Assert.Equal(8.75, observed.Usage.CpuSeconds);
-        Assert.Equal(20000000, observed.Usage.MemoryPeakBytes);
+        Assert.Equal(5500000, observed.Usage.MemoryPeakBytes);
         Assert.Contains("method=cgroup", observed.Describe());
+        File.Delete(Path.Combine(parent, "memory.peak"));
+        Assert.Null(WorkerCgroup.ReadUsageFor(attempt)!.Measurement!.MemoryPeakBytes);
         WorkerProcessAccounting.Save(attempt, 54321, observed);
-        Directory.Delete(group.CgroupDirectory, true);
+        Assert.True(WorkerCgroup.TryReleaseReviewFor(attempt, null, Ignore, out _, root,
+            path => Directory.Delete(path, recursive: true)));
+        Assert.False(Directory.Exists(parent));
         Assert.Equal(observed, WorkerCgroup.ObserveWorker(attempt, 54321));
         Assert.Null(WorkerCgroup.ObserveWorker(attempt, 54322).Usage);
         File.WriteAllText(Path.Combine(attempt, "worker-usage-54321.json"), "{");
         Assert.Null(WorkerCgroup.ObserveWorker(attempt, 54321).Usage);
+    }
+
+    [Fact]
+    public void Legacy_review_siblings_keep_cpu_but_have_no_joint_memory_peak()
+    {
+        var attempt = Path.Combine(_root, "legacy");
+        var root = FakeDelegatedRoot(WorkerCgroup.NameFor(attempt));
+        var group = WorkerCgroup.TryCreate(root, attempt, WorkerCgroup.NameFor(attempt),
+            WorkerResourceEnvelope.Compute(12, 2, 2), Ignore)!;
+        var commands = WorkerCgroup.PrepareReviewCommands(attempt, root, Ignore)!;
+        File.WriteAllText(Path.Combine(group.CgroupDirectory, "cpu.stat"), "usage_usec 1250000");
+        File.WriteAllText(Path.Combine(group.CgroupDirectory, "memory.peak"), "2000000");
+        File.WriteAllText(Path.Combine(commands, "cpu.stat"), "usage_usec 7500000");
+        File.WriteAllText(Path.Combine(commands, "memory.peak"), "4000000");
+        var usage = WorkerCgroup.ReadUsageFor(attempt)!;
+        Assert.Equal(8.75, usage.CpuSeconds);
+        Assert.Null(usage.Measurement!.MemoryPeakBytes);
     }
 
     [Fact]
@@ -1045,15 +1073,18 @@ public sealed class WorkerCgroupTests : IDisposable
         var delegated = Path.Combine(_root, "system.slice", "agent-runner.service");
         Directory.CreateDirectory(delegated);
         File.WriteAllText(Path.Combine(delegated, "cgroup.subtree_control"), "cpu pids");
-        foreach (var name in workerNames)
-        {
-            var child = Path.Combine(delegated, WorkerCgroup.WorkerPrefix + name);
-            Directory.CreateDirectory(child);
-            File.WriteAllText(Path.Combine(child, "cpu.max"), "max 100000");
-            File.WriteAllText(Path.Combine(child, "cpu.weight"), "100");
-            File.WriteAllText(Path.Combine(child, "pids.max"), "max");
-        }
+        foreach (var name in workerNames) FakeWorkerLeaf(delegated, name);
         return delegated;
+    }
+
+    private static string FakeWorkerLeaf(string parent, string name)
+    {
+        var child = Path.Combine(parent, WorkerCgroup.WorkerPrefix + name);
+        Directory.CreateDirectory(child);
+        File.WriteAllText(Path.Combine(child, "cpu.max"), "max 100000");
+        File.WriteAllText(Path.Combine(child, "cpu.weight"), "100");
+        File.WriteAllText(Path.Combine(child, "pids.max"), "max");
+        return child;
     }
 
     /// <summary>

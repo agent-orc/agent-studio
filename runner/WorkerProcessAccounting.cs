@@ -88,8 +88,8 @@ internal sealed class WorkerProcessAccounting : IAsyncDisposable
 /// peak across observations survives forks, waits and process exits.</summary>
 internal sealed class ProcessTreeUsage(int rootPid)
 {
-    private readonly Dictionary<int, long> _seen = [];
-    private Dictionary<(int Pid, long Start), long> _orphans = [];
+    private readonly Dictionary<int, ProcessTreeCpu.Stat> _seen = [];
+    private readonly HashSet<int> _orphans = [];
     private long _retiredTicks;
     private long _peakBytes;
     private long _cpuTicks;
@@ -114,15 +114,16 @@ internal sealed class ProcessTreeUsage(int rootPid)
         var pending = new Queue<int>();
         pending.Enqueue(rootPid);
         // Keep a previously seen process after reparenting, but never follow a reused PID.
-        var detached = new Dictionary<(int Pid, long Start), long>();
-        foreach (var (pid, start) in _seen)
+        RetireExitedSubtrees(processes);
+        _orphans.Clear();
+        foreach (var (pid, previous) in _seen)
         {
-            if (pid == rootPid || !processes.TryGetValue(pid, out var stat) || stat.StartTicks != start)
+            if (pid == rootPid || !processes.TryGetValue(pid, out var stat) || stat.StartTicks != previous.StartTicks)
                 continue;
             if (processes.TryGetValue(stat.Parent, out var parent)
-                && _seen.TryGetValue(stat.Parent, out var parentStart) && parentStart == parent.StartTicks)
+                && _seen.TryGetValue(stat.Parent, out var oldParent) && oldParent.StartTicks == parent.StartTicks)
                 continue;
-            detached[(pid, start)] = stat.CpuTicks;
+            _orphans.Add(pid);
             pending.Enqueue(pid);
         }
 
@@ -133,21 +134,36 @@ internal sealed class ProcessTreeUsage(int rootPid)
         {
             if (!members.Add(pid)) continue;
             var stat = processes[pid];
-            _seen[pid] = stat.StartTicks;
+            _seen[pid] = stat;
             ticks += stat.CpuTicks;
             bytes += readPss(pid) ?? stat.ResidentPages * Environment.SystemPageSize;
             foreach (var child in children[pid]) pending.Enqueue(child);
         }
 
-        // Reaped descendants move into their parent's counters. Init's children
-        // never move into the worker, so retain their last sampled CPU on exit.
-        foreach (var (identity, previous) in _orphans)
-            if (!detached.ContainsKey(identity)) _retiredTicks += previous;
-        _orphans = detached;
         _cpuTicks = Math.Max(_cpuTicks, _retiredTicks + ticks);
         _peakBytes = Math.Max(_peakBytes, bytes);
         return new((double)_cpuTicks / ProcessTreeCpu.TicksPerSecond, WorkerResourceUsage.UnknownTasks,
             MemoryPeakBytes: _peakBytes, Method: "process-tree");
+    }
+
+    private void RetireExitedSubtrees(IReadOnlyDictionary<int, ProcessTreeCpu.Stat> processes)
+    {
+        if (_orphans.Count == 0) return;
+        // A detached root's waited ticks never reach the worker. Walk its last
+        // snapshot on exit, stopping at survivors that still carry their own
+        // live and waited CPU into this sample.
+        ILookup<int, int>? children = null;
+        var pending = new Queue<int>(_orphans);
+        while (pending.TryDequeue(out var pid))
+        {
+            var previous = _seen[pid];
+            if (processes.TryGetValue(pid, out var current) && current.StartTicks == previous.StartTicks)
+                continue;
+            _retiredTicks += previous.CpuTicks;
+            children ??= _seen.ToLookup(pair => pair.Value.Parent, pair => pair.Key);
+            foreach (var child in children[pid])
+                if (!_orphans.Contains(child)) pending.Enqueue(child);
+        }
     }
 
     private static long? ReadPss(int pid)

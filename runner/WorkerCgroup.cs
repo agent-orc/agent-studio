@@ -284,18 +284,19 @@ internal sealed class WorkerCgroup
         RunnerOptions options,
         string workerDirectory,
         Action<string> log,
-        PhysicalHostGrant? grant = null)
+        PhysicalHostGrant? grant = null,
+        string? reviewParent = null)
     {
         if (grant is not null)
-            return PreparePhysical(options, workerDirectory, grant, log);
+            return PreparePhysical(options, workerDirectory, grant, log, reviewParent);
         if (!options.WorkerEnvelopeEnabled) return null;
-        if (!IsSupported)
+        if (reviewParent is null && !IsSupported)
         {
             log($"[runner] worker resource envelope unavailable: no cgroup v2 hierarchy at {DefaultMountRoot}");
             return null;
         }
 
-        var root = EnsureDelegationRoot(log);
+        var root = reviewParent ?? EnsureDelegationRoot(log);
         if (root is null) return null;
 
         return TryCreate(
@@ -307,9 +308,10 @@ internal sealed class WorkerCgroup
     }
 
     internal static WorkerCgroup PreparePhysical(RunnerOptions options, string workerDirectory,
-        PhysicalHostGrant grant, Action<string> log)
+        PhysicalHostGrant grant, Action<string> log, string? reviewParent = null)
     {
-        var root = options.WorkerEnvelopeEnabled && IsSupported ? EnsureDelegationRoot(log) : null;
+        var root = options.WorkerEnvelopeEnabled && IsSupported
+            ? reviewParent ?? EnsureDelegationRoot(log) : null;
         if (root is null)
             throw new PhysicalLaunchException(grant, "The role has no delegated cgroup v2 subtree.");
         var localEnvelope = WorkerResourceEnvelope.FromOptions(options);
@@ -662,6 +664,20 @@ internal sealed class WorkerCgroup
         {
             Directory.CreateDirectory(parent);
             EnableControllers(parent);
+            // Delegate memory through both levels before the worker or a command
+            // can allocate. CPU and task limits still work on CPU-only units.
+            try
+            {
+                if (File.Exists(Path.Combine(delegationRoot, "memory.current")))
+                {
+                    EnableMemoryController(delegationRoot);
+                    EnableMemoryController(parent);
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                log($"Review memory controller unavailable: {exception.Message}");
+            }
             return parent;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -678,8 +694,18 @@ internal sealed class WorkerCgroup
         try
         {
             var root = delegationRoot ?? ReviewDelegationRoot();
-            var worker = root is null ? null : Path.Combine(root, WorkerPrefix + NameFor(workerDirectory));
+            var marker = Path.Combine(workerDirectory, ReviewCommandsMarker);
+            var parent = Exists(marker) ? File.ReadAllText(marker) : null;
+            if (parent is not null && (!IsReviewCommandParent(workerDirectory, root, parent)
+                || !ProcessSignalGuard.MayEmptyCgroup(parent, root, "review-command-cgroup-release", log)))
+                throw new IOException("The review command cgroup is outside the expected attempt path.");
+
+            var name = WorkerPrefix + Sanitize(NameFor(workerDirectory));
+            var worker = root is null ? null : Path.Combine(root, name);
             var recordedWorker = ReadMarker(workerDirectory);
+            // Older generations placed the worker directly under the unit.
+            if (parent is not null && recordedWorker == Path.Combine(parent, name))
+                worker = recordedWorker;
             if (recordedWorker is not null && recordedWorker != worker)
                 throw new IOException("The review worker cgroup is outside the expected attempt path.");
             if (grant is not null && worker is null)
@@ -690,13 +716,7 @@ internal sealed class WorkerCgroup
             if (worker is not null && Exists(worker))
                 killed += DrainReviewCgroup(worker, log, remove);
 
-            var marker = Path.Combine(workerDirectory, ReviewCommandsMarker);
-            if (!Exists(marker)) return true;
-            var parent = File.ReadAllText(marker);
-            if (!IsReviewCommandParent(workerDirectory, root, parent)
-                || !ProcessSignalGuard.MayEmptyCgroup(parent, root, "review-command-cgroup-release", log))
-                throw new IOException("The review command cgroup is outside the expected attempt path.");
-
+            if (parent is null) return true;
             if (Exists(parent)) killed += DrainReviewCgroup(parent, log, remove);
             File.Delete(marker);
             return true;
@@ -783,24 +803,36 @@ internal sealed class WorkerCgroup
         var directory = ReadMarker(workerDirectory);
         if (directory is null || ReadUsage(directory) is not { } usage) return null;
 
-        // A review launches its tool steps in a sibling subtree. Its hierarchical
-        // counters survive leaf removal. Peaks can overlap, so never add them.
+        // The generation parent includes the worker and every command, even
+        // after command removal. Keep limit and task evidence from the leaf.
+        var owner = Path.GetDirectoryName(directory);
+        if (owner is not null && IsReviewCommandParent(workerDirectory, Path.GetDirectoryName(owner), owner))
+        {
+            var total = ReadUsage(owner);
+            return usage with
+            {
+                CpuSeconds = total?.CpuSeconds ?? WorkerCgroupPressure.Unknown,
+                MemoryPeakBytes = total?.MemoryPeakBytes ?? WorkerCgroupPressure.Unknown,
+            };
+        }
+
+        // Pre-upgrade siblings have additive CPU but no joint high-water mark.
         var marker = Path.Combine(workerDirectory, ReviewCommandsMarker);
         try
         {
             if (!File.Exists(marker)) return usage;
             var parent = File.ReadAllText(marker);
-            if (IsReviewCommandParent(workerDirectory, Path.GetDirectoryName(directory), parent)
+            if (IsReviewCommandParent(workerDirectory, owner, parent)
                 && ReadUsage(parent) is { } commands)
                 return usage with
                 {
                     CpuSeconds = usage.CpuSeconds >= 0 && commands.CpuSeconds >= 0
                         ? usage.CpuSeconds + commands.CpuSeconds : WorkerCgroupPressure.Unknown,
-                    MemoryPeakBytes = Math.Max(usage.MemoryPeakBytes, commands.MemoryPeakBytes),
+                    MemoryPeakBytes = WorkerCgroupPressure.Unknown,
                 };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        return usage;
+        return usage with { MemoryPeakBytes = WorkerCgroupPressure.Unknown };
     }
 
     /// <summary>

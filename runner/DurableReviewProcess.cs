@@ -113,7 +113,7 @@ internal sealed class DurableReviewProcess
             managedHost
                 ? [typeof(DurableReviewProcess).Assembly.Location, "--detached-review-worker", specPath]
                 : ["--detached-review-worker", specPath],
-            WorkerCgroup.TryPrepare(options, slot.WorkerDirectory, writeLog, claim.PhysicalGrant),
+            WorkerCgroup.TryPrepare(options, slot.WorkerDirectory, writeLog, claim.PhysicalGrant, commands),
             slot.WorkerDirectory);
         var start = new ProcessStartInfo
         {

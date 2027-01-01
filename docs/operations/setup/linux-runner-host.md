@@ -2105,9 +2105,11 @@ the run summary shipped with the delivery:
 ```
 
 `method=cgroup` reads CPU usage and peak bytes from the worker's kernel
-counters before cleanup. For reviews, the command subtree contributes its
-CPU time and the larger of the two kernel memory peaks. The two peaks may
-occur at different times.
+counters before cleanup. Each review has a parent cgroup with separate leaves
+for the worker and its commands. The parent's `cpu.stat` and `memory.peak`
+include every leaf and capture the highest simultaneous memory use.
+Reviews started with the older sibling layout retain their summed CPU time
+and report an unknown memory peak.
 
 On Linux without a worker cgroup, `method=process-tree` measures the worker
 and its descendants at launch, every five seconds and at completion. The

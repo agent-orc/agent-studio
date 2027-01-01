@@ -422,8 +422,9 @@ host and outcome.
 report supply `cpuSeconds`, `memoryPeakBytes` and `measurementMethod` for the
 task response. The method is `cgroup` for kernel counters or `process-tree`
 for a Linux sample. CPU includes time spent in children. Memory is the
-highest kernel peak or the largest sampled sum of proportional resident
-bytes, with resident size for processes whose PSS is unavailable. Peaks
+kernel peak for the worker and its commands together or the largest sampled
+sum of proportional resident bytes, with resident size for processes whose
+PSS is unavailable. Peaks
 between samples can be missed. The coding reader prefers exact bytes over
 the rounded MiB or GiB in older lines. Each missing value is null. An older
 record can have CPU seconds without a method or a memory value. Resource
