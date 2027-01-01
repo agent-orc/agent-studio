@@ -131,6 +131,15 @@ public class TaskStateMachine
             ? integration.BuildForCompletion(card)
             : integration.BuildLookup([card]).GetValueOrDefault(card.TaskKey);
 
+    // AGT-5876: a card in a queue lane has no board projection. An operator
+    // move to Human Review asks Git instead of refusing an unknown status.
+    private static TaskIntegrationStatus? ReadMoveStatus(TaskIntegrationStatusService integration,
+        TaskInfo card, string targetState, string? actor)
+        => ReadDeliveryStatus(integration, card, targetState)
+            ?? (targetState == TaskStates.HumanReview && TimelineActors.IsOperator(actor)
+                && card.State is TaskStates.Ready or TaskStates.Preparation or TaskStates.AutoReview
+                ? integration.BuildForCompletion(card) : null);
+
     private static string DescribeRefusal(DeliveryLaneDecision admission, TaskIntegrationStatus? status)
         => $"{admission.Category}: {admission.RecoveryAction} Current status: {status?.Status ?? "unknown"}.";
 
@@ -177,7 +186,8 @@ public class TaskStateMachine
         Func<TaskInfo, IDisposable?>? acquireMoveGuard = null,
         IReadOnlyDictionary<string, object>? acceptedResearchFields = null,
         TaskCompletionClaim? checkoutIncidentAcceptance = null,
-        IReadOnlyList<TaskDesignDecision>? designBlockers = null)
+        IReadOnlyList<TaskDesignDecision>? designBlockers = null,
+        bool revokeRun = false)
     {
         if (!TaskStates.All.Contains(targetState))
             return new MoveJobOutcome(MoveJobStatus.Failure, $"Invalid state: {targetState}");
@@ -274,13 +284,17 @@ public class TaskStateMachine
         if (checkoutIncidentAcceptance is not null && !checkoutIncidentRepair)
             return new MoveJobOutcome(MoveJobStatus.Failure, "Checkout incident acceptance repair no longer matches the card.");
 
+        var roundTakeBack = _integrationStatus is null || _mutations is null || _timeline is null ? null
+            : new AgentStudio.Integration.IntegrationRoundTakeBack(
+                _integrationStatus, _mutations, _timeline, _attemptAuthority, _logger);
+        var takenBackRound = roundTakeBack?.Prepare(recheck, targetState, cause, revokeRun);
         if (_guardedDelivery && _integrationStatus is not null && !archiveOverrideRollback
             && !(targetState == TaskStates.Archive && recutArchive?.Allows(recheck) == true))
         {
             // Archive reads the card's own status in every lane: a queue-lane
             // card has no board projection, and the guard must still see
             // whether it ever delivered (AGT-4743).
-            var status = ReadDeliveryStatus(_integrationStatus, recheck, targetState);
+            var status = takenBackRound?.Status ?? ReadMoveStatus(_integrationStatus, recheck, targetState, cause);
             var authorizedPark = operatorDecisionPark && cause == "engine-decision"
                 && authorityWrite is not null && expectedSourceState == TaskStates.AutoReview
                 && recheck.State == TaskStates.AutoReview && targetState == TaskStates.HumanReview;
@@ -319,6 +333,8 @@ public class TaskStateMachine
         // inside the lane lock so a failed write leaves the source lane intact.
         if (beforeMove?.Invoke(recheck) is { } resultFailure)
             return resultFailure;
+        if (takenBackRound is not null && roundTakeBack!.Apply(recheck, takenBackRound, cause!) is { } takeBackFailure)
+            return new MoveJobOutcome(MoveJobStatus.Failure, takeBackFailure);
         if (checkoutIncidentRepair && !_mutations!.SetCompletionClaimOnFolder(recheck.FolderPath, checkoutIncidentAcceptance))
             return new MoveJobOutcome(MoveJobStatus.Failure, "The earlier acceptance could not be recorded.");
 
