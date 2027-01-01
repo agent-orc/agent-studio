@@ -20,13 +20,14 @@
                 (mouseenter)="hovered.set(point.id)" (mouseleave)="leave(point.id)"
                 (focus)="hovered.set(point.id)" (blur)="leave(point.id)" (click)="pick.emit(point.id)">
           <span class="scatter__mark" aria-hidden="true"></span>
-          <span class="scatter__label" [class.scatter__label--left]="point.x > 80" aria-hidden="true">{{ point.variant }}</span>
+          <span class="scatter__label" [class.scatter__label--left]="point.labelLeft"
+                [style.--room]="point.room + 'cqw'" aria-hidden="true">{{ point.variant }}</span>
         </button>
       }
       @if (hoveredPoint(); as point) {
         <div class="scatter__tip" data-testid="bench-scatter-tip" role="status"
              [class.scatter__tip--left]="point.x > 60" [class.scatter__tip--below]="point.y > 70"
-             [style.left.%]="point.x" [style.bottom.%]="point.y">
+             [style.--point-x]="point.x + '%'" [style.bottom.%]="point.y">
           <strong>{{ point.variant }}</strong>
           <span class="scatter__tip-id">{{ point.id }}</span>
           <span>{{ tokens(point.tokens) }} tokens · {{ point.passed }} passed</span>

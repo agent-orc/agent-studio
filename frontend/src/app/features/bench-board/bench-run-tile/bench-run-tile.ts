@@ -12,8 +12,8 @@ type TileView = 'latest' | typeof BENCH_PHASE_IDS[number];
 interface TileShot { readonly width: number; readonly url: string; readonly alt: string; }
 
 /**
- * One benchmark run on the board (AGT-5182): the 1400 px screenshot of the
- * last phase with screenshots, phase chips P1 to P5 that show one phase's
+ * One benchmark run on the board (AGT-5182): the latest available 1400 px
+ * screenshot, phase chips P1 to P5 that show one phase's
  * screenshots at both widths, the six check lights, and tokens, cost, time
  * and interventions summed from run.json.
  */
