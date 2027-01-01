@@ -153,6 +153,9 @@ public sealed class ToolUseDigestTests
         Assert.Equal("agent-check build", rerun.CheckFamily);
         Assert.Equal(1, rerun.Timeouts);
         Assert.Equal(1, rerun.Reruns);
+        Assert.Equal(2, digest.ChecksByFamily["agent-check build"]);
+        Assert.True(digest.CheckSecondsByFamily["agent-check build"] > 0);
+        Assert.Equal(0, digest.FailedChecksByFamily["agent-check build"]);
     }
 
     [Fact]
@@ -306,6 +309,269 @@ public sealed class ToolUseDigestTests
 
         var polling = Assert.Single(digest.Polling);
         Assert.Equal(1, polling.EmptyWriteStdinCalls);
+    }
+
+    [Theory]
+    [InlineData("item.completed", "")]
+    [InlineData("item.updated", "")]
+    [InlineData("item.completed", "continue")]
+    public void Polling_UsesTheFirstExplicitInputAfterAStartWithoutArguments(string phase, string chars)
+    {
+        var lines = Started(T0)
+            .Append(CodexStarted(T0.AddSeconds(1), "check", "dotnet test"))
+            .Append(CodexFrame(2, "item.started", new { id = "w", type = "function_call", name = "write_stdin" }))
+            .Append(CodexFrame(3, phase, new { id = "w", type = "function_call", name = "write_stdin",
+                arguments = new { chars } }));
+        if (phase == "item.updated")
+            lines = lines.Append(CodexFrame(4, "item.completed", new { id = "w", type = "function_call", name = "write_stdin" }));
+
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+
+        Assert.Equal(1, Assert.Single(digest.Calls, c => c.Class == ToolUseClasses.Other).Count);
+        if (chars.Length == 0)
+            Assert.Equal(1, Assert.Single(digest.Polling).EmptyWriteStdinCalls);
+        else
+            Assert.Empty(digest.Polling);
+    }
+
+    [Theory]
+    [InlineData("", "continue")]
+    [InlineData("continue", "")]
+    public void Polling_TextOnEitherFrameRulesOutAPoll(string first, string last)
+    {
+        var lines = Started(T0)
+            .Append(CodexFrame(1, "item.started", new { id = "w", type = "function_call", name = "write_stdin", chars = first }))
+            .Append(CodexFrame(2, "item.completed", new { id = "w", type = "function_call", chars = last }));
+
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+
+        Assert.Empty(digest.Polling);
+    }
+
+    [Fact]
+    public void Polling_InterleavedCallsKeepTheirSessionAndFirstProvenFamily()
+    {
+        var lines = Started(T0)
+            .Append(CodexFrame(1, "item.started", new { id = "a", type = "command_execution", command = "dotnet build", session_id = 41 }))
+            .Append(CodexFrame(2, "item.started", new { id = "b", type = "command_execution", command = "dotnet test", session_id = 42 }))
+            .Append(CodexFrame(3, "item.started", new { id = "w1", type = "function_call", name = "write_stdin", session_id = 41 }))
+            .Append(CodexFrame(4, "item.started", new { id = "w2", type = "function_call", name = "write_stdin", chars = "" }))
+            .Append(CodexFrame(5, "item.completed", new { id = "w1", type = "function_call", chars = "" }))
+            .Append(CodexFrame(5, "item.updated", new { id = "w2", type = "function_call", arguments = new { session_id = 42 } }))
+            .Append(CodexCompleted(T0.AddSeconds(6), "b", "dotnet test", 0))
+            .Append(CodexFrame(7, "item.completed", new { id = "w2", type = "function_call", name = "write_stdin" }))
+            .Append(Exited(T0.AddSeconds(8)));
+
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+
+        Assert.Equal(2, digest.Polling.Count);
+        Assert.Equal(1, Assert.Single(digest.Polling, p => p.CheckFamily == "dotnet build").EmptyWriteStdinCalls);
+        Assert.Equal(1, Assert.Single(digest.Polling, p => p.CheckFamily == "dotnet test").EmptyWriteStdinCalls);
+    }
+
+    [Fact]
+    public void Codex_LateCommandAndExitCodeSurviveASparseCompletion()
+    {
+        var lines = Started(T0)
+            .Append(CodexFrame(1, "item.started", new { id = "a", type = "command_execution", session_id = 41 }))
+            .Append(CodexFrame(2, "item.updated", new { id = "a", type = "command_execution", command = "dotnet build" }))
+            .Append(CodexFrame(3, "item.completed", new { id = "w", type = "function_call", name = "write_stdin", session_id = 41, chars = "" }))
+            .Append(CodexFrame(4, "item.updated", new { id = "a", type = "command_execution", exit_code = 124 }))
+            .Append(CodexFrame(5, "item.completed", new { id = "a", type = "command_execution" }))
+            .Append(Exited(T0.AddSeconds(6)));
+
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+
+        Assert.Equal(4, digest.CheckWallSeconds);
+        Assert.Equal("dotnet build", Assert.Single(digest.Polling).CheckFamily);
+        Assert.Equal("dotnet build", Assert.Single(digest.TimeoutReruns).CheckFamily);
+    }
+
+    [Fact]
+    public void Codex_FunctionExitCodeSurvivesASparseCompletion()
+    {
+        var lines = Started(T0)
+            .Append(CodexFrame(1, "item.updated", new { id = "w", type = "function_call", name = "write_stdin", chars = "q", exit_code = 1 }))
+            .Append(CodexFrame(2, "item.completed", new { id = "w", type = "function_call", name = "write_stdin" }));
+
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+
+        Assert.Equal(1, Assert.Single(digest.Calls).Failed);
+        Assert.Empty(digest.Polling);
+    }
+
+    [Fact]
+    public void Polling_LateSessionIdentifiesTheCheckOpenAtFirstEmptyInput()
+    {
+        var lines = Started(T0)
+            .Append(CodexFrame(0, "item.started", new { id = "w", type = "function_call", name = "write_stdin" }))
+            .Append(CodexFrame(1, "item.started", new { id = "a", type = "command_execution", command = "dotnet build", session_id = 41 }))
+            .Append(CodexFrame(2, "item.started", new { id = "b", type = "command_execution", command = "dotnet test", session_id = 42 }))
+            .Append(CodexFrame(3, "item.updated", new { id = "w", type = "function_call", chars = "" }))
+            .Append(CodexCompleted(T0.AddSeconds(3), "a", "dotnet build", 0))
+            .Append(CodexFrame(5, "item.completed", new { id = "w", type = "function_call", arguments = new { session_id = 41, chars = "" } }))
+            .Append(Exited(T0.AddSeconds(6)));
+
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+
+        var poll = Assert.Single(digest.Polling);
+        Assert.Equal("dotnet build", poll.CheckFamily);
+        Assert.Equal(1, poll.EmptyWriteStdinCalls);
+    }
+
+    [Fact]
+    public void Polling_SplitFieldsAcrossTwoChecksAndThreePollsGiveTheSameDigest()
+    {
+        string[] phases = ["item.started", "item.updated", "item.completed"];
+        var baseline = Digest(0, 0, 0, 0);
+        Assert.Equal(2, baseline.CheckCalls);
+        Assert.Equal(2, baseline.Polling.Count);
+        Assert.Equal(2, Assert.Single(baseline.Polling, p => p.CheckFamily == "dotnet build").EmptyWriteStdinCalls);
+        Assert.Equal(1, Assert.Single(baseline.Polling, p => p.CheckFamily == "dotnet test").EmptyWriteStdinCalls);
+        var expected = JsonSerializer.Serialize(baseline);
+        var positions = Enumerable.Range(0, phases.Length);
+        foreach (var command in positions)
+        foreach (var checkSession in positions)
+        foreach (var pollSession in positions)
+        foreach (var input in positions)
+        {
+            var actual = Digest(command, checkSession, pollSession, input);
+            Assert.Equal(expected, JsonSerializer.Serialize(actual));
+        }
+
+        ToolUseDigest Digest(int commandPhase, int checkSessionPhase, int pollSessionPhase, int inputPhase)
+        {
+            var lines = Started(T0).ToList();
+            AddChecks(0);
+            for (var phase = 0; phase < phases.Length; phase++)
+            {
+                AddPoll("w1", 41, phase);
+                AddPoll("w2", 42, phase);
+                AddPoll("w3", 41, phase);
+                if (phase > 0) AddChecks(phase);
+            }
+            lines.Add(Exited(T0.AddSeconds(lines.Count)));
+            return ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+
+            void AddChecks(int phase)
+            {
+                AddCheck("a", "dotnet build", 41, phase);
+                AddCheck("b", "dotnet test", 42, phase);
+            }
+
+            void AddCheck(string id, string command, int session, int phase)
+                => lines.Add(CodexFrame(lines.Count, phases[phase], new
+                {
+                    id, type = "command_execution", command = phase == commandPhase ? command : null,
+                    session_id = phase == checkSessionPhase ? session : (int?)null,
+                    exit_code = phase == inputPhase ? 1 : (int?)null,
+                }));
+
+            void AddPoll(string id, int session, int phase)
+                => lines.Add(CodexFrame(lines.Count, phases[phase], new
+                {
+                    id, type = "function_call", name = phase == commandPhase ? "write_stdin" : null,
+                    session_id = phase == pollSessionPhase ? session : (int?)null,
+                    chars = phase == inputPhase ? "" : null,
+                }));
+        }
+    }
+
+    private static (DateTime, string, string) CodexFrame(int second, string type, object item)
+        => (T0.AddSeconds(second), "stdout", JsonSerializer.Serialize(new { type, item }));
+
+    [Fact]
+    public void RepeatedReads_MasksTheEntireExternalPathIncludingSpacesInEveryDigestField()
+    {
+        const string path = "/home/user/My Files/report.txt";
+        var lines = Started(T0);
+        for (var i = 1; i <= 3; i++)
+        {
+            lines = lines.Append(ClaudeUse(T0.AddSeconds(i), $"r{i}", "Read", new { file_path = path }))
+                .Append(ClaudeResult(T0.AddSeconds(i + 0.5), $"r{i}", "denied", true));
+        }
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+
+        Assert.Equal("<path>", Assert.Single(digest.RepeatedReads).Path);
+        Assert.Equal("Read <path>", Assert.Single(digest.FailedCalls).Fingerprint);
+        Assert.DoesNotContain("report.txt", JsonSerializer.Serialize(digest));
+    }
+
+    [Theory]
+    [InlineData("cat '/home/user/My Files/report.txt' --help", "cat <str> --help")]
+    [InlineData(@"cat /home/user/My\ Files/report.txt --help", "cat <path> --help")]
+    public void Shape_MasksExternalPathsWithSpacesAndKeepsFollowingArguments(string command, string expected)
+        => Assert.Equal(expected, ToolUseFingerprint.Shape(command));
+
+    [Fact]
+    public void Polling_UsesTheWaitedSessionOnceAndLeavesUnknownSessionsUnassigned()
+    {
+        var lines = Started(T0)
+            .Append(Command(1, "a", "scripts/agent-check.sh build", 41))
+            .Append(Command(2, "b", "dotnet test", 42))
+            .Append(Wait(3, "item.started", "w1", 41))
+            .Append(Wait(4, "item.completed", "w1", 41))
+            .Append(Command(5, "status", "git status", 41))
+            .Append(Wait(6, "item.completed", "w2", 99))
+            .Append(Exited(T0.AddMinutes(7)));
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+
+        Assert.Equal(2, digest.Polling.Count);
+        var build = Assert.Single(digest.Polling, p => p.CheckFamily == "agent-check build");
+        Assert.Equal(1, build.EmptyWriteStdinCalls);
+        Assert.Equal(1, build.StatusCalls);
+        Assert.Equal(1, Assert.Single(digest.Polling, p => p.CheckFamily == ToolUsePolling.NoOpenCheck).EmptyWriteStdinCalls);
+
+        static (DateTime, string, string) Command(int minute, string id, string command, int session)
+            => (T0.AddMinutes(minute), "stdout", JsonSerializer.Serialize(new
+            {
+                type = "item.started", item = new { id, type = "command_execution", command, session_id = session },
+            }));
+
+        static (DateTime, string, string) Wait(int minute, string type, string id, int session)
+            => (T0.AddMinutes(minute), "stdout", JsonSerializer.Serialize(new
+            {
+                type, item = new { id, type = "function_call", name = "write_stdin",
+                    arguments = JsonSerializer.Serialize(new { session_id = session, chars = "" }) },
+            }));
+    }
+
+    [Fact]
+    public void TimeoutReruns_AnOverlappingCheckIsNotARerun()
+    {
+        const string command = "scripts/agent-check.sh build";
+        var lines = Started(T0)
+            .Append(CodexStarted(T0.AddMinutes(1), "a", command))
+            .Append(CodexStarted(T0.AddMinutes(2), "b", command))
+            .Append(CodexCompleted(T0.AddMinutes(3), "a", command, 124))
+            .Append(CodexCompleted(T0.AddMinutes(4), "b", command, 0))
+            .Append(Exited(T0.AddMinutes(5)));
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+
+        var timeout = Assert.Single(digest.TimeoutReruns);
+        Assert.Equal(1, timeout.Timeouts);
+        Assert.Equal(0, timeout.Reruns);
+    }
+
+    [Fact]
+    public void CheckWallTime_OverlappingChecksCoverEachSecondOnceInTheWeeklyShare()
+    {
+        var lines = Started(T0)
+            .Append(CodexStarted(T0.AddMinutes(1), "a", "dotnet build"))
+            .Append(CodexStarted(T0.AddMinutes(2), "b", "dotnet test"))
+            .Append(CodexCompleted(T0.AddMinutes(5), "a", "dotnet build", 0))
+            .Append(CodexCompleted(T0.AddMinutes(6), "b", "dotnet test", 0))
+            .Append(Exited(T0.AddMinutes(7)));
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+        var view = ToolUseWeeklyFold.Fold("Demo", "7d", T0, T0.AddDays(7), [digest]);
+
+        Assert.Equal(300, digest.CheckWallSeconds);
+        var share = Assert.Single(view.Thresholds, t => t.Id == ToolUseWeeklyFold.CheckWallTimeShareId).Share;
+        Assert.Equal(5d / 7, share, 4);
+
+        var legacy = digest with { CheckWallSeconds = 480 };
+        var replay = ToolUseWeeklyFold.Fold("Demo", "7d", T0, T0.AddDays(7), [legacy]);
+        Assert.Equal(1, Assert.Single(replay.Thresholds, t => t.Id == ToolUseWeeklyFold.CheckWallTimeShareId).Share);
     }
 
     [Fact]

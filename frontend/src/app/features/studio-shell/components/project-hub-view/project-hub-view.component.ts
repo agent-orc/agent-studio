@@ -1,3 +1,4 @@
+import { CodeQualityComponent } from '../../../project-detail/lazy';
 import { StudioReleasesComponent } from '../../../studio-releases/lazy';
 import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
 import { MagazineViewComponent } from '../../../magazine/magazine-view/magazine-view';
@@ -91,6 +92,7 @@ const RAILS_WITH_CUSTOM_PANEL: ReadonlySet<ProjectRailKey> = new Set<ProjectRail
   selector: 'app-project-hub-view',
   standalone: true,
   imports: [
+    CodeQualityComponent,
     StudioReleasesComponent,
     MagazineViewComponent,
     StructureViewComponent,
@@ -147,6 +149,7 @@ export class ProjectHubViewComponent {
   readonly settingKey = input<string | undefined>();
 
   /** Bubbles to the parent so it can navigate when a row link is clicked. */
+  readonly qualityFollowUp = output<{ title: string; prefill: string }>();
   readonly openTask = output<{ jobId: string; watchPath: string }>();
 
   readonly activeRail = signal<ProjectRailKey>(DEFAULT_PROJECT_RAIL_KEY);

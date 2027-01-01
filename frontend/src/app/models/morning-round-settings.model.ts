@@ -5,9 +5,14 @@ export interface RoundSchedule {
   readonly start: '06:00' | '07:00' | '08:00';
 }
 
+export interface RoundMemberBudget {
+  readonly instanceId: string;
+  readonly roleId: string;
+  readonly tokensLeft: number;
+}
+
 export interface RoundSettings extends RoundSchedule {
-  readonly tokenLimit: number;
-  readonly tokensUsedToday: number;
+  readonly memberBudgets: readonly RoundMemberBudget[];
   readonly nextRunUtc: string | null;
 }
 

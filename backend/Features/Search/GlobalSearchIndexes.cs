@@ -111,9 +111,10 @@ public sealed class GlobalSearchIndexes(IConfiguration config, GitService git, I
         if (_taskText.TryGet(task.TaskKey, out var cached) && cached.Stamp == task.LastActivity)
             return cached.Text;
 
-        var text = ReadTaskText(task);
+        var (text, complete) = ReadTaskText(task);
         Interlocked.Increment(ref TaskTextReads);
-        _taskText.Set(task.TaskKey, new TaskTextEntry(task.LastActivity, text), EstimatedBytes(task.TaskKey, text));
+        if (complete)
+            _taskText.Set(task.TaskKey, new TaskTextEntry(task.LastActivity, text), EstimatedBytes(task.TaskKey, text));
         return text;
     }
 
@@ -135,10 +136,9 @@ public sealed class GlobalSearchIndexes(IConfiguration config, GitService git, I
     private List<string> BuildFileIndex(string root)
     {
         Interlocked.Increment(ref CorpusBuilds);
-        var output = RunGit(root, ["ls-files", "--cached", "--others", "--exclude-standard"]);
-        return output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-            .Select(path => path.TrimEnd('\r').Replace('\\', '/'))
-            .ToList();
+        // NUL framing keeps Git from quoting non-ASCII names and special characters.
+        var output = RunGit(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
+        return output.Split('\0', StringSplitOptions.RemoveEmptyEntries).ToList();
     }
 
     private List<IndexedCommit> BuildCommitIndex(string root)
@@ -156,18 +156,27 @@ public sealed class GlobalSearchIndexes(IConfiguration config, GitService git, I
         return commits;
     }
 
-    private static string ReadTaskText(TaskInfo task)
+    private static (string Text, bool Complete) ReadTaskText(TaskInfo task)
     {
         var text = new StringBuilder();
+        var complete = true;
         foreach (var name in new[] { "prompt.md", "status.md" })
         {
             var remaining = MaxTaskTextChars - text.Length;
             if (remaining <= 0) break;
             var path = Path.Combine(task.FolderPath, name);
             if (!TaskIndexWork.Exists(path)) continue;
-            text.Append(ReadHead(path, remaining)).Append('\n');
+            try
+            {
+                text.Append(ReadHead(path, remaining)).Append('\n');
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A lane move or a writer can interrupt a read. Retry on the next query.
+                complete = false;
+            }
         }
-        return text.ToString();
+        return (text.ToString(), complete);
     }
 
     /// <summary>

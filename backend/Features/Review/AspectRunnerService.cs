@@ -456,19 +456,27 @@ public sealed partial class AspectRunnerService
                 pipelineStepId);
             var reviewAttempt = inputs.ReviewAttemptId ?? Guid.NewGuid().ToString("N");
             LocalVisualScreenshotEvidence.Selection? visualEvidence = null;
+            string? visualBasePrompt = null;
+            string? firstResponse = null;
+            ReviewVerdictDto? firstVisual = null;
             if (def.Id == "visual-review")
             {
                 CaptureVisualReviewVersions(inputs.Project, inputs.JobId, reviewAttempt,
                     inputs.RepositoryPath, "HEAD", cliBinary, model, thinkingLevel);
                 visualEvidence = LocalVisualScreenshotEvidence.Select(inputs.JobFolderPath, inputs.RepositoryPath,
-                    _pipelineLog?.Read(inputs.JobFolderPath)?.StartedAt);
-                prompt += LocalVisualScreenshotEvidence.PromptSection(inputs.JobFolderPath, inputs.RepositoryPath, visualEvidence);
+                    _pipelineLog?.Read(inputs.JobFolderPath)?.StartedAt,
+                    LocalVisualScreenshotEvidence.ReadDesign(inputs.JobFolderPath) ?? CardDesignReference.Parse(inputs.TaskBody));
                 if (inputs.ChangedPaths is not null)
                     prompt += "\n## Changed files at the reviewed result\n"
                               + (inputs.ChangedPaths.Count == 0
                                   ? "No changed files."
                                   : string.Join("\n", inputs.ChangedPaths));
+                visualBasePrompt = prompt;
+                prompt += LocalVisualScreenshotEvidence.PromptSection(inputs.JobFolderPath, inputs.RepositoryPath, visualEvidence)
+                    + VisualReviewEvidence.CoverageInstructions;
             }
+            var callEvidence = visualEvidence;
+            long firstDurationMs = 0;
             var skillPrompt = IncludeReviewSkills(prompt, def.Id,
                 def.Id is "code-quality" or "visual-review" ? ReadReviewSkillReceipt(inputs.JobFolderPath) : null);
             prompt = skillPrompt.Prompt;
@@ -494,13 +502,16 @@ public sealed partial class AspectRunnerService
                 var deferredReason = (string?)null;
                 (response, ok, callUsage, durationMs, deferredReason) =
                     await InvokeAspectCliAsync(def, inputs, cliBinary, model, thinkingLevel, prompt,
-                        perAspectTimeout, ct, visualEvidence);
+                        perAspectTimeout, ct, callEvidence);
+                if (visualEvidence?.Next is not null)
+                    _logger.LogInformation("Visual review pass {Pass} input tokens {InputTokens}",
+                        firstVisual is null ? 1 : 2, callUsage?.InputTokens);
                 spentInput += callUsage?.InputTokens ?? 0;
                 spentOutput += callUsage?.OutputTokens ?? 0;
                 spentCacheRead += callUsage?.CacheReadTokens ?? 0;
                 spentCacheCreation += callUsage?.CacheCreationTokens ?? 0;
 
-                if (deferredReason is not null)
+                if (deferredReason is not null && firstVisual is null)
                 {
                     _pipelineLog?.RecordStep(inputs.JobFolderPath, new PipelineStepExecution
                     {
@@ -521,6 +532,24 @@ public sealed partial class AspectRunnerService
                 }
 
                 var finding = TryReadFinding(def, response, prompt, inputs.ChangedPaths);
+                if (firstVisual is not null)
+                {
+                    finding = VisualReviewEvidence.Combine(firstVisual, ok ? finding : null);
+                    ok = true;
+                    durationMs += firstDurationMs;
+                    response = firstResponse + "\n\n## Second visual pass\n\n" + response;
+                }
+                else if (ok && finding is not null && visualEvidence?.Next is { } next)
+                {
+                    firstVisual = finding;
+                    firstDurationMs = durationMs;
+                    firstResponse = response;
+                    callEvidence = next;
+                    prompt = visualBasePrompt + LocalVisualScreenshotEvidence.PromptSection(
+                        inputs.JobFolderPath, inputs.RepositoryPath, next) + VisualReviewEvidence.FollowUp(finding);
+                    prompt = IncludeReviewSkills(prompt, def.Id, ReadReviewSkillReceipt(inputs.JobFolderPath)).Prompt;
+                    continue;
+                }
                 if (contentClaim is { } claim)
                 {
                     // A reviewer that could not run named nothing and withdrew nothing: its first verdict stands.
@@ -606,6 +635,20 @@ public sealed partial class AspectRunnerService
                     };
             }
 
+            if (visualEvidence?.Comparison is { Concerns.Count: > 0 } comparison && !verdict.IsInfraFailure)
+            {
+                var finding = comparison.Enforce(new ReviewVerdictDto(def.Id, AspectVerdictParsing.StatusToken(verdict.Status),
+                    "visual", verdict.Summary, verdict.EvidenceChecked, verdict.Missing));
+                verdict = verdict with
+                {
+                    Status = verdict.Status == AspectStatus.Block ? AspectStatus.Block : AspectStatus.Concerns,
+                    Summary = finding.Summary,
+                    Body = string.Join("\n", comparison.Concerns) + "\n" + verdict.Body,
+                    ConcernTagId = verdict.ConcernTagId ?? "visual:concerns",
+                    Missing = finding.Missing,
+                };
+            }
+
             try
             {
                 var resolvedModel = callUsage?.Model ?? model;
@@ -616,12 +659,9 @@ public sealed partial class AspectRunnerService
                     Kind = "aspect",
                     Model = resolvedModel,
                     Cli = cliBinary,
-                    TokensIn = callUsage?.InputTokens ?? 0,
-                    TokensOut = callUsage?.OutputTokens ?? 0,
-                    TokensTotal = (callUsage?.InputTokens ?? 0)
-                        + (callUsage?.OutputTokens ?? 0)
-                        + (callUsage?.CacheReadTokens ?? 0)
-                        + (callUsage?.CacheCreationTokens ?? 0),
+                    TokensIn = spentInput,
+                    TokensOut = spentOutput,
+                    TokensTotal = spentInput + spentOutput + spentCacheRead + spentCacheCreation,
                     StartedAt = startedAt,
                     EndedAt = endedAt,
                     DurationMs = durationMs > 0 ? durationMs : (long)(endedAt - startedAt).TotalMilliseconds,

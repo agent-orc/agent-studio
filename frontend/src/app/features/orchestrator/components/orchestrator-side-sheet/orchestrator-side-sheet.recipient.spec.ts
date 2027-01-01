@@ -5,7 +5,7 @@ import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
 import { ChatComponent } from 'coding-agent-chat/composer';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatRecipientMember, ChatRecipientResponse } from '../../models/orchestrator.model';
 import { OrchestratorPanelStateService } from '../../state/orchestrator-panel-state.service';
 import { OrchestratorSideSheetComponent } from './orchestrator-side-sheet.component';
@@ -18,8 +18,18 @@ const ops: ChatRecipientMember = { instanceId: 'ops-demo', handle: '@ops-demo', 
 
 /** TM-5: the side sheet shows who answers before sending and lets the person change it. */
 describe('OrchestratorSideSheetComponent recipient', () => {
-  beforeEach(() => sessionStorage.removeItem('atp.studio.orchestratorOpen.v1'));
-  afterEach(() => TestBed.resetTestingModule());
+  beforeEach(() => {
+    sessionStorage.removeItem('atp.studio.orchestratorOpen.v1');
+    // RxJS checks elapsed time with Date.now() and schedules the debounce on an interval.
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  });
+  afterEach(() => {
+    try {
+      TestBed.resetTestingModule();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   async function makeFixture() {
     await TestBed.configureTestingModule({
@@ -43,14 +53,14 @@ describe('OrchestratorSideSheetComponent recipient', () => {
   }
 
   type Fixture = Awaited<ReturnType<typeof makeFixture>>;
-  const wait = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
 
-  /** Wait out the debounce, answer the newest preview for `text`, and render. */
+  /** Run the draft effect before advancing the debounce clock. */
   async function preview({ fixture, http }: Fixture, text: string, response: ChatRecipientResponse) {
-    await wait(RECIPIENT_PREVIEW_DEBOUNCE_MS + 50);
-    const requests = http.match(`${ROUTE}/recipient`);
-    expect(requests.at(-1)?.request.body).toEqual({ text });
-    requests.at(-1)!.flush(response);
+    fixture.detectChanges();
+    vi.advanceTimersByTime(RECIPIENT_PREVIEW_DEBOUNCE_MS);
+    const request = http.expectOne(`${ROUTE}/recipient`);
+    expect(request.request.body).toEqual({ text });
+    request.flush(response);
     fixture.detectChanges();
     await fixture.whenStable();
   }

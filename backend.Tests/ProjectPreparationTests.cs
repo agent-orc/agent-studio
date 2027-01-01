@@ -873,25 +873,24 @@ public sealed class ProjectPreparationTests : IDisposable
     [Trait("Category", "MachineBound")]
     public async Task Agent_studio_pilot_reuses_non_empty_blocks_and_leaves_empty_blocks_unpublished()
     {
-        var repository = FindRepositoryRoot();
-        var results = Environment.GetEnvironmentVariable("JOB_RESULTS_DIR")
-                      ?? Path.Combine(_root, "pilot-results");
-        // AGT-2858: the pilot cache is product-owned, not a temp directory. In
-        // the shared /tmp it had no owner, no bound and no supported reset, grew
-        // to 36 GB, and collected two hand-made "-before-*" operator copies.
+        // A Node project with a browser test and an optional .NET component.
+        // Publish the npm cache and leave the other two bindings empty.
+        Write("package-lock.json", "{\"lockfileVersion\":3}");
+        Write("playwright.config.ts", "export default {};");
+        Write("Pilot.csproj", "<Project />");
+        WritePreparedRepository("printf cached > \"$NPM_CONFIG_CACHE/marker\"");
         var cache = ProjectPreparationPaths.ProjectCacheRoot("agent-studio-m1-pilot");
-        var subjectSha = await RunGitAsync(repository, "rev-parse", "HEAD");
 
-        var first = await ProjectPreparationExecutor.RunAsync(
-            repository, cache, Path.Combine(results, "agent-studio-preparation-first.json"),
-            subjectSha, null, TimeSpan.FromMinutes(20), CancellationToken.None);
+        var first = await PrepareAsync(cache, "pilot-first.json");
         Assert.True(first.Succeeded, first.Output);
-        var second = await ProjectPreparationExecutor.RunAsync(
-            repository, cache, Path.Combine(results, "agent-studio-preparation-second.json"),
-            subjectSha, null, TimeSpan.FromMinutes(20), CancellationToken.None);
+        var second = await PrepareAsync(cache, "pilot-second.json");
 
         Assert.True(second.Succeeded, second.Output);
-        foreach (var cacheBlock in second.Manifest!.Caches)
+        Assert.Equal("published", Assert.Single(first.Manifest!.Caches, entry => entry.Block == "npm").State);
+        Assert.Equal("unused", Assert.Single(first.Manifest.Caches, entry => entry.Block == "playwright").State);
+        Assert.Equal("unused", Assert.Single(first.Manifest.Caches, entry => entry.Block == "nuget").State);
+        Assert.Equal(first.Manifest.Caches.Count, second.Manifest!.Caches.Count);
+        foreach (var cacheBlock in second.Manifest.Caches)
         {
             var firstBlock = Assert.Single(first.Manifest!.Caches, candidate => candidate.Block == cacheBlock.Block);
             if (firstBlock.State == "unused")
@@ -1198,26 +1197,4 @@ public sealed class ProjectPreparationTests : IDisposable
 
     private static string FindRepositoryRoot()
         => RepositoryRoot.Find();
-
-    private static async Task<string> RunGitAsync(string workingDirectory, params string[] arguments)
-    {
-        var start = new System.Diagnostics.ProcessStartInfo
-        {
-            FileName = "git",
-            WorkingDirectory = workingDirectory,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-        };
-        foreach (var argument in arguments) start.ArgumentList.Add(argument);
-        using var process = System.Diagnostics.Process.Start(start)
-            ?? throw new InvalidOperationException("Git did not start.");
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        var output = (await stdout).Trim();
-        if (process.ExitCode != 0)
-            throw new InvalidOperationException(await stderr);
-        return output;
-    }
 }

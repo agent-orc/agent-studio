@@ -801,6 +801,12 @@ conversation (below) starts lookups. "Schedule and skills" saves at once.
   a project link to it from the card "Team" (`team-settings-card`).
 - That page is for the Owner (`AuthSessionState.owner`). Anybody else gets a sentence, and
   `MorningRoundService.open` stays false, so no round route is requested. The server decides as well.
+- Schedule shows weekly balances from `memberBudgets`. Run again uses the selected
+  members' individual `estimatedTokens` and balances to show each shortfall,
+  including the quality lead's possible second look. It shows the total when
+  estimates differ and uses `requiresConfirmation` from the plan. A conflict updates that
+  choice before the Owner can allow it once. Confirmation uses `members` with
+  the returned instance ids. See [Weekly balances and confirmation](../contracts/filesystem.md#weekly-balances-and-confirmation-agt-5774).
 - `RoundSetupService` reads `settings`, `runs`, `skills` and `board` below
   `/api/projects/{project}/morning-round/` on their own; a 404 shows "Not available in
   this version" in that card only. While members write it reads runs and settings
@@ -2211,12 +2217,24 @@ occur. It is not a claim about tunnel transfer time.
   guided definition editor. The editor collects a repository script and typed,
   operator-labelled parameters, validates them through the deployment compiler,
   and previews the generated operator form before any definition is saved or run.
+- `frontend/src/app/features/project-detail/components/code-quality/`:
+  **Run > Code quality** reads the latest project measurement at
+  `#/projects/<id>/code-quality`. The `view` query selects `metrics` (default),
+  `dependencies`, `rules` or `trend`. Metrics keeps the expanded `metric`, filter
+  `group` and `topic`. Dependencies selects a `part`. Rules remembers the finding
+  `state` and `page`. The viewer's minutes per rule stay in browser storage.
+  These comparisons report only. The page reads the [code quality endpoints](../contracts/filesystem.md#code-quality-reads).
 - `frontend/src/app/features/project-detail/components/project-test-runs-panel/`:
-  **Builds & tests** at `#/projects/<id>/builds-tests`. The retired
+  The Run sidebar opens **Builds & tests** directly at `#/projects/<id>/builds-tests`. The retired
   `test-quality` and `test-runs` sections open this page. The `view` query
-  selects `overview` (default), `tests` or `red`. A `run` opens check detail.
-  A `test` id and optional display `name` open the test history. Coverage and
-  quality measures have their own owners. The overview reads summaries first,
+  selects `overview` (default), `tests`, `red`, `impacted-tests` or `coverage`.
+  Coverage reads `GET /api/projects/{projectName}/code-quality/coverage` on
+  entry. It compares the measured commit with the latest full check, names
+  missing suites and shows the server's changed lines only when the comparison
+  is available. The footer lists the measured run's `scheduledSuites` in
+  execution order. It explains when an older run lacks suite names.
+  A `run` opens check detail.
+  A `test` id and optional display `name` open the test history. The overview reads summaries first,
   then loads stage times, suites and findings independently. A completed or
   archived repair card with a recorded delivery between the last failure and
   a later pass establishes a real fault. A failure and a pass on the same

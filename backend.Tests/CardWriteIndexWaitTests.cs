@@ -360,6 +360,7 @@ public sealed class CardWriteIndexWaitTests(ITestOutputHelper output) : IDisposa
     {
         foreach (var state in TaskStates.All) Directory.CreateDirectory(Path.Combine(Watch, state));
         builder.UseEnvironment("Test");
+        builder.WithoutAutomaticCheckout();
         builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["TaskRepository"] = _root,

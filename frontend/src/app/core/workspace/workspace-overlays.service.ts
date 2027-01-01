@@ -28,6 +28,7 @@ export type WorkspaceSettingsSection =
   | 'changes'
   | 'models'
   | 'guardrails'
+  | 'codex-runs'
   | 'notifications'
   | 'installation'
   | 'first-run'
@@ -297,6 +298,7 @@ export class WorkspaceOverlaysService {
       // Retired project-source catalogue: old bookmarks land safely on Overview.
       case '/workspace/settings/overview': return 'models';
       case '/workspace/settings/project-sources': return 'overview';
+      case '/workspace/settings/codex-runs': return 'codex-runs';
       case '/workspace/settings/guardrails': return 'guardrails';
       case '/workspace/settings/notifications': return 'notifications';
       case '/workspace/settings/orchestrator': return 'orchestrator';
@@ -338,6 +340,7 @@ export class WorkspaceOverlaysService {
       case 'secrets': return '/workspace/settings/secrets';
       case 'installation': return '/installation';
       case 'first-run': return '/installation/setup';
+      case 'codex-runs': return '/workspace/settings/codex-runs';
       case 'guardrails': return '/workspace/settings/guardrails';
       case 'notifications': return '/workspace/settings/notifications';
       case 'github': return '/workspace/settings/github';

@@ -214,6 +214,23 @@ public static class TeamMemberEndpoints
             };
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
 
+        app.MapPost(TeamMemberToolUseOperation.RunnerPath, (HttpContext context, TeamMemberLeaseToolUseRequest request,
+            TeamMemberOccurrenceService occurrences, TimeProvider time) =>
+        {
+            if (context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is not RunnerPrincipal principal
+                || principal.RunnerId != request.RunnerId) return Results.Unauthorized();
+            var (page, error) = occurrences.ReadToolUse(request, time.GetUtcNow().UtcDateTime);
+            return error switch
+            {
+                null => Results.Ok(page),
+                "stale-team-member-lease" => Results.Conflict(new { error }),
+                "tool-use-not-granted" => Results.Json(new { error }, statusCode: StatusCodes.Status403Forbidden),
+                "tool-use-source-unavailable" => Results.NotFound(new { error }),
+                "team-member-tool-use-turn-limit" => Results.Conflict(new { error }),
+                _ => Results.BadRequest(new { error }),
+            };
+        }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
+
         app.MapPost("/api/runner/team-members/complete", async (HttpContext context,
             TeamMemberLeaseCompletion completion, TeamMemberOccurrenceService occurrences, StudioDecisionStore decisions,
             TimeProvider time, CancellationToken ct) =>
@@ -292,7 +309,7 @@ public static class TeamMemberEndpoints
                 var activations = store.Instances(id)
                     .Where(a => a.State is TeamMemberStates.Active or TeamMemberStates.Shadow).ToArray();
                 var snapshot = quota.Snapshot(id);
-                var defaultPool = snapshot.Limits?.ModelTokensPerWeek is { } limit ? limit / 10 : 1_200_000;
+                var defaultPool = TeamMemberSchedulingService.DefaultPool(snapshot.Limits?.ModelTokensPerWeek);
                 try
                 {
                     if (request.PoolTokensPerWeek is null && activations.Sum(a => (long)a.Allowance.TokensPerWeek) > defaultPool)

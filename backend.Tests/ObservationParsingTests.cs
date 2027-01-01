@@ -111,6 +111,24 @@ public class ObservationParsingTests
     }
 
     [Fact]
+    public void CountErrors_ExcludesFutureHostErrorsAndIncludesBothWindowBoundaries()
+    {
+        var now = new DateTime(2026, 5, 4, 12, 0, 0, DateTimeKind.Utc);
+        CliOutputLine[] lines =
+        [
+            new() { Timestamp = now.AddMinutes(-3), Stream = "stdout", Text = "error" },
+            new() { Timestamp = now, Stream = "orchestrator", Text = "error" },
+            new() { Timestamp = now.AddMinutes(3), Stream = "stderr", Text = "run failed" }
+        ];
+
+        var counts = ObservationParsing.CountErrors(lines, now, TimeSpan.FromMinutes(3));
+
+        Assert.Equal(1, counts.CliErrorsLastHour);
+        Assert.Equal(1, counts.OrchestratorErrorsLastHour);
+        Assert.Equal(0, counts.RunFailuresLastHour);
+    }
+
+    [Fact]
     public void CountErrors_IgnoresLinesOutsideWindow()
     {
         var lines = Lines(

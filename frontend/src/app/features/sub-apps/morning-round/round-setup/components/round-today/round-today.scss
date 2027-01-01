@@ -197,7 +197,7 @@ $label-room: 72px;
 
 .empty { margin-block-start: var(--studio-spacing-3); }
 
-.over { margin: 0; }
+.over { margin: 0; font-variant-numeric: tabular-nums; }
 
 .over__actions {
   display: flex;

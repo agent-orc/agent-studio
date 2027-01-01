@@ -143,6 +143,51 @@ public sealed class ClaimedGateTransportTests : IDisposable
         Assert.Equal("gate:host-a/gat_1#4", claimed.Executor);
     }
 
+    [Fact]
+    public async Task Cancelling_a_claimed_gate_completes_promptly_even_when_the_authority_never_answers_cancel()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var (repository, sha) = CreateRepository();
+        var authority = new FakeAuthority(_clock) { NeverFinishes = true, CancelNeverCompletes = true };
+        var transport = new ClaimedGateTransport(authority,
+            new ClaimedGateCanaryLedger(Path.Combine(_root, "ledger")), _clock,
+            NullLogger<ClaimedGateTransport>.Instance)
+        { PollInterval = TimeSpan.Zero, CancelGrace = TimeSpan.FromMilliseconds(50) };
+        using var cancel = new CancellationTokenSource();
+        authority.Polled = () => cancel.Cancel();
+
+        var runTask = transport.RunAsync(Request(repository, sha, "merge-into-main"), null,
+            new BuildProfile { BuildCmds = ["true"] }, PostStepMode.Fail, TimeSpan.FromMinutes(10), cancel.Token);
+
+        var finished = await Task.WhenAny(runTask, Task.Delay(TimeSpan.FromSeconds(5)));
+        Assert.Same(runTask, finished);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => runTask);
+    }
+
+    [Fact]
+    public void A_passed_subject_whose_report_tested_a_different_commit_is_not_a_green_verdict()
+    {
+        var expectedSha = new string('1', 40);
+        var testedSha = new string('9', 40);
+        var subject = new GateSubject("gsub_1", "job", "promotion:1", "product", null, expectedSha,
+            null, null, null, new string('2', 64), "policy", "3", new string('3', 64),
+            new GatePlan("post-build-test-gate", 1, [new GateCommand("build-1", "bash", ["-lc", "true"], 30)],
+                "", 30, [], 1024, "always"), Fixed, Fixed, 2, Kind: GateSubjectKinds.Promotion);
+        var attempt = new GateAttempt("gat_1", "gsub_1", 1, GateStates.Passed, "gate-a", "host-a", null,
+            GateStates.Passed, Fixed, Fixed, Fixed, Fixed, 4, null);
+        // The report claims success, but it proves it tested a commit other than the one requested.
+        var report = new GateReport(GateStates.Passed, null, testedSha, new string('4', 40), false, false,
+            [new GateCommandEvidence("build-1", 0, false, new string('5', 64), "ok", Fixed, Fixed)],
+            "host-a", "dotnet-10", [], [], "clean");
+
+        var claimed = ClaimedGateEvidence.Result(new GateStatus(subject, [attempt], report, 2, null,
+            GateStates.Passed, 1, null, report.TestedSha, GateStates.Passed, true), "merge-into-main",
+            "claimed promotion gate", expectedSha, _clock.GetUtcNow(), _clock.GetUtcNow());
+
+        Assert.NotEqual(BuildTestGateVerdict.Ok, claimed.Verdict);
+        Assert.Equal(BuildTestGateFailureKind.MissingSource, claimed.FailureKind);
+    }
+
     private BuildTestGateRequest Request(string repository, string sha, string gateId)
         => new(repository, sha, "merge") { GateId = gateId, Project = "PROJ-001", JobId = "job-1" };
 
@@ -195,6 +240,7 @@ public sealed class ClaimedGateTransportTests : IDisposable
         public string? UploadedSha256 { get; private set; }
         public long UploadedBytes { get; private set; }
         public bool NeverFinishes { get; init; }
+        public bool CancelNeverCompletes { get; init; }
         public Action? Polled { get; set; }
         public string Name => "fake";
 
@@ -236,10 +282,10 @@ public sealed class ClaimedGateTransportTests : IDisposable
             return Task.FromResult<GateStatus?>(Status(GateStates.Passed, report));
         }
 
-        public Task CancelAsync(string subjectId, CancellationToken ct)
+        public async Task CancelAsync(string subjectId, CancellationToken ct)
         {
             Cancelled.Add(subjectId);
-            return Task.CompletedTask;
+            if (CancelNeverCompletes) await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
         }
 
         private GateStatus Status(string phase, GateReport? report)

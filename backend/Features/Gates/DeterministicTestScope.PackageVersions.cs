@@ -32,13 +32,23 @@ public static partial class DeterministicTestScope
             }
         }
 
-        // A manifest that supplied package coverage does not also seed type-reference
-        // or Angular spec selection. All other paths retain their ordinary coverage.
-        var remaining = files.Where(file => !changes.Paths.Contains(Normalize(file), StringComparer.Ordinal)).ToArray();
+        var remaining = new List<string>();
+        if (!full)
+        {
+            foreach (var file in files)
+            {
+                var path = Normalize(file);
+                if (changes.Paths.Contains(path, StringComparer.Ordinal)) continue;
+                if (DocsOnlyDeliveryPolicy.IsDocsPath(path))
+                    reasons.Add($"documentation path does not select tests: {path}");
+                else
+                    remaining.Add(file);
+            }
+        }
         var baseline = full
             ? PlanOrdinary(repository, declared, files, statuses, policy, lane, TestExecutionLevels.Full,
                 map, referenceSelection, requiredLevel: TestExecutionLevels.Full)
-            : remaining.Length > 0
+            : remaining.Count > 0
                 ? PlanOrdinary(repository, declared, remaining, statuses, policy, lane,
                     TestExecutionLevels.WorkPackage,
                     policy?.FolderToTestProjects is { Count: > 0 } ? generatedMap : map, referenceSelection, projects)

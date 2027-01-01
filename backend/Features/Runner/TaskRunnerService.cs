@@ -213,9 +213,11 @@ public class TaskRunnerService : BackgroundService
         IntegrationConflictOwnership? conflictOwnership = null,
         AgentStudio.DecisionRecords.StudioDecisionStore? versions = null,
         AgentStudio.Goals.GoalPauseReader? goalPauses = null,
-        RunnerBindingReader? runnerBindings = null)
+        RunnerBindingReader? runnerBindings = null,
+        GitCardFactReader? cardFacts = null)
     {
         _runnerBindings = runnerBindings;
+        _cardFacts = cardFacts;
         _versions = versions;
         _goalPauses = goalPauses;
         _config = config;
@@ -343,6 +345,7 @@ public class TaskRunnerService : BackgroundService
     }
 
     private readonly GitService _git;
+    private readonly GitCardFactReader? _cardFacts;
 
     public SummaryGenerationService SummaryService => _summaryService;
 
@@ -751,7 +754,7 @@ public class TaskRunnerService : BackgroundService
 
         // AGT-3483: the run base is decided before the first write, so a ref the
         // card does not own leaves the card exactly as it was.
-        var (fixRoundBase, roundBase, liveRun, replacedBase) = DecideContinueBase(info, admission, baseRef);
+        var (fixRoundBase, roundBase, liveRun, replacedBase) = ChooseQueuedBase(info, admission, baseRef);
         if (roundBase.Action == ContinueRoundBaseAction.RejectUnknownRef)
             throw new TaskOperationException(roundBase.Message!, 400, roundBase.Code);
         if (roundBase.Action == ContinueRoundBaseAction.RejectNotClaimed)
@@ -808,6 +811,7 @@ public class TaskRunnerService : BackgroundService
                         roundBase.Source!, normalizedMode, author, _time.GetUtcNow().UtcDateTime), operationId, replacedBase, decisionId, roundId, routeRequested);
             var queued = QueueFollowUp(info, jobId, watchPath, normalizedMode, followupPrompt, admission, author,
                 triggerMetadata, operationId, decisionId: decisionId, roundId: roundId, useCardRoute: routeRequested);
+            RecordKeptBase(info, roundBase, normalizedMode, author);
             return roundBase is { Action: ContinueRoundBaseAction.Keep, Base: { } kept }
                 ? queued with { Base = BaseInfo(kept, roundBase.Source!) }
                 : queued;
@@ -838,7 +842,7 @@ public class TaskRunnerService : BackgroundService
         _executionAdmission?.Demand(ExecutionAdmissionPath.Continue);
         var decision = FollowUpAdmissionPolicy.Decide(BuildFollowUpAdmissionFacts(info));
         var existingBase = ContinuationBaseStore.Read(info.FolderPath);
-        var (fixRound, round, live, _) = DecideContinueBase(info, decision, baseRef: null);
+        var (fixRound, round, live, _) = ChooseQueuedBase(info, decision, baseRef: null);
         if (live || decision.Action != FollowUpAdmissionAction.Queue || info.State != TaskStates.HumanReview
             || round.Action is ContinueRoundBaseAction.RejectUnknownRef or ContinueRoundBaseAction.RejectNotClaimed)
             throw new TaskOperationException("The acceptance round must wait for the attempt to settle.", 409);
@@ -846,7 +850,7 @@ public class TaskRunnerService : BackgroundService
         var chosen = fixRound ?? round.Base;
         var trigger = new RunTriggerMetadata(RunTriggers.OperatorContinue, actor,
             "The acceptance verdicts require another round.", RunTriggerMetadata.PromptPreview(prompt));
-        return QueueFollowUp(info, info.Id, info.WatchPath, ContinueModes.Extend, prompt, decision, actor,
+        var response = QueueFollowUp(info, info.Id, info.WatchPath, ContinueModes.Extend, prompt, decision, actor,
             trigger, operationId: decisionId, decisionId: decisionId, roundId: decisionId, queueActor: actor,
             beforePromote: () =>
             {
@@ -854,6 +858,8 @@ public class TaskRunnerService : BackgroundService
                     chosen, () => Directory.Exists(info.FolderPath)))
                     throw new TaskOperationException("The acceptance continuation base changed before queueing.", 409);
             });
+        RecordKeptBase(info, round, ContinueModes.Extend, actor);
+        return response;
     }
 
     internal ContinueJobResponse QueueSettledDiagnostic(TaskInfo info, string prompt, string? resultRef, string operationId)
@@ -861,7 +867,7 @@ public class TaskRunnerService : BackgroundService
         _executionAdmission?.Demand(ExecutionAdmissionPath.Continue);
         var decision = FollowUpAdmissionPolicy.Decide(BuildFollowUpAdmissionFacts(info));
         var existingBase = ContinuationBaseStore.Read(info.FolderPath);
-        var (fixRound, round, live, _) = DecideContinueBase(info, decision, resultRef);
+        var (fixRound, round, live, _) = ChooseQueuedBase(info, decision, resultRef);
         if (live || decision.Action != FollowUpAdmissionAction.Queue || info.State == TaskStates.Progress)
             throw new TaskOperationException("The diagnostic must wait for the attempt to settle.", 409);
         if (existingBase?.RecoveryOperation != operationId &&
@@ -1093,6 +1099,15 @@ public class TaskRunnerService : BackgroundService
             _time.GetUtcNow().UtcDateTime);
     }
 
+    private (ContinuationBaseRecord? FixRound, ContinueRoundBaseDecision Round, bool LiveRun, ContinuationBaseRecord? ReplacedBase)
+        ChooseQueuedBase(TaskInfo info, FollowUpAdmissionDecision admission, string? baseRef)
+    {
+        var proposal = DecideContinueBase(info, admission, baseRef);
+        if (proposal.Round is not { Base: { } saved, Candidate: { } delivery }) return proposal;
+        var selected = ContinueRoundBaseSelection.Compare(_git, info, saved, delivery);
+        return (null, selected, proposal.LiveRun, selected.Action == ContinueRoundBaseAction.Use ? saved : null);
+    }
+
     /// <summary>
     /// AGT-3483: the base of an operator continue, steer or extend round. A
     /// fix round (AGT-3056) keeps its reviewed delivery unless the caller names
@@ -1128,14 +1143,21 @@ public class TaskRunnerService : BackgroundService
                 ContinueRoundBaseSources.ConflictResolution);
             return (null, useResolution, liveRun, existingBase);
         }
-        var decision = ContinueRoundBasePolicy.Decide(
-            baseRef,
+        var decision = ContinueRoundBasePolicy.Decide(baseRef,
             ContinueRoundBasePolicy.Collect(projection, AgentStudio.Review.ReviewSubjectStore.Read(info.FolderPath),
                 existingBase),
             existingBase,
             startsFromClaim: startsFromClaim,
             _time.GetUtcNow().UtcDateTime);
-        return (null, decision, liveRun, null);
+        return (null, decision, liveRun, decision.Action == ContinueRoundBaseAction.Use ? existingBase : null);
+    }
+
+    private void RecordKeptBase(TaskInfo info, ContinueRoundBaseDecision decision, string mode, string? author)
+    {
+        if (decision is not { Action: ContinueRoundBaseAction.Keep, Base: { } kept, Ancestry: not null }) return;
+        var folder = (_scanner.FindJob(info.Id, info.WatchPath) ?? info).FolderPath;
+        ContinueRoundBasePolicy.RecordOnTimeline(_timeline, folder, kept, decision.Source!, mode, author,
+            _time.GetUtcNow().UtcDateTime, decision);
     }
 
     /// <summary>
@@ -1151,6 +1173,8 @@ public class TaskRunnerService : BackgroundService
         var admission = FollowUpAdmissionPolicy.Decide(BuildFollowUpAdmissionFacts(info));
         var (fixRound, round, _, _) = DecideContinueBase(info, admission, baseRef: null);
         if (fixRound is not null) return BaseInfo(fixRound, ContinueRoundBaseSources.ReviewFixRound);
+        // GET uses published facts. Queueing rechecks the exact pair in Git.
+        round = ContinueRoundBasePolicy.Preview(round, _cardFacts?.Read(info.WatchPath).Facts);
         return round is { Action: ContinueRoundBaseAction.Use or ContinueRoundBaseAction.Keep, Base: { } chosen }
             ? BaseInfo(chosen, round.Source!)
             : null;

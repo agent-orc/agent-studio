@@ -15,14 +15,37 @@ internal static class MissedFaultReviewReader
 {
     internal static MissedFaultReview? LastBefore(TaskInfo card, AttemptAuthorityService? attempts, DateTimeOffset red)
     {
+        var newest = Candidates(card, attempts).Where(review => review.At <= red)
+            .OrderBy(review => review.At).LastOrDefault();
+        return newest.Read?.Invoke();
+    }
+
+    /// <summary>
+    /// AGT-5785: the card's most recent settled review, whenever it ran, with when it settled.
+    /// Used by the Impacted tests read endpoints to list and audit cards without a reference time.
+    /// </summary>
+    internal static (string Id, DateTimeOffset At, TestSelectionAudit? Audit)? LastReviewed(
+        TaskInfo card, AttemptAuthorityService? attempts)
+    {
+        var newest = Candidates(card, attempts).OrderBy(review => review.At).LastOrDefault();
+        if (newest.Read is null) return null;
+        var review = newest.Read();
+        return (review.Id, newest.At, review.Audit);
+    }
+
+    internal static MissedFaultReview? Recorded(TaskInfo card, AttemptAuthorityService attempts, string reviewId)
+        => Candidates(card, attempts).Select(candidate => candidate.Read())
+            .FirstOrDefault(review => review.Id == reviewId);
+
+    private static IEnumerable<(DateTimeOffset At, Func<MissedFaultReview> Read)> Candidates(
+        TaskInfo card, AttemptAuthorityService? attempts)
+    {
         var remote = attempts?.GetTaskProjection(TaskIdentity.AuthorityKey(card), includeArchived: true).ReviewAttempts
             .Where(attempt => attempt.TerminalAt is not null && attempt.Outcome is ReviewTerminalOutcome.Pass
                 or ReviewTerminalOutcome.ProductFailure or ReviewTerminalOutcome.IntegrationBranchDefect)
             .Select(attempt => (At: Utc(attempt.TerminalAt!.Value), Read: (Func<MissedFaultReview>)(() => new(attempt.AttemptId,
                 attempt.Outcome == ReviewTerminalOutcome.Pass, FromPlan(attempt.Subject.Plan)))));
-        var newest = (remote ?? []).Concat(LocalGates(card.FolderPath)).Where(review => review.At <= red)
-            .OrderBy(review => review.At).LastOrDefault();
-        return newest.Read?.Invoke();
+        return (remote ?? []).Concat(LocalGates(card.FolderPath));
     }
 
     /// <summary>What the sealed plan of a remote review ran. Null when it ran no test command.</summary>
@@ -41,6 +64,8 @@ internal static class MissedFaultReviewReader
                 .Distinct(StringComparer.Ordinal).ToArray(),
             SelectedSuites = plan.SuiteSelection?.SelectedSuites ?? [],
             OmittedSuites = plan.SuiteSelection?.OmittedSuites ?? [],
+            Reasons = plan.SuiteSelection?.Reasons ?? [],
+            ImpactedTests = plan.SuiteSelection?.ImpactedTests,
         };
     }
 

@@ -15,7 +15,7 @@ public sealed partial class TeamMemberSchedulingTests
         var lead = Warden() with
         {
             ActivatedAt = monday,
-            Allowance = Warden().Allowance with { SessionsPerWeek = 2 },
+            Allowance = Warden().Allowance with { SessionsPerWeek = 2, InvestigationsPerWeek = 0 },
             Descriptor = Warden().Descriptor with { Cadence = Warden().Descriptor.Cadence with { Days = ["sunday"] } },
         };
         var store = new TeamMemberSchedulingService(_root);

@@ -44,7 +44,68 @@ public sealed record ContinueRoundBaseDecision(
     ContinuationBaseRecord? Base = null,
     string? Source = null,
     string? Code = null,
-    string? Message = null);
+    string? Message = null,
+    ContinuationBaseRecord? Candidate = null,
+    string? Ancestry = null);
+
+/// <summary>Read Git facts only when a default delivery competes with a saved result.</summary>
+internal static class ContinueRoundBaseSelection
+{
+    // Review and conflict rounds already have the exact delivery they graded.
+    // Guard that write against a retained result using the same Git facts.
+    internal static ContinueRoundBaseDecision ForDelivery(GitService? git, TaskInfo card,
+        ContinuationBaseRecord? saved, ContinuationBaseRecord candidate)
+    {
+        if (saved is null || !ContinueRoundBasePolicy.IsDelivery(saved)
+            || string.Equals(saved.CommitSha, candidate.CommitSha, StringComparison.OrdinalIgnoreCase))
+            return new(ContinueRoundBaseAction.Use,
+                candidate with { RetainUntilIntegrated = candidate.RetainUntilIntegrated || saved?.RetainUntilIntegrated == true },
+                ContinueRoundBaseSources.LatestResult);
+        return Compare(git, card, saved, candidate);
+    }
+
+    internal static ContinueRoundBaseDecision Compare(GitService? git, TaskInfo card,
+        ContinuationBaseRecord saved, ContinuationBaseRecord candidate)
+    {
+        bool? contains = null;
+        if (git is not null && ReviewSubjectStore.IsValidResultSha(saved.CommitSha)
+            && ReviewSubjectStore.IsValidResultSha(candidate.CommitSha)
+            && git.ResolveRepoRootForWatchPath(card.WatchPath) is { } root)
+            contains = git.TryIsAncestor(root, saved.CommitSha, candidate.CommitSha);
+        return ContinueRoundBasePolicy.CompareDelivery(saved, candidate, contains);
+    }
+}
+
+/// <summary>Stage a graded delivery before Ready using the exact base Git checked.</summary>
+internal sealed record ReviewedRoundBase(ContinuationBaseRecord? Previous, ContinueRoundBaseDecision Decision)
+{
+    internal ContinuationBaseRecord Selected => Decision.Base!;
+
+    internal static ReviewedRoundBase Prepare(GitService? git, TaskInfo card, ContinuationBaseRecord candidate)
+    {
+        var saved = ContinuationBaseStore.Read(card.FolderPath);
+        return new(saved, ContinueRoundBaseSelection.ForDelivery(git, card, saved, candidate));
+    }
+
+    internal static ReviewedRoundBase ForIntegration(GitService? git, TaskInfo card, ReviewSubjectRecord subject)
+        => Prepare(git, card, new ContinuationBaseRecord(
+            subject.ImmutableResultRef ?? subject.ResultRef!, subject.ResultSha, ContinueRoundBasePolicy.Reason,
+            subject.RunAttemptId, DateTime.UtcNow, RetainUntilIntegrated: true));
+
+    internal bool TrySave(string folder)
+        => ContinuationBaseStore.TrySaveWhen(folder, Previous, Selected, () => Directory.Exists(folder));
+
+    internal bool Restore(string folder)
+        => Previous is null ? ContinuationBaseStore.TryClearWhen(folder, Selected)
+            : ContinuationBaseStore.TrySaveWhen(folder, Selected, Previous, () => Directory.Exists(folder));
+
+    internal void RecordIfKept(TimelineLog? timeline, string folder, string source)
+    {
+        if (Decision.Ancestry is null) return;
+        ContinueRoundBasePolicy.RecordOnTimeline(timeline, folder, Selected, Decision.Source!,
+            ContinueModes.Steer, TimelineActors.System, DateTime.UtcNow, Decision, source);
+    }
+}
 
 /// <summary>
 /// Pure decision for the base of an operator continue, steer or extend round
@@ -64,6 +125,33 @@ public static class ContinueRoundBasePolicy
     public const string Reason = ContinuationBaseReasons.ContinueRoundResult;
     public const string UnknownRefCode = "base-ref-not-on-card";
     public const string NotClaimedCode = "base-ref-not-applicable";
+
+    internal static ContinueRoundBaseDecision Preview(ContinueRoundBaseDecision proposed, GitPublishedFacts? facts)
+    {
+        if (proposed is not { Base: { } saved, Candidate: { } candidate } || facts is null)
+            return proposed;
+        var reach = facts.Reach(candidate.Ref);
+        if (reach is null || !string.Equals(reach.Tip, candidate.CommitSha, StringComparison.OrdinalIgnoreCase))
+            return proposed;
+        return CompareDelivery(saved, candidate, reach.Contains(saved.CommitSha));
+    }
+
+    internal static bool IsDelivery(ContinuationBaseRecord saved)
+        => (saved.Reason == Reason || saved.RetainUntilIntegrated) && saved.RecoveryOperation is null;
+
+    internal static ContinueRoundBaseDecision CompareDelivery(ContinuationBaseRecord saved,
+        ContinuationBaseRecord candidate, bool? contains)
+    {
+        if (string.Equals(saved.CommitSha, candidate.CommitSha, StringComparison.OrdinalIgnoreCase))
+            return new(ContinueRoundBaseAction.Keep, saved, ContinueRoundBaseSources.Existing);
+        if (contains == true)
+            return new(ContinueRoundBaseAction.Use,
+                candidate with { RetainUntilIntegrated = saved.RetainUntilIntegrated || candidate.RetainUntilIntegrated },
+                ContinueRoundBaseSources.LatestResult);
+        return new(ContinueRoundBaseAction.Keep, saved, ContinueRoundBaseSources.Existing,
+            Candidate: candidate,
+            Ancestry: contains == false ? "not-ancestor" : "ancestry-check-failed");
+    }
 
     /// <param name="requestedRef">The caller's <c>baseRef</c>, or null for the default.</param>
     /// <param name="cardRefs">Every result ref the card recorded, see <see cref="Collect"/>.</param>
@@ -105,12 +193,14 @@ public static class ContinueRoundBasePolicy
         }
 
         if (!startsFromClaim) return new ContinueRoundBaseDecision(ContinueRoundBaseAction.None);
+        var latest = known.LastOrDefault();
+        if (existingBase is not null && IsDelivery(existingBase) && latest is not null)
+            return CompareDelivery(existingBase, Result(latest, savedAtUtc), contains: null);
         if (existingBase is not null)
             return new ContinueRoundBaseDecision(ContinueRoundBaseAction.Keep, existingBase,
                 ReviewFixRoundBase.IsFixRound(existingBase.Reason)
                     ? ContinueRoundBaseSources.ReviewFixRound
                     : ContinueRoundBaseSources.Existing);
-        var latest = known.LastOrDefault();
         return latest is null
             ? new ContinueRoundBaseDecision(ContinueRoundBaseAction.None)
             : Use(latest, ContinueRoundBaseSources.LatestResult, savedAtUtc);
@@ -192,39 +282,53 @@ public static class ContinueRoundBasePolicy
         string source,
         string mode,
         string? actor,
-        DateTime atUtc)
+        DateTime atUtc,
+        ContinueRoundBaseDecision? decision = null,
+        string sourceActor = ReviewFixRoundBase.SourceOperatorContinue)
     {
         if (timeline is null) return;
         var origin = source switch
         {
             ContinueRoundBaseSources.Explicit => "the requested result",
             ContinueRoundBaseSources.ConflictResolution => "the recorded conflict resolution",
+            ContinueRoundBaseSources.Existing => "the saved base",
             _ => "the card's latest result",
         };
+        var details = new Dictionary<string, string>
+        {
+            ["ref"] = record.Ref,
+            ["sha"] = record.CommitSha,
+            ["reason"] = record.Reason,
+            ["resultAttemptId"] = record.AttemptId,
+            ["source"] = sourceActor,
+            ["base"] = source,
+            ["mode"] = mode,
+        };
+        var summary = $"The {mode} round starts from {origin} {record.Ref} at {ShortSha(record.CommitSha)}.";
+        if (decision is { Candidate.CommitSha: { } candidate, Ancestry: { } ancestry })
+        {
+            details["candidateSha"] = candidate;
+            details["ancestry"] = ancestry;
+            summary += ancestry == "not-ancestor"
+                ? $" Delivery {ShortSha(candidate)} does not contain the saved commit."
+                : $" Git could not check whether delivery {ShortSha(candidate)} contains the saved commit.";
+        }
         timeline.Append(folderPath, new TimelineEvent
         {
             Ts = atUtc,
             Kind = TimelineEventKinds.ContinuationBaseRecorded,
             Actor = string.IsNullOrWhiteSpace(actor) ? TimelineActors.System : actor,
-            Summary = $"The {mode} round starts from {origin} {record.Ref} at {ShortSha(record.CommitSha)}.",
+            Summary = summary,
             RunId = record.AttemptId,
-            Details = new Dictionary<string, string>
-            {
-                ["ref"] = record.Ref,
-                ["sha"] = record.CommitSha,
-                ["reason"] = record.Reason,
-                ["resultAttemptId"] = record.AttemptId,
-                ["source"] = ReviewFixRoundBase.SourceOperatorContinue,
-                ["base"] = source,
-                ["mode"] = mode,
-            },
+            Details = details,
         });
     }
 
     private static ContinueRoundBaseDecision Use(CardResultRef reference, string source, DateTime savedAtUtc)
-        => new(ContinueRoundBaseAction.Use,
-            new ContinuationBaseRecord(reference.Ref, reference.Sha, Reason, reference.AttemptId, savedAtUtc),
-            source);
+        => new(ContinueRoundBaseAction.Use, Result(reference, savedAtUtc), source);
+
+    private static ContinuationBaseRecord Result(CardResultRef reference, DateTime savedAtUtc)
+        => new(reference.Ref, reference.Sha, Reason, reference.AttemptId, savedAtUtc);
 
     private static string ShortSha(string sha) => sha.Length > 12 ? sha[..12] : sha;
 }

@@ -4,10 +4,12 @@ import {
   DestroyRef,
   ElementRef,
   HostListener,
+  afterRenderEffect,
   computed,
   effect,
   inject,
   input,
+  output,
   signal,
   viewChild,
 } from '@angular/core';
@@ -39,25 +41,42 @@ const REPO_BLOB_BASE = 'https://github.com/RobertMischke/agent-taskboard/blob/ma
 export class ConceptHelpComponent {
   readonly concept = input.required<ConceptKey>();
 
+  readonly action = output<void>();
   readonly open = signal(false);
   readonly entry = computed(() => getConceptEntry(this.concept()));
   readonly paragraphs = computed(() =>
     this.entry().body.split(/\n\s*\n/).map(p => p.trim()).filter(p => p.length > 0)
   );
-  readonly learnHref = computed(() => REPO_BLOB_BASE + this.entry().learnMore);
+  readonly learnHref = computed(() => {
+    const path = this.entry().learnMore;
+    return path.startsWith('#/') ? path : REPO_BLOB_BASE + path;
+  });
 
   private readonly popover = viewChild<ElementRef<HTMLElement>>('popover');
   private readonly trigger = viewChild<ElementRef<HTMLButtonElement>>('trigger');
   private readonly host = inject(ElementRef<HTMLElement>);
   readonly triggerEl = computed(() => this.trigger()?.nativeElement ?? null);
 
+  constructor() {
+    // The overlay is portaled to the document body, outside the trigger's tab order.
+    afterRenderEffect(() => {
+      if (this.entry().action) this.popover()?.nativeElement.querySelector('button')?.focus();
+    });
+  }
+
   toggle(event: Event): void {
     event.stopPropagation();
     this.open.update(v => !v);
   }
 
+  activate(): void {
+    this.close();
+    this.action.emit();
+  }
+
   close(): void {
     this.open.set(false);
+    if (this.entry().action) this.triggerEl()?.focus();
   }
 
   @HostListener('document:click', ['$event'])

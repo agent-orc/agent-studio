@@ -1047,6 +1047,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
             .WithWebHostBuilder(b =>
             {
                 b.UseEnvironment("Test");
+                b.WithoutAutomaticCheckout();
                 if (services is not null) b.ConfigureTestServices(services);
                 b.ConfigureAppConfiguration((_, cfg) =>
                 {

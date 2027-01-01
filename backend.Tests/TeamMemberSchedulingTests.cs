@@ -116,7 +116,7 @@ public sealed partial class TeamMemberSchedulingTests : IDisposable
     }
 
     [Fact]
-    public void Activated_starter_teamMembers_fit_pool_per_instance_and_all_defaults_are_refused()
+    public void Activated_starter_teamMembers_fit_the_default_pool_and_respect_a_workspace_limit()
     {
         var descriptors = new TeamMemberCatalogue().Entries.Select(e => e.Descriptor).ToArray();
         TeamMemberActivationV1 Activate(TeamMemberDescriptorV1 d) => Warden() with
@@ -129,7 +129,7 @@ public sealed partial class TeamMemberSchedulingTests : IDisposable
             .Select(Activate).ToArray();
         var store = new TeamMemberSchedulingService(_root);
         var allowed = store.Budget("main", Now, null, selected);
-        Assert.Equal(310_000, allowed.TeamMembers.Values.Sum(p => p.AllowanceTokens));
+        Assert.Equal(610_000, allowed.TeamMembers.Values.Sum(p => p.AllowanceTokens));
         Assert.True(allowed.TeamMembers.Values.Sum(p => p.AllowanceTokens) <= allowed.PoolTokens);
 
         var all = descriptors.Select(Activate).ToArray();
@@ -137,7 +137,12 @@ public sealed partial class TeamMemberSchedulingTests : IDisposable
             a => (IReadOnlyList<TeamMemberTrigger>)[new(Now,
                 FleetOperatorPolicy.Is(a) ? FleetOperatorPolicy.DiagnosisTrigger : TeamMemberSchedulingService.ManualRunTrigger,
                 "fixture:" + a.TeamMemberId)]);
-        var refused = store.Sweep("main", Now, null, all, triggers, _ => Open);
+        Assert.Equal(TeamMemberSchedulingService.DefaultWeeklyPool, allowed.PoolTokens);
+        Assert.True(store.Budget("main", Now, null, all).TeamMembers.Values.Sum(p => p.AllowanceTokens) <= allowed.PoolTokens);
+        Assert.Equal(1_000_000, store.Budget("main", Now, 10_000_000, selected).PoolTokens);
+        store.SetBudget("override", 900_000, 2, 550_000);
+        Assert.Equal(900_000, store.Budget("override", Now, 10_000_000, selected).PoolTokens);
+        var refused = store.Sweep("main", Now, 10_000_000, all, triggers, _ => Open);
         // The Card steward and the Chronicler run outside the base rhythm.
         Assert.Equal(all.Length - 2, refused.Count);
         Assert.DoesNotContain(refused, receipt => receipt.RoleId is CardStewardRole.Id or ChroniclerRole.Id);
@@ -206,7 +211,7 @@ public sealed partial class TeamMemberSchedulingTests : IDisposable
     public void Replayed_week_budget_equals_completed_receipts_and_allowance_limits_sessions()
     {
         var activation = Warden() with { Allowance = Warden().Allowance with
-            { TokensPerWeek = 40, SessionsPerWeek = 2 } };
+            { TokensPerWeek = 40, SessionsPerWeek = 2, InvestigationsPerWeek = 0 } };
         var store = new TeamMemberSchedulingService(_root);
         var first = Assert.Single(store.Sweep("main", Now, null, [activation],
             Events(new TeamMemberTrigger(Now, TeamMemberSchedulingService.ManualRunTrigger, "evt-one")), _ => Open));

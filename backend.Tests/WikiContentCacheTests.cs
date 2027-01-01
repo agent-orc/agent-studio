@@ -141,6 +141,29 @@ public sealed class WikiContentCacheTests : IDisposable
     }
 
     [Fact]
+    public void ReadSecurityFile_UnreadableFile_ReturnsNullInsteadOfThrowing()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var security = Directory.CreateDirectory(Path.Combine(
+            _root, "docs", "operations", "security")).FullName;
+        var path = Path.Combine(security, "notes.md");
+        File.WriteAllText(path, "# Notes\n");
+        File.SetUnixFileMode(path, UnixFileMode.None);
+        try
+        {
+            var readError = Record.Exception(() => File.ReadAllText(path));
+            if (readError is null) return; // Privileged processes can bypass Unix permissions.
+            Assert.IsType<UnauthorizedAccessException>(readError);
+
+            Assert.Null(_docs.ReadSecurityFile(ProjectName, "notes.md"));
+        }
+        finally
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
+
+    [Fact]
     public void Wiki_classification_refuses_delivered_companion_symlink()
     {
         if (OperatingSystem.IsWindows()) return;
@@ -255,6 +278,21 @@ public sealed class WikiContentCacheTests : IDisposable
             Assert.Single(_docs.GetWikiTreeResult(ProjectName)!.Tree.Root).Children,
             node => node.Name == "external.md");
         Assert.Equal(2, _cache.Fills);
+    }
+
+    // ---- Case-sensitive filesystem: two pages whose names differ only by case ----
+
+    [Fact]
+    public void GetSnapshot_CaseOnlyDuplicateFileNames_DoesNotCrashTheWholeProjectFill()
+    {
+        var capitalized = Path.Combine(_root, "docs", "guide", "Start.md");
+        if (File.Exists(capitalized)) return; // This volume resolves Start.md to the existing start.md.
+        File.WriteAllText(capitalized, "# Start (capitalized)\n");
+
+        var tree = _docs.GetWikiTree(ProjectName);
+
+        Assert.NotNull(tree);
+        Assert.Equal(2, Assert.Single(tree!.Root, n => n.Name == "guide").Children.Count);
     }
 
     // ---- Warmup: fills off the startup path, and warmup is not a read miss ----

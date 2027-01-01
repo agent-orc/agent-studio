@@ -3,6 +3,7 @@ using AgentRunner;
 using AgentStudio.ModelRouting;
 using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TestSupport;
 using Xunit;
 
 namespace AgentRunner.Tests;
@@ -10,6 +11,42 @@ namespace AgentRunner.Tests;
 [Collection(ProcessEnvironmentCollection.Name)]
 public sealed class RunnerCapabilityProbeTests
 {
+    [Theory]
+    [InlineData(true, 0, 8_000)]
+    [InlineData(true, 50, 7_950)]
+    [InlineData(true, 250, 7_750)]
+    [InlineData(true, 7_999, 1)]
+    [InlineData(true, 8_000, 0)]
+    [InlineData(true, 8_001, 0)]
+    [InlineData(true, 8_010, 0)]
+    [InlineData(false, 50, 1_000)]
+    [InlineData(false, 250, 1_000)]
+    [InlineData(false, 8_001, 1_000)]
+    public void Version_output_wait_uses_the_remaining_probe_time_only_for_the_first_line(
+        bool firstLineOnly, long elapsedMilliseconds, int expectedMilliseconds)
+    {
+        Assert.Equal(expectedMilliseconds,
+            RunnerCapabilityProbe.VersionOutputWaitMilliseconds(firstLineOnly, 8_000, elapsedMilliseconds));
+    }
+
+    [SkippableFact]
+    [Trait("Category", "MachineBound")]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public void Version_probe_reports_process_timeout_even_when_the_first_line_arrives()
+    {
+        PlatformGate.LinuxOnly("the version command is a shell stub");
+        using var directory = new TempWorkspace("version-timeout");
+        var executable = Path.Combine(directory.Path, "version-probe");
+        ExecutableScript.Write(executable, "#!/bin/sh\necho 'codex-cli 0.154.0'\nexec /bin/sleep 30\n");
+        var diagnostics = new List<string>();
+
+        var result = RunnerCapabilityProbe.ReadCliVersionOutput(executable, 250,
+            firstStdoutLineOnly: true, log: diagnostics.Add);
+
+        Assert.Null(result);
+        Assert.Equal("CLI version probe did not exit within 250 ms.", Assert.Single(diagnostics));
+    }
+
     [Theory]
     [InlineData(false, "read")]
     [InlineData(true, "read")]

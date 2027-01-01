@@ -104,9 +104,10 @@
   .lsv__panel { flex: none; border-left: 0; border-top: 1px solid var(--studio-border); }
   .lsv__panel[data-sheet='peek'] .lsv__tabs, .lsv__panel[data-sheet='peek'] .lsv__scroll { display: none; }
   .lsv__panel[data-sheet='open'] { height: 56%; }
+  // Reserve the breadcrumb, service row and VM storage strip above the docked controls.
+  .lsv__panel--vm-service[data-sheet='open'] { height: clamp(40%, 100% - 280px - var(--studio-spacing-7), 56%); }
   .lsv__level { left: var(--studio-spacing-3); }
-  // Opening the sheet leaves room for just one service row. Dock the
-  // controls below the canvas so the service and storage labels stay clear.
+  // Dock the controls below the canvas so the service and storage labels stay clear.
   .lsv__body:has(.lsv__panel[data-sheet='open']) {
     .lsv__stage { margin-bottom: var(--studio-spacing-7); overflow: visible; }
     .lsv__level, .lsv__zoom { top: 100%; bottom: auto; }

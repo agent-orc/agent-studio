@@ -76,6 +76,8 @@ AgentStudio.Clients.ApiHostDiskService | Singleton | AgentStudio.Clients.ApiHost
 AgentStudio.Clients.ClientIdentityStore | Singleton | AgentStudio.Clients.ClientIdentityStore
 AgentStudio.Clients.HostStartAdmission | Singleton | AgentStudio.Clients.HostStartAdmission
 AgentStudio.Clients.HostTelemetryStore | Singleton | AgentStudio.Clients.HostTelemetryStore
+AgentStudio.CodeQuality.CodeQualityService | Singleton | AgentStudio.CodeQuality.CodeQualityService
+AgentStudio.CodeQuality.CodeQualityStore | Singleton | factory -> AgentStudio.CodeQuality.CodeQualityStore
 AgentStudio.Concept.ConceptDeliveryPostSteps | Singleton | AgentStudio.Concept.ConceptDeliveryPostSteps
 AgentStudio.Concept.ConceptPromotionService | Singleton | AgentStudio.Concept.ConceptPromotionService
 AgentStudio.Configuration.OrchestratorConfigService | Singleton | AgentStudio.Configuration.OrchestratorConfigService
@@ -291,6 +293,7 @@ AgentStudio.Goals.GoalPauseReader | Singleton | AgentStudio.Goals.GoalPauseReade
 AgentStudio.Goals.GoalService | Singleton | factory -> AgentStudio.Goals.GoalService
 AgentStudio.Goals.GoalStateService | Singleton | factory -> AgentStudio.Goals.GoalStateService
 AgentStudio.Goals.IGoalChronicle | Singleton | AgentStudio.Milestones.MilestoneGoalChronicle
+AgentStudio.Host.CodexRunsPerSignInSyncService | Singleton | AgentStudio.Host.CodexRunsPerSignInSyncService
 AgentStudio.Host.GitStateHubBroadcaster | Singleton | AgentStudio.Host.GitStateHubBroadcaster
 AgentStudio.Host.OrchestratorContextHubBroadcaster | Singleton | AgentStudio.Host.OrchestratorContextHubBroadcaster
 AgentStudio.Host.StructureHubBroadcaster | Singleton | AgentStudio.Host.StructureHubBroadcaster
@@ -535,6 +538,7 @@ AgentStudio.Projection.IConversationEventSource | Singleton | AgentStudio.Projec
 AgentStudio.Projection.IConversationEventSource | Singleton | AgentStudio.Projection.RunnerEventSource
 AgentStudio.Projection.IConversationEventSource | Singleton | AgentStudio.Projection.SystemEventSource
 AgentStudio.Projection.SourceWatcher | Singleton | AgentStudio.Projection.SourceWatcher
+AgentStudio.Projects.DailyUseStore | Singleton | factory -> AgentStudio.Projects.DailyUseStore
 AgentStudio.Projects.EnvironmentFlowService | Singleton | AgentStudio.Projects.EnvironmentFlowService
 AgentStudio.Projects.EnvironmentHealthService | Singleton | AgentStudio.Projects.EnvironmentHealthService
 AgentStudio.Projects.HealthAlerts | Singleton | AgentStudio.Projects.HealthAlerts
@@ -1053,6 +1057,7 @@ AgentStudio.TeamMembers.TeamRetirements | Singleton | AgentStudio.TeamMembers.Te
 AgentStudio.TeamMembers.TeamStandingReader | Singleton | AgentStudio.TeamMembers.TeamStandingReader
 AgentStudio.TeamMembers.TeamStandstillReader | Singleton | AgentStudio.TeamMembers.TeamStandstillReader
 AgentStudio.TeamMembers.TeamTemplateCatalog | Singleton | AgentStudio.TeamMembers.TeamTemplateCatalog
+AgentStudio.TeamMembers.ToolUseFindingLedger | Singleton | factory -> AgentStudio.TeamMembers.ToolUseFindingLedger
 AgentStudio.TeamMembers.WorkspaceSkillStore | Singleton | AgentStudio.TeamMembers.WorkspaceSkillStore
 AgentStudio.Telemetry.DeployTelemetryCredentials | Singleton | AgentStudio.Telemetry.DeployTelemetryCredentials
 AgentStudio.Telemetry.ITelemetryEnvironmentDirectory | Singleton | AgentStudio.Telemetry.DeclaredTelemetryEnvironments
@@ -1225,6 +1230,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Integration.PublishedGateEvidenceBackfill
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Gates.AuthorCheckProtectedWorkPublisher
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Projects.RunTimeRecorder
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Projects.DailyUseWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.ProjectChat.ProjectChatStartupService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Orchestrator.OrchestratorChatLegacyMigrationHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Management.StructureSnapshotService
@@ -1354,6 +1360,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Tasks.Park
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Docs.WikiCacheWarmupService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Docs.WikiPublicationSyncService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Host.HostQuotaSyncService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Host.CodexRunsPerSignInSyncService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tasks.TaskWatcherService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Runner.TaskRunnerService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Projection.SourceWatcher

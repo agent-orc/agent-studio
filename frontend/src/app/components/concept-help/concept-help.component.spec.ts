@@ -6,13 +6,8 @@ import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ConceptHelpComponent } from './concept-help.component';
 
-/**
- * Generated start test: creates the component and renders it once. A failed
- * creation or a failed first render fails the test. Stub missing providers and
- * seed required inputs in this file.
- */
-describe('ConceptHelpComponent (smoke)', () => {
-  it('compiles + instantiates without throwing', async () => {
+describe('ConceptHelpComponent', () => {
+  it.each([['orchestrator', 'i'], ['codex-runs', '?']])('renders the shared help trigger for %s', async (concept, symbol) => {
     await TestBed.configureTestingModule({
       imports: [ConceptHelpComponent],
       providers: [
@@ -23,8 +18,10 @@ describe('ConceptHelpComponent (smoke)', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(ConceptHelpComponent);
-    fixture.componentRef.setInput('concept', 'orchestrator');
+    fixture.componentRef.setInput('concept', concept);
     fixture.detectChanges();
-    expect(fixture.componentInstance).toBeTruthy();
+    const trigger = fixture.nativeElement.querySelector('button');
+    expect(trigger.textContent.trim()).toBe(symbol);
+    expect(getComputedStyle(trigger).borderRadius).toBe('var(--studio-compat-radius-6)');
   });
 });

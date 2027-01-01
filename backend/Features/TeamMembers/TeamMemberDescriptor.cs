@@ -165,6 +165,8 @@ public static class TeamMemberAutonomy
         if (descriptor.Id == QuotaStewardRole.Id)
             return descriptor.Operations.Where(op => allowed.Contains(op)
                 || op == QuotaStewardRole.Apply && autonomy != Observe).ToList();
+        if (descriptor.Id == InstallationMeasurements.OperationsRole)
+            return descriptor.Operations.Where(op => allowed.Contains(op) || op == OperatorOperationIds.ToolUseRead).ToList();
         return descriptor.Operations.Where(allowed.Contains).ToList();
     }
 }
@@ -221,7 +223,7 @@ public static class TeamMemberDescriptorDigest
 public static partial class TeamMemberDescriptorValidator
 {
     public const int MaxCharterLength = 600;
-    public const int MaxTokensPerWeek = 1_200_000;
+    public const int MaxTokensPerWeek = 5_000_000;
 
     private static readonly string[] Aspects =
     [
@@ -240,7 +242,7 @@ public static partial class TeamMemberDescriptorValidator
     [GeneratedRegex("^P[1-9][0-9]?[DM]$")] private static partial Regex Period();
     [GeneratedRegex("^([01][0-9]|2[0-3]):[0-5][0-9]$")] private static partial Regex LocalTime();
     [GeneratedRegex("^[a-z][a-z0-9-]*-v[0-9]+$")] private static partial Regex Template();
-    [GeneratedRegex("^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)*([<>]=?[0-9]+[hdm]?)?:(100|[1-9]?[0-9])$")] private static partial Regex Floor();
+    [GeneratedRegex("^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)*([<>]=?[0-9]+[hdm%]?)?:(100|[1-9]?[0-9])$")] private static partial Regex Floor();
 
     public static IReadOnlyList<string> Validate(TeamMemberDescriptorV1 d) => Validate(d, fromPolicy: false);
 
@@ -276,6 +278,7 @@ public static partial class TeamMemberDescriptorValidator
               && d.Operations.All(op => TeamMemberAutonomy.AllOperations.Contains(op)
                   || (d.Id == CardStewardRole.Id && op == CardStewardRole.Object)
                   || (d.Id == SteeringPolicy.Id && SteeringPolicy.Operations.Contains(op))
+                  || (d.Id == InstallationMeasurements.OperationsRole && op == OperatorOperationIds.ToolUseRead)
                   || (d.Id == ReleaseManagerRole.Id && (op == ReleaseManagerRole.StartDeploy || op == OperatorOperationIds.DeployRecord))
                   || (d.Id == QuotaStewardRole.Id && QuotaStewardRole.Operations.Contains(op))
                   || (d.Kind == TeamMemberKinds.Dispatcher && AgentStudio.Dispatch.DispatcherCapabilities.Operations.Contains(op))), "operations must be distinct catalogued team member operations.");

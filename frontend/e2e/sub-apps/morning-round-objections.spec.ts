@@ -54,7 +54,7 @@ const BOARD: RoundBoard = { date: TODAY, members: TEAM.map((member, index) => ({
   widgets: [WIDGETS[index]], overview: WIDGETS[index].id, report: [WIDGETS[index].id],
 })) };
 
-const SETTINGS = { enabled: true, days: 'working', start: '07:00', tokenLimit: 120_000, tokensUsedToday: 90_000, nextRunUtc: '2026-12-29T06:00:00Z' };
+const SETTINGS = { enabled: true, days: 'working', start: '07:00', memberBudgets: [], nextRunUtc: '2026-12-29T06:00:00Z' };
 
 const texts = (objections: Record<number, RoundObjection> = {}) => TEAM.map((_, index) => written(index, objections[index]));
 
@@ -147,8 +147,8 @@ test.describe('desktop at 1440 px', () => {
   });
 
   test('the start page says why nobody was asked', async ({ page }) => {
-    await open(page, START, { members: texts(), objections: { state: 'skipped', reason: 'over-limit' } });
-    await expect(note(page)).toHaveText('Nobody was asked for an objection. The tokens of the morning round are used up for the day.');
+    await open(page, START, { members: texts(), objections: { state: 'skipped', reason: 'weekly-budget-used-up' } });
+    await expect(note(page)).toHaveText('Nobody was asked for an objection. Weekly budget used up.');
   });
 
   test('while the members read each other the start page says so', async ({ page }) => {
@@ -171,7 +171,7 @@ test.describe('desktop at 1440 px', () => {
         return (await controls.boundingBox())!.width;
       };
       const short = await widthWith({ state: 'none' }, 'Nobody objected today.');
-      const long = await widthWith({ state: 'skipped', reason: 'over-limit' }, 'used up for the day.');
+      const long = await widthWith({ state: 'skipped', reason: 'weekly-budget-used-up' }, 'Weekly budget used up.');
       await store(page, `start-skipped-${width}-light`);
       expect(long, 'width of the player beside the long note').toBeGreaterThan(short - 120);
     });

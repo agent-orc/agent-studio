@@ -153,6 +153,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
             .WithWebHostBuilder(b =>
             {
                 b.UseEnvironment("Test");
+                b.WithoutAutomaticCheckout();
                 // These end-to-end runs exercise the product workers and the
                 // startup sweeps (watcher, runner, review evidence projection,
                 // journaled continuations), so they keep the production startup.

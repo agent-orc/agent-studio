@@ -15,20 +15,23 @@ import { describe, duration, elapsed, findingColumns, suiteColumns, testColumns,
   type Card, type Finding, type Findings, type Observation, type Page, type Statistics,
   type Suite, type TestCase } from './full-checks';
 import { FindingRowComponent } from './finding-row/finding-row';
+import { CoverageTabComponent } from './coverage-tab/coverage-tab';
+import { ImpactedTestsTabComponent } from './impacted-tests-tab/impacted-tests-tab';
 
 function address() {
   const params = new URLSearchParams(routeSegmentOf(location.hash)?.split('?')[1]);
   const view = params.get('view');
   return {
-    view: view === 'tests' || view === 'red' ? view : 'overview',
+    view: view === 'tests' || view === 'red' || view === 'impacted-tests' || view === 'coverage' ? view : 'overview',
     run: params.get('run'), test: Number(params.get('test')), name: params.get('name'),
+    card: params.get('card'),
   };
 }
 
 @Component({
   selector: 'app-project-test-runs-panel',
   imports: [AppTooltipDirective, DatePipe, DecimalPipe, NgTemplateOutlet, DataGridComponent, GridCellDirective, EmptyStateComponent, LoadingSurfaceComponent,
-    PaneTabsComponent, StatusIndicatorComponent, FindingRowComponent],
+    PaneTabsComponent, StatusIndicatorComponent, FindingRowComponent, ImpactedTestsTabComponent, CoverageTabComponent],
   providers: [FullCheckApi],
   templateUrl: './project-test-runs-panel.html',
   styleUrl: './project-test-runs-panel.scss',
@@ -39,7 +42,8 @@ export class ProjectTestRunsPanelComponent {
   readonly projectName = input.required<string>();
   readonly url = computed(() => this.api.root(this.projectName()) + '/test-runs');
   readonly route = signal(address());
-  readonly tabs = [{ id: 'overview', label: 'Overview' }, { id: 'tests', label: 'Tests' }, { id: 'red', label: 'Red and flaky' }];
+  readonly tabs = [{ id: 'overview', label: 'Overview' }, { id: 'tests', label: 'Tests' }, { id: 'red', label: 'Red and flaky' },
+    { id: 'impacted-tests', label: 'Impacted tests' }, { id: 'coverage', label: 'Coverage' }];
   readonly checks = rxResource({
     params: () => this.projectName(), stream: ({ params }) => this.api.checks(params),
   });
@@ -50,6 +54,7 @@ export class ProjectTestRunsPanelComponent {
   });
   readonly selectedRow = computed(() => this.rows().find(row => row.check.runId === this.route().run));
   readonly latest = computed(() => this.rows()[0]);
+  readonly latestCommit = computed(() => this.latest()?.check.commit);
   readonly selected = computed(() => this.route().run || this.latest()?.check.runId);
   readonly detail = rxResource({
     params: () => {
@@ -139,6 +144,12 @@ export class ProjectTestRunsPanelComponent {
   inspect(test: TestCase): void { this.go('tests', null, test); }
   check(id: string): void { this.go('overview', id); }
   finding(row: Finding): void { this.go('red', null, row); }
+
+  /** Keeps `run`/`test`/`name` untouched: picking a card is independent of the other tabs' state. */
+  chooseCard(key: string | null): void {
+    replaceStudioRouteQuery({ card: key });
+    this.readAddress();
+  }
 
   stageTime(suite: Suite): string {
     const ms = this.suiteTimes().get(suite.suite);

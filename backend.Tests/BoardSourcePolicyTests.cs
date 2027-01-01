@@ -4,6 +4,7 @@ using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
+using System.Net;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -258,22 +259,34 @@ public sealed class BoardSourcePolicyTests
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(false, false)]
+    [InlineData(true, false, HttpStatusCode.OK)]
+    [InlineData(true, false, HttpStatusCode.NotModified)]
     public async Task Overlapping_missing_response_clears_the_live_board_only_if_requested_later(
-        bool missingRequestedLast, bool missingAnswersFirst)
+        bool missingRequestedLast, bool missingAnswersFirst, HttpStatusCode? confirmation = null)
     {
         var handler = new StubHandler();
         var reader = Reader(handler, new FakeTimeProvider(Start));
+        var model = Model(0, ServerCard("A-1", TaskStates.Ready));
+        if (confirmation == HttpStatusCode.NotModified)
+        {
+            // Seed the validator before the three overlapping requests.
+            handler.Next = _ => Answer(model);
+            await reader.ReadAsync("P", default);
+        }
         var live = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         var missing = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         handler.Pending = missingRequestedLast ? live.Task : missing.Task;
         var first = reader.ReadAsync("P", default);
         handler.Pending = missingRequestedLast ? missing.Task : live.Task;
         var second = reader.ReadAsync("P", default);
+        var confirm = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        handler.Pending = confirm.Task;
+        var confirmationRead = confirmation.HasValue ? reader.ReadAsync("P", default) : null;
 
         var liveRead = missingRequestedLast ? first : second;
         var missingRead = missingRequestedLast ? second : first;
-        var notFound = new HttpResponseMessage(System.Net.HttpStatusCode.NotFound);
-        var answer = Answer(Model(0, ServerCard("A-1", TaskStates.Ready)));
+        var notFound = new HttpResponseMessage(HttpStatusCode.NotFound);
+        var answer = Answer(model);
         if (missingAnswersFirst)
         {
             missing.SetResult(notFound);
@@ -284,13 +297,98 @@ public sealed class BoardSourcePolicyTests
         {
             live.SetResult(answer);
             Assert.NotNull(await liveRead);
+            if (confirmationRead is not null)
+            {
+                confirm.SetResult(confirmation == HttpStatusCode.NotModified
+                    ? new HttpResponseMessage(HttpStatusCode.NotModified)
+                    : Answer(model));
+                Assert.Same(await liveRead, await confirmationRead);
+            }
             missing.SetResult(notFound);
         }
 
         var result = await (missingAnswersFirst ? liveRead : missingRead);
-        if (missingRequestedLast) Assert.Null(result);
+        if (missingRequestedLast && confirmation is null) Assert.Null(result);
         else Assert.Equal(1, result?.LiveCount);
         Assert.Same(result, reader.Cached("P"));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, HttpStatusCode.OK, 3L, 3L)]
+    [InlineData(HttpStatusCode.OK, HttpStatusCode.NotModified, 2L, 2L)]
+    [InlineData(HttpStatusCode.OK, HttpStatusCode.NotFound, null, null)]
+    [InlineData(HttpStatusCode.NotModified, HttpStatusCode.OK, 3L, 3L)]
+    [InlineData(HttpStatusCode.NotModified, HttpStatusCode.NotModified, 1L, 1L)]
+    [InlineData(HttpStatusCode.NotModified, HttpStatusCode.NotFound, null, null)]
+    [InlineData(HttpStatusCode.NotFound, HttpStatusCode.OK, 3L, 3L)]
+    [InlineData(HttpStatusCode.NotFound, HttpStatusCode.NotModified, 1L, null)]
+    [InlineData(HttpStatusCode.NotFound, HttpStatusCode.NotFound, null, null)]
+    public async Task Overlapping_board_reads_respect_confirmations_and_publications(
+        HttpStatusCode older, HttpStatusCode newer, long? newerFirstGeneration, long? olderFirstGeneration)
+    {
+        foreach (var publishDuringReads in new[] { false, true })
+        {
+            await CheckAsync(publishDuringReads, newerFirst: true, newerFirstGeneration);
+            await CheckAsync(publishDuringReads, newerFirst: false, olderFirstGeneration);
+        }
+
+        async Task CheckAsync(bool publishDuringReads, bool newerFirst, long? expectedGeneration)
+        {
+            var handler = new StubHandler();
+            var reader = Reader(handler, new FakeTimeProvider(Start));
+            var seed = Model(0, ServerCard("A-1", TaskStates.Ready));
+            handler.Next = _ => Answer(seed);
+            var initial = await reader.ReadAsync("P", default);
+
+            var publication = publishDuringReads ? BeginRead() : null;
+            var olderRead = BeginRead();
+            var newerRead = BeginRead();
+
+            if (publication is not null)
+            {
+                // Publish the same validator so both conditional reads still refer to the stored board.
+                initial = await publication(Answer(seed));
+            }
+
+            var olderAnswer = Response(older, 2);
+            var newerAnswer = Response(newer, 3);
+            await (newerFirst ? newerRead(newerAnswer) : olderRead(olderAnswer));
+            var result = await (newerFirst ? olderRead(olderAnswer) : newerRead(newerAnswer));
+            Assert.Equal(expectedGeneration, result?.Generation);
+            Assert.Same(result, reader.Cached("P"));
+            if (expectedGeneration == 1) Assert.Same(initial, result);
+
+            Func<HttpResponseMessage, Task<BoardReadModelResponse?>> BeginRead()
+            {
+                var pending = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+                handler.Pending = pending.Task;
+                var read = reader.ReadAsync("P", default);
+                return response =>
+                {
+                    pending.SetResult(response);
+                    return read;
+                };
+            }
+
+            HttpResponseMessage Response(HttpStatusCode status, long generation)
+                => status == HttpStatusCode.OK
+                    ? Answer(seed with { Generation = generation, ETag = $"\"board-v1-g{generation}\"" })
+                    : new HttpResponseMessage(status);
+        }
+    }
+
+    [Fact]
+    public async Task Independent_read_accepts_a_lower_generation_after_a_server_restore()
+    {
+        var handler = new StubHandler();
+        var reader = Reader(handler, new FakeTimeProvider(Start));
+        handler.Next = _ => Answer(Model(1) with { Generation = 2, ETag = "\"board-v1-g2\"" });
+        Assert.Equal(2, (await reader.ReadAsync("P", default))?.Generation);
+
+        handler.Next = _ => Answer(Model(0));
+        var restored = await reader.ReadAsync("P", default);
+        Assert.Equal(1, restored?.Generation);
+        Assert.Same(restored, reader.Cached("P"));
     }
 
     [Theory]

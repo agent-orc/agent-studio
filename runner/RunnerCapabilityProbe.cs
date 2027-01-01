@@ -900,10 +900,17 @@ internal static class RunnerCapabilityProbe
         return match.Success ? new CliInstallation(match.Groups[1].Value, path) : null;
     }
 
+    // The first-line callback can run after process exit when the thread pool is busy.
+    // Full-output callers keep their existing one-second wait for both streams to close.
+    internal static int VersionOutputWaitMilliseconds(
+        bool firstStdoutLineOnly, int timeoutMilliseconds, long elapsedMilliseconds)
+        => firstStdoutLineOnly ? (int)Math.Max(0, timeoutMilliseconds - elapsedMilliseconds) : 1_000;
+
     // Host-owned metadata probe. The execution layer still owns all agent turns.
     internal static ProcessResult? ReadCliVersionOutput(
         string executable, int timeoutMilliseconds, string? workingDirectory = null,
-        IDictionary<string, string?>? environment = null, bool firstStdoutLineOnly = false, bool agy = false)
+        IDictionary<string, string?>? environment = null, bool firstStdoutLineOnly = false, bool agy = false,
+        Action<string>? log = null)
     {
         try
         {
@@ -927,7 +934,12 @@ internal static class RunnerCapabilityProbe
             }
             if (agy) process.StartInfo.Environment[AgySandboxProbe.DisableAutoUpdate] = "true";
             process.StartInfo.ArgumentList.Add("--version");
-            if (!process.Start()) return null;
+            if (!process.Start())
+            {
+                log?.Invoke("CLI version probe failed to start.");
+                return null;
+            }
+            var elapsed = Stopwatch.StartNew();
             Task<string> stdout;
             Task<string>? stderr = null;
             if (firstStdoutLineOnly)
@@ -947,13 +959,22 @@ internal static class RunnerCapabilityProbe
             if (!process.WaitForExit(timeoutMilliseconds))
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
+                log?.Invoke($"CLI version probe did not exit within {timeoutMilliseconds} ms.");
                 return null;
             }
-            if (!Task.WaitAll(stderr is null ? [stdout] : [stdout, stderr], 1_000)) return null;
+            var drainMilliseconds = VersionOutputWaitMilliseconds(
+                firstStdoutLineOnly, timeoutMilliseconds, elapsed.ElapsedMilliseconds);
+            if (!Task.WaitAll(stderr is null ? [stdout] : [stdout, stderr], drainMilliseconds))
+            {
+                log?.Invoke($"CLI version probe exited {process.ExitCode}, output pending after {drainMilliseconds} ms "
+                    + $"(stdout={stdout.Status}, stderr={stderr?.Status}).");
+                return null;
+            }
             return new ProcessResult(process.ExitCode, stdout.Result, stderr?.Result ?? string.Empty);
         }
-        catch
+        catch (Exception ex)
         {
+            log?.Invoke($"CLI version probe failed ({ex.GetType().Name}).");
             return null;
         }
     }

@@ -63,12 +63,8 @@ public sealed class ProductRuntimeEventStore
             }
         }
 
-        // Stable order: timestamp ascending. Producers writing in clock order
-        // and lexical filename order already converge on this; sorting once
-        // here makes the contract explicit for readers that mix days.
-        events.Sort(static (a, b) => a.Timestamp.CompareTo(b.Timestamp));
-
-        return new Projection(events, warnings);
+        // Preserve file and line order when producers share a timestamp.
+        return new Projection(events.OrderBy(evt => evt.Timestamp).ToArray(), warnings);
     }
 
     private readonly record struct ProjectionKey(string WorkspaceRoot, string? Project);

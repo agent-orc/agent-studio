@@ -102,7 +102,8 @@ public sealed partial class RemoteReviewWorkspace
         Action<string> log,
         Func<string, Task<FailureFingerprintHistoryDto?>>? historyReader = null,
         Func<DateTime>? utcNow = null,
-        ISourceFactsClient? sourceFacts = null)
+        ISourceFactsClient? sourceFacts = null,
+        string? workerDirectory = null)
     {
         _options = options;
         _subject = subject;
@@ -133,7 +134,8 @@ public sealed partial class RemoteReviewWorkspace
             ArtifactPath,
             HomePath,
             log,
-            subject.ModelCallProjectId);
+            subject.ModelCallProjectId,
+            workerDirectory);
     }
 
     /// <summary>Test seam: agent aspects run through <paramref name="agentCommands"/>.</summary>
@@ -145,6 +147,10 @@ public sealed partial class RemoteReviewWorkspace
         IReviewAgentCommandRunner agentCommands)
         : this(options, subject, lease, log)
         => _agentCommands = agentCommands;
+
+    private bool ReviewsPictures(ReviewCommandDto command) =>
+        string.Equals(command.Aspect, "visual-review", StringComparison.OrdinalIgnoreCase)
+        || _subject.Plan.DesignReference is not null && command.Aspect == "visual";
 
     public string AttemptRoot { get; }
     public string RepositoryPath { get; }
@@ -306,10 +312,9 @@ public sealed partial class RemoteReviewWorkspace
         _dirtyBefore = (await GitValueAsync("status", "--porcelain", "--untracked-files=all", ct)).Length > 0;
         if (_dirtyBefore)
             throw new ReviewInfrastructureException("DirtyBefore", "Fresh review workspace is dirty before review.");
-        if (client is not null && _subject.Plan.Commands.Any(command =>
-                string.Equals(command.Aspect, "visual-review", StringComparison.OrdinalIgnoreCase)))
+        if (client is not null && _subject.Plan.Commands.Any(ReviewsPictures))
             _visualScreenshotEvidence = await VisualReviewScreenshotBundle.CaptureAsync(
-                client, _subject.SourceRunId, AttemptRoot, _log, ct);
+                client, _subject.SourceRunId, AttemptRoot, _log, ct, _subject.Plan.DesignReference);
         _log($"review subject ready repository={repositoryId} head={head} tree={_initialTree} dirty=false");
         return Proof(repositoryId!, head, _initialTree, false);
     }
@@ -424,6 +429,7 @@ public sealed partial class RemoteReviewWorkspace
         // Their absence is expected and no step's loss.
         IReadOnlySet<string> unpreparedScopes = new HashSet<string>();
         string? lastCandidateStep = null;
+        IReadOnlyList<ReviewFindingMaterial> recheckMaterial = [];
         string? reviewMaterial = null;
         string? reviewMaterialBaseSha = null;
         var containedDeliveryPaths = resume?.ContainedDeliveryPaths;
@@ -495,7 +501,9 @@ public sealed partial class RemoteReviewWorkspace
                 // AGT-5334: preparation runs again on a resumed attempt; its
                 // new evidence replaces the checkpointed one instead of
                 // reporting the step twice.
-                if (resume is not null) RemoveCandidatePreparationEvidence(commands, artifacts);
+                if (resume is not null)
+                    RemoveCommandEvidence(commands, artifacts,
+                        item => item.Phase == "preparation" && item.WorkspaceRole == "candidate");
                 candidateCache = await ExecutePreparationAsync(
                     RepositoryPath,
                     "candidate",
@@ -551,6 +559,9 @@ public sealed partial class RemoteReviewWorkspace
                         evidence: new("ReviewInfra", await CurrentProofAsync(ct),
                             commands.ToArray(), artifacts.ToArray(), verdicts.ToArray()));
                 }
+                if (_subject.OpenFindings is { Count: > 0 } open
+                    && pendingAspects.Any(command => CodeQualityReviewPolicy.IsCodeQuality(command.Aspect)))
+                    recheckMaterial = await ReviewFindingMaterial.BuildAsync(open, DeliveredFileAsync, ct);
                 await RunAspectsAsync(pendingAspects);
             }
             RestorePlanOrder(commands, plannedCommands, command => command.StepId, item => item.StepId);
@@ -1070,6 +1081,44 @@ public sealed partial class RemoteReviewWorkspace
                 }
             }
 
+            ReviewVerdictDto? visualResult = null;
+            if (ReviewsPictures(command) && ReviewCommandKinds.IsAgent(command.ExecutionKind)
+                && execution.Process.Success && execution.Signal is null
+                && VisualReviewScreenshotBundle.Continuation(AttemptRoot) is { } continuation)
+            {
+                var first = ReviewVerdictCitationPolicy.Normalize(
+                    ParseVerdict(command, execution.Process), semanticAspect: true);
+                var followUp = plannedCommand with { StepId = plannedCommand.StepId + "-pass-2" };
+                var (nextCommand, nextLaunch) = await PrepareAgentCommandAsync(
+                    followUp, artifacts, ct, continuation, first);
+                CommandExecution? next = null;
+                try
+                {
+                    next = await _agentCommands.RunAsync(nextCommand, nextLaunch, ct);
+                }
+                catch (Exception ex) when (ex is ReviewInfrastructureException or IOException or TimeoutException
+                    || ex is OperationCanceledException && !ct.IsCancellationRequested)
+                {
+                    _log($"second visual review pass failed: {ex.Message}");
+                }
+                var second = next is { Process.Success: true, Signal: null, CheckoutReadFailure: null }
+                    && !AgentCommandUnavailable(nextCommand, next.Process)
+                    ? ReviewVerdictCitationPolicy.Normalize(ParseVerdict(nextCommand, next.Process), semanticAspect: true) : null;
+                if (second?.Classification == ReviewCommandVerdictPolicy.UnparseableClassification)
+                    second = null;
+                visualResult = VisualReviewEvidence.Combine(first, second);
+                _log($"visual review input tokens pass 1={execution.AgentUsage?.InputTokens} " +
+                     $"pass 2={next?.AgentUsage?.InputTokens}");
+                artifacts.Add(await WriteArtifactAsync("review-visual-pass-2.txt",
+                    second is null ? "The second visual review pass failed for a technical reason." : next!.Process.StdOut,
+                    includeContent: true, ct));
+                execution = execution with
+                {
+                    FinishedAt = next?.FinishedAt ?? _utcNow(),
+                    AgentUsage = RemoteAgentUsage.Sum(execution.AgentUsage, next?.AgentUsage),
+                };
+            }
+
             ReviewVerdictDto? contentClaim = null;
             if (ReviewCommandKinds.IsAgent(command.ExecutionKind)
                 && execution.Process.Success
@@ -1574,6 +1623,14 @@ public sealed partial class RemoteReviewWorkspace
                 comparison = comparison with { Diagnosis = BaselineVerdict(command, comparison).Diagnosis };
             if (firstRequiredFailure is not null)
                 commands.Remove(firstRequiredFailure);
+            ReviewVerdictDto? qualityResult = null;
+            if (recheckMaterial.Count > 0 && CodeQualityReviewPolicy.IsCodeQuality(command.Aspect)
+                && ReviewCommandKinds.IsAgent(command.ExecutionKind) && execution.Process.Success)
+            {
+                (qualityResult, execution) = await CodeQualityRecheck.CompleteAsync(
+                    _agentCommands, command, execution, ParseVerdict(command, execution.Process),
+                    recheckMaterial, DeliveredFileAsync, ct);
+            }
             commands.Add(await AddCommandEvidenceAsync(
                 command.StepId,
                 command.Aspect,
@@ -1601,7 +1658,7 @@ public sealed partial class RemoteReviewWorkspace
                 : execution.Signal is null && ReviewTestReportPolicy.EmptySelectionFilter(command, execution.Process) is { } filter
                     ? new ReviewVerdictDto(command.Aspect, "not-applicable", "EmptyTestSelection",
                         $"No tests matched the filter `{filter}`.", $"command:{command.StepId}", "none")
-                    : ParseVerdict(command, execution.Process);
+                    : qualityResult ?? ParseVerdict(command, execution.Process);
             if (contentClaim is not null)
                 verdict = ReviewContentClaimPolicy.SettleRepetition(contentClaim,
                     verdict.Classification == ReviewCommandVerdictPolicy.UnparseableClassification ? null : verdict);
@@ -1613,12 +1670,14 @@ public sealed partial class RemoteReviewWorkspace
                 throw await InfrastructureFailureAsync(
                     ConceptRemoteReviewPolicy.MaterialUnavailable, ConceptRemoteReviewPolicy.MaterialFailureSummary(verdict),
                     commands, artifacts, ct);
-            if (string.Equals(command.Aspect, "visual-review", StringComparison.OrdinalIgnoreCase))
+            if (ReviewsPictures(command))
             {
-                verdict = VisualReviewEvidence.EnforceMissingScreenshots(verdict,
+                verdict = VisualReviewEvidence.EnforceMissingScreenshots(visualResult ?? verdict,
                     containedDeliveryPaths ?? reviewedTargetPaths ?? await DeliveryChangedPathsAsync(ct),
                     VisualReviewScreenshotBundle.HasReadableAfterScreenshot(AttemptRoot),
                     VisualReviewScreenshotBundle.TransferError(AttemptRoot));
+                if (VisualReviewScreenshotBundle.Comparison(AttemptRoot, _subject.Plan.DesignReference) is { } designComparison)
+                    verdict = designComparison.Enforce(verdict);
             }
             var isSemantic = ReviewCommandKinds.IsAgent(command.ExecutionKind);
             if (isSemantic && command.FindingVerifier is not null && execution.Process.Success)
@@ -1638,12 +1697,19 @@ public sealed partial class RemoteReviewWorkspace
         }
 
         async Task<(ReviewCommandDto Command, ReviewAspectLaunch Launch)> PrepareAgentCommandAsync(
-            ReviewCommandDto plannedCommand, List<ReviewArtifactEvidenceDto> artifacts, CancellationToken ct)
+            ReviewCommandDto plannedCommand, List<ReviewArtifactEvidenceDto> artifacts, CancellationToken ct,
+            VisualScreenshotIndex? continuation = null, ReviewVerdictDto? previous = null)
         {
             var command = plannedCommand;
-            var screenshots = string.Equals(command.Aspect, "visual-review", StringComparison.OrdinalIgnoreCase)
-                ? VisualReviewScreenshotBundle.PromptSection(_visualScreenshotEvidence, RepositoryPath, AttemptRoot)
-                : string.Empty;
+            var screenshots = string.Empty;
+            if (ReviewsPictures(command))
+            {
+                screenshots = VisualReviewScreenshotBundle.PromptSection(_visualScreenshotEvidence, RepositoryPath,
+                    AttemptRoot, _subject.Plan.DesignReference, continuation);
+                var instructions = previous is null ? VisualReviewEvidence.CoverageInstructions
+                    : VisualReviewEvidence.FollowUp(previous);
+                screenshots = instructions + screenshots;
+            }
             var authored = string.Equals(command.Aspect, "concept-fit", StringComparison.OrdinalIgnoreCase)
                 ? ConceptRemoteReviewPolicy.PrepareCheckoutPrompt(command.Prompt!)
                 : command.Prompt!;
@@ -1652,13 +1718,19 @@ public sealed partial class RemoteReviewWorkspace
                 throw new InvalidDataException("Invalid implementation skill block length in review plan.");
             var skillBlock = skillLength == 0 ? string.Empty : authored[^skillLength..];
             if (skillLength != 0) authored = authored[..^skillLength];
-            if (string.Equals(command.Aspect, ReviewFindingIdentity.Aspect, StringComparison.OrdinalIgnoreCase))
-                authored += ReviewFindingIdentity.ReviewInstructions(_subject.OpenFindings);
+            var quality = CodeQualityReviewPolicy.IsCodeQuality(command.Aspect);
+            if (quality) authored += ReviewFindingIdentity.ReviewInstructions(null);
+            if (quality && recheckMaterial.Any(item => item.Reason == "Input limit"))
+            {
+                var omitted = recheckMaterial.Where(item => item.Reason == "Input limit")
+                    .Select(item => $"{item.Claim.Id} {item.Claim.Subject}");
+                artifacts.Add(await WriteArtifactAsync($"review-recheck-omissions-{SafeSegment(command.StepId)}.txt",
+                    string.Join('\n', omitted), includeContent: true, ct));
+            }
             var input = ReviewAspectInputBudget.Compose(
-                authored,
-                reviewMaterial!,
-                screenshots, string.Empty, 0, skillBlock);
-            if (command.SkillOmission is { } omission)
+                authored, reviewMaterial!, screenshots, string.Empty, 0, skillBlock,
+                quality ? ReviewFindingMaterial.Prompt(recheckMaterial) : "");
+            if (previous is null && command.SkillOmission is { } omission)
                 artifacts.Add(await WriteArtifactAsync(
                     $"review-skill-omission-{SafeSegment(command.StepId)}.txt", omission, includeContent: true, ct));
             var prompt = input.Prompt;
@@ -1862,7 +1934,8 @@ public sealed partial class RemoteReviewWorkspace
         {
             for (var index = 0; index < verdicts.Count; index++)
                 if (semanticAspects.Contains(verdicts[index].Aspect))
-                    verdicts[index] = ReviewDiffEvidencePolicy.Normalize(verdicts[index], changedPaths);
+                    verdicts[index] = ReviewDiffEvidencePolicy.Normalize(
+                        ReviewFindingIdentity.BindPriorCitation(verdicts[index], _subject.OpenFindings), changedPaths);
         }
         // Legacy checkpoints can retain verdicts without the paths shown to the reviewer.
         var missingCheckpointMaterial = resume is not null && reviewedTargetPaths is null
@@ -2010,7 +2083,7 @@ public sealed partial class RemoteReviewWorkspace
                     || command.NonBlockingReviewer is not null
                     || !decisions.TryGetValue(command.Aspect, out var decision)
                     || decision.Run
-                    || string.Equals(command.Aspect, "visual-review", StringComparison.OrdinalIgnoreCase)
+                    || ReviewsPictures(command)
                     || !previous.TryGetValue(command.Aspect, out var prior))
                 {
                     if (ReviewCommandKinds.IsAgent(command.ExecutionKind)
@@ -2108,28 +2181,26 @@ public sealed partial class RemoteReviewWorkspace
     }
 
     /// <summary>
-    /// AGT-5334: drops the candidate preparation evidence and its output
-    /// artifacts that a checkpoint carried over, before preparation runs again.
+    /// Drop the previous measurements and their logs before reusing the same artifact names.
     /// </summary>
-    private static void RemoveCandidatePreparationEvidence(
-        List<ReviewCommandEvidenceDto> commands,
-        List<ReviewArtifactEvidenceDto> artifacts)
+    private static void RemoveCommandEvidence(
+        ICollection<ReviewCommandEvidenceDto> commands,
+        ICollection<ReviewArtifactEvidenceDto> artifacts,
+        Func<ReviewCommandEvidenceDto, bool> matches)
     {
         var names = new HashSet<string>(StringComparer.Ordinal);
         var timingPrefixes = new List<string>();
-        foreach (var item in commands.Where(IsCandidatePreparation))
+        foreach (var item in commands.Where(matches).ToArray())
         {
             names.Add(ArtifactName(item.WorkspaceRole, item.StepId, "stdout"));
             names.Add(ArtifactName(item.WorkspaceRole, item.StepId, "stderr"));
             timingPrefixes.Add($"{SafeSegment(item.WorkspaceRole)}.{SafeSegment(item.StepId)}.timing.");
+            commands.Remove(item);
         }
         if (names.Count == 0) return;
-        commands.RemoveAll(IsCandidatePreparation);
-        artifacts.RemoveAll(artifact => names.Contains(artifact.Name)
-            || timingPrefixes.Any(prefix => artifact.Name.StartsWith(prefix, StringComparison.Ordinal)));
-
-        static bool IsCandidatePreparation(ReviewCommandEvidenceDto item)
-            => item.Phase == "preparation" && item.WorkspaceRole == "candidate";
+        foreach (var artifact in artifacts.Where(item => names.Contains(item.Name)
+                     || timingPrefixes.Any(prefix => item.Name.StartsWith(prefix, StringComparison.Ordinal))).ToArray())
+            artifacts.Remove(artifact);
     }
 
     private static bool CanResumeCommand(
@@ -3300,18 +3371,16 @@ public sealed partial class RemoteReviewWorkspace
                 ["rev-parse", "HEAD^{tree}"],
                 environment,
                 ct);
-            var isolatedBuild = await BuildBeforeNoBuildAsync(
-                command, baselinePath, environment, "BaselineUnavailable", ct);
+            var isolatedBuild = await RunPrerequisiteBuildsAsync(
+                command, baselinePath, environment, "BaselineUnavailable",
+                baselineHead, baselineTree, workspaceRole, baselineSha, "verification", commands, artifacts, ct);
             if (isolatedBuild is { Execution.Process.Success: false })
             {
-                await AddIsolatedBuildEvidenceAsync(
-                    isolatedBuild, baselineHead, baselineTree, workspaceRole,
-                    baselineSha, "verification", commands, artifacts, ct);
                 var unavailable = BaselineUnavailable(
                     $"Isolated baseline build '{isolatedBuild.Build.StepId}' exited " +
                     $"{isolatedBuild.Execution.Process.ExitCode}; test step '{command.StepId}' could not run.",
                     baselineSha,
-                    command);
+                    isolatedBuild.Build);
                 throw await InfrastructureFailureAsync(
                     unavailable.Classification, unavailable.Message, commands, artifacts, ct);
             }
@@ -3483,15 +3552,11 @@ public sealed partial class RemoteReviewWorkspace
                 path, role, _subject.ExpectedResultSha, environment,
                 commands, artifacts, ct, restoreCache: false);
             var (head, tree) = await ReadSourceAsync();
-            var isolatedBuild = await BuildBeforeNoBuildAsync(
-                plannedCommand, path, environment, "CleanRepeatUnavailable", ct);
+            var isolatedBuild = await RunPrerequisiteBuildsAsync(
+                plannedCommand, path, environment, "CleanRepeatUnavailable",
+                head, tree, role, _baselineSha, "clean-repeat", commands, artifacts, ct);
             if (isolatedBuild is { Execution.Process.Success: false })
             {
-                if (!commands.Any(item => item.StepId == isolatedBuild.Build.StepId
-                    && item.Phase == "clean-repeat" && item.WorkspaceRole == role))
-                    await AddIsolatedBuildEvidenceAsync(
-                        isolatedBuild, head, tree, role, _baselineSha,
-                        "clean-repeat", commands, artifacts, ct);
                 return isolatedBuild.Execution;
             }
             if (afterUnreadableBaseline)
@@ -3868,13 +3933,12 @@ public sealed partial class RemoteReviewWorkspace
             var tree = await GitValueAtAsync(path, ["write-tree"], environment, ct);
             environment = BaselineProcessEnvironment(HashText(path), await DeclarationAtAsync(tree, ct, path));
             await ExecutePreparationAsync(path, role, target, environment, commands, artifacts, ct, restoreCache: false);
-            var isolatedBuild = await BuildBeforeNoBuildAsync(command, path, environment, "TargetMergeMeasurementIncomplete", ct);
+            var isolatedBuild = await RunPrerequisiteBuildsAsync(command, path, environment, "TargetMergeMeasurementIncomplete",
+                _subject.ExpectedResultSha, tree, role, target, "target-merge", commands, artifacts, ct);
             if (isolatedBuild is { Execution.Process.Success: false })
             {
-                await AddIsolatedBuildEvidenceAsync(isolatedBuild, _subject.ExpectedResultSha, tree,
-                    role, target, "target-merge", commands, artifacts, ct);
                 throw await InfrastructureFailureAsync("TargetMergeMeasurementIncomplete",
-                    $"Prerequisite build for {command.StepId} failed on the target merge {target}.", commands, artifacts, ct);
+                    $"Prerequisite build '{isolatedBuild.Build.StepId}' for {command.StepId} failed on the target merge {target}.", commands, artifacts, ct);
             }
             var execution = await RunCommandAsync(command, path, ct, environment);
             commands.Add(await AddCommandEvidenceAsync(command.StepId, command.Aspect, command.FileName, command.Arguments,
@@ -3925,13 +3989,11 @@ public sealed partial class RemoteReviewWorkspace
                 path, role, baselineSha, environment, commands, artifacts, ct, restoreCache: false);
             var head = await GitValueAtAsync(path, ["rev-parse", "HEAD"], environment, ct);
             var tree = await GitValueAtAsync(path, ["rev-parse", "HEAD^{tree}"], environment, ct);
-            var isolatedBuild = await BuildBeforeNoBuildAsync(
-                command, path, environment, "BaselineUnavailable", ct);
+            var isolatedBuild = await RunPrerequisiteBuildsAsync(
+                command, path, environment, "BaselineUnavailable",
+                head, tree, role, baselineSha, ReviewCachedBaselinePolicy.Phase, commands, artifacts, ct);
             if (isolatedBuild is { Execution.Process.Success: false })
             {
-                await AddIsolatedBuildEvidenceAsync(
-                    isolatedBuild, head, tree, role, baselineSha,
-                    ReviewCachedBaselinePolicy.Phase, commands, artifacts, ct);
                 return (isolatedBuild.Execution, true);
             }
             var execution = await RunCommandAsync(command, path, ct, environment);
@@ -3980,46 +4042,53 @@ public sealed partial class RemoteReviewWorkspace
         return messages;
     }
 
-    private async Task<IsolatedBuildResult?> BuildBeforeNoBuildAsync(
-        ReviewCommandDto command,
-        string workspacePath,
-        CommandEnvironment environment,
-        string classification,
-        CancellationToken ct)
+    private async Task<IsolatedBuildResult?> RunPrerequisiteBuildsAsync(
+        ReviewCommandDto command, string workspacePath, CommandEnvironment environment,
+        string classification, string head, string tree, string workspaceRole,
+        string? baselineSha, string phase,
+        ICollection<ReviewCommandEvidenceDto> commands,
+        ICollection<ReviewArtifactEvidenceDto> artifacts, CancellationToken ct)
     {
-        if (!command.Arguments.Any(argument => argument.Contains("--no-build", StringComparison.Ordinal)))
-            return null;
-        var build = ReviewTargetedRerunPolicy.PrecedingBuild(_subject.Plan, command);
-        if (build is null)
+        var builds = ReviewToolStepDependencies.PrerequisiteBuilds(_subject.Plan, command);
+        if (builds.Count == 0 && command.DependsOn is not { Count: 0 }
+            && ReviewToolStepDependencies.RequiresExternalBuild(command))
             throw new ReviewInfrastructureException(classification,
                 $"Isolated test '{command.StepId}' needs a build before --no-build, but the plan has no preceding build step.");
-        var execution = await RunCommandAsync(build, workspacePath, ct, environment);
-        if (MissingToolchain(execution.Process)
-            || TmpMountTornDownDuringBuild(execution.Process)
-            || execution.Signal is not null || execution.Process.ExitCode < 0)
-            throw new ReviewInfrastructureException(classification,
-                $"Isolated test build '{build.StepId}' could not complete: exit={execution.Process.ExitCode}; signal={execution.Signal ?? "none"}.");
-        _log($"review isolated test build step={build.StepId} for test={command.StepId} exit={execution.Process.ExitCode}");
-        return new IsolatedBuildResult(build, execution);
+
+        IsolatedBuildResult? last = null;
+        foreach (var build in builds)
+        {
+            var execution = await RunCommandAsync(build, workspacePath, ct, environment);
+            last = new IsolatedBuildResult(build, execution);
+            // Repeats share one evidence slot. A build that stops a repeat takes priority over a success.
+            bool SameBuild(ReviewCommandEvidenceDto item)
+                => item.StepId == build.StepId && item.Phase == phase && item.WorkspaceRole == workspaceRole;
+            var previous = commands.FirstOrDefault(SameBuild);
+            if (previous is null || (previous.ExitCode == 0 && !execution.Process.Success))
+            {
+                if (previous is not null)
+                    RemoveCommandEvidence(commands, artifacts, SameBuild);
+                commands.Add(await AddCommandEvidenceAsync(
+                    build.StepId, build.Aspect, build.FileName, build.Arguments, head, tree, execution.Process,
+                    execution.StartedAt, execution.FinishedAt, execution.Signal, build.TimeoutSeconds,
+                    phase, workspaceRole, baselineSha, comparison: null, retryPerformed: phase == "clean-repeat",
+                    dependencyCacheHit: false, dependencyCache: null, artifacts, ct, build, envelope: execution.Envelope));
+            }
+            if (MissingToolchain(execution.Process)
+                || TmpMountTornDownDuringBuild(execution.Process)
+                || execution.Signal is not null || execution.Process.ExitCode < 0)
+                throw await InfrastructureFailureAsync(classification,
+                    $"Isolated build '{build.StepId}' for '{command.StepId}' in {workspaceRole} could not complete: " +
+                    $"exit={execution.Process.ExitCode}, signal={execution.Signal ?? "none"}.", commands, artifacts, ct);
+            _log($"review isolated build step={build.StepId} for test={command.StepId} exit={execution.Process.ExitCode}");
+            if (!execution.Process.Success) break;
+        }
+        return last;
     }
 
     private static bool IsBuildCommand(ReviewCommandDto command)
         => Path.GetFileName(command.FileName) == "dotnet" && command.Arguments.FirstOrDefault() == "build"
            || command.Arguments.Any(argument => argument.Contains("dotnet build", StringComparison.Ordinal));
-
-    private async Task AddIsolatedBuildEvidenceAsync(
-        IsolatedBuildResult build, string head, string tree, string workspaceRole,
-        string? baselineSha, string phase,
-        ICollection<ReviewCommandEvidenceDto> commands,
-        ICollection<ReviewArtifactEvidenceDto> artifacts, CancellationToken ct)
-        => commands.Add(await AddCommandEvidenceAsync(
-            build.Build.StepId, build.Build.Aspect, build.Build.FileName,
-            build.Build.Arguments, head, tree, build.Execution.Process,
-            build.Execution.StartedAt, build.Execution.FinishedAt,
-            build.Execution.Signal, build.Build.TimeoutSeconds, phase, workspaceRole,
-            baselineSha, comparison: null, retryPerformed: phase == "clean-repeat",
-            dependencyCacheHit: false, dependencyCache: null, artifacts, ct,
-            build.Build, envelope: build.Execution.Envelope));
 
     private async Task<DeliveryFailureDiagnosisResult> DiagnoseFailureAsync(
         ReviewCommandDto command,
@@ -5270,7 +5339,7 @@ public sealed partial class RemoteReviewWorkspace
         foreach (var line in $"{result.StdOut}\n{result.StdErr}"
                      .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
         {
-            var normalizedLine = AnsiEscapeSequence.Replace(line, string.Empty);
+            var normalizedLine = TestConsoleOutput.StripAnsi(line);
             var match = DotNetFailedPrefix.Match(normalizedLine);
             if (!match.Success) match = DotNetFailSuffix.Match(normalizedLine);
             if (match.Success)
@@ -5367,6 +5436,9 @@ public sealed partial class RemoteReviewWorkspace
         // The comparison mode decides what the cached baseline entry means
         // (failure names versus exit status only), so it belongs in the key.
         text.Append('\0').Append(command.BaselineMode);
+        // A pre-upgrade comparison may have measured the test without its outputs.
+        foreach (var build in ReviewToolStepDependencies.PrerequisiteBuilds(_subject.Plan, command))
+            text.Append("\0prerequisite=").Append(build.StepId).Append(':').Append(CommandHash(build, declared));
         return HashText(text.ToString());
     }
 
@@ -5416,10 +5488,6 @@ public sealed partial class RemoteReviewWorkspace
 
     private static readonly Regex FailureHierarchySeparator = new(
         @"\s+(?:›|>)\s+",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
-    private static readonly Regex AnsiEscapeSequence = new(
-        "\\x1B(?:\\[[0-?]*[ -/]*[@-~]|\\][^\\x07]*(?:\\x07|\\x1B\\\\))",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static bool AgentCommandUnavailable(ReviewCommandDto command, ProcessResult result)

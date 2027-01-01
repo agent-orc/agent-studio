@@ -46,6 +46,7 @@ public static class GateShardRunChecks
         if (report?.AbortedOutcome is { } outcome) return $"TRX run outcome {outcome}";
         // Tests may print these words, and the gate's own tests do. VSTest closes a
         // run with one verdict line, so a later verdict of a finished run overrules them.
+        output = GateTestTiming.StripAnsi(output);
         if (ClosesAsFinishedRun(output)) return null;
         var signature = AbortSignatures.FirstOrDefault(item => output.Contains(item, StringComparison.OrdinalIgnoreCase));
         return signature is null ? null : $"console reports \"{signature}\"";

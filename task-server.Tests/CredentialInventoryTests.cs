@@ -115,6 +115,72 @@ public sealed class CredentialInventoryTests
         Assert.Contains(inventory.Items, item => item.Kind == "integrator_write" && item.State == "missing");
     }
 
+    /// <summary>
+    /// GetCredentialInventoryAsync reads the credential view and the raw registry as two independent,
+    /// non-transactional queries. A registration landing between them must never crash the read.
+    /// </summary>
+    [Fact]
+    public async Task GetCredentialInventoryAsync_survives_a_registry_insert_racing_the_read()
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(Now);
+        var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }), clock);
+        await store.InitializeAsync();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var writer = Task.Run(async () =>
+        {
+            for (var i = 0; i < 500 && !cts.IsCancellationRequested; i++)
+            {
+                try
+                {
+                    await store.UpsertCredentialRegistryAsync(
+                        new(NewRegistryRecord($"cred-{i}"), "instance-a", null, Now.UtcDateTime), "test", cts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
+        });
+
+        Exception? observed = null;
+        for (var i = 0; i < 500 && !cts.IsCancellationRequested && observed is null; i++)
+        {
+            try
+            {
+                await store.GetCredentialInventoryAsync(StudioUserRoles.Owner, cts.Token);
+            }
+            catch (KeyNotFoundException ex)
+            {
+                observed = ex;
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+        cts.Cancel();
+        await writer;
+
+        Assert.Null(observed);
+    }
+
+    private static CredentialRegistryRecordDto NewRegistryRecord(string credentialId) => new(
+        "installation", "control", credentialId, "github", "owner", "recovery-owner",
+        "generation-a", CredentialRegistryProtocol.RenewalMethods["github_https_token"], 1,
+        "github_https_token", null, ["https://github.com/team/product.git"], [],
+        new("credential-helper", "host-local-reference", "active"), "unknown",
+        new Dictionary<string, string>
+        {
+            ["createdAt"] = "not-observed", ["discoveredAt"] = "not-surveyed",
+            ["lastVerifiedAt"] = "not-verified", ["lastRenewedAt"] = "not-observed",
+            ["expiresAt"] = "not-observed", ["rotationDueAt"] = "not-scheduled",
+            ["accessTokenExpiresAt"] = "not-observed", ["lastRealSuccessAt"] = "not-verified",
+            ["nextProbeAt"] = "not-scheduled",
+        }, null, null, null, null, null, "not_verified", [],
+        null, null, null, null, null, null, null, null, null);
+
     [Fact]
     public async Task Registered_private_repository_requires_review_read_before_an_attempt_exists()
     {

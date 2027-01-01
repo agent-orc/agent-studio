@@ -145,20 +145,36 @@ public sealed class TeamMemberRoleTakeoverTests : IDisposable
             (Text(held, "reason"), Text(held, "descriptorRevision"), Text(held, "catalogueRevision")));
     }
 
+    [Fact]
+    public void The_release_manager_keeps_the_stored_budget_until_the_owner_adopts_the_new_revision()
+    {
+        const string role = "release-manager";
+        var old = Store(descriptor => descriptor with { Budget = descriptor.Budget with { TokensPerWeek = 25_000 } },
+            "2026.12.3", role);
+        old.Activate(Workspace, role, new(), SteppedUpOwner());
+        var shipped = Store();
+        Assert.Empty(shipped.TakeOverKnowledge(Workspace));
+        var member = shipped.List(Workspace).TeamMembers.Single(row => row.Id == role);
+        Assert.Equal(25_000, member.Activation!.Allowance.TokensPerWeek);
+        var change = Assert.Single(member.NeedsOwner!);
+        Assert.Equal(("budget.tokensPerWeek", 25_000, 300_000), (change.Field, (int)change.From!, (int)change.To!));
+        Assert.Equal(300_000, shipped.Adopt(Workspace, role, new(), SteppedUpOwner()).Activation!.Allowance.TokensPerWeek);
+    }
+
     [Theory]
     [InlineData(null, false)]
     [InlineData(90_000, true)]
     public void A_role_budget_the_owner_replaced_does_not_hold_back_new_text(int? ownerTokens, bool takesOver)
     {
         Store().Activate(Workspace, Warden, new(Allowance: ownerTokens is null ? null : new(TokensPerWeek: ownerTokens)), SteppedUpOwner());
-        var store = Store(role => role with { Charter = NewCharter, Budget = role.Budget with { TokensPerWeek = 160_000 } });
+        var store = Store(role => role with { Charter = NewCharter, Budget = role.Budget with { TokensPerWeek = 220_000 } });
 
         Assert.Equal(takesOver, store.TakeOverKnowledge(Workspace).Count == 1);
 
         var row = Entry(store);
-        Assert.Equal(ownerTokens ?? 140_000, row.Activation!.Allowance.TokensPerWeek);
+        Assert.Equal(ownerTokens ?? 200_000, row.Activation!.Allowance.TokensPerWeek);
         if (takesOver) Assert.Null(row.NeedsOwner);
-        else Assert.Equal(("budget.tokensPerWeek", 140_000, 160_000), (Assert.Single(row.NeedsOwner!).Field,
+        else Assert.Equal(("budget.tokensPerWeek", 200_000, 220_000), (Assert.Single(row.NeedsOwner!).Field,
             (int)row.NeedsOwner![0].From!, (int)row.NeedsOwner[0].To!));
     }
 
@@ -173,7 +189,7 @@ public sealed class TeamMemberRoleTakeoverTests : IDisposable
 
         var after = Assert.Single(Store(role => role with { Charter = NewCharter }).TakeOverKnowledge(Workspace));
 
-        Assert.Equal((TeamMemberStates.Paused, 125_000), (after.State, after.Allowance.TokensPerWeek));
+        Assert.Equal((TeamMemberStates.Paused, 185_000), (after.State, after.Allowance.TokensPerWeek));
         Assert.NotNull(after.PausedAt);
         Assert.Equal(TeamMemberStates.Paused, after.History[^1].State);
     }
@@ -288,11 +304,11 @@ public sealed class TeamMemberRoleTakeoverTests : IDisposable
             + $" plan {_security.HasLiveTeamMemberGrant(Workspace, member, "card.plan")}";
     }
 
-    private TeamMemberActivationStore Store(Func<TeamMemberDescriptorV1, TeamMemberDescriptorV1>? change = null, string revision = "2099.1.1")
+    private TeamMemberActivationStore Store(Func<TeamMemberDescriptorV1, TeamMemberDescriptorV1>? change = null, string revision = "2099.1.1", string role = Warden)
     {
         var shipped = new TeamMemberCatalogue();
         var catalogue = change is null ? shipped : new TeamMemberCatalogue(shipped.Entries.Select(entry =>
-            entry.Descriptor.Id == Warden ? change(entry.Descriptor) with { Revision = revision } : entry.Descriptor));
+            entry.Descriptor.Id == role ? change(entry.Descriptor) with { Revision = revision } : entry.Descriptor), fromPolicy: true);
         return new(Path.GetDirectoryName(StateFile), catalogue, _security, id => id == Workspace ? id : null, _clock);
     }
 

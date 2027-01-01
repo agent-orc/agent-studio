@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
+import { Subject, of } from 'rxjs';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
@@ -117,6 +118,32 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
       ...over,
     };
   }
+
+  it('keeps the refreshed project list when a read from before the project switch finishes last', () => {
+    TestBed.configureTestingModule({
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(),
+        provideHttpClientTesting(), provideRouter([])],
+    });
+    const fixture = TestBed.createComponent(StudioShellComponent);
+    const shell = fixture.componentInstance;
+    const tasks = TestBed.inject(TaskService);
+    const earlier = new Subject<RegistryProjectSummary[]>();
+    const alpha = project('Alpha');
+    const beta = project('Beta');
+    vi.spyOn(tasks, 'getRegistryWorkspaces')
+      .mockReturnValueOnce(of([workspace({ projects: [alpha] })]))
+      .mockReturnValue(of([workspace({ projects: [beta] })]));
+    vi.spyOn(tasks, 'getRegistryProjects').mockReturnValueOnce(earlier).mockReturnValue(of([beta]));
+
+    shell.reloadRegistryWorkspaces();
+    shell.pickProject('Beta');
+    shell.reloadRegistryWorkspaces();
+    expect(shell.registryProjects()).toEqual([beta]);
+    earlier.next([alpha]);
+    earlier.complete();
+    expect(shell.registryProjects()).toEqual([beta]);
+    expect(shell.registryWorkspaces()[0].projects).toEqual([beta]);
+  });
 
   it('hides archived registry projects from the picker and Explorer rows', () => {
     TestBed.configureTestingModule({

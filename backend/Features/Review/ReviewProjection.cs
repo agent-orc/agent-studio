@@ -66,6 +66,7 @@ public static class ReviewProjectionReader
         Grade = null,
         BuildTestsResult = fact.BuildResult,
         BuildTestsReason = fact.BuildReason,
+        FindingRechecks = fact.FindingRechecks,
         Aspects = fact.VerdictRows
             .Select(row => new ReviewAspectVerdict
             {

@@ -252,10 +252,13 @@ public abstract class DriftAnalysisService<TScope>(
         {
             using var doc = JsonDocument.Parse(File.ReadAllText(jobJson));
             var root = doc.RootElement;
-            if (root.TryGetProperty("id", out var idElement) && idElement.ValueKind == JsonValueKind.String)
-                id = idElement.GetString() ?? id;
-            if (root.TryGetProperty("title", out var titleElement) && titleElement.ValueKind == JsonValueKind.String)
-                title = titleElement.GetString() ?? id;
+            if (root.ValueKind == JsonValueKind.Object)
+            {
+                if (root.TryGetProperty("id", out var idElement) && idElement.ValueKind == JsonValueKind.String)
+                    id = idElement.GetString() ?? id;
+                if (root.TryGetProperty("title", out var titleElement) && titleElement.ValueKind == JsonValueKind.String)
+                    title = titleElement.GetString() ?? id;
+            }
         }
         catch (JsonException ex)
         {
@@ -315,7 +318,14 @@ public abstract class DriftAnalysisService<TScope>(
             if (line.Length == 0) continue;
             if (line.StartsWith("```", StringComparison.Ordinal)) continue;
             if (line.StartsWith("#", StringComparison.Ordinal))
-                return line.TrimStart('#').Trim();
+            {
+                var heading = line.TrimStart('#').Trim();
+                if (heading.Length == 0) continue;
+                const int limit = ReportValidator.MaxDriftSummaryLength;
+                if (heading.Length <= limit) return heading;
+                var end = char.IsHighSurrogate(heading[limit - 1]) ? limit - 1 : limit;
+                return heading[..end];
+            }
             return line.Length > 200 ? line[..200] + "..." : line;
         }
         return null;

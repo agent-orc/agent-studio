@@ -56,6 +56,8 @@ public sealed record ToolUseLargeOutput(string Fingerprint, int Count, long Tota
 /// </summary>
 public sealed record ToolUseWaste(string Fingerprint, string Class, int WastedCalls, double WastedSeconds);
 
+public sealed record ToolUseCallDetail(string Fingerprint, string ToolClass, int? ExitCode, double? DurationMs, long? OutputBytes);
+
 /// <summary>G8: what the builder could and could not read from the attempt's log.</summary>
 public sealed record ToolUseCoverage(string? Cli, int ParserVersion, int FramesSkipped, int RedactionsApplied);
 
@@ -87,6 +89,10 @@ public sealed record ToolUseDigest
     public int CheckCalls { get; init; }
     /// <summary>Summed duration of those check calls; the D5 check wall-time share is this over the sum of <see cref="WallSecondsByClass"/>.</summary>
     public double CheckWallSeconds { get; init; }
+    // A successful check leaves no timeout or waste group. Keep its denominator for D7.
+    public IReadOnlyDictionary<string, int> FailedChecksByFamily { get; init; } = new Dictionary<string, int>();
+    public IReadOnlyDictionary<string, double> CheckSecondsByFamily { get; init; } = new Dictionary<string, double>();
+    public IReadOnlyDictionary<string, int> ChecksByFamily { get; init; } = new Dictionary<string, int>();
     public ToolUseCoverage Coverage { get; init; } = new(null, ToolUseDigestBuilder.Version, 0, 0);
     public int BuilderVersion { get; init; } = ToolUseDigestBuilder.Version;
     public DateTime ComputedAt { get; init; }

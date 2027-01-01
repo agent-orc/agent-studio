@@ -146,6 +146,9 @@ public sealed record ReviewCommandDto(
     IReadOnlyList<string>? DependsOn = null)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? VerifyKind { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReviewCommandDto? NonBlockingReviewer { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? SkillOmission { get; init; }
@@ -240,6 +243,9 @@ public sealed record ReviewPlanDto(
     string? PlanCommitSha = null,
     ReviewSuiteSelectionDto? SuiteSelection = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CardDesignReference? DesignReference { get; init; }
+
     public IReadOnlyList<ProjectTestQuarantine> Quarantines { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? PublishedPlanWaitReason { get; init; }
@@ -255,6 +261,15 @@ public sealed record ReviewSuiteSelectionDto(IReadOnlyList<string> SelectedSuite
     /// <summary>Declared build commands this review leaves out. Null when it keeps them all.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ReviewOmittedBuildDto>? OmittedBuilds { get; init; }
+
+    /// <summary>
+    /// AGT-5785: the closest-first .NET file selection behind this review's
+    /// "fast .NET review" reasons, as typed rows for the Impacted tests tab.
+    /// Null for a review predating this field, a non-.NET change, or one with
+    /// no matching .NET test file.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ImpactedTestSelectionAudit? ImpactedTests { get; init; }
 }
 
 /// <summary>
@@ -569,7 +584,15 @@ public sealed record ReviewLeaseRenewRequest(
     long Fence,
     string IdempotencyKey,
     int RequestedTtlSeconds = 120,
-    long AuthorityEpoch = 0);
+    long AuthorityEpoch = 0,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    int? CodexSteps = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    int? CodexWaitingSteps = null)
+{
+    public bool HasValidCodexCounts() => CodexSteps is not < 0
+        && (CodexWaitingSteps is null || CodexWaitingSteps >= 0 && CodexWaitingSteps <= CodexSteps);
+}
 
 /// <summary>
 /// Takeover of one specific ReviewAttempt by the executor that still owns its
@@ -966,6 +989,10 @@ public sealed record ReviewVerdictDto(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ReviewFindingRecheck>? FindingRechecks { get; init; }
 
+    /// <summary>Derived from the authoritative earlier round at report admission, never from wire data.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal ReviewFindingClaim? CitedPriorFinding { get; init; }
+
     /// <summary>AGT-5267: findings that name a delivered skill, for its owner role. Not part of grading.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ReviewFindingClaim>? SkillFindings { get; init; }
@@ -1013,19 +1040,22 @@ public static class ReviewVerdictCitationPolicy
     public static ReviewReportRequest NormalizeReport(
         ReviewReportRequest request,
         IEnumerable<string> semanticAspects,
-        ReviewPlanDto? plan = null)
+        ReviewPlanDto? plan = null,
+        IReadOnlyList<ReviewFindingClaim>? previous = null)
     {
         var aspects = semanticAspects.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var qualityCommand = plan?.Commands.FirstOrDefault(command =>
             ReviewCommandKinds.IsAgent(command.ExecutionKind)
             && CodeQualityReviewPolicy.IsCodeQuality(command.Aspect));
-        var verdicts = request.Verdicts
-            .Select(verdict => aspects.Contains(verdict.Aspect)
-                ? Normalize(qualityCommand?.FindingVerifier is not null && CodeQualityReviewPolicy.IsCodeQuality(verdict.Aspect)
-                    ? ReviewFindingVerificationPolicy.Settle(verdict, request.Workspace.ReviewedPaths ?? [], qualityCommand.FindingVerifier.Enabled)
-                    : CodeQualityReviewPolicy.Normalize(verdict, qualityCommand?.Prompt), semanticAspect: true)
-                : verdict)
-            .ToArray();
+        var verdicts = request.Verdicts.Select(verdict =>
+        {
+            if (!aspects.Contains(verdict.Aspect)) return verdict;
+            var checkedVerdict = qualityCommand?.FindingVerifier is not null && CodeQualityReviewPolicy.IsCodeQuality(verdict.Aspect)
+                ? ReviewFindingVerificationPolicy.Settle(verdict, request.Workspace.ReviewedPaths ?? [],
+                    qualityCommand.FindingVerifier.Enabled, previous)
+                : CodeQualityReviewPolicy.Normalize(verdict, qualityCommand?.Prompt);
+            return Normalize(ReviewFindingIdentity.BindPriorCitation(checkedVerdict, previous), semanticAspect: true);
+        }).ToArray();
         var downgrade = verdicts.FirstOrDefault(verdict => verdict.Classification == BlockWithoutCitation)
             ?? verdicts.Where((verdict, index) =>
                 CodeQualityReviewPolicy.IsCodeQuality(verdict.Aspect)

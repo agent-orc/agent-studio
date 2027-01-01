@@ -97,6 +97,11 @@ export class LiveStructureViewComponent {
     return this.built.scene;
   });
   readonly selectedNode = computed(() => { const id = this.selected(); return id ? this.scene().byId.get(id) ?? null : null; });
+  readonly showVmStorage = computed(() => {
+    const node = this.selectedNode();
+    return this.phone() && this.sheet() === 'open' && this.panelTab() === 'details' && node?.kind === 'service'
+      && node.parent?.kind === 'vm' && node.parent.children.some(child => child.kind === 'disk');
+  });
   readonly selectedLinkModel = computed(() => { const id = this.selectedLink(); return id ? this.scene().links.find(link => link.id === id) ?? null : null; });
   readonly levelName = computed(() => LIVE_LEVELS[this.level() - 1]);
   readonly activeLayers = computed(() => LIVE_LAYERS.filter(layer => this.layers()[layer.id]).map(layer => layer.id).join(','));
@@ -196,7 +201,7 @@ export class LiveStructureViewComponent {
     // world centre in the remaining space and reveal the selection there.
     const sheetResize = phone && this.camera.width === width && this.camera.height !== height;
     const docked = phone && this.sheet() === 'open';
-    this.camera.measure(width, height, { left: 0, top: 44, right: 0, bottom: docked ? 0 : 48 }, !sheetResize);
+    this.camera.measure(width, height, { left: 0, top: this.showVmStorage() ? 56 : 44, right: 0, bottom: docked ? 0 : 48 }, !sheetResize);
     this.renderer.resize(width, height);
     this.applyScene(this.scene(), this.mode());
     const selected = this.selected();

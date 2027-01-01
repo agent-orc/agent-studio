@@ -339,7 +339,7 @@
               @if (studioTabState.activeTab(); as tab) {
                 @if (tab.kind === 'hub') {
                   @defer (on immediate) {
-                    <app-project-hub-view
+                    <app-project-hub-view (qualityFollowUp)="onProjectFollowUp({ projectName: tab.projectName, title: $event.title, prefill: $event.prefill })"
                       [projectName]="tab.projectName" [projectId]="projectHubUrls.projectIdForName(tab.projectName)"
                       [initialSection]="tab.section ?? 'overview'" [wikiTarget]="tab.wikiTarget"
                       [pipelineStepId]="tab.pipelineStepId" [settingKey]="tab.settingKey"
@@ -491,7 +491,7 @@
         (securityFollowUp)="onSecurityFollowUp($event)"
         (securityOpenEvidence)="onSecurityOpenEvidence($event)"
         (securityAuditQueued)="onSecurityAuditQueued($event)"
-        (uxuiFollowUp)="onUxuiFollowUp($event)"
+        (uxuiFollowUp)="onProjectFollowUp($event)"
         (uxuiActionQueued)="onUxuiActionQueued($event)"
         (openTask)="onOpenTaskFromReel($event)" />
       }

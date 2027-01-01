@@ -900,6 +900,8 @@ public sealed partial class TeamMemberActivationStore
         var descriptor = basis with
         {
             Id = id, Revision = revision, StartsActive = null, Title = overrides.Title?.Trim() ?? basis.Title,
+            // The scoped digest read belongs only to the shipped Operations warden.
+            Operations = basis.Operations.Where(op => op != OperatorOperationIds.ToolUseRead).ToArray(),
             Charter = overrides.Charter?.Trim() ?? basis.Charter, Attributes = attributes, Budget = budget, Scope = scope,
             Model = basis.Model with { CapabilityClass = overrides.Attributes?.ModelCategory ?? basis.Model.CapabilityClass },
         };

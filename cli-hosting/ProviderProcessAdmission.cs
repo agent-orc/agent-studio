@@ -5,12 +5,21 @@ using AgentStudio.TaskServer.Contracts;
 namespace AgentStudio.CliHosting;
 
 /// <summary>Host-local process admission. OS file handles release reservations when a worker exits.</summary>
-public sealed class ProviderProcessAdmission(string codexHome, string claudeHome, TimeProvider? clock = null, int codexLimit = 3,
-    Action<string>? log = null)
+public sealed class ProviderProcessAdmission(string codexHome, string claudeHome, TimeProvider? clock = null,
+    int codexLimit = ProviderProcessAdmission.RecommendedCodexRunsPerSignIn, Action<string>? log = null)
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly Action<string> _log = log ?? Console.Error.WriteLine;
     private readonly ConcurrentDictionary<int, bool> _reportedLinkFailures = new();
+
+    /// <summary>
+    /// The limit this instance admits with now. <see cref="ForHost"/> replaces this with a
+    /// closure that re-reads <see cref="ResolveCodexLimit"/> on every call, so a long-lived
+    /// instance (an <see cref="AcquireAsync"/> wait loop, or one explicitly passed between
+    /// callers) picks up a changed adoption without a restart. A directly constructed instance
+    /// (tests) keeps the fixed value it was given.
+    /// </summary>
+    private Func<int> _resolveCodexLimit = () => codexLimit;
 
     public DateTime UtcNow => _clock.GetUtcNow().UtcDateTime;
 
@@ -21,28 +30,120 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
 
     public const string CodexLimitSetting = "RUNNER_CODEX_RUNS_PER_SIGN_IN";
 
-    private const int MaximumCodexLimit = 6;
+    /// <summary>AGT-5789: the recommendation applied when Studio and the host variable both make no choice.</summary>
+    public const int RecommendedCodexRunsPerSignIn = 3;
+
+    public const int MaximumCodexLimit = 6;
+
+    /// <summary>
+    /// AGT-5789: the file inside the sign-in pool a runner writes the value Studio adopted into, so
+    /// every process that shares the pool (including one already running) reads the same limit on its
+    /// next admission decision without a restart. Its absence means "no choice": fall back to
+    /// <see cref="CodexLimitSetting"/>, then to <see cref="RecommendedCodexRunsPerSignIn"/>.
+    /// </summary>
+    public const string AdoptedRunsPerSignInFile = ".studio-adopted-codex-runs-per-sign-in";
+
+    private static readonly ConcurrentDictionary<string, bool> _reportedAdoptionFileFailures = new();
 
     /// <summary>Lets a test observe or interrupt a replacement before its rename.</summary>
     internal Action? BeforeCredentialPublishForTests { get; init; }
 
     public static int ParseCodexLimit(string? value)
     {
-        if (value is null) return 3;
+        if (value is null) return RecommendedCodexRunsPerSignIn;
         if (int.TryParse(value, out var limit) && limit is >= 1 and <= MaximumCodexLimit) return limit;
         throw new ArgumentException("Expected an integer from 1 to 6.", CodexLimitSetting);
+    }
+
+    /// <summary>The CODEX_HOME this host resolves to; shared by <see cref="ForHost"/> and the
+    /// runner's adoption writer so both agree on where the sign-in pool lives.</summary>
+    public static string ResolveCodexHome(string? userHome = null)
+    {
+        var home = userHome ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return (userHome is null ? Environment.GetEnvironmentVariable("CODEX_HOME") : null) ?? Path.Combine(home, ".codex");
     }
 
     public static ProviderProcessAdmission ForHost(string? userHome = null, Action<string>? log = null)
     {
         var home = userHome ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return new(
-            (userHome is null ? Environment.GetEnvironmentVariable("CODEX_HOME") : null) ?? Path.Combine(home, ".codex"),
+        var codexHome = ResolveCodexHome(userHome);
+        var resolvedLog = log ?? Console.Error.WriteLine;
+        var envValue = Environment.GetEnvironmentVariable(CodexLimitSetting);
+        var admission = new ProviderProcessAdmission(
+            codexHome,
             (userHome is null ? Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") : null) ?? Path.Combine(home, ".claude"),
-            codexLimit: ParseCodexLimit(Environment.GetEnvironmentVariable(CodexLimitSetting)), log: log);
+            log: log)
+        {
+            // Every admission decision re-reads the pool file through this closure (not a value
+            // captured once here), so an instance kept alive across polls - an AcquireAsync wait
+            // loop, or one explicitly passed between callers - still sees a lowered limit.
+            _resolveCodexLimit = () => ResolveCodexLimit(codexHome, envValue, resolvedLog),
+        };
+        return admission;
     }
 
-    private string PoolDirectory => codexHome.TrimEnd(Path.DirectorySeparatorChar) + "-sign-ins";
+    /// <summary>
+    /// The limit this host admits with now: the value Studio last adopted into the pool, else the
+    /// host's own <see cref="CodexLimitSetting"/>, else the recommendation. Re-read on every call so an
+    /// already-running process picks up a changed adoption without a restart.
+    /// </summary>
+    private static int ResolveCodexLimit(string codexHome, string? envValue, Action<string> log)
+    {
+        var path = AdoptedRunsPerSignInPath(codexHome);
+        try
+        {
+            if (File.Exists(path))
+            {
+                var text = File.ReadAllText(path).Trim();
+                if (int.TryParse(text, out var adopted) && adopted is >= 1 and <= MaximumCodexLimit)
+                    return adopted;
+                if (_reportedAdoptionFileFailures.TryAdd(path, true))
+                    log($"Codex runs-per-sign-in: the adopted value file is invalid ({AdoptedRunsPerSignInFile}); falling back.");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (_reportedAdoptionFileFailures.TryAdd(path, true))
+                log($"Codex runs-per-sign-in: the adopted value file could not be read ({ex.GetType().Name}); falling back.");
+        }
+        return ParseCodexLimit(envValue);
+    }
+
+    private static string PoolDirectoryFor(string codexHome) => codexHome.TrimEnd(Path.DirectorySeparatorChar) + "-sign-ins";
+
+    public static string AdoptedRunsPerSignInPath(string codexHome) => Path.Combine(PoolDirectoryFor(codexHome), AdoptedRunsPerSignInFile);
+
+    /// <summary>
+    /// Compare each authoritative poll with the shared file. Another service can receive a late
+    /// answer and replace it between polls. A null limit clears the choice for the whole pool.
+    /// </summary>
+    public static bool WriteAdoptedRunsPerSignIn(string codexHome, int? limit)
+    {
+        var path = AdoptedRunsPerSignInPath(codexHome);
+        try
+        {
+            if (limit is null)
+            {
+                if (!File.Exists(path)) return !Directory.Exists(path);
+                File.Delete(path);
+                return true;
+            }
+            if (File.Exists(path) && int.TryParse(File.ReadAllText(path), out var current) && current == limit)
+                return true;
+            CreatePrivateDirectory(PoolDirectoryFor(codexHome));
+            var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temporary, limit.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                File.Move(temporary, path, overwrite: true);
+            }
+            finally { File.Delete(temporary); }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        return true;
+    }
+
+    private string PoolDirectory => PoolDirectoryFor(codexHome);
 
     public string EntryOne => Directory.Exists(Path.Combine(PoolDirectory, "1"))
         ? Path.Combine(PoolDirectory, "1") : codexHome;
@@ -112,7 +213,9 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
         var handles = new List<FileStream>();
         try
         {
-            for (var index = 0; index < codexLimit; index++)
+            // Creation and renewal reserve every one of the six places, independent of the current
+            // limit, so a place a run still holds above a lowered limit refuses the renewal too.
+            for (var index = 0; index < MaximumCodexLimit; index++)
             {
                 var handle = TryPlace(home, index);
                 if (handle is null) return null;
@@ -122,7 +225,7 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
         }
         finally
         {
-            if (handles.Count != codexLimit)
+            if (handles.Count != MaximumCodexLimit)
                 foreach (var handle in handles) handle.Dispose();
         }
     }
@@ -193,10 +296,12 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
     private static FileStream? TryPlace(string home, int index)
         => TryLock(Path.Combine(home, index == 0 ? ".studio-heavy.lock" : $".studio-heavy-{index + 1}.lock"));
 
+    // Always counts over every one of the six places, independent of the current limit: a limit
+    // that fell leaves runs still holding places at or above it, and those must still be counted.
     private int CountUsed(string home)
     {
         if (!Directory.Exists(home)) return 0;
-        return Enumerable.Range(0, codexLimit).Count(index =>
+        return Enumerable.Range(0, MaximumCodexLimit).Count(index =>
         {
             using var available = TryPlace(home, index);
             return available is null;
@@ -205,18 +310,29 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
 
     public IReadOnlyList<CodexSignInState> CodexInventory()
         => CodexHomes().Select(entry => new CodexSignInState(entry.Id, IsSignedIn(entry.Home),
-            CountUsed(entry.Home), codexLimit)).ToArray();
+            CountUsed(entry.Home), _resolveCodexLimit())).ToArray();
 
     public ProviderProcessLease? TryCodexProbe(int id)
     {
         var home = CodexHomes().FirstOrDefault(entry => entry.Id == id).Home;
-        return home is null || !File.Exists(Path.Combine(home, "auth.json")) ? null : TryOnePlace(home, id);
+        if (home is null || !File.Exists(Path.Combine(home, "auth.json"))) return null;
+        CreatePrivateDirectory(PoolDirectory);
+        // Same admission lock as TryCodex, so a probe and a claim (or two probes) never both
+        // read CountUsed below the limit and then lock different low places, overshooting it.
+        using var gate = TryLock(Path.Combine(PoolDirectory, ".admission.lock"));
+        return gate is null ? null : TryOnePlace(home, id);
     }
 
     private ProviderProcessLease? TryOnePlace(string home, int id)
     {
         SeparateCodexCredential(id, home);
-        for (var index = 0; index < codexLimit; index++)
+        // A new run starts only while fewer places (over all six) are in use than the limit
+        // allows. Since fewer than limit places are held in total, one of the low-indexed
+        // places below limit must be free (pigeonhole), so the loop below always finds one.
+        // Callers hold the admission lock, so this check-then-act is not racing another caller.
+        var limit = _resolveCodexLimit();
+        if (CountUsed(home) >= limit) return null;
+        for (var index = 0; index < limit; index++)
         {
             var handle = TryPlace(home, index);
             if (handle is not null) return new(home, handle, codexId: id);
@@ -229,44 +345,82 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
     /// </param>
     public async Task<ProviderProcessLease> AcquireAsync(string provider, bool heavy,
         Action<string>? waiting, CancellationToken cancellationToken,
-        Func<string, CancellationToken, Task>? renewWait = null, TimeSpan? maximumWait = null)
+        Func<string, CancellationToken, Task>? renewWait = null, TimeSpan? maximumWait = null,
+        bool reviewAspect = false)
     {
         if (provider == "codex" && !heavy) return new(EntryOne, null);
         if (provider is not ("codex" or "claude")) return new(null, null);
-        string? reported = null;
-        var nextRenewal = DateTimeOffset.MinValue;
-        var started = _clock.GetTimestamp();
+        FileStream? priority = null;
+        try
+        {
+            string? reported = null;
+            var nextRenewal = DateTimeOffset.MinValue;
+            var started = _clock.GetTimestamp();
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (provider == "codex" && reviewAspect && priority is null)
+                    priority = await RegisterReviewAsync(cancellationToken);
+                var lease = provider == "codex" ? TryCodex(reviewAspect) : TryClaude(heavy);
+                if (lease is not null) return lease;
+                var reason = provider == "codex"
+                    ? CodexHomes().Any(entry => IsSignedIn(entry.Home)) ? CodexBusy : "codex-sign-in-required"
+                    : heavy ? ClaudeBusy : "claude-chat-cap";
+                if (reason != reported)
+                {
+                    waiting?.Invoke(reason);
+                    reported = reason;
+                    nextRenewal = DateTimeOffset.MinValue;
+                }
+                if (maximumWait is { } limit && _clock.GetElapsedTime(started) >= limit)
+                    throw new ProviderProcessWaitExpiredException(reason, limit);
+                if (renewWait is not null && _clock.GetUtcNow() >= nextRenewal)
+                {
+                    await renewWait(reason, cancellationToken);
+                    nextRenewal = _clock.GetUtcNow().AddSeconds(5);
+                }
+                await Task.Delay(TimeSpan.FromMilliseconds(250), _clock, cancellationToken);
+            }
+        }
+        finally { priority?.Dispose(); }
+    }
+
+    private string AdmissionPath => Path.Combine(PoolDirectory, ".admission.lock");
+    private string ReviewWaitPath => Path.Combine(PoolDirectory, ".review-wait.lock");
+
+    // Publish priority before competing for admission, even when another worker
+    // holds the gate. Multiple reviews can hold this handle until they get a place.
+    private async Task<FileStream> RegisterReviewAsync(CancellationToken cancellationToken)
+    {
+        CreatePrivateDirectory(PoolDirectory);
+        if (new FileInfo(ReviewWaitPath).LinkTarget is not null)
+            throw new IOException("Provider process reservation file is linked.");
         while (true)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var lease = provider == "codex" ? TryCodex() : TryClaude(heavy);
-            if (lease is not null) return lease;
-            var reason = provider == "codex"
-                ? CodexHomes().Any(entry => IsSignedIn(entry.Home)) ? CodexBusy : "codex-sign-in-required"
-                : heavy ? ClaudeBusy : "claude-chat-cap";
-            if (reason != reported)
+            using var gate = TryLock(AdmissionPath);
+            try
             {
-                waiting?.Invoke(reason);
-                reported = reason;
-                nextRenewal = DateTimeOffset.MinValue;
+                return File.Open(ReviewWaitPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
             }
-            if (maximumWait is { } limit && _clock.GetElapsedTime(started) >= limit)
-                throw new ProviderProcessWaitExpiredException(reason, limit);
-            if (renewWait is not null && _clock.GetUtcNow() >= nextRenewal)
+            catch (IOException) when (gate is null)
             {
-                await renewWait(reason, cancellationToken);
-                nextRenewal = _clock.GetUtcNow().AddSeconds(5);
+                // A card can briefly hold the exclusive check under the gate.
+                await Task.Delay(TimeSpan.FromMilliseconds(10), cancellationToken);
             }
-            await Task.Delay(TimeSpan.FromMilliseconds(250), _clock, cancellationToken);
         }
     }
 
-    private ProviderProcessLease? TryCodex()
+    private ProviderProcessLease? TryCodex(bool reviewAspect)
     {
         if (!Directory.Exists(codexHome) && !Directory.Exists(PoolDirectory)) return null;
         CreatePrivateDirectory(PoolDirectory);
-        using var gate = TryLock(Path.Combine(PoolDirectory, ".admission.lock"));
+        using var gate = TryLock(AdmissionPath);
         if (gate is null) return null;
+        if (!reviewAspect && File.Exists(ReviewWaitPath))
+        {
+            using var turn = TryLock(ReviewWaitPath);
+            if (turn is null) return null;
+        }
         // CodexHomes is ordered by entry number. Stable sorting breaks ties in that order.
         foreach (var (id, home) in CodexHomes().Where(entry => IsSignedIn(entry.Home))
                      .OrderBy(entry => CountUsed(entry.Home)))
@@ -405,7 +559,9 @@ public sealed class ProviderProcessWaitExpiredException(string reason, TimeSpan 
 
 public sealed record CodexSignInState(int Id, bool SignedIn, int PlacesInUse, int PlaceLimit)
 {
-    public bool Full => PlacesInUse == PlaceLimit;
+    // AGT-5789: a limit lowered on this host can leave more places in use than the new limit
+    // allows for a while. That state is still reported busy, never as an invalid negative free count.
+    public bool Full => PlacesInUse >= PlaceLimit;
 }
 
 public sealed class ProviderProcessLease(string? sourceHome, FileStream? handle, string? promotionPath = null,

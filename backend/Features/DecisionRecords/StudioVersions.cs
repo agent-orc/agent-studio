@@ -16,6 +16,8 @@ public static class StudioVersionKinds
     public const string Goal = "goal";
     public const string Prompt = "prompt";
     public const string Skill = "skill";
+    /// <summary>AGT-5768: the per-candidate receipt of a team member session's session-kind skill selection.</summary>
+    public const string SkillSession = "skill-session";
     public const string AgentDoc = "agent-doc";
     public const string Charter = "charter";
     public const string Document = "document";
@@ -23,7 +25,7 @@ public static class StudioVersionKinds
     public const string Platform = "platform";
 
     public static readonly IReadOnlyList<string> All =
-        [Team, TeamMember, OwnerPreference, Rule, AgentRole, Goal, Prompt, Skill, AgentDoc, Charter, Document, Model, Platform];
+        [Team, TeamMember, OwnerPreference, Rule, AgentRole, Goal, Prompt, Skill, SkillSession, AgentDoc, Charter, Document, Model, Platform];
 
     /// <summary>Model and platform show their recorded identifier; their content is never kept.</summary>
     public static bool HasContent(string kind) => kind is not (Model or Platform);

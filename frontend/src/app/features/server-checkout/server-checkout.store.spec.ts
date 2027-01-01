@@ -108,6 +108,39 @@ describe('ServerCheckoutStore (AGT-3809)', () => {
     vi.advanceTimersByTime(5_000);
   });
 
+  it('checks a lost start response without posting twice and follows the accepted job', () => {
+    const url = '/api/projects/PROJ-2/server-checkout';
+    store.start('PROJ-2');
+    store.start('PROJ-2');
+    const start = http.expectOne(url);
+    expect(start.request.method).toBe('POST');
+    start.error(new ProgressEvent('error'));
+    vi.advanceTimersByTime(1_000);
+    const read = http.expectOne(url);
+    expect(read.request.method).toBe('GET');
+    read.flush({ projectId: 'PROJ-2', state: 'running', step: 'checkout' });
+    store.start('PROJ-2');
+    expect(store.statusFor('PROJ-2')?.step).toBe('checkout');
+    tasks.getRegistryWorkspaces.mockReturnValue(of(workspace([urlProject({ repositoryPath: '/srv/library' })])));
+    vi.advanceTimersByTime(1_000);
+    http.expectOne(url).flush({ projectId: 'PROJ-2', state: 'ready', repositoryPath: '/srv/library' });
+    expect(lookup.allProjects()[0].repositoryPath).toBe('/srv/library');
+    vi.advanceTimersByTime(5_000);
+  });
+
+  it('permits a manual retry if the lost start cannot be verified', () => {
+    const url = '/api/projects/PROJ-2/server-checkout';
+    store.start('PROJ-2');
+    http.expectOne(url).error(new ProgressEvent('error'));
+    http.expectOne(url).error(new ProgressEvent('error'));
+    expect(store.viewFor(lookup.allProjects()[0])?.canStart).toBe(true);
+    vi.advanceTimersByTime(5_000);
+    http.expectNone(url);
+    store.start('PROJ-2');
+    http.expectOne(url).flush({ projectId: 'PROJ-2', state: 'running', step: 'clone' });
+    expect(store.statusFor('PROJ-2')?.state).toBe('running');
+  });
+
   it('turns a refused start into a retryable failure with the backend reason', () => {
     store.start('PROJ-2');
     http.expectOne('/api/projects/PROJ-2/server-checkout')

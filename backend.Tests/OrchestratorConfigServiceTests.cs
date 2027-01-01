@@ -122,6 +122,76 @@ public class OrchestratorConfigServiceTests : IDisposable
     }
 
     [Fact]
+    public void ApplyOverrides_UpdatesExistingKeysWithDifferentCasingAcrossRestart()
+    {
+        const string key = "Supervisor:MetaCycleEnabled";
+        var path = Path.Combine(_contentRoot, "appsettings.Local.json");
+        File.WriteAllText(path, """{"supervisor":{"metacycleenabled":true,"Other":42}}""");
+        var config = new ConfigurationBuilder().AddJsonFile(path).Build();
+        var service = new OrchestratorConfigService(config, new TestHostEnvironment(_contentRoot),
+            NullLogger<OrchestratorConfigService>.Instance);
+
+        service.ApplyOverrides(new Dictionary<string, JsonElement> { [key] = ParseElem("false") });
+
+        Assert.False(config.GetValue<bool>(key));
+        var restarted = new ConfigurationBuilder().AddJsonFile(path).Build();
+        Assert.Equal(false, restarted.GetValue<bool?>(key));
+        Assert.Equal(42, restarted.GetValue<int>("Supervisor:Other"));
+    }
+
+    [Fact]
+    public void ApplyOverrides_UpdatesDistinctPathsInSectionsDifferingOnlyByCase()
+    {
+        const string meta = "Supervisor:MetaCycleEnabled";
+        const string limit = "Orchestrator:SessionTurns:ActiveLimit";
+        var service = Build(localFileContent: """
+            {
+              "Supervisor": { "HardCheckEnabled": false },
+              "supervisor": { "metacycleenabled": true },
+              "Orchestrator": {
+                "SessionTurns": { "Other": 42 },
+                "sessionturns": { "activeLimit": 7 }
+              }
+            }
+            """);
+
+        var before = service.GetSnapshot().Options;
+        var after = service.ApplyOverrides(new Dictionary<string, JsonElement>
+        {
+            [meta] = ParseElem("false"),
+            [limit] = ParseElem("8"),
+            ["Supervisor:SoftReasoningEnabled"] = ParseElem("true")
+        });
+
+        Assert.Equal(true, before.Single(o => o.Key == meta).CurrentValue);
+        Assert.Equal(7, before.Single(o => o.Key == limit).CurrentValue);
+        Assert.Equal(false, after.Options.Single(o => o.Key == meta).CurrentValue);
+        Assert.Equal(8, after.Options.Single(o => o.Key == limit).CurrentValue);
+        var restarted = new ConfigurationBuilder().AddJsonFile(service.OverrideFilePath).Build();
+        Assert.Equal(false, restarted.GetValue<bool?>(meta));
+        Assert.Equal(8, restarted.GetValue<int>(limit));
+        Assert.Equal(false, restarted.GetValue<bool?>("Supervisor:HardCheckEnabled"));
+        Assert.True(restarted.GetValue<bool>("Supervisor:SoftReasoningEnabled"));
+        Assert.Equal(42, restarted.GetValue<int>("Orchestrator:SessionTurns:Other"));
+    }
+
+    [Theory]
+    [InlineData("1.5")]
+    [InlineData("2147483648")]
+    public void ApplyOverrides_RejectsInvalidIntegersBeforeWriting(string number)
+    {
+        var service = Build();
+        var values = new Dictionary<string, JsonElement>
+        {
+            ["Supervisor:MetaCycleEnabled"] = ParseElem("true"),
+            ["Supervisor:AutoInterventionRateLimit"] = ParseElem(number)
+        };
+
+        Assert.Throws<ArgumentException>(() => service.ApplyOverrides(values));
+        Assert.False(File.Exists(service.OverrideFilePath));
+    }
+
+    [Fact]
     public void ApplyOverrides_RejectsUnknownKey()
     {
         var svc = Build();

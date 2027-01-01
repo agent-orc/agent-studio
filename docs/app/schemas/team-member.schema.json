@@ -96,7 +96,7 @@
           "dispatch.dependency.remove", "dispatch.exclusive.set", "dispatch.recut.propose",
           "dispatch.recut.apply", "dispatch.shadow.record",
           "steering.evidence.read", "steering.finding.publish", "steering.card.create", "steering.card.steer",
-          "stage.deploy", "deploy.record",
+          "stage.deploy", "deploy.record", "tool-use.read",
           "routing.distribution.apply", "routing.distribution.escalate"
         ]
       }
@@ -214,12 +214,12 @@
       }
     },
     "floors": {
-      "description": "Fact rules that set a minimum importance: '<fact>[<op><threshold>]:<floor>'. Only a catalogue revision changes them.",
+      "description": "Fact rules that set a minimum importance: '<fact>[<op><threshold>]:<floor>'. Thresholds can use hours, days, minutes or a percentage. Only a catalogue revision changes them.",
       "type": "array",
       "uniqueItems": true,
       "items": {
         "type": "string",
-        "pattern": "^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)*([<>]=?[0-9]+[hdm]?)?:(100|[1-9]?[0-9])$"
+        "pattern": "^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)*([<>]=?[0-9]+[hdm%]?)?:(100|[1-9]?[0-9])$"
       }
     }
   },
@@ -283,7 +283,7 @@
       "additionalProperties": false,
       "required": ["tokensPerWeek", "sessionsPerWeek", "proposalsPerWeek", "draftCardsPerWeek", "minutesPerSession"],
       "properties": {
-        "tokensPerWeek": { "type": "integer", "minimum": 0, "maximum": 1200000 },
+        "tokensPerWeek": { "type": "integer", "minimum": 0, "maximum": 5000000 },
         "sessionsPerWeek": { "type": "integer", "minimum": 0, "maximum": 50 },
         "investigationsPerWeek": { "type": "integer", "minimum": 0, "maximum": 1 },
         "proposalsPerWeek": { "type": "integer", "minimum": 0, "maximum": 20 },

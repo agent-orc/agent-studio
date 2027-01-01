@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { firstValueFrom, switchMap, takeWhile, timer, last } from 'rxjs';
+import { exhaustMap, firstValueFrom, last, takeWhile, timer } from 'rxjs';
 import type { BatchMoveJobResponse, TaskInfo } from '../../../models/task.model';
 import { TaskState } from '../../../models/task.model';
 import { TaskService } from '../../../services/task.service';
@@ -40,7 +40,9 @@ export class AcceptanceReadinessStore {
   private readonly tasks = inject(TaskService);
 
   private readonly items = signal<ReadonlyMap<string, AcceptanceReadinessItem>>(new Map());
-  private readonly checking = new Set<string>();
+  private readonly checking = new Map<string, { asked: number; request: Promise<void> }>();
+  private latestLaneRequest = 0;
+  private latestLaneAnswer = 0;
   /**
    * F2: a client sequence for ordering a recorded Accept refusal against
    * later checks and owner steps. `answeredAt` holds, per card, the sequence
@@ -107,35 +109,58 @@ export class AcceptanceReadinessStore {
   /** Runs the completion checks for the lane's cards without moving any of them. */
   async refresh(jobs: readonly TaskInfo[]): Promise<void> {
     const cards = jobs.filter(job => job.state === TaskState.HumanReview);
+    const asked = ++this.sequenceNo;
+    this.latestLaneRequest = asked;
+    this.error.set(null);
+    this.loading.set(cards.length > 0);
     if (cards.length === 0) {
+      this.recordLaneAnswer(asked);
       this.items.set(new Map());
       this.checkedAt.set(new Date().toISOString());
       return;
     }
-    this.loading.set(true);
-    this.error.set(null);
-    const asked = ++this.sequenceNo;
     try {
       const report = await firstValueFrom(this.http.post<AcceptanceReadinessReport>(
         '/api/tasks/acceptance-readiness',
         { items: cards.map(job => ({ jobId: job.id, watchPath: job.watchPath })) },
       ));
-      this.items.set(new Map(report.items.map(item => [item.taskKey || item.jobId, item])));
-      this.answeredAt.update(current => {
-        const next = new Map(current);
-        for (const item of report.items) next.set(item.taskKey || item.jobId, asked);
-        return next;
-      });
+      if (asked !== this.latestLaneRequest) return;
+      const items = new Map(report.items.map(item => [item.taskKey || item.jobId, item]));
+      const answeredAt = new Map(this.answeredAt());
+      const current = this.items();
+      // A newer detail check may have replaced or cleared a card while the lane was loading.
+      for (const [key, at] of answeredAt) {
+        if (at <= asked) continue;
+        const answer = current.get(key);
+        if (answer) items.set(key, answer);
+        else items.delete(key);
+      }
+      for (const key of items.keys()) {
+        if ((answeredAt.get(key) ?? 0) < asked) answeredAt.set(key, asked);
+      }
+      this.recordLaneAnswer(asked);
+      this.items.set(items);
+      this.answeredAt.set(answeredAt);
       this.checkedAt.set(report.checkedAtUtc);
     } catch (err) {
-      this.error.set(errorMessage(err, 'The acceptance checks could not run.'));
+      if (asked === this.latestLaneRequest) this.error.set(errorMessage(err, 'The acceptance checks could not run.'));
     } finally {
-      this.loading.set(false);
+      if (asked === this.latestLaneRequest) this.loading.set(false);
     }
   }
 
   /** Card keys and activity stamps {@link ensure} already asked for. */
   private readonly asked = new Map<string, string>();
+
+  private recordLaneAnswer(asked: number): void {
+    this.latestLaneAnswer = asked;
+    // Checks whose answers readCard will discard cannot serve a reopened card.
+    for (const [key, pending] of this.checking) {
+      if (pending.asked >= asked) continue;
+      this.checking.delete(key);
+      this.asked.delete(key);
+    }
+  }
 
   /**
    * F12: the open card's readiness when no lane check covered it yet, so its
@@ -160,16 +185,26 @@ export class AcceptanceReadinessStore {
    * you) reads the same readiness the lane shows. Concurrent checks of a
    * card coalesce.
    */
-  async checkCard(job: Pick<TaskInfo, 'id' | 'taskKey' | 'watchPath' | 'state'>): Promise<void> {
+  checkCard(job: Pick<TaskInfo, 'id' | 'taskKey' | 'watchPath' | 'state'>): Promise<void> {
+    if (job.state !== TaskState.HumanReview) return Promise.resolve();
     const key = readinessKey(job);
-    if (job.state !== TaskState.HumanReview || this.checking.has(key)) return;
-    this.checking.add(key);
+    const pending = this.checking.get(key);
+    if (pending) return pending.request;
     const asked = ++this.sequenceNo;
+    const request = this.readCard(job, key, asked).finally(() => {
+      if (this.checking.get(key)?.request === request) this.checking.delete(key);
+    });
+    this.checking.set(key, { asked, request });
+    return request;
+  }
+
+  private async readCard(job: Pick<TaskInfo, 'id' | 'taskKey' | 'watchPath'>, key: string, asked: number): Promise<void> {
     try {
       const report = await firstValueFrom(this.http.post<AcceptanceReadinessReport>(
         '/api/tasks/acceptance-readiness',
         { items: [{ jobId: job.id, watchPath: job.watchPath }] },
       ));
+      if (asked < this.latestLaneAnswer) return;
       const item = Array.isArray(report?.items)
         ? report.items.find(entry => entry.taskKey === job.taskKey || entry.jobId === job.id)
         : undefined;
@@ -179,11 +214,9 @@ export class AcceptanceReadinessStore {
         else next.delete(key);
         return next;
       });
-      if (item) this.answeredAt.update(current => new Map(current).set(key, asked));
+      this.answeredAt.update(current => new Map(current).set(key, asked));
     } catch {
       // The board check and the server refusal still name the reason.
-    } finally {
-      this.checking.delete(key);
     }
   }
 
@@ -202,7 +235,7 @@ export class AcceptanceReadinessStore {
         jobId: job.id, watchPath: job.watchPath, targetState: TaskState.Completed,
       }))));
       const done = await firstValueFrom(timer(0, BATCH_POLL_MS).pipe(
-        switchMap(() => this.tasks.getBatchMove(queued.id)),
+        exhaustMap(() => this.tasks.getBatchMove(queued.id)),
         takeWhile(job => job.status !== 'completed' && job.status !== 'failed', true),
         last(),
       ));
@@ -242,12 +275,12 @@ export class AcceptanceReadinessStore {
         draft.job.id, prompt.trim(), draft.job.watchPath,
         undefined, undefined, undefined, undefined, undefined, 'Close the gap that refused the acceptance of this card.', baseRef.trim() || undefined,
       ));
-      this.roundDraft.set(null);
+      if (this.roundDraft() === draft) this.closeRound();
       this.markAddressed(draft.job);
       this.tasks.refresh(true);
       return true;
     } catch (err) {
-      this.roundError.set(errorMessage(err, 'The round could not be sent.'));
+      if (this.roundDraft() === draft) this.roundError.set(errorMessage(err, 'The round could not be sent.'));
       return false;
     } finally {
       this.sendingRound.set(false);

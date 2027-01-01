@@ -322,6 +322,10 @@ public sealed partial class RemoteRunnerEndToEndTests
             .Split('\n')
             .First(line => line.StartsWith("- Reason: ", StringComparison.Ordinal));
         Assert.Contains("ReviewInfra/ShaMismatch", reason);
+        Assert.Contains("ReviewInfra/SnapshotUnavailable", reason, StringComparison.Ordinal);
+        Assert.True(reason.IndexOf("ReviewInfra/SnapshotUnavailable", StringComparison.Ordinal)
+            < reason.IndexOf("ReviewInfra/ShaMismatch", StringComparison.Ordinal));
+        Assert.Contains(snapshotFailures[0], reason);
         Assert.Contains("Divergent chain", reason);
     }
 

@@ -13,6 +13,23 @@ namespace AgentStudio.Tests;
 /// </summary>
 public class PipelineConfigAndCostTests
 {
+    [Fact]
+    public void ProjectPipelineOrder_MissingOrDamagedOrder_PreservesAllCurrentSteps()
+    {
+        var pipeline = PipelineCatalogue.Standard;
+        Assert.Same(pipeline, ProjectPipelineOrder.Apply(pipeline, null));
+        var settings = new ProjectSettings
+        {
+            PipelineStepOrder = [null!, " ", "post-retired", PipelineCatalogue.LintScssStepId,
+                PipelineCatalogue.LintScssStepId.ToUpperInvariant()],
+        };
+
+        var ordered = ProjectPipelineOrder.Apply(pipeline, settings);
+        Assert.Equal(PipelineCatalogue.LintScssStepId, ordered.Post[0].Id);
+        Assert.Equal(pipeline.AllSteps.Select(step => step.Id).Order(), ordered.AllSteps.Select(step => step.Id).Order());
+        Assert.Same(pipeline.Core, ordered.Core);
+    }
+
     private static ProjectSettings SettingsWith(params (string StepId, PipelineStepSetting Setting)[] steps)
     {
         var map = new Dictionary<string, PipelineStepSetting>(StringComparer.OrdinalIgnoreCase);

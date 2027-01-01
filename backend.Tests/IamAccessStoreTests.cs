@@ -351,6 +351,24 @@ public sealed class IamAccessStoreTests : IDisposable
     }
 
     [Fact]
+    public void Disabled_users_lose_direct_and_group_permissions_until_reenabled()
+    {
+        var (store, owner) = Bootstrapped();
+        var user = store.CreateUser(new CreateUserRequest("team.member", "Member", StudioRoles.Viewer, ["alpha"], Password)).User;
+        var group = store.CreateGroup(new CreateGroupRequest("Developers", null, [user.Id]), owner);
+        store.AddBinding(new IamBindingRequest(IamPrincipalKind.Group, group.Id, IamRoles.Developer, IamScope.ForProject("beta")), owner);
+
+        store.UpdateUser(user.Id, new UpdateUserRequest(null, null, null, true), owner);
+
+        Assert.False(store.CheckPermission(IamPrincipalKind.User, user.Id, IamPermissions.ProjectRead, PermissionTarget.ForProject("alpha")).Allowed);
+        Assert.False(store.AuthorizeUser(user.Id, IamPermissions.ProjectCardsWrite, PermissionTarget.ForProject("beta")).Allowed);
+
+        store.UpdateUser(user.Id, new UpdateUserRequest(null, null, null, false), owner);
+        Assert.True(store.AuthorizeUser(user.Id, IamPermissions.ProjectRead, PermissionTarget.ForProject("alpha")).Allowed);
+        Assert.True(store.AuthorizeUser(user.Id, IamPermissions.ProjectCardsWrite, PermissionTarget.ForProject("beta")).Allowed);
+    }
+
+    [Fact]
     public void Disabled_service_accounts_are_reported_as_denied()
     {
         var (store, owner) = Bootstrapped();

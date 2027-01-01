@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "review-lead",
-  "revision": "2026.12.2",
+  "revision": "2026.12.3",
   "places": ["workspace", "project"],
   "title": "Review",
   "aspect": "quality",
@@ -41,7 +41,7 @@
   },
   "triggers": [],
   "budget": {
-    "tokensPerWeek": 60000,
+    "tokensPerWeek": 300000,
     "sessionsPerWeek": 3,
     "proposalsPerWeek": 0,
     "draftCardsPerWeek": 0,

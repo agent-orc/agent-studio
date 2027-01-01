@@ -6,6 +6,16 @@ public sealed partial class GitWorkspace
 
     private async Task<string> PrepareAsync(CancellationToken ct, bool replaceRetained)
     {
+        if (string.IsNullOrWhiteSpace(_gitRemote))
+            throw MissingRepositoryUrl();
+        ct.ThrowIfCancellationRequested();
+        // A live checkout has the same marker as an interrupted one. Exclude a
+        // second preparer before it can reap the first one's Git processes.
+        // Only the open handle owns the lock, so a crash permits immediate retry.
+        Directory.CreateDirectory(Path.GetDirectoryName(WorktreeLeasePath)!);
+        using var preparation = new FileStream(WorktreeLeasePath + ".prepare.lock",
+            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+
         // Both removals run without the repository gate, because a slow deletion
         // would use up the gate wait of other cards.
         if (IncompleteCreation() is { } earlier)
@@ -45,7 +55,6 @@ public sealed partial class GitWorkspace
         // From the marker on, a failure deletes the folder. It must not exist yet.
         if (Directory.Exists(RepoPath))
             throw new InvalidOperationException($"The worktree folder '{RepoPath}' still exists; it was not replaced.");
-        Directory.CreateDirectory(Path.GetDirectoryName(WorktreeLeasePath)!);
         File.Delete(WorktreeLeasePath);
         new WorktreeCreateMarker(_taskKey, _projectId, _sourceRunAttemptId, RepoPath, DateTimeOffset.UtcNow)
             .Write(WorktreeLeasePath);

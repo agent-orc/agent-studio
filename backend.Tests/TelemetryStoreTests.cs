@@ -263,10 +263,12 @@ public sealed class TelemetryStoreTests : IDisposable
         store.Write(_stage, [Counter(105, t0 + 60 * Second, start)], [], _clock.GetUtcNow());
         store = Store();
         store.Write(_stage, [Counter(108, t0 + 120 * Second, start)], [], _clock.GetUtcNow());
-        store.Write(_stage, [Counter(2, t0 + 180 * Second, t0 + 150 * Second)], [], _clock.GetUtcNow());
+        var restart = t0 + 150 * Second;
+        store.Write(_stage, [Counter(0, t0 + 180 * Second, restart)], [], _clock.GetUtcNow());
+        store.Write(_stage, [Counter(2, t0 + 240 * Second, restart)], [], _clock.GetUtcNow());
         _clock.Advance(TimeSpan.FromMinutes(5));
 
-        Assert.Equal([5d, 3d, 2d], Assert.Single(Query(store, "requests", 60, MetricAggregation.Sum).Series)
+        Assert.Equal([5d, 3d, 0d, 2d], Assert.Single(Query(store, "requests", 60, MetricAggregation.Sum).Series)
             .Points.Select(point => point.Value));
     }
 
@@ -363,6 +365,74 @@ public sealed class TelemetryStoreTests : IDisposable
 
         var averages = Query(store, "latency", step: 60);
         Assert.Equal([(60L, 10d, 4d), (120L, 15d, 2d)], Points(averages));
+    }
+
+    [Theory]
+    [InlineData(14, 60, true)]
+    [InlineData(14, 60, false)]
+    [InlineData(90, 3600, true)]
+    [InlineData(90, 3600, false)]
+    public void Retention_keeps_the_first_in_window_sample_in_a_partial_bucket(int days, int step, bool delayed)
+    {
+        var store = Store();
+        var cutoff = new DateTimeOffset(2027, 1, 1, 5, 29, 30, TimeSpan.FromHours(5.5));
+        var now = cutoff.AddDays(days);
+        var sample = Gauge("cpu", 7, Nanos(cutoff.AddSeconds(5)));
+        store.Write(_stage, [sample], [], delayed ? now : cutoff.AddMinutes(1));
+        store.EnforceRetention(_stage, now);
+
+        var plan = MetricBucketPolicy.Plan(now, cutoff, cutoff.AddMinutes(1), step, new(), out _)!;
+        var query = new MetricQuery("cpu", new Dictionary<string, string>(), plan, MetricAggregation.Avg, 1);
+        Assert.Equal(7, Assert.Single(Assert.Single(store.QueryMetrics(_stage, query).Series).Points).Value);
+
+        store.EnforceRetention(_stage, now.AddSeconds(6));
+        Assert.Empty(store.QueryMetrics(_stage, query).Series.SelectMany(series => series.Points));
+    }
+
+    [Fact]
+    public void A_quiet_series_cannot_hide_a_reporting_series_after_hours_offline()
+    {
+        var store = Store();
+        var now = _clock.GetUtcNow();
+        store.Write(_stage, [Gauge("cpu", 1, Nanos(now), ("host", "old"))], [], now);
+        _clock.Advance(TimeSpan.FromHours(8));
+        var resumed = _clock.GetUtcNow();
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        var query = new MetricQuery("cpu", new Dictionary<string, string>(), PlanFor(60), MetricAggregation.Avg, 1);
+        Assert.Empty(Assert.Single(store.QueryMetrics(_stage, query).Series).Points);
+
+        store.Write(_stage, [Gauge("cpu", 9, Nanos(resumed), ("host", "new"))], [], resumed);
+        var result = store.QueryMetrics(_stage, query);
+        Assert.True(result.Truncated);
+        Assert.Equal(9, Assert.Single(Assert.Single(result.Series).Points).Value);
+    }
+
+    [Fact]
+    public void Two_open_readers_keep_their_snapshot_while_the_writer_commits()
+    {
+        var store = Store();
+        var now = _clock.GetUtcNow();
+        store.Write(_stage, [Gauge("cpu", 1, Nanos(now))], [], now);
+        using var first = new SqliteConnection($"Data Source={store.DatabasePath(_stage)};Pooling=False");
+        using var second = new SqliteConnection(first.ConnectionString);
+        first.Open();
+        second.Open();
+        using var firstSnapshot = first.BeginTransaction(deferred: true);
+        using var secondSnapshot = second.BeginTransaction(deferred: true);
+        using var read = first.CreateCommand();
+        read.Transaction = firstSnapshot;
+        read.CommandText = "SELECT sum_value FROM metric_minute";
+        using var other = second.CreateCommand();
+        other.Transaction = secondSnapshot;
+        other.CommandText = read.CommandText;
+        Assert.Equal(1d, read.ExecuteScalar());
+        Assert.Equal(1d, other.ExecuteScalar());
+
+        store.Write(_stage, [Gauge("cpu", 2, Nanos(now.AddSeconds(1)))], [], now.AddSeconds(1));
+        Assert.Equal(1d, read.ExecuteScalar());
+        Assert.Equal(1d, other.ExecuteScalar());
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(3d, Assert.Single(Points(Query(Store(), "cpu", 60, MetricAggregation.Sum))).Value);
     }
 
     [Fact]
