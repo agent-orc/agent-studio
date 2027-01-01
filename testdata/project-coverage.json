@@ -7,6 +7,10 @@
   "measuredAtUtc": "2026-06-01T00:00:00+00:00",
   "baseCommit": "222222222222222222222222222222222222222b",
   "baseLabel": "Deploy 10",
+  "scheduledSuites": [
+    "cart-unit",
+    "runner-coverage"
+  ],
   "incompleteSuites": [
     "runner-coverage"
   ],

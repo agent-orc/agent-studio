@@ -23,6 +23,7 @@ export interface CoverageResponse {
   measuredAtUtc: string | null;
   baseCommit: string | null;
   baseLabel: string | null;
+  scheduledSuites?: string[];
   incompleteSuites: string[];
   summary: Summary | null;
   parts: Part[];

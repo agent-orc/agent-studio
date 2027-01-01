@@ -26,6 +26,7 @@ small, footer, p, .figures span {
   font-size: var(--studio-font-size-sm);
   font-weight: 400;
 }
+.notes, footer { overflow-wrap: anywhere; }
 .file-toggle { @include m.disclosure-control; }
 .inset { margin: 0; padding: var(--studio-deck-panel-inset); }
 .notes { margin-bottom: var(--studio-spacing-3); }

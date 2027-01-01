@@ -26,10 +26,22 @@ async function show(data: CoverageResponse, commit = response.coverageCommit) {
 }
 
 describe('CoverageTabComponent', () => {
+  it('names the suites scheduled for the measured project', async () => {
+    const data = { ...complete, scheduledSuites: ['cart-unit', 'checkout-api'] };
+    const { host } = await show(data);
+    expect(host.querySelector('footer')?.textContent).toContain('Scheduled suites: cart-unit, checkout-api.');
+  });
+
+  it('explains when an older measurement lacks suite names', async () => {
+    const { host } = await show({ ...complete, scheduledSuites: [] });
+    expect(host.querySelector('footer')?.textContent).toContain('Suite names were not recorded.');
+  });
+
   it('renders the incomplete HTTP response checked by CodeQualityEndpointsTests', async () => {
     const { host } = await show(response);
     expect(host.textContent).toContain('Incomplete coverage');
-    expect(host.textContent).toContain('runner-coverage');
+    expect(host.querySelector('footer')?.textContent).toContain('Scheduled suites: cart-unit, runner-coverage.');
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('Missing suites: runner-coverage.');
     expect(host.textContent).toContain('1 file not measured');
     expect(host.textContent).toContain('Deploy 10');
     expect(host.textContent).toContain('Cart');
@@ -107,9 +119,13 @@ describe('CoverageTabComponent', () => {
 
     fixture.componentRef.setInput('projectName', 'Another project');
     fixture.detectChanges();
-    http.expectOne('/api/projects/Another%20project/code-quality/coverage').flush({ ...complete, changedFiles });
+    http.expectOne('/api/projects/Another%20project/code-quality/coverage').flush({
+      ...complete, changedFiles, scheduledSuites: ['inventory'],
+    });
     await fixture.whenStable();
     fixture.detectChanges();
+    expect(host.querySelector('footer')?.textContent).toContain('Scheduled suites: inventory.');
+    expect(host.querySelector('footer')?.textContent).not.toContain('cart-unit');
     expect(rows()).toHaveLength(10);
     expect(host.querySelector('button[aria-expanded]')?.getAttribute('aria-expanded')).toBe('false');
     http.verify();

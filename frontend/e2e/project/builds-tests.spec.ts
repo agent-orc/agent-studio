@@ -410,6 +410,7 @@ for (const width of [1440, 390]) {
       changedLines: count(302, 400) }, unmeasuredFiles: 0, untestedFiles: 3, below50Files: 11 };
     const commit = checks[0].check.commit;
     await page.route('**/code-quality/coverage', route => json(route, { ...data, state: 'complete', incompleteSuites: [],
+      scheduledSuites: ['cart-unit', 'checkout-api'],
       coverageCommit: commit, measurementCommit: commit, baseLabel: 'Deploy 100', summary, parts, changedFiles, openBranchesByFeature }));
     const panel = page.getByTestId('project-shell-panel-builds-tests');
     const coverage = panel.getByRole('tab', { name: 'Coverage' });
@@ -423,6 +424,7 @@ for (const width of [1440, 390]) {
     await expect(coverage).toHaveAttribute('aria-selected', 'true');
     const tab = panel.getByRole('tabpanel');
     await expect(tab.getByText('By part of ' + PROJECT_NAME, { exact: false })).toBeVisible();
+    await expect(tab).toContainText('Scheduled suites: cart-unit, checkout-api.');
     const files = tab.getByRole('table', { name: 'Changed files' });
     const fileRows = files.getByRole('row').filter({ has: page.getByRole('cell') });
     await expect(fileRows).toHaveCount(10);
@@ -455,9 +457,16 @@ for (const width of [1440, 390]) {
     await expect(fileRows).toHaveCount(10);
     await expect(files).not.toContainText('Card.cs');
     await expect(tab).not.toContainText('last full check');
-    await page.route('**/code-quality/coverage', route => json(route, data));
+    const longSuite = 'checkout'.padEnd(256, 'x');
+    await page.route('**/code-quality/coverage', route => json(route, {
+      ...data,
+      scheduledSuites: [...data.scheduledSuites, longSuite],
+      incompleteSuites: [...data.incompleteSuites, longSuite],
+    }));
     await page.reload();
-    await expect(tab).toContainText('Missing suites: runner-coverage');
+    await expect(tab.getByRole('status')).toContainText('Missing suites: runner-coverage, ' + longSuite);
+    await expect(tab.getByText('Scheduled suites: cart-unit, runner-coverage, ' + longSuite)).toBeVisible();
+    expect(await overflowing(page, tab)).toEqual([]);
     await expect(tab).toContainText('last full check');
     await expect(tab).toContainText('1 file not measured');
     await page.route('**/code-quality/coverage', route => json(route, { measured: false, state: 'unmeasured', summary: null }));

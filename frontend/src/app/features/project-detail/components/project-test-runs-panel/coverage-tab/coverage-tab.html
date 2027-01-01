@@ -116,7 +116,11 @@
 
     <footer class="deck-panel">
       Measured {{ data.measuredAtUtc | date:'d MMM y, HH:mm' }} on {{ data.coverageCommit?.slice(0, 8) }}.
-      Scheduled suites: backend, runner, task server and frontend.
+      @if (data.scheduledSuites?.length) {
+        Scheduled suites: {{ data.scheduledSuites?.join(', ') }}.
+      } @else {
+        Suite names were not recorded.
+      }
       Code in a separate process counts as not covered.
     </footer>
   } @else {

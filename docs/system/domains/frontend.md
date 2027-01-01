@@ -2224,8 +2224,8 @@ occur. It is not a claim about tunnel transfer time.
   Coverage reads `GET /api/projects/{projectName}/code-quality/coverage` on
   entry. It compares the measured commit with the latest full check, names
   missing suites and shows the server's changed lines only when the comparison
-  is available. The response identifies incomplete suites only. The footer
-  names the scheduled release suites from the Studio project definition.
+  is available. The footer lists the measured run's `scheduledSuites` in
+  execution order. It explains when an older run lacks suite names.
   A `run` opens check detail.
   A `test` id and optional display `name` open the test history. The overview reads summaries first,
   then loads stage times, suites and findings independently. A completed or
