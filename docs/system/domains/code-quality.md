@@ -98,9 +98,11 @@ exclusion is in state `noSupportedCode`.
 The [Code city tab](../../../frontend/src/app/features/project-detail/components/code-quality/city/city.ts)
 opens the project report with `?view=city`. The `question` key selects one of
 `risk`, `split`, `good`, `breaking`, `reach`, `apart`, `ring` or `added`.
-A missing question opens risk. `file` is the URL-encoded repository path.
-`question=own` keeps colour, height and part in the address. `flat=1` looks
-straight down. Metrics can pass a metric id to rank the same files.
+A missing question opens `risk`. `file` is the URL-encoded repository path.
+`question=own` stores the selected dimensions in `colour` and `height`.
+`part` filters Own view and the ring. A `metric` id opens Own view and
+supplies the default for both dimensions. Add `flat=1` to look straight down.
+Omit `flat` for the 3D view.
 
 [Question rules](../../../frontend/src/app/features/project-detail/components/code-quality/city/questions.ts)
 use the stored pairs and cuts, in cut order within each part. Answer counts

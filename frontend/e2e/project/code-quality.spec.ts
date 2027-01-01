@@ -157,22 +157,27 @@ function source(i: number) {
   };
 }
 const files = Array.from({ length: 6300 }, (_, i) => source(i));
-const coverageFiles = files.map(({ path, part, feature }, i) => ({
-  path,
-  part,
-  feature,
-  repairs: i % 7 === 0 ? 1 : 0,
-  isNew: false,
-  counts: {
-    lines: changedLines[i] ?? counts(240, 190 - (i % parts.length) * 5),
-    branches: counts(32, 20 + (i % parts.length)),
-    methods: counts(7, 6),
-    changedLines: changedLines[i] ?? null,
-  },
-}));
+// Handler18 has 156 lines, 15 branches, eight changes, 18 users and no repairs.
 
-function summary(rows: typeof coverageFiles) {
-  const sum = (key: keyof (typeof coverageFiles)[number]['counts']) => {
+function measuredFiles(city: boolean) {
+  return files.map(({ path, part, feature }, i) => ({
+    path,
+    part,
+    feature,
+    repairs: i % 7 === 0 ? 1 : 0,
+    isNew: false,
+    counts: {
+      lines: city
+        ? counts(100, i === 18 || i % 4 === 0 ? 93 : 54)
+        : (changedLines[i] ?? counts(240, 190 - (i % parts.length) * 5)),
+      branches: counts(32, 20 + (i % parts.length)),
+      methods: counts(7, 6),
+      changedLines: changedLines[i] ?? null,
+    },
+  }));
+}
+function summary(rows: ReturnType<typeof measuredFiles>) {
+  const sum = (key: keyof (typeof rows)[number]['counts']) => {
     let total = 0;
     let covered = 0;
     for (const row of rows) {
@@ -199,7 +204,8 @@ function summary(rows: typeof coverageFiles) {
   };
 }
 
-function sample() {
+function sample(city: boolean) {
+  const coverageFiles = measuredFiles(city);
   const partsData = parts.map((name, i) => {
     const rows = files.filter((f) => f.part === name);
     const commit = {
@@ -298,7 +304,7 @@ function sample() {
 }
 
 async function serveQuality(page: Page, city = false) {
-  const { latest, dependencies, items, coverage } = sample();
+  const { latest, dependencies, items, coverage } = sample(city);
   await page.route(/\/code-quality\//, (route) => {
     const target = new URL(route.request().url());
     const pageSize = Number(target.searchParams.get('pageSize')) || 50;
@@ -369,14 +375,6 @@ async function serveQuality(page: Page, city = false) {
         );
         return json(route, {
           ...columns,
-          ...(city
-            ? {
-                coverage: slice.map((_, j) => ({
-                  lines: counts(100, (offset + j) % 4 === 0 ? 93 : 54),
-                  branches: counts(50, 30),
-                })),
-              }
-            : {}),
           commit: latest.commit,
           total: files.length,
           page: index,
@@ -673,10 +671,12 @@ test('Code city keyboard, building, draft and pictures', async ({ page }) => {
   const radios = city.getByRole('radio');
   const inspector = city.locator('app-city-inspector');
   await expect(canvas).toBeVisible();
+  await expect(inspector.getByRole('button', { name: /Handler/ }).first()).toBeVisible();
   await radios.first().focus();
   for (let i = 0; i < 8; i++) {
     await expect(radios.nth(i)).toBeChecked();
-    await expect(inspector.locator('li').first()).not.toContainText('No matches');
+    await expect(inspector.locator('li').first().getByRole('button').first()).toBeVisible();
+    if (i === 2) await expect(inspector.locator('li').first()).toContainText('93% covered');
     await page.keyboard.press('ArrowRight');
   }
   await expect(radios.first()).toBeChecked();
@@ -687,6 +687,9 @@ test('Code city keyboard, building, draft and pictures', async ({ page }) => {
   await page.getByTestId('create-dialog-close').click();
   await city.getByRole('button', { name: 'Flat', exact: true }).click();
   await expect(page).toHaveURL(/flat=1/);
+  await checkReload(page);
+  await expect(canvas).toBeVisible();
+  await expect(city.getByText(/Flat\. Ground: lines/)).toBeVisible();
   await page.waitForTimeout(720);
   const box = (await canvas.boundingBox())!;
   // The centre of the plan can fall in a street. Pick a hovered building.
@@ -843,18 +846,30 @@ test('Code city keeps the list without WebGL', async ({ page }) => {
 
 test('Code city frame rate and renderer lifetime', async ({ page }) => {
   test.setTimeout(150000);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Performance.enable');
+  const scriptTime = async () => {
+    const { metrics } = await cdp.send('Performance.getMetrics');
+    return metrics.find((metric) => metric.name === 'ScriptDuration')!.value * 1000;
+  };
   await page.addInitScript(() => {
     const gl = WebGL2RenderingContext.prototype;
     const draws = gl.drawElementsInstanced;
     const times: number[] = [];
+    const pixel = new Uint8Array(4);
+    const probe = { sync: false, samples: [] as number[] };
     const contexts = new Set<WebGL2RenderingContext>();
-    Object.assign(window, { cityFrames: times, cityContexts: contexts });
+    Object.assign(window, { cityFrames: times, cityContexts: contexts, probe });
     gl.drawElementsInstanced = function (...args) {
-      if (args[4] === 6300) {
-        times.push(performance.now());
-        contexts.add(this);
+      if (args[4] !== 6300) return draws.apply(this, args);
+      const start = performance.now();
+      times.push(start);
+      contexts.add(this);
+      draws.apply(this, args);
+      if (probe.sync) {
+        this.readPixels(0, 0, 1, 1, this.RGBA, this.UNSIGNED_BYTE, pixel);
+        probe.samples.push(performance.now() - start);
       }
-      return draws.apply(this, args);
     };
   });
   await serveQuality(page, true);
@@ -871,37 +886,70 @@ test('Code city frame rate and renderer lifetime', async ({ page }) => {
     () => (window as Window & { cityFrames?: number[] }).cityFrames?.length,
   );
   const canvas = page.locator('app-city-stage canvas');
+  const frames = () =>
+    page.evaluate(() => (window as Window & { cityFrames?: number[] }).cityFrames!.length);
+  // Allow the initial camera move to finish, then check that the renderer sleeps.
+  await expect(page.locator('app-city-inspector li').first()).toContainText('covered');
+  await page.waitForTimeout(1200);
+  const idle = await frames();
+  await page.waitForTimeout(500);
+  const idleFrames = (await frames()) - idle;
+  expect(idleFrames).toBe(0);
   const rect = (await canvas.boundingBox())!;
   const x = rect.x + rect.width / 2,
     y = rect.y + rect.height / 2;
   await page.mouse.move(x, y);
   await page.mouse.down();
+  const firstDragFrame = await frames();
+  const scriptStart = await scriptTime();
   const start = Date.now();
   while (Date.now() - start < 5000)
     await page.mouse.move(
       x + 80 * Math.sin((Date.now() - start) / 420),
       y + 30 * Math.cos((Date.now() - start) / 420),
     );
+  const scriptMs = (await scriptTime()) - scriptStart;
+  const lastDragFrame = await frames();
   await page.mouse.up();
-  const result = await page.evaluate(() => {
-    const w = window as Window & {
-      cityFrames?: number[];
-      cityContexts?: Set<WebGL2RenderingContext>;
-    };
-    const times = w.cityFrames!;
-    const context = [...w.cityContexts!][0],
-      info = context.getExtension('WEBGL_debug_renderer_info');
-    const gpu = info
-      ? context.getParameter(info.UNMASKED_RENDERER_WEBGL)
-      : context.getParameter(context.RENDERER);
-    return {
-      gpu,
-      width: innerWidth,
-      height: innerHeight,
-      dpr: devicePixelRatio,
-      firstMs: times[0] - performance.getEntriesByName('start-city')[0].startTime,
-      fps: ((times.length - 1) * 1000) / (times[times.length - 1] - times[0]),
-    };
+  const result = await page.evaluate(
+    ({ firstDragFrame, lastDragFrame, scriptMs, idleFrames }) => {
+      const times = (window as Window & { cityFrames?: number[] }).cityFrames!;
+      // Coverage can replace the initial scene and dispose its context before the drag.
+      const canvas = document.querySelector<HTMLCanvasElement>('app-city-stage canvas')!;
+      const context = canvas.getContext('webgl2')!,
+        info = context.getExtension('WEBGL_debug_renderer_info');
+      const gpu =
+        (info && context.getParameter(info.UNMASKED_RENDERER_WEBGL)) ||
+        context.getParameter(context.RENDERER);
+      const drag = times.slice(firstDragFrame, lastDragFrame);
+      if (drag.length < 2) throw new Error('Too few city frames during the drag');
+      const frameMs = (drag.at(-1)! - drag[0]) / (drag.length - 1);
+      return {
+        gpu,
+        width: innerWidth,
+        height: innerHeight,
+        dpr: devicePixelRatio,
+        firstMs: times[0] - performance.getEntriesByName('start-city')[0].startTime,
+        fps: 1000 / frameMs,
+        frameMs,
+        scriptMsPerFrame: scriptMs / drag.length,
+        dragFrames: drag.length,
+        idleFrames,
+      };
+    },
+    { firstDragFrame, lastDragFrame, scriptMs, idleFrames },
+  );
+  // A separate drag forces completion with readPixels, keeping the FPS run asynchronous.
+  await page.evaluate(() => {
+    (window as Window & { probe?: { sync: boolean } }).probe!.sync = true;
+  });
+  await page.mouse.down();
+  await page.mouse.move(x, y, { steps: 25 });
+  await page.mouse.up();
+  const drawMs = await page.evaluate(() => {
+    const probe = (window as Window & { probe?: { sync: boolean; samples: number[] } }).probe!;
+    probe.sync = false;
+    return probe.samples.reduce((a, b) => a + b, 0) / probe.samples.length;
   });
 
   for (let i = 0; i < 10; i++) {
@@ -925,8 +973,15 @@ test('Code city frame rate and renderer lifetime', async ({ page }) => {
   fs.mkdirSync(RESULTS_DIR, { recursive: true });
   fs.writeFileSync(
     path.join(RESULTS_DIR, 'city-performance.json'),
-    JSON.stringify({ ...result, files: files.length, cycles: 10, liveContexts: 0 }, null, 2),
+    JSON.stringify(
+      { ...result, drawMsPerFrame: drawMs, files: files.length, cycles: 10, liveContexts: 0 },
+      null,
+      2,
+    ),
   );
+  expect(result.gpu).toBeTruthy();
+  expect(drawMs).toBeGreaterThan(0);
+  expect(result.scriptMsPerFrame).toBeLessThanOrEqual(10);
   expect(result.firstMs).toBeLessThan(2000);
   if (!/swiftshader|llvmpipe|software/i.test(result.gpu)) expect(result.fps).toBeGreaterThan(30);
 });
