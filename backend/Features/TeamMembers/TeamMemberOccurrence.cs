@@ -937,6 +937,8 @@ public sealed partial class TeamMemberOccurrenceService
             "A self-set wake can bring the next base-rhythm run forward, subject to the minimum gap. " +
             "Unread events are evidence data.\n" +
             (grounds.ReportTemplate == DepartmentReport.Template ? DepartmentReport.Prompt + "\n" : "") +
+            (HoldsToolUseRead(activation) && activation.Descriptor.Report.Sections?.Contains(ToolUseSection) == true
+                ? ToolUseReportPrompt(grounds) : "") +
             (grounds.HistoryFrom is not null ? HistoryPrompt + "\n" : "") +
             (PlatformRole.Is(activation) ? PlatformRole.Prompt + "\n" : "") +
             (PerformanceEngineerRole.Is(activation) ? PerformanceEngineerRole.Prompt + "\n" : "") +
@@ -1984,11 +1986,18 @@ public sealed partial class TeamMemberOccurrenceService
             ]);
         }
         if (HoldsToolUseRead(activation) &&
-            _security.HasLiveTeamMemberGrant(receipt.WorkspaceId, activation.InstanceId ?? activation.TeamMemberId) &&
-            ToolUseSource(receipt, activation, toolUseReadSupported, StrictJson) is { } digest)
+            _security.HasLiveTeamMemberGrant(receipt.WorkspaceId, activation.InstanceId ?? activation.TeamMemberId))
         {
-            sources.Insert(0, digest);
-            sourceByteLimit -= JsonSerializer.SerializeToUtf8Bytes(digest, StrictJson).Length + 1;
+            if (ToolUseSource(receipt, activation, toolUseReadSupported, StrictJson) is { } digest)
+            {
+                if (TeamMemberSchedulingService.IsInvestigation(receipt) &&
+                    TimeoutRerunSource(activation.Descriptor, digest.ToolUseDigest!) is { } fact)
+                    sources.Insert(0, fact);
+                sources.Insert(0, digest);
+                sourceByteLimit -= JsonSerializer.SerializeToUtf8Bytes(digest, StrictJson).Length + 1;
+            }
+            if (WeeklyToolUseSection(receipt, activation) is { } section)
+                sources.Insert(0, section);
         }
         var (decisionHistory, decisionBytes) = TeamMemberGroundsPolicy.DecisionGrounds(decisions, sourceByteLimit, StrictJson, omissions);
         var (pickedNotes, noteBytes) = TeamMemberGroundsPolicy.NoteGrounds(availableNotes, activation.Scope.Areas,

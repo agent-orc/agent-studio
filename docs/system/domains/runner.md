@@ -741,6 +741,21 @@ in the claimed workspace, limited to the assigned project for project placements
 The whole source fits 10 KiB within the 18,000-byte source budget. The lowest
 ranks drop first across both windows and both rankings.
 
+The shipped warden receives `studio/tool-use-inspection` as a required skill
+on the weekly investigation. Studio selects the skill by the scheduled wake
+even when the lease has no repository checkout. Both the activation and its
+descriptor must cover `runs.tool-use`. A fork gets its own role id and loses
+the warden-only read. Existing activations use their adopted descriptor revision.
+
+The investigation writes one `report-line` titled `tool-use` after
+`security-posture`. It records coverage, gaps, the most costly findings,
+proposals and draft cards, and work deferred this week. A measured timeout
+rerun share above 10% supplies a separate fact with an importance floor of 70
+for items that cite it. The next daily prompt carries the published line from
+the same instance and activation revision. A failed daily run leaves the line
+available for retry. Later daily prompts omit the section. The warden stays
+at A1 with up to six proposals and three draft cards per week.
+
 A runner advertises `toolUseReadSupported: true` on claim. Only a lease returning
 that flag offers follow-up reads. Omitted flags default to false. The runner
 posts `runnerId`, `workspaceId`, `key`, `claimToken` and `query` to
