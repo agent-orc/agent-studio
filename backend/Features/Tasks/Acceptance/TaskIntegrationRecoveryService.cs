@@ -101,6 +101,7 @@ public sealed class TaskIntegrationRecoveryService
             is { } ownershipHold)
             return Failed(ownershipHold);
 
+        var roundBase = ReviewedRoundBase.ForIntegration(_git, job, subject);
         IntegrationBounceObligation? operatorObligation = null;
         if (source == OperatorSource)
         {
@@ -144,9 +145,7 @@ public sealed class TaskIntegrationRecoveryService
         if (current is null)
             return Failed("The task disappeared before integration recovery could be queued.");
 
-        if (!ContinuationBaseStore.Save(current.FolderPath, new ContinuationBaseRecord(
-                subject.ImmutableResultRef ?? subject.ResultRef!, subject.ResultSha,
-                ContinuationBaseReasons.ContinueRoundResult, subject.RunAttemptId, DateTime.UtcNow, RetainUntilIntegrated: true)))
+        if (!roundBase.TrySave(current.FolderPath))
             return Failed("The integration recovery delivery base could not be persisted.");
 
         var supersession = _mutations.SupersedeCurrentDeliveryOnFolder(
@@ -286,6 +285,7 @@ public sealed class TaskIntegrationRecoveryService
 
         if (queued is not null)
         {
+            roundBase.RecordIfKept(_timeline, queued.FolderPath, source);
             _timeline.Append(
                 queued.FolderPath,
                 TimelineEventKinds.IntegrationRecoveryQueued,
