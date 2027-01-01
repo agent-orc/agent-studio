@@ -434,7 +434,12 @@ public sealed class LedgeredBuildTestGateRunner(IBuildTestGateRunner inner, Gate
             var row = GateRunLedger.FromResult(request, result, requested, finished, slot,
                 load, GateRunLedger.HostLoad());
             var recordedNow = ledger.Record(row, request, result);
-            if (recordedNow && store is not null && row.Type is ("batch-pre-check" or "per-task-gate"))
+            // A duplicate ledger row means an earlier call already reached this point; only
+            // skip the execution fact when that earlier call finished persisting one. A retry
+            // after RecordExecution itself failed must still complete the missing fact.
+            if (store is not null && row.Type is ("batch-pre-check" or "per-task-gate")
+                && (recordedNow || !store.ListExecutions(row.Project).Any(fact =>
+                    string.Equals(fact.BatchRunId, row.RunId, StringComparison.Ordinal))))
                 store.RecordExecution(new BatchGateExecutionFact(row.Project, null, row.RunId,
                     result.TestedSha ?? request.ExpectedSha ?? "", row.Outcome, Environment.MachineName,
                     requested, finished, row.QueueWaitMs, 0, result.OriginEvidencePath ?? "",

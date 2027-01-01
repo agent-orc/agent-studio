@@ -190,6 +190,30 @@ public sealed class GateRunLedgerTests : IDisposable
     }
 
     [Fact]
+    public async Task Retry_after_failed_execution_fact_completes_the_missing_fact()
+    {
+        var ledger = new GateRunLedger(_root);
+        var storeRoot = Path.Combine(_root, "store");
+        var store = new BatchGateStore(storeRoot);
+        var runner = new LedgeredBuildTestGateRunner(new FixedGate(BuildTestGateVerdict.Ok), ledger, store);
+        var request = Request("retry-exec") with { GateId = "post-build-test-gate" };
+
+        // Block execution-fact persistence for the first call only, so the ledger row is
+        // written but the paired execution fact is not: the same partial state a crash or a
+        // transient write failure between the two effects would leave behind.
+        var executionsPath = Path.Combine(storeRoot, "executions");
+        Directory.CreateDirectory(storeRoot);
+        File.WriteAllText(executionsPath, "occupied");
+        await Run(runner, request);
+        Assert.Empty(store.ListAllExecutions());
+        File.Delete(executionsPath);
+
+        await Run(runner, request);
+
+        Assert.Single(store.ListAllExecutions());
+    }
+
+    [Fact]
     public async Task Failing_ledger_store_does_not_change_gate_verdict()
     {
         Directory.CreateDirectory(_root);
