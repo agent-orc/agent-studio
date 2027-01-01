@@ -19,7 +19,10 @@ public enum BackupCaptureKind
     Vanished,
 }
 
-public sealed record BackupCapture(BackupCaptureKind Kind, string SpoolPath, long Length, string Sha256, int Attempts);
+public sealed record BackupCapture(BackupCaptureKind Kind, string SpoolPath, long Length, string Sha256, int Attempts)
+{
+    internal UnixFileMode? Mode { get; init; }
+}
 
 /// <summary>
 /// A source file that exists but cannot be opened for reading, for example
@@ -91,11 +94,12 @@ public static class BackupSnapshotReader
         for (var attempt = 1; ; attempt++)
         {
             FileInfo before;
+            UnixFileMode? mode;
             try
             {
                 before = new FileInfo(source);
                 if (!before.Exists) return new(BackupCaptureKind.Vanished, spool, 0, "", attempt);
-                CopyTo(source, spool);
+                mode = CopyTo(source, spool);
             }
             catch (FileNotFoundException) { return new(BackupCaptureKind.Vanished, spool, 0, "", attempt); }
             catch (DirectoryNotFoundException) { return new(BackupCaptureKind.Vanished, spool, 0, "", attempt); }
@@ -109,10 +113,10 @@ public static class BackupSnapshotReader
             if (journal && (stable || attempt >= MaxAttempts))
             {
                 TrimToLastNewline(spool);
-                return Finish(BackupCaptureKind.JournalPrefix, spool, attempt);
+                return Finish(BackupCaptureKind.JournalPrefix, spool, attempt, mode);
             }
-            if (stable) return Finish(BackupCaptureKind.Stable, spool, attempt);
-            if (attempt >= MaxAttempts) return Finish(BackupCaptureKind.Unsettled, spool, attempt);
+            if (stable) return Finish(BackupCaptureKind.Stable, spool, attempt, mode);
+            if (attempt >= MaxAttempts) return Finish(BackupCaptureKind.Unsettled, spool, attempt, mode);
             Thread.Sleep(25 * attempt);
         }
     }
@@ -142,6 +146,9 @@ public static class BackupSnapshotReader
 
     private static BackupCapture CaptureSqlite(string source, string spool)
     {
+        var database = new FileInfo(source);
+        if (!database.Exists) return new(BackupCaptureKind.Vanished, spool, 0, "", 1);
+        UnixFileMode? mode = OperatingSystem.IsWindows() ? null : database.UnixFileMode;
         if (File.Exists(spool)) File.Delete(spool);
         // Pooling off: a pooled handle would keep the source and spool files open.
         using (var from = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -158,14 +165,17 @@ public static class BackupSnapshotReader
             journal.CommandText = "PRAGMA journal_mode=DELETE;";
             journal.ExecuteNonQuery();
         }
-        return Finish(BackupCaptureKind.SqliteSnapshot, spool, 1);
+        return Finish(BackupCaptureKind.SqliteSnapshot, spool, 1, mode);
     }
 
-    private static void CopyTo(string source, string spool)
+    private static UnixFileMode? CopyTo(string source, string spool)
     {
         using var from = OpenSource(source);
+        // A rename can change what the path points to even during a single attempt.
+        UnixFileMode? mode = OperatingSystem.IsWindows() ? null : File.GetUnixFileMode(from.SafeFileHandle);
         using var to = new FileStream(spool, FileMode.Create, FileAccess.Write, FileShare.None);
         from.CopyTo(to);
+        return mode;
     }
 
     /// <summary>
@@ -210,10 +220,10 @@ public static class BackupSnapshotReader
         stream.SetLength(0);
     }
 
-    private static BackupCapture Finish(BackupCaptureKind kind, string spool, int attempts)
+    private static BackupCapture Finish(BackupCaptureKind kind, string spool, int attempts, UnixFileMode? mode)
     {
         using var stream = File.OpenRead(spool);
         var hash = Convert.ToHexStringLower(SHA256.HashData(stream));
-        return new(kind, spool, stream.Length, hash, attempts);
+        return new(kind, spool, stream.Length, hash, attempts) { Mode = mode };
     }
 }

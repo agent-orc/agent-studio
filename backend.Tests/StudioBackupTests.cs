@@ -51,10 +51,35 @@ public sealed class StudioBackupTests(ITestOutputHelper output) : IDisposable
     }
 
     [Fact]
+    public void A_retry_captures_the_permissions_and_bytes_of_the_replacement_file()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        const UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        var source = Path.Combine(_fixture.Home, "settings.json");
+        var replacement = Path.Combine(_fixture.Root, "replacement");
+        var spool = Path.Combine(_fixture.Root, "snapshot");
+        File.WriteAllText(source, "{}");
+        File.SetUnixFileMode(source, ownerOnly | UnixFileMode.OtherRead);
+        File.WriteAllText(replacement, """{"private":true}""");
+        File.SetUnixFileMode(replacement, ownerOnly);
+
+        var capture = BackupSnapshotReader.Capture(source, spool, attempt =>
+        {
+            if (attempt == 1) File.Move(replacement, source, overwrite: true);
+        });
+
+        Assert.Equal(2, capture.Attempts);
+        Assert.Equal("""{"private":true}""", File.ReadAllText(spool));
+        Assert.Equal(ownerOnly, capture.Mode);
+    }
+
+    [Fact]
     public async Task A_file_deleted_after_capture_keeps_its_complete_snapshot()
     {
         var source = Path.Combine(_fixture.Home, "rotating.log");
         File.WriteAllText(source, "complete\nunfinished");
+        const UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead;
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(source, mode);
         var service = _fixture.Service(_clock, null);
         service.AfterCapture = path =>
         {
@@ -64,7 +89,16 @@ public sealed class StudioBackupTests(ITestOutputHelper output) : IDisposable
         var record = await service.CreateAsync("test", default);
 
         Assert.False(File.Exists(source));
-        Assert.Equal("complete\n", Encoding.UTF8.GetString(_fixture.ReadArchive(record.Id)["home/rotating.log"]));
+        using var archive = File.OpenRead(_fixture.Catalog.ArchivePath(record.Id));
+        UnixFileMode? archivedMode = null;
+        BackupArchive.Read(archive, BackupKey.Load(_fixture.KeyFile), null, (name, data, permissions) =>
+        {
+            if (name != "home/rotating.log") return;
+            archivedMode = permissions;
+            using var reader = new StreamReader(data, leaveOpen: true);
+            Assert.Equal("complete\n", reader.ReadToEnd());
+        }, null);
+        Assert.Equal(OperatingSystem.IsWindows() ? UnixFileMode.UserRead | UnixFileMode.UserWrite : mode, archivedMode);
         Assert.Equal("verified", (await service.VerifyAsync(record.Id, "test", default)).Outcome);
     }
 

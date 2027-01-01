@@ -255,14 +255,6 @@ public sealed class BackupCollector(BackupCatalog catalog, BackupWritePause paus
                 }
                 if (BackupSnapshotReader.IsSqliteSidecar(full)) continue;
                 var member = $"{source.Name}/{relative}";
-                // A rotated file can disappear as soon as the snapshot is complete.
-                UnixFileMode? mode;
-                try { mode = UnixMode(full); }
-                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-                {
-                    stats.Vanished++;
-                    continue;
-                }
                 BackupCapture capture;
                 try { capture = BackupSnapshotReader.Capture(full, spool); }
                 catch (BackupSourceUnreadableException ex)
@@ -276,7 +268,7 @@ public sealed class BackupCollector(BackupCatalog catalog, BackupWritePause paus
                 stats.Count(capture, member);
                 if (capture.Kind == BackupCaptureKind.Vanished) continue;
                 BackupCredentialInventory.RejectPlaintextTotp(member, spool, request.SecretKeyId);
-                BackupArchive.WriteFile(writer, member, spool, file.LastWriteTimeUtc, mode);
+                BackupArchive.WriteFile(writer, member, spool, file.LastWriteTimeUtc, capture.Mode);
                 contents.Add(new(member, capture.Length, capture.Sha256, capture.Kind.ToString()));
                 File.Delete(spool);
             }
@@ -384,9 +376,6 @@ public sealed class BackupCollector(BackupCatalog catalog, BackupWritePause paus
                || full.StartsWith(parent + Path.DirectorySeparatorChar, OperatingSystem.IsWindows()
                    ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
     }
-
-    private static UnixFileMode? UnixMode(string path)
-        => OperatingSystem.IsWindows() ? null : File.GetUnixFileMode(path);
 
     private static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
