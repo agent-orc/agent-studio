@@ -22,7 +22,7 @@ public enum IamPrincipalKind
 /// Where a role binding applies: the workspace of this installation, one
 /// project, or one environment of one project.
 /// </summary>
-public sealed record IamScope(IamScopeKind Kind, string? Project = null, string? Environment = null)
+public sealed record IamScope([property: JsonRequired] IamScopeKind Kind, string? Project = null, string? Environment = null)
 {
     public static readonly IamScope Workspace = new(IamScopeKind.Workspace);
     public static IamScope ForProject(string project) => new(IamScopeKind.Project, project);
