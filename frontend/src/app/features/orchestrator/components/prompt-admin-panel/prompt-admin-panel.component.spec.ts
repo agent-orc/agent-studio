@@ -440,6 +440,26 @@ describe('PromptAdminPanelComponent', () => {
     expect(host.querySelector('[data-testid="prompt-admin-diff-view"]')).not.toBeNull();
   });
 
+  it('names each project override pipeline type next to the project name', async () => {
+    const fixture = await mount();
+    const api = TestBed.inject(PromptAdminService) as unknown as FakePromptAdminService;
+    api.getDetail = () => Promise.resolve({
+      ...driftDetail(),
+      hasOverride: false,
+      projectOverrides: [
+        { ...driftDetail().projectOverrides[0], projectName: 'Alpha', pipelineTypes: ['bug'] },
+        { ...driftDetail().projectOverrides[0], projectName: 'Beta', pipelineTypes: ['task', 'feature'] },
+      ],
+    });
+
+    await fixture.componentInstance.select(DRIFT);
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+
+    expect(host.querySelector('[data-testid="prompt-admin-detail-origin"]')?.textContent)
+      .toContain('overridden - Alpha (Bug), Beta (Task, Feature)');
+  });
+
   it('Probelauf renders the draft and reports the unfilled slot', async () => {
     const fixture = await mount();
     await fixture.componentInstance.select(FRESH);

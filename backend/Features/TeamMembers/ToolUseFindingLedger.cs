@@ -7,7 +7,7 @@ namespace AgentStudio.TeamMembers;
 
 public sealed record ToolUseFix(string Commit, DateTime AtUtc);
 public sealed record ToolUseComparison(string CardKey, string FixCommit, DateTime FixedAt,
-    ToolUseMeasurement Before, ToolUseMeasurement After, string State);
+    ToolUseMeasurement? Before, ToolUseMeasurement? After, string State);
 
 public sealed record ToolUseFinding(string FindingId, string Class, string Family, string Metric,
     DateTime FirstSeen, string Scope, IReadOnlyList<string> ItemIds, string? CardKey = null,
@@ -16,6 +16,8 @@ public sealed record ToolUseFinding(string FindingId, string Class, string Famil
 {
     public IReadOnlyList<ToolUseComparison> EarlierFixes { get; init; } = [];
 
+    private const string MissingBaseline = "missing-baseline";
+    internal bool AwaitingMeasurement => State is "fix-landed" or MissingBaseline;
     internal ToolUseFindingKey Key => new(FindingId, Class, Family, Metric);
     [System.Text.Json.Serialization.JsonIgnore]
     public ToolUseFindingSummary Summary => new(FindingId, Class, Family, Metric,
@@ -27,25 +29,30 @@ public sealed record ToolUseFinding(string FindingId, string Class, string Famil
         // The warden publishes one alert per finding. A successful follow-up in the same
         // fold must not hide the missed target that just moved into history.
         if (State == "improved" && AlertItemId is null && After is not null &&
-            EarlierFixes.LastOrDefault(f => f.After.Until == After.Until && f.State == "not-improved") is { } missed)
-            yield return new(FindingId, Class, Family, Metric, missed.Before.Share, missed.After.Share, missed.State, true);
+            EarlierFixes.LastOrDefault(f => f.After?.Until == After.Until && f.State == "not-improved") is { } missed)
+            yield return new(FindingId, Class, Family, Metric, missed.Before?.Share, missed.After?.Share, missed.State, true);
     }
 
     internal ToolUseFinding Link(string itemId, bool proposal)
     {
         if (ItemIds.Contains(itemId)) return this;
         var linked = this with { ItemIds = [.. ItemIds, itemId] };
+        if (AwaitingMeasurement) return linked;
         if (proposal || State == "closed") return linked.StartNext(proposal ? "proposed" : "new");
         return linked;
     }
 
     internal ToolUseFinding StartNext(string state)
     {
-        if (After is null || Before is null || FixedAt is null)
+        if (FixedAt is not { } fixedAt)
             return State is "new" or "closed" ? this with { State = state } : this;
 
-        var prior = new ToolUseComparison(CardKey!, FixCommit!, FixedAt.Value, Before, After,
-            ToolUseMeasurementPolicy.Verdict(Key, Before, After));
+        var outcome = State;
+        if (Before is not null && After is not null)
+            outcome = ToolUseMeasurementPolicy.Verdict(Key, Before, After);
+        else if (State != MissingBaseline)
+            return this;
+        var prior = new ToolUseComparison(CardKey!, FixCommit!, fixedAt, Before, After, outcome);
         return this with
         {
             State = state, CardKey = null, FixCommit = null, FixedAt = null,
@@ -56,11 +63,28 @@ public sealed record ToolUseFinding(string FindingId, string Class, string Famil
     internal ToolUseFinding Land(string card, ToolUseFix fix) =>
         this with { CardKey = card, FixCommit = fix.Commit, FixedAt = fix.AtUtc, State = "fix-landed" };
 
+    internal ToolUseFinding MeasureFixes(DateTime end, IReadOnlyList<(string Card, ToolUseFix Fix)> landed,
+        Func<DateTime, DateTime, IReadOnlyList<ToolUseDigest>> read)
+    {
+        var measured = Measure(end, read);
+        // Keep sparse weeks eligible for retry. Only commit the chain through the last verdict.
+        var candidate = measured;
+        foreach (var (card, fix) in landed)
+        {
+            if (card == CardKey) continue;
+            var next = candidate.StartNext("proposed");
+            if (next == candidate) continue;
+            candidate = next.Land(card, fix).Measure(end, read);
+            if (candidate.After is not null) measured = candidate;
+        }
+        return measured;
+    }
+
     public ToolUseFinding Measure(DateTime end, Func<DateTime, DateTime, IReadOnlyList<ToolUseDigest>> read)
     {
-        if (State != "fix-landed" || FixedAt is not { } fix || fix > end) return this;
+        if (!AwaitingMeasurement || FixedAt is not { } fix || fix > end) return this;
         var before = Before ?? ToolUseMeasurementPolicy.Measure(Key, fix.AddDays(-7), fix, read(fix.AddDays(-7), fix));
-        if (before is null) return this;
+        if (before is null) return this with { State = MissingBaseline };
 
         // Anchor to the investigation boundary, even when a refresh missed one or more folds.
         for (var weeks = (end - fix).Days / 7; weeks > 0; weeks--)
@@ -71,7 +95,7 @@ public sealed record ToolUseFinding(string FindingId, string Class, string Famil
             if (after is not { Attempts: >= 20 }) continue;
             return this with { Before = before, After = after, State = ToolUseMeasurementPolicy.Verdict(Key, before, after) };
         }
-        return this with { Before = before };
+        return this with { Before = before, State = "fix-landed" };
     }
 }
 
@@ -132,7 +156,7 @@ public sealed class ToolUseFindingLedger(string root, IAtomicJsonFileWriter writ
             var next = row.After is not null && pending.Length > 0 ? row.StartNext("proposed") : row;
             if (linked.Length == row.ItemIds.Count &&
                 linked.Any(i => i.Kind == TeamMemberItemKinds.Finding && i.State == TeamMemberProposalLifecycle.Resolved)
-                && linked.All(i => !TeamMemberItemStates.IsDecidable(i.State)) && next.State != "fix-landed"
+                && linked.All(i => !TeamMemberItemStates.IsDecidable(i.State)) && !next.AwaitingMeasurement
                 && (next.State != "proposed" || pending.Length == 0))
             {
                 Change(workspace, scope, row.FindingId, current =>
@@ -140,7 +164,7 @@ public sealed class ToolUseFindingLedger(string root, IAtomicJsonFileWriter writ
                         ? current with { State = "closed" } : current!);
                 continue;
             }
-            if (next.State is not ("proposed" or "fix-landed")) continue;
+            if (next.State != "proposed" && !next.AwaitingMeasurement) continue;
             var landed = new List<(string Card, ToolUseFix Fix)>();
             foreach (var card in pending)
                 if (integrated(card) is { } fix) landed.Add((card, fix));
@@ -155,18 +179,10 @@ public sealed class ToolUseFindingLedger(string root, IAtomicJsonFileWriter writ
                 Change(workspace, scope, row.FindingId, current => current is not null &&
                     current.State == row.State && current.FixCommit == row.FixCommit
                     ? next with { ItemIds = current.ItemIds } : current!);
-            if (weekEnd is not { } end || next.State != "fix-landed") continue;
-            var measured = next.Measure(end, read);
-            foreach (var (card, fix) in landed)
-            {
-                if (measured.After is null) break;
-                if (card == next.CardKey) continue;
-                var followUp = measured.StartNext("proposed").Land(card, fix).Measure(end, read);
-                if (followUp.After is null) break;
-                measured = followUp;
-            }
+            if (weekEnd is not { } end || !next.AwaitingMeasurement) continue;
+            var measured = next.MeasureFixes(end, landed, read);
             if (measured != next)
-                Change(workspace, scope, row.FindingId, current => current is { State: "fix-landed" } &&
+                Change(workspace, scope, row.FindingId, current => current is { AwaitingMeasurement: true } &&
                     current.FixCommit == next.FixCommit ? measured with { ItemIds = current.ItemIds } : current!);
         }
     }

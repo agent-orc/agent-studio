@@ -63,8 +63,15 @@ A single-prompt or all-prompts review checks:
 - reachability registered in `PromptUsageCatalog`, including explicitly
   unreachable prompts;
 - repository paths named by prompt content;
-- every configured project pipeline prompt override, including its project and
-  step provenance and its line-level difference count from the shipped prompt;
+- every configured project pipeline prompt override, including its project,
+  step and pipeline type provenance and its line-level difference count from
+  the shipped prompt. This covers both `pipelineSteps[<step>]` (older, untyped
+  files) and `pipelineStepsByType[<type>][<step>]`; each pipeline type
+  (`AgentStudio.Shared.PipelineTypes.All`) is resolved through the same
+  fallback as effective rendering (`PipelineTypeSettings.ForType`), so the
+  list always matches what an agent would receive. Types that resolve to
+  identical text collapse into one entry carrying every type it applies to;
+  types with different text stay as separate entries;
 - overrides whose configured step has no live prompt binding.
 
 An error finding makes the prompt `stale`; a warning makes it `needs-review`.
