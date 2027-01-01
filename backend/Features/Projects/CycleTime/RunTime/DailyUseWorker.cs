@@ -45,21 +45,48 @@ internal sealed class DailyUseCollector(HostTelemetryStore telemetry, RunTimeSto
         var today = now.Date;
         var known = store.Snapshot();
         var sources = new DailyUseSources(machines);
-        var hosts = _lastCollection == today ? [] : ReadHosts(sources, today, known, ct);
+        // The inventory can warm up after the first pass, even with no change to the run files.
+        var regroup = new Dictionary<DateOnly, HashSet<string>>();
+        foreach (var (day, document) in known)
+        {
+            foreach (var row in document.Rows)
+            {
+                var current = sources.Current(row.Machine);
+                if (current.Id == row.Machine.Id) continue;
+                if (!regroup.TryGetValue(day, out var ids)) regroup[day] = ids = [];
+                ids.Add(current.Id);
+            }
+        }
+        var hosts = _lastCollection == today && regroup.Count == 0 ? [] : ReadHosts(sources, today, known, regroup, ct);
         var files = attempts.StoredDays().Where(entry => entry.Day < today)
             .ToDictionary(entry => DateOnly.FromDateTime(entry.Day), entry => entry.File);
-        foreach (var day in hosts.Keys.Union(files.Keys).Order())
+        foreach (var day in hosts.Keys.Union(files.Keys).Union(regroup.Keys).Order())
         {
             ct.ThrowIfCancellationRequested();
             var previous = known.GetValueOrDefault(day);
             var file = files.GetValueOrDefault(day);
             var stamp = file is null ? null : new DailyRunStamp(file.Length, file.LastWriteTimeUtc.Ticks);
             var additions = hosts.GetValueOrDefault(day) ?? [];
-            if (previous?.Input == stamp && additions.Count == 0) continue;
+            var rejoin = regroup.ContainsKey(day);
+            if (previous?.Input == stamp && additions.Count == 0 && !rejoin) continue;
+            // A temporarily missing run file cannot supply the joined percentiles. Retry with the saved day intact.
+            if (previous?.Input is not null && file is null) continue;
 
             var rows = (previous?.Rows ?? []).ToDictionary(row => row.Machine.Id);
+            if (rejoin)
+            {
+                // Replay the attempts below. Saved percentiles cannot be combined across runners.
+                rows = rows.Values.Where(row => row.Host is not null).GroupBy(row => sources.Current(row.Machine))
+                    .ToDictionary(group => group.Key.Id, group =>
+                    {
+                        // If telemetry expired, keep one host observation, preferring the joined machine.
+                        var best = group.OrderByDescending(row => row.Machine.Id == group.Key.Id)
+                            .ThenByDescending(row => row.Host!.Hours).First();
+                        return best with { Machine = group.Key, Runs = [] };
+                    });
+            }
             foreach (var row in additions) rows[row.Machine.Id] = row;
-            if (stamp != previous?.Input)
+            if (stamp != previous?.Input || rejoin && file is not null)
             {
                 // A late append or recomputation replaces the run projection, never the saved host readings.
                 rows = rows.Values.Where(row => row.Host is not null)
@@ -83,7 +110,7 @@ internal sealed class DailyUseCollector(HostTelemetryStore telemetry, RunTimeSto
     }
 
     private Dictionary<DateOnly, List<DailyUseRow>> ReadHosts(DailyUseSources sources, DateTime today,
-        IReadOnlyDictionary<DateOnly, DailyUseDocument> known, CancellationToken ct)
+        IReadOnlyDictionary<DateOnly, DailyUseDocument> known, Dictionary<DateOnly, HashSet<string>> regroup, CancellationToken ct)
     {
         var days = new Dictionary<DateOnly, List<DailyUseRow>>();
         foreach (var machine in telemetry.StoredSeries().Order(StringComparer.Ordinal).Select(sources.Series)
@@ -97,7 +124,7 @@ internal sealed class DailyUseCollector(HostTelemetryStore telemetry, RunTimeSto
             foreach (var group in samples.GroupBy(reading => DateOnly.FromDateTime(reading.Sample.Timestamp)))
             {
                 var old = known.GetValueOrDefault(group.Key)?.Rows.FirstOrDefault(row => row.Machine.Id == machine.Key.Id);
-                if (old?.Host is not null) continue;
+                if (old?.Host is not null && regroup.GetValueOrDefault(group.Key)?.Contains(machine.Key.Id) != true) continue;
                 if (!days.TryGetValue(group.Key, out var rows)) days[group.Key] = rows = [];
                 rows.Add(new(group.Key, machine.Key, DailyUse.Host(group), old?.Runs ?? []));
             }
@@ -112,7 +139,7 @@ internal sealed class DailyUseSources
     private readonly Dictionary<string, DailyUseMachine> _names = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Source> _series = new(StringComparer.OrdinalIgnoreCase);
 
-    internal DailyUseSources(IEnumerable<ServerMachine> machines)
+    internal DailyUseSources(IReadOnlyList<ServerMachine> machines)
     {
         foreach (var server in machines)
         {
@@ -131,9 +158,14 @@ internal sealed class DailyUseSources
                 _series[series] = new(series, machine, source.Role == ServerSources.Coding);
             }
         }
+        // A saved fallback can be the public digest of a runner or host id.
+        foreach (var (name, machine) in _names.ToArray()) _names.TryAdd(ServerMachines.PublicId(name), machine);
+        foreach (var server in machines) _names[server.Id] = new(server.Id, server.Name);
     }
 
     internal Source Series(string id) => _series.GetValueOrDefault(id) ?? new(id, Resolve(id), true);
+
+    internal DailyUseMachine Current(DailyUseMachine saved) => _names.GetValueOrDefault(saved.Id) ?? saved;
 
     internal DailyUseMachine Of(RunTimeBreakdown run)
     {

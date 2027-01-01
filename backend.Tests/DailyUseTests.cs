@@ -8,6 +8,7 @@ using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -118,6 +119,78 @@ public sealed class DailyUseTests(ITestOutputHelper output) : IDisposable
     }
 
     [Fact]
+    public void Staggered_slot_readings_share_one_total_until_the_next_report_is_overdue()
+    {
+        var host = DailyUse.Host([
+            new("one", true, Point(Start, 22)),
+            new("two", true, Point(Start.AddSeconds(3), 22)),
+            new("one", true, Point(Start.AddSeconds(30), 22)),
+            new("two", true, Point(Start.AddSeconds(33), 22)),
+            new("two", true, Point(Start.AddSeconds(61), 22)),
+        ]);
+        Assert.True(host.SlotsMax >= host.SlotsMean);
+        Assert.Equal(2, host.SlotsMax);
+        Assert.Equal(1.6, host.SlotsMean);
+    }
+
+    [Fact]
+    public void A_warm_inventory_joins_saved_runner_rows_and_replays_unchanged_runs_after_restart()
+    {
+        var telemetry = Telemetry(new FakeTimeProvider(Start));
+        telemetry.Append("one", Point(Start, 22));
+        telemetry.Append("two", Point(Start.AddSeconds(3), 22));
+        var runs = Attempts;
+        runs.AppendMany([Run("a", "one"), Run("b", "two") with { CpuSeconds = 120 }]);
+        var now = Start.AddDays(1);
+        new DailyUseCollector(telemetry, runs, Restart()).Refresh(now, []);
+        Assert.Equal(2, Assert.Single(Restart().Snapshot()).Value.Rows.Length);
+
+        var collector = new DailyUseCollector(telemetry, runs, Restart());
+        collector.Refresh(now, []);
+        collector.Refresh(now.AddMinutes(15), Machines);
+        var day = Assert.Single(Restart().Snapshot()).Value;
+        var row = Assert.Single(day.Rows);
+        Assert.Equal("node-a", row.Machine.Id);
+        Assert.Equal(2, row.Host!.SlotsMax);
+        var coding = Assert.Single(row.Runs);
+        Assert.Equal(2, coding.Total);
+        Assert.Equal(1.5, coding.Cores!.Median);
+        new DailyUseCollector(telemetry, runs, Restart()).Refresh(now, Machines);
+        Assert.Equal(JsonSerializer.Serialize(day), JsonSerializer.Serialize(Assert.Single(Restart().Snapshot()).Value));
+    }
+
+    [Fact]
+    public void Readings_cross_interval_boundaries_but_expire_after_thirty_seconds()
+    {
+        var host = DailyUse.Host([
+            new("two", true, Point(Start.AddMinutes(5), 22)),
+            new("one", true, Point(Start.AddMinutes(4.5), 22)),
+            new("two", true, Point(Start.AddMinutes(5).AddSeconds(1), 22)),
+        ]);
+        Assert.Equal(2, host.SlotsMax);
+        Assert.Equal(1.25, host.SlotsMean);
+    }
+
+    [Fact]
+    public void An_expired_host_and_a_run_with_a_private_runner_id_join_the_machine_without_telemetry()
+    {
+        const string runner = "builder@example.test";
+        var inventory = new[] { Machines[0] with { Sources = [Machines[0].Sources[0] with { RunnerId = runner }] } };
+        var telemetry = Telemetry(new FakeTimeProvider(Start));
+        telemetry.Append(runner, Point(Start, 22));
+        var runs = Attempts;
+        runs.Append(Run("a", "other") with { RunnerId = runner });
+        var now = Start.AddDays(1);
+        new DailyUseCollector(telemetry, runs, Restart()).Refresh(now, []);
+        Directory.Move(Path.Combine(_root, "telemetry"), Path.Combine(_root, "offline"));
+        new DailyUseCollector(telemetry, runs, Restart()).Refresh(now.AddDays(20), inventory);
+        var row = Assert.Single(Assert.Single(Restart().Snapshot()).Value.Rows);
+        Assert.Equal("node-a", row.Machine.Id);
+        Assert.Equal(22, row.Host!.CpuMean);
+        Assert.Equal(1, Assert.Single(row.Runs).Total);
+    }
+
+    [Fact]
     public void Slot_peak_counts_only_coding_runners_busy_at_the_same_time()
     {
         var next = Start.AddMinutes(1);
@@ -149,6 +222,28 @@ public sealed class DailyUseTests(ITestOutputHelper output) : IDisposable
             if (++_calls == 2) throw new IOException("test interruption");
             new AtomicJsonFileWriter().Write(path, content);
         }
+    }
+
+    [Fact]
+    public async Task Daily_use_returns_the_wire_record_read_by_the_Angular_report()
+    {
+        var telemetry = Telemetry(new FakeTimeProvider(Start));
+        telemetry.Append("one", Point(Start, 22));
+        var runs = Attempts;
+        runs.Append(Run("a", "one"));
+        var now = Start.AddDays(1);
+        new DailyUseCollector(telemetry, runs, Restart()).Refresh(now, Machines);
+        var result = DailyUseEndpoint.Read(Restart(), new DateTimeOffset(now), null, null, "30d");
+        using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+        using var body = new MemoryStream();
+        context.Response.Body = body;
+        await result.ExecuteAsync(context);
+        Assert.Equal(200, context.Response.StatusCode);
+        var path = Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "testdata", "daily-use.json");
+        var expected = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(path));
+        var actual = JsonSerializer.Deserialize<JsonElement>(body.ToArray());
+        Assert.True(JsonElement.DeepEquals(expected, actual), actual.GetRawText());
     }
 
     [Fact]
