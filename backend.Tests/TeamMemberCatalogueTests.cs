@@ -368,6 +368,29 @@ public sealed class TeamMemberCatalogueTests
         Assert.Equal(role.Digest, TeamMemberDescriptorDigest.Compute(parsed));
     }
 
+    [Fact]
+    [Trait("Category", "Guard")]
+    public void Every_required_skill_of_a_shipped_descriptor_fits_the_session_skill_budget()
+    {
+        // AGT-5768: a required skill reaches every team member session within a 3,000 estimated-token
+        // budget. A shipped required declaration whose installed package exceeds it would starve a
+        // session of its other content, so it must never ship.
+        var installed = AgentStudio.Runner.RunSkillSelector.InstalledPackages();
+        var required = new TeamMemberCatalogue().Entries
+            .SelectMany(entry => (entry.Descriptor.Skills ?? [])
+                .Where(skill => skill.Required).Select(skill => (entry.Descriptor.Id, skill.Id)))
+            .ToArray();
+        foreach (var (roleId, skillId) in required)
+        {
+            var package = Assert.Single(installed, p => p.Sidecar?.Id == skillId);
+            Assert.True(package.Bundle is { Length: > 0 }, $"{roleId}'s required skill {skillId} has no delivered text.");
+            var tokens = AgentStudio.Runner.IntakeRunner.EstimateTokens(package.Bundle!.Length);
+            Assert.True(tokens <= AgentStudio.OrchestrationDecisions.TeamMemberSkillPolicy.Budget,
+                $"{roleId}'s required skill {skillId} is {tokens} estimated tokens, over the " +
+                $"{AgentStudio.OrchestrationDecisions.TeamMemberSkillPolicy.Budget}-token session skill budget.");
+        }
+    }
+
     private static void AssertRejectedByDescriptorReaders(RoleSkillDeclaration[] skills, string field)
     {
         var teamMember = WardenFromFile() with { Skills = skills };

@@ -74,6 +74,9 @@ public sealed record TeamMemberOccurrenceReceipt(
 internal sealed record FleetDiagnosisPublication(TeamMemberReportRecordV1 Report, TeamMemberGroundsV1 Grounds,
     IReadOnlyList<TeamMemberItemDraftV1> Drafts);
 
+internal sealed record PendingSkillFindings(string SessionId, string OccurrenceKey, string TeamMemberId,
+    string RoleId, DateTime ClaimedAtUtc, IReadOnlyList<TeamMemberItemDraftV1> Drafts);
+
 public sealed record TeamMemberNoCallAttempt(DateTime AtUtc, string Reason);
 
 internal sealed record TeamMemberReportPublication(TeamMemberActivationV1 Activation, TeamMemberOccurrenceResponseV1 Response)
@@ -133,6 +136,8 @@ public sealed partial class TeamMemberSchedulingService
         public IReadOnlyDictionary<string, LogChain> Logs { get; init; } = new Dictionary<string, LogChain>();
         public IReadOnlyList<InstallationAssignment> Assignments { get; init; } = [];
         public IReadOnlyList<PendingAssignment> AssignmentDrafts { get; init; } = [];
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<PendingSkillFindings>? SkillFindings { get; init; }
     }
 
     internal T AssignmentLedger<T>(Func<AssignmentLedgerState, (AssignmentLedgerState Next, T Result)> operation)
@@ -816,6 +821,33 @@ public sealed partial class TeamMemberSchedulingService
                 throw new InvalidOperationException("Team member lease changed before session binding.");
             Save(workspaceId, state with { Receipts = state.Receipts.Select(r => r.Key == key
                 ? current with { SessionId = sessionId } : r).ToArray() });
+        }
+    }
+
+    internal void StageSkillFindings(string workspaceId, PendingSkillFindings findings)
+    {
+        lock (_gate)
+        {
+            var state = Load(workspaceId);
+            if (state.SkillFindings?.Any(row => row.SessionId == findings.SessionId) == true) return;
+            Save(workspaceId, state with { SkillFindings = [.. state.SkillFindings ?? [], findings] });
+        }
+    }
+
+    internal IReadOnlyList<PendingSkillFindings> PendingSkillFindingsFor(string workspaceId)
+    {
+        lock (_gate) return Load(workspaceId).SkillFindings ?? [];
+    }
+
+    internal void MarkSkillFindingsPublished(string workspaceId, string sessionId)
+    {
+        lock (_gate)
+        {
+            var state = Load(workspaceId);
+            if (state.SkillFindings is not { } pending) return;
+            var remaining = pending.Where(row => row.SessionId != sessionId).ToArray();
+            if (remaining.Length == pending.Count) return;
+            Save(workspaceId, state with { SkillFindings = remaining.Length == 0 ? null : remaining });
         }
     }
 
