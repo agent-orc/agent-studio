@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
@@ -88,7 +89,7 @@ public static class BackupSnapshotReader
     public static BackupCapture Capture(string source, string spool, Action<int>? afterRead = null)
     {
         if (!File.Exists(source)) return new(BackupCaptureKind.Vanished, spool, 0, "", 0);
-        if (IsSqliteDatabase(source)) return CaptureSqlite(source, spool);
+        if (IsSqliteDatabase(source)) return CaptureSqlite(source, spool, static connection => connection.Open());
 
         var journal = IsJournal(source);
         for (var attempt = 1; ; attempt++)
@@ -144,29 +145,55 @@ public static class BackupSnapshotReader
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    private static BackupCapture CaptureSqlite(string source, string spool)
+    internal static BackupCapture CaptureSqlite(string source, string spool, Action<SqliteConnection> openSource)
     {
-        var database = new FileInfo(source);
-        if (!database.Exists) return new(BackupCaptureKind.Vanished, spool, 0, "", 1);
-        UnixFileMode? mode = OperatingSystem.IsWindows() ? null : database.UnixFileMode;
-        if (File.Exists(spool)) File.Delete(spool);
-        // Pooling off: a pooled handle would keep the source and spool files open.
-        using (var from = new SqliteConnection(new SqliteConnectionStringBuilder
-               { DataSource = source, Mode = SqliteOpenMode.ReadWrite, Pooling = false }.ToString()))
-        using (var to = new SqliteConnection(new SqliteConnectionStringBuilder
-               { DataSource = spool, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false }.ToString()))
+        for (var attempt = 1; ; attempt++)
         {
-            try { from.Open(); }
+            if (!File.Exists(source)) return new(BackupCaptureKind.Vanished, spool, 0, "", attempt);
+            // Pooling off: a retry must open the current database at the source path.
+            using var from = new SqliteConnection(new SqliteConnectionStringBuilder
+                { DataSource = source, Mode = SqliteOpenMode.ReadWrite, Pooling = false }.ToString());
+            try { openSource(from); }
             catch (SqliteException ex) { throw new BackupSourceUnreadableException(source, ex); }
-            to.Open();
-            from.BackupDatabase(to);
-            using var journal = to.CreateCommand();
-            // The restored copy is a single file with no WAL to carry.
-            journal.CommandText = "PRAGMA journal_mode=DELETE;";
-            journal.ExecuteNonQuery();
+            UnixFileMode? mode = null;
+            if (!OperatingSystem.IsWindows())
+            {
+                var database = new FileInfo(source);
+                if (!database.Exists) return new(BackupCaptureKind.Vanished, spool, 0, "", attempt);
+                mode = database.UnixFileMode;
+                if (DatabaseMoved(from))
+                {
+                    if (attempt < MaxAttempts) continue;
+                    throw new IOException($"SQLite file at {source} kept changing during backup.");
+                }
+            }
+            if (File.Exists(spool)) File.Delete(spool);
+            using (var to = new SqliteConnection(new SqliteConnectionStringBuilder
+                   { DataSource = spool, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false }.ToString()))
+            {
+                to.Open();
+                from.BackupDatabase(to);
+                using var journal = to.CreateCommand();
+                // The restored copy is a single file with no WAL to carry.
+                journal.CommandText = "PRAGMA journal_mode=DELETE;";
+                journal.ExecuteNonQuery();
+            }
+            return Finish(BackupCaptureKind.SqliteSnapshot, spool, attempt, mode);
         }
-        return Finish(BackupCaptureKind.SqliteSnapshot, spool, 1, mode);
     }
+
+    // SQLite's Unix VFS compares the path's device and inode to the open main database.
+    // A rename after this check cannot change the handle used by BackupDatabase.
+    private static bool DatabaseMoved(SqliteConnection connection)
+    {
+        const int sqliteFcntlHasMoved = 20;
+        if (FileControl(connection.Handle!, IntPtr.Zero, sqliteFcntlHasMoved, out var moved) != 0)
+            throw new IOException($"Could not verify the open SQLite file at {connection.DataSource}.");
+        return moved != 0;
+    }
+
+    [DllImport("e_sqlite3", EntryPoint = "sqlite3_file_control", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int FileControl(SQLitePCL.sqlite3 database, IntPtr name, int operation, out int result);
 
     private static UnixFileMode? CopyTo(string source, string spool)
     {

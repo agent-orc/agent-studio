@@ -73,6 +73,58 @@ public sealed class StudioBackupTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(ownerOnly, capture.Mode);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_sqlite_snapshot_keeps_the_replacement_databases_private_permissions(bool replaceBeforeOpen)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        const UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        var source = Path.Combine(_fixture.Home, "index.db");
+        var replacement = Path.Combine(_fixture.Root, "replacement.db");
+        var spool = Path.Combine(_fixture.Root, "snapshot");
+        using (var original = OpenDatabase(source)) Execute(original, "PRAGMA user_version=1;");
+        using (var updated = OpenDatabase(replacement)) Execute(updated, "PRAGMA user_version=2;");
+        File.SetUnixFileMode(source, ownerOnly | UnixFileMode.OtherRead);
+        File.SetUnixFileMode(replacement, ownerOnly);
+
+        var capture = BackupSnapshotReader.CaptureSqlite(source, spool, connection =>
+        {
+            if (!replaceBeforeOpen) connection.Open();
+            if (File.Exists(replacement)) File.Move(replacement, source, overwrite: true);
+            if (replaceBeforeOpen) connection.Open();
+        });
+
+        using var snapshot = OpenDatabase(spool);
+        using var version = snapshot.CreateCommand();
+        version.CommandText = "PRAGMA user_version;";
+        Assert.Equal(2L, version.ExecuteScalar());
+        Assert.Equal(ownerOnly, capture.Mode);
+        Assert.Equal(replaceBeforeOpen ? 1 : 2, capture.Attempts);
+    }
+
+    [Fact]
+    public void Repeated_sqlite_replacements_stop_before_writing_a_mismatched_snapshot()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var source = Path.Combine(_fixture.Home, "index.db");
+        var replacement = Path.Combine(_fixture.Root, "replacement.db");
+        var spool = Path.Combine(_fixture.Root, "snapshot");
+        using (var original = OpenDatabase(source)) Execute(original, "PRAGMA user_version=1;");
+        var opens = 0;
+
+        Assert.Throws<IOException>(() => BackupSnapshotReader.CaptureSqlite(source, spool, connection =>
+        {
+            connection.Open();
+            opens++;
+            File.Copy(source, replacement);
+            File.Move(replacement, source, overwrite: true);
+        }));
+
+        Assert.Equal(BackupSnapshotReader.MaxAttempts, opens);
+        Assert.False(File.Exists(spool));
+    }
+
     [Fact]
     public async Task A_file_deleted_after_capture_keeps_its_complete_snapshot()
     {
