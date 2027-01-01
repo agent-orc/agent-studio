@@ -12,7 +12,8 @@ public sealed record CoverageTotals(CoverageCount Lines, CoverageCount Branches,
 public sealed record CoverageFile(string Path, string Part, string Feature, int Repairs, bool IsNew, CoverageTotals? Counts);
 
 public sealed record CoverageUpload(string Commit, DateTimeOffset MeasuredAtUtc, string? BaseCommit,
-    string? BaseLabel, IReadOnlyList<string> IncompleteSuites, IReadOnlyList<CoverageFile> Files);
+    string? BaseLabel, IReadOnlyList<string> IncompleteSuites, IReadOnlyList<CoverageFile> Files,
+    IReadOnlyList<string>? ScheduledSuites = null);
 
 public sealed record CoverageSummary(CoverageTotals Totals, int UnmeasuredFiles, int UntestedFiles,
     int Below50Files, int AtLeast90Files, IReadOnlyList<PointsToTroubleScore> PointsToTrouble);

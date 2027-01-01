@@ -35,7 +35,7 @@ pre { white-space: pre-wrap; }
 a, .link { color: var(--studio-accent); text-decoration: underline; }
 .link { max-width: 100%; text-align: left; font: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
 button:disabled { color: var(--studio-fg-muted); cursor: default; text-decoration: none; }
-app-pane-tabs { min-width: 0; width: min(100%, 22rem); min-height: 44px; }
+app-pane-tabs { min-width: 0; width: min(100%, 32rem); min-height: 44px; }
 
 .pair { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: var(--studio-deck-panel-gap); }
 .stage {
