@@ -24,6 +24,35 @@ namespace AgentRunner.Tests;
 /// </summary>
 public sealed partial class RemoteReviewWorkspaceBaselineCacheTests : RemoteReviewWorkspaceTests
 {
+    [Fact]
+    public async Task Second_clean_repeat_blocked_by_a_shared_build_reports_the_failed_build()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var (_, sha) = await SeedSubjectBranchAsync();
+        var marker = Path.Combine(_root, "first-clean-build");
+        var build = new ReviewCommandDto("compile", "build-tests", PosixShell.RequirePath(),
+            ["-c", $"case \"$PWD\" in */clean-repeat-*) " +
+                $"if [ -f '{marker}' ]; then echo 'compile failed' >&2; exit 3; fi; touch '{marker}';; esac"],
+            CompareToBaseline: true, BaselineMode: ReviewBaselineModes.ExitStatus) { VerifyKind = "Build" };
+        ReviewCommandDto Suite(string id) => BaselineCommand(
+            $"if grep -q subject product.txt; then echo '  Failed Product.{id} [1 ms]'; exit 1; fi") with
+            { StepId = id, VerifyKind = "Test" };
+        var workspace = Workspace("attempt-shared-build", sha, [build, Suite("First"), Suite("Second")], 26658,
+            resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main").Workspace;
+        await workspace.PrepareAsync(null!, default);
+
+        var report = Report(await workspace.ExecutePlanAsync(default), workspace);
+
+        Assert.Contains(report.Commands, item => item is { WorkspaceRole: "clean-repeat", StepId: "First", ExitCode: 1 });
+        Assert.DoesNotContain(report.Commands, item => item is { WorkspaceRole: "clean-repeat", StepId: "Second" });
+        var failed = Assert.Single(report.Commands, item => item is
+            { Phase: "clean-repeat", WorkspaceRole: "clean-repeat", StepId: "compile" });
+        Assert.Equal(3, failed.ExitCode);
+        var stderr = Assert.Single(report.Artifacts, item => item.Name == "clean-repeat.compile.stderr.log");
+        Assert.Equal(failed.StderrSha256, stderr.Sha256);
+        Assert.Contains("compile failed", await File.ReadAllTextAsync(Path.Combine(workspace.ArtifactPath, stderr.Name)));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

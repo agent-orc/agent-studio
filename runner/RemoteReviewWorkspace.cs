@@ -497,7 +497,9 @@ public sealed partial class RemoteReviewWorkspace
                 // AGT-5334: preparation runs again on a resumed attempt; its
                 // new evidence replaces the checkpointed one instead of
                 // reporting the step twice.
-                if (resume is not null) RemoveCandidatePreparationEvidence(commands, artifacts);
+                if (resume is not null)
+                    RemoveCommandEvidence(commands, artifacts,
+                        item => item.Phase == "preparation" && item.WorkspaceRole == "candidate");
                 candidateCache = await ExecutePreparationAsync(
                     RepositoryPath,
                     "candidate",
@@ -2110,28 +2112,26 @@ public sealed partial class RemoteReviewWorkspace
     }
 
     /// <summary>
-    /// AGT-5334: drops the candidate preparation evidence and its output
-    /// artifacts that a checkpoint carried over, before preparation runs again.
+    /// Drop the previous measurements and their logs before reusing the same artifact names.
     /// </summary>
-    private static void RemoveCandidatePreparationEvidence(
-        List<ReviewCommandEvidenceDto> commands,
-        List<ReviewArtifactEvidenceDto> artifacts)
+    private static void RemoveCommandEvidence(
+        ICollection<ReviewCommandEvidenceDto> commands,
+        ICollection<ReviewArtifactEvidenceDto> artifacts,
+        Func<ReviewCommandEvidenceDto, bool> matches)
     {
         var names = new HashSet<string>(StringComparer.Ordinal);
         var timingPrefixes = new List<string>();
-        foreach (var item in commands.Where(IsCandidatePreparation))
+        foreach (var item in commands.Where(matches).ToArray())
         {
             names.Add(ArtifactName(item.WorkspaceRole, item.StepId, "stdout"));
             names.Add(ArtifactName(item.WorkspaceRole, item.StepId, "stderr"));
             timingPrefixes.Add($"{SafeSegment(item.WorkspaceRole)}.{SafeSegment(item.StepId)}.timing.");
+            commands.Remove(item);
         }
         if (names.Count == 0) return;
-        commands.RemoveAll(IsCandidatePreparation);
-        artifacts.RemoveAll(artifact => names.Contains(artifact.Name)
-            || timingPrefixes.Any(prefix => artifact.Name.StartsWith(prefix, StringComparison.Ordinal)));
-
-        static bool IsCandidatePreparation(ReviewCommandEvidenceDto item)
-            => item.Phase == "preparation" && item.WorkspaceRole == "candidate";
+        foreach (var artifact in artifacts.Where(item => names.Contains(item.Name)
+                     || timingPrefixes.Any(prefix => item.Name.StartsWith(prefix, StringComparison.Ordinal))).ToArray())
+            artifacts.Remove(artifact);
     }
 
     private static bool CanResumeCommand(
@@ -3991,13 +3991,20 @@ public sealed partial class RemoteReviewWorkspace
         {
             var execution = await RunCommandAsync(build, workspacePath, ct, environment);
             last = new IsolatedBuildResult(build, execution);
-            // Repeats can share a role. The report admits one record per role, phase and step.
-            if (!commands.Any(item => item.StepId == build.StepId && item.Phase == phase && item.WorkspaceRole == workspaceRole))
+            // Repeats share one evidence slot. A build that stops a repeat takes priority over a success.
+            bool SameBuild(ReviewCommandEvidenceDto item)
+                => item.StepId == build.StepId && item.Phase == phase && item.WorkspaceRole == workspaceRole;
+            var previous = commands.FirstOrDefault(SameBuild);
+            if (previous is null || (previous.ExitCode == 0 && !execution.Process.Success))
+            {
+                if (previous is not null)
+                    RemoveCommandEvidence(commands, artifacts, SameBuild);
                 commands.Add(await AddCommandEvidenceAsync(
                     build.StepId, build.Aspect, build.FileName, build.Arguments, head, tree, execution.Process,
                     execution.StartedAt, execution.FinishedAt, execution.Signal, build.TimeoutSeconds,
                     phase, workspaceRole, baselineSha, comparison: null, retryPerformed: phase == "clean-repeat",
                     dependencyCacheHit: false, dependencyCache: null, artifacts, ct, build, envelope: execution.Envelope));
+            }
             if (MissingToolchain(execution.Process)
                 || TmpMountTornDownDuringBuild(execution.Process)
                 || execution.Signal is not null || execution.Process.ExitCode < 0)
