@@ -101,7 +101,9 @@ public static class MetricBucketPolicy
         var native = NativeSeconds(resolution);
         var step = requestedStepSeconds ?? (range + AutomaticPoints - 1) / AutomaticPoints;
         step = Math.Max(native, (step + native - 1) / native * native);
-        if ((range + step - 1) / step > MaxPointsPerSeries)
+        // The store groups by epoch-aligned steps, including both partial ends.
+        var points = (toSeconds - 1) / step - fromSeconds / step + 1;
+        if (points > MaxPointsPerSeries)
         {
             error = $"The range needs more than {MaxPointsPerSeries} points at this step; choose a larger step.";
             return null;
