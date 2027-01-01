@@ -486,16 +486,19 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
 
     private static async Task<AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimResponse> ClaimWithSuccessfulPreflightAsync(
         RClient client, RClaim request)
+        => await client.ClaimAsync(await PrepareClaimAsync(client, request), CancellationToken.None);
+
+    private static async Task<RClaim> PrepareClaimAsync(RClient client, RClaim request)
     {
         var offered = await client.ClaimAsync(request, CancellationToken.None);
         Assert.Equal(RClaimStatus.PreflightRequired, offered.Status);
-        return await client.ClaimAsync(request with
+        return request with
         {
             ProjectPreflight = new AgentStudio.TaskServer.Contracts.RunnerWire.RunnerProjectPreflightReport(
                 offered.ProjectId!, offered.RegistrationFingerprint!, true,
                 "clone/fetch URLs match registration; write probe succeeded",
                 DateTime.UtcNow, offered.RepositoryUrl!, offered.RepositoryUrl!),
-        }, CancellationToken.None);
+        };
     }
 
     private static RClaim Claim(string idempotencyKey, string runnerId = RunnerId) =>
@@ -512,7 +515,8 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
     }
 
     private static async Task RegisterCodingRunnerAsync(
-        RClient client, HttpClient http, string? platformClass, int? hostCeiling = 4, string runnerId = RunnerId)
+        RClient client, HttpClient http, string? platformClass, int? hostCeiling = 4, string runnerId = RunnerId,
+        string hostname = "test-host")
     {
         var clientId = await client.RegisterAsync(ProjectName, "service", CancellationToken.None);
         // The host has room for more runs than one project may use, so only
@@ -526,7 +530,7 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         var registration = await http.PutAsJsonAsync(
             $"/api/v1/runners/{runnerId}",
             new Contract.RegisterRunnerRequest(
-                ProjectName, "test-host", client.RunnerInstanceId, "1.0.0", Contract.TaskServerProtocol.Current,
+                ProjectName, hostname, client.RunnerInstanceId, "1.0.0", Contract.TaskServerProtocol.Current,
                 [Contract.ReviewCapabilities.CodingExecutor]));
         registration.EnsureSuccessStatusCode();
         await AdvertiseAsync(http, client, platformClass, runnerId);
@@ -646,7 +650,7 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
                         ["WatchPaths:0:RootPath"] = _watchPath,
                         ["WatchPaths:0:RepositoryPath"] = _watchPath,
                         ["ReviewDecisionOrchestrator:Enabled"] = "false",
-                        // Requests are sequential; there are no readers to coalesce with.
+                        // Keep index refresh independent of the coalescing timer.
                         ["TaskIndexCache:RefreshCoalesceMilliseconds"] = "0",
                     });
                 });
