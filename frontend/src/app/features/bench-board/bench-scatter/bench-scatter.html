@@ -21,7 +21,8 @@
                 (focus)="hovered.set(point.id)" (blur)="leave(point.id)" (click)="pick.emit(point.id)">
           <span class="scatter__mark" aria-hidden="true"></span>
           <span class="scatter__label" [class.scatter__label--left]="point.labelLeft"
-                [style.--room]="point.room + 'cqw'" aria-hidden="true">{{ point.variant }}</span>
+                [class.scatter__label--zero]="point.y === 0" [style.--room]="point.room + 'cqw'" aria-hidden="true">
+            <span #prefix class="scatter__prefix" [attr.data-prefix]="point.prefix"></span>{{ point.variant }}</span>
         </button>
       }
       @if (hoveredPoint(); as point) {
