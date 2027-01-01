@@ -175,7 +175,9 @@ still load and the run-time backfill can rebuild their family counts.
 The finding file is an atomically replaced array keyed by project scope and
 finding ID. A missing file starts an empty ledger. A malformed file stops
 the update. The ledger contains identifiers, timestamps and numerical
-measurements only. See [Finding publication and measurement](../domains/runner.md#tool-use-evidence-and-reads).
+measurements only. In `earlierFixes`, a fix with state `missing-baseline` has
+null `before` and `after`. Existing measured comparisons retain both values.
+See [Finding publication and measurement](../domains/runner.md#tool-use-evidence-and-reads).
 
 ### Tool-use outlier events
 
