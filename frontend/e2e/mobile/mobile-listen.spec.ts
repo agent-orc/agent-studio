@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { PHONES, expectNoHorizontalOverflow, json, load, mockBackend, phoneCapture, setTheme } from '../helpers/mobile-phone';
+import { PHONES, expectFixedHeadingFits, expectNoHorizontalOverflow, json, load, mockBackend, phoneCapture, setTheme } from '../helpers/mobile-phone';
 import { silence, sounding, trackSound } from '../helpers/round-sound';
 
 /**
@@ -145,6 +145,12 @@ test.use({ viewport: PHONES[0], hasTouch: true, isMobile: true, reducedMotion: '
 test.beforeEach(async ({ page }) => {
   await keepSounds(page);
   await page.clock.setFixedTime(NOW);
+});
+
+test('a 120-character word fits the listen heading at both phone widths', async ({ page }) => {
+  await start(page);
+  await load(page, `/#/m/listen/${UPDATE}`);
+  await expectFixedHeadingFits(page.getByTestId('mobile-page-title'));
 });
 
 for (const theme of themes) {

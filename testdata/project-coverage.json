@@ -1,0 +1,262 @@
+{
+  "measured": true,
+  "state": "incomplete",
+  "measurementCommit": "111111111111111111111111111111111111111a",
+  "recordedAtUtc": "2026-06-01T00:00:00+00:00",
+  "coverageCommit": "111111111111111111111111111111111111111a",
+  "measuredAtUtc": "2026-06-01T00:00:00+00:00",
+  "baseCommit": "222222222222222222222222222222222222222b",
+  "baseLabel": "Deploy 10",
+  "scheduledSuites": [
+    "cart-unit",
+    "runner-coverage"
+  ],
+  "incompleteSuites": [
+    "runner-coverage"
+  ],
+  "summary": {
+    "totals": {
+      "lines": {
+        "covered": 9,
+        "total": 22,
+        "open": 13
+      },
+      "branches": {
+        "covered": 3,
+        "total": 5,
+        "open": 2
+      },
+      "methods": {
+        "covered": 2,
+        "total": 3,
+        "open": 1
+      },
+      "changedLines": {
+        "covered": 1,
+        "total": 11,
+        "open": 10
+      }
+    },
+    "unmeasuredFiles": 1,
+    "untestedFiles": 1,
+    "below50Files": 1,
+    "atLeast90Files": 1,
+    "pointsToTrouble": [
+      {
+        "metric": "open-lines",
+        "score": 100
+      },
+      {
+        "metric": "open-branches",
+        "score": 50
+      },
+      {
+        "metric": "uncovered-lines",
+        "score": 100
+      },
+      {
+        "metric": "uncovered-branches",
+        "score": 0
+      },
+      {
+        "metric": "uncovered-methods",
+        "score": 100
+      }
+    ]
+  },
+  "parts": [
+    {
+      "name": "Backend",
+      "summary": {
+        "totals": {
+          "lines": {
+            "covered": 9,
+            "total": 22,
+            "open": 13
+          },
+          "branches": {
+            "covered": 3,
+            "total": 5,
+            "open": 2
+          },
+          "methods": {
+            "covered": 2,
+            "total": 3,
+            "open": 1
+          },
+          "changedLines": {
+            "covered": 1,
+            "total": 11,
+            "open": 10
+          }
+        },
+        "unmeasuredFiles": 1,
+        "untestedFiles": 1,
+        "below50Files": 1,
+        "atLeast90Files": 1,
+        "pointsToTrouble": [
+          {
+            "metric": "open-lines",
+            "score": 100
+          },
+          {
+            "metric": "open-branches",
+            "score": 50
+          },
+          {
+            "metric": "uncovered-lines",
+            "score": 100
+          },
+          {
+            "metric": "uncovered-branches",
+            "score": 0
+          },
+          {
+            "metric": "uncovered-methods",
+            "score": 100
+          }
+        ]
+      }
+    }
+  ],
+  "changedFiles": [
+    {
+      "path": "backend/Features/Cart/A.cs",
+      "part": "Backend",
+      "feature": "Cart",
+      "repairs": 1,
+      "isNew": true,
+      "counts": {
+        "lines": {
+          "covered": 0,
+          "total": 10,
+          "open": 10
+        },
+        "branches": {
+          "covered": 2,
+          "total": 3,
+          "open": 1
+        },
+        "methods": {
+          "covered": 0,
+          "total": 1,
+          "open": 1
+        },
+        "changedLines": {
+          "covered": 0,
+          "total": 10,
+          "open": 10
+        }
+      }
+    }
+  ],
+  "openBranchesByFeature": [
+    {
+      "part": "Backend",
+      "feature": "Cart",
+      "openBranches": 2
+    },
+    {
+      "part": "Backend",
+      "feature": "Small",
+      "openBranches": 0
+    }
+  ],
+  "files": [
+    {
+      "path": "backend/Features/Cart/A.cs",
+      "part": "Backend",
+      "feature": "Cart",
+      "repairs": 1,
+      "isNew": true,
+      "counts": {
+        "lines": {
+          "covered": 0,
+          "total": 10,
+          "open": 10
+        },
+        "branches": {
+          "covered": 2,
+          "total": 3,
+          "open": 1
+        },
+        "methods": {
+          "covered": 0,
+          "total": 1,
+          "open": 1
+        },
+        "changedLines": {
+          "covered": 0,
+          "total": 10,
+          "open": 10
+        }
+      }
+    },
+    {
+      "path": "backend/Features/Cart/B.cs",
+      "part": "Backend",
+      "feature": "Cart",
+      "repairs": 0,
+      "isNew": false,
+      "counts": {
+        "lines": {
+          "covered": 9,
+          "total": 10,
+          "open": 1
+        },
+        "branches": {
+          "covered": 1,
+          "total": 2,
+          "open": 1
+        },
+        "methods": {
+          "covered": 2,
+          "total": 2,
+          "open": 0
+        },
+        "changedLines": {
+          "covered": 1,
+          "total": 1,
+          "open": 0
+        }
+      }
+    },
+    {
+      "path": "backend/Small.cs",
+      "part": "Backend",
+      "feature": "Small",
+      "repairs": 1,
+      "isNew": false,
+      "counts": {
+        "lines": {
+          "covered": 0,
+          "total": 2,
+          "open": 2
+        },
+        "branches": {
+          "covered": 0,
+          "total": 0,
+          "open": 0
+        },
+        "methods": {
+          "covered": 0,
+          "total": 0,
+          "open": 0
+        },
+        "changedLines": {
+          "covered": 0,
+          "total": 0,
+          "open": 0
+        }
+      }
+    },
+    {
+      "path": "backend/Missing.cs",
+      "part": "Backend",
+      "feature": "Missing",
+      "repairs": 0,
+      "isNew": false,
+      "counts": null
+    }
+  ]
+}

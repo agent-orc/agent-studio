@@ -129,8 +129,12 @@ public sealed class CodeQualityService(CodeQualityStore store, DeployService dep
             || upload.MeasuredAtUtc == default || upload.BaseLabel?.Length > 256
             || upload.BaseCommit is null && upload.BaseLabel is not null)
             return "Invalid commit, deploy or measurement time.";
-        if (upload.IncompleteSuites is null || upload.IncompleteSuites.Count > 1000
-            || upload.IncompleteSuites.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 256))
+        static bool ValidSuites(IReadOnlyList<string> suites) => suites.Count <= 1000
+            && suites.All(id => !string.IsNullOrWhiteSpace(id) && id.Length <= 256);
+
+        if (upload.IncompleteSuites is null || !ValidSuites(upload.IncompleteSuites)
+            || upload.ScheduledSuites is { } scheduled && (!ValidSuites(scheduled)
+                || upload.IncompleteSuites.Except(scheduled).Any()))
             return "Invalid suite list.";
         if (upload.Files is null || upload.Files.Count > MaxFiles) return "Invalid coverage file list.";
         var paths = new HashSet<string>(StringComparer.Ordinal);

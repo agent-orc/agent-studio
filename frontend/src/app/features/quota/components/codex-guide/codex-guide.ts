@@ -40,7 +40,8 @@ export class CodexGuideComponent {
     const slots = this.slots().get(host.hostname) ?? host.hostSlotsInForce;
     const limit = this.limit() ?? this.settings()!.recommended;
     const row = capacity(host.validSignIns, limit, slots);
-    const reason = row.places == null || slots == null ? 'Unknown'
+    const reason = row.places == null ? (slots == null ? null : 'Sign-in count missing')
+      : slots == null ? 'Host slots missing'
       : row.places === slots ? 'Both limits are the same'
       : row.places < slots ? 'The sign-in is the limit' : 'The host is the limit';
     return { ...row, host, reason };

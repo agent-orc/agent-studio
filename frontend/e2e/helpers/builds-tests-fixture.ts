@@ -4,12 +4,12 @@ function json(route: Route, body: unknown): Promise<void> {
   return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 }
 
-const date = (i: number, seconds = 0) => new Date(Date.UTC(2026, 11, 28, 17 - i, 0, seconds)).toISOString();
+export const date = (i: number, seconds = 0) => new Date(Date.UTC(2026, 11, 28, 17 - i, 0, seconds)).toISOString();
 export const failures = [
   { testId: 31, suite: 'Studio.Tests', className: 'Delivery.Gate', name: 'Keeps the previous release', durationMs: 132, message: 'Expected the active release to remain 2.4.1. Received 2.4.2.' },
   { testId: 47, suite: 'frontend', className: 'board.spec.ts', name: 'Restores the selected lane', durationMs: 220, message: 'Expected Ready, received Backlog.' },
 ];
-const checks = Array.from({ length: 60 }, (_, i) => ({
+export const checks = Array.from({ length: 60 }, (_, i) => ({
   check: { runId: 'run-' + i, trigger: 'post-merge', commit: (i === 3 ? 0 : i).toString(16).padStart(3, 'a') + '9d4c017d48', finished: i !== 8,
     startedAtUtc: date(i), finishedAtUtc: date(i, i === 8 ? 94 : 420 + (i * 41 % 170)), stages: [] },
   suiteCount: 3, total: i === 8 ? 302 : 14802, redCount: i === 0 ? 2 : i === 6 || i === 21 ? 1 : 0, missingSuites: 0,

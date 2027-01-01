@@ -95,6 +95,28 @@ describe('Code quality', () => {
     expect(content()).toContain('80 %');
     expect(content()).toContain('not measured');
   });
+  it('waits for file details before distinguishing a removed file from a fixed rule', async () => {
+    const { component, flush, content } = await open('rules');
+    flush('dependencies', fixture.dependencies);
+    const fixed = { ...fixture.findings.items[0], isNew: false, isFixed: true };
+    flush('findings', {
+      ...fixture.findings,
+      total: 2,
+      items: [fixed, { ...fixed, path: 'src/Removed.cs' }],
+    });
+    await Promise.resolve();
+    TestBed.tick();
+    component.componentInstance.route.update((route) => ({ ...route, state: 'fixed' }));
+    component.detectChanges();
+    expect(content()).not.toContain('Effort to fix');
+
+    flush('files', fixture.files);
+    await component.whenStable();
+    component.detectChanges();
+    const rows = (component.nativeElement as HTMLElement).querySelectorAll('tbody tr');
+    expect(rows[0].textContent).toContain('Fixed');
+    expect(rows[1].textContent).toContain('Removed');
+  });
   it.each([
     ['New', '1 new', 'Not met'],
     ['Changed', '0 new', 'Met'],

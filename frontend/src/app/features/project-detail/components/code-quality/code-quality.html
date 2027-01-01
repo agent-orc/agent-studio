@@ -60,17 +60,18 @@
           }
         }
         @case ('rules') {
-          @if (dependencies.value(); as graph) {
-            @if (findings.value(); as items) {
-              <app-quality-rules
-                [data]="data"
-                [graph]="graph"
-                [items]="items"
-                [files]="files.value()"
-                [route]="route()"
-                (changeQuery)="go('rules', $event)"
-              />
-            }
+          @let graph = dependencies.value();
+          @let items = findings.value();
+          @let rows = files.value();
+          @if (graph && items && rows) {
+            <app-quality-rules
+              [data]="data"
+              [graph]="graph"
+              [items]="items"
+              [files]="rows"
+              [route]="route()"
+              (changeQuery)="go('rules', $event)"
+            />
           }
         }
         @case ('trend') {

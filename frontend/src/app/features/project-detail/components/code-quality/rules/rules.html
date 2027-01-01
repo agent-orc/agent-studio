@@ -7,7 +7,7 @@
         report. They do not stop a deploy.</span
       >
     </div>
-    @for (gate of gates(); track gate.name) {
+    @for (gate of gates(); track gate.id) {
       <div class="gate" data-testid="quality-gate">
         <span>{{ gate.name }}</span>
         <b>{{ gate.value }}</b>
@@ -83,7 +83,7 @@
         <tr>
           <td>
             {{ row.path }}
-            @if (row.isFixed && files() && !row.file) {
+            @if (row.isFixed && !row.file) {
               <sui-status-indicator tone="neutral" label="Removed" />
             } @else if (row.isFixed) {
               <sui-status-indicator tone="success" label="Fixed" />

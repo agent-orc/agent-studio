@@ -1,5 +1,5 @@
-import { seedBuilds as seed, failures } from '../helpers/builds-tests-fixture';
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { checks, date, failures, seedBuilds as seed } from '../helpers/builds-tests-fixture';
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { mockConnectedHub, stubMockedStudioSession } from '../helpers/mocked-shell';
@@ -14,7 +14,7 @@ function json(route: Route, body: unknown): Promise<void> {
 }
 
 /** Elements that reach past the right edge of the viewport or scroll sideways themselves. */
-async function overflowing(page: Page, content = page.getByTestId('project-shell-panel-builds-tests')): Promise<string[]> {
+async function overflowing(page: Page, content: Locator): Promise<string[]> {
   return content.evaluate(panel => {
     const width = document.documentElement.clientWidth;
     const found = document.documentElement.scrollWidth > width ? ['document'] : [];
@@ -90,7 +90,10 @@ for (const width of [1280, 390]) {
           await page.setViewportSize({width,height:950});
         }
       }
-      const overflow = await overflowing(page);
+      // The tab strip scrolls internally. Its bounds and the report body must fit the viewport.
+      const strip = panel.getByRole('tablist', { name: 'Builds and tests' });
+      await expect(strip).toBeInViewport({ ratio: 1 });
+      const overflow = await overflowing(page, panel.getByRole('tabpanel'));
       expect(overflow, view + ' fits its panel').toEqual([]);
     };
     await expect(panel.getByText('TaskServer.Tests').first()).toBeVisible();
@@ -217,7 +220,6 @@ for (const width of [1440, 390]) {
       if (message.type() === 'error') errors.push(message.text());
     });
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await mockConnectedHub(page);
     await page.route('**/healthz', route => route.fulfill({ status: 200, body: 'Healthy' }));
     const cards = ['Keep release data on rollback', 'Reject expired releases', 'Restore a saved release', 'Update release notes']
       .map((title, index) => ({ cardKey: 'FIX-' + (81 + index), title, reviewedAt: date(index) }));
@@ -300,6 +302,114 @@ for (const width of [1440, 390]) {
         }
       }
     }
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const width of [1440, 390]) {
+  test('Coverage at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 950 });
+    await seed(page);
+    await page.route('**/healthz', route => route.fulfill({ status: 200, body: 'Healthy' }));
+    await page.goto('/#/projects/PROJ-001/builds-tests');
+    await expect(page.getByTestId('last-result')).toContainText('14,802');
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+    const data = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../testdata/project-coverage.json'), 'utf8'));
+    const count = (covered: number, total: number) => ({ covered, total, open: total - covered });
+    const part = (name: string, lines: number, branches: number, methods: number, changes: number, untestedFiles: number, below50Files: number) => ({
+      name, summary: { totals: { lines: count(lines, 1000), branches: count(branches, 500), methods: count(methods, 200),
+        changedLines: count(changes, 100) }, unmeasuredFiles: 0, untestedFiles, below50Files },
+    });
+    const parts = [part('Backend', 763, 280, 164, 37, 2, 4), part('Frontend', 842, 361, 183, 65, 1, 3),
+      part('Runner', 685, 300, 149, 100, 0, 3), part('Other parts', 930, 432, 191, 100, 0, 1)];
+    const featureRows: [string, number, number][] = [
+      ['Projects', 0, 115], ['Review', 1, 74], ['Pipeline', 0, 66], ['Deploy', 0, 31],
+      ['Settings', 1, 44], ['Checks', 0, 8], ['Chat', 1, 21], ['Usage', 3, 32],
+      ['Milestones', 2, 98], ['Board', 2, 68], ['Tasks', 2, 34], ['Search', 3, 22], ['Cards', 3, 14],
+    ];
+    const openBranchesByFeature = featureRows.map(([feature, index, openBranches]) =>
+      ({ feature, part: parts[index].name, openBranches }));
+    const paths = ['ProjectReader.cs', 'review-history.ts', 'Schedule.cs', 'DeployGate.cs', 'settings-form.ts',
+      'FullCheckApi.cs', 'chat-history.ts', 'Usage.cs', 'Milestones.cs', 'board.ts', 'task.ts', 'search.ts', 'Card.cs'];
+    const changedFiles = paths.map((name, i) => {
+      const part = name.endsWith('.ts') ? 'Frontend' : 'Backend';
+      const feature = openBranchesByFeature[i].feature;
+      const open = [26, 19, 13, 10, 7, 6, 5, 4, 3, 2, 1, 1, 1][i];
+      const covered = [0, 12, 4, 5, 0, 8, 10, 12, 3, 9, 15, 19, 5][i];
+      return { path: part.toLowerCase() + '/' + feature + '/' + name, feature, part, isNew: i === 0 || i === 4,
+        counts: { changedLines: count(covered, open + covered) } };
+    });
+    openBranchesByFeature.sort((a, b) => b.openBranches - a.openBranches);
+    const summary = { totals: { lines: count(3220, 4000), branches: count(1373, 2000), methods: count(687, 800),
+      changedLines: count(302, 400) }, unmeasuredFiles: 0, untestedFiles: 3, below50Files: 11 };
+    const commit = checks[0].check.commit;
+    await page.route('**/code-quality/coverage', route => json(route, { ...data, state: 'complete', incompleteSuites: [],
+      scheduledSuites: ['cart-unit', 'checkout-api'],
+      coverageCommit: commit, measurementCommit: commit, baseLabel: 'Deploy 100', summary, parts, changedFiles, openBranchesByFeature }));
+    const panel = page.getByTestId('project-shell-panel-builds-tests');
+    const coverage = panel.getByRole('tab', { name: 'Coverage' });
+    for (const theme of ['light', 'dark'] as const) {
+      await setSettledTheme(page, theme);
+      await page.screenshot({ path: path.join(RESULTS_DIR, 'builds-tests', `after-${width}-${theme}.png`) });
+    }
+    await coverage.click();
+    await expect(page).toHaveURL(/builds-tests\?view=coverage/);
+    await page.reload();
+    await expect(coverage).toHaveAttribute('aria-selected', 'true');
+    const tab = panel.getByRole('tabpanel');
+    await expect(tab.getByText('By part of ' + PROJECT_NAME, { exact: false })).toBeVisible();
+    await expect(tab).toContainText('Scheduled suites: cart-unit, checkout-api.');
+    const files = tab.getByRole('table', { name: 'Changed files' });
+    const fileRows = files.getByRole('row').filter({ has: page.getByRole('cell') });
+    await expect(fileRows).toHaveCount(10);
+    const ranking = tab.getByRole('region', { name: 'Most open branches' });
+    await expect(ranking.getByRole('strong')).toHaveCount(12);
+    await expect(ranking).not.toContainText('Checks');
+    const all = tab.getByRole('button', { name: 'Show all 13 files' });
+    await expect(all).toHaveAttribute('aria-expanded', 'false');
+    for (const theme of ['light', 'dark'] as const) {
+      await setSettledTheme(page, theme);
+      expect(await overflowing(page, tab)).toEqual([]);
+      const extra = await panel.evaluate(element => element.scrollHeight - element.clientHeight);
+      await page.setViewportSize({ width, height: 950 + extra });
+      await page.screenshot({ path: path.join(RESULTS_DIR, 'coverage', `after-${width}-${theme}.png`) });
+      await page.setViewportSize({ width, height: 950 });
+    }
+    await all.click();
+    await expect(fileRows).toHaveCount(13);
+    await expect(files).toContainText('Card.cs');
+    const less = tab.getByRole('button', { name: 'Show first 10 files' });
+    await expect(less).toHaveAttribute('aria-expanded', 'true');
+    for (const theme of ['light', 'dark'] as const) {
+      await setSettledTheme(page, theme);
+      await less.scrollIntoViewIfNeeded();
+      expect(await overflowing(page, tab)).toEqual([]);
+      await page.screenshot({ path: path.join(RESULTS_DIR, 'coverage', `expanded-${width}-${theme}.png`) });
+    }
+    await less.click();
+    await expect(all).toHaveAttribute('aria-expanded', 'false');
+    await expect(fileRows).toHaveCount(10);
+    await expect(files).not.toContainText('Card.cs');
+    await expect(tab).not.toContainText('last full check');
+    const longSuite = 'checkout'.padEnd(256, 'x');
+    await page.route('**/code-quality/coverage', route => json(route, {
+      ...data,
+      scheduledSuites: [...data.scheduledSuites, longSuite],
+      incompleteSuites: [...data.incompleteSuites, longSuite],
+    }));
+    await page.reload();
+    await expect(tab.getByRole('status')).toContainText('Missing suites: runner-coverage, ' + longSuite);
+    await expect(tab.getByText('Scheduled suites: cart-unit, runner-coverage, ' + longSuite)).toBeVisible();
+    expect(await overflowing(page, tab)).toEqual([]);
+    await expect(tab).toContainText('last full check');
+    await expect(tab).toContainText('1 file not measured');
+    await page.route('**/code-quality/coverage', route => json(route, { measured: false, state: 'unmeasured', summary: null }));
+    await page.reload();
+    await expect(tab).toContainText('scheduled coverage run');
     expect(errors).toEqual([]);
   });
 }

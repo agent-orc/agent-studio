@@ -35,7 +35,7 @@ internal static class QuickRollback
         if (record.State is not (QuickChangeStates.Live or QuickChangeStates.Tested)
             || record.Live is null) return null;
         var stack = Affected(record, records);
-        if (!quick.StillLive(record, stack)
+        if (!quick.StillLive(record, stack, records)
             || !stack.Skip(1).Select(item => item.Record.CardKey).ToHashSet(StringComparer.Ordinal).SetEquals(above))
             return null;
         var pending = record with { Reason = $"Undone by {name}" };

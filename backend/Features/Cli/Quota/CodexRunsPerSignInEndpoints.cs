@@ -96,7 +96,7 @@ public static class CodexRunsPerSignInEndpoints
             var overrides = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             foreach (var (host, value) in rawHosts)
             {
-                if (string.IsNullOrWhiteSpace(host) || !known.Contains(host))
+                if (string.IsNullOrWhiteSpace(host) || !known.ContainsKey(host))
                     return Results.BadRequest(new { error = $"Unknown host '{host}'." });
                 if (!TryReadLimit(value, out var hostLimit))
                     return Results.BadRequest(new { error = InvalidLimitMessage });
@@ -153,24 +153,24 @@ public static class CodexRunsPerSignInEndpoints
         return true;
     }
 
-    private static HashSet<string> KnownHosts(V1ReviewExecutorRegistry registry, CodexRunsPerSignInSetting setting)
+    private static Dictionary<string, CodexSignInReport?> KnownHosts(
+        V1ReviewExecutorRegistry registry, CodexRunsPerSignInSetting setting)
     {
-        var known = registry.ListCodexSignInReports().Select(report => report.HostId)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        known.UnionWith(setting.HostOverrides.Keys);
+        var known = registry.ListCodexSignInReports()
+            .GroupBy(report => report.HostId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.MaxBy(report => report.ReportedAt),
+                StringComparer.OrdinalIgnoreCase);
+        foreach (var host in setting.HostOverrides.Keys.Concat(registry.RegisteredCodingHostIds()))
+            known.TryAdd(host, null);
         return known;
     }
 
     private static CodexRunsPerSignInResponse View(ModelSelectionPolicy policy, V1ReviewExecutorRegistry registry, HttpContext context)
     {
         var setting = policy.CodexRunsPerSignIn;
-        var reportsByHost = registry.ListCodexSignInReports()
-            .GroupBy(report => report.HostId, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.OrderByDescending(report => report.ReportedAt).First(),
-                StringComparer.OrdinalIgnoreCase);
-        var hostnames = reportsByHost.Keys.Concat(setting.HostOverrides.Keys).Concat(registry.RegisteredCodingHostIds())
-            .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(host => host, StringComparer.OrdinalIgnoreCase);
-        var hosts = hostnames.Select(host => BuildHostView(policy, host, reportsByHost.GetValueOrDefault(host))).ToArray();
+        var hosts = KnownHosts(registry, setting)
+            .OrderBy(host => host.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(host => BuildHostView(policy, host.Key, host.Value)).ToArray();
         return new(setting.Limit, CodexRunsPerSignInSetting.Recommended, CodexRunsPerSignInSetting.Min,
             CodexRunsPerSignInSetting.Max, CanChange(context), setting.Version, hosts);
     }

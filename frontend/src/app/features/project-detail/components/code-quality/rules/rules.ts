@@ -40,22 +40,24 @@ const pageSize = 20;
 
 function gates(data: Latest, graph: Dependencies, items: Finding[], paths: Map<string, SourceFile>) {
   const result = rules.map((rule) => {
-    if (!data.baseCommit) return { name: rule.gate, met: null, value: 'No base' };
+    const gate = { id: rule.id, name: rule.gate };
+    if (!data.baseCommit) return { ...gate, met: null, value: 'No base' };
     const findings = items.filter((f) => f.rule === rule.id && f.isNew && !f.isFixed);
     const addedFiles = rule.id === 'no-direct-test';
     if (addedFiles && findings.some((f) => !paths.get(f.path)?.status))
-      return { name: rule.gate, met: null, value: 'not measured' };
+      return { ...gate, met: null, value: 'not measured' };
     const added = addedFiles
       ? findings.filter((f) => paths.get(f.path)?.status === 'New').length
       : findings.length;
     return {
-      name: rule.gate,
+      ...gate,
       met: added === 0,
       value: String(added) + ' new',
     };
   });
   const changed = percent(coverage(data).changedLines);
   result.push({
+    id: 'changed-lines',
     name: 'Tests run 80 % of the changed lines',
     met: changed == null ? null : changed >= 80,
     value:
@@ -67,6 +69,7 @@ function gates(data: Latest, graph: Dependencies, items: Finding[], paths: Map<s
     if (ring.features.length < 2) continue;
     const previous = graph.baseRings.find((r) => r.part === ring.part)?.features.length ?? 0;
     result.push({
+      id: 'ring:' + ring.part,
       name: partLabel(ring.part) + ' ring does not grow',
       met: data.baseCommit ? ring.features.length <= previous : null,
       value: (data.baseCommit ? previous + ' → ' : '') + ring.features.length + ' features',
@@ -86,7 +89,7 @@ export class RulesComponent {
   readonly data = input.required<Latest>();
   readonly graph = input.required<Dependencies>();
   readonly items = input.required<Finding[]>();
-  readonly files = input<SourceFile[]>();
+  readonly files = input.required<SourceFile[]>();
   readonly route = input.required<Address>();
   readonly changeQuery = output<Query>();
   readonly minutes = signal(loadMinutes());
@@ -121,7 +124,7 @@ export class RulesComponent {
   });
   readonly pages = computed(() => Math.max(1, Math.ceil(this.matches().length / pageSize)));
   readonly page = computed(() => Math.min(this.pages(), this.route().page));
-  readonly paths = computed(() => new Map(this.files()?.map((f) => [f.path, f])));
+  readonly paths = computed(() => new Map(this.files().map((f) => [f.path, f])));
   readonly rows = computed(() => {
     const start = (this.page() - 1) * pageSize;
     return this.matches()

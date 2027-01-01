@@ -14,10 +14,28 @@ describe('Rules', () => {
     component.componentRef.setInput('data', fixture.latest);
     component.componentRef.setInput('graph', fixture.dependencies);
     component.componentRef.setInput('items', fixture.findings.items);
+    component.componentRef.setInput('files', []);
     component.componentRef.setInput('route', address());
     component.detectChanges();
     return component;
   }
+
+  it('keeps gate rows with their part keys when labels coincide and the report reorders', () => {
+    const component = render();
+    const ring = fixture.dependencies.rings[0];
+    const first = { ...ring, part: 'web-client' };
+    const second = { ...ring, part: 'web client', features: [...ring.features, 'Reports'] };
+    const update = (rings: (typeof ring)[]) => {
+      component.componentRef.setInput('graph', { ...fixture.dependencies, rings });
+      component.detectChanges();
+      const host: HTMLElement = component.nativeElement;
+      return Array.from(host.querySelectorAll('[data-testid="quality-gate"]')).slice(-2);
+    };
+    const [two, three] = update([first, second]);
+    const refreshed = update([{ ...second }, { ...first }]);
+    expect(refreshed[0]).toBe(three);
+    expect(refreshed[1]).toBe(two);
+  });
 
   it('explains a failed save and clears the alert after a successful retry', async () => {
     await withStorageValues(localStorage, { [key]: null }, async () => {

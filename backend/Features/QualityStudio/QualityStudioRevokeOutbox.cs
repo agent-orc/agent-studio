@@ -102,7 +102,8 @@ public sealed class QualityStudioRevokeOutbox : BackgroundService
             using var response = await _clients.CreateClient("quality-studio-integration").SendAsync(request, ct);
             return response.IsSuccessStatusCode;
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or SecretNotFoundException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException
+            or SecretNotFoundException or SecretRevokedException)
         {
             _logger.LogWarning("Quality Studio revoke delivery will retry for item {ItemId}: {Reason}", item.Id, ex.GetType().Name);
             return false;

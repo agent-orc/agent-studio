@@ -588,6 +588,23 @@ public sealed partial class QuickChangeServiceTests
     }
 
     [Fact]
+    public async Task A_refused_server_offer_cannot_be_claimed_or_started_after_the_host_returns()
+    {
+        StudioMaster();
+        Deploy.SaveDeploySettings(Project, new(null, null, QuickScope: QuickScopes.InterfaceAndServer), Owner);
+        await GreenAsync("QC-1", "class Title { }", QuickMarkTargets.Master, server: true);
+        var offer = Master.Claim()!;
+        Gate("QC-1", BuildTestGateFailureKind.Code);
+        Master.Advance();
+        Assert.Equal(QuickChangeStates.Refused, Quick("QC-1").State);
+
+        await GreenAsync("QC-2", Second, QuickMarkTargets.Master);
+        Assert.Equal("QC-2", Master.Claim()!.CardKey);
+        Assert.NotEqual(DeployOutcomeKind.Ok, Master.Report(offer.Id, new("switching")).Kind);
+        Assert.Equal(QuickChangeStates.Refused, Quick("QC-1").State);
+    }
+
+    [Fact]
     public async Task Studio_looks_again_before_the_link_changes()
     {
         StudioMaster();

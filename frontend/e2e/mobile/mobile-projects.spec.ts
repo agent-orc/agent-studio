@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { BriefProject, ProjectsBrief } from '../../src/app/features/mobile/models/project-brief';
-import { PHONES, boardTraffic, expectNoHorizontalOverflow, json, load, mockBackend, phoneCapture, setTheme } from '../helpers/mobile-phone';
+import { PHONES, boardTraffic, expectFixedHeadingFits, expectNoHorizontalOverflow, json, load, mockBackend, phoneCapture, setTheme } from '../helpers/mobile-phone';
 import { NOTES, PRICES, PROJECTS, WELL, briefOf, projectOf, withMeasure } from '../../src/app/features/mobile/testing/project-fixtures';
 
 /**
@@ -53,6 +53,12 @@ async function prepare(page: Page, projects: readonly BriefProject[] = PROJECTS,
 const title = (page: Page) => page.getByTestId('mobile-page-title');
 const row = (page: Page, name: string) => page.getByTestId('projects-row').filter({ has: page.getByRole('heading', { name, exact: true }) });
 const back = (page: Page) => page.getByTestId('mobile-page-back').tap();
+
+test('a 120-character word fits the project stage heading at both phone widths', async ({ page }) => {
+  await prepare(page);
+  await load(page, '/#/m/project/PROJ-1/run');
+  await expectFixedHeadingFits(title(page));
+});
 
 test('all projects do well: one sentence, the five stages and no warning', async ({ page }) => {
   const { boot } = await prepare(page, WELL);

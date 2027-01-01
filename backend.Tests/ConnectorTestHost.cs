@@ -353,7 +353,7 @@ internal sealed class RecordingTransport : IConnectorUpstreamTransport
             var authorization = request.Headers.Authorization?.ToString();
             lock (_gate) AttachAuthorizations.Add(authorization);
             var (status, body) = Attach(offer!, authorization);
-            return Json(status, body);
+            return body is HttpContent content ? new HttpResponseMessage(status) { Content = content } : Json(status, body);
         }
 
         var observed = new ObservedRequest(
