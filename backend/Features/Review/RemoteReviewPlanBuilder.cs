@@ -401,7 +401,7 @@ public sealed partial class RemoteReviewPlanBuilder
         var resultRef = immutableResultRef ?? subject?.ImmutableResultRef;
         var resultSha = expectedResultSha ?? subject?.ResultSha;
         var (changedPaths, deliveryBase, docsOnly, reverify) = ResolveReviewPaths(
-            task, repositoryPath, planRevision, resultSha, resultRef, changedFiles);
+            task, repositoryPath, integrationRef, published, resultSha, subject?.BaseSha, resultRef, changedFiles);
         var plan = WithVerifyDefinition(task, BuildPlan(task, repositoryPath, projectSettings, planRevision,
                 resultSha, resultRef, changedPaths, deliveryBase, docsOnly, reverify, changedFiles,
                 inventory, hold is not null, fixedCheckWarnings) with
@@ -507,27 +507,29 @@ public sealed partial class RemoteReviewPlanBuilder
     }
 
     private (IReadOnlyList<string>? Paths, string? Base, bool DocsOnly, bool Reverify) ResolveReviewPaths(
-        TaskInfo? task, string? repositoryPath, string? integrationRef, string? resultSha,
-        string? resultRef, IReadOnlyList<string>? changedFiles)
+        TaskInfo? task, string? repositoryPath, string? branch, string? published,
+        string? resultSha, string? runBase, string? resultRef, IReadOnlyList<string>? changedFiles)
     {
+        var integrationRef = published ?? branch;
         IReadOnlyList<string>? OrdinaryPaths() =>
             changedFiles ?? (_git is null || repositoryPath is null || integrationRef is null
                 || string.IsNullOrWhiteSpace(resultRef) ? null
                 : _git.ChangedPathsAgainstMergeBase(repositoryPath, integrationRef, resultRef));
         if (task is null || TaskModes.Normalize(task.Mode) is not (TaskModes.Coding or TaskModes.Concept)
-            || _git is null || repositoryPath is null || integrationRef is null
+            || _git is null || repositoryPath is null || branch is null || integrationRef is null
             || !ReviewSubjectStore.IsValidResultSha(resultSha))
             return (OrdinaryPaths(), null, false, false);
+
+        if (TaskModes.IsConcept(task.Mode))
+        {
+            var (paths, diffBase) = ConceptDeliveryDiff.Read(
+                _git, repositoryPath, branch, resultSha!, runBase, published);
+            return (paths, diffBase, false, false);
+        }
 
         var deliveryBase = _git.GetMergeBase(repositoryPath, integrationRef, resultSha!);
         var fullPaths = deliveryBase is null ? null
             : _git.ChangedPathsAgainstMergeBase(repositoryPath, deliveryBase, resultSha!);
-        if (TaskModes.IsConcept(task.Mode))
-        {
-            // Placement checks the net delivery. A pickup can also list files
-            // that this round restored to their integration versions.
-            return (fullPaths, deliveryBase, false, false);
-        }
         if (fullPaths is { Count: > 0 })
             return (fullPaths, deliveryBase, DocsOnlyDeliveryPolicy.IsDocsOnly(fullPaths), false);
         if (fullPaths is { Count: 0 } && !string.IsNullOrWhiteSpace(resultRef)
