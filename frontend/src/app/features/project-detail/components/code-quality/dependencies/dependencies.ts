@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
-import { partLabel } from '../quality-data';
+import { partLabel, type Query } from '../quality-data';
 import type { Dependencies, Latest, SourceFile } from '../quality-data';
 
 function matrix(files: SourceFile[], ring: string[]) {
@@ -67,6 +67,7 @@ function matrix(files: SourceFile[], ring: string[]) {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class DependenciesComponent {
+  readonly city = output<Query>();
   readonly data = input.required<Latest>();
   readonly graph = input.required<Dependencies>();
   readonly files = input.required<SourceFile[]>();

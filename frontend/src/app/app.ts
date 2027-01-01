@@ -1938,15 +1938,9 @@ export class App implements OnInit, OnDestroy {
     this.refresh();
   }
 
-  /**
-   * Project UX/UI panel "Create follow-up task" / per-row "Task" action
-   * (slice 6 of the quality-system mockup). Opens the existing create-job
-   * dialog pre-filled with a prompt body the panel composed from the
-   * council note or the design overview. The user picks model /
-   * target-state / title before submitting.
-   */
-  onUxuiFollowUp(event: { projectName: string; prefill: string; title: string }): void {
-    this.createJobForm.openUxuiFollowUp(event, this.watchPaths());
+  /** Open the create dialog for a project follow-up. The operator submits the card. */
+  onProjectFollowUp(event: { projectName: string; prefill: string; title: string }): void {
+    this.createJobForm.openProjectFollowUp(event, this.watchPaths());
   }
 
   /** Refresh the kanban after a UX/UI design action was queued so the new job appears. */

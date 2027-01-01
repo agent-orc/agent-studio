@@ -86,6 +86,7 @@ function gates(data: Latest, graph: Dependencies, items: Finding[], paths: Map<s
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class RulesComponent {
+  readonly city = output<Query>();
   readonly data = input.required<Latest>();
   readonly graph = input.required<Dependencies>();
   readonly items = input.required<Finding[]>();

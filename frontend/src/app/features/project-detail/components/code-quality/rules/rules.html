@@ -82,14 +82,26 @@
       @for (row of rows(); track row.rule + ':' + row.path) {
         <tr>
           <td>
-            {{ row.path }}
-            @if (row.isFixed && !row.file) {
-              <sui-status-indicator tone="neutral" label="Removed" />
-            } @else if (row.isFixed) {
-              <sui-status-indicator tone="success" label="Fixed" />
-            } @else if (row.isNew) {
-              <sui-status-indicator tone="info" label="New" />
-            }
+            <div class="finding-file">
+              @if (row.file && !row.file.isTestFile) {
+                <button
+                  class="city-link"
+                  type="button"
+                  (click)="city.emit({ question: 'added', file: row.path })"
+                >
+                  {{ row.path }}
+                </button>
+              } @else {
+                {{ row.path }}
+              }
+              @if (row.isFixed && !row.file) {
+                <sui-status-indicator tone="neutral" label="Removed" />
+              } @else if (row.isFixed) {
+                <sui-status-indicator tone="success" label="Fixed" />
+              } @else if (row.isNew) {
+                <sui-status-indicator tone="info" label="New" />
+              }
+            </div>
           </td>
           <td>{{ row.label }}</td>
           <td>{{ row.file?.lines ?? '–' }}</td>
