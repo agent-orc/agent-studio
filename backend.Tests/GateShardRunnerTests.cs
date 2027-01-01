@@ -127,6 +127,24 @@ public sealed class GateShardRunnerTests : IDisposable
     }
 
     [SkippableFact]
+    public async Task A_console_failure_with_no_trx_report_is_infrastructure_not_a_confirmed_code_failure()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "The fake dotnet is a POSIX shell script.");
+        File.WriteAllText(Mode, "crash-no-report");
+
+        var result = await RunGateAsync(shardLanes: 1);
+
+        Assert.Equal(BuildTestGateVerdict.Fail, result.Verdict);
+        Assert.Equal(BuildTestGateFailureKind.Environment, result.FailureKind);
+        Assert.False(result.RetryPerformed);
+        Assert.Empty(result.FlakyQuarantinedFailures);
+        var crashed = Assert.Single(Assert.Single(result.TestShards).Shards,
+            shard => shard.Outcome == GateShardOutcomes.Infrastructure);
+        Assert.Equal(GateShardDetails.NoTestReport, crashed.Detail);
+        Assert.Null(crashed.Rerun);
+    }
+
+    [SkippableFact]
     public async Task A_killed_shard_next_to_green_shards_is_an_infrastructure_verdict()
     {
         Skip.If(OperatingSystem.IsWindows(), "The fake dotnet is a POSIX shell script.");
@@ -382,7 +400,9 @@ public sealed class GateShardRunnerTests : IDisposable
     /// <c>abort</c> prints FlakyTests' failure and then a test host crash,
     /// <c>abort0</c> prints the crash and still exits 0, <c>nomatch</c> fails
     /// FlakyTests and its re-run selects no test, <c>leak</c> ignores the shard
-    /// filter, and <c>mismatch</c> prints a failure the TRX report records as passed.
+    /// filter, <c>mismatch</c> prints a failure the TRX report records as passed,
+    /// and <c>crash-no-report</c> prints FlakyTests' console failure, exits 1, and
+    /// writes no TRX at all (the host died before flushing its report).
     /// </summary>
     private void WriteFakeDotNet()
     {
@@ -435,7 +455,7 @@ public sealed class GateShardRunnerTests : IDisposable
               if [ "$c" = FlakyTests ]; then
                 name=Sometimes
                 case "$mode" in
-                  broken) outcome=Failed; failed=1;;
+                  broken|crash-no-report) outcome=Failed; failed=1;;
                   flaky|nomatch|abort) if [ -n "$settings" ]; then outcome=Failed; failed=1; fi;;
                   mismatch) if [ -n "$settings" ]; then failed=1; fi;;
                   abort0) aborted=1;;
@@ -456,7 +476,9 @@ public sealed class GateShardRunnerTests : IDisposable
               definitions="$definitions<UnitTest id=\"id-$c\" name=\"$name\"><TestMethod className=\"Product.Tests.$c\" name=\"$name\" /></UnitTest>"
             done
             if [ -n "$aborted" ]; then echo "The active test run was aborted. Reason: Test host process crashed"; echo "Test Run Aborted."; fi
-            if [ -n "$prefix" ] && [ -n "$dir" ]; then
+            skip_trx=""
+            if [ "$mode" = crash-no-report ]; then case "$run" in *FlakyTests*) skip_trx=1;; esac; fi
+            if [ -n "$prefix" ] && [ -n "$dir" ] && [ -z "$skip_trx" ]; then
               echo "<?xml version=\"1.0\" encoding=\"utf-8\"?><TestRun><Results>$results</Results><TestDefinitions>$definitions</TestDefinitions><ResultSummary outcome=\"$summary\" /></TestRun>" > "$dir/${prefix}_1.trx"
             fi
             if [ "$mode" = hang-after-result ] && [ -n "$settings" ]; then

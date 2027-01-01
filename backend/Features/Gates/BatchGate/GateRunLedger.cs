@@ -109,13 +109,21 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
     internal DateTimeOffset? LastObservedFinish(string project)
         => _lastFinished.TryGetValue(project, out var finished) ? finished : null;
 
-    public void Record(GateRunLedgerRow row, BuildTestGateRequest request, BuildTestGateResult result)
+    /// <summary>True only when this call durably recorded a new row: a retry
+    /// that repeats an already-recorded or conflicting run id returns false,
+    /// so a caller's paired side effects (history, execution facts) run once
+    /// per run id, not once per call.</summary>
+    public bool Record(GateRunLedgerRow row, BuildTestGateRequest request, BuildTestGateResult result)
     {
-        if (TryAppend(row)) history?.Gate(row, request, result);
+        var isNew = TryAppend(row);
+        if (isNew) history?.Gate(row, request, result);
+        return isNew;
     }
 
-    public void Append(GateRunLedgerRow row) => TryAppend(row);
+    public bool Append(GateRunLedgerRow row) => TryAppend(row);
 
+    /// <summary>True only when this call wrote the row for the first time; a
+    /// byte-identical retry or a conflicting duplicate returns false.</summary>
     private bool TryAppend(GateRunLedgerRow row)
     {
         if (string.IsNullOrWhiteSpace(row.RunId) || row.RunId.Length > 100
@@ -143,8 +151,10 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
                 }
                 catch (IOException) when (File.Exists(path))
                 {
+                    // Already recorded by an earlier call with this run id: not a new
+                    // row, so the caller's paired side effects must not repeat either.
                     if (File.ReadAllBytes(temporary).AsSpan().SequenceEqual(File.ReadAllBytes(path)))
-                        return true;
+                        return false;
                     _logger.LogWarning("gate-run-ledger-conflict run_id={RunId} path={Path}",
                             row.RunId, path);
                     return false;
@@ -423,8 +433,8 @@ public sealed class LedgeredBuildTestGateRunner(IBuildTestGateRunner inner, Gate
         {
             var row = GateRunLedger.FromResult(request, result, requested, finished, slot,
                 load, GateRunLedger.HostLoad());
-            ledger.Record(row, request, result);
-            if (store is not null && row.Type is ("batch-pre-check" or "per-task-gate"))
+            var recordedNow = ledger.Record(row, request, result);
+            if (recordedNow && store is not null && row.Type is ("batch-pre-check" or "per-task-gate"))
                 store.RecordExecution(new BatchGateExecutionFact(row.Project, null, row.RunId,
                     result.TestedSha ?? request.ExpectedSha ?? "", row.Outcome, Environment.MachineName,
                     requested, finished, row.QueueWaitMs, 0, result.OriginEvidencePath ?? "",

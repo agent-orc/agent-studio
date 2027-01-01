@@ -23,6 +23,10 @@ public sealed class ClaimedBatchGateRunner(IBatchGateSubjectAuthority gates, Git
     public const string BridgeMode = "bridge";
     internal TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>Bounds the best-effort cancel call below: an authority that lost
+    /// its host must not keep the caller's own cancellation from completing.</summary>
+    internal TimeSpan CancelGrace { get; set; } = TimeSpan.FromSeconds(30);
+
     /// <summary>
     /// Claimed gate work is opt-in (operator decision 15.10.2026): an unset
     /// value keeps the SSH bridge, so production behavior does not change.
@@ -77,9 +81,15 @@ public sealed class ClaimedBatchGateRunner(IBatchGateSubjectAuthority gates, Git
         }
         catch (OperationCanceledException)
         {
-            // Best effort: an unreachable authority expires the attempt at its dispatch deadline.
-            try { await gates.CancelAsync(status.Subject.SubjectId, CancellationToken.None).ConfigureAwait(false); }
-            catch (Exception cancel) when (cancel is HttpRequestException or InvalidDataException)
+            // Best effort: an unreachable authority expires the attempt at its dispatch
+            // deadline, so this cleanup is bounded and never blocks the caller's own cancellation.
+            try
+            {
+                using var grace = new CancellationTokenSource(CancelGrace);
+                await gates.CancelAsync(status.Subject.SubjectId, grace.Token).ConfigureAwait(false);
+            }
+            catch (Exception cancel) when (cancel is HttpRequestException or InvalidDataException
+                or OperationCanceledException)
             {
                 SilentCatch.Warn(cancel, "ClaimedBatchGateRunner: cancel batch gate subject");
             }

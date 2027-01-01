@@ -176,6 +176,20 @@ public sealed class GateRunLedgerTests : IDisposable
     }
 
     [Fact]
+    public async Task Repeated_run_id_does_not_double_count_host_minutes_in_execution_facts()
+    {
+        var ledger = new GateRunLedger(_root);
+        var store = new BatchGateStore(Path.Combine(_root, "store"));
+        var runner = new LedgeredBuildTestGateRunner(new FixedGate(BuildTestGateVerdict.Ok), ledger, store);
+        var request = Request("repeat-exec") with { GateId = "post-build-test-gate" };
+
+        await Run(runner, request);
+        await Run(runner, request);
+
+        Assert.Single(store.ListAllExecutions());
+    }
+
+    [Fact]
     public async Task Failing_ledger_store_does_not_change_gate_verdict()
     {
         Directory.CreateDirectory(_root);
