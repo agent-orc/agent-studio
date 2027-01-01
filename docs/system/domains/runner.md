@@ -777,8 +777,12 @@ G4 uses the runner's repeated-status share for attempts containing the
 family and reporting commands. G7 divides the family's check wall time by
 total attempt wall time. Family `all` covers the whole attempt population.
 
-The entry moves from `new` to `proposed` to `fix-landed`. Missing baselines,
-empty denominators and sparse weeks keep it pending. Studio records
+The entry moves from `new` to `proposed` to `fix-landed`. If the baseline
+cannot be measured, Studio records `missing-baseline` and retries the baseline
+on subsequent folds while the fix is current. A qualifying follow-up moves
+that fix into history with its reason and no verdict. Each fix uses its own
+baseline and first qualifying week. Sparse weeks keep the comparison pending.
+Studio records
 `improved` for a share at most half the baseline or strictly below the
 class threshold (G5 10%, G4 30%, G1 15%, G7 85%). Otherwise it records
 `not-improved` and publishes `tool-use.finding-not-improved` with floor 60.
@@ -829,7 +833,8 @@ the runner session with `team-member-tool-use-turn-limit`.
   accepts 1 to 128 ASCII letters, digits, periods, underscores or hyphens.
   The server matches both the saved and live project set in the workspace.
   `history` contains the matching ledger record with its item IDs, card key,
-  fix commit and time, state, earlier fixes and the two measurements. Each
+  fix commit and time, state, earlier fixes and the two measurements. For
+  `missing-baseline`, both `before` and `after` are null. Each
   measurement gives `since`, `until`, `attempts` and `share`. A missing or
   out-of-scope ID returns empty history. Both response arrays are present,
   with the unused one empty.
