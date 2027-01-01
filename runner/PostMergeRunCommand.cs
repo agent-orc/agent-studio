@@ -1084,22 +1084,38 @@ public sealed class PostMergeRunCommand
             throw new IOException("Checkpoint targets must have real directories as ancestors.");
     }
 
-    private bool EmptyCommandTemp(CancellationToken ct)
+    private string? CommandTemp(int ordinal)
+    {
+        // Completed steps in legacy journals can depend on checkout-local temp.
+        if (_testTemp is null || _testTemp != Path.Combine(ShortTempRoot, "t")) return _testTemp;
+
+        var root = ShortTempRoot;
+        if (!OwnsShortTemp(root, CommandWorkspace))
+            throw new IOException($"The post-merge temp directory has a different owner: {root}");
+        var path = Path.Combine(root, FormattableString.Invariant($"t{ordinal}"));
+        Directory.CreateDirectory(path);
+        RequireRealDirectory(path);
+        return path;
+    }
+
+    private bool EmptyCommandTemp(string directory, bool sweepShared, CancellationToken ct)
     {
         var root = ShortTempRoot;
         var temp = Path.Combine(root, "t");
-        // Completed steps in legacy journals can depend on checkout-local temp.
         if (_testTemp != temp) return true;
 
         try
         {
             if (!OwnsShortTemp(root, CommandWorkspace))
                 throw new IOException($"The post-merge temp directory has a different owner: {root}");
-            RequireRealDirectory(temp);
-
-            // Purge is best-effort. A checkpoint needs proof that the folder is empty,
-            // including when the purge could not enumerate it.
             ct.ThrowIfCancellationRequested();
+            ResilientDirectory.Delete(directory, ct);
+            if (File.Exists(directory)) throw new IOException($"Command temp path replaced: {directory}");
+            if (!sweepShared) return true;
+
+            // Check for residue from a previous command too. Purge is best-effort,
+            // so a checkpoint still needs proof that the folder is empty.
+            RequireRealDirectory(temp);
             ReviewTempResidue.Purge(temp, root);
             var remaining = Directory.EnumerateFileSystemEntries(temp).FirstOrDefault();
             if (remaining is not null)
@@ -1807,9 +1823,11 @@ public sealed class PostMergeRunCommand
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
         if (_journal is not null && Container?.CheckPlan(ProjectKey, _journal.Definition.Stages) is { } sizeError)
             throw new PostMergeCheckpointException(sizeError);
+        var temp = CommandTemp(ordinal);
         using var envelope = WorkerCgroup.PrepareTestCommand(environment, line => _output.WriteLine(line),
-            _testHome, _testTemp, shape, PhysicalCgroup?.CgroupDirectory, memory: Container is null ? CommandLimit(command) : null,
+            _testHome, temp, shape, PhysicalCgroup?.CgroupDirectory, memory: Container is null ? CommandLimit(command) : null,
             containerCgroup: Container?.DirectoryPath);
+        var directory = temp ?? envelope.Environment["TEST_ENVELOPE_TEMP"]!;
         var reported = 0;
         void Observe(TestMemoryEvidence memory)
         {
@@ -1868,6 +1886,8 @@ public sealed class PostMergeRunCommand
                     CheckPressure(cached);
                     duration?.Invoke(cached.DurationMs);
                     report?.Invoke(cached.Report);
+                    envelope.Dispose();
+                    _tempCleanupFailed |= !EmptyCommandTemp(directory, false, ct);
                     return (cached.ExitCode, cached.TimedOut, cached.Output);
                 }
                 if (CommandExecutor is null) before = Container?.Snapshot();
@@ -1886,7 +1906,6 @@ public sealed class PostMergeRunCommand
 
         var prefix = "studio-full-" + Guid.NewGuid().ToString("N");
         var suiteName = FullCheckReport.SuiteFor(command);
-        var directory = _testTemp ?? Path.GetTempPath();
 
         var session = 0;
         void CleanupChildren(Exception? primary = null)
@@ -1942,10 +1961,12 @@ public sealed class PostMergeRunCommand
                 // Stop this command's leftover processes first, so that nothing it started
                 // can change the folder after the checksum.
                 envelope.Dispose();
+                // Reports are durable. Remove only this shard's folder while peers
+                // run. The last finisher can also clear the old shared folder.
+                var sweepShared = !_tempCleanupFailed && _runningCommands == 0;
+                _tempCleanupFailed |= timedOut || !EmptyCommandTemp(directory, sweepShared, ct);
                 if (_runningCommands == 0)
                 {
-                    // Parallel shards share t. Their reports and processes must all be finished.
-                    _tempCleanupFailed = !EmptyCommandTemp(ct);
                     var writes = Interlocked.Read(ref _workspaceWrites);
                     _journal.WorkspaceDigest = _tempCleanupFailed ? null : CheckpointDigest(ct);
                     _keptDigest = (_journal.WorkspaceDigest, writes);

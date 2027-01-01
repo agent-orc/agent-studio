@@ -22,6 +22,7 @@ internal static class TempRootBootstrap
     internal static void RedirectTempRoot()
     {
         TestTempRoot.Redirect();
+        GitProcessBoundary.BeforeClone = NetworkCloneGuard.Check;
         // Observe faulted tasks before the first host boots and between host
         // lifetimes. A test that must detect a leaked task forces collections and
         // lives in backend.Isolated.Tests (UnobservedTaskExceptionProbe).

@@ -76,6 +76,7 @@ public sealed class NetworkedSecurityEndpointTests
         protected override void ConfigureHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Test");
+            builder.UseMissingLocalOrigin();
             builder.ConfigureServices(services =>
             {
                 services.AddSingleton<IStartupFilter>(new RemoteIpStartupFilter(() => _remoteIp));
@@ -176,7 +177,7 @@ public sealed class NetworkedSecurityEndpointTests
         using var saved = await Send(HttpMethod.Put, $"/api/projects/{id}",
             new { repositoryUrl = "https://example.test/later.git" });
         saved.EnsureSuccessStatusCode();
-        // The save starts the checkout by itself (AGT-5513); this host does not exist, so it ends failed.
+        // The save starts the checkout by itself (AGT-5513); the missing local origin makes it fail.
         async Task<ProjectServerCheckoutStatus> Settled()
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));

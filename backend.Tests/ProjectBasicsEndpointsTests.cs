@@ -1131,6 +1131,7 @@ public sealed class ProjectBasicsEndpointsTests
             .WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Test");
+                builder.UseMissingLocalOrigin();
                 builder.ConfigureAppConfiguration((_, config) =>
                     config.AddInMemoryCollection(new Dictionary<string, string?>
                     {
