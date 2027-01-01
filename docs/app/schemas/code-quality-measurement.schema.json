@@ -6,6 +6,8 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "commit", "baseCommit", "baseLabel", "state", "run", "parts", "files", "findings", "rings", "baseRings", "changedTogetherPairs", "pointsToTrouble", "history", "trend"],
+  "if": { "properties": { "schemaVersion": { "minimum": 2 } } },
+  "then": { "required": ["features", "links", "baseFeatures", "baseLinks"] },
   "properties": {
     "schemaVersion": {
       "type": "integer",
@@ -26,6 +28,10 @@
     "parts": { "type": "array", "items": { "$ref": "#/$defs/partMetrics" } },
     "files": { "type": "array", "items": { "$ref": "#/$defs/fileMetrics" }, "description": "Measured product and test files. isTestFile distinguishes them." },
     "findings": { "type": "array", "items": { "$ref": "#/$defs/ruleFinding" } },
+    "features": { "type": "array", "items": { "$ref": "#/$defs/featureNode" } },
+    "links": { "type": "array", "items": { "$ref": "#/$defs/featureLink" } },
+    "baseFeatures": { "type": ["array", "null"], "items": { "$ref": "#/$defs/featureNode" } },
+    "baseLinks": { "type": ["array", "null"], "items": { "$ref": "#/$defs/featureLink" } },
     "rings": { "type": "array", "items": { "$ref": "#/$defs/featureRing" }, "description": "One entry per part that has a ring, at the measured commit." },
     "baseRings": { "type": "array", "items": { "$ref": "#/$defs/featureRing" }, "description": "The same, at the base commit; empty without a base." },
     "changedTogetherPairs": { "type": "array", "items": { "$ref": "#/$defs/changedTogetherPair" } },
@@ -135,6 +141,27 @@
         "part": { "type": "string" },
         "isNew": { "type": "boolean" },
         "isFixed": { "type": "boolean" }
+      }
+    },
+    "featureNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["part", "feature"],
+      "properties": {
+        "part": { "type": "string" },
+        "feature": { "type": "string" }
+      }
+    },
+    "featureLink": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["part", "fromFeature", "toPart", "toFeature", "fileCount"],
+      "properties": {
+        "part": { "type": "string" },
+        "toPart": { "type": "string" },
+        "fromFeature": { "type": "string" },
+        "toFeature": { "type": "string" },
+        "fileCount": { "type": "integer", "minimum": 1 }
       }
     },
     "linkToCut": {

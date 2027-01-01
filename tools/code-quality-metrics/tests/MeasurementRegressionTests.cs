@@ -158,4 +158,121 @@ public sealed class MeasurementRegressionTests
         Assert.Equal(1, Assert.Single(ring.LinksToCut).FileCount);
         Assert.Equal("web", result.Files.Single(f => f.Path == "web/root.ts").Feature);
     }
+
+    [Fact]
+    public void Both_snapshots_store_features_and_distinct_importers_even_outside_a_ring()
+    {
+        using var repo = new GitFixture();
+        var baseline = repo.Commit("before", ("web/a/main.ts", "import '../b/one';"),
+            ("web/b/one.ts", "export class One {}"), ("web/b/two.ts", "export class Two {}"));
+        var tip = repo.Commit("after", ("web/a/main.ts", "import '../b/one'; import '../b/two';"),
+            ("web/a/second.ts", "import '../b/one';"), ("web/a/only.spec.ts", "import '../b/one';"),
+            ("web/c/alone.ts", "export class Alone {}"));
+        var result = Measure(repo, tip, baseline);
+        Assert.Contains(new FeatureNode("web", "c"), result.Features!);
+        Assert.Equal(2, result.BaseFeatures!.Count);
+        Assert.Equal(new FeatureLink("web", "a", "web", "b", 2), Assert.Single(result.Links!));
+        Assert.Equal(new FeatureLink("web", "a", "web", "b", 1), Assert.Single(result.BaseLinks!));
+    }
+
+    [Fact]
+    public void Links_across_parts_keep_equal_feature_names_distinct()
+    {
+        using var repo = new GitFixture();
+        var result = Measure(repo, repo.Commit("import",
+            ("web/a/main.ts", "import '../../shared/a/one';"),
+            ("shared/a/one.ts", "export class One {}")));
+        Assert.Equal(new FeatureLink("web", "a", "shared", "a", 1), Assert.Single(result.Links!));
+        Assert.Empty(result.Rings);
+        Assert.Null(result.BaseLinks);
+    }
+
+    [Fact]
+    public void Non_ascii_paths_keep_both_history_and_deployment_status()
+    {
+        using var repo = new GitFixture();
+        const string path = "app/Fähre.cs";
+        var baseline = repo.Commit("first", (path, "class A {}"));
+        var tip = repo.Commit("fix ferry", (path, "class A { int i; }"), ("app/東京.cs", "class B {}"));
+        var result = Measure(repo, tip, baseline);
+        var file = result.Files.Single(f => f.Path == path);
+        Assert.Equal(2, file.Changes);
+        Assert.Equal(1, file.Repairs);
+        Assert.Equal(FileStatus.Changed, file.Status);
+        Assert.Equal(FileStatus.New, result.Files.Single(f => f.Path == "app/東京.cs").Status);
+    }
+
+    [Fact]
+    public void Empty_commits_do_not_consume_the_next_paths_or_subject()
+    {
+        using var repo = new GitFixture();
+        repo.Commit("first", ("web/a.ts", "export class First {}"));
+        repo.Commit("empty");
+        var tip = repo.Commit("fix tab", ("web/naïve name.ts", "export class Second {}"));
+        var git = repo.Reader();
+        var history = git.Log(tip, git.CommitDate(tip), 60);
+        Assert.Equal("web/naïve name.ts", Assert.Single(history[0].Files));
+        Assert.Empty(history[1].Files);
+        Assert.Equal("web/a.ts", Assert.Single(history[2].Files));
+    }
+
+    [Fact]
+    public void History_read_failure_is_distinct_from_no_older_commit()
+    {
+        using var repo = new GitFixture();
+        var reader = repo.Reader();
+        var tip = repo.Commit("empty");
+        var date = new DateOnly(1990, 1, 1);
+        Assert.Null(reader.CommitBeforeOrAt(tip, date));
+        Assert.Throws<InvalidOperationException>(() => reader.CommitBeforeOrAt("unknown", date));
+    }
+
+    [Fact]
+    public void A_failed_log_never_looks_like_zero_changes()
+    {
+        using var repo = new GitFixture();
+        Assert.Throws<InvalidOperationException>(() => repo.Reader().Log("unknown", DateTimeOffset.UtcNow, 60));
+    }
+
+    [Fact]
+    public void Missing_blob_aborts_the_whole_measurement()
+    {
+        using var repo = new GitFixture();
+        var tip = repo.Commit("start", ("app/A.cs", "class A {}"), ("app/B.cs", "class B {}"));
+        var sha = repo.Reader().ListTree(tip).First().BlobSha;
+        File.Delete(Path.Combine(repo.RepoPath, ".git", "objects", sha[..2], sha[2..]));
+        var error = Assert.Throws<InvalidOperationException>(() => Measure(repo, tip));
+        Assert.Contains(sha, error.Message);
+    }
+
+    [Fact]
+    public void Batch_process_failure_cannot_return_an_empty_dictionary()
+    {
+        using var repo = new GitFixture();
+        Directory.Delete(Path.Combine(repo.RepoPath, ".git"), true);
+        Assert.Throws<InvalidOperationException>(() => new GitReader(repo.RepoPath).ReadBlobsBatch([new string('a', 40)]));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("abc blob 5")]
+    [InlineData("abc blob 5\nshort")]
+    [InlineData("abc blob 1\nx!")]
+    [InlineData("other blob 1\nx\n")]
+    [InlineData("abc blob -1\n")]
+    [InlineData("abc blob bad\n")]
+    [InlineData("abc blob 1\nx\nextra")]
+    public void Batch_rejects_malformed_or_truncated_replies(string data)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes(data);
+        Assert.Throws<InvalidOperationException>(() => GitReader.ParseBatchOutput(bytes, ["abc"]));
+    }
+
+    [Fact]
+    public void A_listed_configuration_that_cannot_be_read_aborts_analysis()
+    {
+        using var repo = new GitFixture();
+        var tip = repo.Commit("empty");
+        Assert.Throws<InvalidOperationException>(() => TsConfigResolver.Load(repo.Reader(), tip, ["tsconfig.json"]));
+    }
 }

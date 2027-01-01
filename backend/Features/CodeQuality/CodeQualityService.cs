@@ -104,7 +104,7 @@ public sealed class CodeQualityService(CodeQualityStore store, DeployService dep
 
     public CodeQualityLatestResponse Latest(string project)
     {
-        var record = store.Latest(project);
+        var record = store.Summary(project);
         if (record is null)
             return new CodeQualityLatestResponse(false, "no measurement has been recorded for this project yet",
                 null, null, null, null, null, null, null, null, null, null, null, null, null, null);
@@ -113,9 +113,16 @@ public sealed class CodeQualityService(CodeQualityStore store, DeployService dep
             return new CodeQualityLatestResponse(false, "the measured commit has no supported code",
                 m.SchemaVersion, m.Commit, m.BaseCommit, m.BaseLabel, m.State.ToString(), m.Run,
                 record.RecordedAtUtc, null, null, null, null, null, null, null);
+        var byRule = m.Findings.ToLookup(finding => finding.Rule);
+        var counts = RuleFindings.Rules.Union(byRule.Select(group => group.Key)).Select(rule =>
+        {
+            var findings = byRule[rule];
+            return new FindingCounts(rule, findings.Count(f => !f.IsFixed),
+                findings.Count(f => f.IsNew && !f.IsFixed), findings.Count(f => f.IsFixed));
+        }).ToList();
         return new CodeQualityLatestResponse(true, null, m.SchemaVersion, m.Commit, m.BaseCommit, m.BaseLabel,
             m.State.ToString(), m.Run, record.RecordedAtUtc, m.Parts, m.ChangedTogetherPairs, m.PointsToTrouble,
-            m.History, m.Trend, m.Files.Count, m.Findings.Count);
+            m.History, m.Trend, record.FileCount ?? m.Files.Count, counts.Sum(c => c.Current), counts, m.Rings, m.BaseRings);
     }
 
     public CodeQualityFilesResponse? Files(string project, int page, int pageSize)
@@ -143,7 +150,7 @@ public sealed class CodeQualityService(CodeQualityStore store, DeployService dep
 
     public CodeQualityDependenciesResponse Dependencies(string project)
     {
-        var record = store.Latest(project);
+        var record = store.Summary(project);
         if (record is null)
             return new CodeQualityDependenciesResponse(false, "no measurement has been recorded for this project yet",
                 null, null, null, null, null);
@@ -151,12 +158,16 @@ public sealed class CodeQualityService(CodeQualityStore store, DeployService dep
         if (m.State == RepositoryState.NoSupportedCode)
             return new CodeQualityDependenciesResponse(false, "the measured commit has no supported code",
                 m.Commit, m.BaseCommit, m.BaseLabel, null, null);
-        return new CodeQualityDependenciesResponse(true, null, m.Commit, m.BaseCommit, m.BaseLabel, m.Rings, m.BaseRings);
+        var legacy = m.Features is null || m.Links is null
+            ? LinkGraph.Dependencies(m.Files)
+            : null;
+        return new CodeQualityDependenciesResponse(true, null, m.Commit, m.BaseCommit, m.BaseLabel, m.Rings, m.BaseRings,
+            m.Features ?? legacy?.Features, m.Links ?? legacy?.Links, m.BaseFeatures, m.BaseLinks);
     }
 
     public CodeQualityFindingsResponse? Findings(string project, string state, int page, int pageSize)
     {
-        var record = store.Latest(project);
+        var record = store.Summary(project);
         if (record is null) return null;
         var (safePage, safeSize) = SafePaging(page, pageSize);
         var all = record.Measurement.Findings.AsEnumerable();
