@@ -1,3 +1,4 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { test, expect } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -109,7 +110,7 @@ test('idle ledger remains current while partial coverage names missing prices an
   await expect(cost).toHaveText(/^\s*Today \$12\.48\s*$/);
   await expect(page.getByTestId('status-bar-stale')).toHaveAccessibleName(/costs|price/);
   await expect(cost).not.toContainText('old');
-  await expect(cost).toHaveAttribute('title', /Demo Platform: unknown-model.*Missing Source/);
+  expect(await readStudioHint(cost)).toMatch(/Demo Platform: unknown-model.*Missing Source/);
   for (const theme of ['dark', 'light'] as const) {
     await setTheme(page, theme);
     await page.screenshot({ path: join(shots, `partial-ledger-${theme}--mocked.png`), animations: 'disabled' });
@@ -153,7 +154,7 @@ test('one footer entry per subscription, honest age, host problem, account and r
   await expect(codex).toHaveText(/^\s*Codex\s+15%\s*$/, { useInnerText: true });
   await expect(codex).toHaveAccessibleName(/WK 15% resets .*America\/New_York \(in \d+ h\)/);
   await expect(claude).toHaveAccessibleName(/1 h old/);
-  await expect(claude).toHaveAttribute('title', /Refresh the usage source or check the provider connection in Execution Hosts/);
+  expect(await readStudioHint(claude)).toMatch(/Refresh the usage source or check the provider connection in Execution Hosts/);
   await expect(footer.getByTestId('footer-usage-claude')).not.toContainText('Session');
   await expect(footer.getByTestId('footer-usage-cost')).toContainText('$12.48');
   const usageEntries = footer.locator('[data-usage-trigger]');
@@ -333,7 +334,7 @@ test('all-model and model weekly allowances keep distinct names and resets at na
       await expect(claude).toHaveText(/^\s*Claude\s+7%\s*$/, { useInnerText: true });
       for (const bucket of buckets) {
         expect(await claude.getAttribute('aria-label')).toContain(bucket);
-        expect(await claude.getAttribute('title')).toContain(bucket.replace('% resets', '%: resets'));
+        expect(await readStudioHint(claude)).toContain(bucket.replace('% resets', '%: resets'));
       }
       await expect(claude).toHaveAccessibleName(
         /^Claude WK 7% .* Fable 84% .* Weekly \(Sonnet\) 60% .* 1 h old, Claude, weekly 7 percent used.*Fable weekly 84 percent used/,

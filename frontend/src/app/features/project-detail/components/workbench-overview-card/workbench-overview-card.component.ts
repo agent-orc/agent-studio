@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import { CopyableTaskKeyComponent } from '../../../../components/copyable-task-key/copyable-task-key.component';
 import { TagChipsComponent } from '../../../../components/tag-chips/tag-chips.component';
@@ -20,6 +21,7 @@ type OverviewCardMode = 'decision' | 'current' | 'invalid' | 'history';
   selector: 'app-workbench-overview-card',
   standalone: true,
   imports: [
+    AppTooltipDirective,
     CopyableTaskKeyComponent,
     TagChipsComponent,
     TagProposalsComponent,

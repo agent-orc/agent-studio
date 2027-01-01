@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -8,7 +9,7 @@ import type { HostActionKind } from '../../models/remote-host.model';
 /** AGT-5478: why a host gets no new coding work, until when, which cards failed, and the way to end it early. */
 @Component({
   selector: 'app-host-coding-pause', standalone: true,
-  imports: [DatePipe, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, DatePipe, StatusIndicatorComponent],
   templateUrl: './host-coding-pause.html', styleUrl: './host-coding-pause.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

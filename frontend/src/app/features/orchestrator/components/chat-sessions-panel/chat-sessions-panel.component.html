@@ -106,7 +106,7 @@
     <button type="button"
             class="chat-row__main"
             [attr.aria-current]="isOpen(row) ? 'true' : null"
-            [attr.title]="rowTitle(row)"
+            [appTooltip]="rowTitle(row)"
             data-testid="chat-session-open"
             (click)="open(row)">
       <span class="chat-row__lead" aria-hidden="true">
@@ -131,7 +131,7 @@
       <button type="button"
               class="chat-row__action"
               [attr.aria-label]="'Go to ' + row.scopeLabel"
-              [attr.title]="'Go to ' + row.scopeLabel"
+              [appTooltip]="'Go to ' + row.scopeLabel"
               [attr.data-testid]="'chat-session-navigate-' + row.contextKey"
               (click)="navigate(row, $event)">
         <span aria-hidden="true">&rarr;</span>
@@ -140,7 +140,7 @@
         <button type="button"
                 class="chat-row__action"
                 aria-label="Unarchive chat"
-                title="Unarchive"
+                appTooltip="Unarchive"
                 [attr.data-testid]="'chat-session-unarchive-' + row.contextKey"
                 (click)="unarchive(row, $event)">
           <app-studio-icon name="refresh" [size]="13" />
@@ -149,7 +149,7 @@
         <button type="button"
                 class="chat-row__action"
                 aria-label="Archive chat"
-                title="Archive"
+                appTooltip="Archive"
                 [attr.data-testid]="'chat-session-archive-' + row.contextKey"
                 (click)="archive(row, $event)">
           <app-studio-icon name="archive" [size]="13" />

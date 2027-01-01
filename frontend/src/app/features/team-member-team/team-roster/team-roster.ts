@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { CurrencyPipe, DatePipe, DecimalPipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, input, output, signal, TemplateRef, viewChild } from '@angular/core';
@@ -29,7 +30,7 @@ const LINES_FROM_REM = 23;
 
 @Component({
   selector: 'app-team-roster',
-  imports: [CurrencyPipe, DatePipe, DecimalPipe, LoadingSurfaceComponent, MemberButtonComponent, MemberPictureComponent, StatusIndicatorComponent, StudioIconComponent, TeamMemberSettingsComponent],
+  imports: [AppTooltipDirective, CurrencyPipe, DatePipe, DecimalPipe, LoadingSurfaceComponent, MemberButtonComponent, MemberPictureComponent, StatusIndicatorComponent, StudioIconComponent, TeamMemberSettingsComponent],
   templateUrl: './team-roster.html',
   styleUrl: './team-roster.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

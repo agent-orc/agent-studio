@@ -12,6 +12,7 @@ namespace AgentStudio.Cli;
 /// </summary>
 public sealed class CliQuotaFallbackService
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     private const string FileName = "cli-model-routing.json";
     private readonly IConfiguration _config;
     private readonly ILogger<CliQuotaFallbackService> _logger;
@@ -178,7 +179,7 @@ public sealed class CliQuotaFallbackService
     {
         var root = _config["TaskRepository"];
         if (string.IsNullOrWhiteSpace(root))
-            root = LocalStateRoot.Combine("agent-taskboard");
+            root = _localState.Combine("agent-taskboard");
         return Path.Combine(root, FileName);
     }
 

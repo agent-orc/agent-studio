@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 
 /** How much a chip stands out: `strong` for the one value a reader must not miss, `quiet` for a derived or summarising value. */
@@ -16,6 +17,7 @@ export type ChipEmphasis = 'default' | 'strong' | 'quiet';
  */
 @Component({
   selector: 'app-chip',
+  imports: [AppTooltipDirective],
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './chip.component.html',

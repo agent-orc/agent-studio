@@ -14,7 +14,7 @@
             <span class="off-stable-grades__title">{{ card.title }}</span>
             <span class="off-stable-grades__lane" data-testid="off-stable-grade-lane">{{ laneName(card.lane) }}</span>
             @if (card.gradedAt) {
-              <time [attr.datetime]="card.gradedAt" [attr.title]="card.gradedAt">{{ card.gradedAt | date:'short' }}</time>
+              <time [attr.datetime]="card.gradedAt" tabindex="0" [appTooltip]="card.gradedAt">{{ card.gradedAt | date:'short' }}</time>
             }
             <span class="off-stable-grades__notice" data-testid="off-stable-grade-notice-text">{{ card.notice }}</span>
           </li>

@@ -1,6 +1,6 @@
 @let total = projects().length;
 @if (suggestions().length) {
-  <section class="panel">
+  <section class="settings-card">
     <button class="toggle" data-testid="settings-suggestions" type="button" [attr.aria-expanded]="suggested()" (click)="suggested.set(!suggested())">
       <app-disclosure-marker [open]="suggested()" /> Suggested changes <span>{{ suggestions().length }}</span>
     </button>
@@ -24,7 +24,7 @@
     }
   </section>
 }
-<section class="panel" data-testid="project-comparison">
+<section class="settings-card" data-testid="project-comparison">
   <header>
     <h3>Where projects differ</h3>
     <sui-segmented-control [options]="options()" [value]="filter()" ariaLabel="Projects shown" (valueChange)="filter.set($event)" />

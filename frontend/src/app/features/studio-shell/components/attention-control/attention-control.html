@@ -95,7 +95,7 @@
                                                   [compact]="true" [wrap]="true" testId="attention-review-status" />
                           }
                         } @else {
-                          <p class="attention-list__reason" data-testid="attention-row-reason" [attr.title]="item.plainReason ?? item.reason">{{ item.plainReason ?? item.reason }}</p>
+                          <p class="attention-list__reason" data-testid="attention-row-reason" tabindex="0" [appTooltip]="item.plainReason ?? item.reason">{{ item.plainReason ?? item.reason }}</p>
                           <app-technical-details [stored]="item.reason" [shown]="item.plainReason" />
                         }
                         @if (item.enrollmentRequest; as request) {

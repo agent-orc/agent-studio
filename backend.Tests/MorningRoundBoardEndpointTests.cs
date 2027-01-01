@@ -74,8 +74,9 @@ public sealed class MorningRoundBoardEndpointTests : IDisposable
     public async Task A_failing_source_leaves_the_other_widgets_alone()
     {
         using var factory = Factory();
-        Seed(factory);
-        File.WriteAllText(Assert.Single(Directory.GetFiles(Path.Combine(_root, "post-merge"), "*.json", SearchOption.AllDirectories)), "{ broken");
+        var project = Seed(factory);
+        var runs = factory.Services.GetRequiredService<PostMergeRunStore>();
+        File.WriteAllText(Path.Combine(runs.Root, project.Id + ".json"), "{ broken");
         Write("docs/goals/HAR-G1.json", "{ broken");
         using var client = Client(factory);
 
@@ -504,10 +505,6 @@ public sealed class MorningRoundBoardEndpointTests : IDisposable
                 if (stopsRounds) services.AddHostedService(provider => provider.GetRequiredService<MorningRoundService>());
                 services.RemoveAll<AccessSecurityStore>();
                 services.AddSingleton(provider => LowCostPasswordHashes.Store(provider, _clock));
-                services.RemoveAll<PostMergeRunStore>();
-                services.AddSingleton(new PostMergeRunStore(Path.Combine(_root, "post-merge")));
-                services.RemoveAll<RunTimeStore>();
-                services.AddSingleton(new RunTimeStore(Path.Combine(_root, "run-time")));
                 // Both profiles compare deadlines to the date used by Seed and Ask.
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);

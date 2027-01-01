@@ -792,6 +792,25 @@ test('Code city keyboard, building, draft and pictures', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test('Code city file button shows its full path in the Studio tooltip', async ({ page }) => {
+  const { city } = await openCity(page);
+  const button = city.locator('app-city-inspector button.file').first();
+  const tooltip = page.getByRole('tooltip');
+  const folder = path.join(RESULTS_DIR, 'city-file-hint');
+  fs.mkdirSync(folder, { recursive: true });
+  for (const theme of ['light', 'dark'] as const) {
+    await setSettledTheme(page, theme);
+    await button.hover();
+    await expect(tooltip).toHaveText(/^\S+\/\S*Handler\S*\.cs$/);
+    await page.screenshot({ path: path.join(folder, 'after-1440-' + theme + '.png') });
+    await page.mouse.move(0, 0);
+    await expect(tooltip).toHaveCount(0);
+  }
+  await button.focus();
+  await expect(tooltip).toHaveCount(1);
+  await expect(button).not.toHaveAttribute('title');
+});
+
 test('Code city reselects a catalog metric for colour and height', async ({ page }) => {
   await serveQuality(page, true);
   await page.goto(url + 'code-quality?view=metrics&metric=changes');

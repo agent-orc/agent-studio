@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal, viewChildren, type ElementRef } from '@angular/core';
 import { FirstLoadComponent } from '../../../../components/first-load/first-load';
 import { TeamStandstillComponent } from '../../../../components/team-standstill/team-standstill';
@@ -14,7 +15,7 @@ import type { decisionWaitingGroups, WaitingRow } from '../decision-waiting';
 
 @Component({
   selector: 'app-decision-waiting-list',
-  imports: [DecisionOwnerReasonComponent, FirstLoadComponent, TeamStandstillComponent, TechnicalDetailsComponent],
+  imports: [AppTooltipDirective, DecisionOwnerReasonComponent, FirstLoadComponent, TeamStandstillComponent, TechnicalDetailsComponent],
   templateUrl: './decision-waiting-list.html',
   styleUrl: './decision-waiting-list.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

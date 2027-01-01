@@ -16,6 +16,7 @@ import { TaskState } from '../../../../models/task.model';
  */
 @Component({
   selector: 'app-dossier-decision-progress',
+  host: { '[attr.title]': 'null' },
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [DisclosureMarkerComponent, StatusIndicatorComponent],
   templateUrl: './dossier-decision-progress.html',

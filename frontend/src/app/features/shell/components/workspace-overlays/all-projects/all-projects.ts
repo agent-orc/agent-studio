@@ -14,8 +14,8 @@ import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-mark
 import { DialogComponent } from '@studio/ui/components/dialog/dialog.component';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { SECTION_LABELS, SETTINGS_GROUPS } from '../settings-navigation';
-import { type Batch, type Value, difference, original } from './catalogue';
-import { catalogue, changeLabel, formatted, groupStandards, readField, speechIds, speechValue } from './standard-rows';
+import { type Batch, type Value, original } from './catalogue';
+import { catalogue, changeLabel, formatted, groupStandards, readField, speechIds, speechValue, transition } from './standard-rows';
 import { projectIndex } from './projects';
 import { ComparisonComponent } from './comparison/comparison';
 import { StandardEditorComponent } from './standard-editor/standard-editor';
@@ -40,7 +40,7 @@ export class AllProjectsComponent {
   readonly containScrollKeys = containScrollKeys;
   readonly section = this.overlays.section;
   readonly info = catalogue;
-  readonly formatted = formatted;
+  readonly transition = transition;
   readonly changeLabel = changeLabel;
   readonly query = signal('');
   readonly expandedDrafts = linkedSignal<string[], Set<string>>({
@@ -112,9 +112,8 @@ export class AllProjectsComponent {
     return maximum < 1 || maximum > 8 || deadline < 1 || deadline > 1440;
   }));
   readonly names = computed(() => this.review.drafts().map(item => {
-    const own = new Set(this.review.byId().get(item.id)?.own.map(value => value.project.toLowerCase()));
     const project = this.review.project();
-    const projects = project ? [project.name] : this.projects().filter(row => !own.has(row.name.toLowerCase())).map(row => row.name);
+    const projects = project ? [project.name] : this.projects().filter(row => !item.ids.every(id => row.values.has(id))).map(row => row.name);
     return { ...item, projects };
   }));
 
@@ -191,10 +190,6 @@ export class AllProjectsComponent {
 
   cancel(): void {
     if (!this.review.busy()) this.review.closePreview();
-  }
-
-  historyValue(id: string, before?: Value, after?: Value): string {
-    return id === 'batchGate' ? difference(before, after) : formatted(id, before) + ' → ' + formatted(id, after);
   }
 
   closeValue(): void {

@@ -64,9 +64,13 @@ small { font-size: var(--studio-font-size-sm); display: block; }
   &::placeholder { color: var(--studio-fg); opacity: 1; }
 }
 kbd { padding-inline: var(--studio-spacing-2); border: 1px solid var(--studio-border); border-radius: var(--studio-action-radius-sm); }
-.panel { @include m.deck-panel(0); background: var(--studio-bg-surface); }
+// Not named .panel: the light theme paints every .panel in the page colour (styles.scss).
+.settings-card { @include m.deck-panel(0); }
 h3, .notice, .result { margin: 0; padding: var(--studio-spacing-4) var(--studio-spacing-5); }
 h3 { font-size: var(--studio-font-size-lg); }
+h3 + sui-setting-row, h3 + .notice { border-top: 1px solid var(--studio-border); }
+.settings-card sui-setting-row { padding-inline: var(--studio-spacing-5); }
+.settings-card sui-setting-row strong { color: var(--studio-fg-strong); font-size: var(--studio-font-size-lg); font-weight: 600; }
 .result {
   display: grid;
   width: 100%;
@@ -130,6 +134,7 @@ th { font-weight: 400; color: var(--studio-fg); }
   .drafts { gap: var(--studio-spacing-2); padding: var(--studio-spacing-3); }
   .result { grid-template-columns: minmax(0, 1fr); gap: var(--studio-spacing-2); }
   .notice, h3, .result { padding: var(--studio-spacing-4); }
+  .settings-card sui-setting-row { padding-inline: var(--studio-spacing-4); }
 }
 
 @media (width <= 600px) {
@@ -143,6 +148,12 @@ th { font-weight: 400; color: var(--studio-fg); }
 }
 
 .actions .studio-button { margin: 0; }
+.settings-card sui-setting-row .studio-button {
+  margin: 0;
+  border: 1px solid var(--studio-border-strong);
+  background: var(--studio-card-bg);
+  &:hover:not(:disabled) { background: color-mix(in srgb, var(--studio-fg-muted) 10%, var(--studio-card-bg)); }
+}
 
 .confirmation .btn--primary, .drafts .studio-button--primary {
   background: var(--studio-accent-strong);

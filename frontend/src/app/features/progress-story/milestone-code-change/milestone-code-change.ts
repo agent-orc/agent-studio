@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { formatCount, type MilestoneCodeChange } from '../models/milestone';
 
@@ -8,6 +9,7 @@ import { formatCount, type MilestoneCodeChange } from '../models/milestone';
  */
 @Component({
   selector: 'app-milestone-code-change',
+  imports: [AppTooltipDirective],
   templateUrl: './milestone-code-change.html',
   styleUrl: './milestone-code-change.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

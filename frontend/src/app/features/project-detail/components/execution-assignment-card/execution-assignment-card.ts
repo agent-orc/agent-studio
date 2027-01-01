@@ -112,6 +112,10 @@ export class ExecutionAssignmentCardComponent implements OnInit {
   readonly hostId = (host: RemoteHost) => this.managedPlacement() ? host.clientId || host.id : host.id;
   readonly unavailableReason = (host: RemoteHost) =>
     codingLocationUnavailableReason(host, this.localCodingAdmitted());
+  readonly unavailableHosts = computed(() => this.assignableHosts().flatMap(host => {
+    const reason = this.unavailableReason(host);
+    return reason ? [{ id: host.id, name: host.role === 'local' ? 'Local' : host.name, reason }] : [];
+  }));
   readonly hostClasses = HOST_CLASS_LOCATIONS;
   readonly selectedClass = computed(() =>
     isHostClassLocation(this.selectedHostId())

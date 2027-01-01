@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../../testing/studio-hint';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -30,7 +31,7 @@ describe('AccessBindingsComponent', () => {
     const group = element.querySelector('[data-testid="access-binding-rb_group"]')!;
     expect(group.textContent).toContain('Team Website');
     expect(group.textContent).toContain('Group');
-    expect(element.querySelector('[data-testid="access-binding-rb_dev"] .chip')!.getAttribute('title')).toBe('Developer');
+    expect(studioHint(element.querySelector('[data-testid="access-binding-rb_dev"] .chip'))).toBe('Developer');
     expect(element.querySelector('[data-testid="access-binding-rb_dev"] td[data-role="meta"]')!.textContent!.trim()).toBe('manual');
     expect(element.querySelector('[data-testid="access-binding-rb_owner"] .chip')!.getAttribute('data-emphasis')).toBe('strong');
     expect(element.querySelector('[data-testid="access-scope-environment:proj-001/production"] h4')!.textContent).toContain('Website · production');

@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import type { OperationsMarker, OperationsMetrics } from '../project-operations/project-operations.model';
 
@@ -5,6 +6,7 @@ type Measure = 'responseP95Ms' | 'errorRate' | 'requests' | 'cpuCores' | 'memory
 
 @Component({
   selector: 'app-operations-trend', standalone: true,
+  imports: [AppTooltipDirective],
   templateUrl: './operations-trend.html', styleUrl: './operations-trend.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

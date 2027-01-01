@@ -93,7 +93,10 @@ public static class ReviewFixRoundBase
         ContinuationBaseRecord? existingBase,
         DateTime savedAtUtc)
     {
-        if (existingBase is not null && !IsFixRound(existingBase.Reason)) return null;
+        // A finding round can inherit an integration pin. Its next default
+        // continuation must still prove that it contains the resolution.
+        if (existingBase is not null && (!IsFixRound(existingBase.Reason) || existingBase.RetainUntilIntegrated))
+            return null;
         if (latestSettledReview is not { Outcome: ReviewTerminalOutcome.ProductFailure }) return null;
         if (folderSubject is null
             || !string.Equals(folderSubject.ResultSha, latestSettledReview.Subject.ExpectedResultSha,

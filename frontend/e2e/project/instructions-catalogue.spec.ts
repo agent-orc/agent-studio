@@ -1,3 +1,4 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { expect, test } from '../fixtures/dev-backend';
 import { setTheme, type Theme } from '../helpers/theme';
 import { mkdirSync } from 'node:fs';
@@ -50,7 +51,7 @@ test('installed skill detail links to the Team Skill library', async ({ page, de
   const catalogue = page.getByTestId('instruction-catalogue');
   await catalogue.getByRole('tab', { name: /^Skills/ }).click();
   const row = catalogue.getByTestId('instruction-row-skill:.agents/skills/studio-angular/SKILL.md');
-  await expect(row.getByTestId('instruction-version').locator('code')).toHaveAttribute('title', /^Package version sha256:/);
+  expect(await readStudioHint(row.getByTestId('instruction-version').locator('code'))).toMatch(/^Package version sha256:/);
   await expect(row.getByTestId('instruction-version')).toContainText('Package version');
   await shoot(page, 'instructions-installed-packages');
   await row.getByRole('button').click();
@@ -121,7 +122,7 @@ test('Instructions view filters by owner, shows release history, and links team 
   await expect(skill.getByTestId('instruction-version')).toHaveText(/^v\d+$/);
   await expect(agentDoc.getByTestId('instruction-version')).toHaveText(/^v\d+$/);
   await expect(charter.getByTestId('instruction-version')).not.toBeEmpty();
-  await expect(prompt.getByTestId('instruction-version').locator('code')).toHaveAttribute('title', /Last change \d{4}-\d{2}-\d{2}/);
+  expect(await readStudioHint(prompt.getByTestId('instruction-version').locator('code'))).toMatch(/Last change \d{4}-\d{2}-\d{2}/);
   await expect(prompt.getByTestId('instruction-state')).toHaveText('Reviewed');
   await expect(prompt.getByTestId('instruction-renders')).toHaveText('17');
   await expect(skill.getByTestId('instruction-renders')).toBeEmpty();
@@ -179,7 +180,7 @@ test('Instructions view filters by owner, shows release history, and links team 
   await expect(page.getByTestId('instruction-row-charter:quality-lead')).toBeVisible();
   await expect(page.getByTestId('instruction-row-agent-doc:AGENTS.md')).toHaveCount(0);
   await expect(page.getByTestId('instruction-owner-prompt:code-review-step.md')).toHaveText('Quality lead');
-  await expect(prompt.getByTestId('instruction-version').locator('code')).toHaveAttribute('title', /in v\d|not in a release yet/);
+  expect(await readStudioHint(prompt.getByTestId('instruction-version').locator('code'))).toMatch(/in v\d|not in a release yet/);
   await dismissRecoveryPrompt(page);
   await catalogue.scrollIntoViewIfNeeded();
   await shoot(page, 'instructions-filtered-by-owner');

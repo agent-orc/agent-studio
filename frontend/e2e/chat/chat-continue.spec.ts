@@ -1,3 +1,4 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { test, expect, Page } from '@playwright/test';
 import { api, BACKEND } from '../helpers/api';
 import { listJobs } from '../helpers/jobs';
@@ -147,7 +148,7 @@ test.describe('Activity tab — interactive chat continuation', () => {
     // A live run still has the same single Send action. Its title explains
     // that the safe flow pauses the current run before the next message.
     await expect(send).toHaveText('Send', { timeout: 5000 });
-    await expect(send).toHaveAttribute('title', /Pause the current run/i);
+    expect(await readStudioHint(send)).toMatch(/Pause the current run/i);
 
     await page.screenshot({ path: 'test-results/chat-continue-after-send.png', fullPage: false });
 

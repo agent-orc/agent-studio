@@ -190,12 +190,10 @@ public sealed partial class PromptReviewService
     /// kept for compatibility with older callers and files. Both are resolved
     /// per <see cref="PipelineTypes.All"/> through <see cref="PipelineTypeSettings.ForType"/>
     /// - the same fallback every runtime consumer uses - so the list always
-    /// matches what an agent would actually receive. Types that resolve to the
-    /// same text and the same recorded base-default revision (an untyped file
-    /// and a typed override with identical content and revision, or several
-    /// types sharing the untyped file) collapse into one entry; types that
-    /// share text but were saved against different default revisions stay
-    /// separate so each entry's drift status reflects only its own types.
+    /// matches what an agent would actually receive.
+    /// Group matching text by recorded revision so each warning names the
+    /// affected types. A legacy fallback without a revision can share the
+    /// one recorded revision for that text when it is unambiguous.
     /// </summary>
     private IReadOnlyList<PromptProjectOverride> ReadProjectOverrides()
     {
@@ -217,8 +215,20 @@ public sealed partial class PromptReviewService
                 }
                 if (byType.Count == 0) continue;
 
-                foreach (var group in byType.GroupBy(
-                    entry => (Text: Normalize(entry.Value.Prompt!), Sha: entry.Value.PromptBaseDefaultSha)))
+                // Reload expands legacy steps into typed maps. Only the text and
+                // recorded revisions survive, so never guess between two revisions.
+                var groups = byType.GroupBy(entry => Normalize(entry.Value.Prompt!))
+                    .SelectMany(sameText =>
+                    {
+                        var revisions = sameText.Select(entry => entry.Value.PromptBaseDefaultSha)
+                            .OfType<string>()
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .ToList();
+                        var sharedRevision = revisions.Count == 1 ? revisions[0] : null;
+                        return sameText.GroupBy(entry => entry.Value.PromptBaseDefaultSha ?? sharedRevision,
+                            StringComparer.OrdinalIgnoreCase);
+                    });
+                foreach (var group in groups)
                 {
                     var types = group
                         .Select(entry => entry.Key)
@@ -244,12 +254,12 @@ public sealed partial class PromptReviewService
                             && Normalize(defaultContent) == Normalize(setting.Prompt!),
                         AddedLines = added,
                         RemovedLines = removed,
-                        BaseDefaultSha = setting.PromptBaseDefaultSha,
+                        BaseDefaultSha = group.Key,
                         DefaultChangedSinceOverride =
-                            setting.PromptBaseDefaultSha is not null
+                            group.Key is not null
                             && currentDefaultSha is not null
                             && !string.Equals(
-                                setting.PromptBaseDefaultSha,
+                                group.Key,
                                 currentDefaultSha,
                                 StringComparison.OrdinalIgnoreCase),
                         PipelineTypes = types,

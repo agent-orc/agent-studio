@@ -96,7 +96,7 @@
                           [class.wfolder__star--active]="isStarred(child)"
                           [attr.aria-pressed]="isStarred(child)"
                           [attr.data-testid]="'wiki-folder-star-' + child.relPath"
-                          cacTooltip="Your personal shortlist"
+                          aria-label="Your personal shortlist" cacTooltip="Your personal shortlist"
                           (click)="toggleStar($event, child)">
                     <app-studio-icon [name]="isStarred(child) ? 'starFilled' : 'star'" [size]="13"></app-studio-icon>
                   </button>
@@ -159,7 +159,7 @@
                       [cacTooltip]="absoluteTime(child.updatedAt)">{{ relativeTime(child.updatedAt) }}</time>
                 @if (child.updatedAtSource === 'mtime') {
                   <abbr [attr.data-testid]="'wiki-folder-mtime-' + child.relPath"
-                        title="Filesystem time because no Git date is available yet"
+                        tabindex="0" cacTooltip="Filesystem time because no Git date is available yet"
                         aria-label="Filesystem time because no Git date is available yet">*</abbr>
                 }
               } @else {

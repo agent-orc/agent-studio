@@ -65,7 +65,7 @@
                     <div>
                       <dt>{{ entry.label }}</dt>
                       <dd>
-                        <code [attr.title]="entry.value" [attr.data-kind]="entry.kind">{{ entry.display }}</code>
+                        <code tabindex="0" [appTooltip]="entry.value" [attr.data-kind]="entry.kind">{{ entry.display }}</code>
                         @if (entry.kind === 'sha') {
                           <button type="button" class="escalation-details__copy" [attr.aria-label]="'Copy ' + entry.label"
                             (click)="copy(entry.value)">Copy</button>

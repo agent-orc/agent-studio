@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
 import { TaskState, type TaskInfo } from '../../../../models/task.model';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
@@ -21,7 +22,7 @@ export function integrationStatus(
 @Component({
   selector: 'app-project-url-context-header',
   standalone: true,
-  imports: [StatusIndicatorComponent],
+  imports: [AppTooltipDirective, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-url-context-header.html',
   styleUrl: './project-url-context-header.scss',

@@ -1,4 +1,6 @@
 using System.Reflection;
+using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TestSupport;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -46,6 +48,9 @@ namespace AgentStudio.Tests;
 /// </summary>
 public class TestHostFactory : WebApplicationFactory<Program>
 {
+    /// <summary>Restart and lease tests can supply a directory owned by their fixture.</summary>
+    public string? SharedStateRoot { get; init; }
+
     /// <summary>
     /// Keeps the request drain when a test needs the HTTP host but no product
     /// background worker. The drain still protects requests during disposal.
@@ -65,6 +70,9 @@ public class TestHostFactory : WebApplicationFactory<Program>
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
+        // The optional CLI warmup runs detached from the host. A late cache
+        // read can recreate agent-taskboard after the host has been disposed.
+        builder.UseSetting("CodexModels:WarmupOnBoot", "false");
         builder.ConfigureTestServices(services =>
         {
             services.AddSingleton<IHostLifetime, TestOwnedHostLifetime>();
@@ -112,9 +120,59 @@ public class TestHostFactory : WebApplicationFactory<Program>
 
     protected override IHost CreateHost(IHostBuilder builder)
     {
-        var host = base.CreateHost(builder);
-        BuildEndpoints(host);
-        return host;
+        // Allocate here, since each WithWebHostBuilder child starts a separate host.
+        var root = SharedStateRoot is null ? TestTempRoot.Create("host") : LocalStateRoot.Ensure(SharedStateRoot);
+        using var scope = LocalStateRoot.UseTestHostRoot(root);
+        IHost? host = null;
+        try
+        {
+            host = new StateHost(base.CreateHost(builder), root, SharedStateRoot is null);
+            BuildEndpoints(host);
+            return host;
+        }
+        catch
+        {
+            if (host is not null) host.Dispose();
+            else if (SharedStateRoot is null) TestTempRoot.TryDelete(root);
+            throw;
+        }
+    }
+
+    // Tests also resolve lazy services directly through factory.Services, outside
+    // the server's execution context. Scope that resolution to the same host.
+    private sealed class StateHost(IHost host, string root, bool owned) : IHost, IAsyncDisposable, IServiceProvider
+    {
+        public IServiceProvider Services => this;
+
+        public object? GetService(Type serviceType)
+        {
+            using var scope = LocalStateRoot.UseTestHostRoot(root);
+            return host.Services.GetService(serviceType);
+        }
+
+        public Task StartAsync(CancellationToken cancellationToken) => host.StartAsync(cancellationToken);
+
+        public async Task StopAsync(CancellationToken cancellationToken)
+        {
+            using var scope = LocalStateRoot.UseTestHostRoot(root);
+            await host.StopAsync(cancellationToken);
+        }
+
+        public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
+
+        public async ValueTask DisposeAsync()
+        {
+            using var scope = LocalStateRoot.UseTestHostRoot(root);
+            try
+            {
+                if (host is IAsyncDisposable asyncHost) await asyncHost.DisposeAsync();
+                else host.Dispose();
+            }
+            finally
+            {
+                if (owned) TestTempRoot.TryDelete(root);
+            }
+        }
     }
 
     /// <summary>
@@ -141,10 +199,13 @@ public class TestHostFactory : WebApplicationFactory<Program>
 
     private sealed class InFlightRequestStartupFilter(InFlightRequestTracker tracker) : IStartupFilter
     {
+        private readonly string _root = LocalStateRoot.Resolve();
+
         public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
         {
             app.Use(async (context, nextMiddleware) =>
             {
+                using var state = LocalStateRoot.UseTestHostRoot(_root);
                 using var _ = tracker.Enter($"{context.Request.Method} {context.Request.Path}");
                 await nextMiddleware(context);
             });

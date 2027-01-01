@@ -1,7 +1,7 @@
 <section class="workspace" data-testid="dossier-report-workspace" [class.workspace--reading]="reading()"
          [attr.data-reading]="reading()" aria-label="Report and decisions">
   <div class="workspace__bar">
-    <span class="workspace__path" [title]="document().workbench.entryPath">{{ document().workbench.entryPath }}</span>
+    <span class="workspace__path" tabindex="0" [appTooltip]="document().workbench.entryPath">{{ document().workbench.entryPath }}</span>
     <button type="button" class="btn btn--ghost" data-testid="dossier-reading-mode"
             aria-controls="dossier-workspace-rail" (click)="toggleReading()">
       {{ reading() ? 'Show decisions' : 'Reading mode' }}

@@ -198,3 +198,27 @@ export class LivePainter {
     }
   }
 }
+
+/** The palette follows the document theme and motion preference, even while the plan is idle. */
+export function observeLiveCanvas(
+  stage: HTMLElement,
+  host: HTMLElement,
+  paint: (reducedMotion: boolean) => void,
+  measure: () => void,
+): () => void {
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const palette = () => paint(motion.matches);
+  palette();
+  motion.addEventListener('change', palette);
+  const theme = new MutationObserver(palette);
+  theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-studio-theme', 'class', 'style'] });
+  const resize = new ResizeObserver(measure);
+  resize.observe(stage);
+  resize.observe(host);
+  void document.fonts?.ready.then(palette);
+  return () => {
+    resize.disconnect();
+    theme.disconnect();
+    motion.removeEventListener('change', palette);
+  };
+}

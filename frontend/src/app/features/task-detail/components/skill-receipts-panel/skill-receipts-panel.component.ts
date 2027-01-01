@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
@@ -16,7 +17,7 @@ import { groupSkillReceipts } from './skill-receipts.model';
   selector: 'app-skill-receipts-panel',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DatePipe, DecimalPipe, LoadingSurfaceComponent, EmptyStateComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, DatePipe, DecimalPipe, LoadingSurfaceComponent, EmptyStateComponent, StatusIndicatorComponent],
   templateUrl: './skill-receipts-panel.component.html',
   styleUrl: './skill-receipts-panel.component.scss',
 })

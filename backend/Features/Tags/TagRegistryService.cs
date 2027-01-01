@@ -32,6 +32,7 @@ namespace AgentStudio.Tags;
 /// </remarks>
 public sealed class TagRegistryService
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     private static readonly AtomicJsonFileWriter Writer = new();
     private const string FileName = "tags.json";
     private const string DeletedSeedsFileName = "tags.deleted-seeds.json";
@@ -377,7 +378,7 @@ public sealed class TagRegistryService
         if (!string.IsNullOrWhiteSpace(taskRepo))
             return Path.Combine(taskRepo, FileName);
 
-        return LocalStateRoot.Combine("agent-taskboard", FileName);
+        return _localState.Combine("agent-taskboard", FileName);
     }
 
     private static string NormalizeColor(string? raw)

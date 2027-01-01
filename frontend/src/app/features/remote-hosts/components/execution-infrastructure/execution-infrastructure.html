@@ -8,7 +8,7 @@
         <p data-testid="one-shot-route-status"><strong>One shot jobs</strong>
           <span>{{ report.hostName }} reports
             {{ report.route.condition === 'standalone-task-server-required' ? 'that one shot jobs need the standalone Task Server' : 'the claim route answers ' + report.route.statusCode }}
-            since <time [attr.datetime]="report.route.firstSeenAt" [title]="report.route.firstSeenAt">{{ report.route.firstSeenAt | date:'short' }}</time>,
+            since <time [attr.datetime]="report.route.firstSeenAt" tabindex="0" [appTooltip]="report.route.firstSeenAt">{{ report.route.firstSeenAt | date:'short' }}</time>,
             last seen <time [attr.datetime]="report.route.lastSeenAt">{{ report.route.lastSeenAt | date:'short' }}</time>
             @if (oneShotRouteReports().length > 1) { · {{ oneShotRouteReports().length - 1 }} more {{ oneShotRouteReports().length === 2 ? 'host reports' : 'hosts report' }} it }
             · retrying every {{ report.route.backoffSeconds / 60 }} min.

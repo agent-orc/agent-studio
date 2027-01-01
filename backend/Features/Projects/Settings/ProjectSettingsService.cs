@@ -11,6 +11,7 @@ namespace AgentStudio.Projects;
 /// </summary>
 public partial class ProjectSettingsService
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     private readonly ILogger<ProjectSettingsService> _logger;
     private readonly IConfiguration _config;
     private readonly IAtomicJsonFileWriter _fileWriter;
@@ -2321,6 +2322,6 @@ public partial class ProjectSettingsService
         if (!string.IsNullOrWhiteSpace(taskRepo))
             return Path.Combine(taskRepo, "project-settings.json");
 
-        return LocalStateRoot.Combine("agent-taskboard", "project-settings.json");
+        return _localState.Combine("agent-taskboard", "project-settings.json");
     }
 }

@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input } from '@angular/core';
 import { BatchGateService } from '../../../services/batch-gate.service';
 import { batchEjectionLabel, batchFallbackWaitLabel, batchMemberFor, type BatchMemberState, type BatchMemberStatus } from '../../../models/batch-gate.model';
@@ -7,7 +8,7 @@ import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components
   selector: 'app-batch-member',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [StatusIndicatorComponent],
+  imports: [AppTooltipDirective, StatusIndicatorComponent],
   templateUrl: './batch-member.html',
   styleUrl: './batch-member.scss',
 })

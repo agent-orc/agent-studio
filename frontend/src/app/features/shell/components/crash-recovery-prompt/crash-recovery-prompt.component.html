@@ -50,7 +50,7 @@
               }
               <time class="crp__time" [dateTime]="item.createdAt">Oldest file change {{ item.createdAt | date: 'short' }}</time>
               @if (item.bootId) {
-                <span class="crp__time" [title]="item.bootId">Boot {{ item.bootId.slice(0, 8) }}</span>
+                <span class="crp__time" tabindex="0" [appTooltip]="item.bootId">Boot {{ item.bootId.slice(0, 8) }}</span>
               }
             </div>
           </header>

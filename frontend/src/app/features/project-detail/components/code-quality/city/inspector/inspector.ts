@@ -6,12 +6,14 @@ import {
   output,
   linkedSignal,
 } from '@angular/core';
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import type { SourceFile } from '../../quality-data';
 import { coverageText, openBranches, nameOf, type Report, type Answer } from '../questions';
 import type { Arc } from '../model';
 
 @Component({
   selector: 'app-city-inspector',
+  imports: [AppTooltipDirective],
   templateUrl: './inspector.html',
   styleUrl: './inspector.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

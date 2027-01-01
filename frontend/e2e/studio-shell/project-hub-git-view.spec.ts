@@ -1,3 +1,4 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -229,7 +230,7 @@ test.describe('Project Hub · Git View (mocked)', () => {
     await expect(firstCommit).toContainText('Remote');
     await expect(firstCommit).not.toContainText('origin/develop');
     await expect(firstCommit).not.toContainText('deploy:');
-    await expect(firstCommit.locator('[data-tone="remote"]')).toHaveAttribute('title', /origin\/develop/);
+    expect(await readStudioHint(firstCommit.locator('[data-tone="remote"]'))).toMatch(/origin\/develop/);
     await expect(page.getByTestId('git-commit-row').nth(1)).toContainText('Released · main');
     await expect(page.getByTestId('git-graph-node').first()).toBeVisible();
     await expect(page.locator('[data-testid="git-graph-segment"][data-kind="merge"]')).toBeVisible();

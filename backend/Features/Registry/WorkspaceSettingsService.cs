@@ -18,6 +18,7 @@ namespace AgentStudio.Registry;
 /// </summary>
 public sealed class WorkspaceSettingsService
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     public const string FileName = "workspace-settings.json";
 
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -240,6 +241,6 @@ public sealed class WorkspaceSettingsService
         if (!string.IsNullOrWhiteSpace(taskRepo))
             return Path.Combine(RegistryPaths.MetadataDir(taskRepo), FileName);
 
-        return LocalStateRoot.Combine("agent-taskboard", FileName);
+        return _localState.Combine("agent-taskboard", FileName);
     }
 }

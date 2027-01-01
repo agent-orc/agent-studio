@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../../testing/studio-hint';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
@@ -169,7 +170,7 @@ describe('ApiStallPanelComponent', () => {
     expect(rows[1].textContent).toContain('51.0');
     expect(rows[2].textContent).toContain('3778');
     expect(rows[2].textContent).toContain('128');
-    expect(rows[0].querySelector('td')?.getAttribute('title')).toBe('walked value graph');
+    expect(studioHint(rows[0].querySelector('td'))).toBe('walked value graph');
   });
 
   it('shows no cache table for a host without cache readings', async () => {

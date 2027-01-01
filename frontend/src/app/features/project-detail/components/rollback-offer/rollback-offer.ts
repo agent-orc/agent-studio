@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
@@ -18,7 +19,7 @@ function ago(age: string | null): string | null {
 @Component({
   selector: 'app-rollback-offer',
   standalone: true,
-  imports: [DatePipe, PendingButtonDirective, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, DatePipe, PendingButtonDirective, StatusIndicatorComponent],
   templateUrl: './rollback-offer.html',
   styleUrl: './rollback-offer.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

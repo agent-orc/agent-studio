@@ -12,10 +12,10 @@
     }
     @if (release().age; as age) {
       &ngsp;<span class="environment-state__muted" data-testid="environment-state-age">deployed
-        <time [attr.datetime]="release().deployedAt" [title]="release().deployedAt | date:'medium'">{{ age }}</time></span>
+        <time [attr.datetime]="release().deployedAt" tabindex="0" [appTooltip]="release().deployedAt | date:'medium'">{{ age }}</time></span>
     }
   </p>
   @if (release().digest; as digest) {
-    <p class="environment-state__digest" data-testid="environment-state-digest"><code [title]="release().artifact ?? ''">{{ digest }}</code></p>
+    <p class="environment-state__digest" data-testid="environment-state-digest"><code [attr.tabindex]="release().artifact ? 0 : null" [appTooltip]="release().artifact ?? ''">{{ digest }}</code></p>
   }
 </div>

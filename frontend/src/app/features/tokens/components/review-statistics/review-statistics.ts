@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, input, signal } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { untracked } from '@angular/core';
@@ -8,6 +9,7 @@ interface Tile { key: string; title: string; metric: ReviewMetric; unit: 'tokens
 /** Read-only review economics shared by the usage cockpit and project overview. */
 @Component({
   selector: 'app-review-statistics',
+  imports: [AppTooltipDirective],
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './review-statistics.html',

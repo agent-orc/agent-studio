@@ -736,7 +736,7 @@ public sealed class GoalEndpointTests : IDisposable
                 InstanceId = "product-instance", Name = "Pat", DisplayName = "Pat", Handle = "@pat",
                 Place = new TeamMemberPlace(TeamMemberPlaces.Workspace, DefaultWorkspace.Id),
             });
-        var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+        var factory = new TestHostFactory { SharedStateRoot = Path.Combine(_root, "state") }.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>

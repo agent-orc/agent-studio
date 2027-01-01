@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, input, output, signal, viewChild } from '@angular/core';
 import { PaneTabsComponent, type PaneTabDef } from '@studio/ui/components/pane-tabs/pane-tabs.component';
 import type { WorkbenchDocument } from '../../../../models/project-docs.model';
@@ -20,7 +21,7 @@ type RailTab = 'decisions' | 'comments';
   selector: 'app-dossier-report-workspace',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DossierReportFrameComponent, DossierDecisionRailComponent, PaneTabsComponent],
+  imports: [AppTooltipDirective, DossierReportFrameComponent, DossierDecisionRailComponent, PaneTabsComponent],
   templateUrl: './dossier-report-workspace.html',
   styleUrl: './dossier-report-workspace.scss',
 })

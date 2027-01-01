@@ -112,7 +112,7 @@
         class="workbench-viewer__maximize"
         data-testid="workbench-viewer-maximize"
         [attr.aria-label]="maximized() ? 'Restore' : 'Maximize'"
-        [attr.title]="maximized() ? 'Restore (Esc)' : 'Maximize'"
+        [appTooltip]="maximized() ? 'Restore (Esc)' : 'Maximize'"
         (click)="toggleMaximize()"
       >
         <app-studio-icon [name]="maximized() ? 'collapse' : 'expand'" [size]="12" />

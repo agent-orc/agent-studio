@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service';
@@ -36,7 +37,7 @@ const TIERS: readonly OperatorTier[] = ['T0', 'T1', 'T2'];
 @Component({
   selector: 'app-access-standing-grants',
   standalone: true,
-  imports: [OwnerStepUpComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, OwnerStepUpComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './access-standing-grants.component.html',
   styleUrl: './access-standing-grants.component.scss',

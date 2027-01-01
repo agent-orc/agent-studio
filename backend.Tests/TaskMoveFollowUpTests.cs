@@ -141,7 +141,7 @@ public sealed class TaskMoveFollowUpTests : IDisposable
     // the one this class covers.
     private Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> Host(Action<IServiceCollection> configure,
         bool worker = true)
-        => new TestHostFactory().WithWebHostBuilder(builder =>
+        => new TestHostFactory { SharedStateRoot = Path.Combine(_root, "state") }.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
             builder.ConfigureAppConfiguration((_, cfg) => cfg.AddInMemoryCollection(new Dictionary<string, string?>

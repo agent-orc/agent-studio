@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DatePipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
@@ -14,7 +15,7 @@ type Stage = 'checking' | 'unavailable' | 'ready' | 'draining' | 'blocked' | 'qu
 @Component({
   selector: 'app-review-host-update',
   standalone: true,
-  imports: [DatePipe, PendingButtonDirective],
+  imports: [AppTooltipDirective, DatePipe, PendingButtonDirective],
   templateUrl: './review-host-update.html',
   styleUrl: './review-host-update.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

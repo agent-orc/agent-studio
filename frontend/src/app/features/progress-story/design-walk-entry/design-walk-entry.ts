@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { laneName, laneTone } from '../../../models/lane-presentation';
@@ -13,7 +14,7 @@ import {
  */
 @Component({
   selector: 'app-design-walk-entry',
-  imports: [StatusIndicatorComponent],
+  imports: [AppTooltipDirective, StatusIndicatorComponent],
   templateUrl: './design-walk-entry.html',
   styleUrl: './design-walk-entry.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

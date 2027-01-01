@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -24,7 +25,7 @@ const EMPTY: Readonly<Record<LiveLayer, string>> = {
 @Component({
   selector: 'app-live-structure-details',
   standalone: true,
-  imports: [LiveGlyphComponent, StatusIndicatorComponent, StudioIconComponent],
+  imports: [AppTooltipDirective, LiveGlyphComponent, StatusIndicatorComponent, StudioIconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './live-structure-details.component.html',
   styleUrl: './live-structure-details.component.scss',
