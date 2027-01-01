@@ -11,7 +11,7 @@ public static partial class ChangeHistory
         IReadOnlyList<ChangedTogetherPair> ChangedTogetherPairs,
         CommitHistorySummary Summary);
 
-    [GeneratedRegex(@"^(fix|repair|revert|hotfix)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(?:\[[^\]]+\]\s*)?(fix|repair|revert|hotfix)\b", RegexOptions.IgnoreCase)]
     private static partial Regex RepairPrefix();
 
     [GeneratedRegex(@"\b(fix|fixes|fixed|repair|regression)\b", RegexOptions.IgnoreCase)]
@@ -19,7 +19,7 @@ public static partial class ChangeHistory
 
     public static bool IsRepair(string subject) => RepairPrefix().IsMatch(subject) || RepairWord().IsMatch(subject);
 
-    public static Result Analyze(IReadOnlyList<GitLogEntry> entries, Func<string, bool> isProductFile,
+    public static Result Analyze(IReadOnlyList<GitLogEntry> entries, IReadOnlySet<string> currentProducts,
         Func<string, string> partOf, Func<string, string> featureOf)
     {
         var changes = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -30,11 +30,16 @@ public static partial class ChangeHistory
         var eligibleCommits = 0;
         foreach (var entry in entries)
         {
-            var productFiles = entry.Files.Where(isProductFile).Distinct().OrderBy(f => f, StringComparer.Ordinal).ToList();
-            if (productFiles.Count == 0 || productFiles.Count > 40) continue;
+            var productFiles = entry.Files
+                .Where(path => RepositoryFiles.IsMeasuredCode(path) && !RepositoryFiles.IsTestFile(path))
+                .Distinct().OrderBy(f => f, StringComparer.Ordinal).ToList();
+            if (productFiles.Count == 0) continue;
             eligibleCommits++;
             var repair = IsRepair(entry.Subject);
             if (repair) totalRepairs++;
+            var historicalCount = productFiles.Count;
+            if (historicalCount > 40) continue;
+            productFiles.RemoveAll(path => !currentProducts.Contains(path));
             foreach (var file in productFiles)
             {
                 changes[file] = changes.GetValueOrDefault(file) + 1;
@@ -44,7 +49,7 @@ public static partial class ChangeHistory
                     repairedFiles.Add(file);
                 }
             }
-            if (productFiles.Count is >= 2 and <= 15)
+            if (historicalCount is >= 2 and <= 15)
             {
                 for (var i = 0; i < productFiles.Count; i++)
                 {

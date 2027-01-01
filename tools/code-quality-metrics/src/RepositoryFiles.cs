@@ -41,11 +41,11 @@ public static class RepositoryFiles
     public static string FeatureOf(string path)
     {
         var segments = path.Split('/');
-        for (var i = 0; i < segments.Length - 1; i++)
+        for (var i = 0; i < segments.Length - 2; i++)
         {
             if (segments[i] is "Features" or "features") return segments[i + 1];
         }
-        return segments.Length > 1 ? segments[1] : segments[0];
+        return segments.Length > 2 ? segments[1] : segments[0];
     }
 
     /// <summary>"Part: the four top-level folders with the most product lines, all others together are

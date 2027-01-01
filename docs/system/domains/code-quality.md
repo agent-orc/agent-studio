@@ -42,22 +42,33 @@ exclusion is in state `noSupportedCode`.
   into "Other parts". A `<name>.Tests` or `<name>.Test` sibling folds into
   `<name>`.
 - **Feature**: the folder directly below `Features/` or `features/`; for a
-  file with no such ancestor, its second path segment.
+  file without one, the second folder or the top folder for a flat path.
 - **Test file**: a folder ending `Test`, `Tests`, `testing` or `e2e`, or a
   file ending `Tests.cs` or `.spec.ts`.
-- **Lines** exclude comments and blank lines; **branches** count
-  `if`/`for`/`foreach`/`while`/`case`/`catch`/`when`/`&&`/`||`/`??`/the
-  ternary `?`, after comments and strings are stripped. A method's branch
-  count is its own branches; its complexity is branches + 1.
-- **Link**: a file uses another when it references a type visible from its
-  namespace (C#) or imports it, resolved through `tsconfig.json`
-  `baseUrl`/`paths` aliases (TypeScript). A link between features counts the
-  files that carry it.
-- **Change** / **repair**: a non-merge commit touching 40 or fewer product
-  files, in the 60 days before the measured commit, raises every touched
-  file's change count; it is a repair when its title starts with or contains
-  `fix`/`repair`/`revert`/`hotfix`, or contains `fix`/`fixes`/`fixed`/
-  `repair`/`regression` as a whole word.
+- **Lines** exclude blank lines after one pass replaces each line comment,
+  block comment, single-quoted string and double-quoted string with a space.
+  Backticks remain. **Branches** count matches of the following expression.
+
+  ```regex
+  \b(?:if|for|foreach|while|case|catch|when)\b|&&|\|\||\?\?|\?(?=[^.?:\[>),;])
+  ```
+
+  Method complexity starts at one and adds the branches in the body.
+  Repeated ten-line windows ignore spaces and tabs. Overlaps count once.
+- **Link**: C# resolves capitalized identifiers against top-level classes,
+  interfaces, structs, records, enums and delegates declared at line starts.
+  A local declaration shadows other files. The current namespace, its parents,
+  regular and static imports, and global imports in the same top-level folder
+  are visible. TypeScript resolves imports relative to the importing file
+  or through the nearest enclosing tsconfig's baseUrl and paths. A direct
+  test uses this same graph. Each directed pair of distinct product features
+  counts once, weighted by distinct importing files.
+- **Change** / **repair**: history counts every non-merge commit touching
+  product code in the preceding 60 days, including paths since deleted.
+  Only commits touching at most 40 product files contribute to file counters.
+  An optional bracketed label can precede `fix`, `repair`, `revert` or `hotfix`
+  at the start of a title. The words `fix`, `fixes`, `fixed`, `repair` and
+  `regression` also count anywhere in a title.
 - **Changed together**: file pairs in different features of the same part,
   co-occurring in 4 or more commits of 2 to 15 product files; the top 24 by
   co-occurrence count.
@@ -67,8 +78,9 @@ exclusion is in state `noSupportedCode`.
   many features their removal frees from the ring.
 - **Points to trouble**: for each of `changes`, `branches-times-changes`,
   `lines` and `branches`, the AUC between the metric's value on repaired
-  files and on other files - the share of (repaired, other) pairs where the
-  repaired file's value is higher. 50 is chance; higher says the metric
+  files and on other product files. The score is the share of pairs where the
+  repaired file scores higher. Ties count half. Files with no changes participate.
+  A score of 50 is chance. A higher score means the metric
   tracks which files needed a fix.
 
 ## Base and trend
@@ -94,7 +106,9 @@ states and a missing base do not count toward this limit. Studio answers
 `GET /api/runner/code-quality/projects/{project}/next?tipCommit=<sha>`
 (`RunnerService`, refused for a host not enrolled for that project) with
 whether a measurement is due, the base, and the prior measurement's trend to
-carry forward; the runner then spawns itself as `code-quality-measure` under
+carry forward. A due response reserves the project and commit for up to 12
+hours. The server checks retained records before granting a reservation.
+The runner then spawns itself as `code-quality-measure` under
 `nice` and posts the result to
 `POST /api/runner/code-quality/projects/{project}/measurements`. A failed or
 aborted measurement never changes the result of the full check itself.

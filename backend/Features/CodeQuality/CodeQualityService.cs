@@ -20,14 +20,25 @@ public sealed class CodeQualityService(CodeQualityStore store, DeployService dep
             return "commit must be a full Git commit SHA.";
         if (measurement.BaseCommit is { } b && (b.Length != 40 || !b.All(Uri.IsHexDigit)))
             return "baseCommit must be a full Git commit SHA.";
+        if (measurement.Files is null || measurement.Findings is null || measurement.ChangedTogetherPairs is null)
+            return "files, findings and changedTogetherPairs are required.";
         if (measurement.Files.Count > MaxFiles) return $"measurement names more than {MaxFiles} files.";
         if (measurement.Findings.Count > MaxFindings) return $"measurement names more than {MaxFindings} findings.";
         foreach (var file in measurement.Files)
         {
+            if (file is null || file.Uses is null || file.UsedBy is null || file.TestFilesNamingIt is null)
+                return "missing file or linked paths.";
+            if (file.Uses.Any(p => !ValidPath(p)) || file.UsedBy.Any(p => !ValidPath(p))
+                || file.TestFilesNamingIt.Any(p => !ValidPath(p))) return "invalid linked file path.";
             if (!ValidPath(file.Path)) return $"invalid file path: {Truncate(file.Path)}";
+        }
+        foreach (var pair in measurement.ChangedTogetherPairs)
+        {
+            if (pair is null || !ValidPath(pair.FileA) || !ValidPath(pair.FileB)) return "invalid changed-together path.";
         }
         foreach (var finding in measurement.Findings)
         {
+            if (finding is null) return "missing finding.";
             if (!ValidPath(finding.Path)) return $"invalid finding path: {Truncate(finding.Path)}";
         }
         return null;
@@ -36,13 +47,15 @@ public sealed class CodeQualityService(CodeQualityStore store, DeployService dep
     private static bool ValidPath(string? path) =>
         path is { Length: > 0 and <= MaxPathLength }
         && !Path.IsPathRooted(path)
+        && !path.Contains('\0')
+        && !(path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':')
         && !path.Contains("..", StringComparison.Ordinal)
         && !path.Contains('\\');
 
     private static string Truncate(string? value) =>
         value is null ? "(null)" : value.Length <= 64 ? value : value[..64] + "...";
 
-    public bool Ingest(string project, MeasurementResult measurement)
+    public CodeQualityStore.SaveResult Ingest(string project, MeasurementResult measurement)
     {
         var record = store.Save(project, measurement);
         try { store.Prune(); }
@@ -59,18 +72,9 @@ public sealed class CodeQualityService(CodeQualityStore store, DeployService dep
     /// "at most one new commit of develop in 12 hours per project" survives a runner restart.</summary>
     public CodeQualityDueResponse Due(string project, string tipCommit, DateTimeOffset now)
     {
-        var latest = store.Latest(project);
         var (baseCommit, baseLabel) = ResolveBase(project, tipCommit);
-        var previousTrend = latest?.Measurement.Trend;
-        if (latest is not null)
-        {
-            if (string.Equals(latest.Measurement.Commit, tipCommit, StringComparison.OrdinalIgnoreCase))
-                return new CodeQualityDueResponse(false, "already measured", baseCommit, baseLabel, previousTrend);
-            if (now - latest.RecordedAtUtc < TimeSpan.FromHours(12))
-                return new CodeQualityDueResponse(false, "measured another commit within the last 12 hours",
-                    baseCommit, baseLabel, previousTrend);
-        }
-        return new CodeQualityDueResponse(true, null, baseCommit, baseLabel, previousTrend);
+        var (latest, reason) = store.Reserve(project, tipCommit, now);
+        return new CodeQualityDueResponse(reason is null, reason, baseCommit, baseLabel, latest?.Measurement.Trend);
     }
 
     /// <summary>Item 3: the base is the last successful production deploy, or the deploy before it

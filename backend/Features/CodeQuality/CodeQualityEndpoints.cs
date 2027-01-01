@@ -77,7 +77,12 @@ public static class CodeQualityEndpoints
             var invalid = CodeQualityService.Validate(measurement);
             if (invalid is not null) return Results.BadRequest(new { error = invalid });
             var stored = service.Ingest(record.DisplayName, measurement);
-            return stored ? Results.NoContent() : Results.Ok(new { replay = true });
+            return stored switch
+            {
+                CodeQualityStore.SaveResult.Stored => Results.NoContent(),
+                CodeQualityStore.SaveResult.Replay => Results.Ok(new { replay = true }),
+                _ => Results.Conflict(new { error = "Another commit holds the measurement window." }),
+            };
         });
     }
 

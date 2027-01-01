@@ -19,7 +19,7 @@ public static class Rings
         // Only an edge with both ends in the ring can ever free a ring member, and only those
         // candidates are worth a recomputation: a large "Other parts" graph can carry thousands of
         // edges that never touch the ring at all (AGT-5781 acceptance: under three minutes).
-        var workingEdges = edges.Where(e => e.FileCount <= 12 && ringNodes.Contains(e.From) && ringNodes.Contains(e.To)).ToList();
+        var workingEdges = edges.Where(e => ringNodes.Contains(e.From) && ringNodes.Contains(e.To)).ToList();
         var currentRingSize = ring.Count;
         var removed = new HashSet<(string, string)>();
         for (var iteration = 0; iteration < 10 && workingEdges.Count > 0; iteration++)
@@ -28,7 +28,7 @@ public static class Rings
             var bestFreed = 0;
             foreach (var candidate in workingEdges)
             {
-                if (removed.Contains((candidate.From, candidate.To))) continue;
+                if (candidate.FileCount > 12 || removed.Contains((candidate.From, candidate.To))) continue;
                 var remaining = workingEdges.Where(e => !removed.Contains((e.From, e.To)) && e != candidate).ToList();
                 var newRing = LargestStronglyConnectedComponent(ringNodes, remaining);
                 var freed = currentRingSize - newRing.Count;

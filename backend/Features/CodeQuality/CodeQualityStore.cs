@@ -30,19 +30,79 @@ public sealed class CodeQualityStore(string root, TimeProvider clock)
 
     private static string PointerPath(string dir) => Path.Combine(dir, "latest.json");
 
-    /// <summary>Returns false when this commit already has a record (the replay case).</summary>
-    public bool Save(string project, MeasurementResult measurement)
+    private static readonly TimeSpan Window = TimeSpan.FromHours(12);
+    private sealed record Reservation(string Commit, DateTimeOffset Started);
+    private static string ReservationPath(string dir) => Path.Combine(dir, "pending");
+
+    // A pending record doubles as the recovery marker between the two durable writes.
+    private Reservation? Recover(string dir)
+    {
+        var path = ReservationPath(dir);
+        if (!File.Exists(path)) return null;
+        var pending = JsonSerializer.Deserialize<Reservation>(File.ReadAllText(path), Json)
+            ?? throw new InvalidDataException("Invalid code quality reservation.");
+        if (File.Exists(MeasurementPath(dir, pending.Commit)))
+        {
+            AtomicWrite(PointerPath(dir), new CodeQualityLatestPointer(pending.Commit));
+            File.Delete(path);
+            return null;
+        }
+        return pending;
+    }
+
+    private static string? Blocked(CodeQualityRecord? latest, Reservation? pending, string commit, DateTimeOffset now)
+    {
+        if (latest is not null && now - latest.RecordedAtUtc < Window)
+            return "measured another commit within the last 12 hours";
+        if (pending is not null && now - pending.Started < Window && pending.Commit != commit)
+            return "another measurement is in progress";
+        return null;
+    }
+
+    public (CodeQualityRecord? Latest, string? Reason) Reserve(string project, string commit, DateTimeOffset now)
     {
         var dir = ProjectDir(project);
+        commit = commit.ToLowerInvariant();
         lock (_writer)
         {
-            Directory.CreateDirectory(dir);
-            var path = MeasurementPath(dir, measurement.Commit);
-            if (File.Exists(path)) return false;
-            var record = new CodeQualityRecord(project, clock.GetUtcNow(), measurement);
-            AtomicWrite(path, record);
-            AtomicWrite(PointerPath(dir), new CodeQualityLatestPointer(measurement.Commit));
-            return true;
+            var pending = Recover(dir);
+            var latest = Latest(project);
+            if (File.Exists(MeasurementPath(dir, commit))) return (latest, "already measured");
+            if (pending?.Commit == commit && now - pending.Started < Window)
+                return (latest, "measurement in progress");
+            var reason = Blocked(latest, pending, commit, now);
+            if (reason is not null) return (latest, reason);
+            AtomicWrite(ReservationPath(dir), new Reservation(commit, now));
+            return (latest, null);
+        }
+    }
+
+    public enum SaveResult { Stored, Replay, Conflict }
+
+    public SaveResult Save(string project, MeasurementResult measurement)
+    {
+        var dir = ProjectDir(project);
+        var commit = measurement.Commit.ToLowerInvariant();
+        lock (_writer)
+        {
+            var pending = Recover(dir);
+            var now = clock.GetUtcNow();
+            var path = MeasurementPath(dir, commit);
+            var latest = Latest(project);
+            if (File.Exists(path))
+            {
+                // Older stores may have written a record without a recovery marker.
+                var original = Read(project, commit) ?? throw new InvalidDataException("Missing code quality record.");
+                if (latest is null || original.RecordedAtUtc > latest.RecordedAtUtc)
+                    AtomicWrite(PointerPath(dir), new CodeQualityLatestPointer(commit));
+                return SaveResult.Replay;
+            }
+            if (Blocked(latest, pending, commit, now) is not null) return SaveResult.Conflict;
+            AtomicWrite(ReservationPath(dir), new Reservation(commit, now));
+            AtomicWrite(path, new CodeQualityRecord(project, now, measurement with { Commit = commit }));
+            AtomicWrite(PointerPath(dir), new CodeQualityLatestPointer(commit));
+            File.Delete(ReservationPath(dir));
+            return SaveResult.Stored;
         }
     }
 
@@ -70,21 +130,22 @@ public sealed class CodeQualityStore(string root, TimeProvider clock)
         lock (_writer)
         {
             if (_lastSweep == today) return;
-            _lastSweep = today;
-        }
-        if (!Directory.Exists(root)) return;
-        var cutoffUtc = clock.GetUtcNow().UtcDateTime.AddDays(-RetentionDays);
-        foreach (var dir in Directory.EnumerateDirectories(root))
-        {
-            var pointerPath = PointerPath(dir);
-            var keep = File.Exists(pointerPath)
-                ? JsonSerializer.Deserialize<CodeQualityLatestPointer>(File.ReadAllText(pointerPath), Json)?.Commit
-                : null;
-            foreach (var path in Directory.EnumerateFiles(dir, "*.json"))
+            if (!Directory.Exists(root)) return;
+            var cutoffUtc = clock.GetUtcNow().UtcDateTime.AddDays(-RetentionDays);
+            foreach (var dir in Directory.EnumerateDirectories(root))
             {
-                if (Path.GetFileNameWithoutExtension(path) == keep) continue;
-                if (File.GetLastWriteTimeUtc(path) < cutoffUtc) File.Delete(path);
+                Recover(dir);
+                var pointerPath = PointerPath(dir);
+                var keep = File.Exists(pointerPath)
+                    ? JsonSerializer.Deserialize<CodeQualityLatestPointer>(File.ReadAllText(pointerPath), Json)?.Commit
+                    : null;
+                foreach (var path in Directory.EnumerateFiles(dir, "*.json"))
+                {
+                    if (path == pointerPath || Path.GetFileNameWithoutExtension(path) == keep) continue;
+                    if (File.GetLastWriteTimeUtc(path) < cutoffUtc) File.Delete(path);
+                }
             }
+            _lastSweep = today;
         }
     }
 

@@ -35,19 +35,13 @@ public static class SnapshotBuilder
             var stripped = LineCounter.Strip(raw, language);
             var strippedJoined = string.Join('\n', stripped.Lines);
             var rawLines = raw.Split('\n');
-            var commentText = string.Join('\n', stripped.IsCommentOnly
-                .Select((isComment, i) => isComment && i < rawLines.Length ? rawLines[i] : "")
-                .Where(line => line.Length > 0));
+            var commentText = string.Join('\n', rawLines.Where((line, i) => stripped.IsCommentOnly[i]));
             codeFiles[path] = (raw, stripped, strippedJoined, commentText);
             sources.Add(new LinkGraph.FileSource(path, raw, strippedJoined, language));
         }
         Trace(clock, "strip");
         var edges = LinkGraph.Build(sources, tsConfig);
         Trace(clock, "link graph");
-
-        // Computed once so matching a test file's words against every product file's base name
-        // (below) is a hash-set probe per candidate rather than a re-split of every path.
-        var baseNameByPath = codeFiles.Keys.ToDictionary(p => p, BaseNameOf, StringComparer.Ordinal);
 
         var testFilesByTarget = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var files = new List<FileAnalysis>();
@@ -65,7 +59,7 @@ public static class SnapshotBuilder
                 isTestFile, language, LineCountOnly: false, lines, branches, commentLines, duplicateLines, methods, signals));
             if (isTestFile)
             {
-                foreach (var named in NamedProductFiles(stripped.Lines, baseNameByPath))
+                foreach (var named in edges.Uses[path])
                 {
                     if (!testFilesByTarget.TryGetValue(named, out var list)) testFilesByTarget[named] = list = [];
                     list.Add(path);
@@ -90,26 +84,5 @@ public static class SnapshotBuilder
         if (Environment.GetEnvironmentVariable("CODE_QUALITY_METRICS_TRACE") != "1") return;
         Console.Error.WriteLine($"code-quality-metrics:   {clock.ElapsedMilliseconds,8} ms  {phase}");
         Console.Error.Flush();
-    }
-
-    /// <summary>A test file "names" a product file when its stripped text contains that file's
-    /// class-like base name as a whole word (item 7 "test files that name it" / item 6 "no-direct-test").
-    /// Tokenizes the test file once and probes a hash set, so this stays linear in repository size.</summary>
-    private static IEnumerable<string> NamedProductFiles(string[] testStrippedLines,
-        IReadOnlyDictionary<string, string> baseNameByPath)
-    {
-        var text = string.Join('\n', testStrippedLines);
-        var words = System.Text.RegularExpressions.Regex.Matches(text, @"\b[A-Za-z_]\w*\b")
-            .Select(m => m.Value).ToHashSet(StringComparer.Ordinal);
-        foreach (var (path, baseName) in baseNameByPath)
-        {
-            if (baseName.Length > 0 && words.Contains(baseName)) yield return path;
-        }
-    }
-
-    private static string BaseNameOf(string path)
-    {
-        var fileName = path.Split('/')[^1];
-        return fileName.Contains('.') ? fileName[..fileName.IndexOf('.')] : fileName;
     }
 }

@@ -5,7 +5,7 @@
   "description": "One measurement of a project's code at a commit (AGT-5781): size, complexity, changes, repairs and links between parts, plus the commit's rule findings and the long-running trend. Produced by tools/code-quality-metrics (reads the commit through git, never a checkout) and stored one file per measurement under the instance's code-quality root. Prose contract in docs/system/domains/code-quality.md and docs/system/contracts/filesystem.md.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schemaVersion", "commit", "state", "run", "parts", "files", "findings", "rings", "baseRings", "changedTogetherPairs", "pointsToTrouble", "history", "trend"],
+  "required": ["schemaVersion", "commit", "baseCommit", "baseLabel", "state", "run", "parts", "files", "findings", "rings", "baseRings", "changedTogetherPairs", "pointsToTrouble", "history", "trend"],
   "properties": {
     "schemaVersion": {
       "type": "integer",
@@ -15,16 +15,16 @@
     "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$", "description": "The measured commit." },
     "baseCommit": {
       "type": ["string", "null"], "pattern": "^[0-9a-f]{40}$",
-      "description": "The commit of the last successful production deploy, or the deploy before it when commit is itself that deploy. Null without a deploy; then every diff-against-base field is absent."
+      "description": "The commit of the last successful production deploy, or the deploy before it when commit is itself that deploy. Null without a deploy. Part bases are null, base rings are empty and both finding flags are false."
     },
     "baseLabel": {
       "type": ["string", "null"],
       "description": "The base's deploy label (e.g. \"Deploy 100\"), carried through unchanged by the measuring tool; resolved from deploy history by the caller."
     },
-    "state": { "enum": ["measured", "noSupportedCode"], "description": "noSupportedCode: the project has no .cs/.ts file outside the excluded folders; every other field is empty." },
+    "state": { "enum": ["measured", "noSupportedCode"], "description": "noSupportedCode: the project has no .cs/.ts file outside the excluded folders; the result includes run metadata and empty metric collections." },
     "run": { "$ref": "#/$defs/runInfo" },
     "parts": { "type": "array", "items": { "$ref": "#/$defs/partMetrics" } },
-    "files": { "type": "array", "items": { "$ref": "#/$defs/fileMetrics" }, "description": "Product files only (measured .cs/.ts, excluding generated files and dist/api-client/docs/artifacts)." },
+    "files": { "type": "array", "items": { "$ref": "#/$defs/fileMetrics" }, "description": "Measured product and test files. isTestFile distinguishes them." },
     "findings": { "type": "array", "items": { "$ref": "#/$defs/ruleFinding" } },
     "rings": { "type": "array", "items": { "$ref": "#/$defs/featureRing" }, "description": "One entry per part that has a ring, at the measured commit." },
     "baseRings": { "type": "array", "items": { "$ref": "#/$defs/featureRing" }, "description": "The same, at the base commit; empty without a base." },
@@ -37,7 +37,7 @@
     "runInfo": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["command", "processor", "cores", "elapsedMs"],
+      "required": ["command", "processor", "cores", "elapsedMs", "peakMemoryBytes"],
       "properties": {
         "command": { "type": "string" },
         "processor": { "type": "string" },
@@ -62,13 +62,13 @@
         "longestMethodLines": { "type": "integer", "minimum": 0 },
         "mostBranchesInMethod": { "type": "integer", "minimum": 0 },
         "deepestNesting": { "type": "integer", "minimum": 0 },
-        "duplicateLines": { "type": "integer", "minimum": 0, "description": "Lines inside a run of 10 or more space-insensitively equal lines." },
+        "duplicateLines": { "type": "integer", "minimum": 0, "description": "Lines in repeated windows of ten consecutive normalized lines, counted once per occurrence." },
         "uses": { "type": "array", "items": { "type": "string" } },
         "usedBy": { "type": "array", "items": { "type": "string" } },
         "testFilesNamingIt": { "type": "array", "items": { "type": "string" } },
         "changes": { "type": "integer", "minimum": 0, "description": "Non-merge commits in the 60 days before the measured commit, limited to commits of 40 or fewer product files." },
         "repairs": { "type": "integer", "minimum": 0 },
-        "status": { "enum": ["new", "changed", "unchanged"], "description": "Since the base; always unchanged without a base." }
+        "status": { "enum": ["new", "changed", "unchanged"], "description": "Since the base. Without a base, unchanged denotes an unavailable comparison." }
       }
     },
     "partSnapshot": {
@@ -118,11 +118,11 @@
     "partMetrics": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "commit"],
+      "required": ["name", "commit", "base"],
       "properties": {
         "name": { "type": "string", "description": "A capitalized top-level folder name (top 4 by product lines), or \"Other parts\"." },
         "commit": { "$ref": "#/$defs/partSnapshot" },
-        "base": { "$ref": "#/$defs/partSnapshot" }
+        "base": { "anyOf": [{ "$ref": "#/$defs/partSnapshot" }, { "type": "null" }] }
       }
     },
     "ruleFinding": {

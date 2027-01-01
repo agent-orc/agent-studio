@@ -15,16 +15,20 @@ public sealed class TsConfigResolver
     public static TsConfigResolver Load(GitReader git, string commit, IReadOnlyList<string> allFiles)
     {
         var configs = new List<TsConfig>();
-        foreach (var path in allFiles.Where(p => p.EndsWith("tsconfig.json", StringComparison.Ordinal))
-                     .OrderBy(p => p.Count(c => c == '/')))
+        foreach (var path in allFiles.Where(p => Path.GetFileName(p) == "tsconfig.json")
+                     .OrderByDescending(p => p.Count(c => c == '/')))
         {
             var text = git.ReadFile(commit, path);
             if (text is null) continue;
             try
             {
                 using var document = JsonDocument.Parse(text, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
-                if (!document.RootElement.TryGetProperty("compilerOptions", out var options)) continue;
                 var directory = DirectoryOf(path);
+                if (!document.RootElement.TryGetProperty("compilerOptions", out var options))
+                {
+                    configs.Add(new TsConfig(directory, null, new Dictionary<string, string[]>()));
+                    continue;
+                }
                 var baseUrl = options.TryGetProperty("baseUrl", out var baseUrlElement) ? baseUrlElement.GetString() : null;
                 var pathMap = new Dictionary<string, string[]>(StringComparer.Ordinal);
                 if (options.TryGetProperty("paths", out var pathsElement))
@@ -49,7 +53,9 @@ public sealed class TsConfigResolver
             var combined = CombineRelative(DirectoryOf(fromPath), specifier);
             return MatchKnownFile(combined, knownTsFiles);
         }
-        foreach (var config in _configs)
+        var config = _configs.FirstOrDefault(c => c.Directory.Length == 0
+            || fromPath.StartsWith(c.Directory + "/", StringComparison.Ordinal));
+        if (config is not null)
         {
             foreach (var (pattern, targets) in config.Paths)
             {

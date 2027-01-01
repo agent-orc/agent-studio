@@ -59,7 +59,8 @@ public static partial class MethodAnalyzer
                 {
                     var (start, nestingBase) = methodStack.Pop();
                     var body = strippedCode[start..(i + 1)];
-                    var branches = LineCounter.CountBranches(body);
+                    // The method entry contributes one path even in a straight-line body.
+                    var branches = 1 + LineCounter.CountBranches(body);
                     var maxNesting = MaxNesting(body);
                     var parameters = CountParameters(strippedCode, start);
                     var startLine = LineOf(newlineOffsets, start);

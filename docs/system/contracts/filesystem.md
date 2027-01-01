@@ -346,20 +346,29 @@ measurement files older than 365 days and never deletes the file the pointer
 names. Posting the same commit a second time keeps the first record; the
 pointer does not move and no second file is written.
 
+The sibling `pending` file holds the reserved commit and UTC start time.
+If publication stops after the commit record is written, the next save,
+due check or retention sweep publishes the original record and clears the
+marker. Retention protects both `latest.json` and its target.
+
 The runner measures a commit after a finished full check of develop completes
 on the check's own host, under `nice`, never inside the Studio server process.
 `GET /api/runner/code-quality/projects/{project}/next?tipCommit={sha}` tells
 the runner whether to measure: it answers due only when the tip commit has no
-record yet and the project's latest measurement, if any, is more than 12
+record yet and the project's latest measurement, if any, is at least 12
 hours old; older trend states and a missing base never count against this
 limit. The base commit is the last successful production deployment, or the
 deployment before it when the measured commit is itself that deployment;
-without any successful deployment there is no base and all differences in the
-result are absent. `POST /api/runner/code-quality/projects/{project}/measurements`
+without any successful deployment the base is null, statuses read unchanged
+and findings have both flags set to false. `POST /api/runner/code-quality/projects/{project}/measurements`
 accepts the measurement body from an enrolled host bound to that project,
 validates commit shapes and file and finding counts and path safety before
-writing, and returns 204 on a new record or 200 `{"replay":true}` when the
-commit was already stored. A runner not bound to the named project is
+writing. Validation includes linked files, test references and both paths
+of each changed-together pair. The server returns 204 on a new record or
+200 `{"replay":true}` when the commit was already stored. The due check atomically reserves one tip per
+project. An unfinished reservation expires after 12 hours. A conflicting
+upload returns 409 during the reservation or within 12 hours of a save.
+A runner not bound to the named project is
 refused with 403. Both routes require `RunnerService`.
 
 #### Code quality reads

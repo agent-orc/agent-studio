@@ -215,4 +215,110 @@ public sealed class CodeQualityEndpointsTests : IDisposable
         Assert.Null(due.BaseCommit);
         Assert.Null(due.BaseLabel);
     }
+
+    [Fact]
+    public void Retry_publishes_an_interrupted_save_without_replacing_the_record()
+    {
+        var store = new CodeQualityStore(_root, _clock);
+        var pointer = Path.Combine(_root, "demo", "latest.json");
+        Directory.CreateDirectory(pointer);
+        Assert.ThrowsAny<IOException>(() => store.Save("demo", Measurement(Sha1, [File("first.cs")])));
+        Directory.Delete(pointer);
+        var restarted = new CodeQualityStore(_root, _clock);
+        Assert.Equal(CodeQualityStore.SaveResult.Replay, restarted.Save("demo", Measurement(Sha1)));
+        Assert.Equal("first.cs", Assert.Single(restarted.Latest("demo")!.Measurement.Files).Path);
+    }
+
+    [Fact]
+    public void Retention_keeps_the_pointer_and_current_measurement()
+    {
+        var store = new CodeQualityStore(_root, _clock);
+        store.Save("demo", Measurement(Sha1));
+        foreach (var path in Directory.GetFiles(Path.Combine(_root, "demo"), "*.json"))
+            System.IO.File.SetLastWriteTimeUtc(path, _clock.GetUtcNow().UtcDateTime.AddDays(-366));
+        store.Prune();
+        Assert.Equal(Sha1, store.Latest("demo")?.Measurement.Commit);
+    }
+
+    [Fact]
+    public async Task Only_one_tip_can_claim_a_window_and_old_commits_stay_measured()
+    {
+        var runner = new RunnerPrincipal("runner-1", "runner-1", "credential", new HashSet<string>()) { Projects = ["demo"] };
+        await using var host = Host(runner);
+        var project = Project(host.Services);
+        using var client = Client(host);
+        var url = $"/api/runner/code-quality/projects/{project}";
+        Task<CodeQualityDueResponse?> Next(string sha) =>
+            client.GetFromJsonAsync<CodeQualityDueResponse>($"{url}/next?tipCommit={sha}");
+        var replies = await Task.WhenAll(Next(Sha1), Next(Sha2));
+        Assert.Single(replies, reply => reply!.Due);
+        var (winner, other) = replies[0]!.Due ? (Sha1, Sha2) : (Sha2, Sha1);
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await client.PostAsJsonAsync($"{url}/measurements", Measurement(other))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await client.PostAsJsonAsync($"{url}/measurements", Measurement(winner))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await client.PostAsJsonAsync($"{url}/measurements", Measurement(other))).StatusCode);
+        _clock.Advance(TimeSpan.FromHours(12));
+        Assert.True((await Next(other))!.Due);
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await client.PostAsJsonAsync($"{url}/measurements", Measurement(other))).StatusCode);
+        _clock.Advance(TimeSpan.FromHours(13));
+        Assert.False((await Next(winner.ToUpperInvariant()))!.Due);
+        Assert.Equal(HttpStatusCode.OK,
+            (await client.PostAsJsonAsync($"{url}/measurements", Measurement(winner))).StatusCode);
+        Assert.Equal(other, host.Services.GetRequiredService<CodeQualityStore>().Latest(project)!.Measurement.Commit);
+    }
+
+    [Fact]
+    public void Abandoned_claim_expires_and_cannot_override_the_next_claim()
+    {
+        var store = new CodeQualityStore(_root, _clock);
+        Assert.Null(store.Reserve("demo", Sha1, _clock.GetUtcNow()).Reason);
+        var restarted = new CodeQualityStore(_root, _clock);
+        Assert.NotNull(restarted.Reserve("demo", Sha1, _clock.GetUtcNow()).Reason);
+        _clock.Advance(TimeSpan.FromHours(12));
+        Assert.Null(restarted.Reserve("demo", Sha2, _clock.GetUtcNow()).Reason);
+        Assert.Equal(CodeQualityStore.SaveResult.Conflict, restarted.Save("demo", Measurement(Sha1)));
+        Assert.Equal(CodeQualityStore.SaveResult.Stored, restarted.Save("demo", Measurement(Sha2)));
+    }
+
+    [Fact]
+    public void Rejects_unsafe_nested_paths()
+    {
+        var file = File("src/A.cs");
+        const string escape = "../escape.cs";
+        foreach (var invalid in new[] { file with { Uses = [escape] }, file with { UsedBy = [escape] },
+            file with { TestFilesNamingIt = [escape] } })
+            Assert.NotNull(CodeQualityService.Validate(Measurement(Sha1, [invalid])));
+        foreach (var pair in new[] { new ChangedTogetherPair(escape, file.Path, "A", 4),
+            new ChangedTogetherPair(file.Path, escape, "A", 4) })
+            Assert.NotNull(CodeQualityService.Validate(Measurement(Sha1) with { ChangedTogetherPairs = [pair] }));
+    }
+
+    [Fact]
+    [Trait("Category", "Guard")]
+    public void Schema_matches_the_command_line_json_contract()
+    {
+        var root = AgentStudio.TestSupport.RepositoryRoot.Find();
+        using var schema = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(
+            Path.Combine(root, "docs", "app", "schemas", "code-quality-measurement.schema.json")));
+        var definitions = schema.RootElement.GetProperty("$defs");
+        foreach (var type in new[] { typeof(MeasurementResult), typeof(RunInfo), typeof(FileMetrics),
+            typeof(PartSnapshot), typeof(PartMetrics), typeof(RuleFinding), typeof(FeatureRing),
+            typeof(LinkToCut), typeof(ChangedTogetherPair), typeof(PointsToTroubleScore),
+            typeof(CommitHistorySummary), typeof(TrendPoint) })
+        {
+            var naming = System.Text.Json.JsonNamingPolicy.CamelCase;
+            var shape = type == typeof(MeasurementResult) ? schema.RootElement : definitions.GetProperty(naming.ConvertName(type.Name));
+            Assert.Equal(type.GetProperties().Select(p => naming.ConvertName(p.Name)).Order(),
+                shape.GetProperty("properties").EnumerateObject().Select(p => p.Name).Order());
+        }
+        var baseShapes = definitions.GetProperty("partMetrics").GetProperty("properties")
+            .GetProperty("base").GetProperty("anyOf").EnumerateArray();
+        Assert.Contains(baseShapes, item => item.TryGetProperty("type", out var kind) && kind.GetString() == "null");
+        var docs = System.IO.File.ReadAllText(Path.Combine(root, "docs", "start", "README.md"));
+        Assert.Contains("../system/domains/code-quality.md", docs);
+        Assert.Contains("../app/schemas/code-quality-measurement.schema.json", docs);
+    }
 }

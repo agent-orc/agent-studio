@@ -18,7 +18,7 @@ public class FixtureScenarioTests
                 "        if (amount < 0) return -1;\n" +
                 "        return 0;\n    }\n}\n"),
             ("ServiceA.Tests/OrderServiceTests.cs",
-                "namespace ServiceA.Tests;\n\n" +
+                "namespace ServiceA.Tests;\nusing ServiceA.Features.Orders;\n" +
                 "public class OrderServiceTests\n{\n" +
                 "    public void ClassifiesPositiveAmounts()\n    {\n" +
                 "        var service = new OrderService();\n    }\n}\n"));

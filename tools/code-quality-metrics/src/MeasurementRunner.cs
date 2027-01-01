@@ -39,10 +39,10 @@ public static class MeasurementRunner
         var changedPaths = baseCommit is null ? null : DiffPaths(git, baseCommit, commit);
         var history = git.Log(commit, commitDate, days: 60);
         Trace(stopwatch, $"git log ({history.Count} commits)");
-        var productPathsAtCommit = commitSnapshot.Files.Where(f => !f.IsTestFile).Select(f => f.Path)
+        var productPathsAtCommit = commitSnapshot.Files.Where(f => !f.IsTestFile && !f.LineCountOnly).Select(f => f.Path)
             .ToHashSet(StringComparer.Ordinal);
         var changeHistory = ChangeHistory.Analyze(history,
-            productPathsAtCommit.Contains,
+            productPathsAtCommit,
             path => PartsAggregator.AssignPart(RepositoryFiles.TopLevelPartKey(path), partKeys),
             RepositoryFiles.FeatureOf);
         Trace(stopwatch, "change history");
@@ -79,15 +79,16 @@ public static class MeasurementRunner
         Trace(stopwatch, "parts");
 
         var commitFindings = RuleFindings.Evaluate(commitSnapshot.Files, testFilesByTarget);
+        // Without a deployment, retain the current findings with both difference flags clear.
         var baseFindings = baseSnapshot is null
-            ? new Dictionary<string, HashSet<string>>(StringComparer.Ordinal)
+            ? commitFindings
             : RuleFindings.Evaluate(baseSnapshot.Files, baseSnapshot.TestFilesByTarget);
         var findings = RuleFindings.Diff(commitFindings, baseFindings,
             path => fileByPath.TryGetValue(path, out var f) ? PartsAggregator.AssignPart(f.PartKey, partKeys) : RepositoryFiles.OtherParts);
         Trace(stopwatch, "findings");
 
         var repairedPaths = changeHistory.RepairsByFile.Keys.ToHashSet(StringComparer.Ordinal);
-        var pointsToTrouble = PointsToTrouble.Compute(publicFiles, repairedPaths);
+        var pointsToTrouble = PointsToTrouble.Compute(publicFiles.Where(file => !file.IsTestFile).ToList(), repairedPaths);
         Trace(stopwatch, "points to trouble");
 
         var rings = BuildRings(commitSnapshot, partKeys);
@@ -126,18 +127,21 @@ public static class MeasurementRunner
         // file's own name into a one-off "feature" and swamp the graph.
         var productFiles = snapshot.Files.Where(f => !f.LineCountOnly && !f.IsTestFile).ToList();
         var byPart = productFiles.GroupBy(f => PartsAggregator.AssignPart(f.PartKey, partKeys), StringComparer.Ordinal);
-        var featureOfPath = productFiles.ToDictionary(f => f.Path, f => f.Feature, StringComparer.Ordinal);
+
         var rings = new List<FeatureRing>();
         foreach (var partGroup in byPart)
         {
+            var featureOfPath = partGroup.ToDictionary(f => f.Path, f => f.Feature, StringComparer.Ordinal);
             var graph = new Dictionary<string, List<(string To, int Weight)>>(StringComparer.Ordinal);
             var weights = new Dictionary<(string, string), int>();
             foreach (var file in partGroup)
             {
                 var fromFeature = file.Feature;
-                foreach (var usedPath in snapshot.Edges.Uses.GetValueOrDefault(file.Path, []))
+                var linkedFeatures = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var usedPath in snapshot.Edges.Uses[file.Path])
                 {
-                    if (!featureOfPath.TryGetValue(usedPath, out var toFeature) || toFeature == fromFeature) continue;
+                    if (!featureOfPath.TryGetValue(usedPath, out var toFeature) || toFeature == fromFeature
+                        || !linkedFeatures.Add(toFeature)) continue;
                     weights[(fromFeature, toFeature)] = weights.GetValueOrDefault((fromFeature, toFeature)) + 1;
                 }
             }
@@ -181,7 +185,7 @@ public static class MeasurementRunner
         return status == 'A' ? FileStatus.New : FileStatus.Changed;
     }
 
-    private static Dictionary<string, char> DiffPaths(GitReader git, string baseCommit, string commit)
+    internal static Dictionary<string, char> DiffPaths(GitReader git, string baseCommit, string commit)
     {
         // A/M/D name-status between base and commit, read through git plumbing like everything else.
         // --no-renames: the result's Status is only New, Changed or Unchanged (item 6), so a rename
@@ -189,10 +193,12 @@ public static class MeasurementRunner
         // or local `diff.renames` configuration (AGT-5781 fixture: "a renamed file").
         var start = new ProcessStartInfo("git") { WorkingDirectory = git.RepositoryRoot, RedirectStandardOutput = true, UseShellExecute = false };
         foreach (var arg in new[] { "diff", "--no-renames", "--name-status", baseCommit, commit }) start.ArgumentList.Add(arg);
-        var process = new Process { StartInfo = start };
+        using var process = new Process { StartInfo = start };
         process.Start();
         var output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException($"git diff failed for {baseCommit} and {commit} (exit {process.ExitCode}).");
         var result = new Dictionary<string, char>(StringComparer.Ordinal);
         foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
