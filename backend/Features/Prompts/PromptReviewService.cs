@@ -183,50 +183,95 @@ public sealed partial class PromptReviewService
             .ToList();
     }
 
+    /// <summary>
+    /// Replacements a project has stored for a pipeline step, from either the
+    /// current per-type map (<see cref="ProjectSettings.PipelineStepsByType"/>)
+    /// or the older untyped map (<see cref="ProjectSettings.PipelineSteps"/>)
+    /// kept for compatibility with older callers and files. Both are resolved
+    /// per <see cref="PipelineTypes.All"/> through <see cref="PipelineTypeSettings.ForType"/>
+    /// - the same fallback every runtime consumer uses - so the list always
+    /// matches what an agent would actually receive. Types that resolve to the
+    /// same text (an untyped file and a typed override with identical content,
+    /// or several types sharing the untyped file) collapse into one entry.
+    /// </summary>
     private IReadOnlyList<PromptProjectOverride> ReadProjectOverrides()
     {
         var result = new List<PromptProjectOverride>();
         foreach (var (projectName, settings) in _projectSettings.GetAll())
         {
-            if (settings.PipelineSteps is null) continue;
-            foreach (var (configuredStepId, setting) in settings.PipelineSteps)
+            var stepsByType = PipelineTypes.All.ToDictionary(
+                type => type,
+                type => PipelineTypeSettings.ForType(settings, type)?.PipelineSteps);
+
+            foreach (var stepId in ConfiguredStepIds(settings))
             {
-                if (string.IsNullOrWhiteSpace(setting.Prompt)) continue;
-                var promptName = PromptPipelineBindings.ForStep(configuredStepId);
-                var defaultContent = promptName is null
-                    ? null
-                    : _prompts.TryReadDefault(promptName);
-                var currentDefaultSha = defaultContent is null
-                    ? null
-                    : RuntimePromptService.ContentSha(defaultContent);
-                var (added, removed) = DiffCounts(defaultContent, setting.Prompt);
-                result.Add(new PromptProjectOverride
+                var byType = new Dictionary<string, PipelineStepSetting>(StringComparer.OrdinalIgnoreCase);
+                foreach (var type in PipelineTypes.All)
                 {
-                    ProjectName = projectName,
-                    StepId = configuredStepId,
-                    PromptName = promptName,
-                    Content = setting.Prompt!,
-                    Orphaned = promptName is null || defaultContent is null,
-                    MatchesDefault = defaultContent is not null
-                        && Normalize(defaultContent) == Normalize(setting.Prompt),
-                    AddedLines = added,
-                    RemovedLines = removed,
-                    BaseDefaultSha = setting.PromptBaseDefaultSha,
-                    DefaultChangedSinceOverride =
-                        setting.PromptBaseDefaultSha is not null
-                        && currentDefaultSha is not null
-                        && !string.Equals(
-                            setting.PromptBaseDefaultSha,
-                            currentDefaultSha,
-                            StringComparison.OrdinalIgnoreCase),
-                });
+                    var effective = stepsByType[type]?.GetValueOrDefault(stepId);
+                    if (effective is null || string.IsNullOrWhiteSpace(effective.Prompt)) continue;
+                    byType[type] = effective;
+                }
+                if (byType.Count == 0) continue;
+
+                foreach (var group in byType.GroupBy(
+                    entry => Normalize(entry.Value.Prompt!),
+                    StringComparer.Ordinal))
+                {
+                    var types = group
+                        .Select(entry => entry.Key)
+                        .OrderBy(type => Array.IndexOf(PipelineTypes.All, type))
+                        .ToList();
+                    var setting = group.First().Value;
+                    var promptName = PromptPipelineBindings.ForStep(stepId);
+                    var defaultContent = promptName is null
+                        ? null
+                        : _prompts.TryReadDefault(promptName);
+                    var currentDefaultSha = defaultContent is null
+                        ? null
+                        : RuntimePromptService.ContentSha(defaultContent);
+                    var (added, removed) = DiffCounts(defaultContent, setting.Prompt!);
+                    result.Add(new PromptProjectOverride
+                    {
+                        ProjectName = projectName,
+                        StepId = stepId,
+                        PromptName = promptName,
+                        Content = setting.Prompt!,
+                        Orphaned = promptName is null || defaultContent is null,
+                        MatchesDefault = defaultContent is not null
+                            && Normalize(defaultContent) == Normalize(setting.Prompt!),
+                        AddedLines = added,
+                        RemovedLines = removed,
+                        BaseDefaultSha = setting.PromptBaseDefaultSha,
+                        DefaultChangedSinceOverride =
+                            setting.PromptBaseDefaultSha is not null
+                            && currentDefaultSha is not null
+                            && !string.Equals(
+                                setting.PromptBaseDefaultSha,
+                                currentDefaultSha,
+                                StringComparison.OrdinalIgnoreCase),
+                        PipelineTypes = types,
+                    });
+                }
             }
         }
 
         return result
             .OrderBy(item => item.ProjectName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(item => item.StepId, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(item => item.PipelineTypes.Count > 0 ? item.PipelineTypes[0] : "", StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    private static IEnumerable<string> ConfiguredStepIds(ProjectSettings settings)
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (settings.PipelineSteps is not null)
+            foreach (var id in settings.PipelineSteps.Keys) ids.Add(id);
+        if (settings.PipelineStepsByType is not null)
+            foreach (var map in settings.PipelineStepsByType.Values)
+                foreach (var id in map.Keys) ids.Add(id);
+        return ids;
     }
 
     private Dictionary<string, PromptSourceRevision> ReadGitRevisions(IReadOnlyList<string> names)
@@ -440,6 +485,12 @@ public sealed class PromptProjectOverride
     public int RemovedLines { get; set; }
     public string? BaseDefaultSha { get; set; }
     public bool DefaultChangedSinceOverride { get; set; }
+    /// <summary>
+    /// Pipeline types (<see cref="AgentStudio.Shared.PipelineTypes"/>) whose effective
+    /// step configuration resolves to this exact text. Usually one type; several when
+    /// an older, untyped file and/or more than one type share identical text.
+    /// </summary>
+    public List<string> PipelineTypes { get; set; } = [];
 }
 
 public sealed class PromptReviewResult

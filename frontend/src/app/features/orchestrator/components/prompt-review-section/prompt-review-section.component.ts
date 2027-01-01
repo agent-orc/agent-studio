@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { PromptDetail } from '../../../../services/prompt-admin.service';
 import { promptFindingTone, promptReviewStatus } from './prompt-review-status';
+import { pipelineTypeLabel } from '../prompt-pipeline-type-label';
 
 @Component({
   selector: 'app-prompt-review-section',
@@ -19,4 +20,5 @@ export class PromptReviewSectionComponent {
 
   readonly reviewStatus = promptReviewStatus;
   readonly findingTone = promptFindingTone;
+  readonly pipelineTypeLabel = pipelineTypeLabel;
 }
