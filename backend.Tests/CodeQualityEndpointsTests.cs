@@ -84,6 +84,23 @@ public sealed class CodeQualityEndpointsTests : IDisposable
     ]);
 
     [Fact]
+    public void Coverage_accepts_legacy_runs_and_bounds_the_recorded_schedule()
+    {
+        var partial = Run(Sha1, _clock.GetUtcNow()) with { IncompleteSuites = ["cart-unit"] };
+        Assert.Null(CodeQualityService.ValidateCoverage(partial));
+        Assert.Null(CodeQualityService.ValidateCoverage(partial with { ScheduledSuites = ["cart-unit", "checkout"] }));
+        Assert.Equal("Invalid suite list.", CodeQualityService.ValidateCoverage(partial with { ScheduledSuites = ["checkout"] }));
+
+        var complete = partial with { IncompleteSuites = [] };
+        var ids = Enumerable.Range(1, 1000).Select(i => $"suite-{i}").ToArray();
+        ids[0] = new string('a', 256);
+        Assert.Null(CodeQualityService.ValidateCoverage(complete with { ScheduledSuites = ids }));
+        Assert.Equal("Invalid suite list.", CodeQualityService.ValidateCoverage(complete with { ScheduledSuites = [.. ids, "extra"] }));
+        Assert.Equal("Invalid suite list.", CodeQualityService.ValidateCoverage(complete with { ScheduledSuites = [new string('a', 257)] }));
+        Assert.Equal("Invalid suite list.", CodeQualityService.ValidateCoverage(complete with { ScheduledSuites = [" "] }));
+    }
+
+    [Fact]
     public async Task Coverage_is_independent_of_the_measurement_window_and_preserves_a_partial_run()
     {
         var runner = new RunnerPrincipal("runner-1", "runner-1", "credential", new HashSet<string>()) { Projects = ["demo"] };
@@ -95,13 +112,23 @@ public sealed class CodeQualityEndpointsTests : IDisposable
         Assert.False((await client.GetFromJsonAsync<ProjectCoverageResponse>(read))!.Measured);
         var baseline = await client.GetFromJsonAsync<CoverageBaseResponse>($"{route}?tipCommit={Sha1}");
         Assert.Null(baseline!.BaseCommit);
-        var upload = Run(Sha1, _clock.GetUtcNow()) with { IncompleteSuites = ["runner-coverage"] };
+        var upload = Run(Sha1, _clock.GetUtcNow()) with
+        {
+            ScheduledSuites = ["cart-unit", "runner-coverage"],
+            IncompleteSuites = ["runner-coverage"],
+        };
         Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync(route, upload)).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync(route, upload)).StatusCode);
+        var replay = upload with { ScheduledSuites = ["runner-coverage"] };
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync(route, replay)).StatusCode);
         var measurement = Measurement(Sha1) with { BaseCommit = Sha2 };
         Assert.Equal(HttpStatusCode.NoContent,
             (await client.PostAsJsonAsync($"/api/runner/code-quality/projects/{project}/measurements", measurement)).StatusCode);
-        var response = (await client.GetFromJsonAsync<ProjectCoverageResponse>(read))!;
+        var json = await client.GetStringAsync(read);
+        var fixture = Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "testdata", "project-coverage.json");
+        using var expected = JsonDocument.Parse(await System.IO.File.ReadAllTextAsync(fixture));
+        using var actual = JsonDocument.Parse(json);
+        Assert.True(JsonElement.DeepEquals(expected.RootElement, actual.RootElement), json);
+        var response = actual.RootElement.Deserialize<ProjectCoverageResponse>(JsonSerializerOptions.Web)!;
         Assert.Equal("incomplete", response.State);
         Assert.Equal(["runner-coverage"], response.IncompleteSuites);
         Assert.Single(response.ChangedFiles);
@@ -130,6 +157,7 @@ public sealed class CodeQualityEndpointsTests : IDisposable
         Assert.Equal(Sha2, fallback.MeasurementCommit);
         Assert.Equal(Sha1, fallback.CoverageCommit);
         Assert.Equal(newer.MeasuredAtUtc, fallback.MeasuredAtUtc);
+        Assert.Empty(fallback.ScheduledSuites);
         Assert.Equal(_clock.GetUtcNow(), fallback.RecordedAtUtc);
         Assert.Empty(fallback.ChangedFiles);
         Assert.Null(fallback.Summary!.Totals.ChangedLines);
@@ -182,6 +210,8 @@ public sealed class CodeQualityEndpointsTests : IDisposable
         var file = upload.Files[0];
         foreach (var invalid in new[] {
             upload with { Commit = "bad" },
+            upload with { ScheduledSuites = [" "] },
+            upload with { ScheduledSuites = ["cart-unit"], IncompleteSuites = ["other"] },
             upload with { Files = [file with { Path = "../bad.cs" }] },
             upload with { Files = [file, file] },
             upload with { Files = [file with { Counts = file.Counts! with { Lines = new(12, 10) } }] },
@@ -319,6 +349,38 @@ public sealed class CodeQualityEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Rejects_an_invalid_trend_before_storage_and_accepts_a_retry_with_legacy_points()
+    {
+        var runner = new RunnerPrincipal("runner-1", "runner-1", "credential", new HashSet<string>()) { Projects = ["demo"] };
+        await using var factory = Host(runner);
+        var project = Project(factory.Services);
+        using var client = Client(factory);
+        var path = $"/api/runner/code-quality/projects/{project}/measurements";
+        var older = new TrendPoint(new(2026, 5, 27), 10, 4, 1, 2, 0, 0);
+        var current = older with { BucketStart = new(2026, 6, 1), Commit = Sha1 };
+        var measurement = Measurement(Sha1);
+        foreach (var invalid in new MeasurementResult[]
+        {
+            measurement with { Trend = [older, current with { Commit = "abc" }] },
+            measurement with { Trend = [older, current with { Commit = new string('z', 40) }] },
+            measurement with { Trend = [null!] },
+            measurement with { Trend = null! },
+        })
+        {
+            using var response = await client.PostAsJsonAsync(path, invalid);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        }
+        Assert.Null(factory.Services.GetRequiredService<CodeQualityStore>().Latest(project));
+
+        var payload = JsonSerializer.SerializeToNode(measurement with { Trend = [older, current] }, JsonSerializerOptions.Web)!;
+        payload["trend"]![0]!.AsObject().Remove("commit");
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync(path, payload)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync(path, payload)).StatusCode);
+        var latest = await client.GetFromJsonAsync<CodeQualityLatestResponse>($"/api/projects/{project}/code-quality/latest");
+        Assert.Equal(new[] { older, current }, latest!.Trend);
+    }
+
+    [Fact]
     public async Task Replaying_the_same_commit_keeps_the_first_record()
     {
         var runner = new RunnerPrincipal("runner-1", "runner-1", "credential", new HashSet<string>()) { Projects = ["demo"] };
@@ -380,6 +442,35 @@ public sealed class CodeQualityEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Page_reads_match_the_serialized_project_fixture()
+    {
+        var runner = new RunnerPrincipal("runner-1", "runner-1", "credential", new HashSet<string>()) { Projects = ["demo"] };
+        await using var factory = Host(runner);
+        var project = Project(factory.Services);
+        using var client = Client(factory);
+        var measurement = Measurement(Sha1,
+            [File("src/Widget.cs") with { Lines = 530, Branches = 12, Uses = ["src/Data.cs"], UsedBy = ["src/App.cs"], TestFilesNamingIt = ["tests/Widget.cs"] }],
+            [new("file-too-long", "src/Widget.cs", "Backend", true, false)]) with
+        {
+            BaseCommit = Sha2, BaseLabel = "Deploy 100",
+            Parts = [new("Backend", new PartSnapshot(1, 530, 0, 530, 530, 3, 10, 0, 0, 1, 0,
+                12, 0, 0, 0, 0, 1, 1, 21, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), null)],
+            Rings = [new("Backend", ["Data", "Widgets"], [new("Data", "Widgets", 1, 1)])],
+            PointsToTrouble = [new("changes", 83)],
+            Trend = [new(new(2026, 6, 1), 530, 21, 1, 12, 0, 1, Sha1)],
+        };
+        var post = await client.PostAsJsonAsync($"/api/runner/code-quality/projects/{project}/measurements", measurement);
+        post.EnsureSuccessStatusCode();
+        var fixture = Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "testdata", "code-quality.json");
+        var responses = new Dictionary<string, JsonElement>();
+        foreach (var endpoint in new[] { "latest", "files", "dependencies", "findings" })
+            responses[endpoint] = await client.GetFromJsonAsync<JsonElement>($"/api/projects/{project}/code-quality/{endpoint}");
+        using var expected = JsonDocument.Parse(await System.IO.File.ReadAllTextAsync(fixture));
+        var actual = JsonSerializer.SerializeToElement(responses);
+        Assert.True(JsonElement.DeepEquals(expected.RootElement, actual), actual.GetRawText());
+    }
+
+    [Fact]
     public async Task Files_endpoint_pages_and_transposes_columns()
     {
         var runner = new RunnerPrincipal("runner-1", "runner-1", "credential", new HashSet<string>()) { Projects = ["demo"] };
@@ -396,6 +487,9 @@ public sealed class CodeQualityEndpointsTests : IDisposable
         Assert.Equal(5, page!.Total);
         Assert.Equal(2, page.Path.Count);
         Assert.Equal(page.Path.Count, page.Part.Count);
+        Assert.All(page.Uses, Assert.Empty);
+        Assert.Equal(new[] { 0, 0 }, page.UsedByCount);
+        Assert.Equal(new[] { 0, 0 }, page.DirectTestCount);
         Assert.Equal("backend/Widgets/File0.cs", page.Path[0]);
     }
 
@@ -417,7 +511,8 @@ public sealed class CodeQualityEndpointsTests : IDisposable
 
         var onlyNew = await client.GetFromJsonAsync<CodeQualityFindingsResponse>(
             $"/api/projects/{project}/code-quality/findings?state=new");
-        Assert.Equal(1, onlyNew!.Total);
+        Assert.Equal(Sha1, onlyNew!.Commit);
+        Assert.Equal(1, onlyNew.Total);
         Assert.Equal("too-complex", onlyNew.Items[0].Rule);
 
         var invalid = await client.GetAsync($"/api/projects/{project}/code-quality/findings?state=bogus");

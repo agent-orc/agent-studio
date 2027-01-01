@@ -1,3 +1,4 @@
+import { readRunnerCapabilities, serviceRole } from './read-runner-capabilities';
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { Observable, of, tap } from 'rxjs';
@@ -300,7 +301,7 @@ export class RemoteHostsService {
     if (!this.http) return;
     if (this.capabilityPoll === this.settledCapabilityPoll) this.lastPollBeforeCliConfirmation.clear();
     const poll = ++this.capabilityPoll;
-    this.http.get<TaskServerRunnerCapabilitySnapshot[]>('/api/v1/management/remote-hosts').subscribe({
+    readRunnerCapabilities(this.http).subscribe({
       next: response => {
         if (poll < this.settledCapabilityPoll) return;
         this.settledCapabilityPoll = poll;
@@ -1031,13 +1032,6 @@ function clientCapacity(host: RemoteHost, client: ClientSummary): Partial<Remote
 
 function isRunnerIdentity(client: ClientSummary): boolean {
   return client.kind === 'retired' || !!client.runnerGitStatus || /runner|host/i.test(`${client.id} ${client.displayName}`);
-}
-
-function serviceRole(snapshot: TaskServerRunnerCapabilitySnapshot): RemoteHost['serviceRole'] {
-  if (snapshot.capabilities.some(capability => capability.key === 'integration-executor')) return 'integration';
-  if (snapshot.capabilities.some(capability => capability.key === 'executor:review')) return 'review';
-  if (snapshot.capabilities.some(capability => capability.key === 'executor:coding')) return 'coding';
-  return /review/i.test(`${snapshot.runnerId} ${snapshot.name}`) ? 'review' : 'runner';
 }
 
 function mergeRecentTelemetry(

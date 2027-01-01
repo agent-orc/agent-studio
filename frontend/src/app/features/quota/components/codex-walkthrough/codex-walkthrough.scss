@@ -1,0 +1,49 @@
+@use '../../../../../styles/mixins' as mixins;
+
+:host { display: block; min-width: 0; color: var(--studio-fg); }
+svg {
+  display: block;
+  width: min(100%, 480px);
+  margin: 0 auto;
+  text-anchor: middle;
+  font-size: var(--studio-font-size-lg);
+}
+text { fill: var(--studio-fg-strong); }
+.heading, .running text { font-weight: 600; }
+.column { fill: transparent; }
+.highlight .column { fill: var(--studio-bg-selected); stroke: var(--studio-accent); stroke-width: 2; }
+.slot, circle, .card rect { fill: var(--studio-bg-elevated); stroke: var(--studio-fg-dim); }
+.slot { stroke-dasharray: 4 3; }
+circle { stroke: var(--studio-fg-strong); stroke-width: 1.5; }
+.closed { stroke-dasharray: 3 3; opacity: .5; }
+.occupied, .usage { fill: var(--studio-accent); stroke: none; }
+.track { fill: var(--studio-border); }
+.tick { fill: none; stroke: var(--studio-bg-editor); stroke-width: 2; }
+line, .running rect { stroke: var(--studio-accent); stroke-width: 2; }
+.card { transition: translate 650ms ease-in-out; }
+.usage { transform-origin: 18px 292px; animation: spend 4s ease-out; }
+@keyframes spend { from { scale: .2 1; } to { scale: 1 1; } }
+.running { translate: 240px 0; }
+p { line-height: 1.5; min-height: 3em; margin: var(--studio-spacing-2) 0; }
+.controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+  font-variant-numeric: tabular-nums;
+}
+.controls {
+  @include mixins.action-buttons;
+  .btn {
+    margin: 0;
+    min-width: 40px;
+    min-height: 36px;
+    font-size: var(--studio-font-size-md);
+  }
+  .btn[aria-label] { font-size: var(--studio-font-size-xl); }
+}
+span { margin-inline-start: auto; }
+@media (prefers-reduced-motion: reduce) {
+  .card { transition: none; }
+  .usage { animation: none; }
+}

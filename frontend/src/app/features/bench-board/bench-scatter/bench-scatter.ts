@@ -44,15 +44,32 @@ export class BenchScatterComponent {
   private readonly totals = computed(() => this.runs().map(run => ({ run, totals: benchTotals(run) })));
   protected readonly xMax = computed(() => niceMax(Math.max(0, ...this.totals().map(entry => entry.totals.tokens))));
   protected readonly yMax = computed(() => Math.max(1, ...this.totals().map(entry => entry.totals.checks)));
-  protected readonly points = computed<readonly BenchScatterPoint[]>(() => this.totals().map(({ run, totals }) => ({
-    id: run.id,
-    variant: run.variant.id,
-    shortId: shortRunId(run.id),
-    tokens: totals.tokens,
-    passed: totals.passedChecks,
-    x: percent(totals.tokens, this.xMax()),
-    y: percent(totals.passedChecks, this.yMax()),
-  })));
+  protected readonly points = computed(() => {
+    const points = this.totals().map(({ run, totals }) => {
+      const x = percent(totals.tokens, this.xMax());
+      const labelLeft = x > 80;
+      return {
+        id: run.id,
+        variant: run.variant.id,
+        shortId: shortRunId(run.id),
+        tokens: totals.tokens,
+        passed: totals.passedChecks,
+        x,
+        y: percent(totals.passedChecks, this.yMax()),
+        labelLeft,
+        room: labelLeft ? x : 100 - x,
+      };
+    });
+    // Share space between facing labels without changing the order of the buttons.
+    const ordered = [...points].sort((a, b) => a.y - b.y || a.x - b.x);
+    for (const [index, point] of ordered.entries()) {
+      const neighbor = ordered[index + (point.labelLeft ? -1 : 1)];
+      if (neighbor?.y !== point.y) continue;
+      const facing = neighbor.labelLeft !== point.labelLeft;
+      point.room = Math.abs(point.x - neighbor.x) / (facing ? 2 : 1);
+    }
+    return points;
+  });
   protected readonly xTicks = computed(() => [0, 0.25, 0.5, 0.75, 1].map(step => ({ at: step * 100, label: formatTokens(step * this.xMax()) })));
   protected readonly yTicks = computed(() => {
     const max = this.yMax();

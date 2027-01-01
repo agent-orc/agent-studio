@@ -551,6 +551,27 @@ public class ClientIdentityTests : IDisposable
         Assert.Equal(90, loadOnly?.RunnerTargetLoadPercent);
     }
 
+    [Theory]
+    [InlineData("runner_")]
+    [InlineData("engine_")]
+    public void Retired_enrolled_host_reloads_and_can_return_with_the_same_name(string prefix)
+    {
+        var config = BuildConfig();
+        var store = BuildStore(config);
+        var id = prefix + Guid.NewGuid().ToString("N");
+        var host = store.EnsureEnrolledRunner(id, "Remote host");
+        store.RequestDrain(id, retireAfterDrain: true);
+
+        var restarted = BuildStore(config);
+        Assert.Equal(ClientIdentityKind.Retired, restarted.Find(id)?.Kind);
+        Assert.False(restarted.IsRegistered(id));
+        Assert.Empty(restarted.ListDiagnostics());
+        Assert.NotNull(restarted.Revive(id));
+        var returned = restarted.EnsureEnrolledRunner(id, host.DisplayName);
+        Assert.Equal(host.RegisteredAt, returned.RegisteredAt);
+        Assert.Equal(id, BuildStore(config).Find(id)?.Id);
+    }
+
     [Fact]
     public void RetiredHost_CanBeRevived_ThenPermanentlyDeleted()
     {

@@ -1,0 +1,97 @@
+<header class="line page-head">
+  <div>
+    <h1>Code quality</h1>
+    <p>Where a change is risky, what to copy, and what the last deploy added.</p>
+  </div>
+  <sui-pane-tabs
+    [tabs]="tabs"
+    [activeTabId]="route().view"
+    panelId="quality-body"
+    ariaLabel="Code quality"
+    overflow="scroll"
+    [minimumTabWidth]="48"
+    (tabChange)="go($event)"
+  />
+</header>
+<div id="quality-body" role="tabpanel" class="stack">
+  @if (
+    latest.error() ||
+    (files.error() && route().view !== 'trend') ||
+    dependencies.error() ||
+    findings.error()
+  ) {
+    <section class="deck-panel line" role="alert">
+      The check could not be loaded.
+      <button type="button" class="btn btn--ghost" (click)="retry()">Try again</button>
+    </section>
+  } @else if (report(); as data) {
+    @if (!data.measured) {
+      <section class="deck-panel">
+        @if (data.state === 'NoSupportedCode') {
+          <h2>No supported code</h2>
+          <p>The check found no supported source files in this commit.</p>
+        } @else {
+          <h2>No measurement yet</h2>
+          <p>The next full check fills this page.</p>
+        }
+      </section>
+    } @else {
+      @switch (route().view) {
+        @case ('metrics') {
+          <app-quality-metrics
+            [data]="data"
+            [project]="projectName()"
+            [route]="route()"
+            [files]="files.value()"
+            (changeQuery)="go('metrics', $event)"
+          />
+        }
+        @case ('dependencies') {
+          @if (dependencies.value(); as graph) {
+            @if (files.value(); as rows) {
+              <app-quality-dependencies
+                [data]="data"
+                [graph]="graph"
+                [files]="rows"
+                [part]="route().part"
+                (choose)="go('dependencies', { part: $event })"
+              />
+            }
+          }
+        }
+        @case ('rules') {
+          @let graph = dependencies.value();
+          @let items = findings.value();
+          @let rows = files.value();
+          @if (graph && items && rows) {
+            <app-quality-rules
+              [data]="data"
+              [graph]="graph"
+              [items]="items"
+              [files]="rows"
+              [route]="route()"
+              (changeQuery)="go('rules', $event)"
+            />
+          }
+        }
+        @case ('trend') {
+          <app-quality-trend [data]="data" />
+        }
+      }
+      @if (
+        route().view !== 'trend' &&
+        (files.isLoading() || dependencies.isLoading() || findings.isLoading())
+      ) {
+        <sui-loading-surface kind="rows" label="Loading file details…" />
+      }
+    }
+    @if (data.commit) {
+      <footer>
+        Last full check {{ data.recordedAtUtc | date: 'medium' }} · Commit
+        <code>{{ data.commit.slice(0, 10) }}</code>
+      </footer>
+    }
+  } @else {
+    <sui-loading-surface kind="list" label="Loading the last full check…" />
+  }
+</div>

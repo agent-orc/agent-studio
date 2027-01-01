@@ -1,3 +1,4 @@
+using AgentStudio.Infrastructure.Persistence;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
@@ -12,6 +13,7 @@ public static class SessionContinuationLedgerStore
     public const string FreshReasonFileName = "session-continuation-fresh-reason.txt";
     /// <summary>The card's route was set to another provider than the one of its last session.</summary>
     public const string RouteProviderChangedReason = "route-provider-changed";
+    private static readonly object PublicationGate = new();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public static SessionContinuationLedgerEntry WithReceiptFallback(
@@ -52,18 +54,38 @@ public static class SessionContinuationLedgerStore
         return latest;
     }
 
-    public static void Append(string folder, SessionContinuationLedgerEntry entry)
+    internal static void RecordCompletion(string folder, SessionContinuationLedgerEntry entry,
+        SessionRouteOrigin? admitted, long? receiptTotalTokens)
     {
-        Directory.CreateDirectory(folder);
+        // Only the fence owner knows whether this was a fallback. The worker supplies the session.
+        var evidence = WithReceiptFallback(entry with { RouteOrigin = admitted }, receiptTotalTokens);
+        Publish(folder, evidence, ParentDirectoryPolicy.MustExist);
+    }
+
+    public static void Append(string folder, SessionContinuationLedgerEntry entry)
+        => Publish(folder, entry, ParentDirectoryPolicy.Create);
+
+    private static void Publish(string folder, SessionContinuationLedgerEntry entry, ParentDirectoryPolicy parent)
+    {
         var path = Path.Combine(folder, LedgerFileName);
-        if (File.Exists(path) && File.ReadLines(path).Any(line =>
-            line.Contains($"\"attemptId\":\"{entry.AttemptId}\"", StringComparison.Ordinal)))
-            return;
-        using var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read, 4096, FileOptions.WriteThrough);
-        using var writer = new StreamWriter(stream, Encoding.UTF8, 4096, leaveOpen: true);
-        writer.WriteLine(JsonSerializer.Serialize(entry, Json));
-        writer.Flush();
-        stream.Flush(flushToDisk: true);
+        // A retry can follow either a refused publication or a lost acknowledgement.
+        // Publish the entire row together so a partial attempt id cannot mask the retry.
+        lock (PublicationGate)
+        {
+            Latest(folder, row => row.AttemptId == entry.AttemptId, out var recorded);
+            if (recorded)
+            {
+                AtomicFilePublication.FlushDirectory(path);
+                return;
+            }
+            AtomicFilePublication.Replace(path, parent, stream =>
+            {
+                using var writer = new StreamWriter(stream, Encoding.UTF8, leaveOpen: true);
+                if (File.Exists(path))
+                    foreach (var row in File.ReadLines(path)) writer.WriteLine(row);
+                writer.WriteLine(JsonSerializer.Serialize(entry, Json));
+            });
+        }
     }
 
     public static void SaveDelta(string folder, MechanicalRoundDelta delta)

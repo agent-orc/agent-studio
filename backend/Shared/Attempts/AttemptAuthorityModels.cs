@@ -63,7 +63,11 @@ public sealed record RunAttemptDto(
     string? BriefVersion = null,
     bool CompletionPending = false,
     RemoteRunCompletionResponse? CompletionReceipt = null,
-    DateTime? CompletionPendingSince = null);
+    DateTime? CompletionPendingSince = null)
+{
+    // Server-owned admission evidence is internal to the fenced completion path.
+    internal AgentStudio.TaskServer.Contracts.SessionRouteOrigin? RouteOrigin { get; init; }
+}
 
 public sealed record ReviewAttemptDto(
     string AttemptId,

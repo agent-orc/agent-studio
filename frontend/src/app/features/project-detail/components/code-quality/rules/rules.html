@@ -1,0 +1,126 @@
+<div class="split">
+  <section class="deck-panel deck-panel--flush">
+    <div class="head">
+      <h2>Quality gates</h2>
+      <span class="note"
+        >{{ data().baseLabel ? 'Compared with ' + data().baseLabel + '.' : 'No base yet.' }} They
+        report. They do not stop a deploy.</span
+      >
+    </div>
+    @for (gate of gates(); track gate.id) {
+      <div class="gate" data-testid="quality-gate">
+        <span>{{ gate.name }}</span>
+        <b>{{ gate.value }}</b>
+        <sui-status-indicator
+          [tone]="gate.met === null ? 'neutral' : gate.met ? 'success' : 'danger'"
+          [label]="gate.met === null ? 'Unknown' : gate.met ? 'Met' : 'Not met'"
+        />
+      </div>
+    }
+  </section>
+  <section class="deck-panel deck-panel--flush">
+    <div class="head">
+      <h2>Effort to fix</h2>
+      <small>Findings × minutes · 8 hours per day</small>
+    </div>
+    <div class="totals">
+      <div>
+        <strong>{{ effort().total | number: '1.0-2' }}</strong> days
+        <p>All open findings</p>
+      </div>
+      <div>
+        @if (data().baseCommit) {
+          <strong>{{ effort().added | number: '1.0-2' }}</strong> days
+        } @else {
+          No base
+        }
+        <p>New findings</p>
+      </div>
+    </div>
+    @for (rule of rules; track rule.id; let i = $index) {
+      <label class="line"
+        >{{ rule.label }}
+        <span
+          ><input
+            type="number"
+            #field
+            min="0"
+            max="100000"
+            step="1"
+            [value]="minutes()[i]"
+            (change)="save(i, field)"
+          />
+          min</span
+        >
+      </label>
+    }
+    @if (localOnly()) {
+      <p role="alert" class="inset">The browser could not save these minutes.</p>
+    }
+  </section>
+</div>
+<section class="deck-panel deck-panel--flush">
+  <div class="head">
+    <h2>Findings</h2>
+    <sui-segmented-control
+      [options]="options()"
+      [value]="state()"
+      ariaLabel="Findings"
+      (valueChange)="changeQuery.emit({ state: $event })"
+    />
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">File</th>
+        <th scope="col">Rule</th>
+        <th scope="col">Lines</th>
+        <th scope="col">Complexity</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (row of rows(); track row.rule + ':' + row.path) {
+        <tr>
+          <td>
+            {{ row.path }}
+            @if (row.isFixed && !row.file) {
+              <sui-status-indicator tone="neutral" label="Removed" />
+            } @else if (row.isFixed) {
+              <sui-status-indicator tone="success" label="Fixed" />
+            } @else if (row.isNew) {
+              <sui-status-indicator tone="info" label="New" />
+            }
+          </td>
+          <td>{{ row.label }}</td>
+          <td>{{ row.file?.lines ?? '–' }}</td>
+          <td>{{ row.file?.branches ?? '–' }}</td>
+        </tr>
+      } @empty {
+        <tr>
+          <td colspan="4">No findings in this group.</td>
+        </tr>
+      }
+    </tbody>
+  </table>
+  @if (pages() > 1) {
+    <nav class="head" aria-label="Findings pages">
+      <button
+        type="button"
+        class="btn btn--ghost"
+        [disabled]="page() === 1"
+        (click)="changeQuery.emit({ state: state(), page: '' + (page() - 1) })"
+      >
+        Previous
+      </button>
+      Page {{ page() }} of {{ pages() }}
+      <button
+        type="button"
+        class="btn btn--ghost"
+        [disabled]="page() === pages()"
+        (click)="changeQuery.emit({ state: state(), page: '' + (page() + 1) })"
+      >
+        Next
+      </button>
+    </nav>
+  }
+</section>

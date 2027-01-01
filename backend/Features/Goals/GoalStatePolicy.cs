@@ -145,7 +145,7 @@ public static class GoalStatePolicy
 
         var progress = facts.GoalCards.SelectMany(card => Progress(card).Where(step => step.At >= since && step.At <= facts.NowUtc))
             .OrderByDescending(step => step.At).ToArray();
-        var teamLeadRan = facts.LastTeamLeadRunAtUtc is { } run && run >= since;
+        var teamLeadRan = facts.LastTeamLeadRunAtUtc is { } run && run >= since && run <= facts.NowUtc;
         if (progress.Length == 0 && !teamLeadRan)
         {
             var last = facts.GoalCards.SelectMany(card => Progress(card).Where(step => step.At <= facts.NowUtc))

@@ -115,6 +115,28 @@ export async function expectNoHorizontalOverflow(page: Page, label: string, scro
   expect(overflow.wide, `${label}: no element reaches past the screen`).toEqual([]);
 }
 
+export const LONG_WORD = 'W'.repeat(120);
+
+/** Use the rendered heading for titles that the page generates from fixed copy. */
+export async function expectFixedHeadingFits(heading: Locator): Promise<void> {
+  await expect(heading).toBeVisible();
+  await heading.evaluate((el, word) => { el.textContent = word; }, LONG_WORD);
+  await expectLongWordFits(heading);
+}
+
+export async function expectLongWordFits(heading: Locator): Promise<void> {
+  const page = heading.page();
+  await expect(heading).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  for (const viewport of PHONES) {
+    await page.setViewportSize(viewport);
+    await expect(heading).toHaveText(LONG_WORD);
+    const overflow = await heading.evaluate(el => el.scrollWidth - el.clientWidth);
+    expect(overflow, `heading at ${viewport.width} px`).toBeLessThanOrEqual(1);
+    await expectNoHorizontalOverflow(page, `long heading at ${viewport.width} px`);
+  }
+}
+
 /** Screenshots go to `JOB_RESULTS_DIR/<folder>/`. */
 export function phoneCapture(folder: string): (page: Page, name: string, part?: Locator) => Promise<void> {
   const root = process.env.JOB_RESULTS_DIR?.trim() ? path.resolve(process.env.JOB_RESULTS_DIR) : path.resolve('test-results');

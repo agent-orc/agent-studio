@@ -5742,6 +5742,15 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
         }
     }
 
+    internal IReadOnlyList<string> RegisteredCodingHostIds()
+    {
+        lock (_gate)
+            return _registrations.Values
+                .Where(runner => runner.Capabilities.Contains(Contract.ReviewCapabilities.CodingExecutor))
+                .Select(runner => runner.HostId)
+                .ToArray();
+    }
+
     /// <summary>
     /// AGT-5481: the Codex sign-ins of every connected coding runner. A runner
     /// that reports none is listed with no entries.

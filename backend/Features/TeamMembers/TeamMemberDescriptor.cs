@@ -242,7 +242,7 @@ public static partial class TeamMemberDescriptorValidator
     [GeneratedRegex("^P[1-9][0-9]?[DM]$")] private static partial Regex Period();
     [GeneratedRegex("^([01][0-9]|2[0-3]):[0-5][0-9]$")] private static partial Regex LocalTime();
     [GeneratedRegex("^[a-z][a-z0-9-]*-v[0-9]+$")] private static partial Regex Template();
-    [GeneratedRegex("^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)*([<>]=?[0-9]+[hdm]?)?:(100|[1-9]?[0-9])$")] private static partial Regex Floor();
+    [GeneratedRegex("^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)*([<>]=?[0-9]+[hdm%]?)?:(100|[1-9]?[0-9])$")] private static partial Regex Floor();
 
     public static IReadOnlyList<string> Validate(TeamMemberDescriptorV1 d) => Validate(d, fromPolicy: false);
 

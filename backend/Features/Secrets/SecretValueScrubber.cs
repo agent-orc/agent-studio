@@ -62,10 +62,12 @@ public sealed class SecretValueScrubber
     private static IEnumerable<string> Forms(string value)
     {
         if (value.Length >= MinimumMaskedLength) yield return value;
-        var lines = value.Split(["\r\n", "\n"], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        if (lines.Length > 1)
+        if (value.Contains('\n', StringComparison.Ordinal))
+        {
+            var lines = value.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
             foreach (var line in lines.Where(line => line.Length >= MinimumMaskedLength))
                 yield return line;
+        }
         if (value.Length >= MinimumMaskedLength)
             yield return Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
     }

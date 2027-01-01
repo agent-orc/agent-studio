@@ -9,6 +9,7 @@
  */
 
 export type ConceptKey =
+  | 'codex-runs'
   | 'orchestrator'
   | 'supervisor'
   | 'skills'
@@ -23,13 +24,23 @@ export interface ConceptEntry {
   readonly title: string;
   /** Short body. Prose only. Plain text with blank lines between paragraphs. */
   readonly body: string;
-  /** Repo-relative path to the longer companion doc. */
+  /** Studio hash route or repo-relative path to the longer companion doc. */
   readonly learnMore: string;
+  readonly action?: string;
   /** Visible label for the "Learn more" link. */
   readonly learnMoreLabel: string;
 }
 
 const ENTRIES: Record<ConceptKey, ConceptEntry> = {
+  'codex-runs': {
+    key: 'codex-runs',
+    title: 'How many Codex runs may share one sign-in on a host.',
+    body: 'A card needs a free place in the sign-in and a free slot on the host. The lower number decides. More runs finish more cards and use up the weekly quota faster.\n\n' +
+      'Raise it when cards wait for a sign-in while host slots are free.',
+    action: 'Show how it works',
+    learnMore: '#/workspace/settings/codex-runs',
+    learnMoreLabel: 'Read more',
+  },
   orchestrator: {
     key: 'orchestrator',
     title: 'Orchestrator',

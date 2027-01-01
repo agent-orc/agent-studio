@@ -1,3 +1,4 @@
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
 using Xunit;
@@ -6,6 +7,51 @@ namespace AgentStudio.Tests;
 
 public sealed class SessionContinuationLedgerStoreTests
 {
+    [Fact]
+    public void Failed_publication_preserves_the_prior_attempt_and_retry_records_the_admission_once()
+    {
+        var folder = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var primary = new SessionContinuationLedgerEntry(
+                "first", "TST-1", "codex", "repo", "tree", "branch", null, null, null, null,
+                "original", "fresh-run", null, false, 0, null, null, null, null, null, DateTime.UnixEpoch);
+            SessionContinuationLedgerStore.Append(folder, primary);
+            var path = Path.Combine(folder, SessionContinuationLedgerStore.LedgerFileName);
+            var before = File.ReadAllBytes(path);
+            var origin = new SessionRouteOrigin(new("codex", "primary", "high"), true);
+            var next = primary with { AttemptId = "second", Model = "other", CapturedSessionId = "fallback" };
+            using (AtomicFilePublication.OverrideMoveForTests(
+                (_, _, _) => throw new IOException("publication failed"), TimeSpan.Zero))
+            {
+                Assert.Throws<IOException>(() => SessionContinuationLedgerStore.RecordCompletion(folder, next, origin, 100));
+            }
+
+            Assert.Equal(before, File.ReadAllBytes(path));
+            Assert.Single(Directory.EnumerateFiles(folder));
+            SessionContinuationLedgerStore.RecordCompletion(folder, next, origin, 100);
+            SessionContinuationLedgerStore.RecordCompletion(folder, next, origin, 100);
+            Assert.Equal(2, File.ReadAllLines(path).Length);
+            var recorded = SessionContinuationLedgerStore.Latest(folder)!;
+            Assert.Equal(origin, recorded.RouteOrigin);
+            Assert.Equal(100, recorded.TotalTokens);
+            Assert.Equal("fallback", recorded.CapturedSessionId);
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
+    [Fact]
+    public void Completion_cannot_recreate_a_card_that_moved_before_publication()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var entry = new SessionContinuationLedgerEntry("attempt", "TST-1", "codex", "repo", "tree", "branch",
+            null, null, null, null, "session", "fresh-run", null, false, 0,
+            null, null, null, null, null, DateTime.UnixEpoch);
+        Assert.Throws<DirectoryNotFoundException>(() =>
+            SessionContinuationLedgerStore.RecordCompletion(folder, entry, null, null));
+        Assert.False(Directory.Exists(folder));
+    }
+
     [Fact]
     public void Missing_generation_after_a_conflict_cannot_authorize_the_older_session()
     {

@@ -194,6 +194,87 @@ public sealed class CodexRunsPerSignInEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_global_change_preserves_an_offline_override_until_the_caller_clears_it()
+    {
+        CodexRunsPerSignInResponse view;
+        using (var online = BuildFactory())
+        using (var client = online.CreateClient())
+        {
+            client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+            await AdvertiseCodexHostAsync(online, client, KnownHost, "ok", 1, 3);
+            await PutAsync(client, 4, new Dictionary<string, int?> { [KnownHost] = 2 }, 0);
+            view = await GetViewAsync(client);
+        }
+
+        // Restart with the saved policy and an empty runner registry.
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var hosts = view.Hosts.ToDictionary(host => host.Hostname, host => host.Override);
+        var saved = await PutAsync(http, 5, hosts, view.Version);
+        Assert.Equal(5, saved.Limit);
+        var offline = Assert.Single((await GetViewAsync(http)).Hosts);
+        Assert.Equal((KnownHost, 2, "offline"), (offline.Hostname, offline.Override, offline.State));
+
+        hosts[KnownHost] = null;
+        var cleared = await PutAsync(http, 5, hosts, saved.Version);
+        Assert.Empty(cleared.Hosts);
+        using var refused = await http.PutAsJsonAsync(QuotaPath,
+            new { limit = 6, hosts = new Dictionary<string, int?> { [KnownHost] = 2 }, version = cleared.Version });
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal(5, (await GetViewAsync(http)).Limit);
+    }
+
+    [Fact]
+    public async Task Only_registered_coding_hosts_appear_offline_before_their_first_report()
+    {
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        await RegisterRunnerAsync(http, "coding-one", KnownHost, Contract.ReviewCapabilities.CodingExecutor);
+        await RegisterRunnerAsync(http, "coding-two", KnownHost, Contract.ReviewCapabilities.CodingExecutor);
+        await RegisterRunnerAsync(http, "review-one", "review-7", Contract.ReviewCapabilities.ReviewExecutor);
+
+        var host = Assert.Single((await GetViewAsync(http)).Hosts);
+        Assert.Equal((KnownHost, "offline"), (host.Hostname, host.State));
+        Assert.Null(host.ValidSignIns);
+        Assert.Null(host.PlacesInUse);
+        Assert.Null(host.HostSlotsInForce);
+        Assert.Null(host.RunsAtMost);
+    }
+
+    [Fact]
+    public async Task A_global_change_accepts_all_listed_hosts_before_their_first_report()
+    {
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        await RegisterRunnerAsync(http, "coding-one", KnownHost, Contract.ReviewCapabilities.CodingExecutor);
+
+        var view = await GetViewAsync(http);
+        Assert.Equal(KnownHost, Assert.Single(view.Hosts).Hostname);
+        var hosts = view.Hosts.ToDictionary(host => host.Hostname, host => host.Override);
+        var saved = await PutAsync(http, 5, hosts, view.Version);
+
+        Assert.Equal(5, saved.Limit);
+        Assert.Null(Assert.Single(saved.Hosts).Override);
+    }
+
+    [Fact]
+    public async Task A_registered_coding_host_can_have_an_override_before_its_first_report()
+    {
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        await RegisterRunnerAsync(http, "coding-one", KnownHost, Contract.ReviewCapabilities.CodingExecutor);
+
+        await PutAsync(http, null, new Dictionary<string, int?> { [KnownHost] = 2 }, 0);
+
+        var host = Assert.Single((await GetViewAsync(http)).Hosts);
+        Assert.Equal((KnownHost, 2, "offline"), (host.Hostname, host.Override, host.State));
+    }
+
+    [Fact]
     public async Task An_unknown_host_is_refused_and_changes_nothing()
     {
         using var factory = BuildFactory();
@@ -362,15 +443,20 @@ public sealed class CodexRunsPerSignInEndpointsTests : IDisposable
     private static IReadOnlyList<ControlPlaneAuditEntry> Audits(ControlPlaneAuditLog audit)
         => audit.ReadNewest(entry => entry.Operation == "codex-runs-per-sign-in-set", 10);
 
+    private static async Task RegisterRunnerAsync(HttpClient http, string runnerId, string hostname, string role)
+    {
+        (await http.PutAsJsonAsync($"/api/v1/runners/{runnerId}", new Contract.RegisterRunnerRequest(
+            runnerId, hostname, "instance-1", "1.0.0", Contract.TaskServerProtocol.Current,
+            [role, Contract.CapabilityProtocol.CodexRunsPerSignIn],
+            BootstrapMaxParallelism: 8))).EnsureSuccessStatusCode();
+    }
+
     private static async Task AdvertiseCodexHostAsync(
         WebApplicationFactory<Program> factory, HttpClient http, string hostname, string signal,
         int placesInUse, int placeLimit, string runnerId = "codex-rps-runner",
         int? effectiveSlots = null, int validSignIns = 1)
     {
-        (await http.PutAsJsonAsync($"/api/v1/runners/{runnerId}", new Contract.RegisterRunnerRequest(
-            "codex-rps-runner", hostname, "instance-1", "1.0.0", Contract.TaskServerProtocol.Current,
-            [Contract.ReviewCapabilities.CodingExecutor, Contract.CapabilityProtocol.CodexRunsPerSignIn],
-            BootstrapMaxParallelism: 8))).EnsureSuccessStatusCode();
+        await RegisterRunnerAsync(http, runnerId, hostname, Contract.ReviewCapabilities.CodingExecutor);
         var now = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         var telemetry = effectiveSlots is null ? null : new Contract.HostTelemetrySnapshotDto(
             now, null, null, null, null, null, null, null, null, null, null, 8, 0,

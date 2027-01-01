@@ -1,0 +1,58 @@
+@use '../report';
+
+.gate,
+label,
+.totals {
+  display: grid;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-2) var(--studio-deck-panel-inset);
+  border-top: 1px solid var(--studio-border);
+}
+.gate {
+  grid-template-columns: minmax(0, 1fr) auto 6rem;
+}
+.gate b {
+  text-align: right;
+}
+label {
+  grid-template-columns: 1fr auto;
+}
+input {
+  width: 5rem;
+}
+.totals {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+strong {
+  font-size: var(--studio-font-size-2xl);
+}
+sui-segmented-control {
+  max-width: 100%;
+  overflow: auto;
+}
+th:first-child {
+  width: 48%;
+}
+td:nth-child(n + 3),
+th:nth-child(n + 3) {
+  text-align: right;
+}
+@container (width <= 720px) {
+  .gate {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .gate span {
+    grid-column: span 2;
+  }
+  .gate b {
+    text-align: left;
+  }
+  th:first-child {
+    width: 32%;
+  }
+  table {
+    font-size: var(--studio-font-size-sm);
+    table-layout: fixed;
+  }
+}

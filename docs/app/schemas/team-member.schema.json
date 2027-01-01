@@ -214,12 +214,12 @@
       }
     },
     "floors": {
-      "description": "Fact rules that set a minimum importance: '<fact>[<op><threshold>]:<floor>'. Only a catalogue revision changes them.",
+      "description": "Fact rules that set a minimum importance: '<fact>[<op><threshold>]:<floor>'. Thresholds can use hours, days, minutes or a percentage. Only a catalogue revision changes them.",
       "type": "array",
       "uniqueItems": true,
       "items": {
         "type": "string",
-        "pattern": "^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)*([<>]=?[0-9]+[hdm]?)?:(100|[1-9]?[0-9])$"
+        "pattern": "^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)*([<>]=?[0-9]+[hdm%]?)?:(100|[1-9]?[0-9])$"
       }
     }
   },

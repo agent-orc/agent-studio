@@ -4,6 +4,7 @@ export const SECTION_LABELS = {
   changes: 'Changes',
   models: 'Models and CLIs',
   caps: 'CLI Management',
+  'codex-runs': 'Codex runs per sign-in',
   guardrails: 'Quota and Guardrails (G4)',
   tokens: 'Token usage',
   orchestrator: 'Orchestrator',

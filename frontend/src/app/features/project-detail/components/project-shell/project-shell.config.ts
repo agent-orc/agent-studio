@@ -26,6 +26,7 @@ export type ProjectRailKey =
   | 'drift'
   | 'uxui'
   | 'builds-tests'
+  | 'code-quality'
   | 'quality-studio'
   | 'token-usage'
   | 'cycle-time'
@@ -390,7 +391,7 @@ export const PROJECT_RAIL_PARENT_KEYS: readonly ProjectRailKey[] = Array.from(
 const RAIL_KEY_SET = new Set<string>([
   ...PROJECT_RAIL_ITEMS.map(i => i.key),
   'settings/general', 'settings/repository', 'settings/agents', 'settings/execution', 'settings/review', 'settings/deploy',
-  'deploy', 'operations', 'studio-releases', 'releases', 'pipeline', 'observability',
+  'code-quality', 'deploy', 'operations', 'studio-releases', 'releases', 'pipeline', 'observability',
 ]);
 
 export function isProjectRailKey(value: string | null | undefined): value is ProjectRailKey {
@@ -426,6 +427,7 @@ export function resolveProjectSection(section: string | null | undefined): Proje
 export function projectRailLabel(section: string | null | undefined): string {
   if (section === 'test-quality' || section === 'test-runs') return 'Builds & tests';
   if (section?.startsWith('settings/')) return 'Settings';
+  if (section === 'code-quality') return 'Code quality';
   if (section === 'studio-releases') return 'Releases';
   if (section === 'releases') return 'Release pages';
   if (section === 'deploy' || section === 'deployment' || section === 'pipeline') return 'Deploy';

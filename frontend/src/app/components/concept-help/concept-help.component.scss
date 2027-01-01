@@ -1,3 +1,5 @@
+@use '../../../styles/mixins' as m;
+
 :host { display: inline-flex; align-items: center; }
 
 .concept-help { position: relative; display: inline-flex; align-items: center; margin-left: var(--studio-compat-space-2); }
@@ -8,7 +10,7 @@
   justify-content: center;
   width: 18px;
   height: 18px;
-  border-radius: var(--studio-compat-radius-4);
+  border-radius: var(--studio-compat-radius-6);
   border: 1px solid var(--studio-compat-border-1);
   background: transparent;
   color: var(--studio-compat-ink-1);
@@ -96,4 +98,31 @@
   font-family: ui-monospace, monospace;
   font-size: var(--studio-compat-type-10);
 }
-  
+
+
+.concept-help__foot.concept-help__actions {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+
+  @include m.action-buttons;
+  a { color: var(--studio-fg-strong); text-decoration: underline; }
+}
+.concept-help__popover:has(.concept-help__actions) {
+  width: min(360px, calc(100vw - var(--studio-spacing-5)));
+  box-sizing: border-box;
+  font-size: var(--studio-font-size-sm);
+  color: var(--studio-fg);
+  background: var(--studio-bg-elevated);
+  max-height: 85dvh;
+  overflow-y: auto;
+  .concept-help__title, .concept-help__body p { color: inherit; }
+}
+.concept-help[data-concept='codex-runs'] .concept-help__trigger {
+  color: var(--studio-fg-strong);
+  border-color: var(--studio-border-strong);
+  min-width: 24px;
+  min-height: 24px;
+  font: inherit;
+  font-weight: 600;
+}

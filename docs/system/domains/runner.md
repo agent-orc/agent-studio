@@ -741,6 +741,21 @@ in the claimed workspace, limited to the assigned project for project placements
 The whole source fits 10 KiB within the 18,000-byte source budget. The lowest
 ranks drop first across both windows and both rankings.
 
+The shipped warden receives `studio/tool-use-inspection` as a required skill
+on the weekly investigation. Studio selects the skill by the scheduled wake
+even when the lease has no repository checkout. Both the activation and its
+descriptor must cover `runs.tool-use`. A fork gets its own role id and loses
+the warden-only read. Existing activations use their adopted descriptor revision.
+
+The investigation writes one `report-line` titled `tool-use` after
+`security-posture`. It records coverage, gaps, the most costly findings,
+proposals and draft cards, and work deferred this week. A measured timeout
+rerun share above 10% supplies a separate fact with an importance floor of 70
+for items that cite it. The next daily prompt carries the published line from
+the same instance and activation revision. A failed daily run leaves the line
+available for retry. Later daily prompts omit the section. The warden stays
+at A1 with up to six proposals and three draft cards per week.
+
 A runner advertises `toolUseReadSupported: true` on claim. Only a lease returning
 that flag offers follow-up reads. Omitted flags default to false. The runner
 posts `runnerId`, `workspaceId`, `key`, `claimToken` and `query` to
@@ -4268,9 +4283,27 @@ queue write fails. A retry can publish the prompt with that route.
    A blank model or level accepts the provider default. A torn ledger row
    keeps the next attempt fresh. A later model, CLI or level edit supersedes
    the choice. Saving the existing values preserves it.
-4. After capture, the usual continuation rules apply to the latest session.
-   A fresh-run reason still suppresses continuation. Cards without the
-   timestamp follow their existing intent, pin and session rules.
+4. A fallback session applies to one attempt. On the next coding round,
+   selection starts from the current card route and checks availability again.
+   This applies to review findings, integration recovery, lost workers and
+   operator follow-ups without a route. A fallback capture cannot satisfy a
+   pending route choice. Integration recovery keeps the card's route and pins
+   when the delivery used a fallback.
+5. After admission, a fallback session is eligible for reuse only if the
+   selected CLI, model and thinking level match the session. The usual resume
+   checks still apply. A fresh-run reason suppresses continuation. Sessions
+   on the primary route and older records without routing evidence follow the
+   existing continuation rules.
+
+For Task Server claims and work permits, the server saves `routeOrigin` in
+the `run.model-selection` event at admission. When the external selector is
+disabled, the server saves the origin directly on the run and omits the
+selection event. The server copies that attempt's origin to
+`session.continuation` at completion. Permit acceptance and replay use the
+same saved selection to check session reuse. The next claim or permit returns
+`previousSession` only when the session is eligible for the admitted route.
+The saved delivery reference and SHA remain available for a fresh checkout.
+See the [session evidence fields](../contracts/filesystem.md#coding-session-route-evidence).
 
 When the effective route differs from the card, the Runs detail shows the
 CLI, model, thinking level and reason recorded at launch. For example, a

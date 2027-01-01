@@ -4,7 +4,9 @@
     ariaLabel="Builds and tests" overflow="scroll" [minimumTabWidth]="52" (tabChange)="go($event)" />
 </header>
 <div id="checks-body" class="deck-stack" role="tabpanel">
-  @if (route().view === 'impacted-tests') {
+  @if (route().view === 'coverage') {
+    <app-coverage-tab [projectName]="projectName()" [checkCommit]="latestCommit()" />
+  } @else if (route().view === 'impacted-tests') {
     <app-impacted-tests-tab [projectName]="projectName()" [selectedCard]="route().card" (cardChange)="chooseCard($event)" />
   } @else if (checks.error()) {
     <section class="deck-panel"><ng-container *ngTemplateOutlet="error" /></section>

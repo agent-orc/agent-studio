@@ -193,41 +193,50 @@ public sealed class WatcherProposalDraftingService
         string workspaceRoot, WatcherCase cleared, DateTime nowUtc, CancellationToken ct = default)
     {
         if (cleared.ProposalId is null || cleared.IsCommentOnly || _transitions is null) return cleared;
-        var proposal = _proposals.FindById(workspaceRoot, cleared.ProposalId);
-        if (proposal is null || proposal.IsComment) return cleared;
-        if (proposal.Decision is not null)
-            return proposal.Decision.Outcome == WatcherProposalOutcomes.Withdrawn ? Unlink(cleared) : cleared;
-
-        var job = proposal.JobId is null ? null : _scanner.FindJob(proposal.JobId);
-        // A retry after the archive move but before the proposal record was written finds the card archived.
-        if (job is not null && job.State != TaskStates.Archive)
+        // An operator may have archived the card but still be writing the decision.
+        await _proposals.DecisionGate.WaitAsync(ct);
+        try
         {
-            var timeline = _timeline.ReadAll(job.FolderPath);
-            if (!WatcherDraftWithdrawalPolicy.IsUntouched(job.State, job.Title, proposal.Title,
-                    timeline.Select(e => (e.Kind, e.Actor))))
-                return cleared;
-            var reason = $"Watcher case {cleared.Id} no longer applies: {cleared.ClearedReason}";
-            var moved = await _transitions.MoveAsync(job.Id, TaskStates.Archive, job.WatchPath, ct,
-                cause: "watcher-finding-cleared", reason: reason, expectedSourceState: TaskStates.Preparation);
-            if (moved.Status != MoveJobStatus.Success)
+            var proposal = _proposals.FindById(workspaceRoot, cleared.ProposalId);
+            if (proposal is null || proposal.IsComment) return cleared;
+            if (proposal.Decision is not null)
+                return proposal.Decision.Outcome == WatcherProposalOutcomes.Withdrawn ? Unlink(cleared) : cleared;
+
+            var job = proposal.JobId is null ? null : _scanner.FindJob(proposal.JobId);
+            // A retry after the archive move but before the proposal record was written finds the card archived.
+            if (job is not null && job.State != TaskStates.Archive)
             {
-                _logger.LogWarning("Watcher draft {JobId} of case {CaseId} was not withdrawn: {Status} {Message}",
-                    job.Id, cleared.Id, moved.Status, moved.Message);
-                return cleared;
+                var timeline = _timeline.ReadAll(job.FolderPath);
+                if (!WatcherDraftWithdrawalPolicy.IsUntouched(job.State, job.Title, proposal.Title,
+                        timeline.Select(e => (e.Kind, e.Actor))))
+                    return cleared;
+                var reason = $"Watcher case {cleared.Id} no longer applies: {cleared.ClearedReason}";
+                var moved = await _transitions.MoveAsync(job.Id, TaskStates.Archive, job.WatchPath, ct,
+                    cause: "watcher-finding-cleared", reason: reason, expectedSourceState: TaskStates.Preparation);
+                if (moved.Status != MoveJobStatus.Success)
+                {
+                    _logger.LogWarning("Watcher draft {JobId} of case {CaseId} was not withdrawn: {Status} {Message}",
+                        job.Id, cleared.Id, moved.Status, moved.Message);
+                    return cleared;
+                }
             }
-        }
 
-        _proposals.SaveDurably(workspaceRoot, proposal with
-        {
-            Decision = new WatcherProposalDecisionRecord
+            _proposals.SaveDurably(workspaceRoot, proposal with
             {
-                Outcome = WatcherProposalOutcomes.Withdrawn,
-                Reason = cleared.ClearedReason,
-                DecidedAtUtc = nowUtc,
-                DecidedBy = TimelineActors.System,
-            },
-        });
-        return Unlink(cleared);
+                Decision = new WatcherProposalDecisionRecord
+                {
+                    Outcome = WatcherProposalOutcomes.Withdrawn,
+                    Reason = cleared.ClearedReason,
+                    DecidedAtUtc = nowUtc,
+                    DecidedBy = TimelineActors.System,
+                },
+            });
+            return Unlink(cleared);
+        }
+        finally
+        {
+            _proposals.DecisionGate.Release();
+        }
 
         static WatcherCase Unlink(WatcherCase item) => item with { ProposalId = null, ProposalJobId = null };
     }

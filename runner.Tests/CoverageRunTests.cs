@@ -304,6 +304,7 @@ public sealed class CoverageRunTests : IDisposable
         Assert.Equal(2, CoverageRunCommand.CountReports(checkout));
         var accepted = Assert.Single(studio.Uploads);
         Assert.Equal(tip, accepted.Commit);
+        Assert.Equal(["suite-a", "suite-b"], accepted.ScheduledSuites);
         Assert.Empty(accepted.IncompleteSuites);
         Assert.Null(accepted.BaseCommit);
         Assert.All(accepted.Files, file => Assert.Null(file.Counts?.ChangedLines));
@@ -622,6 +623,7 @@ public sealed class CoverageRunTests : IDisposable
         Assert.Equal(1, await command.ExecuteAsync(default));
         var upload = Assert.Single(studio.Uploads);
         Assert.Equal(tip, upload.Commit);
+        Assert.Equal(["suite-a", "suite-b"], upload.ScheduledSuites);
         Assert.Equal(["suite-b"], upload.IncompleteSuites);
         Assert.Equal("incomplete", Assert.Single(ReadHistory(history)).Status);
         Assert.Null(command.LastMeasuredCommit());

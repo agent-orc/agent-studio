@@ -402,6 +402,7 @@ public sealed partial class ClaudeParallelCapTests : IDisposable
     private WebApplicationFactory<Program> BuildFactory() => new TestHostFactory().WithWebHostBuilder(builder =>
     {
         builder.UseEnvironment("Test");
+        builder.WithoutAutomaticCheckout();
         builder.ConfigureTestServices(services =>
         {
             TestHostFactory.RemoveBackgroundHostedServices(services);

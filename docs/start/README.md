@@ -330,7 +330,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | [Dossier](../role-skills/index.html) | Role skills, Design ownership and the weekly design walk |
 | [Dossier](../studio-self-deploy/index.html) | Agent Studio puts its own version live |
 | [Dossier](../team-member-chat/index.html) | Team members as chat partners in the Studio chat |
-| [Dossier](../tool-use-inspection/index.html) | Tool use inspection by the Operations warden |
+| [Tool use inspection](../tool-use-inspection/index.html) | Dossier for the Operations warden’s weekly investigation of failed calls, retries, polling and timeout reruns. |
 | [Dossier](../two-server-cluster/index.html) | Two-server cluster |
 | Managed project manifest map | [architecture/project-map.md](../system/architecture/project-map.md) |
 | Agent message bus | [architecture/bus/agent-message-bus.md](../system/architecture/bus/agent-message-bus.md) |

@@ -4,7 +4,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import type { HttpRequest } from '@angular/common/http';
 import { provideRouter } from '@angular/router';
-import { provideZonelessChangeDetection } from '@angular/core';
+import { ApplicationRef, provideZonelessChangeDetection } from '@angular/core';
 import { App } from './app';
 import { ProjectOverlaysService } from './features/project-detail/runtime';
 import { TaskService } from './services/task.service';
@@ -161,19 +161,15 @@ describe('App boot board reads (AGT-3088)', () => {
   });
 });
 
-/**
- * Generated start test: creates the component and renders it once. A failed
- * creation or a failed first render fails the test. Stub missing providers and
- * seed required inputs in this file.
- */
 describe('App (smoke)', () => {
   afterEach(() => {
     TestBed.resetTestingModule();
   });
 
   it('compiles + instantiates without throwing', async () => {
-    await TestBed.configureTestingModule({
-      imports: [App],
+    // Bootstrap the compiled root so only the initial view loads. Importing App
+    // into TestBed resolves the metadata for every deferred screen up front.
+    TestBed.configureTestingModule({
       providers: [
         WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
@@ -181,11 +177,14 @@ describe('App (smoke)', () => {
         provideHttpClientTesting(),
         provideRouter([]),
       ],
-    }).compileComponents();
-    const fixture = TestBed.createComponent(App);
-    fixture.detectChanges();
-    expect(fixture.componentInstance).toBeTruthy();
-  }, 60_000);
+    });
+    const appRef = TestBed.inject(ApplicationRef);
+    const host = document.createElement('app-root');
+    const root = appRef.bootstrap(App, host);
+    await appRef.whenStable();
+    expect(root.instance).toBeInstanceOf(App);
+    expect(host.querySelector('[data-testid="auth-gate"]')).not.toBeNull();
+  });
 });
 describe('App studio-tab mirror (pager reuse)', () => {
   const TAB_STORAGE_KEY = 'atp.studio.tabs.v1';

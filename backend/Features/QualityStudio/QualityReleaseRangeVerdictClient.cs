@@ -38,13 +38,17 @@ public sealed class QualityReleaseRangeVerdictClient(
 
     public static string? StoredVerdict(JsonElement range)
     {
-        if (!range.TryGetProperty("records", out var records) || records.ValueKind != JsonValueKind.Array)
+        if (range.ValueKind != JsonValueKind.Object
+            || !range.TryGetProperty("records", out var records) || records.ValueKind != JsonValueKind.Array)
             return null;
         foreach (var record in records.EnumerateArray())
         {
-            if (!record.TryGetProperty("decisive", out var decisive) || decisive.ValueKind != JsonValueKind.True
+            if (record.ValueKind != JsonValueKind.Object
+                || !record.TryGetProperty("decisive", out var decisive) || decisive.ValueKind != JsonValueKind.True
                 || !record.TryGetProperty("document", out var document)
-                || !document.TryGetProperty("verdict", out var verdict)) continue;
+                || document.ValueKind != JsonValueKind.Object
+                || !document.TryGetProperty("verdict", out var verdict)
+                || verdict.ValueKind != JsonValueKind.String) continue;
             var value = verdict.GetString();
             if (value is "pass" or "concerns" or "block") return value;
         }

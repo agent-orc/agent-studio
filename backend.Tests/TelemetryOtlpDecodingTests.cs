@@ -70,6 +70,27 @@ public sealed class TelemetryOtlpDecodingTests
     }
 
     [Fact]
+    public void Summary_with_observations_and_an_implicit_zero_sum_survives_both_encodings()
+    {
+        // SummaryDataPoint.count is fixed64 field 4. Proto3 omits a zero sum.
+        var point = Field(1, [0x21, 3, 0, 0, 0, 0, 0, 0, 0]);
+        var metric = Field(2, [.. Text(1, "wait"), .. Field(11, point)]);
+        var protobuf = OtlpProtobufDecoder.DecodeMetrics(Field(1, Field(2, metric)), Factory());
+        var json = OtlpJsonDecoder.DecodeMetrics("""
+            {"resourceMetrics":[{"scopeMetrics":[{"metrics":[{"name":"wait","summary":{"dataPoints":[{"count":"3"}]}}]}]}]}
+            """u8.ToArray(), Factory());
+
+        Assert.Equal(0, protobuf.Rejected);
+        Assert.Equal(0, json.Rejected);
+        var sample = Assert.Single(protobuf.Items);
+        Assert.Equal((MetricKind.Summary, 3d, 0d), (sample.Kind, sample.Count, sample.Value));
+        Assert.Equal(Comparable(sample), Comparable(Assert.Single(json.Items)));
+
+        var histogram = Field(2, [.. Text(1, "wait"), .. Field(9, point)]);
+        Assert.Equal(1, OtlpProtobufDecoder.DecodeMetrics(Field(1, Field(2, histogram)), Factory()).Rejected);
+    }
+
+    [Fact]
     public void Protobuf_logs_fixture_decodes_bodies_severity_ids_and_times()
     {
         var result = OtlpProtobufDecoder.DecodeLogs(Fixture("logs.pb"), Factory());

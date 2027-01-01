@@ -311,6 +311,23 @@ value in force again writes nothing. The limit inside each host is separate, see
 
 ## Codex runs per sign-in
 
+In Studio, open Workspace settings, then Quota and Guardrails. The setting
+follows Shared Claude limit. The question mark opens a walkthrough and a
+local guide at `#/workspace/settings/codex-runs`. The guide can simulate
+other limits and slot counts without writing them. The setting previews
+the number of cards before Save. Recommended clears both the global limit
+and every host override.
+
+For each host, multiply valid sign-ins by its chosen limit and take the
+lower of that product and coding slots. If the quota response lacks slots,
+Studio looks up the coding runner by host ID in the execution host registry.
+Hosts with missing counts appear separately from the total. The guide
+estimates weekly usage per hour by dividing the weekly rate from
+`GET /api/cli/quota/history?cli=codex` by occupied Codex places, including
+reviews, and multiplying by simulated cards. Hours left equal the unused
+percentage divided by this hourly estimate. Both estimates need complete
+host counts, a running card, a positive rate and the current weekly share.
+
 `/api/cli/quota/codex-runs-per-sign-in` (AGT-5789) holds how many heavy Codex
 runs may share one sign-in: one optional value for all hosts, and optional
 overrides for named hosts (keyed by the hostname their runners report). A
@@ -333,7 +350,7 @@ Both answer with:
 | `recommended`, `minLimit`, `maxLimit` | 3, 1 and 6. |
 | `canChange` | Whether the caller may use `PUT`. |
 | `version` | The stored revision; a `PUT` must name the version it read. |
-| `hosts` | One entry per host known from a capability report or a stored override: `hostname`, `displayName`, `override`, `limitInForce`, `source` (`host`, `all`, `host-variable` or `recommended`), `validSignIns`, `placesInUse`, `hostSlotsInForce`, `runsAtMost`, and `state` (`applied`, `pending`, `not-updated` or `offline`). |
+| `hosts` | One entry per host with a coding registration, a current Codex report or a stored override: `hostname`, `displayName`, `override`, `limitInForce`, `source` (`host`, `all`, `host-variable` or `recommended`), `validSignIns`, `placesInUse`, `hostSlotsInForce`, `runsAtMost`, and `state` (`applied`, `pending`, `not-updated` or `offline`). |
 
 A coding runner that registers without `codex-runs-per-sign-in` shows
 `not-updated`. It keeps its existing claim behavior. An updated runner shows
@@ -341,14 +358,18 @@ A coding runner that registers without `codex-runs-per-sign-in` shows
 `hostSlotsInForce` uses the runner's effective slot limit or, without that
 reading, its registered coding limit. `runsAtMost` is the smaller of this
 slot count and `validSignIns` times `limitInForce`. A host with no valid
-sign-ins has a ceiling of zero. Both fields are `null` without a host report.
+sign-ins has a ceiling of zero. Without a current Codex report the host shows
+`offline` and all four usage and capacity fields are `null`.
 
 `PUT` accepts a whole number from 1 to 6 or an explicit `null` for `limit` and
 for each named host in `hosts`. The body must include `limit`, `hosts` and
 `version`. A host omitted from the replacement map loses its override.
 An empty map or an explicit `null` for `hosts` clears all overrides.
-An out-of-range or non-integer value, an unknown host, or an incomplete body
-answers 400 with `error` and leaves the stored value as it is. A stale
+Each named host must have a coding registration, a current Codex report or a
+stored override. Callers can set an override before the first report or
+keep, change or clear an offline host's override. An unknown
+host, an out-of-range or non-integer value, or an incomplete body returns
+400 with `error` and leaves the stored value as it is. A stale
 `version` answers 409 and changes nothing. A caller without the right gets
 403. Saving the same values again writes nothing; otherwise each change
 writes one `codex-runs-per-sign-in-set` entry with the actor, `previous` and

@@ -372,7 +372,9 @@ without any successful deployment the base is null, statuses read unchanged
 and findings have both flags set to false. `POST /api/runner/code-quality/projects/{project}/measurements`
 accepts the measurement body from an enrolled host bound to that project,
 validates commit shapes and file and finding counts and path safety before
-writing. Validation includes linked files, test references and both paths
+writing. Each trend point accepts a missing or null `commit` for older measurements.
+A supplied commit must contain 40 hexadecimal digits. A malformed commit
+or null point returns 400 before the server stores a record. Validation includes linked files, test references and both paths
 of each changed-together pair. The server returns 204 on a new record or
 200 `{"replay":true}` when the commit was already stored. The due check atomically reserves one tip per
 project. An unfinished reservation expires after 12 hours. A conflicting
@@ -393,7 +395,12 @@ requires `runner.completion`.
   `baseCommit` and `baseLabel` using the production deployment rule above.
   Both are null without a deploy. This lookup reserves no measurement.
 - `POST` takes `commit`, `measuredAtUtc`, `baseCommit`, `baseLabel`,
-  `incompleteSuites` (empty for a complete run) and `files`. Each product file
+  `incompleteSuites` (empty for a complete run) and `files`. The optional
+  `scheduledSuites` lists the project's release suite IDs in run order,
+  including incomplete suites. Both lists accept up to 1,000 nonblank IDs of
+  up to 256 characters each. Invalid lists or an incomplete ID outside a
+  supplied schedule return 400. Older runners may omit the schedule or send
+  null. Each product file
   supplies its unique repository-relative `path`, `part`, `feature`, 60-day
   `repairs`, `isNew` and nullable `counts`. Counts give `covered` and `total`
   for `lines`, `branches`, `methods` and, with a base, `changedLines`.
@@ -412,10 +419,10 @@ Read GET operations use `ProjectRead` under
 | Relative GET path | Result |
 | --- | --- |
 | `/latest` | Returns the schema version, commit, base commit and label, repository state, run info, per-part metrics, changed-together pairs, points-to-trouble scores, commit history summary, trend, file count, `rings` and `baseRings` with `linksToCut`. `findingCount` counts current findings. Each entry of `findingCounts` gives `rule`, `current` (including new), `new` and `fixed`. A supported measurement without a production deploy returns 200 with `measured:true`, null `baseCommit` and `baseLabel`, empty `baseRings` and zero new and fixed counts. A known project with no measurement or no supported code returns 200 with `measured:false` and a `reason`. |
-| `/files` | Column-based and paged: one array per column (`path`, `part`, `feature`, `isTestFile`, `lines`, `branches`, `longestMethodLines`, `mostBranchesInMethod`, `deepestNesting`, `duplicateLines`, `changes`, `repairs`, `status`) instead of one object per file, so repeated part and feature names compress well and a reader only pays for the columns it asks for. |
-| `/coverage` | Returns `measured`, `state` (unmeasured, complete or incomplete), `measurementCommit`, `recordedAtUtc`, `coverageCommit`, `measuredAtUtc`, `baseCommit`, `baseLabel`, `incompleteSuites`, `summary`, `parts`, `changedFiles` with open lines, `openBranchesByFeature` and `files`. Returns 200 with a null summary and empty lists before the first upload. |
+| `/files` | Column-based and paged: one array per column (`path`, `part`, `feature`, `isTestFile`, `lines`, `branches`, `longestMethodLines`, `mostBranchesInMethod`, `deepestNesting`, `duplicateLines`, `changes`, `repairs`, `status`, `uses` (target paths per source file), `usedByCount` (incoming files), `directTestCount` (test files naming the file)) instead of one object per file, so repeated part and feature names compress well and a reader only pays for the columns it asks for. |
+| `/coverage` | Returns `measured`, `state` (unmeasured, complete or incomplete), `measurementCommit`, `recordedAtUtc`, `coverageCommit`, `measuredAtUtc`, `baseCommit`, `baseLabel`, `scheduledSuites` (the measured run's ordered suite IDs, empty for snapshots without a schedule), `incompleteSuites`, `summary`, `parts`, `changedFiles` with open lines, `openBranchesByFeature` and `files`. Returns 200 with a null summary and empty lists before the first upload. |
 | `/dependencies` | Returns the commit, base commit and label, `rings`, `baseRings`, and the full directed graph in `features` and `links`. Each node has `part` and `feature`. Each link names the source `part` and `fromFeature`, the target `toPart` and `toFeature`, and the number of distinct importing product files in `fileCount`. `baseFeatures` and `baseLinks` use the same format. They are null when no base graph is available. Empty arrays describe a measured graph with no nodes or links. |
-| `/findings?state=new\|fixed\|all` | Paged rule findings (`too-complex`, `file-too-long`, `no-direct-test`). `state` defaults to `all`; `new` and `fixed` compare against the base. |
+| `/findings?state=new\|fixed\|all` | Paged rule findings and the measured `commit`. Earlier responses omit this field. A reader comparing pages against `/latest` must discard the result and reload when commits differ. The rule names are `too-complex`, `file-too-long`, `no-direct-test`. `state` defaults to `all`; `new` and `fixed` compare against the base. |
 
 `/files` and `/findings` use the same `page`/`pageSize` convention as test history
 (`page=1&pageSize=50` default, page 1 to 10,000,000, size 1 to 200). None of
@@ -1025,6 +1032,25 @@ review prompt inventories. `GET /api/tasks/{id}/runs` projects the authoritative
 current epoch plus the operator-requeue timeline boundaries as
 `reviewAttemptEpoch` and newest-first `reviewAttemptCycles`; the Task Detail Runs
 modal renders that projection beside the CLI run history.
+
+### Coding session route evidence
+
+The coding claim saves the optional `routeOrigin` on the attempt authority's
+run record in the same write as the fence and `admittedRoute`. Its `cardRoute`
+captures the card's `cliType`, `model` and `thinkingLevel` at admission.
+`isFallback` records whether this launch used a replacement. The start event in
+`logs/session-events.jsonl` carries the same fields for local and remote runs.
+
+The remote completion handler validates the task and attempt identifiers,
+then copies the server's admission evidence into the corresponding
+`session-continuation-ledger.jsonl` row. It ignores any worker-supplied origin.
+Studio publishes the complete row by atomic replacement before acknowledging
+completion. A storage failure returns HTTP 503. Repeating the fenced completion
+with the same key publishes a missing row or keeps the row already saved for
+the attempt. Local launches read the captured session event. Missing
+`routeOrigin` keeps the legacy session eligible for routing. The next round
+uses the live card, including later edits.
+See [coding route precedence](../domains/runner.md#coding-route-precedence).
 
 When the selected coding route differs from the card at launch, the start
 event in `logs/session-events.jsonl` records `routeChange`. The same optional

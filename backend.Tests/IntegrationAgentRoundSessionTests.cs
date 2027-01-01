@@ -23,8 +23,9 @@ public sealed class IntegrationAgentRoundSessionTests : IDisposable
     [InlineData(MergeIntoIntegrationOutcome.AgentRoundRequired, 0, true)]
     [InlineData(MergeIntoIntegrationOutcome.AgentRoundRequired, 1, true)]
     [InlineData(MergeIntoIntegrationOutcome.AgentRoundRequired, 2, true)]
+    [InlineData(MergeIntoIntegrationOutcome.Conflict, 0, false, true)]
     public async Task Follow_up_is_claimable_only_after_its_session_delta_and_reasoning_route_are_saved(
-        MergeIntoIntegrationOutcome outcome, int used, bool receiptWriteFailure)
+        MergeIntoIntegrationOutcome outcome, int used, bool receiptWriteFailure, bool fallback = false)
     {
         const string id = "AGT-3970";
         foreach (var state in TaskStates.All)
@@ -54,7 +55,8 @@ public sealed class IntegrationAgentRoundSessionTests : IDisposable
             subject.RunAttemptId, id, "codex", "repo", folder, "task/agt-3970",
             subject.ImmutableResultRef, subject.ResultSha, "clean", null, "session", "fresh", null,
             false, 0, null, null, null, null, null, At.UtcDateTime,
-            Model: "gpt-6-sol", ThinkingLevel: "high"));
+            Model: "gpt-6-sol", ThinkingLevel: "high", RouteOrigin: fallback
+                ? new(new("claude", "claude-opus-4-6", "high"), true) : null));
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["WatchPaths:0:Name"] = "fixture", ["WatchPaths:0:Path"] = _root,
@@ -150,7 +152,7 @@ public sealed class IntegrationAgentRoundSessionTests : IDisposable
 
         Assert.True(started.Started, started.Reason);
         Assert.NotNull(deltaAtReady);
-        Assert.Equal("medium", effortAtReady);
+        Assert.Equal(fallback ? "high" : "medium", effortAtReady);
         Assert.Equal(subject.ImmutableResultRef, deltaAtReady.DeliveryRef);
         Assert.Equal(subject.ResultSha, deltaAtReady.DeliverySha);
         Assert.Equal(new string('b', 40), deltaAtReady.BaseSha);
@@ -158,8 +160,14 @@ public sealed class IntegrationAgentRoundSessionTests : IDisposable
         var queued = scanner.FindJob(id, _root)!;
         Assert.Equal(queued.PendingIntent?.Prompt, deltaAtReady.Steer);
         Assert.True(queued.Order < scanner.FindJob("waiting", _root)!.Order);
-        Assert.Equal("codex", queued.CliType);
-        Assert.Equal("gpt-6-sol", queued.Model);
+        Assert.Equal(fallback ? "claude" : "codex", queued.CliType);
+        Assert.Equal(fallback ? "claude-opus-4-6" : "gpt-6-sol", queued.Model);
+        if (fallback)
+        {
+            var next = CodingSelectionCalls.For(queued, "fixture", 0, At.UtcDateTime, null);
+            Assert.Null(next.Request.Continuation);
+            Assert.Equal(queued.Model, next.Request.Pins.Model);
+        }
         Assert.Contains("keep both sides", queued.PendingIntent!.Prompt);
         Assert.Contains("AGT-4001", queued.PendingIntent.Prompt);
         Assert.Equal(receiptWriteFailure ? 1 : 0,

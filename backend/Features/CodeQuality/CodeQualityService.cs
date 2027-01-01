@@ -13,13 +13,19 @@ public sealed class CodeQualityService(CodeQualityStore store, DeployService dep
     private const int MinPageSize = 1, MaxPageSize = 200, DefaultPageSize = 50;
     private const int MinPage = 1, MaxPage = 10_000_000;
 
+    private static bool IsCommit(string? hash) =>
+        hash is { Length: 40 } && hash.All(Uri.IsHexDigit);
+
     /// <summary>Item 11: "validate size/paths" before trusting a payload from an enrolled host.</summary>
     public static string? Validate(MeasurementResult measurement)
     {
-        if (measurement.Commit is not { Length: 40 } || !measurement.Commit.All(Uri.IsHexDigit))
+        if (!IsCommit(measurement.Commit))
             return "commit must be a full Git commit SHA.";
-        if (measurement.BaseCommit is { } b && (b.Length != 40 || !b.All(Uri.IsHexDigit)))
+        if (measurement.BaseCommit is { } b && !IsCommit(b))
             return "baseCommit must be a full Git commit SHA.";
+        if (measurement.Trend is null || measurement.Trend.Any(point =>
+            point is null || (point.Commit is { } hash && !IsCommit(hash))))
+            return "trend must contain points with a full Git commit SHA when supplied.";
         if (measurement.Files is null || measurement.Findings is null || measurement.ChangedTogetherPairs is null)
             return "files, findings and changedTogetherPairs are required.";
         if (measurement.Files.Count > MaxFiles) return $"measurement names more than {MaxFiles} files.";
@@ -123,8 +129,12 @@ public sealed class CodeQualityService(CodeQualityStore store, DeployService dep
             || upload.MeasuredAtUtc == default || upload.BaseLabel?.Length > 256
             || upload.BaseCommit is null && upload.BaseLabel is not null)
             return "Invalid commit, deploy or measurement time.";
-        if (upload.IncompleteSuites is null || upload.IncompleteSuites.Count > 1000
-            || upload.IncompleteSuites.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 256))
+        static bool ValidSuites(IReadOnlyList<string> suites) => suites.Count <= 1000
+            && suites.All(id => !string.IsNullOrWhiteSpace(id) && id.Length <= 256);
+
+        if (upload.IncompleteSuites is null || !ValidSuites(upload.IncompleteSuites)
+            || upload.ScheduledSuites is { } scheduled && (!ValidSuites(scheduled)
+                || upload.IncompleteSuites.Except(scheduled).Any()))
             return "Invalid suite list.";
         if (upload.Files is null || upload.Files.Count > MaxFiles) return "Invalid coverage file list.";
         var paths = new HashSet<string>(StringComparer.Ordinal);
@@ -197,7 +207,10 @@ public sealed class CodeQualityService(CodeQualityStore store, DeployService dep
             slice.Select(f => f.DuplicateLines).ToList(),
             slice.Select(f => f.Changes).ToList(),
             slice.Select(f => f.Repairs).ToList(),
-            slice.Select(f => f.Status.ToString()).ToList());
+            slice.Select(f => f.Status.ToString()).ToList(),
+            slice.Select(f => f.Uses).ToList(),
+            slice.Select(f => f.UsedBy.Count).ToList(),
+            slice.Select(f => f.TestFilesNamingIt.Count).ToList());
     }
 
     public CodeQualityDependenciesResponse Dependencies(string project)
@@ -231,7 +244,7 @@ public sealed class CodeQualityService(CodeQualityStore store, DeployService dep
         };
         var items = all.ToList();
         var slice = items.Skip((safePage - 1) * safeSize).Take(safeSize).ToList();
-        return new CodeQualityFindingsResponse(slice, items.Count, safePage, safeSize);
+        return new CodeQualityFindingsResponse(slice, items.Count, safePage, safeSize, record.Measurement.Commit);
     }
 
     public static bool ValidFindingState(string? state) => state is null or "new" or "fixed" or "all";

@@ -31,7 +31,7 @@ internal static class CodingRoutePolicy
         => (pending?.CliType ?? cli, pending?.To ?? model, pending?.ThinkingLevel ?? thinking);
 
     internal static SelectionRequest Request(TaskInfo info, string project, DateTime nowUtc,
-        SelectionContinuation? lastSession, bool awaitingSession, bool startFresh)
+        SelectionContinuation? lastSession, bool awaitingSession, bool startFresh, bool isFallback = false)
     {
         var pending = PendingFallback(info);
         var (cli, model, thinking) = RequestedRoute(info.CliType, info.Model, info.ThinkingLevel, pending);
@@ -51,14 +51,14 @@ internal static class CodingRoutePolicy
                 preference ? info.PreferenceThinkingLevel ?? thinking : thinking,
                 hardPin ? SelectionPinMode.Hard : SelectionPinMode.Preference),
             IsExplicitPin = info.ModelExplicit || (awaitingSession && info.PinMode != "auto") || pending is not null,
-            Continuation = Continuation(info, lastSession, awaitingSession, startFresh),
+            Continuation = Continuation(info, lastSession, awaitingSession, startFresh, isFallback),
             TaskType = info.TaskType,
         };
     }
 
     internal static SelectionContinuation? Continuation(TaskInfo card, SelectionContinuation? lastSession,
-        bool awaitingSession, bool startFresh)
-        => HasHardPin(card) || card.PendingIntent?.ModelFallback is not null || awaitingSession || startFresh
+        bool awaitingSession, bool startFresh, bool isFallback = false)
+        => HasHardPin(card) || card.PendingIntent?.ModelFallback is not null || awaitingSession || startFresh || isFallback
             ? null : lastSession;
 
     internal static bool CapturedOnRoute(TaskInfo card, DateTime at, string? id,
@@ -71,6 +71,10 @@ internal static class CodingRoutePolicy
         CliTypes.Normalize(cli) == CliTypes.Normalize(card.CliType)
         && (string.IsNullOrWhiteSpace(card.Model) || model == card.Model)
         && (string.IsNullOrWhiteSpace(card.ThinkingLevel) || thinking == card.ThinkingLevel);
+
+    internal static SessionRouteOrigin Origin(TaskInfo card, QuotaAdmissionPlan? plan)
+        => new(new SelectionRoute(CliTypes.Normalize(card.CliType), card.Model, card.ThinkingLevel),
+            plan?.IsFallback == true || PendingFallback(card) is not null);
 
     internal const string CardRouteAvailable = "card-route-available";
     private const string CardRouteReturn = "Started a fresh session because the card route is available again.";

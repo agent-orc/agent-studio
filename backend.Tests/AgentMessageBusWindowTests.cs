@@ -50,6 +50,36 @@ public sealed class AgentMessageBusWindowTests : IDisposable
     }
 
     [Fact]
+    public async Task Restart_after_a_torn_row_keeps_the_next_acknowledged_message()
+    {
+        var before = WriteDays(1, 1).Single();
+        File.AppendAllText(DayFile(0), "{\"id\":\"unfinished");
+        var store = NewStore(2, 100);
+        Assert.Equal(1, store.WarmProject(_workspace, Project));
+
+        var next = Message(0, 1);
+        await store.AppendAsync(_workspace, next);
+        Assert.NotNull(store.GetById(_workspace, Project, next.Id));
+
+        var restarted = NewStore(2, 100);
+        Assert.Equal([before.Id, next.Id], restarted.Recent(_workspace, Project, 10).Select(m => m.Id));
+    }
+
+    [Fact]
+    public async Task Restart_and_redelivery_keep_one_message_and_a_middle_range_crosses_day_boundaries()
+    {
+        var written = WriteDays(60, 100);
+        var middle = written[3_050];
+        var store = NewStore(2, 1000);
+        await store.AppendAsync(_workspace, middle);
+
+        var restarted = NewStore(2, 1000);
+        var range = new AgentMessageQuery(Since: written[2_950].CreatedAt, Until: written[3_150].CreatedAt);
+        Assert.Equal(written.Skip(2_950).Take(201).Select(m => m.Id),
+            restarted.Query(_workspace, Project, range).Select(m => m.Id));
+    }
+
+    [Fact]
     public void A_cold_store_parses_only_the_window_days_and_reads_older_days_on_demand()
     {
         var written = WriteDays(days: 5, perDay: 4);
