@@ -345,6 +345,29 @@ public sealed partial class TeamMemberSchedulingTests : IDisposable
         Assert.Equal((TeamMemberOccurrenceStates.Admitted, requested), (receipt.State, receipt.WindowEndUtc));
     }
 
+    [Fact]
+    public void A_second_run_now_while_the_first_is_still_open_waits_instead_of_opening_a_second_session()
+    {
+        var store = new TeamMemberSchedulingService(_root);
+        var activation = Warden() with { ActivatedAt = Now };
+        var instance = activation.InstanceId ?? activation.TeamMemberId;
+        var firstRequest = store.RequestRun("main", instance, Now);
+        var admitted = Assert.Single(store.Sweep("main", Now, null, [activation], Events(), _ => Open));
+        Assert.Equal((TeamMemberOccurrenceStates.Admitted, firstRequest.Ref),
+            (admitted.State, Assert.Single(admitted.TriggerRefs)));
+
+        // A second "Run now" arrives for the same member before the first session is claimed or finished.
+        var secondRequest = store.RequestRun("main", instance, Now.AddMinutes(1));
+        var waiting = Assert.Single(store.Sweep("main", Now.AddMinutes(1), null, [activation], Events(), _ => Open));
+        Assert.Equal((TeamMemberOccurrenceStates.Waiting, "team-member-occurrence-open", secondRequest.Ref),
+            (waiting.State, waiting.Reason, Assert.Single(waiting.TriggerRefs)));
+
+        // The first occurrence is untouched: it stays the only open session for the member.
+        var receipts = store.Receipts("main");
+        Assert.Equal(2, receipts.Count);
+        Assert.Equal(TeamMemberOccurrenceStates.Admitted, Assert.Single(receipts, r => r.Key == admitted.Key).State);
+    }
+
     private static IReadOnlyDictionary<string, IReadOnlyList<TeamMemberTrigger>> Events(params TeamMemberTrigger[] events)
         => new Dictionary<string, IReadOnlyList<TeamMemberTrigger>> { ["operations-warden"] = events };
 

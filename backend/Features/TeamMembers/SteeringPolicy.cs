@@ -97,7 +97,7 @@ internal static partial class SteeringPolicy
     private static SteeringRole ReadRole(byte[] bytes)
     {
         using var document = JsonDocument.Parse(bytes);
-        return AgentRoleDescriptorJson.Read<SteeringRole>(document.RootElement);
+        return AgentRoleDescriptorJson.Read<SteeringRole>(document.RootElement, fromPolicy: true);
     }
 
     private static (T, string) Load<T>(string kind, Func<byte[], T> read)

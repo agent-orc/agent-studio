@@ -5,13 +5,21 @@
 Agent role policies (`backend/Policies/team-members/*.role.v1.json`) and
 [team member descriptors](../../app/schemas/team-member.schema.json) accept the
 same optional `skills` array. An omitted or empty array declares no skills.
-Each entry requires these three fields.
+Each entry requires `kind`, `id` and `version`.
 
 | Field | Accepted value |
 |---|---|
 | `kind` | `area-best-practice`, `task-procedure`, `project-knowledge`, or `role-knowledge` |
 | `id` | `<namespace>/<name>`. Each part starts with a lowercase ASCII letter and contains lowercase ASCII letters and digits, with single hyphens between parts. |
 | `version` | A range over Semantic Versioning 2.0.0 versions, such as `^1.0.0` |
+| `required` | Optional boolean. The default is `false`. A value of `true` makes the declaration mandatory for the role. |
+
+Only a shipped policy in `backend/Policies/team-members/` may set
+`required: true`. Changing that requirement takes a new role revision.
+Owner templates, saved team templates and team data cannot declare required
+skills. A fork or hire inherits the base role's complete skill list, including
+the required flags. Writers omit `required` when false, preserving the serialized
+form and digest of existing descriptors.
 
 Declare each id at most once, even if its kind or range differs. Readers reject
 null blocks, null entries, unsupported kinds, malformed ids and malformed ranges.
@@ -24,8 +32,7 @@ build metadata require a full version.
 
 Descriptor revisions cover changes to the declarations. Omitting `skills`
 preserves the serialized form and digest of an older team member descriptor.
-A team member fork inherits its base descriptor's declarations. Team member
-sessions receive the declared skills as described in Team member sessions.
+Team member sessions receive the declared skills as described in Team member sessions.
 
 ## Package sidecar
 
@@ -38,7 +45,7 @@ same shape; a test validates every installed sidecar with both the schema and
 
 | Field | Accepted value |
 |---|---|
-| `schemaVersion` | Integer `1` |
+| `schemaVersion` | Integer `1` or `2` |
 | `id` | Qualified skill id from the role declarations |
 | `version` | A concrete Semantic Versioning 2.0.0 version, such as `1.0.0` |
 | `kind` | A skill kind from the role declarations |
@@ -51,7 +58,7 @@ same shape; a test validates every installed sidecar with both the schema and
 | `conflictsWith` | Optional array of distinct qualified skill ids that must not be delivered in the same run. It never names the skill itself or a required id. Absent means `[]`. |
 | `replaces` | Optional qualified id of the product skill a [workspace package](#workspace-skill-packages) is delivered instead of. It names another id and no id in `conflictsWith`. Readers reject an explicit `null`. |
 
-`schemaVersion` stays `1` with the relation fields (AGT-5254). Readers reject an
+Both versions support the relation fields (AGT-5254). Readers reject an
 explicit `null` for either field, a `requires` entry without `id` or `version`
 or with an unknown field, a malformed range, and a `conflictsWith` value that is
 not a qualified id. A sidecar without the fields reads as before.
@@ -62,9 +69,18 @@ Globs use `*` for any number of characters within a segment, `?` for one
 character, and a whole `**` segment for zero or more segments. Character classes,
 brace expansion, escaped separators and leading negation are unsupported.
 
-A trigger requires a listed mode and a repository-relative path that matches
-one of the globs in any path selector. An empty selector matches nothing.
-Validation rejects empty `anyOf`, empty `paths` clauses and empty `modes`.
+A card trigger requires a listed mode and a repository-relative path that matches
+one of the globs in any path selector. Each selector needs at least one path.
+Schema 1 requires nonempty `anyOf` and `modes` arrays and rejects `sessions`.
+
+Schema 2 adds optional `triggers.sessions`, an array of distinct team member
+session kinds drawn from `report`, `investigation`, `alarm`, `trigger` and `manual`.
+When it contains at least one kind, either or both card arrays may be empty.
+For example, `{"anyOf":[],"modes":[],"sessions":["report"]}` declares a skill
+for report sessions alone. A card run records `excluded-mode` for a declared
+skill with no card modes. Omitting `sessions` or supplying `[]` keeps the
+schema 1 requirements for both card arrays.
+
 The installation embeds package folders under `.agents/skills/`, excluding
 `scripts/` and `tests/` subtrees. A folder containing `skill.json` is discovered
 automatically, with its `SKILL.md` and declared delivery files. A folder without

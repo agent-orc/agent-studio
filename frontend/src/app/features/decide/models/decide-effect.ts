@@ -44,6 +44,7 @@ function text(question: DecideQuestion, reply: DecideReply): string {
   switch (question.kind) {
     case 'card': case 'dossier':
       return reply.ownAnswer ? 'The team plans the next steps from your words.' : 'Your answer is saved. The team can go on with it.';
+    case 'experiment': return choice === 'extend' ? 'The next review is four weeks later.' : 'The card is in Backlog.';
     case 'delivery': return choice === 'accept' ? 'The work is done. Its card is finished.' : 'A new round starts with your instruction.';
     case 'stuck': return 'The card goes on with your answer.';
     case 'approval': return choice === 'approve' ? 'The step may run once now.' : 'The step does not run.';

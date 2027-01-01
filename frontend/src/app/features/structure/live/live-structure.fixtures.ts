@@ -52,6 +52,24 @@ export const liveStructureFixture: StructureData = {
   ],
 };
 
+/** A guest whose work mount arrived before the services in the structure response. */
+export function virtualRunnerFixture(): StructureData {
+  const sample = { observedAt: '2026-12-31T12:00:00Z', observedBy: 'coding', freshUntil: '2026-12-31T12:01:30Z' };
+  const boundary = liveStructureFixture.nodes.find(node => node.kind === 'boundary')!;
+  const vm: StructureNode = { ...liveStructureFixture.nodes.find(node => node.id === 'machine:studio-server')!,
+    kind: 'vm', label: 'hosting-01-coding', facts: { sample, detectedVm: 'kvm' } };
+  const totalBytes = 933 * GIB;
+  const storage: StructureNode = { ...vm, id: 'disk:work', parentId: vm.id, label: 'Runner work', kind: 'disk',
+    facts: { sample, device: { device: 'Runner work', sizeBytes: totalBytes, mounted: true, raidLevel: null, members: [],
+      filesystems: [{ purpose: 'runner work', path: '/work', freeBytes: 701 * GIB, totalBytes }] } } };
+  const services = ['coding', 'review'].map((role, index) => ({
+    ...vm, id: 'component:' + role, kind: 'host-service', label: 'hosting-01-' + role + '-runner-service', parentId: vm.id, role,
+    facts: { sample, capacity: { busySlots: 1, totalSlots: 4, freeSlots: 3, runningCards: [index ? 'AGT-58' : 'AGT-57'] } },
+  }));
+  const nodes = [boundary, vm, storage, ...services];
+  return { schemaVersion: 3, nodes, links: [], generatedAt: sample.observedAt };
+}
+
 const studioWorkspace: StructureDataLocation = {
   id: 'data:studio-server:workspace-repository', role: 'workspace-repository', label: 'Studio workspace', sourceRef: 'TaskRepository',
   exists: true, sizeBytes: 3 * GIB, sizeComplete: true, measuredAt: seen, backupCovered: true, gitRemoteCovered: false, coverage: 'backup',

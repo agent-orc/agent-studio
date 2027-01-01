@@ -104,6 +104,7 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
                 runnerId, instanceId, CapabilityProtocol.CurrentSchemaVersion, due, 180, 1,
                 [
                     new(CapabilityProtocol.CliExecution("claude"), "cli-execution", Version: "2.1.293"),
+                    new(CapabilityProtocol.ProviderAuthentication("claude"), "provider-auth", "ready"),
                     new(CapabilityProtocol.ModelAcceptance("claude", ClaudeCliRelease.Haiku55),
                         "model-acceptance", "ready", CredentialGeneration: "login-1",
                         CredentialObservedAt: due, ProbeSequence: 1),
@@ -634,11 +635,13 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
             [
                 new(TeamMemberLeaseProtocol.RoutedExecutor, "executor"),
                 new(CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution", Version: CodexCliRelease.Gpt62MinimumVersion),
+                new(CapabilityProtocol.ProviderAuthentication(CliTypes.Codex), "provider-auth", "ready"),
                 new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, CodexCliRelease.Gpt62Astra), "model-acceptance", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
                 new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, CodexCliRelease.Gpt62Sol), "model-acceptance", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
                 new(CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", Version: "2.1.293"),
+                new(CapabilityProtocol.ProviderAuthentication(CliTypes.Claude), "provider-auth", "ready"),
                 new(CapabilityProtocol.ModelAcceptance(CliTypes.Claude, "claude-sonnet-5-5"), "model-acceptance", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
             ]));
@@ -715,6 +718,7 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
                 runnerId, instanceId, CapabilityProtocol.CurrentSchemaVersion, now, 180, generation,
                 [
                     new(CapabilityProtocol.CliExecution("claude"), "cli-execution", Version: version),
+                    new(CapabilityProtocol.ProviderAuthentication("claude"), "provider-auth", "ready"),
                     new(CapabilityProtocol.ModelAcceptance("claude", ClaudeCliRelease.Haiku55),
                         "model-acceptance", acceptance, CredentialGeneration: "login-1",
                         CredentialObservedAt: now, ProbeSequence: generation),
@@ -898,5 +902,50 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
         Assert.Equal(["team-member.activate", "team-member.pause", "team-member.deactivate"],
             security.ControlPlaneAudit.Read(auditStart + 1, 100)
                 .Where(entry => entry.Target == $"team-member:{workspaceId}/operations-warden").Select(entry => entry.Operation));
+    }
+
+    [Fact]
+    public async Task Reply_after_the_member_was_paused_mid_run_is_refused_and_still_counts_its_tokens()
+    {
+        using var factory = BuildFactory();
+        using var owner = await OwnerClientAsync(factory);
+        var project = RegisterAlpha(factory);
+        var team = $"/api/workspaces/{project.WorkspaceId}/team-members";
+        var quality = await CreateNoteTeamMember(owner, team + "/instances",
+            new("quality-lead", new(TeamMemberPlaces.Project, project.Id)));
+        var scheduling = factory.Services.GetRequiredService<TeamMemberSchedulingService>();
+        var occurrences = factory.Services.GetRequiredService<TeamMemberOccurrenceService>();
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var admitted = Assert.Single(scheduling.Sweep(project.WorkspaceId, now, null, [quality],
+            new Dictionary<string, IReadOnlyList<TeamMemberTrigger>>
+            {
+                [quality.InstanceId!] = [new(now, TeamMemberSchedulingService.ManualRunTrigger, "mid-run-pause")],
+            }, _ => new("ok", true, ["runner"], true)));
+        var area = quality.Scope.Areas[0];
+        var grounds = new TeamMemberGroundsV1(1, admitted.Key, quality.TeamMemberId, quality.RoleId!, project.WorkspaceId,
+            quality.DescriptorRevision, quality.DescriptorDigest,
+            [new("card:ALPHA-1", "card", project.DisplayName, 100, "Quality evidence.", true) { Area = area }], admitted.TriggerRefs)
+            { ActivationRevision = quality.ActivationRevision, AllowedAreas = [area] };
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var body = JsonSerializer.Serialize(grounds, json);
+        var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(body)));
+        var claim = scheduling.Claim(project.WorkspaceId, admitted.Key, "runner", now, digest, "model")!;
+        var groundsDir = Path.Combine(_workspace, ".metadata", "team-member-grounds");
+        Directory.CreateDirectory(groundsDir);
+        File.WriteAllText(Path.Combine(groundsDir, claim.ClaimToken + ".json"), body);
+
+        // The owner pauses the member while its claimed session is still in flight.
+        await ReadOk(owner.PostAsJsonAsync($"{team}/instances/{quality.InstanceId}/pause", new { }));
+
+        var response = new TeamMemberOccurrenceResponseV1([]) { Status = "good", StatusReason = "Late reply." };
+        var completion = new TeamMemberLeaseCompletion("runner", project.WorkspaceId, claim.Key, claim.ClaimToken!,
+            true, JsonSerializer.Serialize(response, json), 100, 20, "model");
+        Assert.Equal((false, "team-member-grant-or-activation-changed"),
+            await occurrences.CompleteAsync(completion, now.AddSeconds(1), default));
+
+        var finished = Assert.Single(scheduling.Receipts(project.WorkspaceId));
+        Assert.Equal((TeamMemberOccurrenceStates.Failed, "team-member-grant-or-activation-changed", 100L, 20L),
+            (finished.State, finished.Reason, finished.InputTokens, finished.OutputTokens));
+        Assert.Empty(await ReadReportsAsync(owner, team));
     }
 }

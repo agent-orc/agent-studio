@@ -65,12 +65,25 @@ export class LivePainter {
     }
     return width;
   }
-  /** The first wording that fits, or null. Text is never shortened with an ellipsis. */
+  /** The first wording that fits, or null. */
   pick(candidates: readonly (string | null | undefined)[], max: number, font: string): string | null {
     for (const candidate of candidates) if (candidate && this.tw(candidate, font) <= max) return candidate;
     return null;
   }
-  /** The text on one line, or broken at a space into two. Null when it fits neither way; nothing is cut. */
+  /** Keep the full identity in the scene and shorten only the painted title. */
+  title(name: string, room: number, font: string, lines = 1): string[] {
+    const wrapped = this.wrap(name, room, font, lines);
+    if (wrapped) return wrapped;
+    const letters = Array.from(name);
+    let low = 0, high = letters.length;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (this.tw(letters.slice(0, mid).join('') + '…', font) <= room) low = mid;
+      else high = mid - 1;
+    }
+    return [letters.slice(0, low).join('').trimEnd() + '…'];
+  }
+  /** The text on one line, or broken at a space into two. Null when it fits neither way. */
   wrap(value: string, max: number, font: string, lines: number): string[] | null {
     if (this.tw(value, font) <= max) return [value];
     if (lines < 2) return null;

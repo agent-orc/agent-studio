@@ -39,6 +39,7 @@ POST /api/deploy/jobs/{project}/{jobId}/renew | PostStep
 POST /api/deploy/jobs/{project}/{jobId}/report | PostStep
 POST /api/deploy/run-targets/{hostId}/observed-state | PostStep
 POST /api/drift/actions/code-pattern-drift | Preview
+POST /api/operator/attention/sub-app-review | Start
 POST /api/operator/attention/{project}/cards/{jobId}/accept | Start
 POST /api/operator/attention/{project}/cards/{jobId}/accept-and-move-gap | Start
 POST /api/operator/attention/{project}/cards/{jobId}/accept-and-move-gap-with-override | Start
@@ -128,6 +129,7 @@ POST /api/runner/project:{projectId}/orchestrator-chat/opinions/ask | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/opinions/preview | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/proposals/{proposalId}/approve | Start
 POST /api/runner/project:{projectId}/orchestrator-chat/recipient | Chat
+POST /api/runner/project:{projectId}/orchestrator-chat/team-question | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/turns | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/turns/{turnId}/stop | Chat
 POST /api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/opinions | Chat

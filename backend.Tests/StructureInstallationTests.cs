@@ -52,6 +52,53 @@ public sealed class StructureInstallationTests
         Assert.All(actual.Links, l => Assert.True(ids.Contains(l.From) && ids.Contains(l.To)));
     }
 
+    [Fact]
+    public void Older_virtual_runner_projects_work_storage_once_when_only_boot_and_memory_devices_are_reported()
+    {
+        var capture = JsonSerializer.Deserialize<Capture>(File.ReadAllText(Path.Combine(Fixture, "observations.json")), Json)!;
+        var host = capture.Hosts.Single(h => h.RunnerId == "coding-runner");
+        var telemetry = host.Telemetry!;
+        var work = new HostFilesystemUsageDto("runner work", "/work", 701L << 30, 933L << 30);
+        HostBlockDevice[] devices = [new("ram0", 4096, null, [], []), new("zram0", 4096, null, [], []),
+            new("loop0", 4096, null, [], []), new("vda", 97L << 20, null, [], [])];
+        var report = host with { HostId = "guest", Telemetry = telemetry with {
+            Placement = new(HostPlacementKinds.Vm), Filesystems = [work],
+            Structure = telemetry.Structure! with { Devices = devices } } };
+        var result = ObservedStructureProjection.Apply(capture.Declared, [report], [], [], [], null,
+            "not-required", capture.At, context: capture.Context);
+        var storage = Assert.Single(result.Nodes, n => n.Kind == "disk" && n.ParentId == "machine:guest");
+        Assert.Equal("Runner work", storage.Label);
+        Assert.Equal(work, Assert.Single(storage.Facts!.Device!.Filesystems));
+
+        var mounted = devices.Single(d => d.Device == "vda") with { Mounted = true, Filesystems = [work] };
+        var current = report with { Telemetry = report.Telemetry! with {
+            Structure = report.Telemetry.Structure! with { Devices = [mounted] } } };
+        var updated = ObservedStructureProjection.Apply(capture.Declared, [current], [], [], [], null,
+            "not-required", capture.At, context: capture.Context);
+        Assert.Equal("vda", Assert.Single(updated.Nodes, n => n.Kind == "disk" && n.ParentId == "machine:guest").Label);
+    }
+
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(null, null)]
+    [InlineData(null, "/data")]
+    [InlineData(null, "/state")]
+    public void Virtual_runner_does_not_duplicate_a_possible_backing_disk(bool? mounted, string? samplePath)
+    {
+        var capture = JsonSerializer.Deserialize<Capture>(File.ReadAllText(Path.Combine(Fixture, "observations.json")), Json)!;
+        var host = capture.Hosts.Single(h => h.RunnerId == "coding-runner");
+        var telemetry = host.Telemetry!;
+        var work = new HostFilesystemUsageDto("runner work", "/data/jobs", 50, 100);
+        var disk = new HostBlockDevice("vdb", 1L << 30, null, [],
+            samplePath is null ? [] : [work with { Purpose = "runner state", Path = samplePath }]) { Mounted = mounted };
+        var report = host with { HostId = "guest", Telemetry = telemetry with {
+            Placement = new(HostPlacementKinds.Vm), Filesystems = [work],
+            Structure = telemetry.Structure! with { Devices = [disk] } } };
+        var result = ObservedStructureProjection.Apply(capture.Declared, [report], [], [], [], null,
+            "not-required", capture.At, context: capture.Context);
+        Assert.Equal("vdb", Assert.Single(result.Nodes, n => n.Kind == "disk" && n.ParentId == "machine:guest").Label);
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]

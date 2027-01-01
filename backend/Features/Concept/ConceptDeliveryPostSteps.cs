@@ -12,7 +12,7 @@ namespace AgentStudio.Concept;
 /// task-branch merge as every Remote delivery (<see cref="RemoteDeliveryIntegrationCoordinator"/>
 /// and <see cref="MergeIntoDevelopRunner"/>). Before that merge, this step
 /// proves that the delivery changed exactly one <c>docs/&lt;slug&gt;/</c>
-/// directory and that the Dossier passes <see cref="ConceptWorkbenchContract"/>;
+/// directory plus any permitted index rows, and that the Dossier passes <see cref="ConceptWorkbenchContract"/>;
 /// a delivery that fails is refused and nothing is merged. After the merge it
 /// writes the placement record (<see cref="ConceptWorkbenchStore"/>) for the
 /// integrated commit, re-runs the concept review on that commit, and leaves
@@ -213,12 +213,15 @@ public sealed class ConceptDeliveryPostSteps
         // of every round; against a lagging lane alone, that merged history
         // read as product files and a second Dossier of the concept (AGT-3951).
         var changed = _git.ChangedPathsAgainstIntegrationLine(
-            repositoryRoot, branch, resultSha!, runBase is null ? null : [runBase]);
+            repositoryRoot, branch, resultSha!, out var diffBase, runBase is null ? null : [runBase]);
         // A replayed integration (a restart between merge and lane move) finds
         // the result already on the integration line; its own change is then
         // read against the base the run started from.
         if (changed is { Count: 0 } && runBase is not null)
+        {
+            diffBase = runBase;
             changed = _git.ChangedPathsAgainstMergeBase(repositoryRoot, runBase, resultSha!);
+        }
         if (changed is null)
             return new($"The changed files of {Short(resultSha!)} against {branch} could not be computed.");
 
@@ -233,7 +236,8 @@ public sealed class ConceptDeliveryPostSteps
                 : new(smallStory.Summary);
         }
 
-        var containment = ConceptWorkbenchContract.ReviewContainment(changed);
+        var containment = ConceptWorkbenchContract.ReviewContainment(changed,
+            ConceptIndex.ReadDiff(_git, repositoryRoot, diffBase, resultSha, changed));
         if (containment.RepoRelativeDirectory is not { } directory)
             return new(containment.Summary);
 

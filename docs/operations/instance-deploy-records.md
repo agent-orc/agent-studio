@@ -60,6 +60,13 @@ The record API accepts only a **deploy reporter token** (scope
 `401`. The token can record deploys and nothing else: it reads no data and has
 no workspace write.
 
+As the Owner, open **Settings > Access** (labelled **Users** under **Administration**).
+In **Deploy reporter tokens**, choose **New deploy reporter token**. Under **Use**, keep **Report deploys** for
+`deploy.report` or select **Put quick changes live** for `quick`
+([install studio-quick](setup/studio-deploy.md#install-the-program-for-quick-changes)).
+Enter a name and choose **Issue token**. Copy the secret before choosing **Done**.
+The **Use** column shows each token's scope. To change it, revoke the token and issue another.
+
 A token has one scope. The body of the create call may name it in `scopes`:
 `["deploy.report"]`, which is also the value without the field and of every token
 from before AGT-5570, or `["quick"]` for the program `studio-quick`. A `quick` token

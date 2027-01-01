@@ -646,6 +646,39 @@ It joins the decisions of the attention list, the open Dossier questions and,
 for the Owner, the open team decisions and the open decision requests of team
 members. Notices are not part of it.
 
+#### Sub-app experiments
+
+On or after the review day (UTC), the Owner sees one item in `questions`
+for each experiment. Its `subjectKind` is `sub-app`, its `subjectKey` is the app
+id and its `occurrenceId` is `sub-app-review|<id>|<yyyy-mm-dd>`. An unanswered
+question stays open. Studio sends no reminder. The page stays available.
+
+Read the options with `POST /api/operator/attention/detail` using these three
+fields, `project: null` and `view: "brief"`. Send the same `occurrenceId` and
+the selected option id as `choice` to `POST /api/operator/attention/sub-app-review`.
+An optional `comment` takes up to 4000 characters. The answer requires the
+Owner and `workspace.administer`. Success returns `choice`, `reviewOn` and `card`.
+
+| Choice | Effect |
+| --- | --- |
+| `extend` | `reviewOn` is the previous review day plus 28 days. `card` is null. A new question appears when the date arrives. |
+| `adopt` | `card` is the id of a Backlog card to set the state to `adopted` and clear the date. `reviewOn` is null. |
+| `remove` | `card` is the id of a Backlog card to remove the page, its entry and its documentation. `reviewOn` is null. |
+
+Both card choices use the Studio instance's source project and require
+`project.cards.write` there. An unavailable source returns 422. Invalid options
+and oversized comments return 400. A closed or early occurrence and conflicting
+answers return 409. Refresh the list after a conflict. After an interrupted card
+write, repeat the reserved option to finish the same card. The record in
+`<TaskRepository>/.metadata/decision-records.sqlite` keeps the choice, comment,
+actor, timestamp, next date and card identity across restarts.
+
+`GET /api/operator/sub-apps/reviews` requires `project.read` and returns an
+object keyed by experiment id. Each value is the effective ISO day
+(`YYYY-MM-DD`) or null after a final answer. Adopted pages are absent.
+
+#### Brief response
+
 ```json
 {
   "counts": { "questions": 6, "accept": 61, "stuck": 14 },
@@ -975,6 +1008,7 @@ The attention list and its counts use their existing path.
 | --- | --- |
 | `card` | Use the attention item's `id`, `cardKey` and `project`. A settled native decision can also be read with its last open occurrence ID. |
 | `attention` | Use the attention item's `id` for both keys. Omit `project` for an installation-wide notice. |
+| `sub-app` | Use the app id and the dated occurrence from the brief list. Omit `project`. Only the Owner can read a due review. |
 | `dossier` | Use the Workbench ID as `subjectKey` and `dossier\|<workbench-id>\|` as the occurrence ID. A single open point is selected automatically. For several points, use a returned `decisionPoints` entry's `occurrenceId` and supply its `id` as `decisionId`. A caller with the point ID can use `dossier\|<workbench-id>\|<decision-id>` directly. |
 
 The first response includes a `revision`. Supply it on a later read to

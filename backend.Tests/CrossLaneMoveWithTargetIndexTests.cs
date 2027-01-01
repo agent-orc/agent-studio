@@ -292,6 +292,26 @@ public class CrossLaneMoveWithTargetIndexTests : IDisposable
         Assert.Equal(1, ReadOrders(TaskStates.Ready)["delta"]);
     }
 
+    [Fact]
+    public async Task BatchMove_SkipsAStalePreviewWhenAnotherMoveAlreadyReachedTheTarget()
+    {
+        WriteJob(TaskStates.Backlog, "delta", order: 1);
+        ReadOrders(TaskStates.Backlog);
+        var revision = AgentStudio.Operator.OperatorCoordinationStore.Revision(
+            Path.Combine(_watchPath, TaskStates.Backlog, "delta"));
+        var transitions = BuildTransitionService();
+        var item = new BatchMoveItem
+        {
+            JobId = "delta", WatchPath = _watchPath, TargetState = TaskStates.Ready, ExpectedRevision = revision,
+        };
+
+        var results = await transitions.BatchMoveAsync([item, item]);
+
+        Assert.Equal(["moved", BatchMoveItemStatuses.Skipped], results.Select(result => result.Status));
+        Assert.StartsWith(BatchMoveItemStatuses.RevisionChanged, results[1].Message);
+        Assert.Single(ReadOrders(TaskStates.Ready));
+    }
+
     [Theory]
     [InlineData(true, "moved", 1)]
     [InlineData(false, BatchMoveItemStatuses.Skipped, 2)]

@@ -490,6 +490,7 @@ AgentStudio.Operator.ServerBackupSource | Singleton | AgentStudio.Operator.Serve
 AgentStudio.Operator.ServerHistoryCollector | Singleton | AgentStudio.Operator.ServerHistoryCollector
 AgentStudio.Operator.ServerHistoryStore | Singleton | AgentStudio.Operator.ServerHistoryStore
 AgentStudio.Operator.ServersBriefReader | Singleton | AgentStudio.Operator.ServersBriefReader
+AgentStudio.Operator.SubAppReviews | Singleton | AgentStudio.Operator.SubAppReviews
 AgentStudio.Operator.VapidKeyStore | Singleton | AgentStudio.Operator.VapidKeyStore
 AgentStudio.Operator.WatcherLeaseService | Singleton | factory -> AgentStudio.Operator.WatcherLeaseService
 AgentStudio.Operator.WebPushSender | Singleton | AgentStudio.Operator.WebPushSender
@@ -568,6 +569,7 @@ AgentStudio.Projects.RunTimeRecorder | Singleton | AgentStudio.Projects.RunTimeR
 AgentStudio.Projects.RunTimeStore | Singleton | factory -> AgentStudio.Projects.RunTimeStore
 AgentStudio.Projects.StepRouteWriter | Singleton | factory -> AgentStudio.Projects.StepRouteWriter
 AgentStudio.Projects.TelemetryAlertReader | Singleton | AgentStudio.Projects.TelemetryAlertReader
+AgentStudio.Projects.ToolUseDigestStore | Singleton | factory -> AgentStudio.Projects.ToolUseDigestStore
 AgentStudio.Prompts.PromptAdminService | Singleton | AgentStudio.Prompts.PromptAdminService
 AgentStudio.Prompts.PromptCallTelemetryService | Singleton | AgentStudio.Prompts.PromptCallTelemetryService
 AgentStudio.Prompts.PromptEnhancementService | Singleton | AgentStudio.Prompts.PromptEnhancementService

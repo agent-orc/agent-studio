@@ -42,11 +42,16 @@ public static partial class PostMergeAttributor
         if (tests.Any(test => !Regex.IsMatch(test, @"^[A-Za-z_][A-Za-z0-9_.+`]*$"))) return null;
         var clauses = tests.Select(test => "FullyQualifiedName~" + test);
         var filter = string.Join("|", clauses);
-        var existing = Regex.Match(command, "--filter\\s+(?:\"(?<filter>[^\"]+)\"|'(?<filter>[^']+)'|(?<filter>[^\\s]+))");
-        return existing.Success
-            ? command.Remove(existing.Index, existing.Length).Insert(existing.Index,
-                "--filter \"(" + existing.Groups["filter"].Value + ")&(" + filter + ")\"")
-            : command + " --filter \"" + filter + "\"";
+        var option = Regex.Match(command, @"(?<!\S)--filter(?=\s|=|$)");
+        if (!option.Success) return command + " --filter \"" + filter + "\"";
+
+        // Only replace a complete shell word. Keep escapes intact inside its original quotes.
+        var value = Regex.Match(command[(option.Index + option.Length)..],
+            """^(?:\s+|=)(?:"(?<filter>(?:\\.|[^"\\])+)"|(?<single>'(?<filter>[^']+)')|(?<filter>[\w.!~=+:/-]+))(?=\s|$)""");
+        if (!value.Success) return null;
+        var quote = value.Groups["single"].Success ? "'" : "\"";
+        var narrowed = $"--filter {quote}({value.Groups["filter"].Value})&({filter}){quote}";
+        return command.Remove(option.Index, option.Length + value.Length).Insert(option.Index, narrowed);
     }
 
     public static bool SameTest(string reported, string test) => string.Equals(reported, test, StringComparison.Ordinal);

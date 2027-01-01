@@ -62,7 +62,7 @@ const CREATE: Record<AccessCreateKind, Omit<DetailHead, 'key'>> = {
   group: { eyebrow: 'Groups', title: 'New group', subtitle: null },
   'service-account': { eyebrow: 'Service accounts', title: 'New service account', subtitle: null },
   'api-token': { eyebrow: 'API tokens', title: 'New API token', subtitle: 'For a tool such as studio-op: one token, one role, bound to you.' },
-  'deploy-reporter-token': { eyebrow: 'Deploy reporter tokens', title: 'New deploy reporter token', subtitle: 'For the deploy chain that reports Studio deploys.' },
+  'deploy-reporter-token': { eyebrow: 'Deploy reporter tokens', title: 'New deploy reporter token', subtitle: 'Choose one use for this token.' },
   enrollment: { eyebrow: 'Runners', title: 'New enrollment code', subtitle: 'For a runner, a run host, or the orchestration engine.' },
   binding: { eyebrow: 'Role bindings', title: 'Add a role binding', subtitle: null },
 };
