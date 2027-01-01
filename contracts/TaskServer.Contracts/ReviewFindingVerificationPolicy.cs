@@ -26,7 +26,8 @@ public static class ReviewFindingVerificationPolicy
     public const string Unconfirmed = "unconfirmed";
     public const string Unavailable = "unavailable";
 
-    public static ReviewVerdictDto Settle(ReviewVerdictDto verdict, IReadOnlyList<string> changedPaths, bool enabled)
+    public static ReviewVerdictDto Settle(ReviewVerdictDto verdict, IReadOnlyList<string> changedPaths, bool enabled,
+        IReadOnlyList<ReviewFindingClaim>? previous = null)
     {
         if (verdict.CarriedOverFrom is not null || !CodeQualityReviewPolicy.IsCodeQuality(verdict.Aspect))
             return verdict;
@@ -52,8 +53,11 @@ public static class ReviewFindingVerificationPolicy
                 && item.VerifierVerdict == Confirmed
                 && ReviewFindingIdentity.Valid(item.Finding)
                 && ReviewVerdictCitationPolicy.Meaningful(item.Reason)
-                && ReviewDiffEvidencePolicy.CitesChangedLocation(item.Finding.Evidence, changedPaths, null)
-                && ReviewDiffEvidencePolicy.CitesChangedLocation(item.Evidence ?? "", changedPaths, item.Finding.Evidence)
+                && (ReviewDiffEvidencePolicy.CitesChangedLocation(item.Finding.Evidence, changedPaths, null)
+                    && ReviewDiffEvidencePolicy.CitesChangedLocation(item.Evidence ?? "", changedPaths, item.Finding.Evidence)
+                    || previous?.Any(prior => ReviewFindingIdentity.Matches(item.Finding, prior)
+                        && ReviewFindingIdentity.CitesPriorFile(item.Finding.Evidence, prior)
+                        && ReviewFindingIdentity.CitesPriorFile(item.Evidence, prior)) == true)
                     ? "block" : "concern",
         }).ToArray();
         var confirmed = findings.Where(item => item.Disposition == "block").ToArray();
