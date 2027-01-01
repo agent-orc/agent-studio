@@ -141,6 +141,28 @@ public sealed class WikiContentCacheTests : IDisposable
     }
 
     [Fact]
+    public void ReadSecurityFile_UnreadableFile_ReturnsNullInsteadOfThrowing()
+    {
+        // Permission checks are not enforced for root, and this suite does not
+        // run as root in CI/dev, so chmod reliably makes the file unreadable
+        // without needing an actual delete-during-read race.
+        if (OperatingSystem.IsWindows()) return;
+        var security = Directory.CreateDirectory(Path.Combine(
+            _root, "docs", "operations", "security")).FullName;
+        var path = Path.Combine(security, "notes.md");
+        File.WriteAllText(path, "# Notes\n");
+        File.SetUnixFileMode(path, UnixFileMode.None);
+        try
+        {
+            Assert.Null(_docs.ReadSecurityFile(ProjectName, "notes.md"));
+        }
+        finally
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
+
+    [Fact]
     public void Wiki_classification_refuses_delivered_companion_symlink()
     {
         if (OperatingSystem.IsWindows()) return;
@@ -255,6 +277,22 @@ public sealed class WikiContentCacheTests : IDisposable
             Assert.Single(_docs.GetWikiTreeResult(ProjectName)!.Tree.Root).Children,
             node => node.Name == "external.md");
         Assert.Equal(2, _cache.Fills);
+    }
+
+    // ---- Case-sensitive filesystem: two pages whose names differ only by case ----
+
+    [Fact]
+    public void GetSnapshot_CaseOnlyDuplicateFileNames_DoesNotCrashTheWholeProjectFill()
+    {
+        // Windows/macOS filesystems are case-insensitive: the second write would
+        // just overwrite "start.md" and never create two distinct pages there.
+        if (OperatingSystem.IsWindows()) return;
+        File.WriteAllText(Path.Combine(_root, "docs", "guide", "Start.md"), "# Start (capitalized)\n");
+
+        var tree = _docs.GetWikiTree(ProjectName);
+
+        Assert.NotNull(tree);
+        Assert.Equal(2, Assert.Single(tree!.Root, n => n.Name == "guide").Children.Count);
     }
 
     // ---- Warmup: fills off the startup path, and warmup is not a read miss ----

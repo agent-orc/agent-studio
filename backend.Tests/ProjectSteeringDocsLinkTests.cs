@@ -35,6 +35,38 @@ public sealed class ProjectSteeringDocsLinkTests : IDisposable
         Assert.Equal("inside-project", docs.ReadFile("alpha", "CLAUDE.md")!.Content);
     }
 
+    [Fact]
+    public void ReadFile_UnreadableFile_ReturnsNullInsteadOfThrowing()
+    {
+        // Permission checks are not enforced for root, and this suite does not
+        // run as root in CI/dev, so chmod reliably makes the file unreadable
+        // without needing an actual delete-during-read race.
+        if (OperatingSystem.IsWindows()) return;
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "AGENTS.md");
+        File.WriteAllText(path, "# Agents\n");
+        File.SetUnixFileMode(path, UnixFileMode.None);
+
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["WatchPaths:0:Name"] = "alpha",
+            ["WatchPaths:0:RepositoryPath"] = _root,
+            ["WatchPaths:0:Path"] = Path.Combine(_root, ".orchestrator", "jobs"),
+        }).Build();
+        var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
+        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
+        var docs = new ProjectSteeringDocsService(scanner, NullLogger<ProjectSteeringDocsService>.Instance);
+
+        try
+        {
+            Assert.Null(docs.ReadFile("alpha", "AGENTS.md"));
+        }
+        finally
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
