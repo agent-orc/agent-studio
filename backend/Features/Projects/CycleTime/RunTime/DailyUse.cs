@@ -34,6 +34,13 @@ internal static class DailyUse
 
     internal sealed record Reading(string Series, bool Coding, HostTelemetrySample Sample);
 
+    // Compaction can smooth out peaks even when every five-minute interval survives.
+    internal static bool PreservesHistory(DailyHostUse saved, DailyHostUse replay)
+        => replay.Hours >= saved.Hours
+            && (saved.CpuMax is null || replay.CpuMax >= saved.CpuMax)
+            && (saved.MemoryMaxBytes is null || replay.MemoryMaxBytes >= saved.MemoryMaxBytes)
+            && replay.SlotsMax >= saved.SlotsMax;
+
     private static readonly TimeSpan ReportingGap = TimeSpan.FromSeconds(30);
 
     private static IEnumerable<int> SlotTotals(IEnumerable<Reading> readings, Dictionary<string, HostTelemetrySample> latest)

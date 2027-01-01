@@ -159,6 +159,41 @@ public sealed class DailyUseTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(JsonSerializer.Serialize(day), JsonSerializer.Serialize(Assert.Single(Restart().Snapshot()).Value));
     }
 
+    [Theory]
+    [InlineData(3, 3, 8)] // Compaction reduces the slot peak.
+    [InlineData(3, 1, 12)] // Compaction reduces the memory peak.
+    [InlineData(14, 1, 8)] // Only the final interval survives.
+    [InlineData(16, 1, 8)] // Both series have expired for this day.
+    public void Regrouping_preserves_saved_coverage_and_peaks_after_compaction(int daysLater, int slots, long memoryGiB)
+    {
+        var clock = new FakeTimeProvider(Start);
+        var telemetry = Telemetry(clock);
+        telemetry.Append("two", Point(Start, 88) with { ActiveSlots = slots, MemoryUsedBytes = memoryGiB << 30 });
+        clock.Advance(TimeSpan.FromMinutes(1));
+        telemetry.Append("two", Point(Start.AddMinutes(1), 88));
+        clock.Advance(TimeSpan.FromHours(23) - TimeSpan.FromMinutes(1));
+        telemetry.Append("two", Point(clock.GetUtcNow().UtcDateTime, 12));
+        telemetry.Append("one", Point(clock.GetUtcNow().UtcDateTime, 12));
+        var runs = Attempts;
+        runs.AppendMany([Run("a", "one"), Run("b", "two")]);
+        var day = DateOnly.FromDateTime(Start);
+        var partialInventory = new[] { Machines[0] with { Sources = [Machines[0].Sources[0]] } };
+        new DailyUseCollector(telemetry, runs, Restart()).Refresh(Start.AddDays(1), partialInventory);
+        var saved = Restart().Snapshot()[day].Rows.Single(row => row.Machine.Id != "node-a").Host!;
+        Assert.Equal(0.17, saved.Hours);
+        Assert.Equal(88, saved.CpuMax);
+
+        clock.Advance(TimeSpan.FromDays(daysLater));
+        var now = clock.GetUtcNow().UtcDateTime;
+        telemetry.Append("one", Point(now, 10));
+        telemetry.Append("two", Point(now, 10));
+        new DailyUseCollector(Telemetry(clock), runs, Restart()).Refresh(now, Machines);
+        var joined = Assert.Single(Restart().Snapshot()[day].Rows);
+        Assert.Equal("node-a", joined.Machine.Id);
+        Assert.Equal(saved, joined.Host);
+        Assert.Equal(2, Assert.Single(joined.Runs).Total);
+    }
+
     [Fact]
     public void Readings_cross_interval_boundaries_but_expire_after_thirty_seconds()
     {

@@ -79,13 +79,18 @@ internal sealed class DailyUseCollector(HostTelemetryStore telemetry, RunTimeSto
                 rows = rows.Values.Where(row => row.Host is not null).GroupBy(row => sources.Current(row.Machine))
                     .ToDictionary(group => group.Key.Id, group =>
                     {
-                        // If telemetry expired, keep one host observation, preferring the joined machine.
-                        var best = group.OrderByDescending(row => row.Machine.Id == group.Key.Id)
-                            .ThenByDescending(row => row.Host!.Hours).First();
+                        // Keep the most complete saved day. Prefer the joined machine on equal coverage.
+                        var best = group.OrderByDescending(row => row.Host!.Hours)
+                            .ThenByDescending(row => row.Machine.Id == group.Key.Id).First();
                         return best with { Machine = group.Key, Runs = [] };
                     });
             }
-            foreach (var row in additions) rows[row.Machine.Id] = row;
+            foreach (var row in additions)
+            {
+                var saved = rows.GetValueOrDefault(row.Machine.Id)?.Host;
+                if (saved is not null && (row.Host is null || !DailyUse.PreservesHistory(saved, row.Host))) continue;
+                rows[row.Machine.Id] = row;
+            }
             if (stamp != previous?.Input || rejoin && file is not null)
             {
                 // A late append or recomputation replaces the run projection, never the saved host readings.
