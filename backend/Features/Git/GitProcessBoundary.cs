@@ -198,10 +198,14 @@ internal static class GitProcessBoundary
         return Open(startInfo);
     }
 
+    // The test host guards every backend clone here, including background jobs.
+    internal static Action<ProcessStartInfo>? BeforeClone { get; set; }
+
     private static GitProcessSpan Open(ProcessStartInfo startInfo)
     {
         ArgumentNullException.ThrowIfNull(startInfo);
         var command = CommandLabel(startInfo);
+        if (command == "clone") BeforeClone?.Invoke(startInfo);
         GitReadRequestGuard.OnGitProcessStarting(command);
         return new GitProcessSpan(startInfo, command, GitChildProcessRegistry.Track(startInfo.WorkingDirectory));
     }
