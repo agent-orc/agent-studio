@@ -87,6 +87,105 @@ public sealed class WatcherContradictionClearingTests : IDisposable
     }
 
     [Fact]
+    public async Task RepeatedObservationAfterRestart_DraftsOnceUsingLatestEvidence()
+    {
+        var first = Finding("AGT-1");
+        var probe = new ContradictionProbe { Observations = [first] };
+        var initial = Build();
+        await initial.Sweep(probe).RunOnceAsync(initial.Options);
+
+        var restarted = Build();
+        probe.Observations = [first, first with { Summary = "Updated evidence" }];
+        var run = await restarted.Sweep(probe).RunOnceAsync(restarted.Options);
+
+        var finding = Assert.Single(restarted.Cases.All(_root));
+        Assert.Equal(1, run.ProposalsCreated);
+        Assert.Equal(1, run.AnalysisCalls);
+        Assert.Equal(2, finding.SweepCount);
+        Assert.Equal(3, finding.OccurrenceCount);
+        var proposal = Assert.Single(restarted.Proposals.All(_root));
+        Assert.Equal(proposal.Id, finding.ProposalId);
+        Assert.Contains("Updated evidence", proposal.Title);
+    }
+
+    [Fact]
+    public async Task GroupedContradiction_AfterCardMoves_DraftNamesOnlyRemainingCards()
+    {
+        var cards = Enumerable.Range(1, 7)
+            .Select(i => Accepted($"AGT-{i}") with { Commits = [new TaskCommitInfo { Sha = $"sha{i}" }] })
+            .ToList();
+        var stack = Build();
+        var probe = new ContradictionProbe { Observations = TaskLaneIntegrationContradictionProbe.Observe(cards, Now) };
+        var sweep = stack.Sweep(probe);
+        await sweep.RunOnceAsync(stack.Options);
+
+        cards[0] = cards[0] with { State = TaskStates.Archive };
+        probe.Observations = TaskLaneIntegrationContradictionProbe.Observe(cards, Now.AddMinutes(5));
+        await sweep.RunOnceAsync(stack.Options);
+
+        var draft = Assert.Single(stack.Proposals.All(_root));
+        var job = stack.Scanner.FindJob(draft.JobId!, _watchPath)!;
+        var prompt = File.ReadAllText(Path.Combine(job.FolderPath, "prompt.md"));
+        Assert.Contains("AGT-7", prompt);
+        Assert.DoesNotContain("AGT-1", prompt);
+    }
+
+    [Fact]
+    public async Task ClearedContradiction_AfterDraftDeletion_WithdrawsWithoutRecreatingCard()
+    {
+        var stack = Build();
+        var probe = new ContradictionProbe { Observations = [Finding("AGT-7")] };
+        var sweep = stack.Sweep(probe);
+        await sweep.RunOnceAsync(stack.Options);
+        await sweep.RunOnceAsync(stack.Options);
+        var proposal = Assert.Single(stack.Proposals.All(_root));
+        var states = new TaskStateMachine(stack.Scanner, NullLogger<TaskStateMachine>.Instance);
+        Assert.True(states.DeleteJob(proposal.JobId!, _watchPath));
+
+        probe.Observations = [];
+        var restarted = Build();
+        await restarted.Sweep(probe).RunOnceAsync(restarted.Options);
+
+        Assert.Null(restarted.Scanner.FindJob(proposal.JobId!, _watchPath));
+        Assert.Null(Assert.Single(restarted.Cases.All(_root)).ProposalId);
+        Assert.Equal(WatcherProposalOutcomes.Withdrawn, Assert.Single(restarted.Proposals.All(_root)).Decision!.Outcome);
+    }
+
+    [Fact]
+    public async Task ClearedContradiction_DuringRejection_PreservesOperatorDecision()
+    {
+        var stack = Build();
+        var probe = new ContradictionProbe { Observations = [Finding("AGT-7")] };
+        var sweep = stack.Sweep(probe);
+        await sweep.RunOnceAsync(stack.Options);
+        await sweep.RunOnceAsync(stack.Options);
+        var proposal = Assert.Single(stack.Proposals.All(_root));
+        var cleared = Assert.Single(stack.Engine.ResolveClearedCases(_root, [], Now));
+
+        // Pause the decision endpoint between archiving the draft and recording the rejection.
+        await stack.Proposals.DecisionGate.WaitAsync();
+        Task<WatcherCase> withdrawal;
+        try
+        {
+            var moved = await stack.Transitions.MoveAsync(proposal.JobId!, TaskStates.Archive, _watchPath,
+                cause: "watcher-proposal-decided", reason: "Known issue");
+            Assert.Equal(MoveJobStatus.Success, moved.Status);
+            withdrawal = stack.Drafting.WithdrawUntouchedDraftAsync(_root, cleared, Now);
+            stack.Proposals.SaveDurably(_root, proposal with
+            {
+                Decision = new WatcherProposalDecisionRecord { Outcome = WatcherProposalOutcomes.Rejected, Reason = "Known issue" },
+            });
+        }
+        finally
+        {
+            stack.Proposals.DecisionGate.Release();
+        }
+
+        Assert.Equal(proposal.Id, (await withdrawal).ProposalId);
+        Assert.Equal(WatcherProposalOutcomes.Rejected, stack.Proposals.FindById(_root, proposal.Id)!.Decision!.Outcome);
+    }
+
+    [Fact]
     public async Task OpenCaseThatNoLongerApplies_ClosesAndWithdrawsUntouchedDraft()
     {
         var stack = Build();
@@ -203,7 +302,7 @@ public sealed class WatcherContradictionClearingTests : IDisposable
             NullLogger<WatcherAnalysisService>.Instance);
         var activity = new WatcherActivityProjector(new OrchestratorLog(NullLogger<OrchestratorLog>.Instance), scanner,
             configuration, NullLogger<WatcherActivityProjector>.Instance);
-        return new Stack(configuration, scanner, mutations, cases, proposals, engine, drafting, analysis, activity,
+        return new Stack(configuration, scanner, mutations, transitions, cases, proposals, engine, drafting, analysis, activity,
             contingent, WatcherOptions.FromConfiguration(configuration));
     }
 
@@ -211,6 +310,7 @@ public sealed class WatcherContradictionClearingTests : IDisposable
         IConfiguration Configuration,
         TaskScannerService Scanner,
         TaskMutationService Mutations,
+        TaskTransitionService Transitions,
         WatcherCaseStore Cases,
         WatcherProposalStore Proposals,
         WatcherCaseEngine Engine,
