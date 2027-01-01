@@ -36,6 +36,116 @@ public sealed partial class TeamMemberOccurrenceTests
         Assert.Equal(TeamMemberSessionKindSkills.Trigger, TeamMemberSchedulingService.SessionKind(receipt));
     }
 
+    private static TeamMemberGroundsV1 SessionGrounds(TeamMemberActivationV1 member) =>
+        new(1, "key", member.TeamMemberId, member.RoleId!, "main", member.DescriptorRevision,
+            member.DescriptorDigest, [], []);
+
+    private static (TeamMemberActivationV1 Member, string Preface) WithReportSkill(string cause)
+    {
+        var member = Warden();
+        var role = member.RoleId!;
+        const string id = "studio/report-test";
+        member = member with
+        {
+            Descriptor = member.Descriptor with
+            {
+                Skills = [new RoleSkillDeclaration("task-procedure", id, "^1.0.0", Required: true)],
+            },
+        };
+        var sidecar = new SkillSidecarV1(2, id, "1.0.0", "task-procedure", role, [role], new([], [], ["report"]), []);
+        var package = new InstalledSkillPackage("studio-report-test", sidecar, "Report instructions", "Report instructions", null);
+        var kind = TeamMemberSchedulingService.SessionKind(Receipt(cause));
+        Assert.Equal(TeamMemberSessionKindSkills.Report, kind);
+        var selection = TeamMemberSessionKindSkills.Select(member, kind, "run-1", [package]);
+        Assert.NotNull(selection);
+        Assert.Equal(RunSkillSelection.Included, Assert.Single(selection.Receipt.Candidates).Reason);
+        var preface = TeamMemberSessionKindSkills.Preface(selection);
+        Assert.Equal("## Role skills\n\nReport instructions\n\n", preface);
+        return (member, preface);
+    }
+
+    [Theory]
+    [InlineData(GoalOccurrence.Daily)]
+    [InlineData(GoalOccurrence.Event)]
+    public void Goal_session_delivers_the_included_report_skill_before_the_goal_prompt(string cause)
+    {
+        var (member, preface) = WithReportSkill(cause);
+        var grounds = SessionGrounds(member) with
+        {
+            GoalOccurrence = new("alpha", "Alpha", new(), new("goal", null, null, [], null, null, null, null, Now), [], [], []),
+        };
+        AssertSpecialSession(member, grounds, preface, GoalOccurrence.Prompt);
+    }
+
+    private static RoundOccurrenceGround MorningRound() =>
+        new("alpha", "Alpha", DateOnly.FromDateTime(Now), [], new("en", new Dictionary<string, string>()))
+            { Prompt = "Write the morning round." };
+
+    [Theory]
+    [InlineData(RoundOccurrence.Daily)]
+    [InlineData(RoundOccurrence.Manual)]
+    public void Round_session_delivers_the_included_report_skill_before_the_round_prompt(string cause)
+    {
+        var (member, preface) = WithReportSkill(cause);
+        var grounds = SessionGrounds(member) with { Round = MorningRound() };
+        AssertSpecialSession(member, grounds, preface, grounds.Round.Prompt);
+    }
+
+    private static void AssertSpecialSession(TeamMemberActivationV1 member, TeamMemberGroundsV1 grounds,
+        string preface, string instructions)
+    {
+        var session = TeamMemberOccurrenceService.PrepareSession(member, grounds, "", "", sessionSkillPreface: preface);
+        Assert.NotNull(session);
+        var lease = session.CreateLease(member, "claim", "model", "low", false, "session", [], "host", "codex");
+        var allowance = TeamMemberLeaseProtocol.EstimateInputTokens(preface);
+        var limit = TeamMemberLeaseProtocol.SessionMaxInputTokens + allowance;
+        Assert.Equal(preface + instructions, session.Instructions);
+        var evidence = TeamMemberOccurrenceService.PromptGrounds(grounds with { MaxInputTokens = limit });
+        Assert.Equal(preface + instructions + evidence, lease.Prompt);
+        Assert.Equal((limit, allowance), (lease.MaxInputTokens, lease.SessionSkillInputTokens));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Card_planning_and_hiring_shadow_keep_the_skill_after_the_charter(bool planning)
+    {
+        var (member, preface) = WithReportSkill("base-rhythm");
+        var grounds = SessionGrounds(member);
+        if (planning)
+            grounds = grounds with { CardPlanning = new("Alpha", "Plan the change", [], []) };
+        else
+            member = member with { Hiring = new("list", "candidate", "review", "read only", "model", "low",
+                1, 1, "owner", "low", null, Now) };
+        var shadow = planning ? "" : "Shadow instructions";
+        var session = TeamMemberOccurrenceService.PrepareSession(member, grounds, "", "", shadow, preface);
+        Assert.NotNull(session);
+        Assert.Contains(TeamMemberNotesMarkdown.Charter, session.Prompt);
+        Assert.Contains(preface + "Current attributes:", session.Prompt);
+        Assert.Contains(planning ? TeamMemberCardPlanning.Prompt : shadow, session.Prompt);
+        var limit = planning ? TeamMemberLeaseProtocol.CardPlanningMaxInputTokens : TeamMemberLeaseProtocol.SessionMaxInputTokens;
+        Assert.Equal(limit + TeamMemberLeaseProtocol.EstimateInputTokens(preface), session.MaxInputTokens);
+    }
+
+    [Fact]
+    public void A_descriptor_without_skills_preserves_the_complete_session_prompt()
+    {
+        var member = Warden();
+        Assert.Null(member.Descriptor.Skills);
+        var round = MorningRound();
+        var grounds = SessionGrounds(member) with { Round = round };
+        var before = round.Prompt + TeamMemberOccurrenceService.PromptGrounds(grounds with
+        {
+            MaxInputTokens = TeamMemberLeaseProtocol.SessionMaxInputTokens,
+        });
+        var selection = TeamMemberSessionKindSkills.Select(member, TeamMemberSessionKindSkills.Report, "run-1");
+        var session = TeamMemberOccurrenceService.PrepareSession(member, grounds, "", "Card guide",
+            sessionSkillPreface: TeamMemberSessionKindSkills.Preface(selection));
+        Assert.NotNull(session);
+        Assert.Equal(before, session.Prompt);
+        Assert.Equal(0, session.SessionSkillInputTokens);
+    }
+
     [Fact]
     public void Roles_without_skill_declarations_keep_their_session_kind_selection_empty()
     {

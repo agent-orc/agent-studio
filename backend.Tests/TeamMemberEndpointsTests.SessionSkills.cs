@@ -22,12 +22,19 @@ namespace AgentStudio.Tests;
 /// <summary>AGT-5256: role skills reach model-backed team member sessions.</summary>
 public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
-    [Fact]
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     [Trait("Category", "Guard")]
-    public async Task Design_lead_walk_session_receives_its_declared_skill_and_records_it_in_the_run_versions()
+    public async Task Design_lead_walk_session_receives_its_declared_skill_and_records_it_in_the_run_versions(bool bySession)
     {
         _clock.Advance(TimeSpan.FromDays(14));
-        using var factory = BuildFactory();
+        var skill = Assert.Single(RunSkillSelector.InstalledPackages(), package => package.Sidecar?.Id == DesignWalkSession.DesignSkill);
+        var text = skill.Bundle!;
+        var sidecar = skill.Sidecar!;
+        var reportSkill = skill with { Sidecar = sidecar with { Triggers = sidecar.Triggers with { Sessions = ["report"] } } };
+        using var factory = BuildFactory(configureServices: services =>
+            services.AddSingleton(new WorkspaceSkillStore(_workspace, _clock, product: () => [bySession ? reportSkill : skill])));
         var services = factory.Services;
         var project = RegisterAlpha(factory);
         var workspace = project.WorkspaceId;
@@ -133,9 +140,10 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         Assert.NotNull(lease.Images);
 
         // The declared skill precedes the walk instructions and replaces the captured copy.
-        var skill = Assert.Single(RunSkillSelector.InstalledPackages(), package => package.Sidecar?.Id == DesignWalkSession.DesignSkill);
-        var text = skill.Bundle!;
-        Assert.StartsWith("## Role skills\n\n" + text + "\n\nReview the weekly Design walk.", lease.Prompt, StringComparison.Ordinal);
+        var preface = "## Role skills\n\n" + text + "\n\n";
+        var allowance = bySession ? TeamMemberLeaseProtocol.EstimateInputTokens(preface) : 0;
+        Assert.Equal((12_000 + allowance, allowance), (lease.MaxInputTokens, lease.SessionSkillInputTokens));
+        Assert.StartsWith(preface + (bySession ? preface : "") + "Review the weekly Design walk.", lease.Prompt, StringComparison.Ordinal);
         Assert.EndsWith("Studio design skill (studio/design)\n" + DesignWalkSession.DeliveredSkillNote, lease.Prompt);
         Assert.DoesNotContain("Captured design skill fixture", lease.Prompt);
 
