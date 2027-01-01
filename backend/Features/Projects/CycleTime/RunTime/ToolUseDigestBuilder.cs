@@ -75,24 +75,29 @@ public static partial class ToolUseDigestBuilder
             return result;
         }
 
-        void Open(string id, string toolName, string toolClass, string? primaryArgument, string? path, DateTime ts)
+        bool Open(string id, string toolName, string toolClass, string? primaryArgument, string? path, DateTime ts)
         {
-            if (openById.ContainsKey(id)) return;
+            if (openById.ContainsKey(id)) return false;
             // A shell fingerprint keeps the Do item 3 shape (executable, subcommand, repo-relative
             // paths); a non-shell tool is named, because its argument alone (a path, a pattern) would not say which tool ran.
             var fingerprint = RedactCounting(toolClass == ToolUseClasses.Shell
                 ? ToolUseFingerprint.Shape(primaryArgument)
                 : ToolUseFingerprint.OfToolCall(toolName, primaryArgument));
+            // A persisted path is normalized (a path outside the repository becomes <path>) and
+            // redacted the same way a fingerprint is, because a file or directory name can carry
+            // an external path or a credential-shaped value just as a command argument can.
+            var normalizedPath = path is null ? null : RedactCounting(ToolUseFingerprint.NormalizePath(path));
             var isCheck = toolClass == ToolUseClasses.Shell && RunTimeClassifier.Classify(primaryArgument).IsCheck;
             var family = isCheck ? ToolUseFingerprint.CheckFamily(primaryArgument) : null;
             var call = new Call
             {
-                Id = id, Class = toolClass, Fingerprint = fingerprint, Path = path,
+                Id = id, Class = toolClass, Fingerprint = fingerprint, Path = normalizedPath,
                 CheckFamily = family, IsCheck = isCheck, Start = ts,
             };
             openById[id] = call;
             if (family is not null) openChecks.Add((id, family));
             DetectPolling(toolClass, primaryArgument, ts);
+            return true;
         }
 
         void Close(string id, DateTime ts, int? exitCode, bool isError, bool timedOut, long? outputBytes)
@@ -210,7 +215,7 @@ public static partial class ToolUseDigestBuilder
     // ---- Claude frames ----
 
     private static void ReadClaudeToolUse(JsonElement root, DateTime ts,
-        Action<string, string, string, string?, string?, DateTime> open)
+        Func<string, string, string, string?, string?, DateTime, bool> open)
     {
         foreach (var block in ContentBlocks(root))
         {
@@ -261,7 +266,7 @@ public static partial class ToolUseDigestBuilder
     // ---- Codex frames ----
 
     private static void ReadCodexItem(JsonElement root, string type, DateTime ts,
-        Action<string, string, string, string?, string?, DateTime> open,
+        Func<string, string, string, string?, string?, DateTime, bool> open,
         Action<string, DateTime, int?, bool, bool, long?> close,
         List<PollingEvent> polling, List<(string Id, string Family)> openChecks)
     {
@@ -288,8 +293,11 @@ public static partial class ToolUseDigestBuilder
         if (itemType == "function_call")
         {
             var name = Str(item, "name") ?? "function";
-            open(id, name, ToolUseClasses.Other, name, null, ts);
-            if (string.Equals(name, "write_stdin", StringComparison.Ordinal) && IsEmptyWriteStdin(item))
+            var isNewCall = open(id, name, ToolUseClasses.Other, name, null, ts);
+            // The same call id repeats across item.started, item.updated and item.completed;
+            // count its poll only the first time this id is seen, or a started/completed pair
+            // for one empty write_stdin call would otherwise count as two polls.
+            if (isNewCall && string.Equals(name, "write_stdin", StringComparison.Ordinal) && IsEmptyWriteStdin(item))
             {
                 var family = openChecks.Count > 0 ? openChecks[^1].Family : ToolUsePolling.NoOpenCheck;
                 polling.Add(new PollingEvent(family, PollingKind.EmptyWriteStdin));

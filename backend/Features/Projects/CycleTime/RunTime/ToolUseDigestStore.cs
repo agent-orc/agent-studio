@@ -37,6 +37,12 @@ public sealed class ToolUseDigestStore
             foreach (var day in digests.GroupBy(d => DayOf(d.StartedAt)))
             {
                 var builder = new StringBuilder();
+                // A leading newline guards against a prior append left torn by a crash mid-write
+                // (no trailing '\n' on its last line): without it, this batch's first line would
+                // fuse onto that partial line and ReadFile would skip both as one invalid line.
+                // The reader already ignores blank lines, so this is free when the file already
+                // ends cleanly.
+                builder.Append('\n');
                 foreach (var digest in day)
                     builder.Append(JsonSerializer.Serialize(digest, Json)).Append('\n');
                 using var stream = new FileStream(PathFor(day.Key), FileMode.Append, FileAccess.Write, FileShare.Read);

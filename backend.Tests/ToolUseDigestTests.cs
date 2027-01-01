@@ -241,6 +241,74 @@ public sealed class ToolUseDigestTests
     }
 
     [Fact]
+    public void Shape_AShellWrapperKeepsTheExecutableAndSubcommandDistinctFromAnotherWrappedCommand()
+    {
+        var build = ToolUseFingerprint.Shape("bash -lc 'scripts/agent-check.sh build'");
+        var status = ToolUseFingerprint.Shape("bash -lc 'git status'");
+        Assert.NotEqual(build, status);
+        Assert.Contains("scripts/agent-check.sh build", build);
+        Assert.Contains("git status", status);
+    }
+
+    [Fact]
+    public void Retries_DoesNotMergeTwoDifferentShellWrappedCommandsIntoOneFingerprint()
+    {
+        var lines = Started(T0)
+            .Append(CodexStarted(T0.AddMinutes(1), "c1", "bash -lc 'scripts/agent-check.sh build'"))
+            .Append(CodexCompleted(T0.AddMinutes(2), "c1", "bash -lc 'scripts/agent-check.sh build'", 1, "Exit code 1\nfail"))
+            .Append(CodexStarted(T0.AddMinutes(3), "c2", "bash -lc 'git status'"))
+            .Append(CodexCompleted(T0.AddMinutes(4), "c2", "bash -lc 'git status'", 0))
+            .Append(CodexStarted(T0.AddMinutes(5), "c3", "bash -lc 'scripts/agent-check.sh build'"))
+            .Append(CodexCompleted(T0.AddMinutes(6), "c3", "bash -lc 'scripts/agent-check.sh build'", 0))
+            .Append(Exited(T0.AddMinutes(7)));
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+
+        var retry = Assert.Single(digest.Retries);
+        Assert.Contains("scripts/agent-check.sh build", retry.Fingerprint);
+        Assert.DoesNotContain("git status", retry.Fingerprint);
+    }
+
+    [Fact]
+    public void RepeatedReads_NormalizesAndRedactsTheStoredPath()
+    {
+        var secret = "sk-ant-" + string.Concat(Enumerable.Repeat("a1", 15));
+        var path = $"backend/{secret}.cs";
+        var lines = new List<(DateTime, string, string)>
+        {
+            System(T0, "[runner] Started claude CLI (PID 1), model=claude-opus-5-5"),
+            ClaudeUse(T0.AddMinutes(1), "r1", "Read", new { file_path = path }),
+            ClaudeResult(T0.AddMinutes(2), "r1", "a", false),
+            ClaudeUse(T0.AddMinutes(3), "r2", "Read", new { file_path = path }),
+            ClaudeResult(T0.AddMinutes(4), "r2", "a", false),
+            ClaudeUse(T0.AddMinutes(5), "r3", "Read", new { file_path = path }),
+            ClaudeResult(T0.AddMinutes(6), "r3", "a", false),
+            Exited(T0.AddMinutes(7)),
+        };
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, CredentialRedactor.Redact, T0.AddHours(1));
+
+        var repeated = Assert.Single(digest.RepeatedReads);
+        Assert.DoesNotContain(secret, repeated.Path);
+        Assert.Contains("REDACTED", repeated.Path);
+        var serialized = JsonSerializer.Serialize(digest);
+        Assert.DoesNotContain(secret, serialized);
+    }
+
+    [Fact]
+    public void Polling_AnEmptyWriteStdinCallCountsOncePerCallEvenWithAStartedAndCompletedFrame()
+    {
+        var lines = Started(T0)
+            .Append(CodexStarted(T0.AddMinutes(1), "c1", "bash -lc 'scripts/agent-check.sh build'"))
+            .Append(WriteStdinStarted(T0.AddMinutes(2), "w1"))
+            .Append(WriteStdinCompleted(T0.AddMinutes(2.1), "w1"))
+            .Append(CodexCompleted(T0.AddMinutes(3), "c1", "bash -lc 'scripts/agent-check.sh build'", 0))
+            .Append(Exited(T0.AddMinutes(4)));
+        var digest = ToolUseDigestBuilder.Build(Facts(), lines, Redact, T0.AddHours(1));
+
+        var polling = Assert.Single(digest.Polling);
+        Assert.Equal(1, polling.EmptyWriteStdinCalls);
+    }
+
+    [Fact]
     public void WeeklyFold_StaysAtOrBelowTenKilobytesWithFiveHundredFingerprintGroups()
     {
         var digests = Enumerable.Range(0, 500).Select(i => new ToolUseDigest
@@ -275,6 +343,20 @@ public sealed class ToolUseDigestTests
 
     private static (DateTime, string, string) CodexCompleted(DateTime ts, string id, string command, int exitCode, string output = "")
         => RunTimeBreakdownTests.CodexCompleted(ts, id, command, exitCode, output);
+
+    private static (DateTime, string, string) WriteStdinStarted(DateTime ts, string id)
+        => (ts, "stdout", JsonSerializer.Serialize(new
+        {
+            type = "item.started",
+            item = new { id, type = "function_call", name = "write_stdin", chars = "" },
+        }));
+
+    private static (DateTime, string, string) WriteStdinCompleted(DateTime ts, string id)
+        => (ts, "stdout", JsonSerializer.Serialize(new
+        {
+            type = "item.completed",
+            item = new { id, type = "function_call", name = "write_stdin", chars = "", output = "" },
+        }));
 
     private static (DateTime, string, string) ClaudeUse(DateTime ts, string id, string name, object input)
         => (ts, "stdout", JsonSerializer.Serialize(new

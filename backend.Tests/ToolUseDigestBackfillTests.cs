@@ -54,6 +54,22 @@ public sealed class ToolUseDigestBackfillTests : IDisposable
     }
 
     [Fact]
+    public void Store_ASuccessfulAppendProducesAReadableDigestAfterATornPriorAppend()
+    {
+        var root = Path.Combine(_root, "tool-use-digest-torn");
+        Directory.CreateDirectory(root);
+        var store = new ToolUseDigestStore(root);
+        // A crash mid-write leaves the day file's last line without a trailing newline.
+        File.WriteAllText(Path.Combine(root, T0.ToString("yyyy-MM-dd") + ".jsonl"),
+            "{\"attemptId\":\"run_earlier\",\"taskKe");
+
+        store.Append(new ToolUseDigest { AttemptId = "run_torn", TaskKey = "AGT-9", WatchPath = "/w", StartedAt = T0, ComputedAt = T0.AddHours(1) });
+
+        var read = Assert.Single(store.Read(null, T0.AddDays(1)));
+        Assert.Equal("run_torn", read.AttemptId);
+    }
+
+    [Fact]
     public void Backfill_FillsAMissingDigestEvenWhenTheBreakdownAlreadyExists()
     {
         var (watch, scanner, store, digests, recorder) = Setup();

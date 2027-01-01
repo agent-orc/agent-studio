@@ -22,12 +22,25 @@ public static partial class ToolUseFingerprint
     public static string Shape(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return string.Empty;
-        var value = QuotedStringPattern().Replace(text.Trim(), "<str>");
+        // A CLI shell wrapper ("bash -lc '<script>'") quotes its whole script, so the generic
+        // quoted-string replacement below would otherwise erase the executable and subcommand it
+        // carries; unwrap and shape the inner script instead of treating it as an opaque literal.
+        var value = ShellWrapperPattern().Replace(text.Trim(), m => m.Groups["prefix"].Value + Shape(m.Groups["inner"].Value));
+        value = QuotedStringPattern().Replace(value, "<str>");
         value = EnvAssignmentPattern().Replace(value, "${name}=<set>");
         value = AbsolutePathPattern().Replace(value, "<path>");
         value = NumberPattern().Replace(value, "<n>");
         return CollapseWhitespacePattern().Replace(value, " ");
     }
+
+    /// <summary>
+    /// Normalizes a persisted tool path the same way <see cref="Shape"/> treats one inside a
+    /// command: a path outside the repository becomes <c>&lt;path&gt;</c>, a repository-relative
+    /// path keeps its shape. The caller still runs the result through credential redaction,
+    /// because a path can carry a credential-shaped value in a file or directory name.
+    /// </summary>
+    public static string NormalizePath(string? path)
+        => string.IsNullOrWhiteSpace(path) ? string.Empty : AbsolutePathPattern().Replace(path.Trim(), "<path>");
 
     /// <summary>Fingerprint of a named tool call: the tool name and its shaped primary argument.</summary>
     public static string OfToolCall(string toolName, string? primaryArgument)
@@ -38,6 +51,12 @@ public static partial class ToolUseFingerprint
 
     [GeneratedRegex(@"""(?:[^""\\]|\\.)*""|'(?:[^'\\]|\\.)*'", RegexOptions.CultureInvariant)]
     private static partial Regex QuotedStringPattern();
+
+    // Matches "bash -lc '<script>'" and siblings ("sh -c", "/bin/bash -lc", "zsh -c", ...),
+    // capturing the wrapper and flags as the prefix and the quoted script as inner, so the
+    // caller can shape the inner script instead of collapsing it to "<str>".
+    [GeneratedRegex(@"(?<prefix>\b(?:bash|sh|zsh|dash|ash)\b\s+(?:-\S+\s+)*-\S*c\S*\s+)(?:'(?<inner>(?:[^'\\]|\\.)*)'|""(?<inner>(?:[^""\\]|\\.)*)"")", RegexOptions.CultureInvariant)]
+    private static partial Regex ShellWrapperPattern();
 
     [GeneratedRegex(@"\b(?<name>[A-Z][A-Z0-9_]*)=\S+", RegexOptions.CultureInvariant)]
     private static partial Regex EnvAssignmentPattern();
