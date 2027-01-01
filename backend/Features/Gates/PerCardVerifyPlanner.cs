@@ -1,3 +1,5 @@
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentStudio.Gates;
 
 /// <summary>
@@ -75,7 +77,7 @@ public static class PerCardVerifyPlanner
                     && command.Command == whole.Command && command.WorkingSubdir == whole.WorkingSubdir
                     && command.Shell == whole.Shell))
             {
-                planned.UnionWith(project.OptionalClassFiles.Keys.Select(name => (project.TestProject, name)));
+                planned.UnionWith(project.MandatoryClasses.Concat(project.OptionalClassFiles.Keys).Select(name => (project.TestProject, name)));
                 continue;
             }
 
@@ -135,6 +137,7 @@ public static class PerCardVerifyPlanner
         if (budget is not null) reasons.AddRange(budget.Reasons(planned));
         if (reasons.Count == 0 && !measurement) return selection;
 
+        var impactedTests = measurement ? null : BuildImpactedTestsAudit(candidates, budget, planned, changedFiles ?? []);
         var tests = commands.Where(command => command.Kind == VerifyCommandKind.Test).ToArray();
         return DeterministicTestScope.WithDigest(selection with
         {
@@ -149,8 +152,78 @@ public static class PerCardVerifyPlanner
                 SelectedTestClasses = selectedClasses.Order(StringComparer.Ordinal).ToArray(),
                 SelectedCommands = tests.Select(TestSelectionPlanner.Describe).ToArray(),
                 Reasons = [.. selection.Audit.Reasons, .. reasons],
+                ImpactedTests = impactedTests,
             },
         });
+    }
+
+    /// <summary>
+    /// AGT-5785: the structured closest-first file list behind the review's
+    /// "fast .NET review" reasons, for the Impacted tests tab. Every file a
+    /// changed type's test class names, or that is itself part of the change,
+    /// across every affected .NET test project, capped at
+    /// <see cref="ImpactedTestSelectionAudit.FileCap"/> with the true total
+    /// kept alongside the cap.
+    /// </summary>
+    internal static ImpactedTestSelectionAudit? BuildImpactedTestsAudit(
+        IReadOnlyList<DotNetFastReviewCandidates> candidates, DotNetReviewBudget? budget,
+        IReadOnlySet<(string Project, string Class)> planned, IReadOnlyList<string> changedFiles)
+    {
+        if (budget is null || candidates.Count == 0) return null;
+        var frequencyByProject = candidates.ToDictionary(
+            project => project.TestProject, project => project.TypeFrequencies, StringComparer.OrdinalIgnoreCase);
+        var changed = changedFiles.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var partOfChange = candidates.SelectMany(project => project.MandatoryFiles)
+            .Select(file => new ImpactedTestFileAudit
+            {
+                Path = file.Path, Project = file.Project, Order = 0, PartOfChange = true,
+                ChangedSource = changed.Contains(file.Path), Selected = file.Classes.All(name => planned.Contains((file.Project, name))),
+                EstimatedSeconds = file.Milliseconds / 1000m, Cases = file.Cases, Classes = file.Classes,
+            })
+            .ToArray();
+        var ranked = budget.Ranked
+            .Select(file => new ImpactedTestFileAudit
+            {
+                Path = file.Path, Project = file.Project, Order = file.Order, PartOfChange = false,
+                EstimatedSeconds = file.Milliseconds / 1000m, Cases = file.Cases, Classes = file.Classes,
+                Selected = file.Classes.All(name => planned.Contains((file.Project, name))),
+                MatchedTypes = file.Types.Select(type => new ImpactedTestTypeMatch(type,
+                    frequencyByProject.TryGetValue(file.Project, out var frequency)
+                        ? frequency.GetValueOrDefault(type, 1) : 1)).ToArray(),
+            })
+            .ToArray();
+        // A change that touches nothing at all for the tab to say — no mandatory
+        // file and no closest-first ranking to order or cut — has nothing new to
+        // show here: an empty plan runs the same way with or without the
+        // budgeted .NET review path.
+        if (ranked.Length == 0 && partOfChange.Length == 0) return null;
+        var ordered = partOfChange.OrderBy(file => file.Path, StringComparer.Ordinal)
+            .Concat(ranked.OrderBy(file => file.Order)).ToArray();
+        var run = ordered.Where(file => file.Selected == true).ToArray();
+        var listed = ordered.Length <= ImpactedTestSelectionAudit.FileCap ? ordered : ListedFiles(ordered);
+        return new ImpactedTestSelectionAudit
+        {
+            Files = listed,
+            TotalMatchedFiles = ordered.Length,
+            TotalSeconds = ordered.Sum(file => file.EstimatedSeconds),
+            SelectedFiles = run.Length,
+            SelectedSeconds = run.Sum(file => file.EstimatedSeconds),
+            TimeLimitMinutes = DotNetReviewBudget.DefaultLimitMinutes,
+        };
+    }
+
+    // Prioritise actual runs while keeping a partial class together for calculations.
+    // Mandatory rows are independent, even though they all have rank zero.
+    private static ImpactedTestFileAudit[] ListedFiles(ImpactedTestFileAudit[] ordered)
+    {
+        var kept = new List<ImpactedTestFileAudit>(ImpactedTestSelectionAudit.FileCap);
+        foreach (var group in ordered.OrderByDescending(file => file.Selected)
+                     .GroupBy(file => (file.Order, Path: file.PartOfChange ? file.Path : null)))
+        {
+            if (kept.Count + group.Count() > ImpactedTestSelectionAudit.FileCap) break;
+            kept.AddRange(group);
+        }
+        return kept.OrderBy(file => file.Order).ToArray();
     }
 
     internal static IEnumerable<(VerifyCommand? Command, string[] Classes)> ReviewBatches(

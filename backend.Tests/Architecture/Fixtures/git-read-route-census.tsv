@@ -474,6 +474,8 @@
 /api/projects/{project}/distribution/fit	free	-	-	-
 /api/projects/{project}/environments/{environment}/secrets/	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{project}/environments/{environment}/secrets/{name}	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
+/api/projects/{project}/impacted-tests/cards	free	-	-	-
+/api/projects/{project}/impacted-tests/cards/{cardKey}	free	-	-	-
 /api/projects/{project}/interventions	free	-	-	-
 /api/projects/{project}/operator-admission/route-change/requests/{id:guid}	free	-	-	-
 /api/projects/{project}/operator-admission/{family}/permits/{permit:guid}/capacity-trial	free	-	-	-

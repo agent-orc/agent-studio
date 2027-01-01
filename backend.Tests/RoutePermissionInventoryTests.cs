@@ -359,6 +359,8 @@ public sealed class RoutePermissionInventoryTests(RoutePermissionInventoryTests.
     [InlineData("POST", "/api/projects/{projectName}/environments/{environmentId}/telemetry/tokens", IamPermissions.ProjectSettingsWrite)]
     [InlineData("DELETE", "/api/projects/{projectName}/environments/{environmentId}/telemetry/tokens/{tokenId}", IamPermissions.ProjectSettingsWrite)]
     [InlineData("GET", "/api/orchestration/decision-receipts/{receiptId}", IamPermissions.ProjectRead)]
+    [InlineData("GET", "/api/projects/{projectName}/impacted-tests/cards", IamPermissions.ProjectRead)]
+    [InlineData("GET", "/api/projects/{projectName}/impacted-tests/cards/{cardKey}", IamPermissions.ProjectRead)]
     [InlineData("POST", "/api/orchestration/decision-receipts/{receiptId}/operator-intent", IamPermissions.ProjectRunsOperate)]
     [InlineData("GET", "/api/quota/admission/{project}", IamPermissions.RunnerService)]
     [InlineData("GET", "/api/projects/{projectName}/code-quality/latest", IamPermissions.ProjectRead)]

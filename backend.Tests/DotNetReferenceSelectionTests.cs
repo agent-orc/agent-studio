@@ -1,5 +1,6 @@
 using AgentStudio.Gates;
 using System.Text;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tests.Architecture;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -165,6 +166,99 @@ public sealed class DotNetReferenceSelectionTests : IDisposable
         Assert.Equal(plan.Commands.Select(command => command.Command), replay.Commands.Select(command => command.Command));
         Assert.Equal(plan.Audit.Reasons, replay.Audit.Reasons);
         Assert.Equal(plan.Audit.Digest, replay.Audit.Digest);
+    }
+
+    [Fact]
+    public void AGT_5785_impacted_tests_audit_replays_the_same_cut_the_planner_used_at_other_time_limits()
+    {
+        BackendRepository();
+        const string path = "backend/DecisionContracts.cs";
+        Write(path, "public class CommonType { }\npublic class RareType { }");
+        Write("backend.Tests/SpecificTests.cs", TheorySource("SpecificTests", "RareType", 1));
+        for (var index = 0; index < 41; index++)
+            Write($"backend.Tests/Caller{index:D2}.cs",
+                TheorySource($"Caller{index:D2}", "CommonType", index == 0 ? 200 : 100));
+
+        var plan = FastScope([path]);
+        var audit = plan.Audit.ImpactedTests;
+        Assert.NotNull(audit);
+        Assert.Equal(42, audit!.TotalMatchedFiles);
+        Assert.Equal(42, audit.Files.Count);
+        Assert.All(audit.Files, file => Assert.False(file.PartOfChange));
+        // No partial classes in this fixture: every rank is unique and 1-based.
+        Assert.Equal(Enumerable.Range(1, 42), audit.Files.Select(file => file.Order).Order());
+        var specific = Assert.Single(audit.Files, file => file.Path == "backend.Tests/SpecificTests.cs");
+        Assert.Equal(1, specific.Order);
+        Assert.Equal(1, specific.Cases);
+        Assert.Contains(specific.MatchedTypes, type => type.Type == "RareType" && type.TestFileCount == 1);
+        Assert.Equal(10, audit.TimeLimitMinutes);
+        Assert.Equal(580.2m, audit.SelectedSeconds);
+        Assert.Equal(30, audit.SelectedFiles);
+        Assert.Equal(0.2m, specific.EstimatedSeconds);
+        Assert.Equal(40m, audit.Files.Single(file => file.Path.EndsWith("Caller00.cs", StringComparison.Ordinal)).EstimatedSeconds);
+        Assert.Equal(plan.Audit.SelectedTestClasses.Order(StringComparer.Ordinal),
+            audit.Files.Where(file => file.Selected == true).SelectMany(file => file.Classes).Order(StringComparer.Ordinal));
+
+        var declared = BackendVerifyPlan();
+        var reasons = new List<string>();
+        var candidates = PerCardVerifyPlanner.DotNetReviewCandidates(_root, declared, [path],
+            new DotNetReferenceSelection { Time = _clock }, reasons);
+
+        foreach (var limitMinutes in new[] { 2, 5, 10, 20 })
+        {
+            var fromStoredAudit = DotNetReviewCut.Selected(audit.Files, limitMinutes);
+            var fromPlanner = DotNetReviewBudget.Select(candidates, limitMinutes)
+                .Selected.Select(file => file.Path).ToHashSet(StringComparer.Ordinal);
+            Assert.Equal(fromPlanner.Order(StringComparer.Ordinal), fromStoredAudit.Order(StringComparer.Ordinal));
+        }
+
+        // At the limit the review actually used, the replayed cut names exactly
+        // the classes the review selected.
+        var byPath = audit.Files.ToDictionary(file => file.Path, StringComparer.Ordinal);
+        var atReviewLimit = DotNetReviewCut.Selected(audit.Files, audit.TimeLimitMinutes)
+            .Select(selectedPath => byPath[selectedPath].Classes.Single());
+        Assert.Equal(plan.Audit.SelectedTestClasses.Order(StringComparer.Ordinal),
+            atReviewLimit.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void Mandatory_only_change_still_has_an_impacted_tests_audit_with_its_own_row()
+    {
+        BackendRepository();
+        const string path = "backend.Tests/FooTests.cs";
+        Write(path, "namespace AgentStudio.Tests;\npublic sealed class FooTests\n{\n    [Fact]\n    public void Runs() { }\n}\n");
+
+        // The change touches only the test file itself: nothing else in the suite names a
+        // changed type, so the closest-first ranking has nothing to order — the audit must
+        // still report the mandatory row rather than disappear entirely.
+        var plan = FastScope([path]);
+        var audit = plan.Audit.ImpactedTests;
+
+        Assert.NotNull(audit);
+        var row = Assert.Single(audit!.Files);
+        Assert.True(row.PartOfChange);
+        Assert.True(row.ChangedSource);
+        Assert.True(row.Selected);
+        Assert.Equal(path, row.Path);
+        Assert.Equal(1, audit.TotalMatchedFiles);
+    }
+
+    [Fact]
+    public void Partial_class_at_cap_stays_together_and_keeps_its_decision()
+    {
+        var parts = Enumerable.Range(1, 2).Select(i =>
+            new DotNetReviewFile("Tests", $"Partial{i}.cs", ["Partial"], [], 400000) { Order = 1 }).ToArray();
+        var mandatory = Enumerable.Range(1, 499).Select(i =>
+            new DotNetReviewFile("Tests", $"Mandatory{i}.cs", [$"T{i}"], [], 200)).ToArray();
+        DotNetFastReviewCandidates project = new("Tests", [], new Dictionary<string, string[]>(), [],
+            new Dictionary<string, string[]>(), parts, new Dictionary<string, int>()) { MandatoryFiles = mandatory };
+        var budget = DotNetReviewBudget.Select([project]);
+        var planned = mandatory.Select(file => (file.Project, file.Classes.Single())).ToHashSet();
+        var audit = PerCardVerifyPlanner.BuildImpactedTestsAudit([project], budget, planned, [])!;
+        Assert.Equal(499, audit.Files.Count);
+        Assert.Equal(501, audit.TotalMatchedFiles);
+        Assert.Equal(499, audit.SelectedFiles);
+        Assert.All(audit.Files, file => Assert.True(file.Selected));
     }
 
     [Theory]
