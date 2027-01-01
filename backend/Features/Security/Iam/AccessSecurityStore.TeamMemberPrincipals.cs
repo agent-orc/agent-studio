@@ -130,7 +130,7 @@ public sealed partial class AccessSecurityStore
 
     /// <summary>Whether a team member needs a standing grant for the operation; a member without one never gets a grant.</summary>
     internal static bool NeedsTeamMemberGrant(string operation)
-        => operation != OperatorOperationIds.Observe && operation != OperatorOperationIds.DistributionApply
+        => operation is not (OperatorOperationIds.Observe or OperatorOperationIds.ToolUseRead) && operation != OperatorOperationIds.DistributionApply
             && !AgentStudio.Dispatch.DispatcherCapabilities.Operations.Contains(operation);
 
     /// <summary>Activation's consumed step-up authorizes this one principal and its one T1 grant.</summary>

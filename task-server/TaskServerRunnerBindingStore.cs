@@ -200,7 +200,7 @@ public sealed partial class TaskServerStore
     }
 
     public async Task<(RunnerCardAccess Access, string? ProjectId)> RunnerCardKeyAccessAsync(
-        string runnerId, string taskKey, CancellationToken ct)
+        string runnerId, string taskKey, string fileName, CancellationToken ct)
     {
         string? taskId = null, projectId = null;
         await using (var connection = await OpenReadyAsync(ct))
@@ -212,9 +212,22 @@ public sealed partial class TaskServerStore
                 taskId = reader.GetString(0);
                 projectId = reader.GetString(1);
             }
-        return taskId is null
-            ? (RunnerCardAccess.Missing, null)
-            : (await RunnerTaskAccessAsync(runnerId, taskId, ct), projectId);
+        if (taskId is null) return (RunnerCardAccess.Missing, null);
+        await using var db = await OpenReadyAsync(ct);
+        await using var transaction = db.BeginTransaction(deferred: true);
+        if (await ScalarAsync(db, """
+                SELECT 1 FROM leases
+                 WHERE task_id = $task AND runner_id = $runner AND status IN ('active', 'process-unknown');
+                """, ct, transaction, ("$task", taskId), ("$runner", runnerId)) is not null)
+            return (RunnerCardAccess.Leased, projectId);
+
+        if (await ScalarAsync(db, """
+                SELECT 1 FROM review_attempts
+                 WHERE task_id = $task AND executor_id = $runner AND status = 'leased' AND expires_at > $now;
+                """, ct, transaction, ("$task", taskId), ("$runner", runnerId), ("$now", Iso(UtcNow))) is not null
+            && (await ReadCardDesignAsync(db, transaction, taskId, ct))?.Names(fileName) == true)
+            return (RunnerCardAccess.Leased, projectId);
+        return (RunnerCardAccess.None, projectId);
     }
 
     private async Task<RunnerCardAccess> RunnerTaskAccessAsync(string runnerId, string taskId, CancellationToken ct)

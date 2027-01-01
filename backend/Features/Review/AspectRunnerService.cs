@@ -461,7 +461,8 @@ public sealed partial class AspectRunnerService
                 CaptureVisualReviewVersions(inputs.Project, inputs.JobId, reviewAttempt,
                     inputs.RepositoryPath, "HEAD", cliBinary, model, thinkingLevel);
                 visualEvidence = LocalVisualScreenshotEvidence.Select(inputs.JobFolderPath, inputs.RepositoryPath,
-                    _pipelineLog?.Read(inputs.JobFolderPath)?.StartedAt);
+                    _pipelineLog?.Read(inputs.JobFolderPath)?.StartedAt,
+                    LocalVisualScreenshotEvidence.ReadDesign(inputs.JobFolderPath) ?? CardDesignReference.Parse(inputs.TaskBody));
                 prompt += LocalVisualScreenshotEvidence.PromptSection(inputs.JobFolderPath, inputs.RepositoryPath, visualEvidence);
                 if (inputs.ChangedPaths is not null)
                     prompt += "\n## Changed files at the reviewed result\n"
@@ -604,6 +605,20 @@ public sealed partial class AspectRunnerService
                         EvidenceChecked = string.Join(", ", changedVisual),
                         Missing = "Delivered after screenshots under results/.",
                     };
+            }
+
+            if (visualEvidence?.Comparison is { Concerns.Count: > 0 } comparison && !verdict.IsInfraFailure)
+            {
+                var finding = comparison.Enforce(new ReviewVerdictDto(def.Id, AspectVerdictParsing.StatusToken(verdict.Status),
+                    "visual", verdict.Summary, verdict.EvidenceChecked, verdict.Missing));
+                verdict = verdict with
+                {
+                    Status = verdict.Status == AspectStatus.Block ? AspectStatus.Block : AspectStatus.Concerns,
+                    Summary = finding.Summary,
+                    Body = string.Join("\n", comparison.Concerns) + "\n" + verdict.Body,
+                    ConcernTagId = verdict.ConcernTagId ?? "visual:concerns",
+                    Missing = finding.Missing,
+                };
             }
 
             try

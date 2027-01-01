@@ -96,7 +96,7 @@
           "dispatch.dependency.remove", "dispatch.exclusive.set", "dispatch.recut.propose",
           "dispatch.recut.apply", "dispatch.shadow.record",
           "steering.evidence.read", "steering.finding.publish", "steering.card.create", "steering.card.steer",
-          "stage.deploy", "deploy.record",
+          "stage.deploy", "deploy.record", "tool-use.read",
           "routing.distribution.apply", "routing.distribution.escalate"
         ]
       }

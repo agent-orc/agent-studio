@@ -274,6 +274,18 @@ public sealed class RunTimeRecorder : BackgroundService
         }
     }
 
+    internal IReadOnlyList<ToolUseCallDetail> ToolUseSequence(ToolUseDigest digest, string fingerprint)
+    {
+        var task = _scanner.ScanAllJobsWithArchive().FirstOrDefault(candidate =>
+            TaskKeyOf(candidate) == digest.TaskKey && WatchPathComparison.PathsEqual(candidate.WatchPath, digest.WatchPath));
+        if (task is null || string.IsNullOrWhiteSpace(task.FolderPath)) return [];
+        var attempt = CodingAttempts(task).FirstOrDefault(row => row.AttemptId == digest.AttemptId);
+        if (attempt is null) return [];
+        var lines = ReadCommandLines(task.FolderPath, attempt.Start - SessionSlack, attempt.Through + SessionSlack);
+        return ToolUseDigestBuilder.Sequence(attempt.Facts(digest.TaskKey, task.WatchPath), attempt.Lines(lines),
+            RedactFingerprint, fingerprint);
+    }
+
     private RunTimeBreakdown? BuildCoding(TaskInfo task, string attemptId, string? runnerId)
     {
         var attempts = CodingAttempts(task);

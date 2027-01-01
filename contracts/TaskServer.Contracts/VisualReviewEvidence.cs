@@ -31,6 +31,20 @@ public static class VisualReviewEvidence
 
     public const int MaximumImages = 12;
 
+    public static string? ImageMediaType(byte[] bytes, string name)
+    {
+        if (bytes.LongLength > MaximumImageBytes) return null;
+        var header = AgentStudio.Shared.ImageHeaderReader.Read(bytes);
+        if (header is null || (long)header.Width * header.Height > 80_000_000) return null;
+        return (Path.GetExtension(name).ToLowerInvariant(), header.Format) switch
+        {
+            (".png", "png") => "image/png",
+            (".jpg" or ".jpeg", "jpeg") => "image/jpeg",
+            (".webp", "webp") => "image/webp",
+            _ => null,
+        };
+    }
+
     public static string OmissionNote(IReadOnlyList<string> names) =>
         $"Screenshots omitted from this review: {System.Text.Json.JsonSerializer.Serialize(names)}";
 

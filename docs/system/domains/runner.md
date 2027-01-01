@@ -596,7 +596,7 @@ digest, with the chain length and head stored alongside it. Older scheduler
 files open with an empty chain. See the [Owner read API](tasks.md#team-member-catalogue-and-workspace-activation-pt-1).
 
 The runner uses `POST /api/runner/team-members/claim`,
-`POST /api/runner/team-members/history` and
+`POST /api/runner/team-members/history`, `POST /api/runner/team-members/tool-use` and
 `POST /api/runner/team-members/complete`. The corresponding
 `/api/runner/personas/` paths use the same runner identity, scopes,
 fenced claim token and lease key. Each legacy response carries the
@@ -728,6 +728,46 @@ as evidence in the next model turn. It supports two reads before the final
 report, shares the lease timeout across turns and totals their token usage.
 A response too large for the run context asks for a coarser or narrower read.
 Runners that omit the flag keep the single-turn protocol.
+
+#### Tool-use evidence and reads
+
+Only the Operations warden role may declare `tool-use.read`. This T0 read has
+a fixed free level and cannot be delegated through standing grants. A report
+session whose activation holds it receives the measured source
+`tool-use-digest`. Its `toolUseDigest.current` and `toolUseDigest.previous` fold
+the two consecutive seven-day windows ending at the occurrence window end.
+The fold covers the active projects allowed by both the role and the activation
+in the claimed workspace, limited to the assigned project for project placements.
+The whole source fits 10 KiB within the 18,000-byte source budget. The lowest
+ranks drop first across both windows and both rankings.
+
+A runner advertises `toolUseReadSupported: true` on claim. Only a lease returning
+that flag offers follow-up reads. Omitted flags default to false. The runner
+posts `runnerId`, `workspaceId`, `key`, `claimToken` and `query` to
+`POST /api/runner/team-members/tool-use` with its Claim credential and adds
+the JSON response as evidence on the next turn. The two successful reads
+allowed per claim have a separate count from history reads. The same deadline,
+prompt limit and accumulated usage apply across turns. A third request fails
+the runner session with `team-member-tool-use-turn-limit`.
+
+- `{"operation":"tool-use.read","query":{"kind":"sequence","runId":"...","fingerprint":"..."}}`
+  uses a value from a group's `runIds` with that group's `fingerprint`.
+  The server checks the saved grounds and current project scope. It reads
+  up to ten calls around the first match in that attempt, in order.
+  Each entry in `calls` has only `fingerprint`, `toolClass`, `exitCode`,
+  `durationMs` and `outputBytes`. Missing measurements are null.
+- `{"operation":"tool-use.read","query":{"kind":"finding","findingId":"..."}}`
+  accepts 1 to 128 ASCII letters, digits, periods, underscores or hyphens.
+  The server returns empty `history` until the finding ledger ships. Each response contains both
+  arrays, with the unused one empty.
+
+A missing or mismatched runner identity returns 401. A stale claim or exhausted
+read budget returns 409. A missing lease capability, activation right or live
+member grant returns 403. An invalid query returns 400 and a sequence outside
+the supplied evidence or unavailable in the log returns 404. The runner
+passes a 400 or 404 error code to the next turn. The server records only
+source references and digests for these reads. Call arguments and result
+text stay out of responses and receipts.
 
 #### Second try for an answer with a wrong format
 
@@ -1574,12 +1614,23 @@ control host's installation, gate slots, and engine readiness.
 
 ### Scheduled coverage run
 
-`agent-host coverage-run` (`runner/CoverageRunCommand.cs`, AGT-3074) is an
-offline subcommand started by `agent-coverage-run.timer`. It never claims work
+`agent-host coverage-run` (`runner/CoverageRunCommand.cs`, AGT-3074) is a
+scheduled command started by `agent-coverage-run.timer`. It never claims work
 from the Task Server. `CoverageRunPlanner` turns `.agent-studio/project.yml`
 into prepare, build and the `release`-category suites; `CoverageRunAdmission`
 skips the run while the host holds coding, review or gate claims or load, and
 measures each integration-branch commit once. `--dry-run` prints the commands.
+A live run requires `COVERAGE_RUN_PROJECT`, `RUNNER_SERVER_URL` and the
+enrolled host's credential file or certificate. The scheduled Git settings
+still apply. The command records which reports each release suite produced,
+merges their executable lines, branches
+and methods, then [publishes to Studio](../contracts/filesystem.md#scheduled-coverage).
+The optional Quality Studio scan runs separately. Only a complete publication
+and any configured scan mark the commit measured. Old history entries from
+before Studio delivery leave the tip eligible for its first upload.
+An incomplete run keeps the other suites' counts, names the affected suites
+in the summary and exits 1. A failed delivery also exits 1. The next timer
+activation may retry either case. `--force` remeasures a completed tip.
 Setup: [Scheduled coverage run](../../operations/setup/linux-runner-host.md#scheduled-coverage-run).
 
 ### Claimable gate host and Task API

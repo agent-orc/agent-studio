@@ -22,21 +22,25 @@ internal static class VisualReviewScreenshotBundle
     private const int MaximumFailureDetails = 8;
     private const long MaximumImageBytes = VisualReviewEvidence.MaximumImageBytes;
     private const long MaximumTotalBytes = 100L * 1024 * 1024;
-    private const long MaximumImagePixels = 80_000_000;
 
     internal static async Task<string> CaptureAsync(TaskServerClient client, string runId,
-        string attemptRoot, Action<string> log, CancellationToken ct)
+        string attemptRoot, Action<string> log, CancellationToken ct, CardDesignReference? design = null)
     {
         try
         {
             return await CaptureAsync(await client.ListRunArtifactsAsync(runId, ct, includeEarlier: true),
                 (artifact, token) => client.GetArtifactContentAsync(runId, artifact.ArtifactId, token, includeEarlier: true),
-                attemptRoot, ct);
+                attemptRoot, ct, design,
+                design?.TaskKey is { Length: > 0 } key
+                    ? (file, token) => client.ReadTaskAttachmentAsync(key, file, MaximumImageBytes, token)
+                    : null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             log($"visual screenshot evidence unavailable: {ex.Message}");
-            var index = new VisualScreenshotIndex([], [$"Delivered screenshots could not be loaded: {ex.Message}"], ex.Message);
+            var index = new VisualScreenshotIndex([], [$"Delivered screenshots could not be loaded: {ex.Message}"], ex.Message,
+                Comparison: design is null ? null : new(design.Source, [],
+                    [design.Problem ?? "The delivered screenshots could not be loaded for design comparison."], []));
             try { await WriteIndexAsync(attemptRoot, index, ct); }
             catch (Exception writeEx) when (writeEx is IOException or UnauthorizedAccessException)
             {
@@ -48,7 +52,8 @@ internal static class VisualReviewScreenshotBundle
 
     internal static async Task<string> CaptureAsync(IReadOnlyList<ArtifactDto> runArtifacts,
         Func<ArtifactDto, CancellationToken, Task<ArtifactContentDto?>> readContent,
-        string attemptRoot, CancellationToken ct)
+        string attemptRoot, CancellationToken ct, CardDesignReference? design = null,
+        Func<string, CancellationToken, Task<byte[]>>? readPicture = null)
     {
         var artifacts = runArtifacts.Where(VisualReviewEvidence.IsScreenshot).ToArray();
         // A legacy list with no run ids is one delivery. File timestamps inside
@@ -59,7 +64,7 @@ internal static class VisualReviewScreenshotBundle
         var selection = new VisualScreenshotSelection<ArtifactDto>(artifacts, item => item.Name,
             item => item.FromReviewedRun ?? (latestRun is null || item.RunId == latestRun));
         var directory = Path.Combine(attemptRoot, DirectoryName);
-        if (artifacts.Length == 0)
+        if (artifacts.Length == 0 && design is null)
         {
             var empty = new VisualScreenshotIndex([], []);
             await WriteIndexAsync(attemptRoot, empty, ct);
@@ -83,15 +88,14 @@ internal static class VisualReviewScreenshotBundle
         }
         long total = 0;
         var copied = 0;
-        foreach (var artifact in selection.Candidates())
+        foreach (var (artifact, picture) in selection.Candidates(design))
         {
-            if (copied == MaximumImages) break;
             if (artifact.SizeBytes > MaximumImageBytes || total + artifact.SizeBytes > MaximumTotalBytes)
             {
                 omittedBySize++;
                 continue;
             }
-            string? temporaryPath = null;
+            string? pendingPath = null;
             try
             {
                 var content = await readContent(artifact, ct);
@@ -109,7 +113,7 @@ internal static class VisualReviewScreenshotBundle
                     AddFailure($"- {JsonSerializer.Serialize(artifact.Name)}: integrity check failed");
                     continue;
                 }
-                var mediaType = ReadableImageMediaType(bytes, artifact.Name);
+                var mediaType = VisualReviewEvidence.ImageMediaType(bytes, artifact.Name);
                 if (mediaType is null)
                 {
                     AddFailure($"- {JsonSerializer.Serialize(artifact.Name)}: invalid image");
@@ -119,13 +123,23 @@ internal static class VisualReviewScreenshotBundle
                 var stage = VisualReviewEvidence.IsAfterScreenshot(artifact.Name) ? "after" : "before";
                 var fileName = $"{stage}-image-{copied + 1:D2}{extension}";
                 var path = Path.Combine(directory, fileName);
-                temporaryPath = Path.Combine(directory, $"capture-{Guid.NewGuid():N}.tmp");
-                await File.WriteAllBytesAsync(temporaryPath, bytes, ct);
-                File.Move(temporaryPath, path, overwrite: true);
-                temporaryPath = null;
+                pendingPath = Path.Combine(directory, $"capture-{Guid.NewGuid():N}.tmp");
+                await File.WriteAllBytesAsync(pendingPath, bytes, ct);
+                File.Move(pendingPath, path, overwrite: true);
+                pendingPath = path;
+                if (picture is null)
+                {
+                    selection.Attach(artifact.Name);
+                }
+                else
+                {
+                    var written = await CopyPictureAsync(directory, selection.Comparison!.Pairs.Count, picture, readPicture, ct);
+                    selection.RecordPair(picture, artifact.Name, written);
+                    if (!written) continue;
+                }
+                pendingPath = null;
                 total += bytes.LongLength;
                 copied++;
-                selection.Attach(artifact.Name);
                 copiedImages.Add(new VisualScreenshot(artifact.Name, fileName, mediaType, Theme(artifact.Name)));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -135,9 +149,9 @@ internal static class VisualReviewScreenshotBundle
             }
             finally
             {
-                if (temporaryPath is not null)
+                if (pendingPath is not null)
                 {
-                    try { File.Delete(temporaryPath); }
+                    try { File.Delete(pendingPath); }
                     catch (IOException) { }
                     catch (UnauthorizedAccessException) { }
                 }
@@ -148,10 +162,10 @@ internal static class VisualReviewScreenshotBundle
         if (omittedBySize > 0)
             failures.Add($"- {omittedBySize} screenshots omitted by the {MaximumImageBytes / (1024 * 1024)} MiB per-image or " +
                 $"{MaximumTotalBytes / (1024 * 1024)} MiB total size limit.");
-        if (copied == MaximumImages && artifacts.Length > copied + failedCount + omittedBySize)
+        if (selection.Remaining == 0 && artifacts.Length > copied + failedCount + omittedBySize)
             failures.Add($"- Additional screenshots were omitted by the {MaximumImages}-image review limit.");
 
-        var captured = new VisualScreenshotIndex(copiedImages, failures, transferError, selection.Omitted);
+        var captured = new VisualScreenshotIndex(copiedImages, failures, transferError, selection.Omitted, selection.Comparison);
         await WriteIndexAsync(attemptRoot, captured, ct);
         return Render(captured, directory);
     }
@@ -216,18 +230,53 @@ internal static class VisualReviewScreenshotBundle
 
     private static readonly JsonSerializerOptions IndexJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
-    /// <summary>The media type proven by the image header, or null when the bytes are not the named image.</summary>
-    private static string? ReadableImageMediaType(byte[] bytes, string name)
+    private static string PicturePath(string directory, int index, DesignPicture image)
+        => Path.Combine(directory, $"mockup-{index + 1:D2}{Path.GetExtension(image.Image).ToLowerInvariant()}");
+
+    private static async Task<bool> CopyPictureAsync(string directory, int index, DesignPicture picture,
+        Func<string, CancellationToken, Task<byte[]>>? readPicture, CancellationToken ct)
     {
-        var header = ImageHeaderReader.Read(bytes);
-        if (header is null || (long)header.Width * header.Height > MaximumImagePixels) return null;
-        return (Path.GetExtension(name).ToLowerInvariant(), header.Format) switch
+        if (readPicture is null) return false;
+        var temporary = Path.Combine(directory, $"capture-{Guid.NewGuid():N}.tmp");
+        try
         {
-            (".png", "png") => "image/png",
-            (".jpg" or ".jpeg", "jpeg") => "image/jpeg",
-            (".webp", "webp") => "image/webp",
-            _ => null,
-        };
+            var bytes = await readPicture(picture.FileName, ct);
+            if (VisualReviewEvidence.ImageMediaType(bytes, picture.Image) is null) return false;
+            await File.WriteAllBytesAsync(temporary, bytes, ct);
+            File.Move(temporary, PicturePath(directory, index, picture), overwrite: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TaskServerException
+            or HttpRequestException or InvalidDataException || ex is OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            return false;
+        }
+        finally
+        {
+            try { File.Delete(temporary); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A failed temporary copy is absent from the index. Attempt cleanup removes the directory.
+            }
+        }
+    }
+
+    internal static DesignComparison? Comparison(string attemptRoot, CardDesignReference? expected = null)
+    {
+        var index = ReadIndex(attemptRoot);
+        if (index?.Comparison is not { } comparison)
+            return expected is null ? null : new(expected.Source, [],
+                [expected.Problem ?? "Card design evidence index unavailable after preparation."], []);
+        var directory = Path.Combine(attemptRoot, DirectoryName);
+        for (var i = 0; i < comparison.Pairs.Count; i++)
+        {
+            var pair = comparison.Pairs[i];
+            if (!File.Exists(PicturePath(directory, i, pair.Picture))
+                || !index.Screenshots.Any(item => item.Name == pair.Screenshot
+                    && File.Exists(Path.Combine(directory, Path.GetFileName(item.Path)))))
+                comparison.Concerns.Add($"{pair.Picture.Label}: pair unavailable after preparation");
+        }
+        return comparison;
     }
 
     /// <summary>Reads <c>light</c> or <c>dark</c> from screenshot names such as <c>after-1920-light.png</c>.</summary>
@@ -267,7 +316,8 @@ internal static class VisualReviewScreenshotBundle
         }
     }
 
-    internal static string PromptSection(string screenshotEvidence, string repositoryPath, string? attemptRoot = null)
+    internal static string PromptSection(string screenshotEvidence, string repositoryPath, string? attemptRoot = null,
+        CardDesignReference? expected = null)
     {
         var text = new StringBuilder();
         text.AppendLf("\n## Delivered screenshot files");
@@ -300,9 +350,17 @@ internal static class VisualReviewScreenshotBundle
         }
         // AGT-5041: soft rules as a checklist and the Increment 3 reference of
         // each delivered view, within the review's image limit.
+        var rules = DesignReviewReferences.LoadSoftRules(repositoryPath);
+        if (attemptRoot is not null && Comparison(attemptRoot, expected) is { } comparison)
+        {
+            var directory = Path.GetFullPath(Path.Combine(attemptRoot, DirectoryName));
+            text.Append(comparison.Prompt((i, pair) => JsonSerializer.Serialize(PicturePath(directory, i, pair.Picture))));
+            text.Append(DesignReviewReferences.PromptSection(rules, [], (_, _) => string.Empty, cardDesign: true));
+            return text.ToString();
+        }
         var captured = CapturedNames(attemptRoot);
         var references = DesignReviewReferences.Select(repositoryPath, captured, MaximumImages - captured.Count);
-        text.Append(DesignReviewReferences.PromptSection(DesignReviewReferences.LoadSoftRules(repositoryPath), references,
+        text.Append(DesignReviewReferences.PromptSection(rules, references,
             (_, reference) => JsonSerializer.Serialize(Path.GetFullPath(Path.Combine(repositoryPath, reference.RelativePath)))));
         return text.ToString();
     }
@@ -317,7 +375,8 @@ internal sealed record VisualScreenshotIndex(
     IReadOnlyList<VisualScreenshot> Screenshots,
     IReadOnlyList<string> Notes,
     string? TransferError = null,
-    IReadOnlyList<string>? Omitted = null);
+    IReadOnlyList<string>? Omitted = null,
+    DesignComparison? Comparison = null);
 
 /// <summary>
 /// One copied screenshot: the delivered artifact name used as citation, the

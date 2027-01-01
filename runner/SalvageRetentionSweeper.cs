@@ -193,7 +193,8 @@ internal sealed class SalvageRetentionSweeper
             cards,
             ActiveCardKeys(),
             _settings,
-            _utcNow());
+            _utcNow(),
+            startedAt);
 
         var protectedByActiveRun = decisions.Count(decision => decision.Reason == SalvageRetentionReason.KeepActiveRun);
         var tarballsEligible = 0;

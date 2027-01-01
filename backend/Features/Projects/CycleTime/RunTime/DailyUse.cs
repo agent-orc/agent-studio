@@ -34,11 +34,47 @@ internal static class DailyUse
 
     internal sealed record Reading(string Series, bool Coding, HostTelemetrySample Sample);
 
+    internal static DailyHostUse JoinHosts(string machineId, IEnumerable<DailyUseRow> rows)
+    {
+        var saved = rows.OrderByDescending(row => row.Host!.Hours)
+            .ThenByDescending(row => row.Machine.Id == machineId)
+            .ThenBy(row => row.Machine.Id, StringComparer.Ordinal)
+            .Select(row => row.Host!).ToArray();
+        return saved[0] with
+        {
+            CpuMax = saved.Max(host => host.CpuMax),
+            MemoryMaxBytes = saved.Max(host => host.MemoryMaxBytes),
+            SlotsMax = saved.Max(host => host.SlotsMax),
+        };
+    }
+
+    // Compaction can smooth out peaks even when every five-minute interval survives.
+    internal static bool PreservesHistory(DailyHostUse saved, DailyHostUse replay)
+        => replay.Hours >= saved.Hours
+            && (saved.CpuMax is null || replay.CpuMax >= saved.CpuMax)
+            && (saved.MemoryMaxBytes is null || replay.MemoryMaxBytes >= saved.MemoryMaxBytes)
+            && replay.SlotsMax >= saved.SlotsMax;
+
+    private static readonly TimeSpan ReportingGap = TimeSpan.FromSeconds(30);
+
+    private static IEnumerable<int> SlotTotals(IEnumerable<Reading> readings, Dictionary<string, HostTelemetrySample> latest)
+    {
+        foreach (var at in readings.Where(r => r.Coding).GroupBy(r => r.Sample.Timestamp).OrderBy(group => group.Key))
+        {
+            // Apply all handoffs at this instant before counting. Staggered reporters keep their last reading.
+            foreach (var reading in at) latest[reading.Series] = reading.Sample;
+            yield return latest.Values.Where(sample => at.Key - sample.Timestamp <= ReportingGap)
+                .Sum(sample => sample.ActiveSlots);
+        }
+    }
+
     // One vote per occupied five-minute interval regardless of reporting frequency.
     // Prefer the best covered runner for host metrics. Slots belong to individual coding runners.
     internal static DailyHostUse Host(IEnumerable<Reading> readings)
     {
+        var latest = new Dictionary<string, HostTelemetrySample>(StringComparer.Ordinal);
         var intervals = readings.GroupBy(r => r.Sample.Timestamp.TimeOfDay.Ticks / TimeSpan.FromMinutes(5).Ticks)
+            .OrderBy(interval => interval.Key)
             .Select(interval =>
             {
                 var sources = interval.GroupBy(r => r.Series).OrderByDescending(group => group.Count())
@@ -48,15 +84,11 @@ internal static class DailyUse
                 var load = sources.Select(group => group.Average(r => r.Sample.Load1)).FirstOrDefault(v => v.HasValue);
                 var memory = sources.Select(group => group.Where(r => r.Sample.MemoryUsedBytes >= 0)
                     .Select(r => r.Sample.MemoryUsedBytes).ToArray()).FirstOrDefault(values => values.Length > 0) ?? [];
-                var coding = sources.Where(group => group.First().Coding).ToArray();
-                // Add only simultaneous observations. A runner can hand off a slot within the interval.
-                var totals = interval.Where(r => r.Coding).GroupBy(r => r.Sample.Timestamp)
-                    .Select(at => at.GroupBy(r => r.Series).Sum(series => series.Last().Sample.ActiveSlots));
+                var totals = SlotTotals(interval, latest).DefaultIfEmpty().ToArray();
                 return new
                 {
                     Cpu = cpu, Load = load, Memory = memory.Average(v => (double?)v), Peak = memory.Max(),
-                    Slots = coding.Sum(group => group.Average(r => r.Sample.ActiveSlots)),
-                    Most = totals.DefaultIfEmpty().Max(),
+                    Slots = totals.Average(), Most = totals.Max(),
                 };
             }).ToArray();
         var processors = intervals.Select(point => point.Cpu).OfType<double>().Order().ToArray();

@@ -3,7 +3,8 @@ using AgentStudio.CodeQualityMetrics;
 namespace AgentStudio.CodeQuality;
 
 /// <summary>What the store keeps for one commit (AGT-5781 item 11: one file per measurement).</summary>
-public sealed record CodeQualityRecord(string Project, DateTimeOffset RecordedAtUtc, MeasurementResult Measurement);
+public sealed record CodeQualityRecord(string Project, DateTimeOffset RecordedAtUtc, MeasurementResult Measurement,
+    int? FileCount = null);
 
 /// <summary>Points the store at the most recently accepted measurement for a project.</summary>
 public sealed record CodeQualityLatestPointer(string Commit);
@@ -26,7 +27,12 @@ public sealed record CodeQualityLatestResponse(
     CommitHistorySummary? History,
     IReadOnlyList<TrendPoint>? Trend,
     int? FileCount,
-    int? FindingCount);
+    int? FindingCount,
+    IReadOnlyList<FindingCounts>? FindingCounts = null,
+    IReadOnlyList<FeatureRing>? Rings = null,
+    IReadOnlyList<FeatureRing>? BaseRings = null);
+
+public sealed record FindingCounts(string Rule, int Current, int New, int Fixed);
 
 /// <summary>Item 12 `files`: column-based so a reader only pays for the columns it asks for,
 /// and the whole table compresses well (repeated part/feature/status strings column-adjacent).</summary>
@@ -58,6 +64,10 @@ public sealed record CodeQualityDependenciesResponse(
     string? BaseCommit,
     string? BaseLabel,
     IReadOnlyList<FeatureRing>? Rings,
-    IReadOnlyList<FeatureRing>? BaseRings);
+    IReadOnlyList<FeatureRing>? BaseRings,
+    IReadOnlyList<FeatureNode>? Features = null,
+    IReadOnlyList<FeatureLink>? Links = null,
+    IReadOnlyList<FeatureNode>? BaseFeatures = null,
+    IReadOnlyList<FeatureLink>? BaseLinks = null);
 
 public sealed record CodeQualityFindingsResponse(IReadOnlyList<RuleFinding> Items, int Total, int Page, int PageSize);

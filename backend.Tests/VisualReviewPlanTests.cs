@@ -41,6 +41,21 @@ public sealed class VisualReviewPlanTests : IDisposable
         Assert.Contains(plan.SkippedAspects, item => item.Aspect == "visual-review");
     }
 
+    [Fact]
+    public void Approved_design_seals_the_card_key_and_picture_for_the_remote_reviewer()
+    {
+        Directory.CreateDirectory(_folder);
+        File.WriteAllText(Path.Combine(_folder, "prompt.md"), """
+            ```design-reference
+            {"source":"settings-v7","images":[{"view":"settings","width":1440,"theme":"light","image":"attachments/card.png"}]}
+            ```
+            """);
+        var plan = Build(TaskTypes.Feature, ["frontend/src/page.html"]);
+        Assert.Contains("visual-review", plan.RequiredAspects);
+        Assert.Equal("VIS-1", plan.DesignReference!.TaskKey);
+        Assert.True(plan.DesignReference.Names("card.png"));
+    }
+
     private ReviewPlanDto Build(string taskType, IReadOnlyList<string> changed)
     {
         var config = new ConfigurationBuilder().Build();

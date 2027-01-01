@@ -251,6 +251,7 @@ public sealed class BuildTestGateDiagnosisWorkflowTests : IDisposable
     [InlineData("passes", "green", "product")]
     [InlineData("fails", "red", "integration-branch")]
     [InlineData("absent", "green", "product")]
+    [InlineData("colored-success", "green", "product")]
     [InlineData("mixed", "green", "product")]
     [InlineData("unavailable", "unavailable", "product")]
     [InlineData("build-fails", "unavailable", "product")]
@@ -283,6 +284,7 @@ public sealed class BuildTestGateDiagnosisWorkflowTests : IDisposable
             "fails" => $"echo '  Failed {persistent} [12 ms]'\nexit 1\n",
             "mixed" => $"echo '  Failed {shared} [12 ms]'\nexit 1\n",
             "absent" => "echo 'No test matches the given testcase filter'\nexit 0\n",
+            "colored-success" => "printf 'Test Run \\033[32mSuccessful\\033[0m.\\n'\nexit 0\n",
             "run-aborts" => "echo 'Test Run Aborted'\nexit 1\n",
             "no-result" => "exit 0\n",
             _ => "echo 'Passed! - Failed: 0, Passed: 1, Skipped: 0, Total: 1'\nexit 0\n",

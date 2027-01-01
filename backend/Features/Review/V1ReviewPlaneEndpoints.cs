@@ -3408,7 +3408,8 @@ public static class V1ReviewPlaneEndpoints
         IReadOnlyList<string>? dotNetReviewReasons = null,
         VerifyPlan? declaredOverride = null,
         BuildCommandScope? buildScope = null,
-        bool integrationRunsReleaseCheck = false)
+        bool integrationRunsReleaseCheck = false,
+        Contract.ImpactedTestSelectionAudit? dotNetImpactedTests = null)
     {
         var declared = declaredOverride ?? VerifyCommandPlanner.Plan(repositoryPath ?? string.Empty, profile);
         var shared = ProjectAffectedVerifyPlanner.TryPlan(repositoryPath ?? string.Empty,
@@ -3563,10 +3564,11 @@ public static class V1ReviewPlaneEndpoints
             LibraryVersion: Contract.ReviewLibraryStepPolicy.Version) with
         {
             SuiteSelection = suiteAudit is null
-                ? omittedBuilds.Count == 0 && !budgeted ? null
+                ? omittedBuilds.Count == 0 && !budgeted && dotNetImpactedTests is null ? null
                     : new Contract.ReviewSuiteSelectionDto([], [], budgeted ? dotNetReviewReasons! : [])
                     {
                         OmittedBuilds = omittedBuilds.Count == 0 ? null : omittedBuilds,
+                        ImpactedTests = dotNetImpactedTests,
                     }
                 : new Contract.ReviewSuiteSelectionDto(
                 suiteAudit.SelectedSuites, suiteAudit.OmittedSuites, suiteAudit.Reasons)
@@ -3577,6 +3579,7 @@ public static class V1ReviewPlaneEndpoints
                         command.Arguments.Contains(suite.Value)))
                         .ToDictionary(suite => suite.Key, suite => commands.First(command =>
                             command.Arguments.Contains(suite.Value)).StepId, StringComparer.Ordinal),
+                    ImpactedTests = dotNetImpactedTests,
                 },
         };
     }

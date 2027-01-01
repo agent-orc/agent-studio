@@ -1,4 +1,6 @@
 using System.Net;
+using System.Net.Http.Json;
+using AgentStudio.CodeQualityMetrics;
 using System.Text.Json;
 using AgentRunner;
 using AgentStudio.TaskServer.Contracts;
@@ -283,6 +285,8 @@ public sealed class CoverageRunTests : IDisposable
         File.WriteAllText(Path.Combine(checkout, "coverage", "dotnet", "stale", "old.cobertura.xml"), "<coverage/>");
         var history = Path.Combine(_root, "history.jsonl");
         var qualityStudio = new RecordingQualityStudio();
+        using var studio = new RecordingStudio();
+        using var http = studio.Client();
         var options = Options(checkout, history) with
         {
             QualityStudioBaseUrl = "http://qs.test/root",
@@ -291,13 +295,18 @@ public sealed class CoverageRunTests : IDisposable
         };
         var output = new StringWriter();
 
-        var exit = await new CoverageRunCommand(options, output, new SteppingClock(), () => new(0.1, 0), qualityStudio)
+        var exit = await new CoverageRunCommand(options, output, new SteppingClock(), () => new(0.1, 0), qualityStudio, http)
             .ExecuteAsync(CancellationToken.None);
 
         Assert.True(exit == 0, output.ToString());
         Assert.Equal(tip, (await Git(checkout, "rev-parse", "HEAD")).Trim());
         Assert.False(File.Exists(Path.Combine(checkout, "coverage", "dotnet", "stale", "old.cobertura.xml")));
         Assert.Equal(2, CoverageRunCommand.CountReports(checkout));
+        var accepted = Assert.Single(studio.Uploads);
+        Assert.Equal(tip, accepted.Commit);
+        Assert.Empty(accepted.IncompleteSuites);
+        Assert.Null(accepted.BaseCommit);
+        Assert.All(accepted.Files, file => Assert.Null(file.Counts?.ChangedLines));
         Assert.Equal("suite-a,suite-b", File.ReadAllText(Path.Combine(checkout, "order.txt")).Trim());
         // Even a definition-declared value never reaches test code from the measured commit.
         Assert.Equal("unset", File.ReadAllText(Path.Combine(checkout, "token.txt")).Trim());
@@ -316,7 +325,7 @@ public sealed class CoverageRunTests : IDisposable
             File.ReadAllText(Path.Combine(checkout, "coverage", "coverage-run.json")), new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Assert.Equal(tip, summary!.Commit);
 
-        var again = await new CoverageRunCommand(options, new StringWriter(), new SteppingClock(), () => new(0.1, 0), qualityStudio)
+        var again = await new CoverageRunCommand(options, new StringWriter(), new SteppingClock(), () => new(0.1, 0), qualityStudio, http)
             .ExecuteAsync(CancellationToken.None);
 
         Assert.Equal(0, again);
@@ -333,14 +342,17 @@ public sealed class CoverageRunTests : IDisposable
         var checkout = Path.Combine(_root, "first-coverage");
         var history = Path.Combine(_root, "first-history.jsonl");
         var output = new StringWriter();
+        using var studio = new RecordingStudio();
+        using var http = studio.Client();
         var options = Options(checkout, history) with { RepositoryUrl = origin };
 
-        var exit = await new CoverageRunCommand(options, output, new SteppingClock(), () => new(0.1, 0))
+        var exit = await new CoverageRunCommand(options, output, new SteppingClock(), () => new(0.1, 0), studio: http)
             .ExecuteAsync(default);
 
         Assert.True(exit == 0, output.ToString());
         Assert.Equal(tip, (await Git(checkout, "rev-parse", "HEAD")).Trim());
         Assert.Equal(tip, Assert.Single(ReadHistory(history)).Commit);
+        Assert.Equal(tip, Assert.Single(studio.Uploads).Commit);
     }
 
     [SkippableFact]
@@ -384,7 +396,7 @@ public sealed class CoverageRunTests : IDisposable
     }
 
     private CoverageRunOptions Options(string checkout, string history, bool dryRun = false) => new(
-        checkout, "develop", "origin", history, [], 0.5, 0, null, null, null, null, dryRun, Force: false);
+        checkout, "develop", "origin", history, [], 0.5, 0, null, null, null, null, dryRun, Force: false) { Project = "demo" };
 
     private static ProjectExecutionDefinition RepositoryDefinition()
     {
@@ -407,7 +419,7 @@ public sealed class CoverageRunTests : IDisposable
     /// write a Cobertura and an LCOV report, and a clone of it as the
     /// coverage checkout, left one commit behind the tip.
     /// </summary>
-    private async Task<(string Checkout, string Tip)> CreateCheckoutAsync(string build = "true")
+    private async Task<(string Checkout, string Tip)> CreateCheckoutAsync(string build = "true", bool missing = false)
     {
         var origin = Path.Combine(_root, "origin.git");
         var seed = Path.Combine(_root, "seed");
@@ -417,11 +429,16 @@ public sealed class CoverageRunTests : IDisposable
         await Git(seed, "config", "user.email", "test@example.invalid");
         await Git(seed, "config", "user.name", "Test");
         File.WriteAllText(Path.Combine(seed, ".gitignore"), "/coverage/\n/order.txt\n/token.txt\n");
+        File.WriteAllText(Path.Combine(seed, "Existing.cs"), "class Existing {\nint previous;\n}\n");
         await Git(seed, "add", ".");
         await Git(seed, "commit", "--quiet", "-m", "base");
         await Git(seed, "push", "--quiet", origin, "develop");
         await Git(_root, "clone", "--quiet", "--branch", "develop", origin, checkout);
 
+        File.WriteAllText(Path.Combine(seed, "Existing.cs"), "class Existing {\nint current;\n}\n");
+        File.WriteAllText(Path.Combine(seed, "Widget.cs"), "class Widget {}");
+        File.WriteAllText(Path.Combine(seed, "main.ts"), "export const x = 1;");
+        File.WriteAllText(Path.Combine(seed, "Missing.cs"), "class Missing {}");
         Directory.CreateDirectory(Path.Combine(seed, ".agent-studio"));
         File.WriteAllText(Path.Combine(seed, ".agent-studio", "project.yml"), $$"""
             schemaVersion: 1
@@ -442,11 +459,11 @@ public sealed class CoverageRunTests : IDisposable
               - id: suite-a
                 category: release
                 expectedDurationSeconds: 5
-                command: mkdir -p coverage/dotnet/a/run && echo '<coverage/>' > coverage/dotnet/a/run/a.cobertura.xml && printf suite-a >> order.txt
+                command: mkdir -p coverage/dotnet/a/run && echo '<coverage><class filename="Widget.cs"><lines><line number="1" hits="1"/></lines></class><class filename="Existing.cs"><lines><line number="1" hits="1"/><line number="2" hits="0"/></lines></class></coverage>' > coverage/dotnet/a/run/a.cobertura.xml && printf suite-a >> order.txt
               - id: suite-b
                 category: release
                 expectedDurationSeconds: 5
-                command: mkdir -p coverage/frontend && echo 'end_of_record' > coverage/frontend/lcov.info && printf ,suite-b >> order.txt
+                command: {{(missing ? "true #" : "true &&")}} mkdir -p coverage/frontend && printf 'SF:main.ts\nDA:1,1\nend_of_record\n' > coverage/frontend/lcov.info && printf ,suite-b >> order.txt
             cachePaths:
             capabilities: [linux]
             environment:
@@ -477,6 +494,148 @@ public sealed class CoverageRunTests : IDisposable
         private DateTimeOffset _now = new(2026, 10, 12, 1, 15, 0, TimeSpan.Zero);
 
         public override DateTimeOffset GetUtcNow() => _now = _now.AddMinutes(1);
+    }
+
+    [Fact]
+    public void Reports_union_lines_conditions_and_methods_across_suites()
+    {
+        var reports = new CoverageReports(["app/Widget.cs", "frontend/src/main.ts", "app/Other.cs"]);
+        foreach (var suite in new[] { "one", "two" })
+        {
+            var path = Path.Combine(_root, suite + ".cobertura.xml");
+            File.WriteAllText(path, $$"""
+                <coverage><class name="Widget" filename="/host/project/app/Widget.cs">
+                  <methods><method name="Run" signature="()"><lines><line number="1" hits="1"/></lines></method></methods>
+                  <lines>
+                    <line number="1" hits="{{(suite == "one" ? 1 : 0)}}" condition-coverage="50% (1/2)">
+                      <conditions><condition number="0" coverage="50%"/></conditions>
+                    </line>
+                    <line number="2" hits="{{(suite == "two" ? 1 : 0)}}"/>
+                    <line number="3" hits="0"/>
+                  </lines>
+                </class></coverage>
+                """);
+            Assert.True(reports.Add(path));
+        }
+        var lcov = Path.Combine(_root, "lcov.info");
+        File.WriteAllText(lcov, """
+            SF:src/main.ts
+            FNDA:1,start
+            FNDA:0,stop
+            DA:3,2
+            DA:4,0
+            BRDA:3,0,0,1
+            BRDA:3,0,1,-
+            end_of_record
+            """);
+        Assert.True(reports.Add(lcov));
+        Assert.Equal(new CoverageTotals(new(2, 3), new(1, 2), new(1, 1), new(1, 2)),
+            reports.Counts("app/Widget.cs", line => line >= 2));
+        Assert.Equal(new CoverageTotals(new(1, 2), new(1, 2), new(1, 2), null),
+            reports.Counts("frontend/src/main.ts", null));
+        Assert.Null(reports.Counts("app/Other.cs", null));
+    }
+
+    [Fact]
+    public void Cobertura_preserves_the_line_fraction_for_a_jump_and_a_switch()
+    {
+        var reports = new CoverageReports(["Widget.cs"]);
+        var path = Path.Combine(_root, "mixed.cobertura.xml");
+        File.WriteAllText(path, """
+            <coverage><class filename="Widget.cs"><lines>
+              <line number="1" hits="1" condition-coverage="50% (3/6)">
+                <conditions>
+                  <condition number="0" type="jump" coverage="50%"/>
+                  <condition number="1" type="switch" coverage="50%"/>
+                </conditions>
+              </line>
+            </lines></class></coverage>
+            """);
+
+        Assert.True(reports.Add(path));
+        Assert.Equal(new CoverageCount(3, 6), reports.Counts("Widget.cs", null)!.Branches);
+
+        // A second suite covers every outcome on the same line.
+        File.WriteAllText(path, File.ReadAllText(path).Replace("50%", "100%").Replace("(3/6)", "(6/6)"));
+        Assert.True(reports.Add(path));
+        Assert.Equal(new CoverageCount(6, 6), reports.Counts("Widget.cs", null)!.Branches);
+    }
+
+    [Fact]
+    public async Task Missing_condition_coverage_marks_only_the_malformed_suite_incomplete()
+    {
+        var (checkout, _) = await CreateCheckoutAsync();
+        var commit = (await Git(checkout, "rev-parse", "HEAD")).Trim();
+        var malformed = Path.Combine(_root, "malformed.cobertura.xml");
+        File.WriteAllText(malformed, """
+            <coverage><class filename="Existing.cs"><lines>
+              <line number="1" hits="1"/>
+              <line number="2" hits="1" condition-coverage="50% (1/2)">
+                <conditions><condition number="0"/></conditions>
+              </line>
+            </lines></class></coverage>
+            """);
+        var valid = Path.Combine(_root, "valid.cobertura.xml");
+        File.WriteAllText(valid, """
+            <coverage><class filename="Existing.cs"><lines><line number="1" hits="0"/></lines></class></coverage>
+            """);
+        using var studio = new RecordingStudio();
+        using var http = studio.Client();
+        var publisher = new CoveragePublication(http, "demo", checkout, TextWriter.Null);
+        await publisher.PublishAsync(commit, new SteppingClock().GetUtcNow(),
+            [new("bad", CoverageRunPlanner.SuiteKind, 0, 1, false), new("good", CoverageRunPlanner.SuiteKind, 0, 1, false)],
+            new Dictionary<string, string[]> { ["bad"] = [malformed], ["good"] = [valid] }, default);
+
+        var upload = Assert.Single(studio.Uploads);
+        Assert.Equal(["bad"], upload.IncompleteSuites);
+        Assert.Equal(new CoverageCount(0, 1), upload.Files.Single(f => f.Path == "Existing.cs").Counts!.Lines);
+    }
+
+    private sealed class RecordingStudio : HttpMessageHandler
+    {
+        public List<CoverageUpload> Uploads { get; } = [];
+        public string? Base { get; set; }
+        public HttpStatusCode Result { get; set; } = HttpStatusCode.NoContent;
+        public HttpClient Client() => new(this, disposeHandler: false) { BaseAddress = new Uri("https://studio.test/") };
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal("/api/runner/code-quality/projects/demo/coverage", request.RequestUri!.AbsolutePath);
+            if (request.Method == HttpMethod.Get)
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new CoverageBaseResponse(Base, null)) };
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Uploads.Add((await request.Content!.ReadFromJsonAsync<CoverageUpload>(ct))!);
+            return new(Result);
+        }
+    }
+
+    [SkippableFact]
+    public async Task Missing_report_preserves_other_suites_and_can_be_retried()
+    {
+        Skip.IfNot(OperatingSystem.IsLinux(), "The fixture uses a POSIX shell.");
+        var (checkout, tip) = await CreateCheckoutAsync(missing: true);
+        using var studio = new RecordingStudio { Base = (await Git(checkout, "rev-parse", "HEAD")).Trim() };
+        using var http = studio.Client();
+        var history = Path.Combine(_root, "history.jsonl");
+        var options = Options(checkout, history);
+        var command = new CoverageRunCommand(options, new StringWriter(), new SteppingClock(), () => new(0.1, 0), studio: http);
+        Assert.Equal(1, await command.ExecuteAsync(default));
+        var upload = Assert.Single(studio.Uploads);
+        Assert.Equal(tip, upload.Commit);
+        Assert.Equal(["suite-b"], upload.IncompleteSuites);
+        Assert.Equal("incomplete", Assert.Single(ReadHistory(history)).Status);
+        Assert.Null(command.LastMeasuredCommit());
+        Assert.Null(upload.Files.Single(f => f.Path == "Missing.cs").Counts);
+        var file = upload.Files.Single(f => f.Path == "Widget.cs");
+        Assert.True(file.IsNew);
+        Assert.Equal(new CoverageCount(1, 1), file.Counts!.ChangedLines);
+        var existing = upload.Files.Single(f => f.Path == "Existing.cs");
+        Assert.False(existing.IsNew);
+        Assert.Equal(new CoverageCount(0, 1), existing.Counts!.ChangedLines);
+        studio.Result = HttpStatusCode.Forbidden;
+        Assert.Equal(1, await command.ExecuteAsync(default));
+        Assert.Equal("upload-failed", ReadHistory(history).Last().Status);
+        Assert.Null(command.LastMeasuredCommit());
     }
 
     private sealed class RecordingQualityStudio : HttpMessageHandler
