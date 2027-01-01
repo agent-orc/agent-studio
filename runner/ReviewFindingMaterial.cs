@@ -11,11 +11,16 @@ internal sealed record ReviewFindingMaterial(ReviewFindingClaim Claim, string Te
         int limit = ReviewAspectInputBudget.MaximumRecheckCharacters)
     {
         if (open.Count == 0) return [];
-        // A per-ID reservation keeps the omission list from displacing the short excerpts.
-        // Leave space for the instructions, the fence, its nonce and separators.
-        var share = Math.Min(2600, (limit - 1600) / open.Count);
-        var result = new List<ReviewFindingMaterial>();
-        foreach (var group in open.GroupBy(item => ReviewFindingIdentity.Location(item.Evidence)?.Path))
+        // Reserve instructions, fencing, separators and a label for every omission.
+        var available = limit - 1600 - (open.Count - 1);
+        var share = Math.Min(2600, available / open.Count);
+        var labels = open.Select(claim => $"{claim.Id} {claim.Subject} [excerpt omitted: input limit]").ToArray();
+        if (labels.Sum(label => label.Length) > available)
+            labels = open.Select(claim => $"{claim.Id} [input limit]").ToArray();
+        var remaining = available - labels.Sum(label => label.Length);
+        var result = new ReviewFindingMaterial[open.Count];
+        var indexed = open.Select((claim, index) => (claim, index));
+        foreach (var group in indexed.GroupBy(item => ReviewFindingIdentity.Location(item.claim.Evidence)?.Path))
         {
             var path = group.Key;
             var usable = path is { Length: > 0 } && !path.StartsWith('/') && !path.Contains(':')
@@ -24,28 +29,31 @@ internal sealed record ReviewFindingMaterial(ReviewFindingClaim Claim, string Te
             var source = usable ? await read(path!, ct) : null;
             var lines = source is null || source.Contains('\0') ? null : source.Split('\n');
             var lastLine = lines is null ? 0 : lines.Length - (lines[^1] == "" ? 1 : 0);
-            foreach (var claim in group)
+            foreach (var (claim, index) in group)
             {
                 ct.ThrowIfCancellationRequested();
                 var header = $"{claim.Id} {claim.Subject}\nContract: {claim.Contract}\nDefect: {claim.Violation}\nPrior: {claim.Evidence}\n";
-                if (share < 360 || share < header.Length + 100)
-                {
-                    var label = $"{claim.Id} {claim.Subject} [excerpt omitted: input limit]";
-                    if (label.Length > share)
-                        label = $"{claim.Id} [input limit]";
-                    result.Add(new(claim, label, "Input limit", lastLine));
-                    continue;
-                }
                 var line = ReviewFindingIdentity.Location(claim.Evidence)?.Line ?? 0;
                 if (lines is null || line <= 0 || line > lastLine)
                 {
                     var issue = lines is null ? "File missing at delivery or unreadable" : "Cited line no longer exists";
-                    result.Add(new(claim, header + issue, "Material missing", lastLine));
+                    result[index] = new(claim, header + issue, "Material missing", lastLine);
                     continue;
                 }
-                var excerpt = Excerpt(lines, line, share - header.Length);
-                result.Add(new(claim, header + excerpt, null, lastLine));
+                // Shrink context to a short citation before dropping any excerpts.
+                var excerpt = Excerpt(lines, line, Math.Max(100, share - header.Length));
+                result[index] = new(claim, header + excerpt, null, lastLine);
             }
+        }
+        // Read each file once, but spend the budget in the original finding order.
+        for (var index = 0; index < result.Length; index++)
+        {
+            var item = result[index];
+            var cost = item.Text.Length - labels[index].Length;
+            if (cost <= remaining)
+                remaining -= cost;
+            else
+                result[index] = item with { Text = labels[index], Reason = "Input limit" };
         }
         return result;
     }

@@ -311,7 +311,7 @@ export const catalog: Metric[] = [
       percent: true,
       direction: 'up',
       score: 'line-coverage',
-      rank: (f) => percent(f.coverage?.lines) ?? 0,
+      rank: (f) => percent(f.coverage?.lines),
     },
     {
       id: 'branchCoverage',
@@ -321,7 +321,7 @@ export const catalog: Metric[] = [
       value: (s) => percent(s.coverage?.branches),
       percent: true,
       direction: 'up',
-      rank: (f) => percent(f.coverage?.branches) ?? 0,
+      rank: (f) => percent(f.coverage?.branches),
     },
     {
       id: 'usedBy',

@@ -153,6 +153,9 @@ public sealed class ToolUseDigestTests
         Assert.Equal("agent-check build", rerun.CheckFamily);
         Assert.Equal(1, rerun.Timeouts);
         Assert.Equal(1, rerun.Reruns);
+        Assert.Equal(2, digest.ChecksByFamily["agent-check build"]);
+        Assert.True(digest.CheckSecondsByFamily["agent-check build"] > 0);
+        Assert.Equal(0, digest.FailedChecksByFamily["agent-check build"]);
     }
 
     [Fact]

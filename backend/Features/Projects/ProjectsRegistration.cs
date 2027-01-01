@@ -24,6 +24,10 @@ internal static class ProjectsRegistration
             AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
                 hostEnvironment.ContentRootPath, hostConfiguration["TaskRepository"], "tool-use-digest"),
             sp.GetRequiredService<TimeProvider>()));
+        registrations.AddSingleton(sp => new AgentStudio.TeamMembers.ToolUseFindingLedger(
+            AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
+                hostEnvironment.ContentRootPath, hostConfiguration["TaskRepository"], "tool-use-findings"),
+            sp.GetRequiredService<AgentStudio.Infrastructure.Persistence.IAtomicJsonFileWriter>()));
         registrations.AddSingleton<AgentStudio.Projects.RunTimeRecorder>();
         registrationOrder.Add(280, () => registrations.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Projects.RunTimeRecorder>()));
         registrations.AddSingleton<AgentStudio.Projects.ProjectRunTimeService>();

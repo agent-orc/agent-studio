@@ -366,20 +366,20 @@ public sealed class RemoteReviewAspectParallelismTests : IDisposable
     [Fact]
     public async Task Omitted_excerpt_cannot_be_closed_with_a_nonexistent_line_even_on_retry()
     {
-        var open = Enumerable.Range(1, 200).Select(Prior).ToArray();
+        var open = Enumerable.Range(1, 400).Select(Prior).ToArray();
         var runner = new FakeAspectRunner(_time);
         runner.Reply = command =>
         {
-            var answer = Recheck(open[0], "addressed").Replace("product.txt:1", "product.txt:500");
+            var answer = Recheck(open[^1], "addressed").Replace("product.txt:1", "product.txt:500");
             return new ProcessResult(0, answer + PassMarker, "");
         };
         var workspace = await PreparedAsync("omitted",
             [Aspect(1) with { StepId = "aspect-code-quality", Aspect = "code-quality" }], runner, open: open);
         var evidence = await workspace.ExecutePlanAsync(default).WaitAsync(Patience);
 
-        Assert.Contains(open[0].Id + " product.txt Read [excerpt omitted", runner.Prompts.First());
+        Assert.Contains(open[^1].Id + " product.txt Read [excerpt omitted", runner.Prompts.First());
         var answers = Assert.Single(evidence.Verdicts).FindingRechecks!;
-        var invalid = Assert.Single(answers, answer => answer.Id == open[0].Id);
+        var invalid = Assert.Single(answers, answer => answer.Id == open[^1].Id);
         Assert.Equal("not-rechecked", invalid.Disposition);
         Assert.Equal("Input limit", invalid.Reason);
         Assert.Equal(2, runner.Started.Count);
@@ -389,12 +389,12 @@ public sealed class RemoteReviewAspectParallelismTests : IDisposable
     [InlineData(false, false, 1)]
     [InlineData(true, false, 1)]
     [InlineData(true, true, 1)]
-    [InlineData(false, false, 200)]
-    [InlineData(true, false, 200)]
+    [InlineData(false, false, 400)]
+    [InlineData(true, false, 400)]
     public async Task Recurrence_blocks_at_settlement_without_a_verifier(bool retry, bool followUp, int count)
     {
         var open = Enumerable.Range(1, count).Select(Prior).ToArray();
-        var prior = open[0];
+        var prior = open[^1];
         var prompt = CodeQualityReviewPolicy.ProtocolHeading;
         var marker = PassMarker;
         if (followUp)
@@ -431,6 +431,36 @@ public sealed class RemoteReviewAspectParallelismTests : IDisposable
         Assert.Equal(prior.Id, recurrence.Id);
         Assert.Equal(count, settled.FindingRound.Rechecks.Count);
         Assert.Equal(count, settled.FindingRound.OpenFindings.Count);
+    }
+
+    [Fact]
+    public async Task Retry_rebuilds_omitted_excerpts_for_only_the_two_unanswered_findings()
+    {
+        var open = Enumerable.Range(1, 400).Select(Prior).ToArray();
+        var answered = open[..^2];
+        var missing = open[^2..];
+        var runner = new FakeAspectRunner(_time);
+        runner.Reply = command => command.StepId == "aspect-code-quality"
+            ? new ProcessResult(0, string.Concat(answered.Select(item => Recheck(item, "addressed"))) + PassMarker, "")
+            : new ProcessResult(0, Recheck(missing[0], "addressed"), "");
+        var workspace = await PreparedAsync("retry-omitted",
+            [Aspect(1) with { StepId = "aspect-code-quality", Aspect = "code-quality" }], runner, open: open);
+        var evidence = await workspace.ExecutePlanAsync(default).WaitAsync(Patience);
+
+        Assert.Equal(["aspect-code-quality", "aspect-code-quality-recheck"], runner.Started);
+        var first = runner.Prompts.First();
+        var retry = runner.Prompts.Last();
+        Assert.All(answered, item => Assert.DoesNotContain(item.Id!, retry));
+        Assert.All(missing, item =>
+        {
+            Assert.Contains(item.Id + " product.txt Read [excerpt omitted", first);
+            Assert.Contains(item.Id + " product.txt Read\nContract: " + item.Contract
+                + "\nDefect: " + item.Violation + "\nPrior: product.txt:1\n1: immutable product", retry);
+        });
+        Assert.True(retry.Length <= ReviewAspectInputBudget.MaximumRecheckCharacters);
+        var answers = Assert.Single(evidence.Verdicts).FindingRechecks!;
+        Assert.Equal(open.Length - 1, answers.Count(item => item.Disposition == "addressed"));
+        Assert.Equal("No model answer", Assert.Single(answers, item => item.Id == missing[1].Id).Reason);
     }
 
     [Fact]

@@ -84,45 +84,77 @@ describe('Metrics', () => {
     expect(comparison([server, { ...client, base: snapshot }])).toBe('not measured');
   });
 
-  it('lists measured changed-line percentages in descending order, including full and zero', () => {
+  it('keeps the method median for one part and leaves a combined median unknown', () => {
     const component = TestBed.createComponent(MetricsComponent);
+    const backend = fixture.latest.parts[0];
+    const client = { ...backend, name: 'Client' };
     component.componentRef.setInput('project', 'North Wind');
-    component.componentRef.setInput('route', { ...address(), metric: 'changedLines' });
-    component.componentRef.setInput('data', {
-      ...fixture.latest,
-      coverage: { changedLines: { covered: 3, total: 6 } },
-    });
-    const files = [
-      { path: 'none', coverage: { changedLines: { covered: 0, total: 2 } } },
-      { path: 'half', coverage: { changedLines: { covered: 1, total: 2 } } },
-      { path: 'full', coverage: { changedLines: { covered: 2, total: 2 } } },
-      { path: 'empty', coverage: { changedLines: { covered: 0, total: 0 } } },
-      { path: 'unknown' },
-    ];
-    const sources = files.map((file) => ({ ...file, part: 'backend', uses: [] }));
-    component.componentRef.setInput('files', sources);
-    component.detectChanges();
+    component.componentRef.setInput('route', { ...address(), group: 'All' });
     const host: HTMLElement = component.nativeElement;
-    const rows = Array.from(host.querySelectorAll('[data-testid="metric-file"]'));
-    expect(rows.map((file) => file.querySelector('code')?.textContent)).toEqual([
-      'full',
-      'half',
-      'none',
-    ]);
-    expect(rows.map((file) => file.querySelector('b')?.textContent)).toEqual([
-      '100 %',
-      '50 %',
-      '0 %',
-    ]);
-    component.componentRef.setInput('files', [
-      ...sources.slice(1),
-      { ...sources[0], coverage: { changedLines: { covered: 3, total: 4 } } },
-    ]);
-    component.detectChanges();
-    const updated = host.querySelectorAll('[data-testid="metric-file"]');
-    expect(updated[1]).toBe(rows[2]);
-    expect(updated[1].textContent).toContain('75 %');
+    const show = (parts: Latest['parts']) => {
+      component.componentRef.setInput('data', { ...fixture.latest, parts });
+      component.detectChanges();
+    };
+    const median = (name: string) => {
+      const row = Array.from(host.querySelectorAll('th[scope="row"]'))
+        .find((header) => header.textContent?.includes('Lines in a typical method'))
+        ?.closest('tr');
+      return row?.querySelector(`[data-column="${name}"]`)?.textContent?.trim();
+    };
+    show([backend]);
+    expect(median('North Wind')).toBe('10');
+    show([backend, client]);
+    expect(median('North Wind')).toBe('not measured');
+    expect(median(backend.name)).toBe('10');
+    expect(median(client.name)).toBe('10');
   });
+
+  it.each([
+    ['changedLines', 'changedLines'],
+    ['lineCoverage', 'lines'],
+    ['branchCoverage', 'branches'],
+  ])(
+    'lists measured %s percentages in descending order, including full and zero',
+    (metric, key) => {
+      const component = TestBed.createComponent(MetricsComponent);
+      component.componentRef.setInput('project', 'North Wind');
+      component.componentRef.setInput('route', { ...address(), group: 'All', metric });
+      component.componentRef.setInput('data', {
+        ...fixture.latest,
+        coverage: { [key]: { covered: 3, total: 6 } },
+      });
+      const files = [
+        { path: 'none', coverage: { [key]: { covered: 0, total: 2 } } },
+        { path: 'half', coverage: { [key]: { covered: 1, total: 2 } } },
+        { path: 'full', coverage: { [key]: { covered: 2, total: 2 } } },
+        { path: 'empty', coverage: { [key]: { covered: 0, total: 0 } } },
+        { path: 'unknown' },
+      ];
+      const sources = files.map((file) => ({ ...file, part: 'backend', uses: [] }));
+      component.componentRef.setInput('files', sources);
+      component.detectChanges();
+      const host: HTMLElement = component.nativeElement;
+      const rows = Array.from(host.querySelectorAll('[data-testid="metric-file"]'));
+      expect(rows.map((file) => file.querySelector('code')?.textContent)).toEqual([
+        'full',
+        'half',
+        'none',
+      ]);
+      expect(rows.map((file) => file.querySelector('b')?.textContent)).toEqual([
+        '100 %',
+        '50 %',
+        '0 %',
+      ]);
+      component.componentRef.setInput('files', [
+        ...sources.slice(1),
+        { ...sources[0], coverage: { [key]: { covered: 3, total: 4 } } },
+      ]);
+      component.detectChanges();
+      const updated = host.querySelectorAll('[data-testid="metric-file"]');
+      expect(updated[1]).toBe(rows[2]);
+      expect(updated[1].textContent).toContain('75 %');
+    },
+  );
 
   it('keeps part cells with their names on reorder and shows the six highest files', () => {
     const component = TestBed.createComponent(MetricsComponent);

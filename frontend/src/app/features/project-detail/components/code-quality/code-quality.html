@@ -42,7 +42,7 @@
             [data]="data"
             [project]="projectName()"
             [route]="route()"
-            [files]="files.value()"
+            [files]="metricFiles()"
             (changeQuery)="go('metrics', $event)"
           />
         }

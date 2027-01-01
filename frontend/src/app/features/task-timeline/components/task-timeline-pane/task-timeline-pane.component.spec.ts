@@ -242,6 +242,19 @@ describe('TaskTimelinePaneComponent', () => {
     expect(html.textContent).toContain('#2');
   });
 
+  it('orders several rounds including a cancelled run and one without a commit', async () => {
+    const fixture = await build([], [
+      runRecord({ index: 3, intent: 'continue', endedAt: '2026-05-30T12:15:00Z' }),
+      runRecord({ index: 1, status: 'cancelled', exitCode: null }),
+      runRecord({ index: 2, intent: 'continue', endedAt: '2026-05-30T11:15:00Z', headShaAfter: null }),
+    ]);
+    const rows = fixture.componentInstance.displayEvents();
+    expect(rows.map(event => event.details?.['run'])).toEqual(['#1', '#2', '#3']);
+    expect(rows[0].details?.['status']).toBe('stopped');
+    expect(rows[1].details?.['status']).toBe('completed');
+    expect(fixture.nativeElement.querySelectorAll('[data-testid="timeline-event"]')).toHaveLength(3);
+  });
+
   it('does not synthesize duplicate run rows when timeline already carries agent run events', async () => {
     const fixture = await build(
       [

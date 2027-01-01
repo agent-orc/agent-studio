@@ -435,8 +435,13 @@ public sealed class WorkspaceQuotaServiceTests : IDisposable
         Assert.Contains("could not be read", fresh.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void Restart_with_a_corrupt_settings_file_refuses_work_and_keeps_the_file_until_it_is_repaired()
+    [Theory]
+    [InlineData("{broken")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("""{"Workspaces":{},"Projects":{},"Overrides":{},"Environments":null}""")]
+    [InlineData("""{"Workspaces":{"bad":null},"Projects":{},"Overrides":{},"Environments":{}}""")]
+    public void Restart_with_a_corrupt_settings_file_refuses_work_and_keeps_the_file_until_it_is_repaired(string corrupt)
     {
         Directory.CreateDirectory(_root);
         using var factory = Factory();
@@ -449,7 +454,7 @@ public sealed class WorkspaceQuotaServiceTests : IDisposable
             .SetLimits(workspace.Id, null, new QuotaLimits(1000, null, null));
         var path = Path.Combine(_root, ".metadata", "workspace-quotas.json");
         var good = File.ReadAllText(path);
-        File.WriteAllText(path, "{broken");
+        File.WriteAllText(path, corrupt);
 
         var restarted = ActivatorUtilities.CreateInstance<WorkspaceQuotaService>(services);
 
@@ -465,7 +470,7 @@ public sealed class WorkspaceQuotaServiceTests : IDisposable
         Assert.All(board.Projects, scope => Assert.False(scope.CodingAllowed));
         // A write would replace the unknown limits with empty ones.
         Assert.Throws<InvalidOperationException>(() => restarted.SetEnvironment(project.Id, "website", false));
-        Assert.Equal("{broken", File.ReadAllText(path));
+        Assert.Equal(corrupt, File.ReadAllText(path));
 
         File.WriteAllText(path, good);
         Assert.True(restarted.Admit(project.Id).Allowed);
@@ -509,6 +514,42 @@ public sealed class WorkspaceQuotaServiceTests : IDisposable
         Assert.True(admission.Allowed);
         Assert.True(admission.MeterUnavailable);
         Assert.Contains("task-server-only-name", admission.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Failed_limit_write_does_not_change_admission_or_leak_into_the_next_save()
+    {
+        Directory.CreateDirectory(_root);
+        using var factory = Factory();
+        var services = factory.Services;
+        var workspace = services.GetRequiredService<WorkspaceRegistry>().EnsureDefaultWorkspace(_clock);
+        var quota = services.GetRequiredService<WorkspaceQuotaService>();
+        var path = Path.Combine(_root, ".metadata", "workspace-quotas.json");
+        Directory.CreateDirectory(path);
+
+        Assert.ThrowsAny<IOException>(() => quota.SetLimits(workspace.Id, null, new QuotaLimits(0, null, null)));
+        Directory.Delete(path);
+
+        Assert.False(quota.HasLimits());
+        Assert.Empty(Directory.EnumerateFiles(Path.GetDirectoryName(path)!, "workspace-quotas.json.*.tmp"));
+        quota.SetEnvironment("project", "website", true);
+        Assert.False(ActivatorUtilities.CreateInstance<WorkspaceQuotaService>(services).HasLimits());
+    }
+
+    [Fact]
+    public void Concurrent_edits_of_one_limit_leave_the_same_value_after_restart()
+    {
+        Directory.CreateDirectory(_root);
+        using var factory = Factory();
+        var services = factory.Services;
+        var workspace = services.GetRequiredService<WorkspaceRegistry>().EnsureDefaultWorkspace(_clock);
+        var quota = services.GetRequiredService<WorkspaceQuotaService>();
+        Parallel.ForEach(new[] { 10, 20 }, tokens =>
+            quota.SetLimits(workspace.Id, null, new QuotaLimits(tokens, null, null)));
+
+        var saved = quota.Limits(workspace.Id);
+        Assert.Contains(saved?.ModelTokensPerWeek, new long?[] { 10, 20 });
+        Assert.Equal(saved, ActivatorUtilities.CreateInstance<WorkspaceQuotaService>(services).Limits(workspace.Id));
     }
 
     [Fact]

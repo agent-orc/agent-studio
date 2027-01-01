@@ -7,7 +7,10 @@ namespace AgentStudio.Management;
 /// <param name="CloneCheckouts">Clone project checkouts from their recorded origin and fetch the Studio refs from their bundles.</param>
 /// <param name="EverySourceUnder">When set, a source without a destination goes to <c>&lt;this&gt;/&lt;source name&gt;</c> (restore drill).</param>
 public sealed record BackupRestorePlan(
-    IReadOnlyDictionary<string, string> Destinations, bool CloneCheckouts, string? EverySourceUnder = null);
+    IReadOnlyDictionary<string, string> Destinations, bool CloneCheckouts, string? EverySourceUnder = null)
+{
+    internal Action? InstallSecretKey { get; init; }
+}
 
 public sealed record BackupRestoreResult(
     BackupManifest Manifest,
@@ -140,6 +143,8 @@ public static class BackupRestore
             // archived bytes intact while checking their hashes.
             if (destinations.TryGetValue("workspace", out var workspace) && plan.EverySourceUnder is null)
                 RestoreSecurityNotice.MarkRestored(workspace, manifest.Id, manifest.CreatedAt);
+            // Keep the setup copy and rollback scope until the last required write succeeds.
+            plan.InstallSecretKey?.Invoke();
             return new BackupRestoreResult(manifest, contents, files, directories, cloned, skipped);
         }
         catch

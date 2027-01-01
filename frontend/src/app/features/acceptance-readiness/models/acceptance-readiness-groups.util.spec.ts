@@ -12,6 +12,16 @@ const items = new Map<string, AcceptanceReadinessItem>([
 ]);
 
 describe('groupByReadiness', () => {
+  it('keeps long titles and every card in a large lane, including unchecked cards', () => {
+    const lane = Array.from({ length: 10_000 }, (_, i) => reviewCard(String(i), { title: 'Review '.repeat(80) + i }));
+    const answers = new Map(lane.slice(1).map(card => [card.taskKey, readinessItem(card.id, 'ready')]));
+    const groups = groupByReadiness(lane, answers, 'all');
+    expect(groups.map(group => group.jobs.length)).toEqual([9999, 1]);
+    expect(groups[0].jobs.at(-1)?.title).toBe(lane.at(-1)?.title);
+    expect(groups[1].jobs[0]).toBe(lane[0]);
+    expect(groupByReadiness([], answers, 'all')).toEqual([]);
+  });
+
   it('groups in display order, keeps unchecked cards, and drops empty groups', () => {
     const groups = groupByReadiness(cards, items, 'all');
 

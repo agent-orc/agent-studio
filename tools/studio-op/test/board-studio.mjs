@@ -153,6 +153,8 @@ export async function boardStudio(t) {
       cards.set(key, card);
       // A timed-out POST: Studio created the card, but its answer never arrives.
       if (state.loseCreateAnswers > 0) { state.loseCreateAnswers--; return req.socket.destroy(); }
+      // A changed or incomplete answer: neither a key nor an id to read the card detail by.
+      if (state.createAnswer === 'malformed') return send(200, {});
       // A Studio before AGT-4742 answers { id, routing } without the key (AGT-4734).
       return send(200, state.createAnswer === 'keyed' ? { id: card.id, taskKey: key, routing: null } : { id: card.id, routing: null });
     }

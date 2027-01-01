@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using AgentStudio.Tasks;
 using AgentStudio.DecisionRecords;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Projects;
@@ -12,6 +14,16 @@ namespace AgentStudio.TeamMembers;
 
 public sealed record TeamMemberToolUseDigest(ToolUseWeeklyView Current, ToolUseWeeklyView Previous, bool ToolUseReadSupported)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ScopeKey { get; init; }
+
+    internal ToolUseFindingKey? KeyFor(string id)
+    {
+        if (Current.OpenFindings.FirstOrDefault(row => row.FindingId == id) is { } known)
+            return new(id, known.Class, known.Family, known.Metric);
+        return Current.FindingKeys.FirstOrDefault(key => key.FindingId == id);
+    }
+
     internal const string Source = "tool-use-digest";
 
     internal bool Includes(string runId, string fingerprint) =>
@@ -19,27 +31,40 @@ public sealed record TeamMemberToolUseDigest(ToolUseWeeklyView Current, ToolUseW
             .Any(group => group.Fingerprint == fingerprint && group.RunIds.Contains(runId, StringComparer.Ordinal));
 
     internal static TeamMemberGroundsSourceV1? SourceFor(ToolUseWeeklyView current, ToolUseWeeklyView previous,
-        bool supported, JsonSerializerOptions json)
+        bool supported, JsonSerializerOptions json, string? scopeKey = null)
     {
         // Trim equal ranks across windows and rankings. Keep totals, coverage and thresholds in both.
-        var digest = new TeamMemberToolUseDigest(current, previous, supported);
+        var digest = new TeamMemberToolUseDigest(current, previous, supported) { ScopeKey = scopeKey };
         while (true)
         {
             var source = new TeamMemberGroundsSourceV1(Source, Source, null, 100,
                 "Tool calls in the current and previous seven days", true) { ToolUseDigest = digest };
             if (JsonSerializer.SerializeToUtf8Bytes(source, json).Length <= ToolUseWeeklyFold.MaxViewBytes)
                 return source;
-            if (digest.Current.Ranks == 0 && digest.Previous.Ranks == 0) return null;
+            if (digest.Current.FindingKeys.Count > 4)
+            {
+                digest = digest with { Current = digest.Current.TrimFinding() };
+                continue;
+            }
+            if (digest.Current.Ranks == 0 && digest.Previous.Ranks == 0)
+            {
+                if (digest.Current.FindingKeys.Count == 0 && digest.Current.OpenFindings.Count == 0) return null;
+                digest = digest with { Current = digest.Current.TrimFinding() };
+                continue;
+            }
             var rank = Math.Max(digest.Current.Ranks, digest.Previous.Ranks) - 1;
-            digest = digest with { Current = current.TakeRanks(rank), Previous = previous.TakeRanks(rank) };
+            digest = digest with { Current = digest.Current.TakeRanks(rank), Previous = digest.Previous.TakeRanks(rank) };
         }
     }
 }
 
-internal sealed record TeamMemberToolUsePage(IReadOnlyList<ToolUseCallDetail> Calls, IReadOnlyList<double> History);
+internal sealed record TeamMemberToolUsePage(IReadOnlyList<ToolUseCallDetail> Calls, IReadOnlyList<ToolUseFinding> History);
 
 public sealed partial class TeamMemberOccurrenceService
 {
+    private readonly ToolUseFindingLedger? _toolUseLedger;
+    private readonly DeliveryClaimSweep? _deliveryClaims;
+    private const string FindingNotImproved = "tool-use.finding-not-improved";
     private readonly ToolUseDigestStore? _toolUseDigests;
     private readonly RunTimeRecorder? _runTimeRecorder;
 
@@ -67,7 +92,10 @@ public sealed partial class TeamMemberOccurrenceService
             return """
                 Inspect the weekly tool-use-digest. Write the tool-use section after security-posture as one report-line
                 titled tool-use. Describe coverage and gaps, top findings with measured costs, proposals and draft cards,
-                and what you deferred this week. Cite tool-use-digest for measured findings and the timeout-rerun
+                and what you deferred this week. Copy the matching findingId from current.findingKeys or
+                current.openFindings onto each measured finding and its proposal or draft card. Use the same ID
+                for a changed wrapper. Include re-measured findings with before, after and state in tool-use.
+                Cite tool-use-digest for measured findings and the timeout-rerun
                 fact when present for timeout reruns. If evidence is missing, state the gap. Give the line a stable
                 fingerprintKey of tool-use and score its impact, urgency and confidence from the evidence.
                 """ + "\n";
@@ -190,11 +218,74 @@ public sealed partial class TeamMemberOccurrenceService
         var previous = start.AddDays(-7);
         var scope = activation.Place is { Kind: TeamMemberPlaces.Project } place ? place.Id : receipt.WorkspaceId;
         var allowed = EvidenceProjects(receipt.WorkspaceId, activation);
+        var scopeKey = FindingScope(allowed);
+        var findings = ToolUseFindings(receipt, activation, allowed, scopeKey);
         var rows = ScopedDigests(previous, end, allowed);
         return TeamMemberToolUseDigest.SourceFor(
-            ToolUseWeeklyFold.Fold(scope, "current", start, end, rows.Where(d => d.StartedAt >= start).ToArray()),
+            ToolUseWeeklyFold.Fold(scope, "current", start, end, rows.Where(d => d.StartedAt >= start).ToArray(), findings),
             ToolUseWeeklyFold.Fold(scope, "previous", previous, start, rows.Where(d => d.StartedAt < start).ToArray()),
-            supported, json);
+            supported, json, scopeKey);
+    }
+
+    internal static string FindingScope(ProjectRecord[] projects) =>
+        string.Join(",", projects.Select(project => project.Id).Order(StringComparer.Ordinal));
+
+    private IReadOnlyList<ToolUseFindingSummary> ToolUseFindings(TeamMemberOccurrenceReceipt receipt,
+        TeamMemberActivationV1 activation, ProjectRecord[] projects, string scope)
+    {
+        if (_toolUseLedger is null) return [];
+        var workspace = receipt.WorkspaceId;
+        var weekly = TeamMemberSchedulingService.IsInvestigation(receipt);
+        if (_toolUseLedger.Read(workspace, scope).Count == 0) return [];
+        var cache = new Dictionary<(DateTime, DateTime), ToolUseDigest[]>();
+        var items = _items.List(workspace).Where(i => activation.OwnsRecord(i.TeamMemberId, i.InstanceId)).ToArray();
+        _toolUseLedger.Refresh(workspace, scope, items, IntegratedFix, weekly ? receipt.WindowEndUtc : null, Window);
+        return _toolUseLedger.Read(workspace, scope)
+            .Where(row => row.State != "closed")
+            .OrderByDescending(row => row.After?.Until ?? row.FirstSeen)
+            .SelectMany(row => row.WeeklySummaries())
+            .OrderByDescending(summary => summary.AlertPending).Take(32).ToArray();
+
+        ToolUseFix? IntegratedFix(string key)
+        {
+            if (_deliveryClaims is null || _cards.FindJob(key) is not { } card ||
+                !projects.Any(p => WatchPathComparison.PathsEqual(p.StorageLocation, card.WatchPath))) return null;
+            var claim = _deliveryClaims.Describe(card);
+            return claim is { Integrated: true, MergeCommit: { Length: > 0 } commit, MergedAtUtc: { } at }
+                ? new(commit, at) : null;
+        }
+
+        IReadOnlyList<ToolUseDigest> Window(DateTime since, DateTime until)
+        {
+            if (cache.TryGetValue((since, until), out var saved)) return saved;
+            // The baseline can predate digest collection. Backfill fills only missing or old attempts.
+            if (since < receipt.WindowEndUtc.AddDays(-7))
+            {
+                foreach (var project in projects)
+                    _runTimeRecorder?.Backfill(new WatchPathEntry { Name = project.DisplayName, Path = project.StorageLocation }, since, until);
+            }
+            return cache[(since, until)] = ScopedDigests(since, until, projects);
+        }
+    }
+
+    internal static TeamMemberItemDraftV1 WithMeasurements(TeamMemberItemDraftV1 draft, TeamMemberToolUseDigest digest)
+    {
+        var lines = digest.Current.OpenFindings.Where(row => row.After.HasValue)
+            .Select(row => FormattableString.Invariant($"{row.FindingId} {row.Before:P1} to {row.After:P1} ({row.State})"));
+        var figures = string.Join("\n", lines.Take(8));
+        if (figures.Length == 0) return draft;
+        var available = Math.Max(0, 1199 - figures.Length);
+        return draft with { Body = figures + "\n" + draft.Body[..Math.Min(draft.Body.Length, available)] };
+    }
+
+    internal static IEnumerable<TeamMemberItemDraftV1> ToolUseAlerts(TeamMemberToolUseDigest digest)
+    {
+        foreach (var row in digest.Current.OpenFindings.Where(f => f.State == "not-improved" && f.AlertPending))
+            yield return new TeamMemberItemDraftV1(TeamMemberItemKinds.Finding,
+                $"Tool-use fix missed its target for {row.Family}",
+                $"{row.FindingId} {row.Metric} changed from {row.Before:P1} to {row.After:P1}.",
+                null, [new(FindingNotImproved, true), new(TeamMemberToolUseDigest.Source, true)],
+                2, 3, 1, FindingNotImproved + ":" + row.FindingId, Area: ToolUseArea) { FindingId = row.FindingId };
     }
 
     private ToolUseDigest[] ScopedDigests(DateTime since, DateTime until, ProjectRecord[] projects) =>
@@ -233,8 +324,10 @@ public sealed partial class TeamMemberOccurrenceService
                 break;
             case { Kind: "finding", FindingId: { Length: > 0 and <= 128 } id, RunId: null, Fingerprint: null }
                 when id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.'):
-                // AGT-5772 supplies the metric ledger. Until then every finding has empty history.
-                page = new([], []);
+                var scope = FindingScope(EvidenceProjects(request.WorkspaceId, activation));
+                var entry = digest.ScopeKey == scope
+                    ? _toolUseLedger?.Read(request.WorkspaceId, scope).SingleOrDefault(row => row.FindingId == id) : null;
+                page = new([], entry is null ? [] : [entry]);
                 reference = "finding:" + id;
                 break;
             default:

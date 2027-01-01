@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.TaskServer.Contracts;
@@ -34,6 +35,7 @@ public sealed class TagRegistryService
     private static readonly AtomicJsonFileWriter Writer = new();
     private const string FileName = "tags.json";
     private const string DeletedSeedsFileName = "tags.deleted-seeds.json";
+    private const string PendingDeletionProperty = "PendingDeletion";
     /// <summary>AGT-5537: a Studio version with a card that has this tag waits for the Owner. Only a person sets it.</summary>
     public const string WaitForOwner = "wait-for-owner";
     private static readonly Regex IdPattern = new("^[a-z0-9-]{1,32}$", RegexOptions.Compiled);
@@ -119,7 +121,7 @@ public sealed class TagRegistryService
     private readonly object _lock = new();
     private List<TagRegistryEntry>? _cache;
     private HashSet<string>? _deletedSeedIds;
-    private readonly HashSet<string> _pendingSeedDeletions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, TagRegistryEntry> _pendingSeedDeletions = new(StringComparer.OrdinalIgnoreCase);
 
     public TagRegistryService(ILogger<TagRegistryService> logger, IConfiguration config)
     {
@@ -175,8 +177,8 @@ public sealed class TagRegistryService
                 Kind = TagKinds.Facet
             };
             _cache!.Add(entry);
-            var wasPending = _pendingSeedDeletions.Remove(resolvedId);
-            try { Persist(requireDurable, restoredId: resolvedId); }
+            _pendingSeedDeletions.Remove(resolvedId, out var pending);
+            try { Persist(requireDurable || pending != null, restoredId: resolvedId); }
             catch (DirectoryDurabilityException)
             {
                 ReloadAfterUncertainWrite();
@@ -185,7 +187,7 @@ public sealed class TagRegistryService
             catch
             {
                 _cache.Remove(entry);
-                if (wasPending) _pendingSeedDeletions.Add(resolvedId);
+                if (pending != null) _pendingSeedDeletions.Add(resolvedId, pending);
                 throw;
             }
             return Clone(entry);
@@ -213,7 +215,7 @@ public sealed class TagRegistryService
             if (IsSeedId(removed.Id))
             {
                 _deletedSeedIds.Add(removed.Id);
-                _pendingSeedDeletions.Add(removed.Id);
+                _pendingSeedDeletions.Add(removed.Id, removed);
             }
             _cache.RemoveAt(idx);
             try { Persist(requireDurable); }
@@ -276,11 +278,21 @@ public sealed class TagRegistryService
             try
             {
                 var json = File.ReadAllText(path);
-                var doc = JsonSerializer.Deserialize<List<TagRegistryEntry>>(json,
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                _cache = doc?.Where(t => !string.IsNullOrWhiteSpace(t.Id) && IdPattern.IsMatch(t.Id))
-                              .ToList()
-                          ?? Seed.Select(Clone).ToList();
+                var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                var doc = JsonSerializer.Deserialize<List<JsonElement>>(json);
+                _cache = doc == null ? Seed.Select(Clone).ToList() : [];
+                foreach (var row in doc ?? [])
+                {
+                    var tag = row.Deserialize<TagRegistryEntry>(options);
+                    if (tag == null || string.IsNullOrWhiteSpace(tag.Id) || !IdPattern.IsMatch(tag.Id)) continue;
+                    if (row.TryGetProperty(PendingDeletionProperty, out var pending)
+                        && pending.ValueKind == JsonValueKind.True && IsSeedId(tag.Id))
+                    {
+                        _deletedSeedIds.Add(tag.Id);
+                        _pendingSeedDeletions[tag.Id] = tag;
+                    }
+                    else _cache.Add(tag);
+                }
 
                 // Merge new seed defaults by id: existing rows are never
                 // overwritten (the user's label / colour / description for a
@@ -328,21 +340,24 @@ public sealed class TagRegistryService
     {
         var path = ResolveStorePath();
         if (path == null || _cache == null) return;
+        var hasPendingDeletions = _pendingSeedDeletions.Count > 0;
         try
         {
-            // A best-effort delete can leave the marker pending. Save it before
-            // any later write can publish the registry without the seed row.
-            if (_pendingSeedDeletions.Count > 0)
+            if (hasPendingDeletions) FlushPendingSeedDeletions(path, requireDurable);
+            // Keep the original label on disk, but hide the row across restarts
+            // until the deletion marker can take over.
+            var rows = _cache.Concat<object>(_pendingSeedDeletions.Values.Select(tag =>
             {
-                PersistDeletedSeedIds(path);
-                _pendingSeedDeletions.Clear();
-            }
-            Writer.WriteJson(path, _cache, new JsonSerializerOptions { WriteIndented = true });
+                var row = JsonSerializer.SerializeToNode(tag)!.AsObject();
+                row[PendingDeletionProperty] = true;
+                return row;
+            }));
+            Writer.WriteJson(path, rows, new JsonSerializerOptions { WriteIndented = true });
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to persist tag registry to {Path}", path);
-            if (requireDurable) throw;
+            if (requireDurable || hasPendingDeletions) throw;
             return;
         }
 
@@ -395,6 +410,19 @@ public sealed class TagRegistryService
         {
             _logger.LogWarning(ex, "Failed to read deleted seed tag registry at {Path}; deleted seed tags may be re-merged", tombstonePath);
             return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    private void FlushPendingSeedDeletions(string path, bool requireDurable)
+    {
+        try
+        {
+            PersistDeletedSeedIds(path);
+            _pendingSeedDeletions.Clear();
+        }
+        catch (Exception ex) when (!requireDurable && ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Saving pending seed deletions in the tag registry at {Path}", path);
         }
     }
 

@@ -8,9 +8,29 @@ namespace AgentRunner.Tests;
 public sealed class ReviewAspectInputBudgetTests
 {
     [Fact]
+    public async Task Tight_budget_shortens_long_excerpts_and_keeps_later_short_citations_in_order()
+    {
+        var claims = Enumerable.Range(1, 4).Select(index => new ReviewFindingClaim(
+            "src/Parser.cs Read", "Keep rows", "Skipped row", $"src/Parser.cs:{index}")
+            { Id = "rfi_" + index.ToString("x64") }).ToArray();
+        var source = string.Join('\n', new string('a', 500), "short", new string('b', 500), "last");
+        const int limit = 2380;
+        var material = await ReviewFindingMaterial.BuildAsync(claims, (_, _) => Task.FromResult<string?>(source), default, limit);
+
+        Assert.Contains("1: aaa", material[0].Text);
+        Assert.Contains("...", material[0].Text);
+        Assert.Contains("2: short", material[1].Text);
+        Assert.Equal("Input limit", material[2].Reason);
+        Assert.Contains("4: last", material[3].Text);
+        var prompt = ReviewFindingMaterial.Prompt(material);
+        Assert.Contains(claims[2].Id + " src/Parser.cs Read [excerpt omitted", prompt);
+        Assert.True(prompt.Length <= limit);
+    }
+
+    [Fact]
     public async Task Earlier_locations_have_a_bounded_share_and_keep_every_omission_visible()
     {
-        var claims = Enumerable.Range(1, 220).Select(index => new ReviewFindingClaim(
+        var claims = Enumerable.Range(1, 300).Select(index => new ReviewFindingClaim(
             "src/Parser.cs Read", "Keep rows", "Skipped row", "src/Parser.cs:20")
             { Id = "rfi_" + index.ToString("x64") }).ToArray();
         var source = string.Join('\n', Enumerable.Repeat(new string('x', 240), 40));
@@ -19,7 +39,9 @@ public sealed class ReviewAspectInputBudgetTests
         Assert.True(section.Length <= ReviewAspectInputBudget.MaximumRecheckCharacters);
         var input = ReviewAspectInputBudget.Compose("Quality", new string('d', 800_000), "", "", 0, "", section);
         Assert.True(input.Prompt.Length <= ReviewAspectInputBudget.MaximumCharacters);
-        Assert.All(all, item => Assert.Contains(item.Claim.Id + " src/Parser.cs Read [excerpt omitted", input.Prompt));
+        Assert.Contains("20: xxx", all[0].Text);
+        Assert.Equal("Input limit", all[^1].Reason);
+        Assert.All(all, item => Assert.Contains(item.Text, input.Prompt));
         var reduced = await ReviewFindingMaterial.BuildAsync(claims[..50], (_, _) => Task.FromResult<string?>(source), default);
         Assert.All(reduced, item => Assert.Contains("20: xxx", item.Text));
         Assert.True(ReviewFindingMaterial.Prompt(reduced).Length <= ReviewAspectInputBudget.MaximumRecheckCharacters);
