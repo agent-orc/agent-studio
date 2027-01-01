@@ -1632,6 +1632,10 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   historical entry from integration completeness while preserving its audit
   chain. If this attribution write fails, the integration merge is rolled back
   before any push is released.
+  `supersededBySha` alone names the integration of the same delivery: the
+  reviewed result stays the current delivery, and it is integrated when the
+  replacement is on the integration branch. A resolved `supersededByAttempt`
+  names a later delivery, and then the earlier result proves nothing.
 - Startup runs the one-time `superseded-commits-v1` healing sweep over delivered
   and archived cards. It marks only a missing runner salvage fence with a later
   integrated commit from a proven different generation, at least 90 percent
@@ -1709,7 +1713,12 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   the delivery integrated. An explicit operator override remains accepted for
   its recorded delivery; advancing the target branch does not reopen it.
   The reconciler blocks the entire Delivered reopen batch and logs one warning
-  summary when more than 20 cards would leave Delivered in a pass. Archive checks
+  summary when more than 20 cards would leave Delivered in a pass. Human Review
+  has a matching limit for cards whose records say that the same delivery was
+  integrated: when more than three of them would return to Auto Review as
+  `delivery-verdict-stale` in one pass, none of them moves and one
+  `delivery-chain-stale-verdict-return-limit` warning names the count and the
+  card keys. Cards without such a record return as before. Archive checks
   the same integration truth centrally for
   single moves, drag, batch moves, and management sweeps. An owner can override
   one card through the move API with a written reason; the audit and timeline
