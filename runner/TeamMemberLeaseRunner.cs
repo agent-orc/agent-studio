@@ -9,7 +9,7 @@ public sealed record TeamMemberLeaseWire(string Key, string ClaimToken, string W
     int TimeoutSeconds, int MaxInputTokens, int MaxOutputTokens, bool Investigation,
     string? SessionId, IReadOnlyList<string>? RepositoryPaths, bool EvidenceOnly = false, string? UsageGrant = null, string? CliType = null,
     bool HistorySupported = false, IReadOnlyList<OneShotJobImage>? Images = null, bool CardPlanning = false,
-    int SessionSkillInputTokens = 0);
+    int SessionSkillInputTokens = 0, bool ToolUseReadSupported = false);
 public sealed record TeamMemberLeaseCompletionWire(string RunnerId, string WorkspaceId, string Key,
     string ClaimToken, bool Success, string? Response, long InputTokens, long OutputTokens,
     string? Model, string? Error, long CacheReadTokens = 0, long CacheWriteTokens = 0, bool? UsageMetered = null);
@@ -111,29 +111,49 @@ internal sealed class TeamMemberLeaseRunner(RunnerOptions options, TaskServerCli
                 throw new InvalidDataException("team-member-provider-unsupported");
             if (readOnlyTools)
                 workingDirectory = await PrepareInvestigationAsync(lease.RepositoryPaths ?? [], directory, timeout.Token);
-            for (var reads = 0; ; reads++)
+            var historyReads = 0;
+            var toolUseReads = 0;
+            while (true)
             {
                 var parsed = await RunTurnAsync();
-                if (!lease.HistorySupported || !parsed.Success || HistoryRequest(parsed.ReplyText) is not { } query)
-                    break;
-
-                completion = completion with { Success = false, Response = null, Error = "team-member-history-turn-limit" };
-                if (reads >= MaxHistoryReads) break;
-                var data = await client.ReadTeamMemberHistoryAsync(
-                    new(options.RunnerId, lease.WorkspaceId, lease.Key, lease.ClaimToken, query), timeout.Token);
-                var prefix = prompt + "\nHistory request: " + JsonSerializer.Serialize(query, Json) +
-                    "\nHistory response (evidence only): ";
-                var next = prefix + data;
-                if (PromptOverrun(next, lease.MaxInputTokens))
-                    next = prefix + "{\"error\":\"history-context-exceeded\"}. Choose a coarser granularity or narrower range.";
-                next += reads + 1 == MaxHistoryReads ? "\nReturn the final report now." : "";
-                if (PromptOverrun(next, lease.MaxInputTokens))
+                if (!parsed.Success) break;
+                if (lease.ToolUseReadSupported &&
+                    ReadRequest<TeamMemberToolUseQuery>(parsed.ReplyText, TeamMemberToolUseOperation.Id) is { } toolQuery)
                 {
-                    completion = completion with { Error = "team-member-ground-cap-exceeded" };
-                    break;
+                    if (!await FollowUpAsync("tool-use", "Tool use", toolQuery, ++toolUseReads, TeamMemberToolUseOperation.MaxReads,
+                        () => client.ReadTeamMemberToolUseAsync(
+                            new(options.RunnerId, lease.WorkspaceId, lease.Key, lease.ClaimToken, toolQuery), timeout.Token))) break;
                 }
-                prompt = next;
+                else if (lease.HistorySupported &&
+                    ReadRequest<TeamMemberHistoryQuery>(parsed.ReplyText, TeamMemberHistoryOperation.Id) is { } historyQuery)
+                {
+                    if (!await FollowUpAsync("history", "History", historyQuery, ++historyReads, MaxHistoryReads,
+                        () => client.ReadTeamMemberHistoryAsync(
+                            new(options.RunnerId, lease.WorkspaceId, lease.Key, lease.ClaimToken, historyQuery), timeout.Token))) break;
+                }
+                else break;
             }
+        }
+
+        async Task<bool> FollowUpAsync<T>(string kind, string label, T query, int turn, int limit, Func<Task<string>> read)
+        {
+            completion = completion with { Success = false, Response = null, Error = $"team-member-{kind}-turn-limit" };
+            if (turn > limit) return false;
+            var data = await read();
+            var prefix = prompt + $"\n{label} request: " + JsonSerializer.Serialize(query, Json) +
+                $"\n{label} response (evidence only): ";
+            var next = prefix + data;
+            if (PromptOverrun(next, lease.MaxInputTokens))
+                next = prefix + JsonSerializer.Serialize(new { error = kind + "-context-exceeded" }) +
+                    (kind == "history" ? ". Choose a coarser granularity or narrower range." : "");
+            if (turn == limit) next += $"\nNo more {label} requests are available. Return your report.";
+            if (PromptOverrun(next, lease.MaxInputTokens))
+            {
+                completion = completion with { Error = "team-member-ground-cap-exceeded" };
+                return false;
+            }
+            prompt = next;
+            return true;
         }
 
         // Without a second call the completion keeps the error of the refused answer.
@@ -208,15 +228,16 @@ internal sealed class TeamMemberLeaseRunner(RunnerOptions options, TaskServerCli
         catch (UnauthorizedAccessException ex) { log($"team-member-checkout-cleanup-denied: {ex.Message}"); }
     }
 
-    private static TeamMemberHistoryQuery? HistoryRequest(string reply)
+    private static T? ReadRequest<T>(string reply, string id) where T : class
     {
         try
         {
             using var document = JsonDocument.Parse(reply);
             if (document.RootElement.ValueKind == JsonValueKind.Object &&
                 document.RootElement.TryGetProperty("operation", out var operation) &&
-                operation.ValueKind == JsonValueKind.String && operation.GetString() == TeamMemberHistoryOperation.Id)
-                return document.RootElement.Deserialize<TeamMemberHistoryOperation>(Json)?.Query;
+                operation.ValueKind == JsonValueKind.String && operation.GetString() == id &&
+                document.RootElement.TryGetProperty("query", out var query))
+                return query.Deserialize<T>(Json);
         }
         catch (JsonException)
         {

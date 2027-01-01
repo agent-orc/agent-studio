@@ -7,6 +7,7 @@ using System.Text.Json.Serialization;
 using AgentStudio.Bus;
 using AgentStudio.Cli;
 using AgentStudio.Registry;
+using AgentStudio.Projects;
 using AgentStudio.Shared;
 using AgentStudio.Security;
 using AgentStudio.Management;
@@ -27,6 +28,8 @@ public sealed record TeamMemberGroundsSourceV1(string Ref, string Kind, string? 
     public string? Area { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DocumentPath { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TeamMemberToolUseDigest? ToolUseDigest { get; init; }
 }
 public sealed record TeamMemberGroundDecisionV1(string Id, string Kind, string Title, string State,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null)
@@ -156,10 +159,12 @@ public sealed record TeamMemberLeaseV1(string Key, string ClaimToken, string Wor
     string? DescriptorRevision = null, string? Project = null, string? ModelMode = null, string? Host = null, string? CliType = null, bool HistorySupported = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<OneShotJobImage>? Images = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CardPlanning = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int SessionSkillInputTokens = 0);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int SessionSkillInputTokens = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ToolUseReadSupported = false);
 public sealed record TeamMemberLeaseClaimRequest(string RunnerId, string? InstanceId = null,
     bool FleetDiagnosisSupported = false, bool RoutedProviderSupported = false, bool SlotAvailable = false,
-    bool HistorySupported = false, bool DesignWalkSupported = false, bool CardPlanningSupported = false);
+    bool HistorySupported = false, bool DesignWalkSupported = false, bool CardPlanningSupported = false,
+    bool ToolUseReadSupported = false);
 public sealed record TeamMemberLeaseCompletion(string RunnerId, string WorkspaceId, string Key,
     string ClaimToken, bool Success, string? Response, long InputTokens, long OutputTokens,
     string? Model, string? Error = null, long CacheReadTokens = 0,
@@ -390,10 +395,12 @@ public sealed partial class TeamMemberOccurrenceService
         WorkspaceSettingsService? workspaceSettings = null, TeamMemberCardPlanning? planning = null,
         QuotaStewardRounds? steward = null, WorkspaceSkillStore? workspaceSkills = null,
         ImprovementMissedFaultService? missedFaults = null, ImprovementEffectService? improvements = null,
-        IRoundSessions? rounds = null)
+        IRoundSessions? rounds = null, ToolUseDigestStore? toolUseDigests = null, RunTimeRecorder? runTimeRecorder = null)
     {
         _missedFaults = missedFaults;
         _rounds = rounds;
+        _toolUseDigests = toolUseDigests;
+        _runTimeRecorder = runTimeRecorder;
         _improvements = improvements;
         _workspaceSkills = workspaceSkills;
         _versions = versions;
@@ -607,7 +614,8 @@ public sealed partial class TeamMemberOccurrenceService
                 var scopedNames = scopedProjects.SelectMany(p => new[] { p.Id, p.DisplayName })
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var input = _scheduling.WithUnreadEvents(receipt, scopedNames);
-                var grounds = BuildGrounds(input, activation, now, request.HistorySupported && !hiringShadow);
+                var grounds = BuildGrounds(input, activation, now, request.HistorySupported && !hiringShadow,
+                    request.ToolUseReadSupported);
                 if (GoalOccurrence.IsGoal(receipt.WakeCause) && grounds.GoalOccurrence is null)
                 {
                     Skip(receipt, _goals?.OccurrenceSkip(receipt, activation) ?? TeamMemberClaimSkip.GoalNotOpen);
@@ -854,7 +862,7 @@ public sealed partial class TeamMemberOccurrenceService
                 DescriptorRevision: Grounds.DescriptorRevision, ModelMode: shadow ? "shadow" : "live",
                 Host: host, CliType: cliType, HistorySupported: Grounds.HistoryFrom is not null,
                 Project: goal?.Project ?? Grounds.Round?.Project ?? Grounds.CardPlanning?.Project, CardPlanning: Grounds.CardPlanning is not null,
-                SessionSkillInputTokens: SessionSkillInputTokens);
+                SessionSkillInputTokens: SessionSkillInputTokens, ToolUseReadSupported: OffersToolUseRead(Grounds));
         }
     }
 
@@ -931,9 +939,10 @@ public sealed partial class TeamMemberOccurrenceService
             ? TeamMemberLeaseProtocol.SessionMaxOutputTokens : TeamMemberLeaseProtocol.CardPlanningMaxOutputTokens;
         while (true)
         {
-            var fullPrompt = prompt + PromptGrounds(grounds);
+            var instructions = OffersToolUseRead(grounds) ? prompt + ToolUsePrompt + "\n" : prompt;
+            var fullPrompt = instructions + PromptGrounds(grounds);
             if (TeamMemberLeaseProtocol.EstimateInputTokens(fullPrompt) <= inputLimit)
-                return new(grounds, prompt, fullPrompt, inputLimit, outputLimit, skillTokens);
+                return new(grounds, instructions, fullPrompt, inputLimit, outputLimit, skillTokens);
             if (grounds.Sources.Count == 0) return null;
 
             // Sources are ranked by focus. Keep attached deploy files in step with their references.
@@ -1650,7 +1659,7 @@ public sealed partial class TeamMemberOccurrenceService
         "In an answered decision request chosenOption is the option the Owner chose.\n";
 
     internal TeamMemberGroundsV1 BuildGrounds(TeamMemberOccurrenceReceipt receipt, TeamMemberActivationV1 activation, DateTime now,
-        bool historySupported = false)
+        bool historySupported = false, bool toolUseReadSupported = false)
     {
         if (GoalOccurrence.IsGoal(receipt.WakeCause))
             return new TeamMemberGroundsV1(1, receipt.Key, receipt.TeamMemberId, receipt.RoleId, receipt.WorkspaceId,
@@ -1666,7 +1675,7 @@ public sealed partial class TeamMemberOccurrenceService
                 ActivationRevision = activation.ActivationRevision,
                 Round = _rounds?.Ground(receipt, activation),
             };
-        var grounds = BuildBaseGrounds(receipt, activation, now, historySupported);
+        var grounds = BuildBaseGrounds(receipt, activation, now, historySupported, toolUseReadSupported);
         return TeamMemberActivationStore.IsHiringShadow(activation) ? grounds : grounds with
         {
             CardPlanning = _planning?.Grounds(activation),
@@ -1675,7 +1684,7 @@ public sealed partial class TeamMemberOccurrenceService
     }
 
     private TeamMemberGroundsV1 BuildBaseGrounds(TeamMemberOccurrenceReceipt receipt, TeamMemberActivationV1 activation, DateTime now,
-        bool historySupported)
+        bool historySupported, bool toolUseReadSupported)
     {
         var items = _items.List(receipt.WorkspaceId);
         var allowed = _projects.List().Where(p => p.WorkspaceId == receipt.WorkspaceId && !p.Archived
@@ -1954,6 +1963,13 @@ public sealed partial class TeamMemberOccurrenceService
                     items, DateOnly.FromDateTime(now), StrictJson, omittedImprovements),
                 .. ImprovementScoutLessons.Sources(activation, improvementProjects, now, StrictJson, omittedImprovements),
             ]);
+        }
+        if (HoldsToolUseRead(activation) &&
+            _security.HasLiveTeamMemberGrant(receipt.WorkspaceId, activation.InstanceId ?? activation.TeamMemberId) &&
+            ToolUseSource(receipt, activation, toolUseReadSupported, StrictJson) is { } digest)
+        {
+            sources.Insert(0, digest);
+            sourceByteLimit -= JsonSerializer.SerializeToUtf8Bytes(digest, StrictJson).Length + 1;
         }
         var (decisionHistory, decisionBytes) = TeamMemberGroundsPolicy.DecisionGrounds(decisions, sourceByteLimit, StrictJson, omissions);
         var (pickedNotes, noteBytes) = TeamMemberGroundsPolicy.NoteGrounds(availableNotes, activation.Scope.Areas,

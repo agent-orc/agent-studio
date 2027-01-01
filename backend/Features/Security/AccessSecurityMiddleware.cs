@@ -1632,7 +1632,10 @@ public sealed class AccessSecurityMiddleware
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/orchestrator-decisions/complete", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/team-members/claim", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/model-calls/invocations", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
-        if (HttpMethods.IsPost(method) && path.Equals(AgentStudio.TaskServer.Contracts.TeamMemberHistoryOperation.RunnerPath, StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
+        if (HttpMethods.IsPost(method) &&
+            (path.Equals(AgentStudio.TaskServer.Contracts.TeamMemberHistoryOperation.RunnerPath, StringComparison.OrdinalIgnoreCase) ||
+             path.Equals(AgentStudio.TaskServer.Contracts.TeamMemberToolUseOperation.RunnerPath, StringComparison.OrdinalIgnoreCase)))
+            return RunnerScopes.Claim;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/team-members/complete", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/logs", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Logs;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/events", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;

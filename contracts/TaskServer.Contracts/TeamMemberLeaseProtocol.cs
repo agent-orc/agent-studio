@@ -42,3 +42,15 @@ public sealed record TeamMemberHistoryOperation(string Operation, TeamMemberHist
     public const string Id = "history.read";
     public const string RunnerPath = "/api/runner/team-members/history";
 }
+
+public sealed record TeamMemberToolUseQuery(string Kind, string? RunId = null, string? Fingerprint = null, string? FindingId = null);
+
+public sealed record TeamMemberLeaseToolUseRequest(string RunnerId, string WorkspaceId, string Key,
+    string ClaimToken, TeamMemberToolUseQuery Query);
+
+public sealed record TeamMemberToolUseOperation(string Operation, TeamMemberToolUseQuery Query)
+{
+    public const string Id = "tool-use.read";
+    public const string RunnerPath = "/api/runner/team-members/tool-use";
+    public const int MaxReads = 2;
+}

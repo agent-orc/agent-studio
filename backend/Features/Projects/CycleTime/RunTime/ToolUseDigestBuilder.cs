@@ -60,11 +60,12 @@ public static partial class ToolUseDigestBuilder
 
     private sealed record Poll(FrameTime At, string? SessionId, PollingKind Kind);
 
-    public static ToolUseDigest Build(
-        CodingAttemptFacts facts,
-        IEnumerable<(DateTime Timestamp, string Stream, string Text)> lines,
-        Func<string, string> redact,
-        DateTime computedAt)
+    private sealed record ParsedAttempt(List<Call> Ordered, DateTime AttemptEnd,
+        List<(DateTime Start, DateTime? End)> Segments, string? Cli, int FramesSkipped,
+        StatusCommandSummary? StatusCommands, IReadOnlyList<ToolUsePolling> Polling, int RedactionsApplied);
+
+    private static ParsedAttempt Parse(CodingAttemptFacts facts,
+        IEnumerable<(DateTime Timestamp, string Stream, string Text)> lines, Func<string, string> redact)
     {
         var segments = new List<(DateTime Start, DateTime? End)>();
         var calls = new Dictionary<string, Call>(StringComparer.Ordinal);
@@ -132,6 +133,32 @@ public static partial class ToolUseDigestBuilder
         // A sparse completion can supply the last missing field of an earlier call.
         var ordered = calls.Values.OrderBy(c => c.First).ToList();
         var (polling, redactionsApplied) = EvaluateCalls(ordered, killedByRunner, redact);
+        return new(ordered, attemptEnd, segments, cli, framesSkipped, statusCommands, polling, redactionsApplied);
+    }
+
+    /// <summary>Project metadata in memory only. Neither arguments nor output cross this boundary.</summary>
+    internal static IReadOnlyList<ToolUseCallDetail> Sequence(CodingAttemptFacts facts,
+        IEnumerable<(DateTime Timestamp, string Stream, string Text)> lines, Func<string, string> redact, string fingerprint)
+    {
+        var calls = Parse(facts, lines, redact).Ordered;
+        var match = calls.FindIndex(call => call.Fingerprint == fingerprint);
+        if (match < 0) return [];
+        const int count = 10;
+        var start = Math.Clamp(match - count / 2, 0, Math.Max(0, calls.Count - count));
+        return calls.Skip(start).Take(count).Select(call => new ToolUseCallDetail(
+            call.Fingerprint, call.Class, call.ExitCode,
+            call.End is { } end ? Math.Max(0, (end - call.Start).TotalMilliseconds) : null,
+            call.OutputBytes)).ToArray();
+    }
+
+    public static ToolUseDigest Build(
+        CodingAttemptFacts facts,
+        IEnumerable<(DateTime Timestamp, string Stream, string Text)> lines,
+        Func<string, string> redact,
+        DateTime computedAt)
+    {
+        var (ordered, attemptEnd, segments, cli, framesSkipped, statusCommands, polling, redactionsApplied) =
+            Parse(facts, lines, redact);
         var windows = segments.Select(s => (s.Start, End: s.End ?? attemptEnd)).Where(s => s.End > s.Start).ToList();
         var checks = ordered.Where(c => c.IsCheck).Select(c => new RunTimeSpan(c.Start, c.End ?? attemptEnd, c.Class));
         var checkSeconds = RunTimeIntervals.UnionSeconds(RunTimeIntervals.Clip(checks, windows).Select(s => (s.Start, s.End)));
