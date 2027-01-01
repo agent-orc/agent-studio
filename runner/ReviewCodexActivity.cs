@@ -8,30 +8,40 @@ internal sealed class ReviewCodexActivity(string workerDirectory, Action<string>
     private const string FileName = "review-codex-steps";
     private readonly object _gate = new();
     private int _steps;
+    private int _waiting;
 
     // A replacement worker starts with no processes from the previous execution.
-    internal void Start() => Publish(0);
+    internal void Start() => Publish(0, 0);
 
-    internal IDisposable Enter()
+    internal Step Enter()
     {
-        Publish(1);
+        Publish(1, 1);
         return new Step(this);
     }
 
-    private sealed class Step(ReviewCodexActivity activity) : IDisposable
+    internal sealed class Step(ReviewCodexActivity activity) : IDisposable
     {
-        public void Dispose() => activity.Publish(-1);
+        private bool _waiting = true;
+
+        internal void Admitted()
+        {
+            _waiting = false;
+            activity.Publish(0, -1);
+        }
+
+        public void Dispose() => activity.Publish(-1, _waiting ? -1 : 0);
     }
 
-    private void Publish(int change)
+    private void Publish(int change, int waitingChange)
     {
         lock (_gate)
         {
             _steps += change;
+            _waiting += waitingChange;
             var path = Path.Combine(workerDirectory, FileName);
             try
             {
-                File.WriteAllText(path + ".tmp", _steps.ToString(CultureInfo.InvariantCulture));
+                File.WriteAllText(path + ".tmp", FormattableString.Invariant($"{_steps} {_waiting}"));
                 File.Move(path + ".tmp", path, overwrite: true);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -46,16 +56,22 @@ internal sealed class ReviewCodexActivity(string workerDirectory, Action<string>
         }
     }
 
-    internal static int? Read(string workerDirectory)
+    internal static (int? Steps, int? Waiting) Read(string workerDirectory)
     {
         try
         {
-            var value = File.ReadAllText(Path.Combine(workerDirectory, FileName));
-            return int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var count) ? count : null;
+            var fields = File.ReadAllText(Path.Combine(workerDirectory, FileName)).Split(' ');
+            if (!int.TryParse(fields[0], NumberStyles.None, CultureInfo.InvariantCulture, out var count))
+                return default;
+            // A reattached worker from before the split only wrote the total.
+            if (fields.Length == 1) return (count, null);
+            return fields.Length == 2
+                && int.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out var waiting)
+                && waiting <= count ? (count, waiting) : default;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return null;
+            return default;
         }
     }
 }

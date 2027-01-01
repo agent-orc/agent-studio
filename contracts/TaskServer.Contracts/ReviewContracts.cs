@@ -571,7 +571,13 @@ public sealed record ReviewLeaseRenewRequest(
     int RequestedTtlSeconds = 120,
     long AuthorityEpoch = 0,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    int? CodexSteps = null);
+    int? CodexSteps = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    int? CodexWaitingSteps = null)
+{
+    public bool HasValidCodexCounts() => CodexSteps is not < 0
+        && (CodexWaitingSteps is null || CodexWaitingSteps >= 0 && CodexWaitingSteps <= CodexSteps);
+}
 
 /// <summary>
 /// Takeover of one specific ReviewAttempt by the executor that still owns its
