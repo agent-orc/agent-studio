@@ -149,7 +149,7 @@ describe('ProjectSettingsPanelComponent (smoke)', () => {
     expect(fixture.componentInstance.wikiSourceSaving()).toBe(false);
   });
 
-  it('shows the confirmed Wiki branch after returning before the save finishes', async () => {
+  it.each(['before', 'after'])('shows the confirmed Wiki branch when the return registry arrives %s the save', async order => {
     const { fixture, http, select, readRegistry } = await openSettings('settings/general');
     const panel = fixture.componentInstance;
     readRegistry();
@@ -159,10 +159,16 @@ describe('ProjectSettingsPanelComponent (smoke)', () => {
     readRegistry();
     expect(panel.wikiSourceSaving()).toBe(false);
     select('Library');
-    readRegistry();
-    expect.soft(panel.wikiSourceSaving()).toBe(true);
+    if (order === 'before') {
+      readRegistry();
+      expect(panel.wikiSourceSaving()).toBe(true);
+    }
     expect(panel.wikiSourceBranch()).toBe('');
     write.flush({ wikiSourceBranch: 'origin/release' });
+    if (order === 'after') {
+      expect(panel.projectId()).toBeNull();
+      readRegistry();
+    }
     fixture.detectChanges();
     const picker = fixture.nativeElement.querySelector('#project-settings-wiki-source-select') as HTMLSelectElement;
     expect(picker.value).toBe('origin/release');

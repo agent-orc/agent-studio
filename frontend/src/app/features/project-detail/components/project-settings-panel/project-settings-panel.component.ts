@@ -24,10 +24,7 @@ import { WorkspaceOverlaysService } from '../../../../core/workspace/workspace-o
 import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { CLI_TYPES, type CliType } from '../../../../models/task.model';
 import { cliTypeLabel } from '../../../../services/format.util';
-import {
-  WorkspaceOrchestratorSettingsService,
-  type WorkspaceOrchestratorSettings,
-} from '../../../../services/workspace-orchestrator-settings.service';
+import { WorkspaceOrchestratorSettingsService, type WorkspaceOrchestratorSettings } from '../../../../services/workspace-orchestrator-settings.service';
 import { ExecutionAssignmentCardComponent } from '../execution-assignment-card/execution-assignment-card';
 import { ParallelExecutionCardComponent } from '../parallel-execution-card/parallel-execution-card';
 import { BriefCheckSettingsCardComponent } from '../brief-check-settings-card/brief-check-settings-card';
@@ -59,6 +56,7 @@ interface CapSummaryRow {
   label: string;
   windows: { windowLabel: string; capPct: number }[];
 }
+interface PendingWikiSave { id: string; confirmedBranch?: string }
 interface ProjectSummaryLite {
   id: string;
   displayName: string;
@@ -209,8 +207,8 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges, OnDestr
   private readonly workspaceOrchestrator = inject(WorkspaceOrchestratorSettingsService);
   readonly projectId = this.projectValue<string | null>(null);
   readonly wikiSourceBranch = this.projectValue('');
-  private readonly pendingWikiSaves = signal<readonly string[]>([]);
-  readonly wikiSourceSaving = computed(() => this.pendingWikiSaves().some(id => id === this.projectId()));
+  private readonly pendingWikiSaves = signal<readonly PendingWikiSave[]>([]);
+  readonly wikiSourceSaving = computed(() => this.pendingWikiSaves().some(save => save.id === this.projectId()));
   readonly wikiSourceError = this.projectValue<string | null>(null);
   private readonly wikiBranches = this.projectValue<readonly string[]>([]);
   /** The branches of the repository, and the saved one also when it is gone. */
@@ -325,8 +323,9 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges, OnDestr
       error: () => { /* Do not infer an empty gate when project discovery failed. */ },
     }));
   }
-
   private loadWorkspaceOrchestratorSettings(): void {
+    // A save can finish before this read identifies the returning project.
+    const overlappingSaves = this.pendingWikiSaves();
     this.projectScope.add(this.http.get<WorkspaceListItemLite[]>('/api/v1/workspaces?includeArchived=true')
       .subscribe({
         next: (workspaces) => {
@@ -338,7 +337,8 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges, OnDestr
           this.projectId.set(project.id);
           this.repositoryUrl.set(project.repositoryUrl ?? null);
           this.shortCode.set(project.shortCode ?? '');
-          this.wikiSourceBranch.set(project.wikiSourceBranch ?? '');
+          const save = overlappingSaves.find(pending => pending.id === project.id);
+          this.wikiSourceBranch.set(save?.confirmedBranch ?? project.wikiSourceBranch ?? '');
           this.workspaceId.set(owner.id);
           this.workspaceName.set(owner.displayName);
           this.projectScope.add(this.workspaceOrchestrator.get(owner.id).subscribe({
@@ -349,7 +349,6 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges, OnDestr
         error: () => { /* no workspace context; card stays hidden */ },
       }));
   }
-
   private loadWikiBranches(project: string): void {
     this.projectScope.add(this.http.get<{ branches?: { name: string; upstream?: string | null }[] }>(
       `/api/git/inventory?project=${encodeURIComponent(project)}&view=branches`,
@@ -363,17 +362,19 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges, OnDestr
     if (!id || this.wikiSourceSaving()) return;
     const name = this.projectName();
     const isCurrent = () => !this.projectScope.closed && this.projectId() === id;
-    const finish = () => this.pendingWikiSaves.update(ids => ids.filter(pending => pending !== id));
+    const save: PendingWikiSave = { id };
+    const finish = () => this.pendingWikiSaves.update(saves => saves.filter(pending => pending !== save));
     const selected = branch.trim();
-    this.pendingWikiSaves.update(ids => [...ids, id]);
+    this.pendingWikiSaves.update(saves => [...saves, save]);
     this.wikiSourceError.set(null);
     this.http.put<{ wikiSourceBranch?: string | null }>(`/api/projects/${encodeURIComponent(id)}`, {
       wikiSourceBranch: selected || undefined,
       clearWikiSourceBranch: selected.length === 0,
     }).pipe(finalize(finish)).subscribe({
       next: project => {
+        save.confirmedBranch = project.wikiSourceBranch ?? '';
         if (!isCurrent()) return;
-        this.wikiSourceBranch.set(project.wikiSourceBranch ?? '');
+        this.wikiSourceBranch.set(save.confirmedBranch);
         this.notifySaved('Wiki source saved.');
       },
       error: err => {
@@ -383,7 +384,6 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges, OnDestr
       },
     });
   }
-
   quotaWaitOverride(): 'inherit' | 'enabled' | 'disabled' {
     const value = this.projectQuotaWait()?.projectEnabled;
     return value === null || value === undefined ? 'inherit' : value ? 'enabled' : 'disabled';
