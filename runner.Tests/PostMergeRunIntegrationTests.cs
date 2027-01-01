@@ -88,6 +88,81 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             File.WriteAllText(path, JsonSerializer.Serialize(receipt, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
     }
 
+    [Fact]
+    public async Task Completed_timeout_releases_its_temp_and_preserves_its_verdict()
+    {
+        var fixture = DurableFixture();
+        using var http = fixture.Http;
+        var workspace = Path.Combine(_root, "durable", ".post-merge-work", fixture.Journal.Owner);
+        var root = ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-");
+        var directory = Path.Combine(root, "t0");
+        var worker = DurableWorker(http, [], afterCheckpoint: _ => throw new InjectedRestart(),
+            executor: (_, _) =>
+            {
+                File.WriteAllText(Path.Combine(directory, "test-output"), "residue");
+                return Task.FromResult((124, true, "deadline reached"));
+            });
+
+        try
+        {
+            await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+            var saved = worker.ReadJournal().Commands[0]!;
+            Assert.True(saved.TimedOut);
+            Assert.Equal(124, saved.ExitCode);
+            Assert.Equal("deadline reached", saved.Output);
+            Assert.False(Directory.Exists(directory));
+        }
+        finally { ReviewAttemptTemp.Remove(root); }
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    [Trait("Category", "MachineBound")]
+    public async Task Deadline_stops_a_real_command_before_removing_its_temp()
+    {
+        PlatformGate.LinuxOnly("the runner confirms process group exit through /proc");
+        const string suite = """echo residue > "$TMPDIR/sample" && touch started && exec sleep 120""";
+        var fixture = DurableFixture(routine: suite, suiteOnly: true);
+        fixture.Journal.Fence = 0;
+        using var http = fixture.Http;
+        var checkout = Path.Combine(_root, "durable");
+        await Git(checkout, "init", "--quiet", "-b", "develop");
+        await Git(checkout, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "commit", "--quiet", "--allow-empty", "-m", "suite fixture");
+        var workspace = Path.Combine(checkout, ".post-merge-work", fixture.Journal.Owner);
+        var root = ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-");
+        var clock = new FakeTimeProvider(Now);
+        var worker = new PostMergeRunCommand(new("demo", checkout, "http://test/", "develop",
+            "origin", "unused", "window", 1, TimeSpan.Zero, 1, [], false), TextWriter.Null,
+            clock, http, () => new(0, 0));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var watcher = new FileSystemWatcher(checkout, "started");
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        watcher.Created += (_, _) => started.TrySetResult();
+        watcher.EnableRaisingEvents = true;
+        var run = worker.ExecuteJournalAsync(fixture.Journal, stop.Token);
+        try
+        {
+            await Task.WhenAny(started.Task, run).WaitAsync(stop.Token);
+            if (run.IsCompleted) await run;
+            var directory = Path.Combine(root, "t0");
+            Assert.True(File.Exists(Path.Combine(directory, "sample")));
+            clock.Advance(PostMergeDeadline.CommandLimit);
+            await Assert.ThrowsAsync<TimeoutException>(() => run);
+            var saved = worker.ReadJournal().Commands[0]!;
+            Assert.True(saved.TimedOut);
+            Assert.Equal(124, saved.ExitCode);
+            Assert.Contains("time limit", saved.Output);
+            Assert.False(Directory.Exists(directory));
+        }
+        finally
+        {
+            stop.Cancel();
+            await ((Task)run).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            ReviewAttemptTemp.Remove(root);
+        }
+    }
+
     [Theory]
     [InlineData(0, "passed")]
     [InlineData(1, "failed")]

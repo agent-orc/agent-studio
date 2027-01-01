@@ -1,6 +1,8 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Hosting;
 using Xunit.Sdk;
 
 [assembly: AgentStudio.Tests.NetworkCloneGuard]
@@ -11,20 +13,74 @@ namespace AgentStudio.Tests;
 /// an asynchronous checkout whose error never reaches the HTTP response.</summary>
 public sealed class NetworkCloneGuard : BeforeAfterTestAttribute
 {
-    private static readonly ConcurrentQueue<string> Violations = new();
+    private static readonly AsyncLocal<Scope?> Current = new();
+
+    internal static void Install()
+    {
+        GitProcessBoundary.BeforeClone = Check;
+        AgentStudio.Registry.ProjectServerCheckoutService.CheckoutStarted = Track;
+        DiagnosticListener.AllListeners.Subscribe(new TestServerObserver());
+    }
+
+    // TestServer normally suppresses the calling test's execution context at the
+    // HTTP boundary. Flow the owner with each request, including on shared hosts.
+    private sealed class TestServerObserver : IObserver<DiagnosticListener>, IObserver<KeyValuePair<string, object?>>
+    {
+        public void OnNext(DiagnosticListener listener)
+        {
+            if (listener.Name == "Microsoft.Extensions.Hosting")
+                listener.Subscribe(this, name => name == "HostBuilt");
+        }
+
+        public void OnNext(KeyValuePair<string, object?> notification)
+        {
+            if (notification is { Key: "HostBuilt", Value: IHost host }
+                && host.Services.GetService(typeof(IServer)) is TestServer server)
+                server.PreserveExecutionContext = true;
+        }
+
+        public void OnCompleted() { }
+        public void OnError(Exception error) { }
+    }
+
+    public override void Before(MethodInfo methodUnderTest) => Current.Value = new Scope();
+
+    public override void After(MethodInfo methodUnderTest)
+    {
+        var scope = Current.Value!;
+        Current.Value = null;
+        scope.Finish();
+    }
+
+    internal static void Track(Task checkout) => Current.Value?.Track(checkout);
+
+    private sealed class Scope
+    {
+        private readonly List<Task> _checkouts = [];
+        internal string? Violation;
+
+        internal void Track(Task checkout)
+        {
+            lock (_checkouts) _checkouts.Add(checkout);
+        }
+
+        internal void Finish()
+        {
+            Task[] pending;
+            lock (_checkouts) pending = _checkouts.ToArray();
+            if (pending.Length > 0 && !Task.WaitAll(pending, TimeSpan.FromSeconds(30)))
+                throw new XunitException("A background server checkout did not finish within 30 seconds.");
+            if (Violation is { } message) throw new XunitException(message);
+        }
+    }
 
     internal static void Check(ProcessStartInfo git)
     {
         if (BlockedSource(git) is not { } address) return;
         var message = $"Test attempted a network clone from {address}. Use a local Git repository "
             + "or WithoutAutomaticCheckout() for a host that only needs the address.";
-        Violations.Enqueue(message);
+        if (Current.Value is { } owner) Interlocked.CompareExchange(ref owner.Violation, message, null);
         throw new XunitException(message);
-    }
-
-    public override void After(MethodInfo methodUnderTest)
-    {
-        if (Violations.TryDequeue(out var message)) throw new XunitException(message);
     }
 
     internal static string? BlockedSource(ProcessStartInfo git)

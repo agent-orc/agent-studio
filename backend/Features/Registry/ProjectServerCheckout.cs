@@ -42,6 +42,9 @@ public sealed class ProjectServerCheckoutService
     private readonly object _gate = new();
     private readonly bool _networked;
 
+    // The test host joins detached checkouts before it finishes their originating test.
+    internal static Action<Task>? CheckoutStarted { get; set; }
+
     public ProjectServerCheckoutService(ProjectRegistry projects,
         AgentStudio.Projects.ProjectSettingsService settings, LocalFirstRunGitSetup credentials, ProjectRepositoryAccess access,
         AgentStudio.Tasks.TaskScannerService scanner, AgentStudio.Runner.TaskRunnerService runners, IConfiguration configuration)
@@ -94,7 +97,8 @@ public sealed class ProjectServerCheckoutService
                 throw new InvalidOperationException("Add a repository URL before creating a server checkout.");
             var started = observed with { State = "running", Step = "clone", Error = null };
             _jobs[project.Id] = started;
-            _ = Task.Run(() => RunUntilSettledAsync(project.Id));
+            var checkout = Task.Run(() => RunUntilSettledAsync(project.Id));
+            CheckoutStarted?.Invoke(checkout);
             return started;
         }
     }

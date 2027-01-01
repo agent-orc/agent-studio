@@ -1922,7 +1922,7 @@ public sealed class PostMergeRunCommand
             }
         }
 
-        void Checkpoint(int exit, bool timedOut, string text)
+        void Checkpoint(int exit, bool timedOut, string text, bool stopped = true)
         {
             CleanupChildren();
             var elapsed = (long)System.Diagnostics.Stopwatch.GetElapsedTime(begun).TotalMilliseconds;
@@ -1964,7 +1964,7 @@ public sealed class PostMergeRunCommand
                 // Reports are durable. Remove only this shard's folder while peers
                 // run. The last finisher can also clear the old shared folder.
                 var sweepShared = !_tempCleanupFailed && _runningCommands == 0;
-                _tempCleanupFailed |= timedOut || !EmptyCommandTemp(directory, sweepShared, ct);
+                _tempCleanupFailed |= !stopped || !EmptyCommandTemp(directory, sweepShared, ct);
                 if (_runningCommands == 0)
                 {
                     var writes = Interlocked.Read(ref _workspaceWrites);
@@ -1981,10 +1981,15 @@ public sealed class PostMergeRunCommand
         if (CommandExecutor is not null)
         {
             (int ExitCode, bool TimedOut, string Output) simulated;
-            try { simulated = await CommandExecutor(command, timeout.Token).WaitAsync(timeout.Token); }
+            Task<(int ExitCode, bool TimedOut, string Output)>? execution = null;
+            try
+            {
+                execution = CommandExecutor(command, timeout.Token);
+                simulated = await execution.WaitAsync(timeout.Token);
+            }
             catch (OperationCanceledException) when (limit.IsCancellationRequested && !ct.IsCancellationRequested)
             {
-                Checkpoint(124, true, "Post-merge test command exceeded its time limit.");
+                Checkpoint(124, true, "Post-merge test command exceeded its time limit.", execution?.IsCompleted ?? true);
                 throw new TimeoutException("Post-merge test command exceeded its time limit.");
             }
             Checkpoint(simulated.ExitCode, simulated.TimedOut, simulated.Output);
@@ -1994,17 +1999,21 @@ public sealed class PostMergeRunCommand
         var executable = FullCheckInstrumentation.Instrument(command, directory, prefix, childEnvironment);
         var launch = envelope.Launch("sh", ["-c", executable]);
         if (_journal is null) before = Container?.Snapshot();
+        Task? pendingStop = null;
+        void ObserveStop(Task stop) => pendingStop = stop;
+        Task<ProcessResult>? run = null;
         try
         {
-            var run = PhysicalCgroup is not null && PhysicalGrant is { } grant
+            run = PhysicalCgroup is not null && PhysicalGrant is { } grant
                 ? PhysicalCgroup.RunPhysicalAsync(grant, "sh", ["-c", executable], _options.Checkout,
-                    childEnvironment, timeout.Token, line => _output.WriteLine(line), OutputDrainLimit)
+                    childEnvironment, timeout.Token, line => _output.WriteLine(line), OutputDrainLimit, ObserveStop)
                 : ProcessRunner.RunAsync(launch.FileName, launch.Arguments, _options.Checkout,
                     environment: childEnvironment, clearEnvironment: true,
                     onStdOut: line => _output.WriteLine(line),
                     onStdErr: line => _output.WriteLine(line),
                     isolateProcessGroup: OperatingSystem.IsLinux(), ct: timeout.Token,
-                    onStarted: pid => session = pid, outputDrainAfterExit: OutputDrainLimit);
+                    onStarted: pid => session = pid, outputDrainAfterExit: OutputDrainLimit,
+                    onTerminationPending: ObserveStop);
             // AGT-5237: the command limit ends the step even when the wait for the process ignores
             // cancellation. Reap only this command's descendants in a shared container.
             _ = run.ContinueWith(task => _ = task.Exception, CancellationToken.None,
@@ -2026,8 +2035,15 @@ public sealed class PostMergeRunCommand
         catch (OperationCanceledException error) when (!ct.IsCancellationRequested)
         {
             var timeoutError = new TimeoutException("Post-merge test command exceeded its time limit.", error);
+            // Cancellation can win WaitAsync while ProcessRunner is still killing the
+            // group. Allow its three-second cleanup budget and a bounded exit check.
+            var grace = Task.Delay(TimeSpan.FromSeconds(5), ct);
+            if (run is not null) await Task.WhenAny(run, grace);
             CleanupChildren(timeoutError);
-            Checkpoint(124, true, timeoutError.Message);
+            if (pendingStop is not null) await Task.WhenAny(pendingStop, grace);
+            var stopped = (run is null || run.IsCanceled || run.IsCompletedSuccessfully)
+                && (pendingStop is null || pendingStop.IsCompletedSuccessfully);
+            Checkpoint(124, true, timeoutError.Message, stopped);
             throw timeoutError;
         }
         catch (Exception error)
