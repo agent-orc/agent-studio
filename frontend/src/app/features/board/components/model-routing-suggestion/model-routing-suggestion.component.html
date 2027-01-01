@@ -10,7 +10,7 @@
       }
     </span>
     <span class="model-routing__route">{{ suggestion().model }} · {{ suggestion().thinkingLevel || 'model default' }}</span>
-    <span class="model-routing__origin" [title]="'Source: ' + suggestion().policyWikiPath">
+    <span class="model-routing__origin" tabindex="0" [appTooltip]="'Source: ' + suggestion().policyWikiPath">
       Policy {{ suggestion().policyVersion }} · {{ suggestion().taskType }} → {{ suggestion().tier }}
     </span>
   </div>

@@ -16,7 +16,7 @@
                     class="active-filters__remove"
                     data-testid="board-active-filter-remove"
                     [attr.aria-label]="'Remove filter ' + pill.label"
-                    [attr.title]="'Remove filter ' + pill.label"
+                    [appTooltip]="'Remove filter ' + pill.label"
                     (click)="removeFilter(pill)">
               <span aria-hidden="true">×</span>
             </button>

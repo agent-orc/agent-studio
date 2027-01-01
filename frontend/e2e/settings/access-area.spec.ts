@@ -428,8 +428,8 @@ test('owner sees users, groups, service accounts with API tokens, runners, and r
 
   await expect(access.getByTestId('access-outline-access-bindings')).toContainText('6');
   const product = access.getByTestId('access-user-product.lead');
-  await expect(product.getByTitle('Product · Website', { exact: true })).toBeAttached();
-  await expect(product.getByTitle('Viewer · Mobile App', { exact: true })).toBeAttached();
+  await expect(product.getByRole('group', { name: 'Product · Website', exact: true })).toBeAttached();
+  await expect(product.getByRole('group', { name: 'Viewer · Mobile App', exact: true })).toBeAttached();
   await expect(access.getByTestId('access-scope-workspace')).toContainText('Owner');
   await expect(access.getByTestId('access-scope-environment:proj-001/production')).toContainText('Approver');
   await expect(access.getByTestId('access-scope-environment:proj-001/stage')).toContainText('deploy-bot');
@@ -492,7 +492,7 @@ test('an operator API token shows its operator-agent role in both themes', async
   const access = await openAccess(page);
 
   const token = access.getByTestId('access-service-account-sa_tok_build');
-  await expect(token.getByTitle('Operator agent · Workspace', { exact: true })).toBeVisible();
+  await expect(token.getByRole('group', { name: 'Operator agent · Workspace', exact: true })).toBeVisible();
   await expect(token).not.toContainText('Admin');
   const panel = await openRow(access, 'access-service-account-sa_tok_build');
   await expect(panel).toHaveAccessibleName('API token: build bot');
@@ -573,7 +573,7 @@ test('owner invites a developer through the invitation flow and issues a service
     }
   }
   await page.setViewportSize({ width: 1920, height: 1080 });
-  await expect(access.getByTestId('access-user-new.developer').getByTitle('Developer · Mobile App', { exact: true })).toBeVisible();
+  await expect(access.getByTestId('access-user-new.developer').getByRole('group', { name: 'Developer · Mobile App', exact: true })).toBeVisible();
   await expect(access.getByTestId('access-user-new.developer')).toContainText('Invited');
 
   const panel = await openRow(access, 'access-service-account-sa_deploy');

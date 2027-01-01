@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DOCUMENT } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -29,7 +30,7 @@ import { OperatorAgentsService } from '../../services/operator-agents.service';
   selector: 'app-access-operator-agents',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [StatusIndicatorComponent],
+  imports: [AppTooltipDirective, StatusIndicatorComponent],
   templateUrl: './access-operator-agents.component.html',
   styleUrl: './access-operator-agents.component.scss',
 })

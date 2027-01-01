@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../../testing/studio-hint';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -24,7 +25,7 @@ describe('AccessPeopleComponent', () => {
   it('shows each person with direct and group roles, the state and the second factor', async () => {
     const { element } = await render();
     const developer = element.querySelector('[data-testid="access-user-dev.user"]')!;
-    const chips = [...developer.querySelectorAll('.chip')].map(chip => chip.getAttribute('title'));
+    const chips = [...developer.querySelectorAll('.chip')].map(chip => studioHint(chip));
 
     expect(developer.textContent).toContain('Dev User');
     expect(developer.textContent).toContain('dev.user');

@@ -322,6 +322,7 @@ public class CodePatternDriftAnalysisServiceTests : IDisposable
         Assert.Equal(0, finding.DriftSites);
     }
 
+    [Trait("Category", "Guard")]
     [Fact]
     public void Analyze_FlagsNativeTitleTooltips_ButAllowsComponentTitleInputs()
     {
@@ -339,48 +340,53 @@ public class CodePatternDriftAnalysisServiceTests : IDisposable
 
         WriteFile("frontend/src/app/features/demo/clean.component.html", """
             <app-dialog title="Visible dialog title"></app-dialog>
+            <iframe title="Interactive preview"></iframe>
+            <iframe [title]="frameName()"></iframe>
+            <iframe [attr.title]="frameName()"></iframe>
             <app-section-header [title]="heading()"></app-section-header>
             <sui-dialog widthTier="lg"
               [title]="heading()"></sui-dialog>
             <button type="button" [appTooltip]="'Instant app tooltip'">Run</button>
             """);
 
-        var rule = new CodePatternRule(
-            Id: "tooltip-canonical-directive",
-            Title: "Tooltips use [appTooltip], not native title attributes",
-            CanonicalDescription: "Native browser tooltip behaviour must go through [appTooltip].",
-            FilePattern: @"frontend/src/app/.*\.(html|ts)$",
-            ExcludeFilePattern: @"frontend/src/app/components/tooltip/",
-            CandidateMarker: new System.Text.RegularExpressions.Regex(
-                @"title=|\[title\]|\[attr\.title\]|appTip|titleAttr|selector:\s*['""][^'""]*tooltip|class\s+\w*Tooltip"),
-            BadVariant: new System.Text.RegularExpressions.Regex(
-                @"(?i)<(?!app-|sui-|ng-|mat-|cdk-)[a-z][\w-]*(?=[^>]*(?:\s(?:title|\[title\]|\[attr\.title\])\s*=))|` title=""|titleAttr\s*=|\[appTip\]|selector:\s*['""][^'""]*tooltip|class\s+\w*Tooltip"),
-            GoodVariant: null,
-            SeverityIfBad: ReportSeverity.Warn);
+        WriteFile("frontend/projects/studio-ui/src/button.html", """
+            <button [attr.title]="hint()">Save</button>
+            """);
+        WriteFile("frontend/src/app/features/demo/status.html", """
+            <app-status-indicator [attr.title]="reason()" />
+            """);
 
+        WriteFile("frontend/projects/studio-ui/src/components/tooltip/app-tooltip.directive.ts", """
+            export class AppTooltipDirective {}
+            """);
+        WriteFile("frontend/projects/studio-ui/src/components/tooltip/legacy-tooltip.directive.ts", """
+            export class LegacyTooltipDirective {}
+            """);
+
+        var repo = LocateRepoRoot();
+        Assert.NotNull(repo);
+        var rule = CodePatternDriftAnalysisService.LoadEffectiveRules(repo)
+            .Single(rule => rule.Id == "tooltip-canonical-directive");
         var svc = new CodePatternDriftAnalysisService(
             NullLogger<CodePatternDriftAnalysisService>.Instance,
             rules: new[] { rule });
         var report = svc.Analyze(_root);
         var finding = report.Findings.Single(f => f.RuleId == "tooltip-canonical-directive");
 
-        Assert.Equal(2, finding.DriftSites);
+        Assert.Equal(4, finding.DriftSites);
+        Assert.Contains(finding.Hits, h => h.IsDrift && h.FilePath.EndsWith("button.html"));
+        Assert.Contains(finding.Hits, h => h.IsDrift && h.FilePath.EndsWith("status.html"));
         Assert.Contains(finding.Hits, h => h.IsDrift && h.FilePath.EndsWith("native-title.component.html"));
         Assert.Contains(finding.Hits, h => h.IsDrift && h.FilePath.EndsWith("generated-title.renderer.ts"));
         Assert.DoesNotContain(finding.Hits, h => h.IsDrift && h.FilePath.EndsWith("clean.component.html"));
     }
 
-    [Trait("Category", "MachineBound")]
+    [Trait("Category", "Guard")]
     [Fact]
     public void Analyze_AgainstLiveDevCheckout_ReportsZeroTooltipDirectiveDrift()
     {
         var repo = LocateRepoRoot();
-        if (repo is null)
-        {
-            _out.WriteLine("No AGENTS.md upstream; skipping live-repo smoke test");
-            return;
-        }
-
+        Assert.NotNull(repo);
         var svc = new CodePatternDriftAnalysisService(NullLogger<CodePatternDriftAnalysisService>.Instance);
         var report = svc.Analyze(repo);
         var finding = report.Findings.Single(f => f.RuleId == "tooltip-canonical-directive");
@@ -390,13 +396,8 @@ public class CodePatternDriftAnalysisServiceTests : IDisposable
         {
             _out.WriteLine($"  drift: {drift.FilePath}:{drift.LineNumber} ({drift.Evidence})");
         }
-        // A ratchet instead of zero: replacing the existing native title attributes
-        // is not planned, but every new one must fail here. Measured 2026-12-28.
-        // Lower the baseline when a change removes some; never raise it.
-        const int baseline = 119;
-        Assert.True(finding.DriftSites <= baseline,
-            $"Tooltip drift ratchet exceeded: {finding.DriftSites} sites (baseline {baseline}). " +
-            "New native title= tooltips are not allowed; use [appTooltip] (AGT-2156).");
+        // All Studio hints use shared directives. Frames keep their accessible names.
+        Assert.Equal(0, finding.DriftSites);
     }
 
     private void WriteFile(string relativePath, string contents)

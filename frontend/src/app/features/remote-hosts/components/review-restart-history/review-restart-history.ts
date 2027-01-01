@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import {
@@ -27,7 +28,7 @@ export interface ReviewRestartRow {
 @Component({
   selector: 'app-review-restart-history',
   standalone: true,
-  imports: [DatePipe, TaskReferenceMicrocardComponent],
+  imports: [AppTooltipDirective, DatePipe, TaskReferenceMicrocardComponent],
   templateUrl: './review-restart-history.html',
   styleUrl: './review-restart-history.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

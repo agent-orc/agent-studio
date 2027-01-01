@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../../testing/studio-hint';
 import { describe, expect, it } from 'vitest';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -62,7 +63,7 @@ describe('ProjectIntegrationPanelComponent', () => {
     expect(root.querySelector('[data-testid="promotion-diff"]')?.textContent).toContain('+12');
     expect(root.querySelector('[data-testid="publisher-merges"]')?.textContent).toContain('AGT-1');
     expect(root.querySelector('[data-testid="publisher-merges"]')?.textContent).toContain('publisher');
-    expect(root.querySelector('[data-testid="integration-queue"] code[title]')?.getAttribute('title')).toBe('a'.repeat(40));
+    expect(studioHint(root.querySelector('[data-testid="integration-queue"] code[tabindex]'))).toBe('a'.repeat(40));
     expect(root.textContent).toContain('origin/develop');
 
     const conflictFilter = root.querySelector('[data-testid="integration-filter-conflict"]') as HTMLButtonElement;

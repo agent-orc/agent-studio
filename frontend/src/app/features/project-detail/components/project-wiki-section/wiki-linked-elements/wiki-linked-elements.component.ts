@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -34,7 +35,7 @@ type WikiAnchorState = 'pending' | 'available' | 'missing' | 'active';
 @Component({
   selector: 'app-wiki-linked-elements',
   standalone: true,
-  imports: [WikiRelatedTasksComponent, MenuComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, WikiRelatedTasksComponent, MenuComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './wiki-linked-elements.component.html',
   styleUrl: './wiki-linked-elements.component.scss',

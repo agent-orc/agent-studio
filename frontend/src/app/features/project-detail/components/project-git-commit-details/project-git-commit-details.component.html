@@ -33,7 +33,7 @@
     <section>
       <h4>Refs and tags</h4>
       <div class="details__wrap">
-        @for (ref of commit().refs; track ref.kind + ':' + ref.name) { <span class="details__chip" [title]="ref.name">{{ ref.name }}</span> }
+        @for (ref of commit().refs; track ref.kind + ':' + ref.name) { <span class="details__chip" tabindex="0" [appTooltip]="ref.name">{{ ref.name }}</span> }
         @empty { <span class="details__muted">No visible refs</span> }
       </div>
     </section>
@@ -44,7 +44,7 @@
         <div class="details__card">
           <button type="button" class="details__link" (click)="openTask(task)">{{ task.key }}</button>
           <span>{{ task.title }}</span>
-          @if (task.runId) { <code title="Run id">{{ task.runId }}</code> }
+          @if (task.runId) { <code tabindex="0" appTooltip="Run id">{{ task.runId }}</code> }
         </div>
       } @empty { <span class="details__muted">No attributed card</span> }
     </section>

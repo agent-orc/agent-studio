@@ -47,10 +47,10 @@
             @if (node.external) {
               <div class="node-content external"><strong>{{ node.name }}</strong><span>Workspace escalation</span></div>
             } @else {
-              <button type="button" class="node-content" (click)="select(node.id)" [attr.aria-current]="selected() === node.id ? true : null"
+              <button type="button" class="node-content" [appTooltip]="node.name + '\n' + node.role" (click)="select(node.id)" [attr.aria-current]="selected() === node.id ? true : null"
                 [attr.data-testid]="'team-node-' + node.id">
-                <strong [title]="node.name">{{ node.name }}</strong>
-                <span [title]="node.role">{{ node.role }}</span>
+                <strong>{{ node.name }}</strong>
+                <span>{{ node.role }}</span>
                 <ng-container *ngTemplateOutlet="nodeStatus; context: { $implicit: node.id }" />
               </button>
               <button type="button" class="port" [disabled]="disabled()" [attr.aria-label]="'Connect ' + node.name"
@@ -102,7 +102,7 @@
     }
     @if (visible().has('decisions')) {
       @let count = rights().get(id) ?? 0;
-      <span class="rights-count" [title]="count + ' rights other than Alone'">{{ count }} restricted</span>
+      <span class="rights-count" tabindex="0" [appTooltip]="count + ' rights other than Alone'">{{ count }} restricted</span>
     }
   </span>
 </ng-template>

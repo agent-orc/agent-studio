@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
@@ -116,7 +117,7 @@ export function graphRelationTone(resolution: string): StatusTone {
 @Component({
   selector: 'app-project-graph',
   standalone: true,
-  imports: [SegmentedControlComponent, LoadingSurfaceComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, SegmentedControlComponent, LoadingSurfaceComponent, StatusIndicatorComponent],
   templateUrl: './project-graph.component.html',
   styleUrl: './project-graph.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

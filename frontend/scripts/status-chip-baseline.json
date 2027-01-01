@@ -35,8 +35,8 @@
     "src/app/features/project-detail/components/project-git-history/project-git-history.component.html": {
       "reason": "Legend samples, task keys and git ref chips are tags; deployment and presence states inside the chips use the indicator.",
       "signatures": [
-        "0eaddc7517166666",
-        "1c96ced00e0ff6c5",
+        "ca64833402fc681e",
+        "37ea89f1279768de",
         "1e58a12beacf1e54",
         "31b20d9667f1a3f1",
         "443f032c80e0f78f",

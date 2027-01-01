@@ -6,7 +6,7 @@
         <span class="access-badge" [attr.data-tier]="group.tier">{{ tierText(group.tier) }}</span>
         <span class="grants__operations">
           @for (operation of group.operations; track operation.id) {
-            <span class="grants__operation" [attr.title]="operation.id">{{ operation.title }}</span>
+            <span class="grants__operation" tabindex="0" [appTooltip]="operation.id">{{ operation.title }}</span>
           }
         </span>
       </li>
@@ -30,9 +30,9 @@
               <td>{{ grant.principalName ?? grant.principalId }}</td>
               <td>{{ operationTitles(grant) }}</td>
               <td>{{ scopeText(grant.scope) }}</td>
-              <td class="access-numeric" [attr.title]="grant.usesLastHour + ' used in the last hour'">{{ grant.usesLastHour }} / {{ grant.ratePerHour }} per hour</td>
+              <td class="access-numeric" tabindex="0" [appTooltip]="grant.usesLastHour + ' used in the last hour'">{{ grant.usesLastHour }} / {{ grant.ratePerHour }} per hour</td>
               <td>{{ windowText(grant.window) }}</td>
-              <td class="access-numeric" [attr.title]="issuedNote(grant)">{{ grant.untilEnded ? 'Until ended' : time(grant.expiresAt) }}</td>
+              <td class="access-numeric" tabindex="0" [appTooltip]="issuedNote(grant)">{{ grant.untilEnded ? 'Until ended' : time(grant.expiresAt) }}</td>
               <td><app-status-indicator [tone]="grant.state === 'active' ? 'success' : 'neutral'" [label]="stateLabel(grant.state)" [detail]="grant.revokedAt ? 'Revoked ' + time(grant.revokedAt) + ' by ' + person(grant.revokedBy) : null" [compact]="true" /></td>
               <td class="grants__reason">{{ grant.reason }}</td>
               <td class="access-actions">

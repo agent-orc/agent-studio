@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { NgTemplateOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked,
@@ -28,7 +29,7 @@ import { DossierDecisionProgressComponent } from '../dossier-decision-progress/d
   selector: 'app-dossier-decision-rail',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommentFieldComponent, DisclosureMarkerComponent, DossierDecisionCommentsComponent, DossierDecisionProgressComponent, NgTemplateOutlet,
+  imports: [AppTooltipDirective, CommentFieldComponent, DisclosureMarkerComponent, DossierDecisionCommentsComponent, DossierDecisionProgressComponent, NgTemplateOutlet,
     PendingButtonDirective, StatusIndicatorComponent],
   templateUrl: './dossier-decision-rail.html',
   styleUrl: './dossier-decision-rail.scss',

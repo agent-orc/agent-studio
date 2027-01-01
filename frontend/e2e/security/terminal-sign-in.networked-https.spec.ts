@@ -1,3 +1,4 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -187,7 +188,7 @@ test('studio-op login yields a session only after the Owner confirms with a fres
   const device = page.getByTestId(`access-operator-session-device-${sessionId}`);
   await expect(device).toContainText('opsagent@e2e-workstation');
   await expect(device).toContainText(bindingLabel);
-  await expect(page.getByTestId(`access-operator-session-thumbprint-${sessionId}`)).toHaveAttribute('title', /^[A-Za-z0-9_-]{43}$/);
+  expect(await readStudioHint(page.getByTestId(`access-operator-session-thumbprint-${sessionId}`))).toMatch(/^[A-Za-z0-9_-]{43}$/);
   await expect(page.getByTestId(`access-operator-session-address-${sessionId}`)).toContainText('at confirmation');
   await expect(page.getByTestId(`access-operator-devices-${agentId}`)).toContainText('opsagent@e2e-workstation');
   await page.getByTestId(`access-operator-agent-${agentId}`).scrollIntoViewIfNeeded();

@@ -26,7 +26,7 @@
                   <a class="td-skills__skill" [href]="entry.href" [attr.data-testid]="'skill-link-' + entry.skillId">{{ entry.skillId }}</a>
                   <span class="td-skills__facts">
                     @if (entry.version) { <span>v{{ entry.version }}</span> }
-                    @if (entry.shortDigest) { <code [attr.title]="entry.digest">{{ entry.shortDigest }}</code> }
+                    @if (entry.shortDigest) { <code tabindex="0" [appTooltip]="entry.digest">{{ entry.shortDigest }}</code> }
                     @if (entry.tokenCount !== null) { <span>≈{{ entry.tokenCount | number }} tokens</span> }
                   </span>
                   <app-status-indicator class="td-skills__reason" [tone]="entry.tone" [label]="entry.label" [detail]="entry.detail"

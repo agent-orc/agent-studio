@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DatePipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
@@ -12,7 +13,7 @@ import { TeamMemberEntry } from '../team-member-team-view/team-member-team.model
 import { Criterion, DispatchConflict, DispatchLease, DispatchReview, DispatchRow, defaultWeights, dispatchCriteria, dispatchRoute, validWeights, WeightRevision } from './dispatch-review.model';
 
 @Component({ selector: 'app-dispatch-review', standalone: true,
-  imports: [DatePipe, LoadingSurfaceComponent, PendingButtonDirective, SegmentedControlComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, DatePipe, LoadingSurfaceComponent, PendingButtonDirective, SegmentedControlComponent, StatusIndicatorComponent],
   templateUrl: './dispatch-review.html', styleUrl: './dispatch-review.scss', changeDetection: ChangeDetectionStrategy.OnPush })
 export class DispatchReviewComponent {
   readonly workspaces = input<readonly RegistryWorkspaceListItem[]>([]);

@@ -81,7 +81,7 @@
               <td>
                 <div class="prompt-home__spark" [attr.aria-label]="'14-day call history for ' + item.title">
                   @for (day of item.calls.daily; track day.date) {
-                    <span [style.height]="sparkHeight(item, day.calls)" [title]="day.date + ': ' + day.calls"></span>
+                    <span [style.height]="sparkHeight(item, day.calls)" tabindex="0" [appTooltip]="day.date + ': ' + day.calls"></span>
                   }
                 </div>
               </td>
@@ -90,7 +90,7 @@
                   [label]="item.calls.lastCalledAt ? (item.calls.lastCalledAt | date:'dd.MM.yyyy') ?? '' : 'never'"
                   [detail]="item.calls.isDead ? 'No call in the last ' + deadPromptDays() + ' days' : null" />
               </td>
-              <td [title]="item.lastChangedSha ? 'Commit ' + item.lastChangedSha : ''">
+              <td tabindex="0" [appTooltip]="item.lastChangedSha ? 'Commit ' + item.lastChangedSha : ''">
                 {{ item.lastChangedAt ? (item.lastChangedAt | date:'dd.MM.yyyy') : '-' }}
               </td>
               <td>{{ item.lastReviewedAt ? (item.lastReviewedAt | date:'dd.MM.yyyy') : 'never' }}</td>

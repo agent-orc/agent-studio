@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -11,7 +12,7 @@ import { environmentHealthDisplay } from '../../state/deploy-status-tone';
 @Component({
   selector: 'app-environment-state',
   standalone: true,
-  imports: [DatePipe, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, DatePipe, StatusIndicatorComponent],
   templateUrl: './environment-state.html',
   styleUrl: './environment-state.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

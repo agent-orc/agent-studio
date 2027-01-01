@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, effect, inject, input, output, signal } from '@angular/core';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { ProjectGitService } from '../../../../services/project-git.service';
@@ -18,7 +19,7 @@ export function commitIntegrationStatus(
 @Component({
   selector: 'app-project-git-commit-details',
   standalone: true,
-  imports: [StatusIndicatorComponent],
+  imports: [AppTooltipDirective, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-git-commit-details.component.html',
   styleUrl: './project-git-commit-details.component.scss',

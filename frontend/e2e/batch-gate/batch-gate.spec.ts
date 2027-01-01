@@ -1,3 +1,4 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { test, expect, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
@@ -616,7 +617,7 @@ test('ejected batch member badge names why it went to the per-task gate', async 
   const badge = card.getByTestId('batch-member-badge');
   await expect(badge).toHaveText('Per-task fallback · unattributable history');
   await expect(badge).toHaveAttribute('data-reason', 'unattributable');
-  await expect(badge).toHaveAttribute('title', detail);
+  expect(await readStudioHint(badge)).toBe(detail);
   await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
   if (!evidence) return;
   for (const theme of ['light', 'dark'] as const) {
@@ -877,7 +878,7 @@ test('refused per-card suite and a suite held for the batch lane are visible on 
   await openSidebarItem(page, 'taskboard');
   const card = page.getByTestId('task-card').filter({ hasText: 'Batch fixture task' });
   await expect(card.getByTestId('batch-member-badge')).toContainText('Batch pending · per-card suite not started');
-  await expect(card.getByTestId('batch-member-badge')).toHaveAttribute('title', reason);
+  expect(await readStudioHint(card.getByTestId('batch-member-badge'))).toBe(reason);
   if (evidence) {
     for (const theme of ['light', 'dark'] as const) {
       await page.evaluate(value => { document.documentElement.dataset['studioTheme'] = value; }, theme);

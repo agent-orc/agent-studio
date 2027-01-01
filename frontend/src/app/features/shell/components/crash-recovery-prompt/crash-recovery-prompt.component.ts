@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { DialogComponent } from '@studio/ui/components/dialog/dialog.component';
@@ -11,7 +12,7 @@ import { TaskService } from '../../../../services/task.service';
   selector: 'app-crash-recovery-prompt',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DatePipe, DialogComponent, StudioIconComponent],
+  imports: [AppTooltipDirective, DatePipe, DialogComponent, StudioIconComponent],
   templateUrl: './crash-recovery-prompt.component.html',
   styleUrl: './crash-recovery-prompt.component.scss',
 })

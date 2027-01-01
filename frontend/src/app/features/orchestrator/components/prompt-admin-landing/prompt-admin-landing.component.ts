@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -16,7 +17,7 @@ type PromptSortKey = 'title' | 'calls' | 'lastCalled' | 'lastChange' | 'lastRevi
 @Component({
   selector: 'app-prompt-admin-landing',
   standalone: true,
-  imports: [DatePipe, DecimalPipe, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, DatePipe, DecimalPipe, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './prompt-admin-landing.component.html',
   styleUrl: './prompt-admin-landing.component.scss',

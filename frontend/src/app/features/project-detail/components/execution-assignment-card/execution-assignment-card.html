@@ -14,7 +14,7 @@
                      [hint]="managedPlacement()
                        ? 'Pin the project to one coding runner to collect its first-run proof. The assigned location applies to the project queue.'
                        : 'Where the tasks of this project run. Another location does not pause or resume the queue.'">
-      <select id="project-execution-host-select"
+      <select id="project-execution-host-select" [attr.aria-describedby]="unavailableHosts().length ? 'execution-unavailable-reasons' : null"
               data-testid="project-execution-host-select"
               [disabled]="saving() || probing() || placementUnavailable()"
               (change)="assign($any($event.target).value)">
@@ -25,12 +25,12 @@
           }
         }
         @for (host of assignableHosts(); track host.id) {
+          @let reason = unavailableReason(host);
           <option
             [value]="hostId(host)"
             [selected]="hostId(host) === selectedHostId()"
-            [disabled]="!!unavailableReason(host)"
-            [attr.title]="unavailableReason(host) || null">
-            {{ host.role === 'local' ? 'Local' : host.name }}{{ host.role === 'remote' ? ' · ' + host.os : '' }}{{ unavailableReason(host) ? ' (' + unavailableReason(host) + ')' : '' }}
+            [disabled]="!!reason">
+            {{ host.role === 'local' ? 'Local' : host.name }}{{ host.role === 'remote' ? ' · ' + host.os : '' }}{{ reason ? ' (' + reason + ')' : '' }}
           </option>
         }
         @if (!managedPlacement()) {
@@ -39,6 +39,13 @@
           }
         }
       </select>
+      @if (unavailableHosts().length) {
+        <div id="execution-unavailable-reasons" data-testid="execution-unavailable-reasons">
+          @for (host of unavailableHosts(); track host.id) {
+            <div class="setting-row__source">{{ host.name }}: {{ host.reason }}</div>
+          }
+        </div>
+      }
       @if (selectedHost(); as host) {
         <div class="execution-card__host" data-testid="project-execution-selected-host">
           <strong>{{ host.name }}</strong>

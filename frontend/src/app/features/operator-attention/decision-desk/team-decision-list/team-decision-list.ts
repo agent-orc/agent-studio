@@ -7,6 +7,7 @@ import type { TeamDecisionEntry } from '../../../decision-records/decision-recor
 
 @Component({
   selector: 'app-team-decision-list',
+  host: { '[attr.title]': 'null' },
   imports: [FirstLoadComponent, MemberPresentationApprovalComponent, StatusIndicatorComponent],
   templateUrl: './team-decision-list.html',
   styleUrl: './team-decision-list.scss',

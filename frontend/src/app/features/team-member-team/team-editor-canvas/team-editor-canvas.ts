@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, ElementRef, input, output, signal, viewChild } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -8,7 +9,7 @@ interface ConnectionDrag { id: string; pointer: number; x: number; y: number; st
 
 @Component({
   selector: 'app-team-editor-canvas',
-  imports: [NgTemplateOutlet, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, NgTemplateOutlet, StatusIndicatorComponent],
   templateUrl: './team-editor-canvas.html',
   styleUrl: './team-editor-canvas.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

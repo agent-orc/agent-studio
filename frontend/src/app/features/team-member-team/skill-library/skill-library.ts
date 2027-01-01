@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { HttpClient } from '@angular/common/http';
 import { DatePipe } from '@angular/common';
 import type { Subscription } from 'rxjs';
@@ -25,7 +26,7 @@ import {
  */
 @Component({
   selector: 'app-skill-library',
-  imports: [DatePipe, LoadingSurfaceComponent, SkillOutcomesComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, DatePipe, LoadingSurfaceComponent, SkillOutcomesComponent, StatusIndicatorComponent],
   templateUrl: './skill-library.html',
   styleUrl: './skill-library.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

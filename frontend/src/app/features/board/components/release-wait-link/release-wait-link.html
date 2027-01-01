@@ -1,4 +1,4 @@
 @for (key of keys(); track key) {
-  <button type="button" data-testid="release-wait-link" title="Open the item in Needs you"
+  <button type="button" data-testid="release-wait-link" appTooltip="Open the item in Needs you"
     (click)="open($event, key)">Show release of {{ key }}</button>
 }

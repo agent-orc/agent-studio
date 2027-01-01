@@ -1,3 +1,4 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -211,8 +212,8 @@ test.describe('Detail page chat-first compression — Slice 1', () => {
 
     // No information loss: tooltips carry the full sentence the verbose
     // strip used to render in visible text.
-    await expect(page.getByTestId('hygiene-commit')).toHaveAttribute('title', /Task committed/i);
-    await expect(page.getByTestId('hygiene-tree')).toHaveAttribute('title', /Working tree clean/i);
+    await expect(page.getByTestId('hygiene-commit')).toHaveAccessibleName(/Task committed/i);
+    await expect(page.getByTestId('hygiene-tree')).toHaveAccessibleName(/Working tree clean/i);
 
     // The strip itself is shorter than the previous multi-row card. The
     // 60 px ceiling is generous: the icon row is ~24 px plus margin.
@@ -242,7 +243,7 @@ test.describe('Detail page chat-first compression — Slice 1', () => {
       expect(box!.width, `${id} should be a small square`).toBeLessThanOrEqual(28);
       expect(box!.height, `${id} should be a small square`).toBeLessThanOrEqual(28);
       // Each button still names its target so a hover reveals the label.
-      const title = await btn.getAttribute('title');
+      const title = await readStudioHint(btn);
       expect(title, `${id} should carry a tooltip`).not.toBeNull();
       expect(title!.length, `${id} tooltip non-empty`).toBeGreaterThan(0);
     }
@@ -329,7 +330,7 @@ test.describe('Detail page chat-first compression — Slice 1', () => {
     for (const item of HOVERABLE) {
       const el = page.getByTestId(item.testid);
       await expect(el).toBeVisible({ timeout: 5_000 });
-      const title = await el.getAttribute('title');
+      const title = await readStudioHint(el);
       expect(title, `${item.testid} carries a tooltip`).not.toBeNull();
       expect(title!.length, `${item.testid} tooltip is non-empty`).toBeGreaterThan(0);
       if (item.mustContain) {
