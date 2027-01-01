@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 
@@ -44,9 +43,8 @@ public interface IJsonlAppender
 }
 
 /// <summary>
-/// Default implementation. Holds one <see cref="SemaphoreSlim"/> per
-/// distinct path; the cache grows by at most one entry per JSONL file
-/// the process appends to (small bounded set in practice).
+/// Appender instances share a bounded set of gates so requests targeting
+/// the same file cannot both write at the same end offset.
 /// </summary>
 public sealed class JsonlAppender : IJsonlAppender
 {
@@ -56,8 +54,8 @@ public sealed class JsonlAppender : IJsonlAppender
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
     };
 
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks
-        = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly SemaphoreSlim[] WriteGates = Enumerable.Range(0, 256)
+        .Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
     public async Task AppendAsync<T>(string path, T record, JsonSerializerOptions? options = null, CancellationToken ct = default)
     {
@@ -71,29 +69,41 @@ public sealed class JsonlAppender : IJsonlAppender
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(line);
 
-        // Single-line guarantee: collapse any embedded newlines so each
-        // record stays parseable on its own. Callers should not depend on
-        // multiline payloads in JSONL; if they do, they need a different
-        // container format.
-        if (line.Contains('\n')) line = line.Replace("\r", "").Replace("\n", " ");
-        var bytes = Encoding.UTF8.GetBytes(line + "\n");
+        path = Path.GetFullPath(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
 
-        var dir = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-
-        var sem = _locks.GetOrAdd(path, _ => new SemaphoreSlim(1, 1));
+        var hash = StringComparer.OrdinalIgnoreCase.GetHashCode(path);
+        var sem = WriteGates[(uint)hash % WriteGates.Length];
         await sem.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await using var stream = new FileStream(
-                path, FileMode.Append, FileAccess.Write, FileShare.Read,
-                bufferSize: 4096, useAsync: true);
-            await stream.WriteAsync(bytes, ct).ConfigureAwait(false);
-            await stream.FlushAsync(ct).ConfigureAwait(false);
+            await AppendRecordAsync(path, line, ct).ConfigureAwait(false);
         }
         finally
         {
             sem.Release();
         }
+    }
+
+    // The caller holds the file gate through the tail check, write and flush.
+    internal static async Task AppendRecordAsync(string path, string line, CancellationToken ct)
+    {
+        if (line.AsSpan().ContainsAny('\r', '\n'))
+        {
+            line = line.TrimEnd('\r', '\n').Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ');
+        }
+        var bytes = Encoding.UTF8.GetBytes(line + "\n");
+
+        await using var stream = new FileStream(
+            path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read,
+            bufferSize: 4096, useAsync: true);
+        // Isolate an interrupted last row so it cannot consume the next record on replay.
+        if (stream.Length > 0)
+        {
+            stream.Seek(-1, SeekOrigin.End);
+            if (stream.ReadByte() != '\n') stream.WriteByte((byte)'\n');
+        }
+        await stream.WriteAsync(bytes, ct).ConfigureAwait(false);
+        await stream.FlushAsync(ct).ConfigureAwait(false);
     }
 }
