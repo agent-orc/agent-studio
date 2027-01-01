@@ -31,6 +31,7 @@ export class JournalStore {
   private scope: JournalScope = EVERYTHING;
   /** Counts the reads of a first page, so an older answer has no effect. */
   private turn = 0;
+  private entryTurn = 0;
 
   readonly filter = signal<JournalFilter>('all');
   readonly steps = signal<readonly JournalStep[] | null>(null);
@@ -110,11 +111,14 @@ export class JournalStore {
 
   /** Reads one entry that the shown pages do not have, for an address that names it. Resolves to what is missing. */
   async open(id: string): Promise<JournalFailure | 'missing' | null> {
+    const turn = ++this.entryTurn;
     if (this.entry(id)) return null;
     try {
-      this.single.set(await firstValueFrom(this.http.get<JournalEntry>('/api/journal/entry', { params: { id } }).pipe(timeout(REQUEST_TIMEOUT_MS))));
+      const entry = await firstValueFrom(this.http.get<JournalEntry>('/api/journal/entry', { params: { id } }).pipe(timeout(REQUEST_TIMEOUT_MS)));
+      if (turn === this.entryTurn) this.single.set(entry);
       return null;
     } catch (error: unknown) {
+      if (turn !== this.entryTurn) return null;
       return error instanceof HttpErrorResponse && error.status === 404 ? 'missing' : failureOf(error);
     }
   }
