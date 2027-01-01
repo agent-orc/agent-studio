@@ -544,6 +544,18 @@ for (const createAnswer of ['id-only', 'keyed']) test(`bulk create with a ${crea
   assert.match(single.stdout, /^Created DEMO-8 in 0-backlog of Demo\./);
 });
 
+// A changed or incomplete create answer: neither the key, nor an id to read the card detail by.
+// The card exists (Studio stored it), but studio-op cannot name it, so it refuses cleanly instead
+// of crashing on a missing field.
+test('a create answer with neither key nor id refuses cleanly instead of crashing', async t => {
+  const f = await fixture(t);
+  f.state.createAnswer = 'malformed';
+  const output = await f.run(['create', '--project', 'Demo', '--title', 'Single']);
+  assert.equal(output.code, 1, output.stdout + output.stderr);
+  assert.equal(output.data.error, 'created-key-missing');
+  assert.match(output.data.message, /Single.*stable key could not be read/);
+});
+
 test('bulk create sends each explicit web access choice and leaves the default to Studio', async t => {
   const f = await fixture(t);
   const file = path.join(f.home, 'research.json');
