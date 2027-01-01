@@ -928,6 +928,7 @@ internal static class RunnerCapabilityProbe
             if (agy) process.StartInfo.Environment[AgySandboxProbe.DisableAutoUpdate] = "true";
             process.StartInfo.ArgumentList.Add("--version");
             if (!process.Start()) return null;
+            var timer = Stopwatch.StartNew();
             Task<string> stdout;
             Task<string>? stderr = null;
             if (firstStdoutLineOnly)
@@ -949,7 +950,8 @@ internal static class RunnerCapabilityProbe
                 try { process.Kill(entireProcessTree: true); } catch { }
                 return null;
             }
-            if (!Task.WaitAll(stderr is null ? [stdout] : [stdout, stderr], 1_000)) return null;
+            var drainMilliseconds = VersionOutputWaitMilliseconds(firstStdoutLineOnly, timeoutMilliseconds, timer.ElapsedMilliseconds);
+            if (!Task.WaitAll(stderr is null ? [stdout] : [stdout, stderr], drainMilliseconds)) return null;
             return new ProcessResult(process.ExitCode, stdout.Result, stderr?.Result ?? string.Empty);
         }
         catch
@@ -957,6 +959,11 @@ internal static class RunnerCapabilityProbe
             return null;
         }
     }
+
+    // Exit can precede the first output callback on a busy thread pool.
+    // Only that callback shares the probe budget. Full reads have a separate drain limit.
+    internal static int VersionOutputWaitMilliseconds(bool firstStdoutLineOnly, int timeoutMilliseconds, long elapsedMilliseconds)
+        => firstStdoutLineOnly ? (int)Math.Max(0, timeoutMilliseconds - elapsedMilliseconds) : 1_000;
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, ModelCatalogCache>
         CodexModelCatalogs = new(StringComparer.OrdinalIgnoreCase);
