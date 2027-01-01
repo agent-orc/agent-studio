@@ -5,22 +5,12 @@ import {
   type TaskDetailSubTab,
 } from '../../../core/navigation/task-detail-pane';
 
-/**
- * Owns which pane of the Increment 3 task detail (AGT-5021) shows, and the
- * cross-pane requests that switch it: one pane at a time, chosen from the
- * pane tabs or by a control in another pane (a commit row's review grade, a
- * Result document link, an aspect report).
- *
- * Provided locally on TaskDetailComponent, so each detail instance has its
- * own state.
- */
+/** Per-card tab selection and cross-tab document, review and pipeline requests. */
 @Injectable()
 export class LayoutPanesService {
   /** The pane the detail shows; set by the task detail from route and lane. */
-  readonly activePane = signal<TaskDetailPane>('brief');
-  /** The Git resource and polling wait for the Changes pane (AGT-3625). */
-  readonly pageGitVisible = signal(false);
-  readonly gitVisible = computed(() => this.pageGitVisible() || this.activePane() === 'changes');
+  readonly activePane = signal<TaskDetailPane>('overview');
+  readonly gitVisible = computed(() => this.activePane() === 'code' || this.activePane() === 'delivery');
 
   /**
    * A pane another control asks for. The task detail consumes it (clearing it

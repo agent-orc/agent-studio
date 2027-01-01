@@ -97,6 +97,7 @@ describe('TaskSelectionService · section access', () => {
   it('keeps the card open and hides only an optional section answered 403', async () => {
     openCard();
     await flushDocuments();
+    selection.loadResource('usage');
     await loading('usage');
     http.expectOne(section('usage')).flush({ error: 'forbidden' }, forbidden);
     await flushOverviewAndReview();
@@ -118,6 +119,7 @@ describe('TaskSelectionService · section access', () => {
     await loading('documents');
     for (const request of http.match(section('documents'))) request.flush({ error: 'forbidden' }, forbidden);
     http.expectOne(coreRead).flush(core);
+    selection.loadResource('usage');
     await loading('usage');
     http.expectOne(section('usage')).flush(reply('usage', { contextUsage: null }));
     await flushOverviewAndReview();
@@ -131,6 +133,7 @@ describe('TaskSelectionService · section access', () => {
   it('clears the selection only when the core read is refused, and names access', async () => {
     openCard();
     await flushDocuments();
+    selection.loadResource('usage');
     await loading('usage');
     http.expectOne(section('usage')).flush({ error: 'forbidden' }, forbidden);
     await flushOverviewAndReview();
@@ -162,6 +165,7 @@ describe('TaskSelectionService · section access', () => {
     await flushDocuments();
     await flushOverviewAndReview();
 
+    selection.loadResource('usage');
     http.expectNone(section('usage'));
     expect(selection.resourceStates().usage).toEqual({ phase: 'restricted', reason: 'section-access-denied' });
     expect(selection.selected()?.promptMarkdown).toBe('prompt markdown');

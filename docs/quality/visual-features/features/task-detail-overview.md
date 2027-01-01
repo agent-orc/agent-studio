@@ -2,29 +2,21 @@
 
 ## Purpose
 
-The overview tab is the first review surface for a task. It shows status,
-agent configuration, project identity, references, pipeline progress, and the
-current review posture in one place.
+Overview opens first in every lane. The notices, summary tiles, run decision and result scroll below the fixed header and tabs.
 
 ![Task detail overview](../../../assets/images/detail-overview--pinned.png)
 
 ## Relevant State
 
 - Manifest id: `task-detail-overview`
-- Route: `/tasks/DEMO-9`
+- Route: `#/tasks/DEMO-9/overview`
 - Viewport: `1440x900`
 - Data state: pinned DEMO-9 task selected from the live board
-- Visible state: Overview tab, task status, agent block, references, and pipeline
+- Visible state: Overview opens first in every lane. The notices, summary tiles, run decision and result scroll below the fixed header and tabs.
 
 ## How To Recreate The Screenshot
 
-```sh
-./scripts/visual-docs/generate.sh
-```
-
-The Playwright spec opens the board, selects a preferred pinned DEMO-9 task such as
-`ASS-847`, waits for `overview-tab`, and captures
-`docs/assets/images/detail-overview--pinned.png`.
+Open the pinned DEMO-9 card, select `task-pane-tab-overview`. Wait for the labelled panel to finish loading. The linked capture records the earlier layout.
 
 ## Marketing Usage
 

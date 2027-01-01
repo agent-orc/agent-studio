@@ -14,7 +14,7 @@ function job(overrides: Partial<TaskInfo> = {}): TaskInfo {
   } as TaskInfo;
 }
 
-async function build(open: boolean, overrides: Partial<TaskInfo> = {}, isRunning = false) {
+async function build(overrides: Partial<TaskInfo> = {}, isRunning = false) {
   TestBed.resetTestingModule();
   await TestBed.configureTestingModule({
     imports: [CommandDeckComponent],
@@ -27,7 +27,6 @@ async function build(open: boolean, overrides: Partial<TaskInfo> = {}, isRunning
   fixture.componentRef.setInput('modelDraft', 'gpt-6');
   fixture.componentRef.setInput('thinkingLevelDraft', 'high');
   fixture.componentRef.setInput('isRunning', isRunning);
-  fixture.componentRef.setInput('open', open);
   fixture.detectChanges();
   return fixture;
 }
@@ -38,17 +37,14 @@ const query = (fixture: Awaited<ReturnType<typeof build>>, testId: string) =>
 afterEach(() => TestBed.resetTestingModule());
 
 describe('CommandDeckComponent (AGT-5021 deck)', () => {
-  it('starts closed with the agent in one line and the disclosure marker first', async () => {
-    const fixture = await build(false);
-    const toggle = query(fixture, 'deck-toggle')!;
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(toggle.firstElementChild?.tagName.toLowerCase()).toBe('app-disclosure-marker');
-    expect(query(fixture, 'deck-summary')?.textContent).toContain('gpt-6 · high');
-    expect(query(fixture, 'deck-body')).toBeNull();
+  it('shows agent settings immediately in Related', async () => {
+    const fixture = await build();
+    expect(query(fixture, 'deck-toggle')).toBeNull();
+    expect(query(fixture, 'deck-body')).not.toBeNull();
   });
 
   it('shows project, agent, pin mode, worktree and branch when open', async () => {
-    const fixture = await build(true, {
+    const fixture = await build({
       executionLocation: { state: 'running', executionKind: 'local', worktreePath: '/wt/agt-1', branch: 'task/agt-1' } as unknown as TaskInfo['executionLocation'],
     });
     expect(query(fixture, 'commandbar-project')).not.toBeNull();
@@ -58,25 +54,23 @@ describe('CommandDeckComponent (AGT-5021 deck)', () => {
   });
 
   it('leaves out a worktree and branch the card does not have', async () => {
-    const fixture = await build(true);
+    const fixture = await build();
     expect(query(fixture, 'deck-worktree')).toBeNull();
     expect(query(fixture, 'deck-branch')).toBeNull();
   });
 
-  it('emits the toggle, the CLI log and Open in VS Code', async () => {
-    const fixture = await build(false);
+  it('emits the full log and editor actions', async () => {
+    const fixture = await build();
     const seen: string[] = [];
-    fixture.componentInstance.toggleOpen.subscribe(() => seen.push('toggle'));
     fixture.componentInstance.openLog.subscribe(() => seen.push('log'));
     fixture.componentInstance.openInVsCode.subscribe(() => seen.push('vscode'));
-    query(fixture, 'deck-toggle')!.click();
     query(fixture, 'deck-cli-log')!.click();
     query(fixture, 'open-in-vscode')!.click();
-    expect(seen).toEqual(['toggle', 'log', 'vscode']);
+    expect(seen).toEqual(['log', 'vscode']);
   });
 
   it.each(['6-completed', '7-archive'])('keeps the agent selection read-only in terminal state %s', async state => {
-    const fixture = await build(true, { state });
+    const fixture = await build({ state });
     const trigger = fixture.nativeElement.querySelector(
       '[data-testid="overview-agent"] [data-testid="chat-compose-model"]') as HTMLButtonElement;
     expect(trigger.disabled).toBe(true);
@@ -85,8 +79,8 @@ describe('CommandDeckComponent (AGT-5021 deck)', () => {
   it('keeps the agent selection editable before delivery and locked while the agent runs', async () => {
     const trigger = (fixture: Awaited<ReturnType<typeof build>>) => fixture.nativeElement.querySelector(
       '[data-testid="overview-agent"] [data-testid="chat-compose-model"]') as HTMLButtonElement;
-    expect(trigger(await build(true)).disabled).toBe(false);
-    expect(trigger(await build(true, {}, true)).disabled).toBe(true);
-    expect(query(await build(true), 'overview-agent-cli')?.textContent).toContain('Codex');
+    expect(trigger(await build()).disabled).toBe(false);
+    expect(trigger(await build({}, true)).disabled).toBe(true);
+    expect(query(await build(), 'overview-agent-cli')?.textContent).toContain('Codex');
   });
 });

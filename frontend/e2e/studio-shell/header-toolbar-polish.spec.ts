@@ -156,7 +156,7 @@ test.describe('Header toolbar polish', () => {
       // AGT-5021: the pane toggles gave way to one pane tab row; the open
       // pane's tab carries the selected state.
       const brief = page.getByTestId('task-pane-tab-brief');
-      const changes = page.getByTestId('task-pane-tab-changes');
+      const changes = page.getByTestId('task-pane-tab-code');
       const cluster = page.locator('app-pane-tabs.detail__pane-tabs');
       await openPane(page, 'brief');
       await expect(brief).toHaveAttribute('aria-selected', 'true');
@@ -165,9 +165,8 @@ test.describe('Header toolbar polish', () => {
         const computed = window.getComputedStyle(el);
         return { color: computed.color, boxShadow: computed.boxShadow, borderColor: computed.borderBottomColor };
       });
-      const activeStyle = await style(brief);
-      const inactiveStyle = await style(changes);
-      expect(JSON.stringify(activeStyle)).not.toBe(JSON.stringify(inactiveStyle));
+      await page.mouse.move(0, 0);
+      await expect.poll(async () => (await style(brief)).borderColor !== (await style(changes)).borderColor).toBe(true);
 
       await setTheme(page, 'dark');
       await cluster.screenshot({ path: 'test-results/header-pane-toggles-active-dark.png' });

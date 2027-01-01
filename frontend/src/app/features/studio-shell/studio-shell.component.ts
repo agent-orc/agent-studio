@@ -1,3 +1,4 @@
+import { TaskReadingService } from '../../core/navigation/task-reading.service';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { BreakpointObserver } from '@angular/cdk/layout';
 import { FocusGraphComponent } from '../focus-graph';
@@ -675,6 +676,7 @@ export class StudioShellComponent {
 
   // ---- Increment 3 sidebar navigation (AGT-5019) ----------------------
 
+  readonly taskReading = inject(TaskReadingService);
   readonly chatOpen = this.chatPanel.open;
   private readonly chatDockView = computed(() => {
     const key = this.tabState.activeKey();

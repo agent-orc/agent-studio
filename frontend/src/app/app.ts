@@ -282,18 +282,15 @@ export class App implements OnInit, OnDestroy {
   readonly pageContext = inject(PageContextService);
   /** The tab inside the open task's pane, for its route and lazy resources. */
   readonly routeDetailTab = signal<TaskDetailSubTab | null>(null);
-  /**
-   * The pane the address names for one task (AGT-5021). It belongs to that
-   * task reference, so another task opens on its own default pane.
-   */
-  private readonly taskPaneRoute = signal<{ reference: string; pane: TaskDetailPane } | null>(null);
+  /** Pager navigation retains a supported pane. A fresh board open resets it. */
+  private readonly taskPaneRoute = signal<TaskDetailPane | null>(null);
   private routedTaskReference: string | null = null;
   readonly routeTaskPane = computed<TaskDetailPane | null>(() => {
     const route = this.taskPaneRoute();
     const info = this.selectedJob()?.info;
     if (!route || !info) return null;
-    const reference = route.reference.toLowerCase();
-    return [info.key, info.displayKey, info.id].some(value => value?.toLowerCase() === reference) ? route.pane : null;
+    if (route === 'concept' && info.mode !== 'concept') return 'overview';
+    return route;
   });
   readonly studioRouteReady = signal(false);
   private pendingStudioTaskReference: string | null = null;
@@ -2107,7 +2104,7 @@ export class App implements OnInit, OnDestroy {
         const sameTask = this.routedTaskReference?.toLowerCase() === route.reference.toLowerCase();
         if (route.subTab || !sameTask) this.routeDetailTab.set(route.subTab);
         this.routedTaskReference = route.reference;
-        this.taskPaneRoute.set(route.pane ? { reference: route.reference, pane: route.pane } : null);
+        this.taskPaneRoute.set(route.pane);
         // An old `?view=` address is rewritten to the pane it maps to.
         if (route.legacyView) replaceTaskPaneRoute(route.reference, route.pane);
         this.pendingStudioTaskReference = route.reference;
@@ -2134,9 +2131,7 @@ export class App implements OnInit, OnDestroy {
 
   /** A pane chosen in the task detail becomes the task's address (AGT-5021). */
   onTaskPaneChange(pane: TaskDetailPane): void {
-    const info = this.selectedJob()?.info;
-    const reference = info?.key?.trim() || info?.displayKey?.trim() || info?.id;
-    if (reference) this.taskPaneRoute.set({ reference, pane });
+    this.taskPaneRoute.set(pane);
   }
   /**
    * AGT-2067 — settings-gear on the embedded URL preview deep-links to the

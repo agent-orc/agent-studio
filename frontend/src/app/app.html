@@ -298,14 +298,13 @@
                 <main class="workspace__main workspace__main--studio" data-testid="studio-task">
                   <app-job-detail #jobDetail
                                   [detail]="detail"
-                                  [mobilePrimary]="studioTabActionsTriage()"
                                   [watchPaths]="watchPaths()"
                                   [mutationsBlocked]="updateClient.mutationsBlocked()"
+                                  (chatToggle)="toggleOrchestratorChat()"
                                   [routePane]="routeTaskPane()"
                                   [routeDetailTab]="routeDetailTab()"
                                   [toolbar]="studioTaskToolbar()"
                                   (back)="closeDetail()"
-                                  (mobilePrimaryRequest)="onStudioTriagePrimary()"
                                   (fileSaved)="onFileSaved()"
                                   (projectChanged)="onProjectChanged($event)"
                                   (triageMoveRequested)="onTriageMove(detail.info, $event)"

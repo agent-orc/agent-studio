@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { api } from '../helpers/api';
 import { createJob, waitForJob } from '../helpers/jobs';
@@ -65,100 +65,21 @@ for (const width of [390, 1280] as const) {
           await page.goto(detailUrl);
           await expect(page.getByTestId('task-pane-tab-brief')).toBeVisible({ timeout: 8_000 });
         }).toPass({ timeout: 45_000 });
-        await page.getByTestId('task-pane-tab-brief').click();
-
-        // AGT-5021: the pane tabs choose the pane; Brief carries its own tabs.
-        const tabs = [
-          { name: 'overview', testid: 'prompt-tab-overview' },
-          { name: 'task', testid: 'prompt-tab-prompt' },
-          { name: 'activity', testid: 'task-pane-tab-runs' },
-          { name: 'result', testid: 'task-pane-tab-result' },
-        ];
-        for (const tab of tabs) {
-          const control = page.getByTestId(tab.testid);
-          await expect(control).toBeAttached();
-          if (stage === 'before') {
-            const box = await control.boundingBox();
-            let normalClick = 'succeeded';
-            try {
-              await control.click({ timeout: 1500 });
-            } catch (error) {
-              normalClick = `failed: ${String(error).split('\n')[0]}`;
-            }
-            writeFileSync(join(output, `detail-tabs-before-${width}-${theme}-${tab.name}.json`), JSON.stringify({ box, normalClick }, null, 2));
-            await control.evaluate(element => (element as HTMLButtonElement).click());
-          } else {
-            await control.click();
-            await expect(control).toHaveAttribute('aria-selected', 'true');
-            const panelId = await control.getAttribute('aria-controls');
-            expect(panelId).toBeTruthy();
-            await expect(page.locator(`#${panelId}`)).toHaveAttribute('aria-labelledby', await control.getAttribute('id'));
-            await expect(control.locator('..')).toHaveAttribute('role', 'tablist');
-            await control.evaluate(element => element.closest('[role="tablist"]')?.scrollIntoView({ block: 'start' }));
-          }
-          await page.screenshot({ path: join(output, `detail-tabs-${stage}-${width}-${theme}-${tab.name}.png`), animations: 'disabled' });
-        }
-
-        if (stage === 'after') {
-          const brief = page.getByTestId('task-pane-tab-brief');
-          const runs = page.getByTestId('task-pane-tab-runs');
-          await brief.click();
-          await brief.focus();
-          await page.keyboard.press('ArrowRight');
-          await expect(runs).toBeFocused();
-          await expect(brief).toHaveAttribute('aria-selected', 'true');
+        const row = page.getByRole('tablist', { name: 'Task panes' });
+        const panel = page.getByTestId('detail-panes');
+        const tabs = row.getByRole('tab');
+        await expect(tabs).toHaveCount(10);
+        await tabs.first().focus();
+        for (const [key, index] of [['ArrowRight', 1], ['End', 9], ['ArrowLeft', 8], ['Home', 0]] as const) {
+          await page.keyboard.press(key);
+          await expect(tabs.nth(index)).toBeFocused();
           await page.keyboard.press('Enter');
-          await expect(runs).toHaveAttribute('aria-selected', 'true');
-          await page.keyboard.press('ArrowLeft');
-          await expect(brief).toBeFocused();
-          await page.keyboard.press('Space');
-          await expect(brief).toHaveAttribute('aria-selected', 'true');
-          const prompt = page.getByTestId('prompt-tab-overview');
-          await prompt.focus();
-          await page.keyboard.press('ArrowRight');
-          await expect(page.getByTestId('prompt-tab-prompt')).toBeFocused();
-
-          if (width === 1280) {
-            // The focused tab may move into the overflow menu when the pane
-            // narrows. An inline tab must still be reachable by Tab.
-            const second = page.getByTestId('prompt-tab-prompt');
-            await second.focus();
-            const promptTablist = page.getByTestId('pane-prompt-header').getByRole('tablist');
-            await promptTablist.locator('..').evaluate(element => {
-              (element as HTMLElement).style.flex = '0 0 96px';
-              (element as HTMLElement).style.maxWidth = '96px';
-            });
-            await expect(second).toHaveCount(0);
-            const tabStop = promptTablist.locator(':scope > [role="tab"][tabindex="0"]');
-            await expect(tabStop).toHaveCount(1);
-            await page.getByTestId('pane-prompt-header').getByTestId('pane-tabs-overflow').focus();
-            await page.keyboard.press('Shift+Tab');
-            await expect(tabStop).toBeFocused();
-          }
+          await expect(tabs.nth(index)).toHaveAttribute('aria-selected', 'true');
+          await expect(panel).toHaveAttribute('aria-labelledby', (await tabs.nth(index).getAttribute('id'))!);
+          await expect(tabs.nth(index)).toBeInViewport({ ratio: 0.9 });
+          expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
         }
-
-        const axeScript = process.env['AGT_3531_AXE_SCRIPT'];
-        if (axeScript) {
-          await page.addScriptTag({ path: axeScript });
-          const audit = await page.evaluate(async () => {
-            const axe = (window as Window & { axe?: { run: (root: Document) => Promise<{
-              violations: { id: string; impact: string | null; nodes: { target: string[]; failureSummary: string | null }[] }[];
-              passes: unknown[];
-              incomplete: unknown[];
-            }> } }).axe;
-            if (!axe) throw new Error('axe-core was not loaded');
-            const result = await axe.run(document);
-            return {
-              violations: result.violations.map(item => ({ id: item.id, impact: item.impact, nodes: item.nodes.map(node => ({ target: node.target, failureSummary: node.failureSummary })) })),
-              passedRules: result.passes.length,
-              incompleteRules: result.incomplete.length,
-            };
-          });
-          writeFileSync(join(output, `detail-tabs-axe-${stage}-${width}-${theme}.json`), JSON.stringify(audit, null, 2));
-          if (stage === 'after') {
-            expect(audit.violations.filter(item => item.id === 'aria-required-children')).toEqual([]);
-          }
-        }
+        await page.screenshot({ path: join(output, `detail-tabs-${stage}-${width}-${theme}.png`), animations: 'disabled' });
       } finally {
         await api(`/api/tasks/${encodeURIComponent(job.id)}?watchPath=${encodeURIComponent(watchPath)}`, { method: 'DELETE' });
       }

@@ -423,7 +423,7 @@ describe('GitPaneComponent', () => {
     const layout = TestBed.inject(LayoutPanesService);
     badge?.click();
     expect(layout.requestedPromptTab()).toBe('code-review');
-    expect(layout.requestedPane()).toBe('review');
+    expect(layout.requestedPane()).toBe('team');
   });
 
   it('shows no rating badge when no review matches the shown commit (AGT-1995)', async () => {

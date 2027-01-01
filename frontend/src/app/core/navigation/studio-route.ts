@@ -2,7 +2,7 @@ import { graphQuery, readGraphOptions, workbenchItemFocus, type GraphOptions } f
 import { routeSegmentOf, withRouteSegment } from './url-hash.util';
 import { studioProjectSlug } from './studio-project-slug.util';
 import { DECISIONS_VIEWS, RUN_AREA_VIEWS, isRunArea, isRunAreaView, type DecisionRecordTab, type DecisionsView, type GoalTab, type MagazineLocation, type RunPageTab, type StudioTab, type TeamTab, type WorkspacePage } from './studio-tab';
-import { isTaskDetailPane, taskPaneForLegacyView, taskPanePath, type TaskDetailPane, type TaskDetailSubTab } from './task-detail-pane';
+import { taskPaneFromPath, taskPaneForLegacyView, taskPanePath, type TaskDetailPane, type TaskDetailSubTab } from './task-detail-pane';
 
 const SETTINGS_PAGE_SECTIONS: Readonly<Record<string, string>> = {
   users: 'access',
@@ -124,8 +124,11 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
   if (segments.join('/') === 'workspace/operations/structure') return { kind: 'structure' };
   if (segments.length === 4 && segments[0] === 'projects' && segments[2] === 'operations' && segments[3] === 'structure')
     return { kind: 'structure', projectSlug: segments[1] };
-  if (segments.length === 3 && segments[0] === 'tasks' && segments[1] && isTaskDetailPane(segments[2])) {
-    return { kind: 'task', reference: segments[1], pane: segments[2], subTab: null };
+  if (segments.length === 3 && segments[0] === 'tasks' && segments[1]) {
+    const pane = taskPaneFromPath(segments[2]);
+    if (!pane) return null;
+    if (pane !== segments[2]) return { kind: 'task', reference: segments[1], pane, subTab: null, legacyView: true };
+    return { kind: 'task', reference: segments[1], pane, subTab: null };
   }
   if (segments.length === 2 && segments[0] === 'tasks' && segments[1]) {
     const legacy = taskPaneForLegacyView(query.get('view'));

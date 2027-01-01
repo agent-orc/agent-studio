@@ -2,15 +2,6 @@
          [appTaskArtifactLinks]="artifactLinkContext()"
          [class.detail__feed]="pageSection() && activeInspectorTab() === 'activity'"
          data-testid="pane-protocol">
-  <!--
-    F38: Protocol / Activity tabs are lifted into the pane-header's
-    `[tabs]` slot so the right pane mirrors the left pane's
-    "header = single row of tabs + trailing actions" pattern. The tab
-    items carry their own live-dot (Activity while running) and
-    spinner (Protocol while summary is generating), so the legacy
-    `pane__live-dot` / `pane__spinner` / `pane__badge--failed` glyphs
-    are gone from the header.
-  -->
   <app-pane-header
     modifier="cool"
     testid="pane-protocol-header"
@@ -294,12 +285,6 @@
                     [jobId]="detail().info.id"
                     [watchPath]="detail().info.watchPath"
                     (resultSelected)="selectedPreviousResult.set($event)" />
-                  @if (!selectedPreviousResult()) {
-                    <app-task-picture-pairs resultPictures
-                      [jobId]="detail().info.id"
-                      [watchPath]="detail().info.watchPath"
-                      [revision]="detail().statusMarkdown" />
-                  }
                 </app-result-view>
               }
             }

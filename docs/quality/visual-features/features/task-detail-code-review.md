@@ -2,29 +2,21 @@
 
 ## Purpose
 
-The Code Review tab is the task-local place for review passes. A human can run
-or inspect code review work without separating the review from the task that
-produced the change.
+Team holds the Code Review panel, its model selector and review passes.
 
 ![Task detail code review tab](../../../assets/images/detail-code-review--pinned.png)
 
 ## Relevant State
 
 - Manifest id: `task-detail-code-review`
-- Route: `/tasks/DEMO-9`
+- Route: `#/tasks/DEMO-9/team`
 - Viewport: `1440x900`
 - Data state: pinned DEMO-9 task selected from the live board
-- Visible state: Code Review tab with model selector and review action
+- Visible state: Team holds the Code Review panel, its model selector and review passes.
 
 ## How To Recreate The Screenshot
 
-```sh
-./scripts/visual-docs/generate.sh
-```
-
-The Playwright spec opens a pinned DEMO-9 task, clicks `prompt-tab-code-review`,
-waits for `code-review-panel`, and captures
-`docs/assets/images/detail-code-review--pinned.png`.
+Open the pinned DEMO-9 card, select `task-pane-tab-team`, then select `prompt-tab-code-review`. Wait for the labelled panel to finish loading. The linked capture records the earlier layout.
 
 ## Marketing Usage
 

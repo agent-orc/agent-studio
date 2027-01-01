@@ -13,7 +13,7 @@ export interface SummaryTile {
   label: string;
   value: string;
   detail: string;
-  /** The pane that holds the tile's facts in full. */
+  /** The tab that holds the details. */
   pane: TaskDetailPane;
   tone: StatusTone | null;
   steps: readonly { id: string; tone: StatusTone; title: string }[];
@@ -44,10 +44,7 @@ const STEP_TONES: Readonly<Record<PipelineStepStatus, StatusTone>> = {
 const plural = (count: number, word: string, words = `${word}s`) => `${count} ${count === 1 ? word : words}`;
 
 /**
- * The four summary tiles of the Increment 3 task detail (AGT-5021): what
- * happens now, how far the pipeline got, the proof and code so far, and what
- * the card spent and depends on. Each tile names only facts the card already
- * carries and opens the pane that shows them in full.
+ * Overview links recorded facts to the corresponding card tabs.
  */
 export function buildSummaryTiles(inputs: SummaryTileInputs): SummaryTile[] {
   return [nowTile(inputs), pipelineTile(inputs), proofTile(inputs), costTile(inputs.info)];
@@ -55,7 +52,7 @@ export function buildSummaryTiles(inputs: SummaryTileInputs): SummaryTile[] {
 
 function nowTile({ outcome, running, elapsed }: SummaryTileInputs): SummaryTile {
   return {
-    id: 'now', label: 'Now', pane: running ? 'runs' : 'result', steps: [],
+    id: 'now', label: 'Now', pane: running ? 'activity' : 'overview', steps: [],
     value: running ? `Running${elapsed ? ' · ' + elapsed : ''}` : outcome.label,
     detail: outcome.detail,
     tone: running ? 'running' : protocolVerdictTone(outcome),
@@ -76,7 +73,7 @@ function pipelineTile({ execution, stepNames, running, elapsed }: SummaryTileInp
   const durationMs = Date.parse(execution?.completedAt ?? '') - Date.parse(execution?.startedAt ?? '');
   const duration = durationMs >= 0 ? formatStepDuration(durationMs) : running ? elapsed : '';
   return {
-    id: 'pipeline', label: 'Pipeline', pane: 'runs', tone: null, steps,
+    id: 'pipeline', label: 'Pipeline', pane: 'activity', tone: null, steps,
     value: execution ? `${passed}/${counted.length} passed${duration ? ' · ' + duration : ''}` : 'No pipeline run yet',
     detail: execution
       ? [`Attempt ${attempt}`, failed ? `${failed} need attention` : null].filter(Boolean).join(' · ')
@@ -88,7 +85,7 @@ function proofTile({ info, commits }: SummaryTileInputs): SummaryTile {
   const reviews = info.reviewProjection?.attempts?.length ?? 0;
   const branch = info.executionLocation?.branch || info.gitContext?.branch || null;
   return {
-    id: 'proof', label: 'Proof & code', pane: info.mode === 'concept' ? 'review' : 'changes', tone: null, steps: [],
+    id: 'proof', label: 'Proof & code', pane: info.mode === 'concept' ? 'team' : 'code', tone: null, steps: [],
     value: `${plural(commits, 'commit')} · ${plural(reviews, 'review')}`,
     detail: branch ?? (commits > 0 ? 'Commits on the task branch' : 'No branch yet'),
   };
@@ -102,10 +99,10 @@ function costTile(info: TaskInfo): SummaryTile {
   const related = (references?.relatedTo?.length ?? 0) + (references?.blockedBy?.length ?? 0)
     + (references?.supersedes?.length ?? 0) + (references?.workbenches?.length ?? 0);
   return {
-    id: 'cost', label: 'Cost & relations', pane: 'relations', tone: null, steps: [],
+    id: 'cost', label: 'Cost & relations', pane: 'cost', tone: null, steps: [],
     value: summary && summary.totalTokens > 0
       ? `${cost == null ? '' : '$' + cost.toFixed(2) + ' · '}${formatTokens(summary.totalTokens)} tok`
-      : 'No usage recorded',
+      : (summary ? 'No usage recorded' : '–'),
     detail: `${plural(dependencies, 'dependency', 'dependencies')} · ${plural(related, 'reference')}`,
   };
 }

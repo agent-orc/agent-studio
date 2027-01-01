@@ -123,7 +123,7 @@ export class OverviewPaneComponent {
    * agent work, runs and regression radar in the Runs pane.
    */
   readonly inlinePipeline = input(false);
-  readonly section = input<'brief' | 'runs'>('brief');
+  readonly section = input<'brief' | 'runs' | 'cost'>('brief');
   /** Raw task prompt markdown (`promptMarkdown`), surfaced via the Prompt
    *  popover next to the title. Empty/absent hides the trigger. */
   readonly promptMarkdown = input<string | null | undefined>('');

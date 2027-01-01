@@ -85,13 +85,13 @@ export class ExecutionMonitorComponent {
     return withRouteSegment(this.document.location.hash, route);
   }
 
-  /** A run or a pipeline step opens the card's Runs pane on it (AGT-5021). */
+  /** A run or a pipeline step opens the card's Activity tab on it (AGT-5021). */
   card(key: string, attempt?: string | null, step?: string): string {
     const params = new URLSearchParams();
     if (step) params.set('focus', 'step:' + step);
     else if (attempt) params.set('focus', 'run:' + attempt);
     const query = params.toString();
-    return this.href(taskPanePath(key, query ? 'runs' : null) + (query ? '?' + query : ''));
+    return this.href(taskPanePath(key, query ? 'activity' : null) + (query ? '?' + query : ''));
   }
 
   host(id: string, capability?: string): string {

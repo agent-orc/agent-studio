@@ -2,28 +2,21 @@
 
 ## Purpose
 
-The Git focus state shows the code evidence directly: commits, changed files,
-and file tree context. Review can temporarily focus on repository facts without
-losing the task.
+Code gives commits and file previews the width of the card. Delivery holds integration and release status.
 
 ![Task detail Git focus](../../../assets/images/detail-git-focus--pinned.png)
 
 ## Relevant State
 
 - Manifest id: `task-detail-git-focus`
-- Route: `/tasks/DEMO-9`
+- Route: `#/tasks/DEMO-9/code`
 - Viewport: `1440x900`
 - Data state: pinned DEMO-9 task selected from the live board
-- Visible state: Git pane is visible while prompt and protocol panes are hidden
+- Visible state: Code gives commits and file previews the width of the card. Delivery holds integration and release status.
 
 ## How To Recreate The Screenshot
 
-```sh
-./scripts/visual-docs/generate.sh
-```
-
-The Playwright spec opens a pinned DEMO-9 task, enables the Git pane, hides prompt
-and protocol panes, and captures `docs/assets/images/detail-git-focus--pinned.png`.
+Open the pinned DEMO-9 card, select `task-pane-tab-code`. Wait for the labelled panel to finish loading. The linked capture records the earlier layout.
 
 ## Marketing Usage
 

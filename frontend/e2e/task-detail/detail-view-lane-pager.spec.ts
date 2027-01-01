@@ -94,7 +94,7 @@ function uid(suffix: string) {
 async function clickCardAndWaitForDetail(page: Page, jobId: string): Promise<void> {
   await page.locator('[data-testid="task-card"]', { hasText: jobId }).first().click();
   await expectTaskOpen(page, jobId);
-  await expect(page.getByTestId('studio-lane-select')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('studio-task-pager-position')).toBeVisible({ timeout: 10_000 });
 }
 
 /** The view bar names the open task; fixture titles equal their ids. */
@@ -199,9 +199,9 @@ test.describe('Detail view - lane pager', () => {
 
       // The lane has at least our 5 fixtures, so position is "k / N" with N >= 5.
       const count = page.getByTestId('studio-task-pager-position');
-      await expect(count).toContainText(/^\d+ \/ \d+$/);
+      await expect(count).toHaveText(/^\s*\d+ of \d+\s*$/);
       const initial = (await count.textContent())!.trim();
-      const [posStr, totalStr] = initial.split('/').map(s => s.trim());
+      const [posStr, totalStr] = initial.split(' of ').map(s => s.trim());
       const total = Number(totalStr);
       expect(total).toBeGreaterThanOrEqual(5);
       const startPos = Number(posStr);
@@ -211,12 +211,12 @@ test.describe('Detail view - lane pager', () => {
 
       // Next advances to the fourth job in the captured iteration.
       await page.getByTestId('studio-task-next').click();
-      await expect(count).toHaveText(`${startPos + 1} / ${total}`, { timeout: 15_000 });
+      await expect(count).toHaveText(`${startPos + 1} of ${total}`, { timeout: 15_000 });
       await expectTaskOpen(page, order[3], 20_000);
 
       // Prev rewinds.
       await page.getByTestId('studio-task-prev').click();
-      await expect(count).toHaveText(`${startPos} / ${total}`, { timeout: 15_000 });
+      await expect(count).toHaveText(`${startPos} of ${total}`, { timeout: 15_000 });
       await expectTaskOpen(page, order[2], 20_000);
     } finally {
       for (const id of ids) await deleteJob(id, wp.path).catch(() => {});
@@ -249,7 +249,7 @@ test.describe('Detail view - lane pager', () => {
       await clickCardAndWaitForDetail(page, order[2]);
       const count = page.getByTestId('studio-task-pager-position');
       const initial = (await count.textContent())!.trim();
-      const [posStr, totalStr] = initial.split('/').map(s => s.trim());
+      const [posStr, totalStr] = initial.split(' of ').map(s => s.trim());
       const startPos = Number(posStr);
       const startTotal = Number(totalStr);
 
@@ -265,20 +265,17 @@ test.describe('Detail view - lane pager', () => {
         resp.request().method() === 'POST'
         && resp.url().includes(`/api/v1/projects/-/tasks/${encodeURIComponent(order[3])}/move`)
       , { timeout: 30_000 });
-      // Lane moves now live in the ⋯ overflow context menu, not the lane
-      // dropdown (the dropdown only pages through lanes). 0-backlog offers
-      // "Move to Completed" there.
-      await page.getByTestId('studio-triage-overflow-btn').click();
-      await page.getByTestId('studio-triage-overflow-item-move-to-completed').click();
+      // Promotion moves the card out of the captured Backlog lane.
+      await page.getByTestId('studio-triage-action-promote-prep').click();
       await moveResponse;
 
       await expectTaskOpen(page, order[4], 20_000);
       // The new detail view is anchored on order[4], which is still in backlog.
       await expect(page.getByTestId('studio-lane-select')).toHaveValue('0-backlog', { timeout: 20_000 });
       // Pager count shrunk by one and the position is preserved.
-      await expect(count).toHaveText(`${startPos + 1} / ${startTotal - 1}`, { timeout: 15_000 });
+      await expect(count).toHaveText(`${startPos + 1} of ${startTotal - 1}`, { timeout: 15_000 });
     } finally {
-      // The fourth job was moved to completed; the rest stay in backlog.
+      // The fourth job was moved to preparation; the rest stay in backlog.
       for (const id of ids) {
         await moveTask(id, wp.path, '7-archive').catch(() => {});
         await deleteJob(id, wp.path).catch(() => {});
@@ -304,7 +301,7 @@ test.describe('Detail view - lane pager', () => {
       await clickCardAndWaitForDetail(page, order[2]);
       const count = page.getByTestId('studio-task-pager-position');
       const initial = (await count.textContent())!.trim();
-      const [posStr, totalStr] = initial.split('/').map(s => s.trim());
+      const [posStr, totalStr] = initial.split(' of ').map(s => s.trim());
       const startPos = Number(posStr);
       const startTotal = Number(totalStr);
 
@@ -327,7 +324,7 @@ test.describe('Detail view - lane pager', () => {
       await deleteResponse;
 
       await expectTaskOpen(page, order[4], 20_000);
-      await expect(count).toHaveText(`${startPos + 1} / ${startTotal - 1}`, { timeout: 15_000 });
+      await expect(count).toHaveText(`${startPos + 1} of ${startTotal - 1}`, { timeout: 15_000 });
     } finally {
       for (const id of ids) await deleteJob(id, wp.path).catch(() => {});
     }
@@ -353,12 +350,12 @@ test.describe('Detail view - lane pager', () => {
       await clickCardAndWaitForDetail(page, order[0]);
       const count = page.getByTestId('studio-task-pager-position');
       const initial = (await count.textContent())!.trim();
-      const [posStr, totalStr] = initial.split('/').map(s => s.trim());
+      const [posStr, totalStr] = initial.split(' of ').map(s => s.trim());
       const startPos = Number(posStr);
       const startTotal = Number(totalStr);
 
       // Triage three of the five fixtures in a row via the ⋯ overflow context
-      // menu (lane moves moved there; the dropdown now only pages lanes).
+      // primary action, leaving the pager on its captured lane.
       // The pager must keep the same numeric position while the total drops
       // by one each time, and the panel must land on the next captured slug
       // each time without the user touching prev/next.
@@ -369,11 +366,10 @@ test.describe('Detail view - lane pager', () => {
           resp.request().method() === 'POST'
           && resp.url().includes(`/api/v1/projects/-/tasks/${encodeURIComponent(movingId)}/move`)
         , { timeout: 30_000 });
-        await page.getByTestId('studio-triage-overflow-btn').click();
-        await page.getByTestId('studio-triage-overflow-item-move-to-completed').click();
+        await page.getByTestId('studio-triage-action-promote-prep').click();
         await moveResp;
         await expectTaskOpen(page, order[i + 1], 20_000);
-        await expect(count).toHaveText(`${startPos} / ${startTotal - (i + 1)}`, { timeout: 15_000 });
+        await expect(count).toHaveText(`${startPos} of ${startTotal - (i + 1)}`, { timeout: 15_000 });
         // The lane the detail header shows must still be 0-backlog - the next
         // captured slug is anchored on the original lane, not on the lane the
         // user just moved the previous job to.
@@ -406,7 +402,7 @@ test.describe('Detail view - lane pager', () => {
       const before = (await page.getByTestId('studio-task-pager-position').textContent())!.trim();
 
       await page.reload();
-      await expect(page.getByTestId('studio-lane-select')).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('studio-task-pager-position')).toBeVisible({ timeout: 10_000 });
       const pager = page.getByTestId('studio-task-pager-position');
       await expect(pager).toBeVisible({ timeout: 10_000 });
       await expect(page.getByTestId('studio-task-pager-position')).toHaveText(before, { timeout: 5_000 });
@@ -434,13 +430,13 @@ test.describe('Detail view - lane pager', () => {
       // showed no pager until the user pressed an arrow key; the snapshot
       // was only captured on board click or pager step.
       await page.goto(`/?job=${encodeURIComponent(ids[1])}&watchPath=${encodeURIComponent(wp.path)}`);
-      await expect(page.getByTestId('studio-lane-select')).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('studio-task-pager-position')).toBeVisible({ timeout: 10_000 });
 
       const pager = page.getByTestId('studio-task-pager-position');
       await expect(pager).toBeVisible({ timeout: 10_000 });
       const count = page.getByTestId('studio-task-pager-position');
-      await expect(count).toContainText(/^\d+ \/ \d+$/);
-      const [, totalStr] = (await count.textContent())!.trim().split('/').map(s => s.trim());
+      await expect(count).toHaveText(/^\s*\d+ of \d+\s*$/);
+      const [, totalStr] = (await count.textContent())!.trim().split(' of ').map(s => s.trim());
       expect(Number(totalStr)).toBeGreaterThanOrEqual(ids.length);
     } finally {
       for (const id of ids) await deleteJob(id, wp.path).catch(() => {});
@@ -460,19 +456,19 @@ test.describe('Detail view - lane pager', () => {
       await clickCardAndWaitForDetail(page, ids[0]);
       const count = page.getByTestId('studio-task-pager-position');
       const initial = (await count.textContent())!.trim();
-      const [posStr, totalStr] = initial.split('/').map(s => s.trim());
+      const [posStr, totalStr] = initial.split(' of ').map(s => s.trim());
       const startPos = Number(posStr);
       const total = Number(totalStr);
 
       // The view bar pager keeps its place at either end of the captured lane.
       if (startPos === 1) {
         await page.getByTestId('studio-task-prev').click();
-        await expect(count).toHaveText(`1 / ${total}`, { timeout: 5_000 });
+        await expect(count).toHaveText(`1 of ${total}`, { timeout: 5_000 });
         await expectTaskOpen(page, ids[0]);
       }
       if (startPos === total) {
         await page.getByTestId('studio-task-next').click();
-        await expect(count).toHaveText(`${total} / ${total}`, { timeout: 5_000 });
+        await expect(count).toHaveText(`${total} of ${total}`, { timeout: 5_000 });
       }
     } finally {
       for (const id of ids) await deleteJob(id, wp.path).catch(() => {});

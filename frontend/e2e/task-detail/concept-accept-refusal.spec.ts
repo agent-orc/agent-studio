@@ -356,6 +356,7 @@ test.describe('Concept and held Accept in Human review (AGT-3704)', () => {
     await expect(event).toContainText(decision.question);
     await capture('timeline');
     f.designDecisions = [{ ...decision, choice: 'accept', blocksAcceptance: false }];
+    await openPane(page, 'overview');
     await page.clock.fastForward(31_000);
     await expect(notice).toContainText('Design decision recorded');
     await expect(notice).toContainText('Accept');
@@ -368,8 +369,9 @@ test.describe('Concept and held Accept in Human review (AGT-3704)', () => {
     const traffic = await mockApplication(page, CONCEPT, route => json(route, {}));
     await openCoreFirst(page, CONCEPT);
 
-    // A concept card has no Changes pane (AGT-5021); the Git reads still run for Accept.
-    await expect(page.getByTestId('task-pane-tab-changes')).toHaveCount(0);
+    await expect(page.getByTestId('task-pane-tab-concept')).toBeVisible();
+    await expect(page.getByTestId('task-pane-tab-code')).toBeVisible();
+    await expect(page.getByTestId('task-pane-tab-overview')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('pane-git')).toHaveCount(0);
     const accept = page.getByTestId('studio-triage-action-mark-done');
     await expect(accept).toHaveText(/Accept/, { timeout: 15_000 });
@@ -397,6 +399,7 @@ test.describe('Concept and held Accept in Human review (AGT-3704)', () => {
     await page.route(`**/api/projects/*/workbenches/${workbench.id}`, route => json(route, document));
     await page.route('**/promote-concept**', route => json(route, { source: { decisions: [], tasks: [] }, items: [], promoted: [] }));
     await openCoreFirst(page, fixture);
+    await openPane(page, 'concept');
 
     const rail = page.getByTestId('dossier-decision-rail');
     await expect(rail.getByTestId('dossier-rail-item')).toHaveCount(3, { timeout: 15_000 });
@@ -432,6 +435,7 @@ test.describe('Concept and held Accept in Human review (AGT-3704)', () => {
       await page.route(`**/api/projects/*/workbenches/${workbench.id}`, route => json(route, document));
       await page.route('**/promote-concept**', route => json(route, { source: { decisions: [], tasks: [] }, items: [], promoted: [] }));
       await openCoreFirst(page, fixture);
+      await openPane(page, 'concept');
 
       const rail = page.getByTestId('dossier-decision-rail');
       await expect(rail.getByTestId('dossier-rail-item')).toHaveCount(5, { timeout: 15_000 });
@@ -592,6 +596,7 @@ test.describe('Concept and held Accept in Human review (AGT-3704)', () => {
     await openCoreFirst(page, CONCEPT);
     await expect(page.getByTestId('studio-triage-action-mark-done')).toBeEnabled({ timeout: 15_000 });
 
+    await page.getByTestId('studio-task-pager-position').click();
     await page.getByTestId('studio-lane-select').selectOption('6-completed');
     await expect(page.getByTestId('notification-message')
       .filter({ hasText: 'This list pages through lanes; it does not move this task.' })).toBeVisible();
@@ -722,7 +727,7 @@ test.describe('Refused Accept offers its next step where it is named (AGT-3873)'
       await openCoreFirst(page, AGT_3534);
       await theme(page, value);
 
-      const accept = page.getByTestId(width < 600 ? 'studio-mobile-triage-action-mark-done' : 'studio-triage-action-mark-done');
+      const accept = page.getByTestId('studio-triage-action-mark-done');
       await expect(accept).toBeEnabled({ timeout: 15_000 });
       await accept.click();
       await expect.poll(() => traffic.moves.length).toBe(1);

@@ -2,28 +2,21 @@
 
 ## Purpose
 
-The Timeline tab makes task progression inspectable. Events, verdicts, re-open
-loops, and operator-visible progress are shown chronologically instead of being
-left in scattered terminal output.
+Activity records the order of events, verdicts and repeat attempts in Timeline.
 
 ![Task detail timeline tab](../../../assets/images/detail-timeline--pinned.png)
 
 ## Relevant State
 
 - Manifest id: `task-detail-timeline`
-- Route: `/tasks/DEMO-9`
+- Route: `#/tasks/DEMO-9/activity`
 - Viewport: `1440x900`
 - Data state: pinned DEMO-9 task selected from the live board
-- Visible state: Timeline tab with task events or the timeline empty state
+- Visible state: Activity records the order of events, verdicts and repeat attempts in Timeline.
 
 ## How To Recreate The Screenshot
 
-```sh
-./scripts/visual-docs/generate.sh
-```
-
-The Playwright spec opens a pinned DEMO-9 task, clicks `prompt-tab-timeline`, waits
-for `timeline-tab`, and captures `docs/assets/images/detail-timeline--pinned.png`.
+Open the pinned DEMO-9 card, select `task-pane-tab-activity`, then select `prompt-tab-timeline`. Wait for the labelled panel to finish loading. The linked capture records the earlier layout.
 
 ## Marketing Usage
 

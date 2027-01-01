@@ -2,29 +2,21 @@
 
 ## Purpose
 
-The Docs tab keeps task-local documents attached to the work while putting their
-topics and conclusions first. Code reviews, verdicts, notes, and generated
-Markdown or JSON reports open as readable documents before prompts and raw
-artifacts. Technical file metadata remains available from each document menu.
+Brief holds the prompt, documents, attachments, history and extensions. Open Docs to inspect rendered results and raw sources.
 
 ![Task detail Docs tab](../../../assets/images/detail-files--pinned.png)
 
 ## Relevant State
 
 - Manifest id: `task-detail-files`
-- Route: `/tasks/DEMO-9`
+- Route: `#/tasks/DEMO-9/brief`
 - Viewport: `1440x900`
 - Data state: pinned DEMO-9 task selected from the live board
-- Visible state: Docs tab with rendered outcome documents before source artifacts
+- Visible state: Brief holds the prompt, documents, attachments, history and extensions. Open Docs to inspect rendered results and raw sources.
 
 ## How To Recreate The Screenshot
 
-```sh
-./scripts/visual-docs/generate.sh
-```
-
-The Playwright spec opens a pinned DEMO-9 task, clicks `prompt-tab-description`,
-waits for `files-pane`, and captures `docs/assets/images/detail-files--pinned.png`.
+Open the pinned DEMO-9 card, select `task-pane-tab-brief`, then select `prompt-tab-description`. Wait for the labelled panel to finish loading. The linked capture records the earlier layout.
 
 ## Marketing Usage
 

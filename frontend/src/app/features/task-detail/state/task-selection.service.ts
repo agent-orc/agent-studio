@@ -824,11 +824,10 @@ export class TaskSelectionService {
       this.detailPreview.set(null);
       if (this.resourceStates().documents.phase === 'loading')
         this.setResourceState('documents', 'ready', null);
-      // Usage and the expanded tab's resource are requested only after the
+      // Overview and the selected tab's resource are requested only after the
       // rich view has a paint opportunity.
       afterNextPaint(() => {
         if (!current()) return;
-        this.loadResource('usage');
         this.loadResource('overview');
         // Review facts feed the round-budget banner, the escalation summary
         // and the delivery-claim panel, which show without opening a tab on
@@ -1000,7 +999,7 @@ export class TaskSelectionService {
     }, TaskSelectionService.WARMING_RETRY_MS);
   }
 
-  /** The desktop page shows its evidence alongside the brief. */
+  /** Tests and Team share the guarded evidence projection. */
   setPageEvidenceVisible(visible: boolean): void {
     this.pageEvidenceVisible = visible;
     if (visible && this.selected() && this.selectedCore()) this.loadResource('review', true);
@@ -1225,6 +1224,17 @@ export class TaskSelectionService {
     if (!entry) return false;
     this.loadPagerEntry(entry);
     return true;
+  }
+
+  /** Use the captured order, even after a live lane refresh. */
+  readonly pagerJobs = computed(() => this.pager.snapshot()?.jobs ?? []);
+
+  goToPeer(index: number): void {
+    const snapshot = this.pager.snapshot();
+    if (!snapshot || !snapshot.jobs[index] || index === snapshot.index) return;
+    this.persistCurrentPagerInHistory();
+    this.pager.restore({ ...snapshot, index });
+    this.loadPagerEntry(snapshot.jobs[index]);
   }
 
   private loadPagerEntry(entry: LanePagerEntry): void {
