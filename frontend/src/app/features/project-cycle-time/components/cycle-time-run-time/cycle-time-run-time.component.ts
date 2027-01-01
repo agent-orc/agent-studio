@@ -1,3 +1,4 @@
+import { DailyUseComponent } from '../daily-use/daily-use.component';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import type { HttpErrorResponse } from '@angular/common/http';
 import { ProjectCycleTimeService } from '../../services/project-cycle-time.service';
@@ -32,7 +33,7 @@ interface Metric {
 @Component({
   selector: 'app-cycle-time-run-time',
   standalone: true,
-  imports: [RunTimeResourcesComponent, RunTimeSharesComponent, RunTimeDaysComponent, RunTimeChecksComponent, RunTimeCardsComponent, RunTimeDocsOnlyComponent],
+  imports: [DailyUseComponent, RunTimeResourcesComponent, RunTimeSharesComponent, RunTimeDaysComponent, RunTimeChecksComponent, RunTimeCardsComponent, RunTimeDocsOnlyComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './cycle-time-run-time.component.html',
   styleUrl: './cycle-time-run-time.component.scss',

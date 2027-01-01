@@ -135,6 +135,16 @@ public sealed class HostTelemetryStore(IConfiguration config, ILogger<HostTeleme
     internal IReadOnlyList<HostTelemetrySample> History(string clientId)
         => ReadHistory(clientId, PathFor(clientId));
 
+    // The background daily report also covers clients that have stopped reporting.
+    internal IReadOnlyList<HostTelemetrySample> DailyHistory(string series)
+        => ReadStored(series);
+
+    internal IEnumerable<string> StoredSeries()
+        => Directory.Exists(Root)
+            ? Directory.EnumerateFiles(Root).Where(path => Path.GetExtension(path) is ".json" or ".jsonl")
+                .Select(path => Path.GetFileNameWithoutExtension(path)).Distinct(StringComparer.Ordinal)
+            : [];
+
     public HostTelemetryResponse Query(string clientId, string window, DateTime? nowUtc = null)
     {
         var duration = window switch { "1h" => TimeSpan.FromHours(1), "6h" => RecentWindow, "14d" => TimeSpan.FromDays(14), _ => TimeSpan.FromHours(48) };
@@ -308,7 +318,7 @@ public sealed class HostTelemetryStore(IConfiguration config, ILogger<HostTeleme
 
     private string LegacyPathFor(string clientId) => Path.Combine(Root, FileStem(clientId) + ".json");
 
-    private static string FileStem(string clientId) => string.Concat(clientId.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '_'));
+    internal static string FileStem(string clientId) => string.Concat(clientId.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '_'));
 
     private SeriesState StateFor(string path) => _series.GetOrAdd(path, static _ => new SeriesState());
 
