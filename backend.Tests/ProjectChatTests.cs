@@ -191,6 +191,31 @@ public sealed class ProjectChatStoreAndIndexTests : IDisposable
     }
 
     [Fact]
+    public void Index_AppendDoesNotHideAnEarlierEditFromSearch()
+    {
+        var timestamp = new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc);
+        var first = new ProjectChatTurn { Ts = timestamp, Body = "original" };
+        var original = _store.Write(_projectFolder, first);
+        File.SetLastWriteTimeUtc(original, timestamp);
+        _index.EnsureFresh(_projectFolder);
+        Assert.Single(_index.Search(_projectFolder, "original", 10));
+
+        // Model a markdown correction followed by a mirrored turn before the next search.
+        _store.Write(_projectFolder, first with { Body = "corrected" });
+        File.SetLastWriteTimeUtc(original, timestamp.AddMinutes(1));
+        var appended = new ProjectChatTurn { Ts = timestamp.AddMinutes(2), Body = "followup" };
+        var path = _store.Write(_projectFolder, appended);
+        File.SetLastWriteTimeUtc(path, appended.Ts);
+        _index.Upsert(_projectFolder, appended, path);
+        Assert.Single(_index.Search(_projectFolder, "followup", 10));
+        _index.EnsureFresh(_projectFolder);
+
+        Assert.Single(_index.Search(_projectFolder, "corrected", 10));
+        Assert.Empty(_index.Search(_projectFolder, "original", 10));
+        Assert.Single(_index.Search(_projectFolder, "followup", 10));
+    }
+
+    [Fact]
     public void Index_RebuildsOnFrontmatterChange_AndRanksByBm25()
     {
         // Seed a 100-turn fixture so BM25 ranking is meaningful.

@@ -104,17 +104,9 @@ public sealed class ProjectChatIndex
             var (lastBuilt, indexedCount) = ReadMeta(conn);
             var (latestMtime, fileCount) = ScanCorpus(projectFolder, ct);
 
-            if (fileCount == 0 && indexedCount > 0)
-            {
-                // Project's chat folder was wiped from disk. Drop the index.
-                Truncate(conn);
-                WriteMeta(conn, DateTime.UtcNow, 0);
-                return;
-            }
-
             if (indexedCount == fileCount && lastBuilt.HasValue && latestMtime <= lastBuilt.Value) return;
 
-            Rebuild(conn, projectFolder, ct);
+            Rebuild(conn, projectFolder, latestMtime, fileCount, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -154,7 +146,7 @@ public sealed class ProjectChatIndex
         cmd.ExecuteNonQuery();
     }
 
-    private void Rebuild(SqliteConnection conn, string projectFolder, CancellationToken ct)
+    private void Rebuild(SqliteConnection conn, string projectFolder, DateTime latestMtime, int fileCount, CancellationToken ct)
     {
         using var tx = conn.BeginTransaction();
         Truncate(conn);
@@ -187,10 +179,9 @@ public sealed class ProjectChatIndex
         }
 
         ct.ThrowIfCancellationRequested();
+        // An edit during indexing must still be newer than the scan that triggered it.
+        WriteMeta(conn, latestMtime, fileCount);
         tx.Commit();
-
-        var (_, fileCount) = ScanCorpus(projectFolder, ct);
-        WriteMeta(conn, DateTime.UtcNow, fileCount);
     }
 
     /// <summary>
@@ -226,12 +217,8 @@ public sealed class ProjectChatIndex
                 ins.Parameters.AddWithValue("$path", filePath);
                 ins.ExecuteNonQuery();
             }
+            // Only a full scan can confirm that other turns are up to date.
             tx.Commit();
-
-            using var meta = conn.CreateCommand();
-            meta.CommandText = "SELECT COUNT(*) FROM turns;";
-            var n = Convert.ToInt32(meta.ExecuteScalar(), CultureInfo.InvariantCulture);
-            WriteMeta(conn, DateTime.UtcNow, n);
         }
         catch (Exception ex)
         {
