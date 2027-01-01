@@ -822,25 +822,65 @@ public partial class ProjectSettingsService
         _logger.LogInformation("Integration branch set to {Branch} for project {Project}", value, projectName);
     }
 
+    // Called after the registry checks name ownership. An old runner can still
+    // use a rename alias until a new project claims that name.
+    internal Action? InitializeRegistration(string projectName, string? branch, bool hosted)
+    {
+        EnsureLoaded();
+        lock (_lock)
+        {
+            var prior = branch is null ? null : ConfigureRepositoryLocked(projectName, branch, hosted);
+            if (!_aliases.Remove(projectName, out var alias) && prior is null) return null;
+            return Restore;
+
+            void Restore()
+            {
+                lock (_lock)
+                {
+                    if (alias is not null) _aliases[projectName] = alias;
+                    if (prior is null) return;
+                    var current = _cache.GetValueOrDefault(projectName) ?? new ProjectSettings();
+                    SaveRepositoryLocked(projectName, current with
+                    {
+                        IntegrationBranch = prior.IntegrationBranch,
+                        RepositoryVisibility = hosted ? prior.RepositoryVisibility : current.RepositoryVisibility,
+                    });
+                }
+            }
+        }
+    }
+
     internal void ConfigureHostedRepository(string projectName, string integrationBranch)
     {
         EnsureLoaded();
         lock (_lock)
         {
             var key = ResolveAliasLocked(projectName);
-            var prior = _cache.GetValueOrDefault(key);
-            _cache[key] = (prior ?? new ProjectSettings()) with
-            {
-                IntegrationBranch = integrationBranch,
-                RepositoryVisibility = ReviewRepositoryAccessPolicy.PrivateVisibility,
-            };
-            try { Persist(requireDurability: true); }
-            catch
-            {
-                if (prior is null) _cache.Remove(key);
-                else _cache[key] = prior;
-                throw;
-            }
+            ConfigureRepositoryLocked(key, integrationBranch, hosted: true);
+        }
+    }
+
+    private ProjectSettings ConfigureRepositoryLocked(string key, string branch, bool hosted)
+    {
+        var current = _cache.GetValueOrDefault(key) ?? new ProjectSettings();
+        SaveRepositoryLocked(key, current with
+        {
+            IntegrationBranch = branch,
+            RepositoryVisibility = hosted ? ReviewRepositoryAccessPolicy.PrivateVisibility : current.RepositoryVisibility,
+        });
+        return current;
+    }
+
+    private void SaveRepositoryLocked(string key, ProjectSettings updated)
+    {
+        var prior = _cache.GetValueOrDefault(key);
+        _cache[key] = updated;
+        try { Persist(requireDurability: true); }
+        catch
+        {
+            if (prior is null) _cache.Remove(key);
+            else _cache[key] = prior;
+            throw;
         }
     }
 

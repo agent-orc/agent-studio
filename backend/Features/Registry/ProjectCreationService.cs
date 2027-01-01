@@ -233,7 +233,7 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
         };
 
         ProjectRecord created;
-        var branchBefore = projectSettings.Get(record.DisplayName).IntegrationBranch;
+        Action? restoreSettings = null;
         var appended = false;
         DeployProjectChoices? deployChoicesBefore = null;
         try
@@ -241,11 +241,11 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
             cancellationToken.ThrowIfCancellationRequested();
             created = projects.Append(record, creatingActor, () =>
             {
+                restoreSettings = projectSettings.InitializeRegistration(
+                    record.DisplayName, hosted ? integrationBranch : chosenBranch, hosted);
                 if (benchmark)
                     projectSettings.SetExecutionSettings(record.DisplayName, PickupModes.Paused,
                         executionRunner ?? ExecutionLocations.Local, executionRunner is not null);
-                if (chosenBranch is not null) projectSettings.SetIntegrationBranch(record.DisplayName, chosenBranch);
-                if (hosted) projectSettings.ConfigureHostedRepository(record.DisplayName, integrationBranch);
                 deployChoicesBefore = StoreDeployChoices(DeployProjectChoices.NewProject);
             });
             appended = true;
@@ -342,10 +342,15 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
         async Task RollbackAsync()
         {
             if (!CleanupFailedCreate(record, appended, projects, workspaceManagement, loggerFactory)) return;
-            if (chosenBranch is not null) projectSettings.SetIntegrationBranch(record.DisplayName, branchBefore);
             // Deploy settings are stored by project name. A name that was never
             // registered must not hand its choices to a project that takes it later.
             if (deployChoicesBefore is not null) StoreDeployChoices(deployChoicesBefore);
+            try { restoreSettings?.Invoke(); }
+            catch (Exception ex)
+            {
+                loggerFactory.CreateLogger("ProjectCreate").LogCritical(ex,
+                    "project-create-settings-rollback-failed id={Id}", record.Id);
+            }
             if (clonedCheckout) NetworkedRepositoryCheckout.RemoveIfOwned(record);
             if (provisioned is null) return;
             if (hosted)

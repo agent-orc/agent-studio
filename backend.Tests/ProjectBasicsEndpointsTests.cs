@@ -1040,6 +1040,117 @@ public sealed class ProjectBasicsEndpointsTests
     }
 
     [Fact]
+    public async Task PostProject_BranchWriteFailureRefusesRegistrationAndAllowsRetry()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        var writer = new ControllableAtomicJsonFileWriter();
+        try
+        {
+            await using var factory = BuildFactory(root, writer);
+            using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+            var settings = factory.Services.GetRequiredService<ProjectSettingsService>();
+            var request = new { displayName = "Branch retry", workspaceId = DefaultWorkspace.Id, integrationBranch = "develop" };
+            var path = Path.Combine(root, "project-settings.json");
+            var firstWrite = writer.WritesFor(path) + 1;
+            writer.ShouldFail = (file, number) => file == path && number == firstWrite;
+
+            using var failed = await client.PostAsJsonAsync("/api/projects", request);
+            Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+            Assert.Empty(factory.Services.GetRequiredService<ProjectRegistry>().List());
+            Assert.False(Directory.Exists(Path.Combine(root, "projects", "PROJ-001")));
+            Assert.Empty(settings.Get(request.displayName).IntegrationBranch);
+
+            writer.ShouldFail = null;
+            using var retry = await client.PostAsJsonAsync("/api/projects", request);
+            Assert.Equal(HttpStatusCode.Created, retry.StatusCode);
+            var reloaded = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, BuildConfiguration(root));
+            Assert.Equal("develop", reloaded.Get(request.displayName).IntegrationBranch);
+        }
+        finally { DeleteBestEffort(root); }
+    }
+
+    [Fact]
+    public async Task PostProject_ReusedNameAfterRenameKeepsBothProjectsIndependent()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            await using var factory = BuildFactory(root);
+            using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+            var original = await CreateProject(client, "  MÜNCHEN Nord  ", "MUN");
+            Assert.Equal("MÜNCHEN Nord", original.DisplayName);
+            var settings = factory.Services.GetRequiredService<ProjectSettingsService>();
+            settings.SetIntegrationBranch(original.DisplayName, "stable");
+            using var renamed = await client.PutAsJsonAsync($"/api/projects/{original.Id}", new { displayName = "Süd Team" });
+            renamed.EnsureSuccessStatusCode();
+
+            using var reused = await client.PostAsJsonAsync("/api/projects", new
+            {
+                displayName = "München Nord", shortCode = "MNO", workspaceId = DefaultWorkspace.Id,
+                integrationBranch = "develop",
+            });
+            Assert.Equal(HttpStatusCode.Created, reused.StatusCode);
+            Assert.Equal("stable", settings.Get("Süd Team").IntegrationBranch);
+            Assert.Equal("develop", settings.Get("MÜNCHEN Nord").IntegrationBranch);
+            var reloaded = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, BuildConfiguration(root));
+            Assert.Equal("stable", reloaded.Get("Süd Team").IntegrationBranch);
+            Assert.Equal("develop", reloaded.Get("München Nord").IntegrationBranch);
+        }
+        finally { DeleteBestEffort(root); }
+    }
+
+    [Fact]
+    public async Task PostProject_UnreadableSettingsLeaveNoStorageBeforeRetry()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            await using var factory = BuildFactory(root);
+            using var scope = factory.Services.CreateScope();
+            var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, BuildConfiguration(root));
+            var creation = ActivatorUtilities.CreateInstance<ProjectCreationService>(scope.ServiceProvider, settings);
+            var path = Path.Combine(root, "project-settings.json");
+            File.WriteAllText(path, "{");
+            var request = new RegistryCreateProjectRequest { DisplayName = "Retry load", WorkspaceId = DefaultWorkspace.Id };
+
+            var failed = await creation.CreateAsync(request, null, CancellationToken.None);
+            Assert.Equal(500, Assert.IsAssignableFrom<Microsoft.AspNetCore.Http.IStatusCodeHttpResult>(failed).StatusCode);
+            Assert.False(Directory.Exists(Path.Combine(root, "projects", "PROJ-001")));
+            Assert.Empty(factory.Services.GetRequiredService<ProjectRegistry>().List());
+
+            File.WriteAllText(path, "{}");
+            var retry = await creation.CreateAsync(request, null, CancellationToken.None);
+            Assert.Equal(201, Assert.IsAssignableFrom<Microsoft.AspNetCore.Http.IStatusCodeHttpResult>(retry).StatusCode);
+        }
+        finally { DeleteBestEffort(root); }
+    }
+
+    [Fact]
+    public async Task PostProject_MissingOrEmptyFolderIsRejectedBeforeAllocatingProjectStorage()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            await using var factory = BuildFactory(root);
+            using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+            var repositoryPath = Path.Combine(root, "empty");
+            var request = new { displayName = "Local folder", workspaceId = DefaultWorkspace.Id, repositoryPath };
+
+            using var missing = await client.PostAsJsonAsync("/api/projects", request);
+            Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+            Directory.CreateDirectory(repositoryPath);
+            using var empty = await client.PostAsJsonAsync("/api/projects", request);
+            Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
+            Assert.Empty(factory.Services.GetRequiredService<ProjectRegistry>().List());
+            Assert.Equal("PROJ-001", (await CreateProject(client, request.displayName, "LOC")).Id);
+        }
+        finally { DeleteBestEffort(root); }
+    }
+
+    [Fact]
     public async Task PostProject_AppendPersistFailure_RemovesFreshCentralStoreFolder()
     {
         var taskRepository = TempPath("project-basics-create-cleanup");

@@ -185,6 +185,31 @@ public sealed class SettingStandardsTests : IDisposable
     }
 
     [Fact]
+    public async Task Concurrent_saves_of_one_project_with_the_same_version_commit_exactly_once()
+    {
+        var settings = Open();
+        var version = settings.Version;
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<SettingPlan?> Save(int limit)
+        {
+            await start.Task;
+            return settings.Process(Patch(new { maxParallelism = limit }, "alpha"), version, "tester", ["alpha"],
+                (_, _) => { }, (_, _, _) => { }, _ => { }, _ => { });
+        }
+
+        var first = Save(3);
+        var second = Save(5);
+        start.SetResult();
+        var plans = await Task.WhenAll(first, second);
+        var winner = Assert.Single(plans, plan => plan is { Saved: true });
+        Assert.Single(plans, plan => plan is null);
+        var reloaded = Open();
+        Assert.Equal(version + 1, reloaded.Version);
+        var impact = Assert.Single(Assert.Single(winner!.Changes).Projects);
+        Assert.Equal(impact.NewValue.GetInt32(), reloaded.Get("alpha").MaxParallelism);
+    }
+
+    [Fact]
     public void A_failed_write_rolls_back_both_layers_version_and_history()
     {
         var writer = new ControllableAtomicJsonFileWriter();
