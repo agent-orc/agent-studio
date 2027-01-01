@@ -332,6 +332,53 @@ evidence and is never overwritten. Related `task.json.integrationRecords[]`
 rows are append-only and use stable versioned ids, so an interrupted or repeated
 sweep cannot duplicate card bookkeeping.
 
+### Code quality measurement (AGT-5781)
+
+Studio keeps one JSON file per measurement at
+`<local state>/agentstudio/instances/<installation>/code-quality/<project>/<commit>.json`
+beside the full check history, using the same `BatchGateStorageRoot.ForInstance`
+installation key. A sibling `latest.json` pointer file in the same project
+directory names the current commit so `latest`, `files`, `dependencies` and
+`findings` answer without listing the directory or touching Git. Writes go
+through `DurableFile`, the atomic temp-file-and-rename helper used by every
+other durable state writer. A retention sweep runs at most once a day, deletes
+measurement files older than 365 days and never deletes the file the pointer
+names. Posting the same commit a second time keeps the first record; the
+pointer does not move and no second file is written.
+
+The runner measures a commit after a finished full check of develop completes
+on the check's own host, under `nice`, never inside the Studio server process.
+`GET /api/runner/code-quality/projects/{project}/next?tipCommit={sha}` tells
+the runner whether to measure: it answers due only when the tip commit has no
+record yet and the project's latest measurement, if any, is more than 12
+hours old; older trend states and a missing base never count against this
+limit. The base commit is the last successful production deployment, or the
+deployment before it when the measured commit is itself that deployment;
+without any successful deployment there is no base and all differences in the
+result are absent. `POST /api/runner/code-quality/projects/{project}/measurements`
+accepts the measurement body from an enrolled host bound to that project,
+validates commit shapes and file and finding counts and path safety before
+writing, and returns 204 on a new record or 200 `{"replay":true}` when the
+commit was already stored. A runner not bound to the named project is
+refused with 403. Both routes require `RunnerService`.
+
+#### Code quality reads
+
+Read GET operations use `ProjectRead` under
+`/api/projects/{project}/code-quality`.
+
+| Relative GET path | Result |
+| --- | --- |
+| `/latest` | Everything but the per-file list: schema version, commit, base commit and label, repository state, run info, per-part metrics, changed-together pairs, points-to-trouble scores, commit history summary and trend, plus the file and finding counts. An unmeasured project answers 200 with `measured:false` and a `reason` explaining why (no deploy, no supported code, or simply not measured yet), never 404. |
+| `/files` | Column-based and paged: one array per column (`path`, `part`, `feature`, `isTestFile`, `lines`, `branches`, `longestMethodLines`, `mostBranchesInMethod`, `deepestNesting`, `duplicateLines`, `changes`, `repairs`, `status`) instead of one object per file, so repeated part and feature names compress well and a reader only pays for the columns it asks for. |
+| `/dependencies` | Features and links for the measured commit's ring and, when a base exists, the base's ring too (`rings`, `baseRings`), alongside the commit, base commit and base label. |
+| `/findings?state=new\|fixed\|all` | Paged rule findings (`too-complex`, `file-too-long`, `no-direct-test`). `state` defaults to `all`; `new` and `fixed` compare against the base. |
+
+All four use the same `page`/`pageSize` convention as test history
+(`page=1&pageSize=50` default, page 1 to 10,000,000, size 1 to 200). None of
+these reads starts a Git process; a failed or aborted measurement never
+changes the result of the full check it followed.
+
 ### Morning rounds (AGT-5543)
 
 `<TaskRepository>/.metadata/morning-rounds/<workspace id>/<project id>/<yyyy-MM-dd>.json`

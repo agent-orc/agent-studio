@@ -281,6 +281,9 @@
       "AgentStudio.TaskServer.Contracts": {
         "type": "Project"
       },
+      "codequalitymetrics": {
+        "type": "Project"
+      },
       "operations.contracts": {
         "type": "Project"
       },
