@@ -244,6 +244,37 @@ public sealed class CodingSelectionContinuationTests
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
     }
 
+    [Fact]
+    public void Newer_local_capture_on_the_edited_route_supersedes_the_remote_session()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "edited-route-" + Guid.NewGuid().ToString("N"));
+        var editedAt = DateTime.UnixEpoch.AddDays(1);
+        var card = new TaskInfo
+        {
+            FolderPath = folder, SessionName = "local", CliType = "codex", Model = "gpt-6-sol",
+            ThinkingLevel = "medium", NextRoundRouteSetAt = editedAt, PinMode = "preference", ModelExplicit = false,
+        };
+        try
+        {
+            SessionContinuationLedgerStore.Append(folder, new SessionContinuationLedgerEntry(
+                "earlier", "TST-1", "claude", "repo", "worktree", "branch", null, null, null, null,
+                "remote", "fresh-run", null, false, 0, null, null, null, null, null,
+                editedAt.AddMinutes(-1), Model: "claude-sonnet-5", ThinkingLevel: "high", FallbackReason: "quota-cap"));
+            var path = TaskPaths.SessionEventsLog(folder);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, JsonSerializer.Serialize(new SessionEvent
+            {
+                Ts = editedAt.AddMinutes(1), Cli = card.CliType, Model = card.Model,
+                ThinkingLevel = card.ThinkingLevel, CapturedSessionId = card.SessionName,
+            }, new JsonSerializerOptions(JsonSerializerDefaults.Web)) + "\n");
+
+            var call = CodingSelectionCalls.For(card, "project", 0, editedAt.AddMinutes(2), null);
+            Assert.Equal(new SelectionContinuation("codex", card.Model, "medium"), call.Request.Continuation);
+            Assert.False(call.CheckCardRoute);
+        }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

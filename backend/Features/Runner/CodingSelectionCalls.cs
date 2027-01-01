@@ -127,15 +127,6 @@ internal static class CodingSelectionCalls
         if (awaitingSession && events.Any(entry => CodingRoutePolicy.CapturedOnRoute(info, entry.Ts, entry.CapturedSessionId,
                 entry.Cli, entry.Model, entry.ThinkingLevel)))
             awaitingSession = false;
-        // A remote worker records the route in the ledger and the switch in the
-        // start event of the same fenced attempt. Never borrow another run's reason.
-        if (captured is not null && session is not null && !awaitingSession)
-        {
-            var started = string.IsNullOrWhiteSpace(session.AttemptId) ? null
-                : events.LastOrDefault(entry => entry.RunAttemptId == session.AttemptId && entry.Kind == "start");
-            fallback = CodingRoutePolicy.TemporaryFallback(info, captured, started, events, session.FallbackReason);
-            return captured;
-        }
         var localSession = events.LastOrDefault(entry =>
             !string.IsNullOrWhiteSpace(entry.CapturedSessionId) && entry.CapturedSessionId == info.SessionName
             && !string.IsNullOrWhiteSpace(entry.Cli) && !string.IsNullOrWhiteSpace(entry.Model));
@@ -144,6 +135,14 @@ internal static class CodingSelectionCalls
             var local = new SelectionContinuation(localSession.Cli, localSession.Model, localSession.ThinkingLevel);
             fallback = CodingRoutePolicy.TemporaryFallback(info, local, localSession, events);
             return local;
+        }
+        // A remote worker records the route in the ledger and the switch in the
+        // start event of the same fenced attempt. Never borrow another run's reason.
+        if (captured is not null && session is not null && !awaitingSession)
+        {
+            var started = string.IsNullOrWhiteSpace(session.AttemptId) ? null
+                : events.LastOrDefault(entry => entry.RunAttemptId == session.AttemptId && entry.Kind == "start");
+            fallback = CodingRoutePolicy.TemporaryFallback(info, captured, started, events, session.FallbackReason);
         }
         return captured ?? (string.IsNullOrWhiteSpace(info.SessionName)
             ? null : new(info.CliType, info.Model, info.ThinkingLevel));
