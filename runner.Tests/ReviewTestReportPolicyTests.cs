@@ -6,6 +6,93 @@ namespace AgentRunner.Tests;
 
 public sealed class ReviewTestReportPolicyTests
 {
+    private static readonly ReviewCommandDto Angular = new("verify-9", "build-tests", "npx",
+        ["ng", "test", "--watch=false"], CompareToBaseline: true);
+
+    private const string Bundle = "Application bundle generation complete.\n";
+
+    private static string VitestOutput(bool color, string summary = "")
+    {
+        const string banner = "\u001b[1m\u001b[30m\u001b[46m RUN \u001b[49m\u001b[39m\u001b[22m \u001b[36mv4.1.9 \u001b[39m\n";
+        return Bundle + (color ? banner : " RUN  v4.1.9 \n") + summary;
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Angular_vitest_summary_proves_a_run(bool color, bool failed)
+    {
+        var summary = color
+            ? "\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m51 passed\u001b[39m\n" +
+              "\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m636 passed\u001b[39m\n"
+            : " Test Files  51 passed\n      Tests  636 passed\n";
+        var report = VitestOutput(color, summary);
+        var failure = color
+            ? "\u001b[31m FAIL \u001b[39m src/a.spec.ts > suite > adds\u001b[0m\n Test Files  1 failed\n      Tests  1 failed\n"
+            : " FAIL  src/a.spec.ts > suite > adds\n Test Files  1 failed\n      Tests  1 failed\n";
+        var error = failed ? failure : string.Empty;
+        var result = new ProcessResult(failed ? 1 : 0, report, error);
+
+        Assert.False(ReviewTestReportPolicy.Missing(Angular, result));
+        Assert.False(ReviewTestReportPolicy.NeedsSetupCheck(Angular, result));
+        if (failed)
+        {
+            Assert.Equal(["src/a.spec.ts > suite > adds"], RemoteReviewWorkspace.ParsedTestFailures(result));
+            // The clean repeat must prove the selection ran without the original failure names.
+            Assert.True(ReviewBaselineTestResultPolicy.HasResult([], report, ""));
+        }
+        Assert.Equal(report, result.StdOut);
+        Assert.Equal(error, result.StdErr);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Angular_without_completed_tests_is_missing_even_on_exit_zero(bool color)
+    {
+        var bundle = new ProcessResult(0, Bundle, "");
+        Assert.True(ReviewTestReportPolicy.Missing(Angular, bundle));
+        Assert.Equal("Angular bundle completed but Vitest did not report a run", ReviewTestReportPolicy.MissingPhase(bundle));
+        var started = new ProcessResult(0, VitestOutput(color), "");
+        Assert.True(ReviewTestReportPolicy.Missing(Angular, started));
+        Assert.Equal("Vitest started but did not report a completed test", ReviewTestReportPolicy.MissingPhase(started));
+    }
+
+    [Theory]
+    [InlineData(" Test Files \u001b[22m \u001b[32m51 passed\u001b[39m")]
+    [InlineData("      Tests \u001b[22m \u001b[32m636 passed\u001b[39m")]
+    [InlineData("Total tests: \u001b[32m4\u001b[0m")]
+    [InlineData("Passed: \u001b[32m3\u001b[0m")]
+    [InlineData("# tests \u001b[32m2\u001b[0m")]
+    [InlineData(" Tests \u001b]8;;file:///suite\u001b\\7 passed\u001b]8;;\u001b\\")]
+    public void Summary_in_stderr_proves_a_run(string summary)
+        => Assert.False(ReviewTestReportPolicy.Missing(Angular, new ProcessResult(0, Bundle, summary)));
+
+    [Fact]
+    public void Color_does_not_hide_zero_tests()
+        => Assert.True(ReviewTestReportPolicy.Missing(Angular, new ProcessResult(0, " Tests \u001b[2m0\u001b[0m", "")));
+
+    [Fact]
+    public void Missing_report_path_excludes_color_codes()
+    {
+        var result = new ProcessResult(1, "", "Vitest completed without test results in \u001b[31m/tmp/report.json\u001b[0m: empty");
+        Assert.True(ReviewTestReportPolicy.HasExplicitMissingReport(result));
+        Assert.Equal("/tmp/report.json", ReviewTestReportPolicy.MissingReportPath(result, "stdout.log"));
+    }
+
+    [Fact]
+    public void Color_preserves_an_empty_selection_and_an_abort_still_invalidates_it()
+    {
+        const string filter = "Category=Guard";
+        var command = new ReviewCommandDto("verify", "build-tests", "dotnet",
+            ["test", "--filter", filter], CompareToBaseline: true);
+        var result = new ProcessResult(0, $"No test matches the given filter `\u001b[33m{filter}\u001b[0m`", "");
+        Assert.Equal(filter, ReviewTestReportPolicy.EmptySelectionFilter(command, result));
+        Assert.True(ReviewTestReportPolicy.Missing(command, result with { StdErr = "Test Run \u001b[31mAborted\u001b[0m." }));
+    }
+
     [Theory]
     [InlineData("FullyQualifiedName~.Architecture.|Category=Guard")]
     [InlineData("(Category!=MachineBound)&(FullyQualifiedName~.Architecture.|Category=Guard)")]

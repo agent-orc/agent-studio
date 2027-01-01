@@ -58,7 +58,7 @@ const ROUTE_QUERY_KEYS = new Set(['view', 'level', 'overlay', 'env', 'focus', 'p
 
 const QUALITY_QUERY_KEYS = new Set(['view', 'metric', 'part', 'group', 'topic', 'state', 'page']);
 
-const CHECK_QUERY_KEYS = new Set(['view', 'run', 'test', 'name']);
+const CHECK_QUERY_KEYS = new Set(['view', 'run', 'test', 'name', 'card']);
 
 function routeParts(segments: readonly string[]): { route: string; start: number; end: number } | null {
   const start = segments.findIndex(isRouteSegment);

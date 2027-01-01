@@ -64,13 +64,24 @@ public sealed class CodeQualityService(CodeQualityStore store, DeployService dep
     public CodeQualityStore.SaveResult Ingest(string project, MeasurementResult measurement)
     {
         var record = store.Save(project, measurement);
+        Prune(project, measurement.Commit);
+        return record;
+    }
+
+    public void IngestCoverage(string project, CoverageUpload upload)
+    {
+        store.SaveCoverage(project, upload with { Commit = upload.Commit.ToLowerInvariant() });
+        Prune(project, upload.Commit);
+    }
+
+    private void Prune(string project, string commit)
+    {
         try { store.Prune(); }
         catch (Exception exception)
         {
             logger.LogWarning(exception, "Code quality retention failed after recording {Project}/{Commit}",
-                project, measurement.Commit);
+                project, commit);
         }
-        return record;
     }
 
     /// <summary>Item 2/3: whether a new commit of develop is due for a measurement now, and the
@@ -108,9 +119,50 @@ public sealed class CodeQualityService(CodeQualityStore store, DeployService dep
 
     private static string Label(Release release) => $"Deploy {release.Version}";
 
+    public static string? ValidateCoverage(CoverageUpload upload)
+    {
+        static bool Sha(string? sha) => sha is { Length: 40 } && sha.All(Uri.IsHexDigit);
+        static bool Valid(CoverageCount? count) => count is { Covered: >= 0, Total: >= 0 and <= 10000000 }
+            && count.Covered <= count.Total;
+
+        if (!Sha(upload.Commit) || upload.BaseCommit is not null && !Sha(upload.BaseCommit)
+            || upload.MeasuredAtUtc == default || upload.BaseLabel?.Length > 256
+            || upload.BaseCommit is null && upload.BaseLabel is not null)
+            return "Invalid commit, deploy or measurement time.";
+        if (upload.IncompleteSuites is null || upload.IncompleteSuites.Count > 1000
+            || upload.IncompleteSuites.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 256))
+            return "Invalid suite list.";
+        if (upload.Files is null || upload.Files.Count > MaxFiles) return "Invalid coverage file list.";
+        var paths = new HashSet<string>(StringComparer.Ordinal);
+        long total = 0;
+        foreach (var file in upload.Files)
+        {
+            if (file is null || !ValidPath(file.Path) || !paths.Add(file.Path)
+                || !RepositoryFiles.IsMeasuredCode(file.Path) || RepositoryFiles.IsTestFile(file.Path)
+                || file.Part is not { Length: > 0 and <= MaxPathLength } || file.Feature is not { Length: > 0 and <= MaxPathLength }
+                || file.Repairs < 0 || file.IsNew && upload.BaseCommit is null)
+                return "Invalid coverage file.";
+            if (file.Counts is not { } counts) continue;
+            if (!Valid(counts.Lines) || counts.Lines.Total == 0 || !Valid(counts.Methods) || !Valid(counts.Branches)
+                || (upload.BaseCommit is null) != (counts.ChangedLines is null)
+                || counts.ChangedLines is { } diff && (!Valid(diff) || diff.Covered > counts.Lines.Covered
+                    || diff.Open > counts.Lines.Open || file.IsNew && diff != counts.Lines))
+                return "Invalid coverage counts.";
+            total += (long)counts.Lines.Total + counts.Methods.Total + counts.Branches.Total;
+            if (total > int.MaxValue) return "Coverage totals exceed the supported range.";
+        }
+        return null;
+    }
+
+    public ProjectCoverageResponse Coverage(string project)
+    {
+        var latest = store.Latest(project);
+        return ProjectCoverage.Read(latest, store.Coverage(project, latest?.Measurement.Commit));
+    }
+
     public CodeQualityLatestResponse Latest(string project)
     {
-        var record = store.Latest(project);
+        var record = store.Summary(project);
         if (record is null)
             return new CodeQualityLatestResponse(false, "no measurement has been recorded for this project yet",
                 null, null, null, null, null, null, null, null, null, null, null, null, null, null);
@@ -119,9 +171,16 @@ public sealed class CodeQualityService(CodeQualityStore store, DeployService dep
             return new CodeQualityLatestResponse(false, "the measured commit has no supported code",
                 m.SchemaVersion, m.Commit, m.BaseCommit, m.BaseLabel, m.State.ToString(), m.Run,
                 record.RecordedAtUtc, null, null, null, null, null, null, null);
+        var byRule = m.Findings.ToLookup(finding => finding.Rule);
+        var counts = RuleFindings.Rules.Union(byRule.Select(group => group.Key)).Select(rule =>
+        {
+            var findings = byRule[rule];
+            return new FindingCounts(rule, findings.Count(f => !f.IsFixed),
+                findings.Count(f => f.IsNew && !f.IsFixed), findings.Count(f => f.IsFixed));
+        }).ToList();
         return new CodeQualityLatestResponse(true, null, m.SchemaVersion, m.Commit, m.BaseCommit, m.BaseLabel,
             m.State.ToString(), m.Run, record.RecordedAtUtc, m.Parts, m.ChangedTogetherPairs, m.PointsToTrouble,
-            m.History, m.Trend, m.Files.Count, m.Findings.Count);
+            m.History, m.Trend, record.FileCount ?? m.Files.Count, counts.Sum(c => c.Current), counts, m.Rings, m.BaseRings);
     }
 
     public CodeQualityFilesResponse? Files(string project, int page, int pageSize)
@@ -152,7 +211,7 @@ public sealed class CodeQualityService(CodeQualityStore store, DeployService dep
 
     public CodeQualityDependenciesResponse Dependencies(string project)
     {
-        var record = store.Latest(project);
+        var record = store.Summary(project);
         if (record is null)
             return new CodeQualityDependenciesResponse(false, "no measurement has been recorded for this project yet",
                 null, null, null, null, null);
@@ -160,12 +219,16 @@ public sealed class CodeQualityService(CodeQualityStore store, DeployService dep
         if (m.State == RepositoryState.NoSupportedCode)
             return new CodeQualityDependenciesResponse(false, "the measured commit has no supported code",
                 m.Commit, m.BaseCommit, m.BaseLabel, null, null);
-        return new CodeQualityDependenciesResponse(true, null, m.Commit, m.BaseCommit, m.BaseLabel, m.Rings, m.BaseRings);
+        var legacy = m.Features is null || m.Links is null
+            ? LinkGraph.Dependencies(m.Files)
+            : null;
+        return new CodeQualityDependenciesResponse(true, null, m.Commit, m.BaseCommit, m.BaseLabel, m.Rings, m.BaseRings,
+            m.Features ?? legacy?.Features, m.Links ?? legacy?.Links, m.BaseFeatures, m.BaseLinks);
     }
 
     public CodeQualityFindingsResponse? Findings(string project, string state, int page, int pageSize)
     {
-        var record = store.Latest(project);
+        var record = store.Summary(project);
         if (record is null) return null;
         var (safePage, safeSize) = SafePaging(page, pageSize);
         var all = record.Measurement.Findings.AsEnumerable();

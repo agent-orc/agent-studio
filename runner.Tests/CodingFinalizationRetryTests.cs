@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentRunner;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TaskServer.Contracts.RunnerWire;
 using AgentStudio.TestSupport;
 using Xunit;
 
@@ -137,6 +138,38 @@ public sealed class CodingFinalizationRetryTests : IDisposable
     }
 
     [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Brief_files_are_ready_at_cli_start_and_shared_with_the_follow_up(bool workstation)
+    {
+        PlatformGate.LinuxOnly("The worker fixture uses a shell CLI.");
+        var origin = Path.Combine(_root, "origin.git");
+        await CreateOriginAsync(origin, Path.Combine(_root, "seed"));
+        var capture = Path.Combine(_root, "cli-files");
+        var options = Options(origin, workstation: workstation, workerSetup:
+            $"cat attachments/page.png attachments/detail.png > '{capture}'; ");
+        var lease = Lease(options);
+        var server = new RestartingTaskServer(lease, refuseCompletions: 0,
+            taskPrompt: "Use attachments/page.png and attachments/detail.png.");
+        using var client = Client(server, options);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var logs = new ConcurrentQueue<string>();
+        var runner = new RemoteTaskRunner(options, client, logs.Enqueue);
+        const string followUp = "Check attachments/page.png again.";
+        var spec = workstation ? new RunSpecDto(FollowUp: new FollowUpDeliveryDto(
+            followUp, "continue", FollowUpPromptDigest.Compute(followUp), DateTime.UnixEpoch, "operator")) : null;
+
+        var exit = await runner.RunClaimedAsync(lease.TaskKey, lease, stop.Token, repositoryUrl: origin, runSpec: spec);
+
+        Assert.True(File.Exists(capture), string.Join(" | ", logs));
+        Assert.Equal(new byte[] { 137, 0, 255, 17, 42 }, await File.ReadAllBytesAsync(capture));
+        Assert.Single(server.RequestOrder, path => path.EndsWith("/attachments/page.png"));
+        Assert.Single(server.RequestOrder, path => path.EndsWith("/attachments/detail.png"));
+        Assert.Equal(0, exit);
+    }
+
+    [SkippableTheory]
     [InlineData(HttpStatusCode.NotFound)]
     [InlineData(HttpStatusCode.InternalServerError)]
     [InlineData(HttpStatusCode.Unauthorized)]
@@ -149,13 +182,14 @@ public sealed class CodingFinalizationRetryTests : IDisposable
         var capture = Path.Combine(_root, "cli-input");
         var options = Options(origin, workerSetup: $"cat > '{capture}'; cat attachments/available.txt >> '{capture}'; ");
         var lease = Lease(options);
-        var server = new RestartingTaskServer(lease, refuseCompletions: 0, attachmentStatus: status);
+        var server = new RestartingTaskServer(lease, refuseCompletions: 0, attachmentStatus: status,
+            taskPrompt: "Read attachments/missing.md and attachments/available.txt.");
         using var client = Client(server, options);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var logs = new ConcurrentQueue<string>();
         var runner = new RemoteTaskRunner(options, client, logs.Enqueue);
         var spec = new RunSpecDto(
-            ModeFraming: "Read attachments/missing.md and attachments/available.txt. See attachments/missing.md.");
+            ModeFraming: "See attachments/missing.md.");
         var exit = await runner.RunClaimedAsync(lease.TaskKey, lease, stop.Token, runSpec: spec);
 
         if (status == HttpStatusCode.NotFound)
@@ -486,7 +520,8 @@ public sealed class CodingFinalizationRetryTests : IDisposable
         Assert.Empty(new RunnerStateStore(options.StateDir).LoadAll());
     }
 
-    private RunnerOptions Options(string origin, bool includeOversizedTrace = false, string workerSetup = "") => new()
+    private RunnerOptions Options(string origin, bool includeOversizedTrace = false, string workerSetup = "",
+        bool workstation = false) => new()
     {
         ServerUrl = "http://task-server",
         RunnerId = "finalization-retry-runner",
@@ -494,6 +529,8 @@ public sealed class CodingFinalizationRetryTests : IDisposable
         Hostname = "fixture-host",
         BackendName = "fake-task-server",
         GitRemote = origin,
+        IsWorkstation = workstation,
+        WorkstationRepositoryRoots = workstation ? [new WorkstationRepositoryRoot("fixture", _root)] : [],
         GitPushRemote = origin,
         WorkDir = Path.Combine(_root, "work"),
         StateDir = Path.Combine(_root, "state"),
@@ -620,7 +657,8 @@ public sealed class CodingFinalizationRetryTests : IDisposable
         bool rejectArtifactsAfterCompletion = false,
         bool loseFirstArtifactAcknowledgement = false,
         bool rejectLaunch = false,
-        HttpStatusCode? attachmentStatus = null) : HttpMessageHandler
+        HttpStatusCode? attachmentStatus = null,
+        string taskPrompt = "Deliver the result.") : HttpMessageHandler
     {
         private readonly object _gate = new();
         private int _claimCount;
@@ -661,6 +699,10 @@ public sealed class CodingFinalizationRetryTests : IDisposable
                 return new HttpResponseMessage(status);
             if (path == $"/api/tasks/{initialLease.TaskKey}/attachments/available.txt")
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("available bytes") };
+            if (path == $"/api/tasks/{initialLease.TaskKey}/attachments/page.png")
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([137, 0, 255]) };
+            if (path == $"/api/tasks/{initialLease.TaskKey}/attachments/detail.png")
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([17, 42]) };
 
             if (path == $"/api/tasks/{initialLease.TaskKey}/files/prompt.md")
             {
@@ -673,7 +715,7 @@ public sealed class CodingFinalizationRetryTests : IDisposable
                 }
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
-                    Content = new StringContent("Deliver the result."),
+                    Content = new StringContent(taskPrompt),
                 };
             }
 

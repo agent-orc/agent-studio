@@ -8,6 +8,8 @@ using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 using RunnerClient = RunnerAssembly::AgentRunner.TaskServerClient;
@@ -16,6 +18,29 @@ namespace TaskServer.Tests;
 
 public sealed class ProtocolTests(StudioClassFixture fixture) : IClassFixture<StudioClassFixture>
 {
+    [Fact]
+    public async Task Delayed_policy_pushes_cannot_replace_the_latest_limits_even_after_restart()
+    {
+        using var temp = new TempDirectory();
+        await using var factory = new TaskServerFactory(temp.Path);
+        using var client = StudioTestClient.Create(factory);
+        var cache = factory.Services.GetRequiredService<CodexRunsPerSignInCache>();
+        const string route = "/api/v1/codex-runs-per-sign-in-cache";
+        var latest = new { global = 3, hostOverrides = new { forge = 2 }, version = 8 };
+        var stale = new { global = 6, hostOverrides = new { forge = 5 }, version = 7 };
+
+        (await client.PutAsJsonAsync(route, latest)).EnsureSuccessStatusCode();
+        (await client.PutAsJsonAsync(route, stale)).EnsureSuccessStatusCode();
+        Assert.Equal(2, cache.ResolveForHost("forge").Limit);
+        Assert.Equal(3, cache.ResolveForHost("other").Limit);
+
+        var options = factory.Services.GetRequiredService<IOptions<TaskServerOptions>>();
+        var restarted = new CodexRunsPerSignInCache(options);
+        restarted.Update(new(6, new Dictionary<string, int>(), 7));
+        Assert.Equal(2, restarted.ResolveForHost("forge").Limit);
+        Assert.Equal(3, new CodexRunsPerSignInCache(options).ResolveForHost("other").Limit);
+    }
+
     [Fact]
     public void Default_artifact_file_limit_is_eight_mebibytes()
         => Assert.Equal(8L * 1024 * 1024, new TaskServerOptions().ResultArtifactMaxFileBytes);

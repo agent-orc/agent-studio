@@ -7,6 +7,7 @@ using System.Text.Json.Serialization;
 using AgentStudio.Bus;
 using AgentStudio.Cli;
 using AgentStudio.Registry;
+using AgentStudio.Projects;
 using AgentStudio.Shared;
 using AgentStudio.Security;
 using AgentStudio.Management;
@@ -27,6 +28,8 @@ public sealed record TeamMemberGroundsSourceV1(string Ref, string Kind, string? 
     public string? Area { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DocumentPath { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TeamMemberToolUseDigest? ToolUseDigest { get; init; }
 }
 public sealed record TeamMemberGroundDecisionV1(string Id, string Kind, string Title, string State,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null)
@@ -42,6 +45,9 @@ public sealed record TeamMemberGroundsV1(int SchemaVersion, string OccurrenceKey
     IReadOnlyList<TeamMemberGroundsSourceV1> Sources, IReadOnlyList<string> TriggerRefs,
     int MaxInputTokens = 12_000)
 {
+    // Fleet completion and retry use the allowance frozen at claim, even after a restart.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int FleetSkillInputTokens { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<StudioDecisionSource>? DecisionReadSources { get; init; }
     public int ActivationRevision { get; init; }
@@ -156,10 +162,12 @@ public sealed record TeamMemberLeaseV1(string Key, string ClaimToken, string Wor
     string? DescriptorRevision = null, string? Project = null, string? ModelMode = null, string? Host = null, string? CliType = null, bool HistorySupported = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<OneShotJobImage>? Images = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CardPlanning = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int SessionSkillInputTokens = 0);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int SessionSkillInputTokens = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ToolUseReadSupported = false);
 public sealed record TeamMemberLeaseClaimRequest(string RunnerId, string? InstanceId = null,
     bool FleetDiagnosisSupported = false, bool RoutedProviderSupported = false, bool SlotAvailable = false,
-    bool HistorySupported = false, bool DesignWalkSupported = false, bool CardPlanningSupported = false);
+    bool HistorySupported = false, bool DesignWalkSupported = false, bool CardPlanningSupported = false,
+    bool ToolUseReadSupported = false);
 public sealed record TeamMemberLeaseCompletion(string RunnerId, string WorkspaceId, string Key,
     string ClaimToken, bool Success, string? Response, long InputTokens, long OutputTokens,
     string? Model, string? Error = null, long CacheReadTokens = 0,
@@ -390,10 +398,12 @@ public sealed partial class TeamMemberOccurrenceService
         WorkspaceSettingsService? workspaceSettings = null, TeamMemberCardPlanning? planning = null,
         QuotaStewardRounds? steward = null, WorkspaceSkillStore? workspaceSkills = null,
         ImprovementMissedFaultService? missedFaults = null, ImprovementEffectService? improvements = null,
-        IRoundSessions? rounds = null)
+        IRoundSessions? rounds = null, ToolUseDigestStore? toolUseDigests = null, RunTimeRecorder? runTimeRecorder = null)
     {
         _missedFaults = missedFaults;
         _rounds = rounds;
+        _toolUseDigests = toolUseDigests;
+        _runTimeRecorder = runTimeRecorder;
         _improvements = improvements;
         _workspaceSkills = workspaceSkills;
         _versions = versions;
@@ -607,7 +617,8 @@ public sealed partial class TeamMemberOccurrenceService
                 var scopedNames = scopedProjects.SelectMany(p => new[] { p.Id, p.DisplayName })
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var input = _scheduling.WithUnreadEvents(receipt, scopedNames);
-                var grounds = BuildGrounds(input, activation, now, request.HistorySupported && !hiringShadow);
+                var grounds = BuildGrounds(input, activation, now, request.HistorySupported && !hiringShadow,
+                    request.ToolUseReadSupported);
                 if (GoalOccurrence.IsGoal(receipt.WakeCause) && grounds.GoalOccurrence is null)
                 {
                     Skip(receipt, _goals?.OccurrenceSkip(receipt, activation) ?? TeamMemberClaimSkip.GoalNotOpen);
@@ -719,7 +730,17 @@ public sealed partial class TeamMemberOccurrenceService
                 (string cardGuide, IReadOnlyList<StudioDecisionSource> rules) = fleet || hiringShadow || walkMaterial is not null || grounds.GoalOccurrence is not null || grounds.Round is not null
                     ? ("", []) : CardGuide(workspace, activation);
                 TeamMemberSessionPrompt? session = null;
-                if (!fleet && walkMaterial is null)
+                var standaloneSkillTokens = 0;
+                if (fleet || walkMaterial is not null)
+                {
+                    standaloneSkillTokens = SessionSkillTokens(sessionSkillPreface);
+                    grounds = grounds with
+                    {
+                        MaxInputTokens = grounds.MaxInputTokens + standaloneSkillTokens,
+                        FleetSkillInputTokens = fleet ? standaloneSkillTokens : 0,
+                    };
+                }
+                else
                 {
                     session = PrepareForClaim(receipt, activation, grounds, skillPreface, cardGuide, now, sessionSkillPreface);
                     if (session is null) continue;
@@ -812,10 +833,11 @@ public sealed partial class TeamMemberOccurrenceService
                     return new TeamMemberLeaseV1(receipt.Key, claimed.ClaimToken!, workspace, activation.TeamMemberId,
                         FleetOperatorPolicy.RoleId, fleetPrompt + PromptGrounds(grounds),
                         model, effort, TeamMemberSchedulingService.Duration(receipt) * 60,
-                        FleetOperatorPolicy.InputLimit(investigation), FleetOperatorPolicy.OutputLimit(investigation),
+                        grounds.MaxInputTokens, FleetOperatorPolicy.OutputLimit(investigation),
                         investigation, sessionId, [], EvidenceOnly: true, DescriptorRevision: receipt.DescriptorRevision,
                         Project: sourceProjects.Count == 1 ? sourceProjects[0] : null,
-                        ModelMode: activation.State == TeamMemberStates.Shadow ? "shadow" : "live", Host: host.HostId, CliType: route.CliType);
+                        ModelMode: activation.State == TeamMemberStates.Shadow ? "shadow" : "live", Host: host.HostId, CliType: route.CliType,
+                        SessionSkillInputTokens: standaloneSkillTokens);
                 }
                 if (walkMaterial is { } walkRun)
                 {
@@ -823,10 +845,11 @@ public sealed partial class TeamMemberOccurrenceService
                     StartRunVersions(workspace, receipt.Key, activation, route.CliType, model, effort, walkPrompt,
                         grounds, evidence.DecisionReadSources, now, [DesignWalkSession.PromptTemplate], skills, sessionSkills);
                     return new(receipt.Key, claimed.ClaimToken!, workspace, activation.TeamMemberId,
-                        receipt.RoleId, walkPrompt, model, effort, 300, 12_000, 2_500,
+                        receipt.RoleId, walkPrompt, model, effort, 300, grounds.MaxInputTokens, 2_500,
                         SessionId: sessionId, DescriptorRevision: receipt.DescriptorRevision,
                         ModelMode: activation.State == TeamMemberStates.Shadow ? "shadow" : "live",
-                        Host: host.HostId, CliType: route.CliType, Images: walkRun.Input.Images);
+                        Host: host.HostId, CliType: route.CliType, Images: walkRun.Input.Images,
+                        SessionSkillInputTokens: standaloneSkillTokens);
                 }
                 StartRunVersions(workspace, receipt.Key, activation, route.CliType, model, effort, session!.Instructions,
                     grounds, evidence.DecisionReadSources, now, hiringShadow ? [HiringShadow.TemplateName] : [], skills, sessionSkills);
@@ -854,7 +877,7 @@ public sealed partial class TeamMemberOccurrenceService
                 DescriptorRevision: Grounds.DescriptorRevision, ModelMode: shadow ? "shadow" : "live",
                 Host: host, CliType: cliType, HistorySupported: Grounds.HistoryFrom is not null,
                 Project: goal?.Project ?? Grounds.Round?.Project ?? Grounds.CardPlanning?.Project, CardPlanning: Grounds.CardPlanning is not null,
-                SessionSkillInputTokens: SessionSkillInputTokens);
+                SessionSkillInputTokens: SessionSkillInputTokens, ToolUseReadSupported: OffersToolUseRead(Grounds));
         }
     }
 
@@ -877,6 +900,9 @@ public sealed partial class TeamMemberOccurrenceService
         if (session is null) _scheduling.FailOversizedSession(receipt, now);
         return session;
     }
+
+    private static int SessionSkillTokens(string preface) =>
+        preface.Length == 0 ? 0 : TeamMemberLeaseProtocol.EstimateInputTokens(preface);
 
     public static TeamMemberSessionPrompt? PrepareSession(TeamMemberActivationV1 activation,
         TeamMemberGroundsV1 grounds, string skillPreface, string cardGuide, string shadowPrompt = "",
@@ -919,10 +945,9 @@ public sealed partial class TeamMemberOccurrenceService
             (grounds.DistributionRound is null ? "" : QuotaStewardRounds.Prompt) + (grounds.NoteProject is null || hiringShadow ? "" : NoteChangesPrompt) +
             shadowPrompt +
             cardGuide;
-        if (grounds.GoalOccurrence is not null) prompt = GoalOccurrence.Prompt;
-        if (grounds.Round is { } round) prompt = round.Prompt;
-        var skillTokens = grounds.GoalOccurrence is null && grounds.Round is null && sessionSkillPreface.Length > 0
-            ? TeamMemberLeaseProtocol.EstimateInputTokens(sessionSkillPreface) : 0;
+        if (grounds.GoalOccurrence is not null) prompt = sessionSkillPreface + GoalOccurrence.Prompt;
+        if (grounds.Round is { } round) prompt = sessionSkillPreface + round.Prompt;
+        var skillTokens = SessionSkillTokens(sessionSkillPreface);
         var inputLimit = grounds.CardPlanning is null
             ? TeamMemberLeaseProtocol.SessionMaxInputTokens : TeamMemberLeaseProtocol.CardPlanningMaxInputTokens;
         inputLimit += skillTokens;
@@ -931,9 +956,10 @@ public sealed partial class TeamMemberOccurrenceService
             ? TeamMemberLeaseProtocol.SessionMaxOutputTokens : TeamMemberLeaseProtocol.CardPlanningMaxOutputTokens;
         while (true)
         {
-            var fullPrompt = prompt + PromptGrounds(grounds);
+            var instructions = OffersToolUseRead(grounds) ? prompt + ToolUsePrompt + "\n" : prompt;
+            var fullPrompt = instructions + PromptGrounds(grounds);
             if (TeamMemberLeaseProtocol.EstimateInputTokens(fullPrompt) <= inputLimit)
-                return new(grounds, prompt, fullPrompt, inputLimit, outputLimit, skillTokens);
+                return new(grounds, instructions, fullPrompt, inputLimit, outputLimit, skillTokens);
             if (grounds.Sources.Count == 0) return null;
 
             // Sources are ranked by focus. Keep attached deploy files in step with their references.
@@ -1090,15 +1116,17 @@ public sealed partial class TeamMemberOccurrenceService
             return (false, "stale-team-member-lease");
         var activation = _activations.FindByRecordKey(completion.WorkspaceId, receipt.TeamMemberId);
         if (fleet && !metered) return Fail("team-member-usage-unknown");
+        var grounds = LoadGrounds(_root, completion.ClaimToken, receipt.GroundsDigest);
+        var fleetInputLimit = 0;
         if (fleet)
         {
             var strong = TeamMemberSchedulingService.IsInvestigation(receipt);
+            fleetInputLimit = FleetOperatorPolicy.InputLimit(strong) + (grounds?.FleetSkillInputTokens ?? 0);
             if (WorkspaceQuotaPolicy.ModelTokens(completion.InputTokens, 0,
-                    completion.CacheReadTokens, completion.CacheWriteTokens) > FleetOperatorPolicy.InputLimit(strong)
+                    completion.CacheReadTokens, completion.CacheWriteTokens) > fleetInputLimit
                 || completion.OutputTokens > FleetOperatorPolicy.OutputLimit(strong))
                 return Fail("team-member-token-envelope-exceeded");
         }
-        var grounds = LoadGrounds(_root, completion.ClaimToken, receipt.GroundsDigest);
         if (activation is null || grounds is null)
             return Fail("grounds-unavailable");
         if (activation.State is not (TeamMemberStates.Active or TeamMemberStates.Shadow) ||
@@ -1235,7 +1263,7 @@ public sealed partial class TeamMemberOccurrenceService
             // The second turn sends the first prompt again. A fleet session that cannot pay for it ends now.
             var affordable = !fleet || 2 * WorkspaceQuotaPolicy.ModelTokens(completion.InputTokens, 0,
                     completion.CacheReadTokens, completion.CacheWriteTokens)
-                <= FleetOperatorPolicy.InputLimit(TeamMemberSchedulingService.IsInvestigation(receipt));
+                <= fleetInputLimit;
             return refused.RefusedAnswers!.Count == 1 && affordable
                 ? (false, TeamMemberAnswerFormat.Refused) : Fail(reason);
         }
@@ -1650,7 +1678,7 @@ public sealed partial class TeamMemberOccurrenceService
         "In an answered decision request chosenOption is the option the Owner chose.\n";
 
     internal TeamMemberGroundsV1 BuildGrounds(TeamMemberOccurrenceReceipt receipt, TeamMemberActivationV1 activation, DateTime now,
-        bool historySupported = false)
+        bool historySupported = false, bool toolUseReadSupported = false)
     {
         if (GoalOccurrence.IsGoal(receipt.WakeCause))
             return new TeamMemberGroundsV1(1, receipt.Key, receipt.TeamMemberId, receipt.RoleId, receipt.WorkspaceId,
@@ -1666,7 +1694,7 @@ public sealed partial class TeamMemberOccurrenceService
                 ActivationRevision = activation.ActivationRevision,
                 Round = _rounds?.Ground(receipt, activation),
             };
-        var grounds = BuildBaseGrounds(receipt, activation, now, historySupported);
+        var grounds = BuildBaseGrounds(receipt, activation, now, historySupported, toolUseReadSupported);
         return TeamMemberActivationStore.IsHiringShadow(activation) ? grounds : grounds with
         {
             CardPlanning = _planning?.Grounds(activation),
@@ -1675,7 +1703,7 @@ public sealed partial class TeamMemberOccurrenceService
     }
 
     private TeamMemberGroundsV1 BuildBaseGrounds(TeamMemberOccurrenceReceipt receipt, TeamMemberActivationV1 activation, DateTime now,
-        bool historySupported)
+        bool historySupported, bool toolUseReadSupported)
     {
         var items = _items.List(receipt.WorkspaceId);
         var allowed = _projects.List().Where(p => p.WorkspaceId == receipt.WorkspaceId && !p.Archived
@@ -1954,6 +1982,13 @@ public sealed partial class TeamMemberOccurrenceService
                     items, DateOnly.FromDateTime(now), StrictJson, omittedImprovements),
                 .. ImprovementScoutLessons.Sources(activation, improvementProjects, now, StrictJson, omittedImprovements),
             ]);
+        }
+        if (HoldsToolUseRead(activation) &&
+            _security.HasLiveTeamMemberGrant(receipt.WorkspaceId, activation.InstanceId ?? activation.TeamMemberId) &&
+            ToolUseSource(receipt, activation, toolUseReadSupported, StrictJson) is { } digest)
+        {
+            sources.Insert(0, digest);
+            sourceByteLimit -= JsonSerializer.SerializeToUtf8Bytes(digest, StrictJson).Length + 1;
         }
         var (decisionHistory, decisionBytes) = TeamMemberGroundsPolicy.DecisionGrounds(decisions, sourceByteLimit, StrictJson, omissions);
         var (pickedNotes, noteBytes) = TeamMemberGroundsPolicy.NoteGrounds(availableNotes, activation.Scope.Areas,

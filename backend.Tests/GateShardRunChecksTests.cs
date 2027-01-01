@@ -25,6 +25,8 @@ public sealed class GateShardRunChecksTests
     [Theory]
     [InlineData("Aborted", "", "TRX run outcome Aborted")]
     [InlineData(null, "Test Run Aborted.", "console reports \"Test Run Aborted\"")]
+    [InlineData(null, "Test Run \u001b[31mAborted\u001b[0m.", "console reports \"Test Run Aborted\"")]
+    [InlineData(null, "Test Run Aborted.\n\u001b[32mTest Run Successful.\u001b[0m", null)]
     [InlineData(null, "The active test run was aborted. Reason: Test host process crashed", "console reports \"The active test run was aborted\"")]
     [InlineData(null, "  Failed Ns.AlphaTests.Red [3 ms]\nTotal tests: 4", null)]
     // A test printed the words, and VSTest then closed a finished run.

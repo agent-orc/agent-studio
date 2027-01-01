@@ -85,7 +85,7 @@ public sealed partial class RemoteReviewWorkspace
         foreach (var stepId in reusable.Keys.Except(kept, StringComparer.Ordinal).ToArray())
         {
             reusable.Remove(stepId);
-            _log($"review verify receipt not reused step={stepId}: a --no-build test that executes needs its output");
+            _log($"review verify receipt not reused step={stepId}: an executing test needs its output");
         }
         return reusable;
     }
@@ -317,12 +317,7 @@ internal static class ReviewVerifyReceiptReuse
         => pendingToolCommands.Count > 0
            && pendingToolCommands.All(command => reusedStepIds.Contains(command.StepId, StringComparer.Ordinal));
 
-    /// <summary>
-    /// A reused command leaves no output in this attempt's fresh workspace. A
-    /// test that runs with <c>--no-build</c> needs the build before it
-    /// (<see cref="ReviewTargetedRerunPolicy.PrecedingBuild"/>), so whenever
-    /// such a test executes, the build it depends on executes too.
-    /// </summary>
+    /// <summary>A receipt supplies a verdict but leaves no files in this checkout.</summary>
     internal static IReadOnlyList<string> WithoutBuildsOfExecutedTests(
         IReadOnlyList<ReviewCommandDto> plannedCommands,
         ReviewPlanDto plan,
@@ -331,11 +326,8 @@ internal static class ReviewVerifyReceiptReuse
         var reusable = reusableStepIds.ToHashSet(StringComparer.Ordinal);
         foreach (var command in plannedCommands)
         {
-            if (reusable.Contains(command.StepId)
-                || ReviewCommandKinds.IsAgent(command.ExecutionKind)
-                || !command.Arguments.Any(argument => argument.Contains("--no-build", StringComparison.Ordinal)))
-                continue;
-            if (ReviewTargetedRerunPolicy.PrecedingBuild(plan, command) is { } build)
+            if (reusable.Contains(command.StepId)) continue;
+            foreach (var build in ReviewToolStepDependencies.PrerequisiteBuilds(plan, command))
                 reusable.Remove(build.StepId);
         }
         return plannedCommands.Select(command => command.StepId).Where(reusable.Contains).ToArray();

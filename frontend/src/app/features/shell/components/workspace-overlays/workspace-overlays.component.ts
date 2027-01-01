@@ -8,8 +8,9 @@ import { AuthSessionState } from '../../../../services/auth.service';
 import { WorkspaceScreenshotsComponent } from '../../../screenshots';
 import { TokenUsageSectionComponent } from '../../../tokens/lazy';
 import { TaskDefaultsControlComponent } from '../../../../components/task-defaults-control/task-defaults-control';
+import { READ_CODING_CAPACITY } from '../../../../models/coding-host-capacity';
 import { CliAdminPanelComponent } from '../../../cli/lazy';
-import { RemoteHostsPanelComponent, RemoteHostsService, HOST_CLASS_LOCATIONS } from '../../../remote-hosts/lazy';
+import { RemoteHostsPanelComponent, RemoteHostsService, HOST_CLASS_LOCATIONS, codingCapacityReader } from '../../../remote-hosts/lazy';
 import { CredentialInventoryComponent } from '../../../credentials/credential-inventory/credential-inventory.component';
 import { GeminiKeyCardComponent } from '../../../secrets/lazy';
 import { SecretsPanelComponent } from '../../../secrets/secrets-panel/secrets-panel.component';
@@ -41,6 +42,7 @@ import { SECTION_LABELS, SETTINGS_GROUPS } from './settings-navigation';
 /** Installation, onboarding, Users, Instructions and the grouped Workspace settings. */
 @Component({
   selector: 'app-workspace-overlays',
+  providers: [{ provide: READ_CODING_CAPACITY, useFactory: codingCapacityReader }],
   standalone: true,
   imports: [TaskDefaultsControlComponent,
     GitHubAppPanelComponent,
@@ -153,6 +155,7 @@ export class WorkspaceOverlaysComponent {
     switch (this.overlays.section()) {
       case 'installation': return 'workspace-installation-overview';
       case 'guardrails': return 'workspace-guardrails-panel';
+      case 'codex-runs': return 'workspace-codex-runs-panel';
       case 'notifications': return 'workspace-notifications-panel';
       case 'caps': return 'cli-admin-overlay';
       case 'prompts': return 'prompt-admin-overlay';

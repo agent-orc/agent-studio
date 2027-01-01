@@ -3,7 +3,7 @@ namespace AgentStudio.CodeQualityMetrics;
 /// <summary>Bumped whenever a field is added, removed or reinterpreted (AGT-5781 item 1).</summary>
 public static class SchemaVersions
 {
-    public const int Measurement = 1;
+    public const int Measurement = 2;
 }
 
 public enum RepositoryState { Measured, NoSupportedCode }
@@ -85,6 +85,10 @@ public sealed record RuleFinding(string Rule, string Path, string Part, bool IsN
 /// plus the links whose removal takes the most features out of it.</summary>
 public sealed record FeatureRing(string Part, IReadOnlyList<string> Features, IReadOnlyList<LinkToCut> LinksToCut);
 
+public sealed record FeatureNode(string Part, string Feature);
+
+public sealed record FeatureLink(string Part, string FromFeature, string ToPart, string ToFeature, int FileCount);
+
 public sealed record LinkToCut(string FromFeature, string ToFeature, int FileCount, int FeaturesFreed);
 
 public sealed record ChangedTogetherPair(string FileA, string FileB, string Part, int CoChangeCount);
@@ -127,4 +131,9 @@ public sealed record MeasurementResult(
     IReadOnlyList<ChangedTogetherPair> ChangedTogetherPairs,
     IReadOnlyList<PointsToTroubleScore> PointsToTrouble,
     CommitHistorySummary History,
-    IReadOnlyList<TrendPoint> Trend);
+    IReadOnlyList<TrendPoint> Trend,
+    // Optional on input for records written by version 1.
+    IReadOnlyList<FeatureNode>? Features = null,
+    IReadOnlyList<FeatureLink>? Links = null,
+    IReadOnlyList<FeatureNode>? BaseFeatures = null,
+    IReadOnlyList<FeatureLink>? BaseLinks = null);

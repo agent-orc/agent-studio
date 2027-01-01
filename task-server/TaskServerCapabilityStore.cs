@@ -819,6 +819,7 @@ public sealed partial class TaskServerStore
                     await ReadPinnedCodingProviderReadinessAsync(connection, transaction, runner.Id, "codex", ct),
                 ];
             }
+            var codexPolicy = _codexRunsPerSignIn.ResolveForHost(runner.HostId);
             result.Add(new RunnerCapabilitySnapshotDto(
                 runner.Id,
                 runner.Name,
@@ -850,7 +851,11 @@ public sealed partial class TaskServerStore
                 ActiveGateCount: activeGateCount,
                 Containers: telemetry?.Containers,
                 ProviderAuthorizationVetoes: vetoesByHost[runner.HostId].ToArray(),
-                PinnedCodingProviders: pinnedCodingProviders));
+                PinnedCodingProviders: pinnedCodingProviders,
+                // AGT-5789: every role advertises capabilities on this same path, so a
+                // review- or gate-only host adopts a changed limit here, not only on a coding claim.
+                CodexRunsPerSignIn: codexPolicy.Limit,
+                CodexRunsPerSignInPending: codexPolicy.Pending));
         }
         return result;
     }

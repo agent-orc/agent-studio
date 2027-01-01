@@ -30,7 +30,16 @@ public sealed record ToolUseWeeklyView(
     IReadOnlyList<ToolUseWeeklyWasteGroup> TopByWastedSeconds,
     double? MedianContextBytes,
     ToolUseWeeklyCoverage Coverage,
-    IReadOnlyList<ToolUseWeeklyThreshold> Thresholds);
+    IReadOnlyList<ToolUseWeeklyThreshold> Thresholds)
+{
+    internal int Ranks => Math.Max(TopByWastedCalls.Count, TopByWastedSeconds.Count);
+
+    internal ToolUseWeeklyView TakeRanks(int count) => this with
+    {
+        TopByWastedCalls = TopByWastedCalls.Take(count).ToArray(),
+        TopByWastedSeconds = TopByWastedSeconds.Take(count).ToArray(),
+    };
+}
 
 /// <summary>Pure aggregation of stored digests into the bounded weekly view.</summary>
 public static class ToolUseWeeklyFold
@@ -106,16 +115,8 @@ public static class ToolUseWeeklyFold
     private static ToolUseWeeklyView Bound(ToolUseWeeklyView view)
     {
         var current = view;
-        while (Size(current) > MaxViewBytes && (current.TopByWastedCalls.Count > 0 || current.TopByWastedSeconds.Count > 0))
-        {
-            current = current with
-            {
-                TopByWastedCalls = current.TopByWastedCalls.Count > 0
-                    ? current.TopByWastedCalls.Take(current.TopByWastedCalls.Count - 1).ToList() : current.TopByWastedCalls,
-                TopByWastedSeconds = current.TopByWastedSeconds.Count > 0
-                    ? current.TopByWastedSeconds.Take(current.TopByWastedSeconds.Count - 1).ToList() : current.TopByWastedSeconds,
-            };
-        }
+        while (current.Ranks > 0 && Size(current) > MaxViewBytes)
+            current = current.TakeRanks(current.Ranks - 1);
         return current;
     }
 

@@ -1,0 +1,19 @@
+{
+  "since": "2025-12-03",
+  "until": "2026-01-02",
+  "machines": [{ "id": "node-a", "name": "Builder" }],
+  "days": [{
+    "day": "2026-01-01",
+    "machine": { "id": "node-a", "name": "Builder" },
+    "host": {
+      "hours": 0.08, "cpuMean": 22, "cpuP95": 22, "cpuMax": 22, "load1": 4,
+      "memoryMeanBytes": 8589934592, "memoryMaxBytes": 8589934592,
+      "slotsMean": 1, "slotsMax": 1
+    },
+    "runs": [{
+      "kind": "coding", "total": 1, "measured": 1, "cgroup": 1, "processTree": 0,
+      "cores": { "count": 1, "median": 2, "p90": 2, "max": 2 },
+      "peakBytes": { "count": 1, "median": 1073741824, "p90": 1073741824, "max": 1073741824 }
+    }]
+  }]
+}

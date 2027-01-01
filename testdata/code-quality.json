@@ -5,7 +5,7 @@
     "baseLabel": "Deploy 100",
     "measured": true,
     "reason": null,
-    "schemaVersion": 1,
+    "schemaVersion": 2,
     "state": "Measured",
     "run": {
       "command": "code-quality-metrics --repo . --commit 111111111111111111111111111111111111111a",
@@ -80,7 +80,22 @@
       }
     ],
     "fileCount": 1,
-    "findingCount": 1
+    "findingCount": 1,
+    "findingCounts": [
+      { "rule": "too-complex", "current": 0, "new": 0, "fixed": 0 },
+      { "rule": "file-too-long", "current": 1, "new": 1, "fixed": 0 },
+      { "rule": "no-direct-test", "current": 0, "new": 0, "fixed": 0 }
+    ],
+    "rings": [
+      {
+        "part": "Backend",
+        "features": ["Data", "Widgets"],
+        "linksToCut": [
+          { "fromFeature": "Data", "toFeature": "Widgets", "fileCount": 1, "featuresFreed": 1 }
+        ]
+      }
+    ],
+    "baseRings": []
   },
   "files": {
     "total": 1,
@@ -161,7 +176,11 @@
         ]
       }
     ],
-    "baseRings": []
+    "baseRings": [],
+    "features": [],
+    "links": [],
+    "baseFeatures": null,
+    "baseLinks": null
   },
   "findings": {
     "commit": "111111111111111111111111111111111111111a",

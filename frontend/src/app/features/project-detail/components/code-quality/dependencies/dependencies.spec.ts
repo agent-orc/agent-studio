@@ -26,6 +26,14 @@ describe('Dependencies', () => {
     const info = () => host.querySelector('[aria-live="polite"]')?.textContent;
     expect(info()).toContain('A → B · 1');
     expect(info()).toContain('B → A · 2');
+    const refreshed = [...files].reverse().map((file) =>
+      file.path === 'c' ? { ...file, uses: [] } : file,
+    );
+    component.componentRef.setInput('files', refreshed);
+    component.detectChanges();
+    expect(host.querySelector('[data-testid="dependency-cell"]')).toBe(button);
+    expect(info()).toContain('B → A · 1');
+    expect(info()).toContain(button.getAttribute('aria-label'));
     component.componentRef.setInput('part', 'client');
     component.detectChanges();
     expect(info()).not.toContain('B → A');

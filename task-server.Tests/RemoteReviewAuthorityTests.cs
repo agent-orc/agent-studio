@@ -2538,8 +2538,10 @@ public sealed class RemoteReviewDiagnosisAuthorityTests(InitializedStoreFixture 
     [Theory]
     [InlineData(false, "ProductFailure")]
     [InlineData(true, "IntegrationBranchDefect")]
+    [InlineData(true, "IntegrationBranchDefect", true)]
+    [InlineData(false, "ProductFailure", true)]
     public async Task Failed_isolated_build_retains_product_or_integration_branch_verdict(
-        bool branchBuildRed, string expectedOutcome)
+        bool branchBuildRed, string expectedOutcome, bool frontend = false)
     {
         using var temp = _fixture.CreateDirectory();
         var store = Store(temp.Path);
@@ -2547,11 +2549,11 @@ public sealed class RemoteReviewDiagnosisAuthorityTests(InitializedStoreFixture 
         var plan = new ReviewPlanDto(
             [
                 new ReviewCommandDto("verify-build", "build", "sh",
-                    ["-c", "dotnet build Fixture.csproj"], CompareToBaseline: true,
-                    BaselineMode: ReviewBaselineModes.ExitStatus),
+                    ["-c", frontend ? "npm run build" : "dotnet build Fixture.csproj"], CompareToBaseline: true,
+                    BaselineMode: ReviewBaselineModes.ExitStatus) { VerifyKind = "Build" },
                 new ReviewCommandDto("verify-test", "test", "sh",
-                    ["-c", "dotnet test Fixture.csproj --no-build"], CompareToBaseline: true,
-                    BaselineMode: ReviewBaselineModes.ExitStatus),
+                    ["-c", frontend ? "npm test" : "dotnet test Fixture.csproj --no-build"], CompareToBaseline: true,
+                    BaselineMode: ReviewBaselineModes.ExitStatus) { VerifyKind = "Test" },
             ],
             ["build", "test"], IntegrationRef: "refs/heads/develop");
         await SeedReviewSubjectAsync(store, plan: plan);

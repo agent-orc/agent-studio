@@ -134,6 +134,20 @@ public sealed class ReviewLibraryStepPolicyTests
             ReviewLibraryStepPolicy.ToolchainRequirements, requirement => requirement.Key == item));
     }
 
+    [Fact]
+    public void Verify_kind_round_trips_and_a_v1_worker_can_drop_it_without_breaking_the_seal()
+    {
+        var plain = Plan();
+        var marked = plain with { Commands = [plain.Commands[0] with { VerifyKind = "Build" }] };
+        var frozen = ReviewLibraryStepPolicy.Seal(marked, SubjectSha);
+        var json = JsonSerializer.Serialize(frozen, JsonSerializerOptions.Web);
+        var read = JsonSerializer.Deserialize<ReviewPlanDto>(json, JsonSerializerOptions.Web)!;
+        Assert.Equal("Build", read.Commands[0].VerifyKind);
+        var legacy = read with { Commands = [read.Commands[0] with { VerifyKind = null }] };
+        Assert.DoesNotContain("verifyKind", JsonSerializer.Serialize(legacy, JsonSerializerOptions.Web), StringComparison.Ordinal);
+        Assert.True(ReviewLibraryStepPolicy.ValidPlan(legacy, SubjectSha));
+    }
+
     /// <summary>
     /// AGT-4990: the stage memory and environment fields are optional on the
     /// wire. A command without them serializes and digests exactly as before,

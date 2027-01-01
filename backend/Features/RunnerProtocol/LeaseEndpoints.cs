@@ -758,6 +758,7 @@ public static partial class LeaseEndpoints
             OrchestratorDecisionStore decisionReceipts,
             IReadOnlyDictionary<string, WorkloadFederationTarget> federationTargets,
             StableReleaseIdentity release,
+            AgentStudio.Cli.ModelSelectionPolicyStore modelSelectionPolicy,
             CancellationToken ct) =>
         {
             using var work = scanner.BeginIndexWork("coding-claim");
@@ -824,6 +825,10 @@ public static partial class LeaseEndpoints
             if (!RunnerMatches(context, req.RunnerId, req.RunnerName))
                 return Results.Unauthorized();
 
+            // AGT-5789: the host's own override, else the all-hosts value, else null ("no
+            // choice" - the host keeps its own RUNNER_CODEX_RUNS_PER_SIGN_IN or the recommendation).
+            var codexRunsPerSignIn = AgentStudio.Cli.CodexRunsPerSignInSetting.Of(
+                modelSelectionPolicy.Get(), capabilityRegistry.HostIdOf(req.RunnerId.Trim()) ?? req.Hostname);
             var runnerPrincipal = context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] as RunnerPrincipal;
             var clientId = context.Items["ClientId"] as string ?? context.Request.Headers["X-Client-Id"].ToString();
             if (req.Telemetry is not null && !string.IsNullOrWhiteSpace(clientId))
@@ -832,7 +837,7 @@ public static partial class LeaseEndpoints
                 catch (IOException ex) when (HostDiskWriteFailure.IsDiskFull(ex))
                 {
                     logger.LogError(ex, "runner-claim-infrastructure-disk-full host={Host}", req.Hostname);
-                    return Results.Ok(DiskFullClaim(req.Hostname));
+                    return Results.Ok(DiskFullClaim(req.Hostname) with { CodexRunsPerSignIn = codexRunsPerSignIn });
                 }
             }
             var runnerDiskPressure = telemetry.DiskPressure(clientId ?? req.RunnerId,
@@ -858,7 +863,7 @@ public static partial class LeaseEndpoints
                 { logger.LogWarning(error, "disk-pressure-card-inventory-unavailable host={Host}", req.Hostname); }
                 return Results.Ok(new RunnerClaimResponse(RunnerClaimStatus.Empty,
                     Message: $"Claims paused on {req.Hostname}: {diskPressure.Reason}",
-                    AdmissionReason: "infrastructure:disk-pressure"));
+                    AdmissionReason: "infrastructure:disk-pressure", CodexRunsPerSignIn: codexRunsPerSignIn));
             }
             int? activeSlots = req.ActiveSlots is not null
                 ? Math.Max(0, req.ActiveSlots.Value)
@@ -934,6 +939,7 @@ public static partial class LeaseEndpoints
                     RampStrategy = capacityTargets?.RampStrategy,
                     AdmissionReason = admissionReason ?? response.AdmissionReason,
                     ClaimLoadThreshold = client is null ? null : new(client.RunnerClaimMaxLoadPerCore),
+                    CodexRunsPerSignIn = codexRunsPerSignIn,
                 };
             if (securedRunner is not null && !accessSecurity.RunnerAcceptsClaims(securedRunner.Id))
                 return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
@@ -2003,7 +2009,8 @@ public static partial class LeaseEndpoints
                             $"prompt enrichment blocked dispatch: {ex.Message}");
                         return Results.Ok(new RunnerClaimResponse(
                             RunnerClaimStatus.Empty,
-                            Message: $"Prompt enrichment blocked dispatch: {ex.Message}"));
+                            Message: $"Prompt enrichment blocked dispatch: {ex.Message}",
+                            CodexRunsPerSignIn: codexRunsPerSignIn));
                     }
                     if (enrichmentPreparation?.Skills is { } preparedSkills
                         && AiOperatorDecisionGateway.AdmitSkills(preparedSkills, preparedSkills.Receipt.Candidates) is { } skillFailure)
@@ -2043,6 +2050,7 @@ public static partial class LeaseEndpoints
                     }
                     // AGT-5431: a review claim does not wait for the claim gate, so
                     // the memory check is repeated together with the acquire.
+                    var routeOrigin = CodingRoutePolicy.Origin(candidate, candidateQuotaPlan);
                     var acquire = hostStarts.TryStart(req.RunnerId.Trim(), req.Hostname,
                         () => leases.GuardClaim(candidate, repository.DefaultBranch,
                         () => leases.TryAcquire(new RunLeaseAcquireRequest(
@@ -2058,7 +2066,7 @@ public static partial class LeaseEndpoints
                         SignInPool = runSpec.FederatedProviderAuth
                             ? RunLeaseAcquireRequest.FederatedSignInPool : CliTypes.Normalize(runSpec.CliType),
                     }, req.Inventory, HostSignInUse(candidate.ProjectName, runSpec.CliType),
-                        new SelectionRoute(runSpec.CliType!, runSpec.Model, runSpec.ThinkingLevel))), out var start);
+                        new SelectionRoute(runSpec.CliType!, runSpec.Model, runSpec.ThinkingLevel), routeOrigin)), out var start);
                     if (acquire is null)
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(
                             RunnerClaimStatus.Empty, Message: start.Detail), start.ReasonCode));
@@ -2256,6 +2264,7 @@ public static partial class LeaseEndpoints
                         ThinkingLevel = runSpec.ThinkingLevel,
                         // An older runner ignores the level, so the record claims none.
                         WebAccess = req.EnforcesWebAccess ? runSpec.WebAccess : null,
+                        RouteOrigin = routeOrigin,
                         RouteChange = CodingRoutePolicy.RouteChange(candidate, runSpec.CliType,
                             runSpec.Model, runSpec.ThinkingLevel, candidateQuotaPlan),
                         Cwd = candidate.FolderPath,
@@ -2350,7 +2359,7 @@ public static partial class LeaseEndpoints
                         ContinuationBaseSha: continuationBase?.CommitSha,
                         ContinuationBaseReason: continuationBase?.Reason,
                         PreviousSession: candidateQuotaPlan?.ReturnedToCardRoute == true
-                            ? null : CodingSelectionCalls.PreviousSession(candidate, claimedFolderPath),
+                            ? null : CodingSelectionCalls.PreviousSession(candidate, claimedFolderPath, runSpec),
                         MechanicalDelta: AgentStudio.Runner.SessionContinuationLedgerStore.ConsumeDelta(claimedFolderPath),
                         FreshRunReason: AgentStudio.Runner.SessionContinuationLedgerStore.ConsumeFreshReason(claimedFolderPath)
                             ?? (candidateQuotaPlan?.ReturnedToCardRoute == true ? CodingRoutePolicy.CardRouteAvailable : null)), admission.ReasonCode));
@@ -2359,7 +2368,7 @@ public static partial class LeaseEndpoints
             catch (Exception ex) when (HostDiskWriteFailure.IsDiskFull(ex))
             {
                 logger.LogError(ex, "runner-claim-infrastructure-disk-full host={Host}", req.Hostname);
-                return Results.Ok(DiskFullClaim(req.Hostname));
+                return Results.Ok(DiskFullClaim(req.Hostname) with { CodexRunsPerSignIn = codexRunsPerSignIn });
             }
             finally
             {
@@ -2734,10 +2743,19 @@ public static partial class LeaseEndpoints
             tokenReceipts.PersistMissingAttemptReceipts(task, attemptId);
             if (req.SessionContinuation is { } completedSession)
             {
-                AgentStudio.Runner.SessionContinuationLedgerStore.Append(
-                    task.FolderPath,
-                    AgentStudio.Runner.SessionContinuationLedgerStore.WithReceiptFallback(
-                        completedSession, tokenReceipt.TotalTokens));
+                try
+                {
+                    SessionContinuationLedgerStore.RecordCompletion(task.FolderPath, completedSession,
+                        settledRun?.RouteOrigin, tokenReceipt.TotalTokens);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    loggerFactory.CreateLogger("AgentStudio.Tasks.RemoteRunnerCompletion").LogWarning(ex,
+                        "remote-session-ledger-write-failed task={TaskKey} attempt={AttemptId}", req.TaskKey, attemptId);
+                    return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                        title: "Session evidence persistence failed",
+                        detail: $"The coding session for attempt {attemptId} could not be saved. Retry completion.");
+                }
             }
             if (!string.IsNullOrWhiteSpace(tokenReceipt.Warning))
             {

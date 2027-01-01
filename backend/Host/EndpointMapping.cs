@@ -236,6 +236,7 @@ public static class EndpointMapping
         app.MapImprovementLossEndpoints();
         app.MapProjectBugsEndpoints();
         app.MapTestRunEndpoints();
+        app.MapImpactedTestsEndpoints();
         app.MapProjectGraphEndpoints();
         app.MapPublishEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapFilesystemLayerEndpoints();

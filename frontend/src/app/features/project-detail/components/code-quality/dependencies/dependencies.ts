@@ -72,11 +72,7 @@ export class DependenciesComponent {
   readonly files = input.required<SourceFile[]>();
   readonly part = input.required<string | null>();
   readonly choose = output<string>();
-  readonly detail = signal<{ part: string; text: string } | null>(null);
-  readonly description = computed(() => {
-    const detail = this.detail();
-    return detail && detail.part === this.selected()?.value ? detail.text : '';
-  });
+  readonly detail = signal<{ part: string; from: string; to: string } | null>(null);
   readonly products = computed(() =>
     this.files().filter(
       (file) => !file.isTestFile && !!file.feature && !/[.](html|scss)$/i.test(file.path),
@@ -113,6 +109,13 @@ export class DependenciesComponent {
       this.ring()?.features ?? [],
     ),
   );
+  readonly description = computed(() => {
+    const detail = this.detail();
+    if (!detail || detail.part !== this.selected()?.value) return '';
+    const row = this.grid().rows.find((item) => item.from === detail.from);
+    const cell = row?.cells.find((item) => item.to === detail.to);
+    return cell && (cell.count || cell.reverse) ? cell.detail : '';
+  });
   readonly cuts = computed(() => {
     let left = this.size();
     return (

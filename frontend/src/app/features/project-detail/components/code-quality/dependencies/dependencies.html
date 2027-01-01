@@ -40,6 +40,7 @@
               @for (cell of row.cells; track cell.to) {
                 <td>
                   @if (cell.count || cell.reverse) {
+                    @let link = { part: current.value, from: row.from, to: cell.to };
                     <button
                       data-testid="dependency-cell"
                       type="button"
@@ -47,9 +48,9 @@
                       [class.both]="cell.reverse && cell.count"
                       [style.--strength]="cell.count ? cell.shade + '%' : '0%'"
                       [attr.aria-label]="cell.detail"
-                      (pointerenter)="detail.set({ part: current.value, text: cell.detail })"
-                      (focus)="detail.set({ part: current.value, text: cell.detail })"
-                      (click)="detail.set({ part: current.value, text: cell.detail })"
+                      (pointerenter)="detail.set(link)"
+                      (focus)="detail.set(link)"
+                      (click)="detail.set(link)"
                     >
                       {{ cell.count || '←' }}
                     </button>
