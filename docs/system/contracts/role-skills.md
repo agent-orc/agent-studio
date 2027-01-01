@@ -332,10 +332,21 @@ declarations selects nothing: its prompt, receipt and version set stay
 unchanged.
 
 The selected texts open under the same `## Role skills` heading, after the
-charter and before the grounds. A required candidate with reason
+charter and before the grounds. For sessions prepared by `PrepareSession`,
+Studio adds the lease estimate of the delivered preface, including its heading
+and separators, to the input allowance before trimming sources. The response
+to `POST /api/runner/team-members/claim` includes this addition in
+`maxInputTokens` and identifies it as `sessionSkillInputTokens`. An absent
+field means zero. The runner accepts an addition from 0 to 26,000 lease
+tokens and checks the full prompt against the resulting limit.
+
+A required candidate with reason
 `source-missing` or `omitted-budget` never blocks the session: it publishes a
 `skill.required-missing` floor item (kind `finding`, floor 80) naming the
-skill id, and the session runs without it. The selection's whole receipt
+skill id, and the session runs without it. Studio keeps the drafts in the
+workspace schedule until the item store confirms publication. The report
+recovery sweep retries failed writes across session completion and restarts.
+The selection's whole receipt
 (`sessionId` as `attemptId`, `sessionKind` as `mode`, `roleId`, `roleRevision`
 and one candidate entry each with `skillId`, `version`, `contentDigest`,
 `tokenCount`, `reason` and `required`) is kept as one `skill-session`

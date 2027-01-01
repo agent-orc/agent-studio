@@ -155,7 +155,8 @@ public sealed record TeamMemberLeaseV1(string Key, string ClaimToken, string Wor
     string? SessionId = null, IReadOnlyList<string>? RepositoryPaths = null, bool EvidenceOnly = false, string? UsageGrant = null,
     string? DescriptorRevision = null, string? Project = null, string? ModelMode = null, string? Host = null, string? CliType = null, bool HistorySupported = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<OneShotJobImage>? Images = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CardPlanning = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CardPlanning = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int SessionSkillInputTokens = 0);
 public sealed record TeamMemberLeaseClaimRequest(string RunnerId, string? InstanceId = null,
     bool FleetDiagnosisSupported = false, bool RoutedProviderSupported = false, bool SlotAvailable = false,
     bool HistorySupported = false, bool DesignWalkSupported = false, bool CardPlanningSupported = false);
@@ -782,18 +783,13 @@ public sealed partial class TeamMemberOccurrenceService
                         continue;
                     }
                 }
-                // AGT-5768: a required session-kind skill the run could not receive is reported, not blocking.
-                foreach (var draft in TeamMemberSessionKindSkills.RequiredMissingDrafts(sessionSkills))
+                // Queue only after admission. Completion may precede recovery of the item store.
+                if (TeamMemberSessionKindSkills.RequiredMissingDrafts(sessionSkills) is { Count: > 0 } missing)
                 {
-                    try
-                    {
-                        _items.Upsert(workspace, activation.TeamMemberId, receipt.RoleId, receipt.Key, draft,
-                            TeamMemberSessionKindSkills.RequiredMissingFloor, now, replaySafe: true);
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                    {
-                        SilentCatch.Warn(ex, "Required skill floor item could not be stored.");
-                    }
+                    var pending = new PendingSkillFindings(sessionId, receipt.Key, activation.TeamMemberId,
+                        receipt.RoleId, now, missing);
+                    _scheduling.StageSkillFindings(workspace, pending);
+                    PublishSkillFindings(workspace, pending);
                 }
                 if (fleet)
                 {
@@ -844,7 +840,7 @@ public sealed partial class TeamMemberOccurrenceService
     }
 
     public sealed record TeamMemberSessionPrompt(TeamMemberGroundsV1 Grounds, string Instructions, string Prompt,
-        int MaxInputTokens, int MaxOutputTokens)
+        int MaxInputTokens, int MaxOutputTokens, int SessionSkillInputTokens = 0)
     {
         public TeamMemberLeaseV1 CreateLease(TeamMemberActivationV1 activation, string claimToken, string model,
             string thinking, bool investigation, string? sessionId, IReadOnlyList<string> repositories, string? host, string? cliType)
@@ -857,7 +853,8 @@ public sealed partial class TeamMemberOccurrenceService
                 EvidenceOnly: goal is not null || TeamMemberActivationStore.IsHiringShadow(activation) || PlatformRole.Is(activation),
                 DescriptorRevision: Grounds.DescriptorRevision, ModelMode: shadow ? "shadow" : "live",
                 Host: host, CliType: cliType, HistorySupported: Grounds.HistoryFrom is not null,
-                Project: goal?.Project ?? Grounds.Round?.Project ?? Grounds.CardPlanning?.Project, CardPlanning: Grounds.CardPlanning is not null);
+                Project: goal?.Project ?? Grounds.Round?.Project ?? Grounds.CardPlanning?.Project, CardPlanning: Grounds.CardPlanning is not null,
+                SessionSkillInputTokens: SessionSkillInputTokens);
         }
     }
 
@@ -924,8 +921,11 @@ public sealed partial class TeamMemberOccurrenceService
             cardGuide;
         if (grounds.GoalOccurrence is not null) prompt = GoalOccurrence.Prompt;
         if (grounds.Round is { } round) prompt = round.Prompt;
+        var skillTokens = grounds.GoalOccurrence is null && grounds.Round is null && sessionSkillPreface.Length > 0
+            ? TeamMemberLeaseProtocol.EstimateInputTokens(sessionSkillPreface) : 0;
         var inputLimit = grounds.CardPlanning is null
             ? TeamMemberLeaseProtocol.SessionMaxInputTokens : TeamMemberLeaseProtocol.CardPlanningMaxInputTokens;
+        inputLimit += skillTokens;
         grounds = grounds with { MaxInputTokens = inputLimit };
         var outputLimit = grounds.CardPlanning?.Brief is null
             ? TeamMemberLeaseProtocol.SessionMaxOutputTokens : TeamMemberLeaseProtocol.CardPlanningMaxOutputTokens;
@@ -933,7 +933,7 @@ public sealed partial class TeamMemberOccurrenceService
         {
             var fullPrompt = prompt + PromptGrounds(grounds);
             if (TeamMemberLeaseProtocol.EstimateInputTokens(fullPrompt) <= inputLimit)
-                return new(grounds, prompt, fullPrompt, inputLimit, outputLimit);
+                return new(grounds, prompt, fullPrompt, inputLimit, outputLimit, skillTokens);
             if (grounds.Sources.Count == 0) return null;
 
             // Sources are ranked by focus. Keep attached deploy files in step with their references.
@@ -1313,6 +1313,21 @@ public sealed partial class TeamMemberOccurrenceService
         }
     }
 
+    private void PublishSkillFindings(string workspace, PendingSkillFindings pending)
+    {
+        try
+        {
+            foreach (var draft in pending.Drafts)
+                _items.Upsert(workspace, pending.TeamMemberId, pending.RoleId, pending.OccurrenceKey, draft,
+                    TeamMemberSessionKindSkills.RequiredMissingFloor, pending.ClaimedAtUtc, replaySafe: true);
+            _scheduling.MarkSkillFindingsPublished(workspace, pending.SessionId);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SilentCatch.Warn(ex, "Required skill findings await retry for " + pending.OccurrenceKey);
+        }
+    }
+
     internal async Task ResumeReportPublicationsAsync(CancellationToken ct)
     {
         await _publicationGate.WaitAsync(ct);
@@ -1320,6 +1335,8 @@ public sealed partial class TeamMemberOccurrenceService
         {
             foreach (var workspace in _workspaces.List())
             {
+                foreach (var findings in _scheduling.PendingSkillFindingsFor(workspace.Id))
+                    PublishSkillFindings(workspace.Id, findings);
                 var pending = _scheduling.PendingReports(workspace.Id);
                 if (pending.Count == 0) continue;
                 foreach (var receipt in _scheduling.Receipts(workspace.Id))

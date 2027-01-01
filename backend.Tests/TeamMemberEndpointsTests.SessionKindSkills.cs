@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.DecisionRecords;
 using AgentStudio.Runner;
@@ -7,6 +8,69 @@ using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace AgentStudio.Tests;
+
+public sealed partial class TeamMemberEndpointsSteeringTests
+{
+    [Fact]
+    public async Task Required_skill_finding_survives_an_item_write_failure_and_session_completion()
+    {
+        _clock.Advance(TimeSpan.FromDays(14));
+        string workspace, instance;
+        using (var setup = BuildFactory())
+        using (var owner = await OwnerClientAsync(setup))
+        {
+            var project = RegisterAlpha(setup);
+            workspace = project.WorkspaceId;
+            var member = await CreateNoteTeamMember(owner, $"/api/workspaces/{workspace}/team-members/instances",
+                new("quality-lead", new(TeamMemberPlaces.Project, project.Id)));
+            instance = member.InstanceId!;
+            _clock.SetUtcNow(member.ShadowUntil.AddDays(1));
+            using var current = await OwnerClientAsync(setup);
+            await ReadOk(current.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+            await ReadOk(current.PostAsJsonAsync($"/api/workspaces/{workspace}/team-members/renew-grants", new { }));
+        }
+        const string skill = "studio/missing-required";
+        EditStoredMember(workspace, instance, row => row["descriptor"]!["skills"] = JsonSerializer.SerializeToNode(
+            new[] { new RoleSkillDeclaration("task-procedure", skill, "^1.0.0", Required: true) }, JsonSerializerOptions.Web));
+
+        var path = Path.Combine(_workspace, ".metadata", "team-member-items", workspace + ".json");
+        using (var factory = BuildFactory(bootstrapOwner: false))
+        {
+            var runner = FreeRunner(factory);
+            var services = factory.Services;
+            var member = services.GetRequiredService<TeamMemberActivationStore>().FindInstance(workspace, instance)!;
+            var now = _clock.GetUtcNow().UtcDateTime;
+            var scheduling = services.GetRequiredService<TeamMemberSchedulingService>();
+            var receipt = Assert.Single(scheduling.Sweep(workspace, now, null, [member],
+                new Dictionary<string, IReadOnlyList<TeamMemberTrigger>>
+                {
+                    [instance] = [new(now, TeamMemberSchedulingService.ManualRunTrigger, "run-now:test")],
+                }, _ => new("ok", true, [runner], true)));
+            Assert.Equal(TeamMemberOccurrenceStates.Admitted, receipt.State);
+            var occurrences = services.GetRequiredService<TeamMemberOccurrenceService>();
+            Directory.CreateDirectory(path);
+            var lease = await occurrences.ClaimAsync(new(runner, SkipRunnerInstance, RoutedProviderSupported: true), now, default);
+            var current = Assert.Single(scheduling.Receipts(workspace));
+            Assert.True(lease is not null, current.Reason ?? current.NoCalls.LastOrDefault()?.Reason);
+            Assert.Equal(receipt.Key, lease.Key);
+            Assert.Empty(services.GetRequiredService<TeamMemberItemStore>().List(workspace));
+            Assert.Equal((true, null), await occurrences.CompleteAsync(new(runner, workspace, lease.Key, lease.ClaimToken,
+                true, """{"items":[],"status":"good","statusReason":"Quality is on track."}""",
+                100, 20, lease.Model), now.AddSeconds(1), default));
+        }
+
+        Directory.Delete(path);
+        using var restarted = BuildFactory(bootstrapOwner: false);
+        var resumed = restarted.Services.GetRequiredService<TeamMemberOccurrenceService>();
+        await resumed.ResumeReportPublicationsAsync(default);
+        await resumed.ResumeReportPublicationsAsync(default);
+        var finding = Assert.Single(restarted.Services.GetRequiredService<TeamMemberItemStore>().List(workspace));
+        Assert.Contains(skill, finding.Title);
+        Assert.Equal(TeamMemberSessionKindSkills.RequiredMissingFloor, finding.Floor);
+        Assert.Single(finding.History);
+        Assert.Empty(restarted.Services.GetRequiredService<TeamMemberSchedulingService>().PendingSkillFindingsFor(workspace));
+    }
+}
 
 /// <summary>AGT-5768: session-kind role skills record one run-versions receipt with every candidate.</summary>
 public sealed partial class TeamMemberEndpointsSessionKindSkillTests : TeamMemberEndpointsTests
