@@ -39,7 +39,12 @@ public sealed class AutoReviewSource : IConversationEventSource
         return Task.FromResult(events);
     }
 
-    public DateTime GetSourceMTimeUtc(TaskInfo jobInfo)
+    public DateTime GetSourceMTimeUtc(TaskInfo jobInfo) => ReviewMTimes(jobInfo, null);
+
+    void IConversationEventSource.CollectSourceMTimes(TaskInfo jobInfo, IDictionary<string, DateTime> times)
+        => ReviewMTimes(jobInfo, times);
+
+    private DateTime ReviewMTimes(TaskInfo jobInfo, IDictionary<string, DateTime>? times)
     {
         if (string.IsNullOrWhiteSpace(jobInfo.FolderPath) || !Directory.Exists(jobInfo.FolderPath))
         {
@@ -51,6 +56,7 @@ public sealed class AutoReviewSource : IConversationEventSource
             foreach (var path in Directory.GetFiles(jobInfo.FolderPath, "aspect-*.md", SearchOption.TopDirectoryOnly))
             {
                 var t = File.GetLastWriteTimeUtc(path);
+                if (times is not null) times[$"{SourceKind}:{Path.GetFileName(path)}"] = t;
                 if (t > newest) newest = t;
             }
             return newest;
