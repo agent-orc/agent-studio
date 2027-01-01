@@ -1220,6 +1220,33 @@ public sealed class ProjectSettingsServiceTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Late_rollback_cannot_undo_a_new_registration_with_equal_prior_defaults(bool restart)
+    {
+        var service = Build();
+        service.SetIntegrationBranch("Demo", "stable");
+        service.SetRepositoryVisibility("Demo", "public");
+        var restoreFirst = service.InitializeRegistration("Demo", "first", hosted: true);
+
+        // Cleanup releases the failed project's name before its restore callback runs.
+        if (restart) service = Build();
+        service.InitializeRegistration("DEMO", "second", hosted: true);
+        var beforeRestore = File.ReadAllText(StorePath());
+        restoreFirst!();
+        Assert.Equal(beforeRestore, File.ReadAllText(StorePath()));
+        var pending = service.Get("Demo");
+        Assert.Equal("second", pending.IntegrationBranch);
+        Assert.Equal("private", pending.RepositoryVisibility);
+
+        service.CompleteRegistration("DEMO");
+        var reloaded = Build();
+        reloaded.InitializeRegistration("Demo", null, hosted: false);
+        Assert.Equal("second", reloaded.Get("Demo").IntegrationBranch);
+        Assert.Equal("private", reloaded.Get("Demo").RepositoryVisibility);
+    }
+
     [Fact]
     public void Failed_registration_completion_leaves_rollback_available()
     {
