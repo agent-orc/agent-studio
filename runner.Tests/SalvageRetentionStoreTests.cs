@@ -114,6 +114,26 @@ public sealed class SalvageRetentionStoreTests : IDisposable
     }
 
     [Fact]
+    public void Delete_refuses_an_in_place_rewrite_with_restored_size_and_timestamp_during_claim()
+    {
+        const string name = "AGT-1-0100.tgz";
+        Write(name, 4, FixtureTime);
+        var entry = Assert.Single(SalvageTarballStore.Inventory(_root).Tarballs);
+        var path = Path.Combine(_root, name);
+
+        var removed = SalvageTarballStore.TryDelete(_root, entry, out var error, beforeClaim: () =>
+        {
+            File.WriteAllText(path, "keep");
+            File.SetLastWriteTimeUtc(path, FixtureTime);
+        });
+
+        Assert.False(removed);
+        Assert.NotNull(error);
+        Assert.Equal("keep", File.ReadAllText(path));
+        Assert.Single(Directory.EnumerateFileSystemEntries(_root));
+    }
+
+    [Fact]
     public void Delete_preserves_a_replacement_published_after_the_last_path_check()
     {
         const string name = "AGT-1-0100.tgz";

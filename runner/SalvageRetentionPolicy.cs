@@ -155,6 +155,7 @@ internal sealed record SalvageEntry(
     string? Sha = null)
 {
     internal SalvageTarballIdentity? TarballIdentity { get; init; }
+    internal string? TarballDigest { get; init; }
 }
 
 public enum SalvageCardLifecycle { Unknown, Missing, Open, Terminal }

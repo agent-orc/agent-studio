@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 
@@ -12,6 +13,9 @@ namespace AgentRunner;
 /// </summary>
 internal static partial class SalvageTarballStore
 {
+    private const string ClaimPrefix = ".salvage-claim-";
+    private const string ClaimLock = ".lock";
+
     // Stamp is HHMM (snapshot script) or yyyyMMdd-HHmmss (manual salvage). The
     // optional project prefix is tried first, so PROJ-002-AGT-2177-1430 resolves
     // to project PROJ-002 and card AGT-2177.
@@ -37,7 +41,7 @@ internal static partial class SalvageTarballStore
     }
 
     /// <summary>Measure the whole directory and list the retention candidates.</summary>
-    public static SalvageTarballInventory Inventory(string root, CancellationToken ct = default)
+    public static SalvageTarballInventory Inventory(string root, CancellationToken ct = default, bool forDeletion = true)
     {
         ct.ThrowIfCancellationRequested();
         var fullRoot = Path.GetFullPath(root);
@@ -56,7 +60,7 @@ internal static partial class SalvageTarballStore
             FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
             count++;
             var candidate = TryParseName(info.Name, out var projectId, out var cardKey);
-            var identity = candidate && info is FileInfo && info.LinkTarget is null
+            var identity = forDeletion && candidate && info is FileInfo && info.LinkTarget is null
                 ? SalvageTarballIdentity.Read(path)
                 : null;
             var modified = info.LastWriteTimeUtc;
@@ -82,6 +86,7 @@ internal static partial class SalvageTarballStore
                     SalvageEntryKind.Tarball, info.Name, projectId, cardKey, modified, entrySize)
                 {
                     TarballIdentity = identity,
+                    TarballDigest = identity is null ? null : ContentDigest(path),
                 });
             }
             else
@@ -117,41 +122,117 @@ internal static partial class SalvageTarballStore
                 error = "entry is a link";
                 return false;
             }
-            if (entry.TarballIdentity is not { } expected
+            if (entry.TarballIdentity is not { } expected || entry.TarballDigest is null
                 || SalvageTarballIdentity.Read(path) != expected || !MatchesInventory(info, entry))
             {
                 error = "tarball changed since inventory";
                 return false;
             }
-            beforeClaim?.Invoke();
-            // Claim the name with a same-directory rename. A publisher can reuse
-            // the public path immediately, so never unlink that path.
-            var claimed = Path.Combine(fullRoot, $".salvage-{Guid.NewGuid():N}.tmp");
-            File.Move(path, claimed, overwrite: true);
-            var deleted = false;
+            // Preserve the basename across a crash. Only the owner of the open
+            // lock can finish the claim or put it back.
+            var claimPath = Path.Combine(fullRoot, $"{ClaimPrefix}{Guid.NewGuid():N}");
+            var directory = OperatingSystem.IsWindows()
+                ? Directory.CreateDirectory(claimPath)
+                : Directory.CreateDirectory(claimPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            var claimed = Path.Combine(directory.FullName, entry.Id);
+            var marker = Path.Combine(directory.FullName, ClaimLock);
             try
             {
-                var file = new FileInfo(claimed);
-                if (!expected.SameFile(SalvageTarballIdentity.Read(claimed)) || !MatchesInventory(file, entry))
+                using var owner = File.Open(marker, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                beforeClaim?.Invoke();
+                File.Move(path, claimed, overwrite: true);
+                try
                 {
-                    error = "tarball changed since inventory";
-                    return false;
+                    // Rename changes ctime. Check the bytes as well as file identity
+                    // in case a writer restored the original length and write time.
+                    var actual = SalvageTarballIdentity.Read(claimed);
+                    if (!expected.SameFile(actual)
+                        || !MatchesInventory(new FileInfo(claimed), entry)
+                        || ContentDigest(claimed) != entry.TarballDigest
+                        || SalvageTarballIdentity.Read(claimed) != actual)
+                    {
+                        error = "tarball changed since inventory";
+                        return false;
+                    }
+                    File.Delete(claimed);
+                    return true;
                 }
-                file.Delete();
-                deleted = true;
-                return true;
+                finally
+                {
+                    if (File.Exists(claimed)) File.Move(claimed, path, overwrite: false);
+                }
             }
             finally
             {
-                // Never overwrite another publication during rollback. On a
-                // collision the claimed file stays recoverable outside retention.
-                if (!deleted) File.Move(claimed, path, overwrite: false);
+                RemoveEmptyClaim(directory);
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             error = exception.Message;
             return false;
+        }
+    }
+
+    private static string? ContentDigest(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            return Convert.ToHexString(SHA256.HashData(stream));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // An unreadable archive still counts towards disk usage.
+            return null;
+        }
+    }
+
+    internal static int RestoreInterruptedClaims(string root, Action<string> log, CancellationToken ct)
+    {
+        if (!Directory.Exists(root)) return 0;
+        var failures = 0;
+        foreach (var directory in new DirectoryInfo(root).EnumerateDirectories(ClaimPrefix + "*"))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!Guid.TryParseExact(directory.Name[ClaimPrefix.Length..], "N", out _)
+                || (directory.Attributes & FileAttributes.ReparsePoint) != 0)
+                continue;
+
+            var marker = Path.Combine(directory.FullName, ClaimLock);
+            if (!File.Exists(marker) || new FileInfo(marker).LinkTarget is not null) continue;
+            try
+            {
+                using (File.Open(marker, FileMode.Open, FileAccess.Write, FileShare.None))
+                {
+                    foreach (var file in directory.EnumerateFiles())
+                    {
+                        if (TryParseName(file.Name, out _, out _) && file.LinkTarget is null)
+                            File.Move(file.FullName, Path.Combine(root, file.Name), overwrite: false);
+                    }
+                }
+                RemoveEmptyClaim(directory);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                failures++;
+                log($"salvage-retention restore-failed claim={directory.Name} error={exception.Message}");
+            }
+        }
+        return failures;
+    }
+
+    private static void RemoveEmptyClaim(DirectoryInfo directory)
+    {
+        try
+        {
+            if (directory.EnumerateFileSystemInfos().Any(info => info.Name != ClaimLock)) return;
+            File.Delete(Path.Combine(directory.FullName, ClaimLock));
+            directory.Delete();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // Removing an empty directory cannot change the archive outcome.
         }
     }
 
