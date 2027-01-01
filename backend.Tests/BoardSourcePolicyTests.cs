@@ -4,6 +4,7 @@ using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
+using System.Net;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -258,22 +259,34 @@ public sealed class BoardSourcePolicyTests
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(false, false)]
+    [InlineData(true, false, HttpStatusCode.OK)]
+    [InlineData(true, false, HttpStatusCode.NotModified)]
     public async Task Overlapping_missing_response_clears_the_live_board_only_if_requested_later(
-        bool missingRequestedLast, bool missingAnswersFirst)
+        bool missingRequestedLast, bool missingAnswersFirst, HttpStatusCode? confirmation = null)
     {
         var handler = new StubHandler();
         var reader = Reader(handler, new FakeTimeProvider(Start));
+        var model = Model(0, ServerCard("A-1", TaskStates.Ready));
+        if (confirmation == HttpStatusCode.NotModified)
+        {
+            // Seed the validator before the three overlapping requests.
+            handler.Next = _ => Answer(model);
+            await reader.ReadAsync("P", default);
+        }
         var live = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         var missing = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         handler.Pending = missingRequestedLast ? live.Task : missing.Task;
         var first = reader.ReadAsync("P", default);
         handler.Pending = missingRequestedLast ? missing.Task : live.Task;
         var second = reader.ReadAsync("P", default);
+        var confirm = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        handler.Pending = confirm.Task;
+        var confirmationRead = confirmation.HasValue ? reader.ReadAsync("P", default) : null;
 
         var liveRead = missingRequestedLast ? first : second;
         var missingRead = missingRequestedLast ? second : first;
-        var notFound = new HttpResponseMessage(System.Net.HttpStatusCode.NotFound);
-        var answer = Answer(Model(0, ServerCard("A-1", TaskStates.Ready)));
+        var notFound = new HttpResponseMessage(HttpStatusCode.NotFound);
+        var answer = Answer(model);
         if (missingAnswersFirst)
         {
             missing.SetResult(notFound);
@@ -284,11 +297,18 @@ public sealed class BoardSourcePolicyTests
         {
             live.SetResult(answer);
             Assert.NotNull(await liveRead);
+            if (confirmationRead is not null)
+            {
+                confirm.SetResult(confirmation == HttpStatusCode.NotModified
+                    ? new HttpResponseMessage(HttpStatusCode.NotModified)
+                    : Answer(model));
+                Assert.Same(await liveRead, await confirmationRead);
+            }
             missing.SetResult(notFound);
         }
 
         var result = await (missingAnswersFirst ? liveRead : missingRead);
-        if (missingRequestedLast) Assert.Null(result);
+        if (missingRequestedLast && confirmation is null) Assert.Null(result);
         else Assert.Equal(1, result?.LiveCount);
         Assert.Same(result, reader.Cached("P"));
     }

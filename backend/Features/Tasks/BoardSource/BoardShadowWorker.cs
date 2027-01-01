@@ -326,16 +326,30 @@ public sealed class TaskServerBoardReader(TaskServerBoardClient client, TimeProv
 
         lock (board)
         {
-            if (read.Status == TaskServerBoardReadStatus.NotModified) return board.Model;
+            if (read.Status == TaskServerBoardReadStatus.NotModified)
+            {
+                // A 304 confirms only the validator sent with this request.
+                if (cached is not null && board.Model is { } stored
+                    && cached.ProjectId == stored.ProjectId && cached.ETag == stored.ETag)
+                    board.LastPublishedRequest = Math.Max(board.LastPublishedRequest, request);
+                return board.Model;
+            }
             // Only compare generations across overlapping reads of the same
             // project. A later independent read can follow a server restore.
             if (board.Revision != revision)
             {
+                if (read.Model is { } incoming && board.Model is { } current)
+                {
+                    if (incoming.ProjectId != current.ProjectId || incoming.Generation < current.Generation)
+                        return current;
+                    if (incoming.Generation == current.Generation)
+                    {
+                        board.LastPublishedRequest = Math.Max(board.LastPublishedRequest, request);
+                        return current;
+                    }
+                }
                 // A 404 on either side has no generation, so use request order.
-                var newer = read.Model is { } incoming && board.Model is { } current
-                    ? incoming.ProjectId == current.ProjectId && incoming.Generation > current.Generation
-                    : request > board.LastPublishedRequest;
-                if (!newer) return board.Model;
+                else if (request <= board.LastPublishedRequest) return board.Model;
             }
 
             board.Model = read.Model;
