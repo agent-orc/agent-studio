@@ -1947,14 +1947,15 @@ public sealed partial class RemoteTaskRunner
                     ? workspace.RepoPath : null);
             var missingAttachments = new List<string>();
             var attachments = await TaskAttachmentMaterializer.MaterializeAsync(
-                _client, taskKey, (runSpec?.FollowUp?.Prompt ?? "") + "\n" + runSpec?.ModeFraming,
-                workspace.RepoPath, artifactLimits.MaxRequestBodyBytes, shutdown, name =>
+                _client, taskKey, taskPrompt, runSpec?.FollowUp?.Prompt, runSpec?.ModeFraming,
+                workspace.RepoPath, artifactLimits.MaxRequestBodyBytes, shutdown, (name, reason) =>
                 {
-                    _log($"[runner] task={taskKey} attachment={name} unavailable (404)");
+                    _log($"[runner] task={taskKey} attachment={name} unavailable ({reason})");
                     missingAttachments.Add(name);
                 });
-            if (attachments.Count > 0)
-                shipper.Add("system", $"[runner] materialized {attachments.Count} continuation attachment(s) in the workspace");
+            if (attachments.Paths.Count > 0)
+                shipper.Add("system", $"[runner] materialized {attachments.Paths.Count} attachment(s) in the workspace "
+                    + $"(brief={attachments.Brief} follow-up={attachments.FollowUp} mode framing={attachments.Framing})");
             shipper.Add("system", acknowledgedFollowUp is null
                 ? string.IsNullOrWhiteSpace(runSpec?.ModeFraming)
                     ? "[runner] results-dir context + remote-completion-protocol appended to task prompt"
