@@ -842,9 +842,13 @@ public partial class ProjectSettingsService
             {
                 lock (_lock)
                 {
+                    if (prior is not null &&
+                        (_installation.PendingRegistrations?.GetValueOrDefault(projectName)?.RegistrationId != prior.RegistrationId
+                         || !IsRegistrationPendingOnDisk(projectName, prior.RegistrationId)))
+                        return;
+
                     if (alias is not null) _aliases[projectName] = alias;
-                    if (prior is not null && _installation.PendingRegistrations?.GetValueOrDefault(projectName) == prior)
-                        RestoreRegistrationLocked(projectName, prior);
+                    if (prior is not null) RestoreRegistrationLocked(projectName, prior);
                 }
             }
         }
@@ -898,7 +902,7 @@ public partial class ProjectSettingsService
         if (registering)
         {
             // Write the undo values atomically with the provisional repository settings.
-            restore = new(current.IntegrationBranch, current.RepositoryVisibility, hosted);
+            restore = new(current.IntegrationBranch, current.RepositoryVisibility, hosted, Guid.NewGuid());
             var pending = _installation.PendingRegistrations ?? new(StringComparer.OrdinalIgnoreCase);
             pending[key] = restore;
             _installation = _installation with { PendingRegistrations = pending };
