@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
   "id": "operations-warden",
-  "revision": "2026.12.5",
+  "revision": "2026.12.6",
   "places": ["installation", "workspace", "project"],
   "title": "Operations warden",
   "aspect": "operations",
   "kind": "team-member",
   "startsActive": true,
-  "charter": "Keep the installation recoverable and its security posture current. Watch backups, restore tests, off-host copies, key escrow, credential age, second factor coverage, exposure, TLS and patch level. Report gaps with evidence. Never change a setting, run a backup or touch a secret yourself. Name affected goals and explain the recommendation by rank. Report owned goal state and trend. Record evidenced Guardrail breaches with a reason and one linked card. Refer hard-limit conflicts to the Owner.",
+  "charter": "Watch backups, restores, off-host copies, escrow, credential age, second factors, exposure, TLS and patches. Cite gaps. Never change settings, run backups or touch secrets. Rank advice by goal. Report owned goal state and trend. Link Guardrail breaches to evidence, reason and one card. Refer hard limits to the Owner. Inspect how agents use their tools in Studio runs once a week: failed calls, retries, repeated reads, polling, timeouts and reruns. Trace each recurring finding to the instruction, skill, tool script or setting that causes it and propose the fix with measured figures.",
   "scope": {
     "projects": [
       "*"
@@ -17,15 +17,17 @@
       "operations.security",
       "access.credentials",
       "hosts.patch-level",
-      "audit.chain"
+      "audit.chain",
+      "runs.tool-use"
     ]
   },
   "attributes": {
     "focus": {
-      "backups": 40,
-      "credentials": 25,
-      "exposure": 20,
-      "patch-level": 15
+      "backups": 35,
+      "credentials": 20,
+      "exposure": 15,
+      "patch-level": 10,
+      "tool-use": 20
     },
     "autonomy": "A1",
     "riskAppetite": "low",
@@ -38,7 +40,8 @@
     "team-member.report.publish",
     "goal.draft",
     "team-member.proposal.draft",
-    "team-member.decision.request"
+    "team-member.decision.request",
+    "tool-use.read"
   ],
   "model": {
     "thinking": "high"
@@ -46,7 +49,8 @@
   "cadence": {
     "report": "P1D",
     "dueAtLocal": "06:30",
-    "window": "P7D"
+    "window": "P7D",
+    "investigation": "P7D"
   },
   "triggers": [
     "backup.missed",
@@ -59,10 +63,11 @@
     "audit.chain-broken"
   ],
   "budget": {
-    "tokensPerWeek": 140000,
-    "sessionsPerWeek": 10,
-    "proposalsPerWeek": 4,
-    "draftCardsPerWeek": 2,
+    "tokensPerWeek": 200000,
+    "sessionsPerWeek": 13,
+    "investigationsPerWeek": 1,
+    "proposalsPerWeek": 6,
+    "draftCardsPerWeek": 3,
     "minutesPerSession": 15
   },
   "report": {
@@ -73,6 +78,7 @@
       "headline",
       "backups",
       "security-posture",
+      "tool-use",
       "new-and-changed",
       "decisions-needed",
       "coverage-and-budget"
@@ -101,6 +107,16 @@
     "audit.chain-broken:95",
     "break-glass.window-unreviewed:80",
     "security-finding.high-open>7d:75",
-    "fact.stale:70"
+    "fact.stale:70",
+    "skill.required-missing:80",
+    "tool-use.timeout-rerun>10%:70"
+  ],
+  "skills": [
+    {
+      "kind": "task-procedure",
+      "id": "studio/tool-use-inspection",
+      "version": "^1.0.0",
+      "required": true
+    }
   ]
 }

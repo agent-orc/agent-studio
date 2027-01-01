@@ -134,6 +134,14 @@ public static class CodeQualityReviewPolicy
         => ReviewVerdictCitationPolicy.Meaningful(observation)
            && !UnperformedRecheck.IsMatch(observation!.TrimStart());
 
+    internal static (string Path, int Line)? FirstLocation(string evidence)
+    {
+        foreach (var citation in ReadCitations(evidence))
+            if (int.TryParse(citation.Line, out var line))
+                return (citation.Path, line);
+        return null;
+    }
+
     private static IEnumerable<Citation> ReadCitations(string evidence)
     {
         // Bind each line or symbol to the file that precedes it.

@@ -11,7 +11,7 @@
  * template for elements that carry `aria-expanded` - the wire signal of an
  * in-place disclosure - and requires the shared marker on them:
  *
- *   <app-disclosure-marker [open]="..."/>   (or the class it renders,
+ *   <sui-disclosure-marker [open]="..."/>   (or the class it renders,
  *   `studio-disclosure__marker`, for a surface that mounts it differently)
  *
  * Every template that owns at least one disclosure site must be classified in
@@ -42,7 +42,7 @@ function arg(name, fallback) {
 }
 const ROOT = arg('root', 'src');
 const BASELINE = arg('baseline', 'scripts/disclosure-baseline.json');
-const MARKER_TAG = '<app-disclosure-marker';
+const MARKER_TAGS = ['<sui-disclosure-marker', '<app-disclosure-marker'];
 const MARKER_CLASS = 'studio-disclosure__marker';
 
 /** Elements that never contain children, so their subtree is the tag itself. */
@@ -131,7 +131,7 @@ function sitesIn(file) {
       start,
       line: lineOf(source, start),
       tag: tagNameAt(source, start),
-      compliant: markup.includes(MARKER_TAG) || markup.includes(MARKER_CLASS),
+      compliant: MARKER_TAGS.some(tag => markup.includes(tag)) || markup.includes(MARKER_CLASS),
     });
   }
   return sites;
@@ -178,7 +178,7 @@ for (const file of templates(ROOT)) {
   if (!enforced.has(rel)) {
     failures.push(
       `${rel}: ${sites.length} disclosure site(s) in an unclassified template. ` +
-      `Adopt <app-disclosure-marker> and add the file to "enforced" in ${BASELINE}, ` +
+      `Adopt <sui-disclosure-marker> and add the file to "enforced" in ${BASELINE}, ` +
       `or record why it cannot in "documented" (and in the guideline chapter ADM-17).`,
     );
     continue;
@@ -187,7 +187,7 @@ for (const file of templates(ROOT)) {
   for (const site of sites.filter((s) => !s.compliant)) {
     failures.push(
       `${rel}:${site.line}: <${site.tag}> carries aria-expanded without the shared marker. ` +
-      `Render <app-disclosure-marker [open]="..."> as its first child (ADM-17).`,
+      `Render <sui-disclosure-marker [open]="..."> as its first child (ADM-17).`,
     );
   }
 }

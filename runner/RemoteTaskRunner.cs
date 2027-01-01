@@ -1498,6 +1498,10 @@ public sealed partial class RemoteTaskRunner
         {
             stopRun.Cancel();
             await SafeAwait(heartbeatTask);
+            // Cancellation starts a final flush that can still write the
+            // journal. Finish it before releasing the slot or closing the outbox.
+            try { await shipperTask; }
+            catch (Exception ex) { _log($"final log flush failed task={taskKey}: {ex.Message}"); }
             if (!handedBack && !finalizationDeferred && !missingContainerResult
                 && _state.LoadAll().FirstOrDefault(item => item.AttemptId == slot.AttemptId) is { } pendingSlot
                 && HasTerminalDelivery(pendingSlot))

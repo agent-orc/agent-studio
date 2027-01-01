@@ -8,7 +8,8 @@ public sealed record ProjectCoverageResponse(bool Measured, string State,
     string? MeasurementCommit, DateTimeOffset? RecordedAtUtc, string? CoverageCommit, DateTimeOffset? MeasuredAtUtc,
     string? BaseCommit, string? BaseLabel, IReadOnlyList<string> IncompleteSuites, CoverageSummary? Summary,
     IReadOnlyList<CoveragePart> Parts, IReadOnlyList<CoverageFile> ChangedFiles,
-    IReadOnlyList<FeatureBranches> OpenBranchesByFeature, IReadOnlyList<CoverageFile> Files);
+    IReadOnlyList<FeatureBranches> OpenBranchesByFeature, IReadOnlyList<CoverageFile> Files,
+    IReadOnlyList<string> ScheduledSuites);
 
 public static class ProjectCoverage
 {
@@ -17,7 +18,7 @@ public static class ProjectCoverage
         var measurement = latest?.Measurement;
         if (run is null)
             return new(false, "unmeasured", measurement?.Commit, latest?.RecordedAtUtc,
-                null, null, null, null, [], null, [], [], [], []);
+                null, null, null, null, [], null, [], [], [], [], []);
 
         var sameCommit = string.Equals(measurement?.Commit, run.Commit, StringComparison.OrdinalIgnoreCase);
         var showChanges = run.BaseCommit is not null && (measurement is null || sameCommit
@@ -37,6 +38,6 @@ public static class ProjectCoverage
         return new(true, run.IncompleteSuites.Count == 0 ? "complete" : "incomplete",
             measurement?.Commit, latest?.RecordedAtUtc, run.Commit, run.MeasuredAtUtc,
             run.BaseCommit, run.BaseLabel, run.IncompleteSuites, CoverageMetrics.Summarize(files, showChanges),
-            parts, changed, branches, files);
+            parts, changed, branches, files, run.ScheduledSuites ?? []);
     }
 }

@@ -12,6 +12,97 @@ namespace AgentStudio.Tests;
 public sealed partial class TeamMemberEndpointsSteeringTests
 {
     [Fact]
+    public async Task Warden_weekly_claim_includes_the_required_inspection_digest_and_skill_receipt()
+    {
+        const string role = "operations-warden";
+        using var factory = BuildFactory();
+        var services = factory.Services;
+        var workspace = RegisterAlpha(factory).WorkspaceId;
+        var team = $"/api/workspaces/{workspace}/team-members";
+        using (var owner = await OwnerClientAsync(factory))
+        {
+            await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+            await ReadOk(owner.PostAsJsonAsync($"{team}/{role}/activate", new { }));
+        }
+        var members = services.GetRequiredService<TeamMemberActivationStore>();
+        var member = members.List(workspace).TeamMembers.Single(row => row.Id == role).Activation!;
+        _clock.SetUtcNow(new DateTimeOffset(member.ActivatedAt.Date.AddDays(21).AddHours(7)));
+        using var current = await OwnerClientAsync(factory);
+        await ReadOk(current.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(current.PostAsJsonAsync($"{team}/renew-grants", new { }));
+        member = members.FindInstance(workspace, member.InstanceId!)!;
+        var runner = FreeRunner(factory);
+        var scheduling = services.GetRequiredService<TeamMemberSchedulingService>();
+        var occurrences = services.GetRequiredService<TeamMemberOccurrenceService>();
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var admitted = scheduling.Sweep(workspace, now, null, [member],
+            new Dictionary<string, IReadOnlyList<TeamMemberTrigger>>(), _ => new("ok", true, [runner], true));
+        var investigation = Assert.Single(admitted, TeamMemberSchedulingService.IsInvestigation);
+        var daily = Assert.Single(admitted, row => row.TriggerRefs.Contains("cadence"));
+        var first = await occurrences.ClaimAsync(new(runner, SkipRunnerInstance, RoutedProviderSupported: true),
+            now, default);
+        Assert.NotNull(first);
+        Assert.Equal(daily.Key, first.Key);
+        Assert.Contains("Omit the tool-use section", first.Prompt);
+        Assert.DoesNotContain("TASKBOARD-SKILL-TOOL-USE-INSPECTION", first.Prompt);
+        Assert.Equal(0, first.SessionSkillInputTokens);
+        Assert.Equal((true, null), await occurrences.CompleteAsync(new(runner, workspace, first.Key, first.ClaimToken,
+            true, """{"items":[]}""", 100, 20, first.Model), now.AddSeconds(1), default));
+
+        now = now.AddSeconds(5);
+        _clock.SetUtcNow(now);
+        scheduling.Sweep(workspace, now, null, [member], new Dictionary<string, IReadOnlyList<TeamMemberTrigger>>(),
+            _ => new("ok", true, [runner], true));
+        var lease = await occurrences.ClaimAsync(new(runner, SkipRunnerInstance, RoutedProviderSupported: true,
+            ToolUseReadSupported: true), now, default);
+        var receipt = Assert.Single(scheduling.Receipts(workspace), row => row.Key == investigation.Key);
+        Assert.True(lease is not null, receipt.Reason ?? receipt.NoCalls.LastOrDefault()?.Reason);
+        Assert.Equal(investigation.Key, lease.Key);
+        Assert.Contains("TASKBOARD-SKILL-TOOL-USE-INSPECTION", lease.Prompt);
+        Assert.Contains("Inspect the weekly tool-use-digest", lease.Prompt);
+        Assert.Contains("\"toolUseDigest\"", lease.Prompt);
+        Assert.True(lease.ToolUseReadSupported);
+        Assert.InRange(lease.SessionSkillInputTokens, 1, 2_000);
+
+        var versions = services.GetRequiredService<StudioDecisionStore>().RunVersions(StudioRunIds.TeamMember(workspace, lease.Key));
+        var entry = Assert.Single(versions, row => row.Kind == StudioVersionKinds.SkillSession);
+        var stored = await ReadOk(current.GetAsync($"/api/versions/{entry.Kind}/{entry.Id}/{entry.Version}"));
+        using var content = JsonDocument.Parse(stored.GetProperty("content").GetString()!);
+        Assert.Equal("investigation", content.RootElement.GetProperty("mode").GetString());
+        var candidate = Assert.Single(content.RootElement.GetProperty("candidates").EnumerateArray());
+        Assert.Equal("studio/tool-use-inspection", candidate.GetProperty("skillId").GetString());
+        Assert.Equal(RunSkillSelection.Included, candidate.GetProperty("reason").GetString());
+        Assert.True(candidate.GetProperty("required").GetBoolean());
+        Assert.InRange(candidate.GetProperty("tokenCount").GetInt32(), 1, 2_000);
+
+        const string response = """
+            {"items":[{"kind":"report-line","title":"tool-use","body":"No recurring retries across the sampled runs.",
+            "project":null,"area":"runs.tool-use","evidence":[{"ref":"tool-use-digest","measured":true}],
+            "impact":4,"urgency":4,"confidence":1,"fingerprintKey":"tool-use"}]}
+            """;
+        Assert.Equal((true, null), await occurrences.CompleteAsync(new(runner, workspace, lease.Key, lease.ClaimToken,
+            true, response, 100, 20, lease.Model), now.AddSeconds(1), default));
+
+        var tomorrow = now.AddDays(1);
+        _clock.SetUtcNow(tomorrow);
+        var nextRunner = FreeRunner(factory);
+        var next = Assert.Single(scheduling.Sweep(workspace, tomorrow, null, [member],
+            new Dictionary<string, IReadOnlyList<TeamMemberTrigger>>(), _ => new("ok", true, [nextRunner], true)));
+        var handoff = await occurrences.ClaimAsync(new(nextRunner, SkipRunnerInstance, RoutedProviderSupported: true), tomorrow, default);
+        Assert.NotNull(handoff);
+        Assert.Equal(next.Key, handoff.Key);
+        Assert.Contains("No recurring retries across the sampled runs.", handoff.Prompt);
+        Assert.DoesNotContain("TASKBOARD-SKILL-TOOL-USE-INSPECTION", handoff.Prompt);
+        Assert.Contains("carry the previous investigation", handoff.Prompt);
+        Assert.Equal((true, null), await occurrences.CompleteAsync(new(nextRunner, workspace, next.Key, handoff.ClaimToken,
+            true, """{"items":[]}""", 100, 20, handoff.Model), tomorrow.AddSeconds(1), default));
+        var later = occurrences.BuildGrounds(next with { WindowEndUtc = next.WindowEndUtc.AddDays(1) },
+            member, tomorrow.AddDays(1));
+        Assert.DoesNotContain(later.Sources, source => source.Kind == "tool-use");
+        AssertToolUseReducesDecisionBudget(services, next, member, tomorrow, "tool-use");
+    }
+
+    [Fact]
     public async Task Fleet_diagnosis_delivers_the_selected_skill_and_keeps_its_input_allowance()
     {
         const string role = FleetOperatorPolicy.RoleId;

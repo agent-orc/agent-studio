@@ -89,6 +89,8 @@ public sealed class AutoInterventionHostedService : BackgroundService
                 {
                     var action = AutoInterventionMapping.MapAdvisory(a, threshold);
                     if (action == null) continue;
+                    if (action.Kind is SupervisorInterventionKind.CancelRun or SupervisorInterventionKind.ForceFail
+                        && !IsActiveJob(project, a.JobId)) continue;
                     if (!RateLimitOk(project, rateLimit))
                     {
                         _logger.LogInformation("AutoIntervention rate-limited for {Project}", project);
@@ -104,6 +106,14 @@ public sealed class AutoInterventionHostedService : BackgroundService
                 _logger.LogWarning(ex, "AutoIntervention failed for project {Project}", project);
             }
         }
+    }
+
+    private bool IsActiveJob(string project, string? jobId)
+    {
+        // The card may have left this project while the advisory was waiting.
+        if (string.IsNullOrWhiteSpace(jobId)) return false;
+        var current = (StatusProviderOverride?.Invoke() ?? _taskRunner.GetStatus()).Projects.GetValueOrDefault(project);
+        return current is not null && (current.ActiveJobId == jobId || current.ActiveRuns.Any(run => run.JobId == jobId));
     }
 
     private async Task DispatchAsync(string project, string? jobId, AutoInterventionMapping.Action action, CancellationToken ct)

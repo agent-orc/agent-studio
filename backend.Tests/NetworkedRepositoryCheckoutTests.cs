@@ -6,6 +6,18 @@ namespace AgentStudio.Tests;
 
 public sealed class NetworkedRepositoryCheckoutTests
 {
+    [Theory]
+    [InlineData("https://github.com/example/project.git")]
+    [InlineData("ssh://git@example.test/project.git")]
+    [InlineData("git@example.test:project.git")]
+    [InlineData("git://example.test/project.git")]
+    public void Test_host_refuses_a_network_clone_before_starting_Git(string address)
+    {
+        var git = new ProcessStartInfo("git") { ArgumentList = { "clone", "--", address, "checkout" } };
+        Assert.Equal(NetworkCloneGuard.Check, GitProcessBoundary.BeforeClone);
+        Assert.Equal(address, NetworkCloneGuard.BlockedSource(git));
+    }
+
     [Fact]
     public async Task UrlRegistrationCreatesCheckoutOutsideManagedProjectStorage()
     {

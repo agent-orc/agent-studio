@@ -79,6 +79,34 @@ public sealed class SupervisorEngineModeTests : IDisposable
         Assert.True(File.Exists(SupervisorLogPaths.MetaCycleReportFile(_workspace, Project, report.CycleId)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Archived_card_advisory_preserves_the_intervention_budget_for_the_active_card(bool parallel)
+    {
+        var config = Configuration();
+        config["Supervisor:AutoInterventionRateLimit"] = "1";
+        var store = new SupervisorAdvisoryStore();
+        foreach (var card in new[] { "archived-card", "active-card" })
+            await store.AppendAsync(_workspace, Project, new SupervisorAdvisory(
+                _clock.GetUtcNow().UtcDateTime, Project, SupervisorSeverity.High,
+                SupervisorSource.HardCheck, "no-progress", "stalled", JobId: card));
+        var service = new AutoInterventionHostedService(null!, Interventions(config), null!, store,
+            config, NullLogger<AutoInterventionHostedService>.Instance);
+        var status = Status();
+        status.Projects[Project] = status.Projects[Project] with
+        {
+            ActiveJobId = parallel ? "other-card" : "active-card",
+            ActiveRuns = parallel ? [new("active-card", null, null, null)] : []
+        };
+        service.StatusProviderOverride = () => status;
+
+        await service.TickOnceAsync(_workspace, CancellationToken.None);
+
+        var log = Assert.Single(File.ReadAllLines(SupervisorLogPaths.InterventionsFile(_workspace, Project)));
+        Assert.Contains("active-card", log);
+    }
+
     [Fact]
     public async Task Auto_intervention_dispatches_an_advisory_with_operator_profile_on_engine()
     {

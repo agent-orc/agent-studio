@@ -530,10 +530,14 @@ public sealed class TempRootHygieneGuardTests
         var now = DateTime.UtcNow;
         var stale = baseDirectory.Directory(TempRootLengthPolicy.SuiteRootName("0123abcd"));
         var live = baseDirectory.Directory(TempRootLengthPolicy.SuiteRootName("4567ef89"));
+        var busy = baseDirectory.Directory(TempRootLengthPolicy.SuiteRootName("01234567"));
+        using var owner = File.Open(Path.Combine(busy, ".active"), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        File.WriteAllText(Path.Combine(busy, "running"), "active");
         var foreign = baseDirectory.Directory("systemd-private-something");
         File.WriteAllText(Path.Combine(stale, "leaked.txt"), "residue");
         var expired = now - TestTempRoot.StaleSuiteRootRetention - TimeSpan.FromMinutes(1);
         Directory.SetLastWriteTimeUtc(stale, expired);
+        Directory.SetLastWriteTimeUtc(busy, expired);
         Directory.SetLastWriteTimeUtc(live, now);
         Directory.SetLastWriteTimeUtc(foreign, expired);
 
@@ -541,6 +545,10 @@ public sealed class TempRootHygieneGuardTests
 
         Assert.False(Directory.Exists(stale));
         Assert.True(Directory.Exists(live));
+        Assert.True(File.Exists(Path.Combine(busy, "running")));
+        owner.Dispose();
+        TestTempRoot.SweepStaleSuiteRoots(baseDirectory.Path, now);
+        Assert.False(Directory.Exists(busy));
         Assert.True(Directory.Exists(foreign));
     }
 

@@ -147,14 +147,24 @@ public sealed class QualityStudioRegistrationService(
         response.EnsureSuccessStatusCode();
         using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
         var root = document.RootElement;
+        if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("repositories", out var repositories))
+        {
+            if (repositories.ValueKind != JsonValueKind.Array) throw new JsonException();
+            root = repositories;
+        }
         if (root.ValueKind == JsonValueKind.Array)
-            root = root.GetArrayLength() == 0 ? default : root[0];
-        else if (root.TryGetProperty("repositories", out var repositories))
-            root = repositories.GetArrayLength() == 0 ? default : repositories[0];
-        else if (root.TryGetProperty("repository", out var repository))
+        {
+            if (root.GetArrayLength() == 0) return null;
+            root = root[0];
+        }
+        else if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("repository", out var repository))
             root = repository;
-        return root.ValueKind == JsonValueKind.Object && root.TryGetProperty("id", out var id)
-            ? id.GetString() : null;
+
+        // Only a confirmed miss permits creation or completion of an archive without a delete.
+        if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("id", out var id)
+            && id.ValueKind == JsonValueKind.String && id.GetString() is { } value && !string.IsNullOrWhiteSpace(value))
+            return value;
+        throw new JsonException();
     }
 
     private async Task<HttpResponseMessage> SendAsync(Uri origin, string token, HttpMethod method,

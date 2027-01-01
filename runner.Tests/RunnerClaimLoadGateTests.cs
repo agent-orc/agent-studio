@@ -358,6 +358,8 @@ public sealed class RunnerClaimLoadGateTests
         var accepted = new List<string>();
         var reports = new List<HostReportRequest>();
         var starts = new List<PersistedRunnerSlot>();
+        var flushStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowFlush = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var closed = false;
         using var handler = new AdmissionTransport(async (request, ct) =>
         {
@@ -388,6 +390,13 @@ public sealed class RunnerClaimLoadGateTests
                 return Json(new LeaseResponse("renewed", lease));
             if (path.EndsWith("/lease/release", StringComparison.Ordinal))
                 return Json(new LeaseResponse("released", lease with { Status = "released" }));
+            // Hold the final send open. The fake server rejects it, so the
+            // shipper still has to append its disconnect record to the outbox.
+            if (path.EndsWith("/events", StringComparison.Ordinal))
+            {
+                flushStarted.TrySetResult();
+                await allowFlush.Task.WaitAsync(ct);
+            }
             return DefaultResponse(request, options);
         });
         using var http = new HttpClient(handler) { BaseAddress = new Uri(options.ServerUrl) };
@@ -399,9 +408,23 @@ public sealed class RunnerClaimLoadGateTests
             AdmissionClock = clock,
             AdmissionRoleQuotaProbe = () => 2,
             AdmissionDiskProbe = () => Disk(closed),
+            AdmissionEnvelopeProbe = () => WorkerResourceEnvelope.Compute(12, 4, 0),
         };
-        await daemon.RunAsync(stop.Token);
+        var running = daemon.RunAsync(stop.Token);
+        try
+        {
+            await Task.WhenAny(flushStarted.Task, running).WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.False(running.IsCompleted, "Daemon returned with an outbox write in flight.");
+            Assert.True(DurableRunOutbox.IsActive(firstRun.RunId), "Attempt closed during the final send.");
+        }
+        finally
+        {
+            allowFlush.SetResult();
+            await running;
+        }
 
+        var outbox = Assert.Single(DurableRunOutbox.OpenAll(Path.Combine(options.WorkDir, "outbox")));
+        Assert.Contains(outbox.Pending, item => item.PayloadJson.Contains("transport disconnected", StringComparison.Ordinal));
         Assert.Equal("/api/v1/work-permits/permit-1/accept", Assert.Single(accepted));
         Assert.Collection(reports,
             first => Assert.Equal(2, first.Capacity.Free),

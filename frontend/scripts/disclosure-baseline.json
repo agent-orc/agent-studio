@@ -9,6 +9,7 @@
     "(covered by the rule, not yet migrated). A template in neither list fails the check."
   ],
   "enforced": [
+    "src/app/features/project-detail/components/project-test-runs-panel/coverage-tab/coverage-tab.html",
     "src/app/features/shell/components/workspace-overlays/all-projects/all-projects.html",
     "src/app/features/shell/components/workspace-overlays/all-projects/comparison/comparison.html",
     "src/app/features/shell/components/workspace-overlays/all-projects/standard-editor/standard-editor.html",
@@ -23,6 +24,7 @@
     "src/app/components/technical-details/technical-details.html",
     "src/app/features/board/components/server-checkout-board-notice/server-checkout-board-notice.component.html",
     "src/app/features/access/components/approval-explanation/approval-explanation.html",
+    "src/app/features/project-detail/components/code-quality/metrics/metrics.html",
     "src/app/features/task-detail/task-detail.html",
     "src/app/features/task-detail/components/concept-preview-workbench/concept-preview-workbench.component.html",
     "src/app/features/task-detail/components/command-deck/command-deck.component.html",

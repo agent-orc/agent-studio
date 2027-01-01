@@ -156,3 +156,55 @@ test('shows the empty state when no run exists', async ({ page, browser }) => {
   await expect(page.getByTestId('bench-empty')).toContainText('No benchmark runs yet');
   await page.getByTestId('bench-board').screenshot({ path: resolve(RESULTS, 'bench-empty-light-1400.png') });
 });
+
+test('keeps long variant names and their focused details inside a crowded plot', async ({ page, browser }) => {
+  const fixtures = fixtureBenchRuns();
+  const pilot = fixtures.find(run => run.id === FIXTURE_RUN_IDS.pilot)!;
+  const opus = fixtures.find(run => run.id === FIXTURE_RUN_IDS.opus)!;
+  const runs = Array.from({ length: 16 }, (_, index) => ({
+    ...pilot,
+    id: String(index).padStart(8, '0') + pilot.id.slice(8),
+    variant: { id: index === 0 ? 'extended-performance-evaluation-with-additional-validation-and-reporting' : 'team-' + index },
+    phases: pilot.phases!.map(phase => ({
+      ...phase,
+      screenshots: [],
+      checks: phase.checks?.slice(0, index % 4),
+      tokens: phase.tokens?.map(token => ({ ...token, input: token.input * index, output: 0, cache: 0 })),
+    })),
+  }));
+  const interrupted = {
+    ...opus,
+    phases: opus.phases!.map(phase => phase.id === 'P2'
+      ? { ...phase, screenshots: phase.screenshots!.filter(shot => shot.width === 390) } : phase),
+  };
+  await routeBench(page, browser, [interrupted, ...runs]);
+  await openBoard(page);
+  await imagesLoaded(page);
+  const partialTile = tile(page, opus.id);
+  await expect(partialTile.getByTestId('bench-tile-latest')).toHaveText('Latest: P1 at 1400 px');
+  await expect(partialTile.getByTestId('bench-tile-shot')).toHaveCount(1);
+  const chart = page.getByTestId('bench-scatter');
+  const dots = chart.getByTestId('bench-scatter-dot');
+  await expect(dots).toHaveCount(17);
+  for (const width of [390, 1400]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of THEMES) {
+      await setTheme(page, theme);
+      await dots.nth(1).focus();
+      const tip = chart.getByTestId('bench-scatter-tip');
+      await expect(tip).toContainText(runs[0].variant.id);
+      await chart.screenshot({ path: resolve(RESULTS, `scatter-${width}-${theme}.png`) });
+      await partialTile.screenshot({ path: resolve(RESULTS, `capture-${width}-${theme}.png`) });
+      // The first and fifth dots both have zero passed checks.
+      const firstLabel = await dots.nth(1).getByText(runs[0].variant.id, { exact: true }).boundingBox();
+      const neighbor = await dots.nth(5).boundingBox();
+      expect.soft(firstLabel!.x + firstLabel!.width).toBeLessThanOrEqual(neighbor!.x);
+      const bounds = await chart.boundingBox();
+      const box = await tip.boundingBox();
+      expect(box!.x).toBeGreaterThanOrEqual(bounds!.x);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(bounds!.x + bounds!.width);
+      expect.soft(await chart.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+      expect.soft(await tip.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+    }
+  }
+});

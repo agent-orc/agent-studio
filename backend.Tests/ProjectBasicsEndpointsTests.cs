@@ -996,6 +996,40 @@ public sealed class ProjectBasicsEndpointsTests
     }
 
     [Fact]
+    public async Task Background_clone_failure_belongs_to_the_test_that_saved_the_url()
+    {
+        const string address = "https://example.test/blocked.git";
+        var root = TempPath("project-clone-guard");
+        Directory.CreateDirectory(root);
+        try
+        {
+            await using var factory = BuildFactory(root, guardProbe: true);
+            using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+            var project = await CreateProject(client, "Guard probe", "GPR");
+
+            // Exercise the same callbacks as two independent tests. Finish the unrelated
+            // test first, then let the owner join its checkout without polling its status.
+            var guard = new NetworkCloneGuard();
+            var method = GetType().GetMethod(nameof(Background_clone_failure_belongs_to_the_test_that_saved_the_url))!;
+            guard.Before(method);
+            using var response = await client.PostAsJsonAsync($"/api/projects/{project.Id}/urls",
+                new { label = "repo", url = address });
+            response.EnsureSuccessStatusCode();
+            await Task.Run(() =>
+            {
+                guard.Before(method);
+                guard.After(method);
+            });
+            var violation = Assert.Throws<Xunit.Sdk.XunitException>(() => guard.After(method));
+            Assert.Contains(address, violation.Message);
+            Assert.Contains("local Git repository", violation.Message);
+            Assert.Equal("failed", factory.Services.GetRequiredService<ProjectServerCheckoutService>().Get(project.Id)!.State);
+        }
+        finally { DeleteBestEffort(root); }
+    }
+
+    [Fact]
     public async Task PostUrl_starts_the_checkout_even_when_a_later_step_of_the_save_fails()
     {
         var taskRepository = TempPath("project-url-checkout-order");
@@ -1237,11 +1271,12 @@ public sealed class ProjectBasicsEndpointsTests
 
     private static WebApplicationFactory<Program> BuildFactory(
         string taskRepository,
-        IAtomicJsonFileWriter? writer = null) =>
+        IAtomicJsonFileWriter? writer = null, bool guardProbe = false) =>
         new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Test");
+                if (!guardProbe) builder.UseMissingLocalOrigin();
                 builder.ConfigureAppConfiguration((_, config) =>
                     config.AddInMemoryCollection(new Dictionary<string, string?>
                     {

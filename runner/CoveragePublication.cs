@@ -24,9 +24,11 @@ internal sealed class CoveragePublication(HttpClient studio, string project, str
         var measurement = MeasurementRunner.Run(new(checkout, commit, baseline.BaseCommit, null, SkipTrendBackfill: true));
         var products = measurement.Files.Where(file => !file.IsTestFile).ToList();
         var coverage = new CoverageReports(products.Select(f => f.Path));
+        var scheduled = new List<string>();
         var incomplete = new List<string>();
         foreach (var suite in steps.Where(s => s.Kind == CoverageRunPlanner.SuiteKind))
         {
+            scheduled.Add(suite.Id);
             var valid = false;
             var failed = suite.ExitCode != 0;
             foreach (var report in reports[suite.Id])
@@ -52,7 +54,7 @@ internal sealed class CoveragePublication(HttpClient studio, string project, str
             files.Add(new(file.Path, file.Part, file.Feature, file.Repairs, added,
                 coverage.Counts(file.Path, diff is null ? null : Changed)));
         }
-        var upload = new CoverageUpload(commit, measuredAt, baseline.BaseCommit, baseline.BaseLabel, incomplete, files);
+        var upload = new CoverageUpload(commit, measuredAt, baseline.BaseCommit, baseline.BaseLabel, incomplete, files, scheduled);
         using var response = await studio.PostAsJsonAsync(_route, upload, ct);
         response.EnsureSuccessStatusCode();
         if (response.StatusCode != System.Net.HttpStatusCode.NoContent)

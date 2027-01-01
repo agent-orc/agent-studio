@@ -6,11 +6,36 @@ using AgentStudio.TestSupport;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace AgentRunner.Tests;
 
-public sealed class CodexSessionCaptureTests
+public sealed class CodexSessionCaptureTests(ITestOutputHelper output)
 {
+    [Theory]
+    [InlineData(null, "CLI version probe failed (Win32Exception).")]
+    [InlineData("exit 7", "Codex version probe exited 7.")]
+    [InlineData("echo unexpected", "Codex version probe returned an invalid first stdout line (10 characters).")]
+    [Trait("Category", "MachineBound")]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public void Failed_version_probe_reports_the_step_and_still_registers_the_launch(string? command, string expected)
+    {
+        PlatformGate.LinuxOnly("the version command is a shell stub");
+        using var directory = new TempWorkspace("codex-ledger");
+        var executable = Path.Combine(directory.Path, "version-probe");
+        if (command is not null)
+            ExecutableScript.Write(executable, $"#!/bin/sh\n{command}\n");
+        var diagnostics = new List<string>();
+        var capture = new CodexSessionCapture(new(directory.Path, "runner", "host", "project", "run", "lease", "instance", 1),
+            diagnostics.Add);
+
+        capture.Register(executable, directory.Path, new Dictionary<string, string?> { ["HOME"] = directory.Path }, null);
+
+        Assert.Equal(expected, Assert.Single(diagnostics));
+        var launch = Assert.Single(new CodexCallOutbox(directory.Path).OpenCaptures("runner")).Launch;
+        Assert.Null(launch.CliVersion);
+    }
+
     [Theory]
     [InlineData("2>/dev/null")]
     [InlineData(">/dev/null")]
@@ -29,7 +54,7 @@ public sealed class CodexSessionCaptureTests
             echo "$!" > descendant.pid
             """);
         var capture = new CodexSessionCapture(new(directory.Path, "runner", "host", "project", "run", "lease", "instance", 1),
-            _ => { });
+            output.WriteLine);
 
         capture.Register(executable, directory.Path, new Dictionary<string, string?> { ["HOME"] = directory.Path }, null);
 

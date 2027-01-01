@@ -38,20 +38,24 @@ public sealed class ImprovementLossStore(string root, ILogger<ImprovementLossSto
     /// store a result that takes the list for missing.
     /// </summary>
     public ImprovementLossList? Read(string projectId, DateOnly day, out bool inaccessible)
-        => ReadFile(PathFor(projectId, day), out inaccessible);
+        => ReadFile(PathFor(projectId, day), day, out inaccessible);
 
     /// <summary>The newest readable list, or null when the project has none.</summary>
     public ImprovementLossList? ReadNewest(string projectId)
         => Files(Path.Combine(root, projectId)).OrderByDescending(f => f.Day)
-            .Select(f => ReadFile(f.Path, out _)).FirstOrDefault(list => list is not null);
+            .Select(f => ReadFile(f.Path, f.Day, out _)).FirstOrDefault(list => list is not null);
 
-    private ImprovementLossList? ReadFile(string path, out bool inaccessible)
+    private ImprovementLossList? ReadFile(string path, DateOnly day, out bool inaccessible)
     {
         inaccessible = false;
         try
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            return JsonSerializer.Deserialize<ImprovementLossList>(stream, Json);
+            var list = JsonSerializer.Deserialize<ImprovementLossList>(stream, Json);
+            if (list?.Day != day || list.Losses is null || list.ExcludedHours is null
+                || list.Losses.Any(row => row is null || row.Key is null || row.Examples is null))
+                throw new JsonException("The stored list needs the matching day, loss rows and excluded hours.");
+            return list;
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {

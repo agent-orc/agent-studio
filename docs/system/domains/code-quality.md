@@ -82,6 +82,10 @@ exclusion is in state `noSupportedCode`.
   through links (a strongly connected component of the feature graph).
   **Links to cut**: up to 10 links of at most 12 files each, ranked by how
   many features their removal frees from the ring.
+- The project Code quality page reads the [paged columns](../contracts/filesystem.md#code-quality-reads).
+  It groups intra-part file links by feature and displays the ring and
+  cumulative cuts from the dependencies response. The rules use the recorded
+  base for new and fixed findings. Missing measurements stay unavailable.
 - **Points to trouble**: for each of `changes`, `branches-times-changes`,
   `lines` and `branches`, the AUC between the metric's value on repaired
   files and on other product files. The score is the share of pairs where the
@@ -99,7 +103,13 @@ base's deploy label (e.g. "Deploy 100") is resolved from deploy history by
 unchanged; the measuring library itself has no knowledge of deploys.
 
 The trend holds one state per 5 days over the last 40 days (up to 8
-buckets). Each measurement fills at most 2 missing older buckets by
+buckets). The optional `commit` of a trend point names the commit used for
+that bucket, including a historical backfill. Existing points without this
+field keep their date and values. The runner resolves the SHA before
+it builds the trend. Ingestion validates it through the
+[measurement contract](../contracts/filesystem.md#code-quality-measurement-agt-5781).
+The report checks the commit on files, dependencies and findings against
+the latest response before it combines results. Each measurement fills at most 2 missing older buckets by
 re-measuring the nearest commit to that bucket's date; this backfill is
 excluded from the measurement's reported time.
 

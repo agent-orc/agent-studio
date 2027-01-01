@@ -1,3 +1,4 @@
+using System.Globalization;
 using AgentStudio.Bus;
 using AgentStudio.Clients;
 using AgentStudio.DecisionRecords;
@@ -169,6 +170,41 @@ public sealed class GoalServiceTests : IDisposable
         var goal = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
         goal["limits"] = new JsonObject();
         Assert.Contains("Only Outcomes", GoalContracts.FileError(goal.ToJsonString(), "AGT-G1"));
+    }
+
+    [Fact]
+    public void Milestone_history_uses_the_UTC_year_even_on_a_host_with_a_different_calendar()
+    {
+        var midnight = new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var clock = new FakeTimeProvider(midnight.AddSeconds(-1));
+        clock.SetLocalTimeZone(TimeZoneInfo.FindSystemTimeZoneById("Asia/Bangkok"));
+        var (goals, _, _, _) = ServicesWithDocs(clock);
+        var key = Done(goals.Create("Project", new CreateGoalRequest
+        {
+            Type = "outcome", Title = "Launch", Owner = "product-manager", TargetDate = "2026-12-31",
+        })).Key;
+        var original = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("th-TH");
+            var added = Done(goals.AddMilestone("Project", key, new("Launch", "2026-12-31", [], null), null));
+            Assert.Equal("2026-12-31", added.TargetDate);
+            Assert.Equal("planned", Assert.Single(added.Milestones).DisplayState);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.Equal("overdue", Assert.Single(goals.Get("Project", key)!.Milestones).DisplayState);
+            Done(goals.MoveMilestone("Project", key, "M1", new("2027-01-01", "More time.", added.Revision), null));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+        }
+
+        var saved = goals.Get("Project", key)!;
+        Assert.Equal("2026-12-31", saved.TargetDate);
+        Assert.Equal("2026-12-31T23:59:59Z", saved.History[^2].At);
+        var milestone = Assert.Single(saved.Milestones);
+        Assert.Equal("moved", milestone.DisplayState);
+        Assert.Equal("2027-01-01T00:00:00Z", Assert.Single(milestone.Moves).At);
     }
 
     [Fact]
@@ -474,6 +510,76 @@ public sealed class GoalServiceTests : IDisposable
         Assert.Equal("validation", goals.Move("Project", key, new MoveGoalRequest { To = "healthy", Reason = "Wrong type." }).ErrorCode);
         Assert.True(goals.Move("Project", key, new MoveGoalRequest { To = "dropped", Reason = "Not needed." }).Success);
         Assert.Equal("invalid-transition", goals.Move("Project", key, new MoveGoalRequest { To = "active", Reason = "Back." }).ErrorCode);
+    }
+
+    [Fact]
+    public async Task Simultaneous_edits_of_one_revision_keep_exactly_one_change()
+    {
+        var (goals, _, _) = Services();
+        var key = CreateOutcome(goals);
+        var revision = goals.Get("Project", key)!.Revision;
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<GoalWriteResult> Edit(string title)
+        {
+            await start.Task;
+            return goals.Set("Project", key, new SetGoalFieldsRequest { Title = title, ExpectedRevision = revision });
+        }
+
+        var first = Edit("First title");
+        var second = Edit("Second title");
+        start.SetResult();
+        var results = await Task.WhenAll(first, second);
+
+        var saved = Assert.Single(results, result => result.Success).Goal!;
+        Assert.Equal("stale-revision", Assert.Single(results, result => !result.Success).ErrorCode);
+        var loaded = goals.Get("Project", key)!;
+        Assert.Equal((saved.Title, saved.Revision), (loaded.Title, loaded.Revision));
+    }
+
+    [Fact]
+    public void Goal_status_follows_the_card_key_through_a_rename_and_stops_counting_a_departed_card()
+    {
+        var (goals, _, _) = Services();
+        var key = ActiveOutcome(goals, 1);
+        var (registry, _, scanner, _) = Core();
+        using var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        var states = new GoalStateService(goals, scanner, registry, timeline, new StudioDecisionStore(Config(), registry),
+            new FakeTimeProvider(Now));
+        GoalStatusResponse Status() => states.Status("Project", key)!;
+        var empty = Status();
+        Assert.Equal(GoalStateRules.Stalled, empty.Rule);
+        Assert.Equal(0, empty.Forecast!.OpenCards);
+
+        var jobs = Path.Combine(_root, ".orchestrator", "jobs");
+        void WriteCard(string lane, string title)
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(jobs, lane, "review-card"));
+            File.WriteAllText(Path.Combine(folder.FullName, "task.json"), new JsonObject
+            {
+                ["id"] = "review-card", ["key"] = "AGT-31", ["state"] = lane, ["title"] = title,
+                ["goal"] = new JsonObject { ["key"] = key, ["milestone"] = "M1" },
+            }.ToJsonString());
+        }
+
+        WriteCard(TaskStates.Escalated, "Old title");
+        Assert.Equal(1, Status().Forecast!.OpenCards);
+        WriteCard(TaskStates.Escalated, "New title");
+        var problem = Assert.Single(Status().Problems);
+        Assert.Equal((GoalProblemKinds.Escalated, "AGT-31", "New title"), (problem.Kind, problem.Ref, problem.Title));
+
+        var otherJobs = Path.Combine(_root, "Other", ".orchestrator", "jobs");
+        registry.EnsureProjectForStorage(otherJobs, "Other", DefaultWorkspace.Id);
+        var destination = Directory.CreateDirectory(Path.Combine(otherJobs, TaskStates.Escalated));
+        Directory.Move(Path.Combine(jobs, TaskStates.Escalated, "review-card"), Path.Combine(destination.FullName, "review-card"));
+        Assert.Empty(Status().Problems);
+        Assert.Equal(0, Status().Forecast!.OpenCards);
+        WriteCard(TaskStates.Completed, "Delivered");
+        Assert.Equal(0, Status().Forecast!.OpenCards);
+        Directory.Delete(Path.Combine(jobs, TaskStates.Completed, "review-card"), recursive: true);
+        WriteCard(TaskStates.Archive, "Archived");
+        var finished = Status();
+        Assert.Empty(finished.Problems);
+        Assert.Equal(0, finished.Forecast!.OpenCards);
     }
 
     [Fact]
@@ -1312,7 +1418,10 @@ public sealed class GoalServiceTests : IDisposable
         var entries = journalStore.List(project.Id, key);
         Assert.Equal(2, entries.Count);
         Assert.All(entries, entry => Assert.Equal("Need evidence.\nmove-milestone M1: Review date", entry.Text));
-        Assert.Equal(entries[0].At, state.Status(project.Id, key)!.LastTeamLeadRunAtUtc);
+        // The second report is one minute ahead of the status clock. The first is current.
+        var status = state.Status(project.Id, key)!;
+        Assert.Equal(entries[0].At, status.LastTeamLeadRunAtUtc);
+        Assert.DoesNotContain(status.Reasons, reason => reason.Rule == GoalStateRules.Stalled);
         Assert.Equal(before, DataFile(key));
         Assert.Empty(journalStore.List(project.Id, other));
         Assert.Empty(decisions.ListGoal(project.Id, key));

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { ProjectRepositoryCardComponent, type RepositorySaveFailure } from './project-repository-card';
 
 describe('ProjectRepositoryCardComponent', () => {
-  async function render(settings: Record<string, unknown>) {
+  async function render(settings: Record<string, unknown> | null) {
     await TestBed.configureTestingModule({
       imports: [ProjectRepositoryCardComponent],
       providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
@@ -15,10 +15,20 @@ describe('ProjectRepositoryCardComponent', () => {
     fixture.componentRef.setInput('projectName', 'Demo');
     fixture.detectChanges();
     const http = TestBed.inject(HttpTestingController);
-    http.expectOne('/api/projects/settings?project=Demo').flush({ Demo: settings });
+    const read = http.expectOne('/api/projects/settings?project=Demo');
+    if (settings === null) read.flush(null, { status: 503, statusText: 'Unavailable' });
+    else read.flush({ Demo: settings });
     fixture.detectChanges();
     return { fixture, http, root: fixture.nativeElement as HTMLElement };
   }
+
+  it('distinguishes a failed settings read from an unrecorded repository', async () => {
+    const { root, http } = await render(null);
+    expect(root.querySelector('[data-testid="project-repository-visibility-unrecorded"]')).toBeNull();
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain('HTTP 503');
+    expect(root.querySelector('input:enabled')).toBeNull();
+    http.verify();
+  });
 
   it('marks both fields for remedy links and says when visibility is not recorded', async () => {
     const { root, http } = await render({ repositoryVisibility: null, integrationBranch: null });

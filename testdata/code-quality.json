@@ -1,0 +1,200 @@
+{
+  "latest": {
+    "commit": "111111111111111111111111111111111111111a",
+    "baseCommit": "222222222222222222222222222222222222222b",
+    "baseLabel": "Deploy 100",
+    "measured": true,
+    "reason": null,
+    "schemaVersion": 2,
+    "state": "Measured",
+    "run": {
+      "command": "code-quality-metrics --repo . --commit 111111111111111111111111111111111111111a",
+      "processor": "X64",
+      "cores": 4,
+      "elapsedMs": 1234,
+      "peakMemoryBytes": 999999
+    },
+    "recordedAtUtc": "2026-06-01T00:00:00+00:00",
+    "parts": [
+      {
+        "name": "Backend",
+        "commit": {
+          "productFiles": 1,
+          "productLines": 530,
+          "templateAndStyleLines": 0,
+          "medianLinesPerFile": 530,
+          "maxLinesPerFile": 530,
+          "methods": 3,
+          "medianLinesPerMethod": 10,
+          "commentLines": 0,
+          "duplicateLines": 0,
+          "filesOver500Lines": 1,
+          "methodsOver60Lines": 0,
+          "branches": 12,
+          "filesOver80Branches": 0,
+          "methodsOver15Branches": 0,
+          "methodsNestedDeeperThan4": 0,
+          "methodsWithMoreThan7Parameters": 0,
+          "testMethods": 1,
+          "testFiles": 1,
+          "testLines": 21,
+          "skippedTests": 0,
+          "fixedWaits": 0,
+          "testFilesStartingAServer": 0,
+          "testFilesWithoutVisibleCheck": 0,
+          "emptyCatchBlocks": 0,
+          "catchesOfAnyError": 0,
+          "blockingWaits": 0,
+          "sharedStaticState": 0,
+          "suppressedWarnings": 0,
+          "bangOperator": 0,
+          "anyType": 0,
+          "importantDeclarations": 0,
+          "todoFixmeHack": 0
+        },
+        "base": null
+      }
+    ],
+    "changedTogetherPairs": [],
+    "pointsToTrouble": [
+      {
+        "metric": "changes",
+        "score": 83
+      }
+    ],
+    "history": {
+      "commits": 0,
+      "repairs": 0,
+      "repairedFiles": 0
+    },
+    "trend": [
+      {
+        "bucketStart": "2026-06-01",
+        "commit": "111111111111111111111111111111111111111a",
+        "productLines": 530,
+        "testLines": 21,
+        "productFiles": 1,
+        "branches": 12,
+        "filesTooComplex": 0,
+        "filesTooLong": 1
+      }
+    ],
+    "fileCount": 1,
+    "findingCount": 1,
+    "findingCounts": [
+      { "rule": "too-complex", "current": 0, "new": 0, "fixed": 0 },
+      { "rule": "file-too-long", "current": 1, "new": 1, "fixed": 0 },
+      { "rule": "no-direct-test", "current": 0, "new": 0, "fixed": 0 }
+    ],
+    "rings": [
+      {
+        "part": "Backend",
+        "features": ["Data", "Widgets"],
+        "linksToCut": [
+          { "fromFeature": "Data", "toFeature": "Widgets", "fileCount": 1, "featuresFreed": 1 }
+        ]
+      }
+    ],
+    "baseRings": []
+  },
+  "files": {
+    "total": 1,
+    "page": 1,
+    "pageSize": 50,
+    "commit": "111111111111111111111111111111111111111a",
+    "path": [
+      "src/Widget.cs"
+    ],
+    "part": [
+      "Backend"
+    ],
+    "feature": [
+      "Widgets"
+    ],
+    "isTestFile": [
+      false
+    ],
+    "lines": [
+      530
+    ],
+    "branches": [
+      12
+    ],
+    "longestMethodLines": [
+      5
+    ],
+    "mostBranchesInMethod": [
+      1
+    ],
+    "deepestNesting": [
+      1
+    ],
+    "duplicateLines": [
+      0
+    ],
+    "uses": [
+      [
+        "src/Data.cs"
+      ]
+    ],
+    "usedByCount": [
+      1
+    ],
+    "directTestCount": [
+      1
+    ],
+    "changes": [
+      1
+    ],
+    "repairs": [
+      0
+    ],
+    "status": [
+      "Unchanged"
+    ]
+  },
+  "dependencies": {
+    "commit": "111111111111111111111111111111111111111a",
+    "baseCommit": "222222222222222222222222222222222222222b",
+    "baseLabel": "Deploy 100",
+    "measured": true,
+    "reason": null,
+    "rings": [
+      {
+        "part": "Backend",
+        "features": [
+          "Data",
+          "Widgets"
+        ],
+        "linksToCut": [
+          {
+            "fromFeature": "Data",
+            "toFeature": "Widgets",
+            "fileCount": 1,
+            "featuresFreed": 1
+          }
+        ]
+      }
+    ],
+    "baseRings": [],
+    "features": [],
+    "links": [],
+    "baseFeatures": null,
+    "baseLinks": null
+  },
+  "findings": {
+    "commit": "111111111111111111111111111111111111111a",
+    "total": 1,
+    "page": 1,
+    "pageSize": 50,
+    "items": [
+      {
+        "rule": "file-too-long",
+        "path": "src/Widget.cs",
+        "part": "Backend",
+        "isNew": true,
+        "isFixed": false
+      }
+    ]
+  }
+}

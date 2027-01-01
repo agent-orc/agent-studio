@@ -521,7 +521,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         task = scanner.FindJob(TaskKey, _watchPath)!;
         var settled = RemoteReviewSettlementJournal.Read(task.FolderPath, next.Attempt.AttemptId).Entry!;
         Assert.Equal(original, Assert.Single(settled.Report.FindingRound!.OpenFindings));
-        Assert.Equal(new Contract.ReviewFindingRecheck(original.Id!, "not-rechecked"),
+        Assert.Equal(new Contract.ReviewFindingRecheck(original.Id!, "not-rechecked") { Reason = "No model answer" },
             Assert.Single(settled.Report.FindingRound.Rechecks));
         Assert.Empty(Assert.Single(settled.Report.Verdicts).FindingClaims!);
         Assert.Null(settled.Continuation);
