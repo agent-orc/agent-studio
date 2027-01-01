@@ -157,6 +157,26 @@ describe('RoundPlayerService', () => {
     expect([where(), FakeAudio.last.paused]).toEqual([null, true]);
   });
 
+  it('drops the pending part when stopped in a pause and restarted immediately', () => {
+    player.playMember(owner, ROUND[0], 2);
+    FakeAudio.last.finish();
+    player.stop();
+    player.playMember(owner, ROUND[1], 1);
+    vi.advanceTimersByTime(1000);
+    expect(where()).toBe('b1');
+    expect(FakeAudio.last.play).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops on connection loss mid-part and lets the next click restart', () => {
+    player.playRound(owner, ROUND);
+    vi.advanceTimersByTime(100);
+    FakeAudio.last.dispatchEvent(new Event('error'));
+    expect(player.playing(owner)).toBe(false);
+    expect(player.problem(owner)).toBe('The sound could not be loaded. Click play again.');
+    player.playRound(owner, ROUND);
+    expect([where(), player.problem(owner)]).toEqual(['a1', null]);
+  });
+
   it('stops when the document closes, in a pause as well', () => {
     player.playMember(owner, ROUND[0], 2);
     FakeAudio.last.finish();

@@ -157,6 +157,43 @@ describe('VoiceConversation', () => {
     expect(socket.sent.at(-1)).toEqual({ realtimeInput: { text: 'Thank you' } });
   });
 
+  it('keeps whole characters at the limits of a long lookup and transcript', async () => {
+    const socket = await live();
+    const prefix = 'a'.repeat(1999);
+    const long = prefix + '🙂 more';
+    socket.says({ serverContent: { inputTranscription: { text: long } } });
+    socket.says({ toolCall: { functionCalls: [{ id: 'c1', name: 'look_up', args: { question: long } }] } });
+    const lookup = http.expectOne(request => request.url.endsWith('/lookups'));
+    lookup.flush({ error: 'Offline' }, { status: 503, statusText: 'Unavailable' });
+    await flush();
+    expect(lookup.request.body).toMatchObject({ question: prefix, recent: [{ text: prefix }] });
+    expect(talk.lines()[0].text).toBe(long);
+  });
+
+  it('closes the microphone after silence even when a disconnected call still awaits a lookup', async () => {
+    const first = await live();
+    first.says({ toolCall: { functionCalls: [{ id: 'c1', name: 'look_up', args: { question: 'Is it ready?' } }] } });
+    const lookup = http.expectOne(request => request.url.endsWith('/lookups'));
+    await vi.advanceTimersByTimeAsync(91_000);
+    expect(talk.phase(), 'a lookup in this conversation keeps it live').toBe('live');
+    first.onclose();
+    expect(line.close).toHaveBeenCalledOnce();
+    const next = await live();
+    await vi.advanceTimersByTimeAsync(91_000);
+    expect(talk.ending()).toBe('The conversation ended after 90 seconds of silence.');
+    expect(line.close).toHaveBeenCalledTimes(2);
+    const restarted = await live();
+    lookup.flush({ turnId: 'L1' });
+    await flush();
+    http.expectOne(request => request.url.endsWith('/L1/events')).flush({ status: 'completed', events: [
+      { type: 'turn.finished', seq: 1, lookup: { spoken: 'Yes.', text: 'Ready.', sources: [], mark: 'proven' } },
+    ] });
+    await flush();
+    expect(next.sent).toEqual([{ setup: SETUP }]);
+    expect(restarted.sent).toEqual([{ setup: SETUP }]);
+    expect(talk.lookups.all()[0].result?.spoken).toBe('Yes.');
+  });
+
   it('gives only the spoken form of a lookup back, when nobody speaks', async () => {
     const socket = await live();
     socket.says({ serverContent: { inputTranscription: { text: 'Is it ready?' } } });
@@ -363,5 +400,41 @@ describe('VoiceConversation', () => {
     } finally {
       Reflect.deleteProperty(navigator, 'wakeLock');
     }
+  });
+});
+
+describe('VoiceConversation microphone setup', () => {
+  afterEach(() => {
+    TestBed.resetTestingModule();
+    vi.unstubAllGlobals();
+  });
+
+  it('releases the microphone on cancel while the worklet is still loading', async () => {
+    const stop = vi.fn();
+    const close = vi.fn(() => Promise.resolve());
+    let finish!: () => void;
+    const loading = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop }] }) } });
+    vi.stubGlobal('AudioContext', class {
+      audioWorklet = { addModule: loading };
+      state = 'running';
+      close = () => {
+        this.state = 'closed';
+        return close();
+      };
+    });
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting(), VoiceConversation, VoiceLookups, VoiceAudio] });
+    const conversation = TestBed.inject(VoiceConversation);
+    const starting = conversation.start(SUBJECT);
+    await Promise.resolve();
+    expect(loading).toHaveBeenCalledOnce();
+    conversation.end();
+    const stopsAtCancel = stop.mock.calls.length;
+    finish();
+    await starting;
+    expect(stopsAtCancel).toBe(1);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+    TestBed.inject(HttpTestingController).verify();
   });
 });
