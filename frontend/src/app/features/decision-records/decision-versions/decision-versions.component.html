@@ -15,15 +15,15 @@
               <strong>{{ kindLabel(row.kind) }}</strong><br><span class="muted">{{ row.id }}</span></td>
             <td role="cell" class="numeric"><span class="phone-label" aria-hidden="true">Version then</span>
               @if (row.retained) {
-                <a [href]="contentUrl(row)" [title]="row.then.version" [attr.aria-expanded]="opened()?.key === key(row)"
+                <a [href]="contentUrl(row)" [appTooltip]="row.then.version" [attr.aria-expanded]="opened()?.key === key(row)"
                   (click)="toggle($event, row)"><app-disclosure-marker [open]="opened()?.key === key(row)" [size]="10" />{{ label(row.then) }}</a>
               } @else {
-                <code [title]="row.then.version">{{ label(row.then) }}</code><span class="muted"> · Not retained</span>
+                <code tabindex="0" [appTooltip]="row.then.version">{{ label(row.then) }}</code><span class="muted"> · Not retained</span>
               }
             </td>
             <td role="cell" class="numeric"><span class="phone-label" aria-hidden="true">Today</span>
               @if (row.today; as today) {
-                <span [title]="today.version">{{ label(today) }}</span>
+                <span tabindex="0" [appTooltip]="today.version">{{ label(today) }}</span>
                 @if (row.changed) {
                   <app-status-indicator tone="info" label="Changed" />
                   @if (row.between) { <span class="muted">{{ row.between }} {{ row.between === 1 ? 'version' : 'versions' }} later</span> }

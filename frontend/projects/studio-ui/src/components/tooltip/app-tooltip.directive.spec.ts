@@ -32,6 +32,20 @@ describe('AppTooltipDirective', () => {
     vi.useRealTimers();
   });
 
+  it('shows only the nested hint on hover or focus', () => {
+    const child = target.querySelector('span')!;
+    target.dispatchEvent(new MouseEvent('mouseenter'));
+    child.dispatchEvent(new MouseEvent('mouseenter'));
+    vi.advanceTimersByTime(300);
+    expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(1);
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Child');
+    child.dispatchEvent(new MouseEvent('mouseleave'));
+    child.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    vi.advanceTimersByTime(300);
+    expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(1);
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Child');
+  });
+
   it('shows escaped text after the hover delay and links it with aria-describedby', () => {
     target.dispatchEvent(new MouseEvent('mouseenter'));
     vi.advanceTimersByTime(299);

@@ -148,7 +148,7 @@ test.describe('Project page · project destinations', () => {
 
         await expect(page.locator('body')).not.toContainText(LEGACY_DECK_NAME);
         await expect(page.locator(
-          `[aria-label*="${LEGACY_DECK_NAME}"], [title*="${LEGACY_DECK_NAME}"]`,
+          `[aria-label*="${LEGACY_DECK_NAME}"]`,
         )).toHaveCount(0);
 
         const screenshotPath = path.join(

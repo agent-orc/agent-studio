@@ -7,7 +7,7 @@
       <app-live-structure-outline class="lsv__outline" [scene]="scene()" [selected]="selected()" (jump)="jumpTo($event)" />
     }
     <div class="lsv__stage" #stage>
-      <canvas #canvas class="lsv__canvas" tabindex="0" role="application" data-testid="live-canvas"
+      <canvas #canvas [appTooltip]="cardHint()" class="lsv__canvas" tabindex="0" role="application" data-testid="live-canvas"
               aria-label="Plan of the installation. Drag to pan, scroll or pinch to zoom, arrow keys move, plus and minus zoom, zero shows everything, Enter brings the selected node to the container level, Escape goes back, slash opens the jump field, 1 to 5 switch the layers. The outline lists every node for keyboard use."></canvas>
       <div class="lsv__top">
         <button type="button" class="lsv__back" data-testid="live-back" aria-keyshortcuts="Escape" [disabled]="!canBack()" (click)="back(); focusCanvas()">

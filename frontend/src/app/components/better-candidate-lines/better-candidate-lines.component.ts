@@ -1,8 +1,10 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import type { BetterCandidate, BetterCandidateNote } from '../../models/task.model';
 
 @Component({
   selector: 'app-better-candidate-lines',
+  imports: [AppTooltipDirective],
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './better-candidate-lines.component.html',

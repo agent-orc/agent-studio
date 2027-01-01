@@ -101,7 +101,7 @@
       <div class="journeys__ribbon" data-testid="journey-ribbon" aria-hidden="true">
         @for (stage of chartRows(); track stage.key) {
           <div [attr.data-stage]="stage.key" [attr.data-wait]="stage.waitPercent"
-               [style.flex-basis.%]="stage.share" [title]="stage.label + ' · ' + duration(stage.median)">
+               [style.flex-basis.%]="stage.share" tabindex="0" [appTooltip]="stage.label + ' · ' + duration(stage.median)">
             @if (stage.share >= 8) { <span>{{ stage.label }} · {{ duration(stage.median) }}</span> }
           </div>
         }

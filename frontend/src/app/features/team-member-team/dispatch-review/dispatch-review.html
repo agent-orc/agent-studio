@@ -63,7 +63,7 @@
           <section class="section"><h3>Ranking · common-card comparison</h3>
             <p class="muted">Scores 0 to 100; higher is better. Baseline stays visible. Missing criteria are excluded across the entire comparison set. The source switch filters stored modes without rescoring.</p>
             <table data-testid="dispatch-ranking"><thead><tr><th>Team member / mode</th><th>Cards</th>
-              @for (c of criteria; track c.key) { <th [title]="c.label + ' · ' + c.unit">{{ c.short }}</th> }<th>Value</th></tr></thead>
+              @for (c of criteria; track c.key) { <th tabindex="0" [appTooltip]="c.label + ' · ' + c.unit">{{ c.short }}</th> }<th>Value</th></tr></thead>
               <tbody>@for (row of rows(); track row.raw.teamMember) {
                 <tr><th scope="row"><a [href]="'#/workspace/team/' + row.raw.teamMember">{{ label(row.raw.teamMember) }}</a><small>{{ row.raw.strategy }}</small><app-status-indicator tone="neutral" [label]="row.raw.mode" /></th>
                   <td data-label="Integrated cards">{{ row.raw.integratedCards }}</td>

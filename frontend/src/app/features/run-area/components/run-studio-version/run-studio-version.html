@@ -54,7 +54,7 @@
               <section class="run-panel" data-testid="studio-version-next">
                 <header class="version-title">
                   <h3 class="run-panel__title">{{ shown.attempt && shown.state !== 'running' ? 'Last try' : 'Next version' }}</h3>
-                  <span class="run-mono" data-testid="studio-version-commit" [attr.title]="shown.commit">{{ shown.version ? shown.version + ' · ' : '' }}{{ sha(shown.commit) }}</span>
+                  <span class="run-mono" data-testid="studio-version-commit" tabindex="0" [appTooltip]="shown.commit">{{ shown.version ? shown.version + ' · ' : '' }}{{ sha(shown.commit) }}</span>
                   <app-status-indicator [tone]="state().tone" [label]="state().label" testId="studio-version-state" />
                 </header>
                 @if (cards(); as list) {

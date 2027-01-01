@@ -1,3 +1,4 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { test, expect } from '@playwright/test';
 import { startLongTaskRecorder } from '../helpers/timing';
 import { openBoardFilters } from '../helpers/studio-nav';
@@ -73,7 +74,7 @@ test.describe('Board filter panel', () => {
     const chip = firstCard.getByTestId('job-task-type');
     await expect(chip).toBeVisible();
     await expect(chip).toHaveAttribute('data-task-type', /bug|feature|chore/);
-    const title = await chip.getAttribute('title');
+    const title = await readStudioHint(chip);
     expect(title ?? '').toMatch(/Task type/i);
   });
 

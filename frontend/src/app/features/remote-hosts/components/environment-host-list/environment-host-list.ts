@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, ElementRef, input, output, viewChild } from '@angular/core';
 import type { PhysicalHostGroup } from '../../models/physical-host-group';
 import type { RemoteHost } from '../../models/remote-host.model';
@@ -10,7 +11,7 @@ import { differsFromStableLabel, type StableReleaseIdentity } from '../../models
 
 @Component({
   selector: 'app-environment-host-list', standalone: true,
-  imports: [StatusIndicatorComponent],
+  imports: [AppTooltipDirective, StatusIndicatorComponent],
   templateUrl: './environment-host-list.html', styleUrl: './environment-host-list.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -26,6 +27,19 @@ export class EnvironmentHostListComponent {
   readonly browsed = output<string>();
   readonly activated = output<string>();
   private opener?: HTMLButtonElement;
+  readonly enrollmentReason = 'No Task Server host identity and daemon instance reported';
+  readonly claimReason = 'Claim gate closed: host load per core is above the claim threshold';
+
+  machineHint(group: PhysicalHostGroup): string {
+    const differs = this.differsLabel(group);
+    return [
+      group.machine.releaseDrift?.state === 'behind' && 'Behind Stable',
+      differs && differs + '. ' + group.machine.releaseDrift?.reason,
+      this.notEnrolled(group) && this.enrollmentReason,
+      this.notClaiming(group) && this.claimReason,
+    ].filter(Boolean).join('\n');
+  }
+
   private readonly list = viewChild<ElementRef<HTMLElement>>('list');
   /** "differs from Stable 3d61e8b" for a machine whose worst role is another build (AGT-3689). */
   differsLabel(group: PhysicalHostGroup): string | null {

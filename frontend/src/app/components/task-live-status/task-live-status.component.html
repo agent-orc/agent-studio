@@ -34,7 +34,7 @@
               (click)="openHost($event, route)">{{ held.host }}</a>{{ held.after }}} @else {{{ held.text }}}
           </span>
         } @else if (live.hold; as hold) {
-          <span class="task-live__headline task-live__headline--hold" data-testid="task-live-hold" [attr.title]="live.headline">Held behind
+          <span class="task-live__headline task-live__headline--hold" data-testid="task-live-hold" tabindex="0" [appTooltip]="live.headline">Held behind
             <button type="button"
                     class="task-live__link"
                     data-testid="task-live-hold-link"
@@ -59,7 +59,7 @@
       }
     </div>
     @if (variant() !== 'detail' && live.detail) {
-      <div class="task-live__detail" data-testid="task-live-detail" [attr.title]="live.detail">{{ live.detail }}</div>
+      <div class="task-live__detail" data-testid="task-live-detail" tabindex="0" [appTooltip]="live.detail">{{ live.detail }}</div>
     }
     <app-pickup-hold class="task-live__hold" [task]="task()" [variant]="variant()" />
     @if (live.next.length > 0) {

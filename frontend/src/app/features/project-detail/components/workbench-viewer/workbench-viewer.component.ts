@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { SourceCitationsComponent } from '../../../decision-records/source-citations/source-citations.component';
 import { DecisionSummaryComponent } from '../../../decision-records/decision-summary/decision-summary.component';
 import { DecisionRecordsService } from '../../../../services/decision-records.service';
@@ -57,7 +58,7 @@ import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
 @Component({
   selector: 'app-workbench-viewer',
   standalone: true,
-  imports: [SourceCitationsComponent, RelatedLayoutComponent,
+  imports: [AppTooltipDirective, SourceCitationsComponent, RelatedLayoutComponent,
     PendingButtonDirective,
     StudioIconComponent,
     WorkbenchViewerHeaderComponent,
@@ -367,7 +368,9 @@ export class WorkbenchViewerComponent implements OnDestroy {
     const frame = this.frame()?.nativeElement;
     if (!frame) return;
     const host = this.inlineActionHost()?.nativeElement;
-    const target = (host ? tabbableIn(host)[0] : undefined)
+    // A disabled button's hint wrapper is tabbable but cannot submit an answer.
+    const action = host && tabbableIn(host).find(element => element.matches('button, input, textarea, select, a[href]'));
+    const target = action ?? host
       ?? tabbableIn(frame.ownerDocument.body).find(element =>
         (frame.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
     target?.focus();

@@ -1,3 +1,4 @@
+import { studioHint } from '../../../testing/studio-hint';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ChipComponent } from './chip.component';
@@ -23,7 +24,8 @@ describe('ChipComponent', () => {
     const chip = root.querySelector('[data-testid="grant"]')!;
     expect(chip.querySelector('.chip__detail')!.textContent).toBe('Mobile App');
     expect(chip.querySelector('.chip__note')!.textContent).toBe('via Team Website');
-    expect(chip.getAttribute('title')).toBe('Viewer · Mobile App · via Team Website');
+    expect(chip.getAttribute('aria-label')).toBe('Viewer · Mobile App · via Team Website');
+    expect(studioHint(chip)).toBe(chip.getAttribute('aria-label'));
     expect(chip.getAttribute('data-emphasis')).toBe('quiet');
   });
 });

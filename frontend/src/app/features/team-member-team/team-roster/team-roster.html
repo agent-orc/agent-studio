@@ -33,19 +33,21 @@
                                 <app-member-picture [monogram]="initials(member.name)" [url]="card.entry.activation?.presentation?.portraitUrl" />
                               </app-member-button>
                             </span>
-                            <strong [title]="member.name"><app-member-button [id]="member.id" [name]="member.name" [workspaceId]="workspace().id" (click)="select(member.id)"><span class="node-text">{{ member.name }}</span></app-member-button></strong>
+                            <strong [appTooltip]="member.name"><app-member-button [id]="member.id" [name]="member.name" [workspaceId]="workspace().id" (click)="select(member.id)"><span class="node-text">{{ member.name }}</span></app-member-button></strong>
                           } @else {
                             <span class="initials" aria-hidden="true"><app-member-picture [monogram]="initials(member.name)" /></span>
-                            <strong class="node-text" [title]="member.name">{{ member.name }}</strong>
+                            <strong class="node-text" tabindex="0" [appTooltip]="member.name">{{ member.name }}</strong>
                           }
                         </div>
-                        <button type="button" class="node-details" [attr.aria-current]="selected()?.id === member.id ? 'true' : null" (click)="select(member.id)">
-                          <small class="node-text" [title]="cardRole(member)">{{ cardRole(member) }}</small>
+                        @let profile = member.card ? profiles().get(member.id) : null;
+                        @let costHint = profile?.costs?.thisWeekUnknownPriceSessions ? 'Priced sessions only' : 'Cost this week';
+                        <button type="button" class="node-details" [appTooltip]="profile ? cardRole(member) + '\n' + costHint : cardRole(member)" [attr.aria-current]="selected()?.id === member.id ? 'true' : null" (click)="select(member.id)">
+                          <small class="node-text">{{ cardRole(member) }}</small>
                           <span class="node-meta">
                             @if (member.card) {
                               <sui-status-indicator [tone]="status(member).tone" [label]="status(member).label" [compact]="true" />
-                              @if (profiles().get(member.id); as profile) {
-                                <span [title]="profile.costs.thisWeekUnknownPriceSessions ? 'Priced sessions only' : 'Cost this week'">{{ profile.costs.thisWeekPricedUsd | currency:'USD' }} / wk</span>
+                              @if (profile) {
+                                <span [appTooltip]="costHint">{{ profile.costs.thisWeekPricedUsd | currency:'USD' }} / wk</span>
                               }
                             } @else { <span>Human</span> }
                           </span>

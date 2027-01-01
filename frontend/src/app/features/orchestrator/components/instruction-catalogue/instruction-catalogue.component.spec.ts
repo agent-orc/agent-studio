@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../../testing/studio-hint';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it, vi } from 'vitest';
@@ -100,7 +101,7 @@ describe('InstructionCatalogueComponent', () => {
     const version = (id: string) => host.querySelector(
       `[data-testid="instruction-row-${id}"] [data-testid="instruction-version"] code`);
     expect(version('prompt:code-review-step.md')?.textContent?.trim()).toBe('v3');
-    expect(version('prompt:code-review-step.md')?.getAttribute('title')).toContain('Kept prompt version sha256:bbbb');
+    expect(studioHint(version('prompt:code-review-step.md'))).toContain('Kept prompt version sha256:bbbb');
     expect(version('skill:.agents/skills/visual-design/SKILL.md')?.textContent?.trim()).toBe('c0ffee1');
     expect(host.querySelector('[data-testid="instruction-history-note"]')).toBeNull();
     expect(host.textContent).not.toContain('No Git history');
@@ -117,7 +118,7 @@ describe('InstructionCatalogueComponent', () => {
     const version = (fixture.nativeElement as HTMLElement).querySelector(
       '[data-testid="instruction-row-skill:.agents/skills/visual-design/SKILL.md"] [data-testid="instruction-version"] code');
     expect(version?.textContent?.trim()).toBe('1.2.3');
-    expect(version?.getAttribute('title')).toBe('Package version sha256:abc');
+    expect(studioHint(version)).toBe('Package version sha256:abc');
     expect(version?.parentElement?.textContent).toContain('Package version');
   });
 

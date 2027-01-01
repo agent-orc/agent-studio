@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, signal } from '@angular/core';
@@ -52,7 +53,7 @@ const PENDING_RETRIES = 20;
   selector: 'app-release-pages',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DatePipe, LoadingSurfaceComponent, MarkdownViewComponent, ReleaseChangedPathComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, DatePipe, LoadingSurfaceComponent, MarkdownViewComponent, ReleaseChangedPathComponent, StatusIndicatorComponent],
   templateUrl: './release-pages.component.html',
   styleUrl: './release-pages.component.scss',
 })

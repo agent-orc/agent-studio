@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -16,7 +17,7 @@ import { CodexSignInDialogService } from '../../services/codex-sign-in-dialog.se
 @Component({
   selector: 'app-coding-readiness',
   standalone: true,
-  imports: [DatePipe, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, DatePipe, StatusIndicatorComponent],
   templateUrl: './coding-readiness.html',
   styleUrl: './coding-readiness.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

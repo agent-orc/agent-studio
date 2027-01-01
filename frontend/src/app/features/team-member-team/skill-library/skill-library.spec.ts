@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../testing/studio-hint';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
@@ -142,7 +143,7 @@ describe('SkillLibraryComponent', () => {
     expect(pin.textContent).toContain('Alpha');
     expect(pin.textContent).toContain('v1.0.0 · ab12cd34ef56');
     expect(pin.textContent).toContain('Set by human:Owner');
-    expect(pin.querySelector('code')?.getAttribute('title')).toBe(digest);
+    expect(studioHint(pin.querySelector('code'))).toBe(digest);
     expect(pin.querySelector('button, input, a')).toBeNull();
     expect(element.querySelector('[data-testid="skill-unpinned"]')).toBeNull();
   });

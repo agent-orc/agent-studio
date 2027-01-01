@@ -56,6 +56,7 @@ const ARCHIVE_SEARCH_DEBOUNCE_MS = 300;
 
 @Component({
   selector: 'app-task-column, app-job-column',
+  host: { '[attr.title]': 'null' },
   standalone: true,
   imports: [StatusIndicatorComponent,
     TaskCardComponent,

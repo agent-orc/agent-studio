@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, effect, inject, input, output, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -14,7 +15,7 @@ import { templateFigureSummary } from '../team-evaluation.model';
 
 @Component({
   selector: 'app-team-template-catalog',
-  imports: [LoadingSurfaceComponent, PendingButtonDirective, OwnerStepUpComponent, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, LoadingSurfaceComponent, PendingButtonDirective, OwnerStepUpComponent, StatusIndicatorComponent],
   templateUrl: './team-template-catalog.html',
   styleUrl: './team-template-catalog.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

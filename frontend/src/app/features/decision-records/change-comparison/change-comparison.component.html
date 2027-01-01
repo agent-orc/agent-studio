@@ -37,8 +37,8 @@
                   {{ line.winShare | percent:'1.0-1' }} wins · 95% interval {{ line.lower95 | percent:'1.0-1' }} to {{ line.upper95 | percent:'1.0-1' }}
                 } @else { No scored pairs }
               </dd>
-              <dd class="muted detail"><span [title]="line.beforeVersion">{{ line.beforeVersion.slice(0, 15) }}</span> to
-                <span [title]="line.afterVersion">{{ line.afterVersion.slice(0, 15) }}</span>
+              <dd class="muted detail"><span tabindex="0" [appTooltip]="line.beforeVersion">{{ line.beforeVersion.slice(0, 15) }}</span> to
+                <span tabindex="0" [appTooltip]="line.afterVersion">{{ line.afterVersion.slice(0, 15) }}</span>
                 <span class="detail">Judge {{ line.judgeModels.join(', ') || 'unavailable' }}</span></dd>
             </div>
           }

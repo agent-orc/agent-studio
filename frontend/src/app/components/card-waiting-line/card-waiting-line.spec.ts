@@ -1,3 +1,4 @@
+import { studioHint } from '../../../testing/studio-hint';
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { NowTickService } from '../../services/now-tick.service';
@@ -56,7 +57,7 @@ describe('CardWaitingLineComponent', () => {
     fixture.detectChanges();
     const line = () => fixture.nativeElement.querySelector('[data-testid="card-waiting-reason"]');
     expect(line()?.textContent.trim()).toBe(reason);
-    expect(line()?.title).toBe(reason);
+    expect(studioHint(line())).toBe(reason);
 
     fixture.componentRef.setInput('task', { ...task, liveStatus: { ...task.liveStatus, queue: {
       kind: 'review', state: 'integration', reason: 'integration queue position 1 of 1; nothing in front',

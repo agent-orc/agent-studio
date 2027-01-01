@@ -1,9 +1,11 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { HostAliasService } from '../identity-chip/host-alias.service';
 
 /** Host name with a rename control; shows a generated alias as such (AGT-4034). */
 @Component({
   selector: 'app-host-name-editor',
+  imports: [AppTooltipDirective],
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './host-name-editor.component.html',

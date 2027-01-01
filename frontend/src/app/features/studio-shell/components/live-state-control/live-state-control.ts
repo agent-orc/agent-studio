@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import { DatePipe } from '@angular/common';
 
@@ -35,7 +36,7 @@ export function quickInterface(build: LiveBuild | null | undefined): { interface
 @Component({
   selector: 'app-live-state-control',
   standalone: true,
-  imports: [DatePipe, StatusIndicatorComponent, UpdateVersionBadgeComponent],
+  imports: [AppTooltipDirective, DatePipe, StatusIndicatorComponent, UpdateVersionBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './live-state-control.html',
   styleUrl: './live-state-control.scss',

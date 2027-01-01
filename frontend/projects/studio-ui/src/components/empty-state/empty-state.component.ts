@@ -22,6 +22,7 @@ import { StudioIconComponent, StudioIconName } from '../studio-icon/studio-icon.
  */
 @Component({
   selector: 'sui-empty-state, app-empty-state',
+  host: { '[attr.title]': 'null' },
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [StudioIconComponent],

@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../../testing/studio-hint';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it, vi } from 'vitest';
@@ -136,7 +137,7 @@ describe('AccessAreaComponent', () => {
       'Factor activity 0', 'Backup activity',
     ]);
     const developer = element.querySelector('[data-testid="access-user-dev.user"]')!;
-    expect([...developer.querySelectorAll('.chip')].map(chip => chip.getAttribute('title')))
+    expect([...developer.querySelectorAll('.chip')].map(chip => studioHint(chip)))
       .toEqual(['Developer · Website', 'Approver · Website · production']);
     expect(developer.textContent).toContain('Invited');
     expect(element.querySelector('[data-testid="access-single-user"]')).toBeNull();
@@ -345,7 +346,7 @@ describe('AccessAreaComponent', () => {
       ...single, users: [single.users[0]], groups: [], bindings: [single.bindings[0]], invitations: [],
     }));
     expect(element.querySelector('[data-testid="access-single-user"]')).toBeTruthy();
-    expect(element.querySelector('[data-testid="access-user-first.owner"] .chip')!.getAttribute('title')).toBe('Owner · Workspace');
+    expect(studioHint(element.querySelector('[data-testid="access-user-first.owner"] .chip'))).toBe('Owner · Workspace');
     expect(element.querySelector('[data-testid="access-groups-empty"]')!.textContent).toContain('No groups');
   });
 

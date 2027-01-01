@@ -1,3 +1,4 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { test, expect, Page } from '@playwright/test';
 
 /**
@@ -203,7 +204,7 @@ test.describe('Per-project token total badge', () => {
 
     // Tooltip lists input/output split, task count, and the models used.
     // The most-recently-used model lands first (claude-opus-4-7 at 09:00 > sonnet at 08:30 > haiku at 08:00).
-    const tooltip = await badge.getAttribute('title');
+    const tooltip = await readStudioHint(badge);
     expect(tooltip).toBeTruthy();
     expect(tooltip!).toContain('120k input');
     expect(tooltip!).toContain('18k output');

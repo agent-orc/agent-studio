@@ -29,6 +29,7 @@ import { CountBadgeComponent } from '../count-badge/count-badge.component';
  */
 @Component({
   selector: 'sui-section-header, app-section-header',
+  host: { '[attr.title]': 'null' },
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [StudioIconComponent, CountBadgeComponent, DisclosureMarkerComponent],

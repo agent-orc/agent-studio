@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal } from '@angular/core';
 import { BOARD_PAGE_SIZE, type GroupedJobsResponse, type TaskInfo } from '../../../../models/task.model';
@@ -32,7 +33,7 @@ const GROUP_COLLAPSE_KEY = 'delivery-group';
 @Component({
   selector: 'app-delivery-section',
   standalone: true,
-  imports: [DatePipe, DisclosureMarkerComponent, StatusIndicatorComponent, TaskCardComponent],
+  imports: [AppTooltipDirective, DatePipe, DisclosureMarkerComponent, StatusIndicatorComponent, TaskCardComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './delivery-section.html',
   styleUrl: './delivery-section.scss',
@@ -79,6 +80,11 @@ export class DeliverySectionComponent {
     return group.count > 0 || group.columns.some((column) =>
       column.approvalPending || column.headers.some((head) => head.run?.state === 'failed'));
   });
+  readonly railHint = computed(() => this.group().columns.map(column => [
+    column.title,
+    column.approvalPending && 'Approval pending',
+    this.failedRun(column) && 'Run failed',
+  ].filter(Boolean).join(' · ')).join('\n'));
   readonly groupCollapsed = computed(() => this.collapse.isLaneCollapsed(GROUP_COLLAPSE_KEY));
   readonly multiProject = computed(() => this.projects().length > 1);
   /** Grows the group like the lane groups: in proportion to its expanded columns. */

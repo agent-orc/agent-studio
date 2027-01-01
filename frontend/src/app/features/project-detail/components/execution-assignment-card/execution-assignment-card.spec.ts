@@ -24,6 +24,10 @@ describe('ExecutionAssignmentCardComponent', () => {
     flushHostRegistryFailure(http);
     fixture.detectChanges();
 
+    const hostSelect = fixture.nativeElement.querySelector('#project-execution-host-select');
+    expect(hostSelect.querySelector('option:disabled').hasAttribute('title')).toBe(false);
+    expect(fixture.nativeElement.querySelector('#execution-unavailable-reasons').textContent)
+      .toContain('Local: Local coding is disabled');
     expect(fixture.nativeElement.querySelector('[data-testid="local-coding-disabled-warning"]')?.textContent)
       .toContain('Local coding is disabled');
     expect(fixture.nativeElement.querySelector('[data-testid="project-execution-probe"]')?.disabled).toBe(true);

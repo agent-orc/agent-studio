@@ -18,7 +18,7 @@
       <svg class="qc__svg" [attr.viewBox]="viewBox()" preserveAspectRatio="none" role="img"
            aria-label="Quota used percent per window over time">
         @for (line of paths(); track line.key) {
-          <path [attr.d]="line.d" [attr.stroke]="line.color" class="qc__line"><title>{{ line.label }}</title></path>
+          <path tabindex="0" [attr.aria-label]="line.label" [appTooltip]="line.label" [attr.d]="line.d" [attr.stroke]="line.color" class="qc__line" />
         }
       </svg>
     </div>

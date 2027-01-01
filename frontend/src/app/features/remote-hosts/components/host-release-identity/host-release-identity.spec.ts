@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../../testing/studio-hint';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
@@ -118,7 +119,12 @@ describe('HostReleaseIdentityComponent', () => {
     fixture.componentRef.setInput('stableRelease', { version: '0.9.5', commit: '3d61e8b0c4ab' });
     fixture.componentRef.setInput('testIdPrefix', 'remote-host-release');
     fixture.componentRef.setInput('now', Date.parse('2026-09-15T08:00:30Z'));
+    fixture.componentRef.setInput('showIdentity', true);
     fixture.detectChanges();
+
+    const releaseId = fixture.nativeElement.querySelector('[data-testid="remote-host-release-id"]');
+    expect(studioHint(releaseId)).toBe('20261105T090000Z-review-f947f2b1c3d4');
+    expect(releaseId.hasAttribute('title')).toBe(false);
 
     const marker = fixture.nativeElement.querySelector('[data-testid="remote-host-release-drift"]');
     expect(marker?.textContent).toContain('differs from Stable 3d61e8b');

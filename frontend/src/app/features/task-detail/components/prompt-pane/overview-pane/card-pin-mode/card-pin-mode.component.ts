@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, effect, inject, input, output, signal, viewChild } from '@angular/core';
 import { FormsModule, NgModel } from '@angular/forms';
 import type { TaskInfo } from '../../../../../../models/task.model';
@@ -5,7 +6,7 @@ import { TaskService } from '../../../../../../services/task.service';
 
 @Component({
   selector: 'app-card-pin-mode', standalone: true, changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule], templateUrl: './card-pin-mode.component.html', styleUrl: './card-pin-mode.component.scss',
+  imports: [AppTooltipDirective, FormsModule], templateUrl: './card-pin-mode.component.html', styleUrl: './card-pin-mode.component.scss',
 })
 export class CardPinModeComponent {
   private readonly modeControl = viewChild(NgModel);

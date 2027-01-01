@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ReviewCapabilityBlockersComponent } from '../../../../components/review-capability-blockers/review-capability-blockers';
 import { IsolatedTestsComponent } from '../isolated-tests/isolated-tests';
 import { historyRunStateTone } from '../../state/deploy-status-tone';
@@ -22,7 +23,7 @@ interface AfterMergeRun {
 }
 
 @Component({
-  selector: 'app-project-operations', standalone: true, imports: [IsolatedTestsComponent, StatusIndicatorComponent, DatePipe, OperationsTrendComponent, LoadingSurfaceComponent, PendingButtonDirective, ReviewCapabilityBlockersComponent],
+  selector: 'app-project-operations', standalone: true, imports: [AppTooltipDirective, IsolatedTestsComponent, StatusIndicatorComponent, DatePipe, OperationsTrendComponent, LoadingSurfaceComponent, PendingButtonDirective, ReviewCapabilityBlockersComponent],
   templateUrl: './project-operations.html', styleUrl: './project-operations.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

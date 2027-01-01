@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import {
   ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector,
   computed, effect, inject, input, output, signal, untracked,
@@ -54,7 +55,7 @@ const DECISION_PANEL = 'dossier-decision';
 @Component({
   selector: 'app-workbench-decision-actions',
   standalone: true,
-  imports: [CliModelSelectorComponent, PendingButtonDirective, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, CliModelSelectorComponent, PendingButtonDirective, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workbench-decision-actions.component.html',
   styleUrl: './workbench-decision-actions.component.scss',

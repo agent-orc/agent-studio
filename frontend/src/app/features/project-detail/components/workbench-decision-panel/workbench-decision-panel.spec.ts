@@ -1,3 +1,4 @@
+import { studioHint } from '../../../../../testing/studio-hint';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -587,7 +588,7 @@ describe('WorkbenchDecisionPanelComponent', () => {
     const rework = fixture.nativeElement.querySelector(
       '[data-testid="workbench-decision-rework"]') as HTMLButtonElement;
     expect(rework.disabled).toBe(true);
-    expect(rework.title).toContain('is archived');
+    expect(studioHint(rework.parentElement)).toContain('is archived');
   });
 
   it('preselects the catalog default model when no default is stored', () => {

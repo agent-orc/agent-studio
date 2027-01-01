@@ -1,3 +1,4 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { expect, test } from '@playwright/test';
 import { common } from '../fixtures/decision-desk';
 import { captureDecisionSurface, decisionVersions, releaseDecision, stubDecisionDetail } from '../fixtures/decision-record';
@@ -26,7 +27,7 @@ test('the decision detail shows each version then and today and opens a kept ver
   await expect(table.getByRole('row').filter({ hasText: 'Platform' })).toContainText('Not retained');
 
   const open = team.getByRole('link', { name: 'v7 · 10.12.' });
-  await expect(open).toHaveAttribute('title', decisionVersions[0].then.version);
+  expect(await readStudioHint(open)).toBe(decisionVersions[0].then.version);
   await open.click();
   await expect(open).toHaveAttribute('aria-expanded', 'true');
   await expect(section.locator('pre')).toContainText('prs_release');

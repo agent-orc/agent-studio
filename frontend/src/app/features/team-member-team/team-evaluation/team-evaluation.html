@@ -202,7 +202,7 @@
                 <th scope="col">Team</th>
                 <th scope="col" class="number">Decisions</th>
                 @for (definition of summary(); track definition.id) {
-                  <th scope="col" class="number" [title]="definition.label + ' (' + definition.unit + ')'">{{ definition.code }}</th>
+                  <th scope="col" class="number" tabindex="0" [appTooltip]="definition.label + ' (' + definition.unit + ')'">{{ definition.code }}</th>
                 }
               </tr>
             </thead>

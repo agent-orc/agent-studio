@@ -15,6 +15,7 @@ import { StudioIconComponent, StudioIconName } from '../studio-icon/studio-icon.
  */
 @Component({
   selector: 'sui-pane-header, app-pane-header',
+  host: { '[attr.title]': 'null' },
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [StudioIconComponent],

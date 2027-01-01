@@ -1,3 +1,4 @@
+import { readStudioHint } from '../helpers/studio-hint';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -97,7 +98,7 @@ for (const state of STATES) {
       await page.setViewportSize({ width, height: 900 });
       const { version, errors } = await open(page, STUDIO_SCENARIOS[state.name]);
       await expect(item(page, 'state')).toHaveText(state.label);
-      await expect(item(page, 'commit')).toHaveAttribute('title', version!.next?.commit ?? NEXT_COMMIT);
+      expect(await readStudioHint(item(page, 'commit'))).toBe(version!.next?.commit ?? NEXT_COMMIT);
       await expect(item(page, 'step')).toHaveCount(8);
       await expect(item(page, 'card-count')).toHaveText('6 cards');
       if (state.notice) await expect(item(page, 'notice').first()).toContainText(state.notice);

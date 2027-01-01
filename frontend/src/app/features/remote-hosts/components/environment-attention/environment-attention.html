@@ -12,7 +12,7 @@
           <span class="attention__dot" aria-hidden="true"></span>
           <span>{{ cause.statement }}</span>
           <strong>{{ cause.count }}</strong>
-          <time [attr.title]="cause.since">{{ age(cause.since) }}</time>
+          <time tabindex="0" [appTooltip]="cause.since">{{ age(cause.since) }}</time>
           @if (cause.action === 'reconnect' && cause.hostId) {
             <button type="button" data-testid="remote-host-link-reconnect" (click)="reconnect.emit(cause.hostId)">Reconnect</button>
           }

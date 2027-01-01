@@ -42,6 +42,7 @@ test('fresh local installation shows no invented runner and explains unavailable
   const card = page.getByTestId('project-execution-card');
   await expect(card).toBeVisible({ timeout: 60_000 });
   const select = card.getByTestId('project-execution-host-select');
+  await expect(card.getByTestId('execution-unavailable-reasons')).toContainText('Local: Local coding is disabled');
   // Local plus the host class; no concrete runner is invented (AGT-4664 adds the class option).
   await expect(select.locator('option')).toHaveCount(2, { timeout: 30_000 });
   await expect(select.locator('option')).toContainText(['Local (Local coding is disabled)', 'Any Linux host']);
@@ -52,6 +53,9 @@ test('fresh local installation shows no invented runner and explains unavailable
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await card.screenshot({ path: path.join(shotDir, `fresh-execution--${theme}.png`) });
+    if (process.env.JOB_RESULTS_DIR) {
+      await page.screenshot({ path: path.join(shotDir, 'execution', `after-${page.viewportSize()!.width}-${theme}.png`) });
+    }
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await card.screenshot({ path: path.join(shotDir, 'fresh-execution--390px.png') });

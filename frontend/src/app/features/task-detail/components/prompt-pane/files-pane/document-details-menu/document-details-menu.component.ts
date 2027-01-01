@@ -8,6 +8,7 @@ import { ModelPriceStore } from '../../../../../../domain/tokens/model-prices';
 
 @Component({
   selector: 'app-document-details-menu',
+  host: { '[attr.title]': 'null' },
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [TooltipDirective],

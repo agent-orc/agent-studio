@@ -185,7 +185,8 @@
                 @for (point of layout().points; track point.node.id) {
                   @let node = point.node;
                   @let value = metricLabel(node);
-                  <g class="node" role="button" tabindex="0" [attr.data-type]="node.type"
+                  @let hint = node.title + ' · ' + typeLabel(node) + ' ' + stateLabel(node) + ' ' + value;
+                  <g [appTooltip]="hint" class="node" role="button" tabindex="0" [attr.data-type]="node.type"
                     [attr.data-graph-node]="node.id" [attr.data-graph-focus]="node.ring === 0 ? '' : null"
                     [attr.data-ring]="node.ring" [class.node--center]="node.ring === 0"
                     [class.dim]="isDimmed(node.id)"
@@ -197,7 +198,6 @@
                     (pointerenter)="hovered.set(node.id)" (pointerleave)="hovered.set(null)"
                     (focus)="focused.set(node.id)" (blur)="focused.set(null)"
                     (click)="clickNode(node, $event)" (dblclick)="open(node)" (keydown)="onNodeKey($event, node)">
-                    <title>{{ node.title }} · {{ typeLabel(node) }} {{ stateLabel(node) }} {{ value }}</title>
                     <circle class="node-target" [attr.r]="point.radius + 9" />
                     @if (node.ring === 0) { <circle class="focus-halo" [attr.r]="point.radius + 8" /> }
                     <circle class="node-dot" [attr.r]="point.radius" />

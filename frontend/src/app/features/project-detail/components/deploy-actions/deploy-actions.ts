@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import {
   deployActionKey,
@@ -15,6 +16,7 @@ let nextGroup = 0;
  */
 @Component({
   selector: 'app-deploy-actions',
+  imports: [AppTooltipDirective],
   standalone: true,
   templateUrl: './deploy-actions.html',
   styleUrl: './deploy-actions.scss',

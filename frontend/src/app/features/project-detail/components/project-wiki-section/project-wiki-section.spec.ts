@@ -1258,14 +1258,14 @@ describe('ProjectWikiSectionComponent', () => {
 
     const root = el(fixture);
     const linkedElements = [...root.querySelectorAll<HTMLAnchorElement>(
-      '[data-testid="project-wiki-linked-element"]',
+      'a[href][data-testid="project-wiki-linked-element"]',
     )];
-    const taskLink = linkedElements.find(link => link.title === 'Open task AGT-2050')!;
+    const taskLink = linkedElements.find(link => link.textContent?.includes('AGT-2050'))!;
     expect(taskLink).toBeTruthy();
     taskLink.click();
     expect(openTaskKey).toHaveBeenCalledWith('PROJ-001::agt-2050');
 
-    const wikiLink = linkedElements.find(link => link.title === 'Open wiki page: Docs index')!;
+    const wikiLink = linkedElements.find(link => link.textContent?.includes('Docs index'))!;
     expect(wikiLink).toBeTruthy();
     wikiLink.click();
     fixture.detectChanges();

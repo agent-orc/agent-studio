@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import { FilterSelectComponent, type FilterSelectOption } from '../../../../components/filter-select/filter-select.component';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
@@ -13,7 +14,7 @@ type ChangePeriod = 'all' | 'before' | 'after';
 
 @Component({
   selector: 'app-task-journeys',
-  imports: [DisclosureMarkerComponent, FilterSelectComponent, SegmentedControlComponent],
+  imports: [AppTooltipDirective, DisclosureMarkerComponent, FilterSelectComponent, SegmentedControlComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './task-journeys.component.html',
   styleUrl: './task-journeys.component.scss',

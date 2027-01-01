@@ -1,3 +1,4 @@
+import { checkStudioHint } from '../helpers/studio-hint';
 import type { Locator, Page, Route } from '@playwright/test';
 import { selectWorkspaceSettingsSection } from '../helpers/studio-nav';
 import { spawnSync } from 'node:child_process';
@@ -2057,7 +2058,7 @@ test.describe('Execution Hosts settings section', () => {
 
     await page.getByTestId('remote-host-primary-row').filter({ hasText: 'agent-runner-01' }).first().click();
     let card = page.getByTestId('remote-host-card').filter({ hasText: 'agent-runner-01' });
-    await expect(card.getByTestId('remote-host-action-drain')).toHaveAttribute('title', /No new leases|Stop new leases/);
+    await checkStudioHint(card.getByTestId('remote-host-action-drain'), 'Stop new leases. Running work continues until it finishes.', 'remote-hosts');
     await card.getByTestId('remote-host-action-drain').click();
     await expect(card.getByTestId('remote-host-status')).toContainText('Draining');
 

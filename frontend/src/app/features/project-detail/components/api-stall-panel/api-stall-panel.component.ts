@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import type { ApiLatencySnapshot } from '../../../../models/api-latency.model';
@@ -36,7 +37,7 @@ const CACHE_LABELS: Record<string, string> = {
 @Component({
   selector: 'app-api-stall-panel',
   standalone: true,
-  imports: [StatusIndicatorComponent],
+  imports: [AppTooltipDirective, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './api-stall-panel.component.html',
   styleUrl: './api-stall-panel.component.scss',

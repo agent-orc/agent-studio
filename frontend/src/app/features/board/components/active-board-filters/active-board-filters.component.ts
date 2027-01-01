@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -13,7 +14,7 @@ import { ActiveFilterPill, BoardFiltersService } from '../../state/board-filters
 
 @Component({
   selector: 'app-active-board-filters',
-  imports: [IconComponent],
+  imports: [AppTooltipDirective, IconComponent],
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './active-board-filters.component.html',

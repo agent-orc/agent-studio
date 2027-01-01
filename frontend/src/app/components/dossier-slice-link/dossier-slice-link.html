@@ -13,5 +13,5 @@
      [appGraphPreview]="preview()"
      (click)="open($event)">{{ label() }}</a>
 } @else {
-  <span class="dossier-slice" [attr.data-testid]="testId()" [attr.title]="dossier().path">{{ label() }}</span>
+  <span class="dossier-slice" [attr.data-testid]="testId()" tabindex="0" [appTooltip]="dossier().path">{{ label() }}</span>
 }

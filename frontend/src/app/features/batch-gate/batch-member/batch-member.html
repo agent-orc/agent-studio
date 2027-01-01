@@ -1,7 +1,7 @@
 @if (member(); as item) {
   <span data-testid="batch-member-badge" [attr.data-status]="item.status"
     [attr.data-reason]="item.reason ?? null" [attr.data-red]="redReason() ? 'true' : null"
-    [attr.title]="redReason() ?? item.preCheck?.reason ?? item.waitingFor ?? item.reasonDetail ?? ejection()">
+    tabindex="0" [appTooltip]="redReason() ?? item.preCheck?.reason ?? item.waitingFor ?? item.reasonDetail ?? ejection()">
     <app-status-indicator [tone]="redReason() ? 'danger' : memberTone(item.status)"
       [label]="memberLabel(item)" [compact]="true" [wrap]="true" />
   </span>
@@ -13,7 +13,7 @@
   }
 }
 @if (pushWait(); as wait) {
-  <span data-testid="task-card-integration-push-wait" role="status" [attr.title]="wait.reason">
+  <span data-testid="task-card-integration-push-wait" role="status" tabindex="0" [appTooltip]="wait.reason">
     <app-status-indicator tone="warning" [label]="'Awaiting approved origin push · ' + wait.ageMinutes.toFixed(1) + ' min'" [compact]="true" />
   </span>
 }

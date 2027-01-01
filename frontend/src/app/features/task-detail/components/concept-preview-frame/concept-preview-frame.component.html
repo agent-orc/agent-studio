@@ -3,9 +3,9 @@
      [attr.role]="maximized() ? 'dialog' : null" [attr.aria-modal]="maximized() ? 'true' : null"
      [attr.aria-label]="maximized() ? frameTitle() : null">
   <div class="frame__bar" role="toolbar" [attr.aria-label]="'Browser bar for ' + preview().title">
-    <button type="button" class="frame__tool" data-testid="concept-preview-reload" aria-label="Reload" title="Reload"
+    <button type="button" class="frame__tool" data-testid="concept-preview-reload" aria-label="Reload" appTooltip="Reload"
             (click)="reload()">↻</button>
-    <span class="frame__address" data-testid="concept-preview-address" [title]="address()">
+    <span class="frame__address" data-testid="concept-preview-address" tabindex="0" [appTooltip]="address()">
       @if (label(); as side) { <span class="frame__side">{{ side }}</span> }
       <span class="frame__address-text">{{ address() }}</span>
     </span>
@@ -13,14 +13,14 @@
                            ariaLabel="Viewport width" (valueChange)="setViewport($event)" />
     @if (hasSource()) {
       <button type="button" class="frame__tool frame__tool--text frame__tool--source" data-testid="concept-preview-source"
-              [attr.aria-pressed]="showSource()" aria-label="Show source" title="Show source"
+              [attr.aria-pressed]="showSource()" aria-label="Show source" appTooltip="Show source"
               (click)="toggleSource()">&lt;/&gt;</button>
     }
     <button type="button" class="frame__tool" data-testid="concept-preview-open-tab" aria-label="Open in a new tab"
-            title="Open in a new tab" (click)="openInTab()">↗</button>
+            appTooltip="Open in a new tab" (click)="openInTab()">↗</button>
     <button type="button" class="frame__tool" data-testid="concept-preview-maximize"
             [attr.aria-pressed]="maximized()" [attr.aria-label]="maximized() ? 'Restore (Esc)' : 'Maximize'"
-            [title]="maximized() ? 'Restore (Esc)' : 'Maximize'" (click)="maximize.emit()">{{ maximized() ? '⤡' : '⤢' }}</button>
+            [appTooltip]="maximized() ? 'Restore (Esc)' : 'Maximize'" (click)="maximize.emit()">{{ maximized() ? '⤡' : '⤢' }}</button>
   </div>
 
   <div #stage class="frame__stage" data-testid="concept-preview-stage" [style.height.px]="maximized() ? null : height()">

@@ -55,8 +55,8 @@
                     @if (session.device; as device) {
                       <span class="operators__device">
                         <span>{{ device.label }} · {{ binding(device.bindingKind) }}</span>
-                        <code class="operators__actor" [attr.title]="device.keyThumbprint" [attr.data-testid]="'access-operator-session-thumbprint-' + session.id">{{ thumb(device.keyThumbprint) }}</code>
-                        <span class="access-hint access-numeric" [attr.title]="device.confirmedAddress ? 'Confirmed in the browser at ' + device.confirmedAddress : null" [attr.data-testid]="'access-operator-session-address-' + session.id">From {{ device.requestedAddress ?? 'unknown address' }} at confirmation</span>
+                        <code class="operators__actor" tabindex="0" [appTooltip]="device.keyThumbprint" [attr.data-testid]="'access-operator-session-thumbprint-' + session.id">{{ thumb(device.keyThumbprint) }}</code>
+                        <span class="access-hint access-numeric" tabindex="0" [appTooltip]="device.confirmedAddress ? 'Confirmed in the browser at ' + device.confirmedAddress : null" [attr.data-testid]="'access-operator-session-address-' + session.id">From {{ device.requestedAddress ?? 'unknown address' }} at confirmation</span>
                       </span>
                     } @else {
                       <span class="access-hint">Unbound · Started in Settings</span>
@@ -65,7 +65,7 @@
                   <td><code class="operators__actor">{{ session.actor }}</code></td>
                   <td>{{ person(session.delegatedBy) }}</td>
                   <td class="access-numeric">{{ time(session.createdAt) }}</td>
-                  <td class="access-numeric" [attr.title]="session.renewedAt ? 'Renewed ' + time(session.renewedAt) : null">{{ session.device && session.chosenLifetimeHours === 0 ? 'Until revoked' : time(session.chosenEnd ?? session.expiresAt) }}</td>
+                  <td class="access-numeric" tabindex="0" [appTooltip]="session.renewedAt ? 'Renewed ' + time(session.renewedAt) : null">{{ session.device && session.chosenLifetimeHours === 0 ? 'Until revoked' : time(session.chosenEnd ?? session.expiresAt) }}</td>
                   <td class="access-numeric">{{ time(session.lastUsedAt) || 'Never' }}</td>
                   <td class="access-actions">
                     <button type="button" class="access-quiet" [attr.data-testid]="'access-operator-session-activity-' + session.id" (click)="showActivity(session)">Activity</button>
@@ -98,8 +98,8 @@
               @for (device of devices(agent); track device.id) {
                 <tr [attr.data-testid]="'access-operator-device-' + device.id">
                   <td>{{ device.label }}</td>
-                  <td><code class="operators__actor" [attr.title]="device.keyThumbprint">{{ thumb(device.keyThumbprint) }}</code></td>
-                  <td class="access-numeric" [attr.title]="device.lastAddress ? 'From ' + device.lastAddress : null">{{ time(device.lastConfirmedAt) }}</td>
+                  <td><code class="operators__actor" tabindex="0" [appTooltip]="device.keyThumbprint">{{ thumb(device.keyThumbprint) }}</code></td>
+                  <td class="access-numeric" tabindex="0" [appTooltip]="device.lastAddress ? 'From ' + device.lastAddress : null">{{ time(device.lastConfirmedAt) }}</td>
                   <td class="access-numeric">{{ time(device.lastUsedAt) || 'Never' }}</td>
                   <td class="access-numeric">{{ device.activeSessions }}</td>
                   <td class="access-actions">

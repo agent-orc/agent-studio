@@ -1,3 +1,4 @@
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, signal } from '@angular/core';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
@@ -36,7 +37,7 @@ import { OperatorApprovalsService, type ApprovalDecision } from '../../services/
 @Component({
   selector: 'app-access-operator-approvals',
   standalone: true,
-  imports: [ApprovalExplanationComponent, OwnerStepUpComponent, PendingButtonDirective, StatusIndicatorComponent],
+  imports: [AppTooltipDirective, ApprovalExplanationComponent, OwnerStepUpComponent, PendingButtonDirective, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './access-operator-approvals.component.html',
   styleUrl: './access-operator-approvals.component.scss',
