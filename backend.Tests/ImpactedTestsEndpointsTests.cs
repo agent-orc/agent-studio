@@ -102,6 +102,65 @@ public sealed class ImpactedTestsEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Exact_two_minute_group_returns_the_same_paths_and_totals_on_the_wire()
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        var project = Project(factory);
+        var card = SeedCard(factory, "Exact fit");
+        var files = new[] { 119.4m, 0.1m, 0.2m, 0.3m }.Select((cost, index) =>
+            new ImpactedTestFileAudit
+            {
+                Path = $"Tests/Part{index}.cs", Order = index == 0 ? 1 : 2, EstimatedSeconds = cost,
+                MatchedTypes = [new("Store", 4)],
+            }).ToArray();
+        WriteGate(card.Folder, 1, "gate-fit", Now, new TestSelectionAudit
+        {
+            ImpactedTests = new() { Files = files, TotalMatchedFiles = files.Length },
+        });
+        var payload = await Get(client, $"/api/projects/{project.Id}/impacted-tests/cards/{card.Identity}");
+        var result = payload.GetProperty("limits").EnumerateArray().Single(row => row.GetProperty("limitMinutes").GetInt32() == 2);
+        Assert.Equal(120m, result.GetProperty("runSeconds").GetDecimal());
+        Assert.Equal(4, result.GetProperty("filesRun").GetInt32());
+        Assert.Equal(DotNetReviewCut.Selected(files, 2).Order(StringComparer.Ordinal),
+            result.GetProperty("selectedPaths").EnumerateArray().Select(entry => entry.GetString()).Order(StringComparer.Ordinal));
+        var row = payload.GetProperty("audit").GetProperty("files")[0];
+        Assert.Equal(119.4m, row.GetProperty("estimatedSeconds").GetDecimal());
+        Assert.False(row.GetProperty("partOfChange").GetBoolean());
+        Assert.Equal(4, row.GetProperty("matchedTypes")[0].GetProperty("testFileCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task Incomplete_reasons_preserve_known_shadow_decisions_and_replay_only_missing_rows()
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        var project = Project(factory);
+        var card = SeedCard(factory, "Partially recorded review");
+        WriteGate(card.Folder, 1, "gate-partial", Now, new TestSelectionAudit
+        {
+            ImpactedTests = new()
+            {
+                TotalMatchedFiles = 3,
+                Files =
+                [
+                    new() { Path = "Selected.cs", Order = 1, EstimatedSeconds = 710m },
+                    new() { Path = "Deferred.cs", Order = 2, EstimatedSeconds = 1m, Selected = false },
+                    new() { Path = "Unknown.cs", Order = 3, EstimatedSeconds = 10m },
+                ],
+            },
+            Reasons = ["fast .NET review: selected Selected.cs (estimated 710.0 s)",
+                "fast .NET review: deferred Unknown.cs (estimated invalid s)"],
+        });
+
+        var result = await Get(client, $"/api/projects/{project.Id}/impacted-tests/cards/{card.Identity}");
+        var actual = result.GetProperty("limits").EnumerateArray().Single(limit => limit.GetProperty("isReviewLimit").GetBoolean());
+        Assert.Equal(["Selected.cs", "Unknown.cs"], actual.GetProperty("selectedPaths").EnumerateArray()
+            .Select(path => path.GetString()!).ToArray());
+        Assert.Equal(720m, actual.GetProperty("runSeconds").GetDecimal());
+    }
+
+    [Fact]
     public async Task Legacy_mode_recovers_path_and_seconds_from_free_text_reasons_when_impacted_tests_is_null()
     {
         await using var factory = Factory();
@@ -230,7 +289,9 @@ public sealed class ImpactedTestsEndpointsTests : IDisposable
         var payload = await Get(client, $"/api/projects/{project.Id}/impacted-tests/cards/{card.Identity}");
 
         var redTests = payload.GetProperty("redTests").EnumerateArray().ToArray();
-        Assert.Equal(3, redTests.Length);
+        Assert.Equal(2, redTests.Length);
+        Assert.Equal(2, redTests.Select(row => row.GetProperty("incidentId").GetString()).Distinct().Count());
+        Assert.DoesNotContain(redTests, row => row.GetProperty("testName").GetString() == "Demo.CheapTests.Other_card");
         var cheap = Assert.Single(redTests, row => row.GetProperty("testName").GetString() == "Demo.CheapTests.Case_fails");
         Assert.Equal("backend.Tests/CheapTests.cs", cheap.GetProperty("matchedFilePath").GetString());
         Assert.True(cheap.GetProperty("limits").EnumerateArray().All(row => row.GetProperty("found").GetBoolean()));
@@ -238,20 +299,89 @@ public sealed class ImpactedTestsEndpointsTests : IDisposable
         var expensiveLimits = expensive.GetProperty("limits").EnumerateArray()
             .ToDictionary(row => row.GetProperty("limitMinutes").GetInt32(), row => row.GetProperty("found").GetBoolean());
         Assert.Equal((false, true), (expensiveLimits[10], expensiveLimits[20]));
-        var otherCard = Assert.Single(redTests, row => row.GetProperty("testName").GetString() == "Demo.CheapTests.Other_card");
-        Assert.Equal("backend.Tests/OtherCheapTests.cs", otherCard.GetProperty("matchedFilePath").GetString());
-        Assert.True(otherCard.GetProperty("limits").EnumerateArray().All(row => row.GetProperty("found").GetBoolean()));
-
+        Assert.Equal(3, payload.GetProperty("earlierRedMatched").GetInt32());
         var limits = payload.GetProperty("limits").EnumerateArray()
             .ToDictionary(row => row.GetProperty("limitMinutes").GetInt32(), row => row.GetProperty("earlierRedCaught").GetInt32());
         Assert.Equal((2, 3), (limits[10], limits[20]));
+
+        var clean = SeedCard(factory, "No faults on this card");
+        WriteGate(clean.Folder, 1, "gate-22", Now, new TestSelectionAudit
+        {
+            ImpactedTests = new() { TotalMatchedFiles = 1, Files =
+                [new() { Path = "CleanTests.cs", Order = 1, Classes = ["Demo.CheapTests"] }] },
+        });
+        var cleanPayload = await Get(client, $"/api/projects/{project.Id}/impacted-tests/cards/{clean.Identity}");
+        Assert.Empty(cleanPayload.GetProperty("redTests").EnumerateArray());
+        Assert.Equal(3, cleanPayload.GetProperty("earlierRedMatched").GetInt32());
+        Assert.Equal(2, cleanPayload.GetProperty("limits").EnumerateArray().Single(row =>
+            row.GetProperty("isReviewLimit").GetBoolean()).GetProperty("earlierRedCaught").GetInt32());
 
         static PostMergeIncident Fault(string test, string card, string run, DateTimeOffset red)
             => new("fp-" + run, "repair", "FixForward", red, null, "merge", [test], [], OriginalTaskId: card)
             {
                 TestId = test,
-                MissedFault = new(PostMergeMissedFaultReasons.NotSelected, test, card, "review", null, run, "merge", red),
+                MissedFault = new(PostMergeMissedFaultReasons.NotSelected, test, card, run == "run-4" ? "gate-21" : "gate-20", null, run, "merge", red),
             };
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Shadow_selection_keeps_over_budget_files_and_small_deferrals_as_recorded(bool structured)
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        var project = Project(factory);
+        var card = SeedCard(factory, "Shadow decisions");
+        WriteGate(card.Folder, 1, "gate-shadow", Now, new TestSelectionAudit
+        {
+            ImpactedTests = structured ? new()
+            {
+                TotalMatchedFiles = 2,
+                Files = [new() { Path = "A.cs", Order = 1, EstimatedSeconds = 701m },
+                    new() { Path = "B.cs", Order = 2, EstimatedSeconds = 1m }],
+            } : null,
+            Reasons =
+            [
+                "fast .NET review: time budget selected 1 optional files (estimated 701.0 s), 1 deferred to the post-merge routine suite (estimated 1.0 s), limit 600 s.",
+                "fast .NET review: selected A.cs (estimated 701.0 s)",
+                "fast .NET review: deferred B.cs (estimated 1.0 s)",
+            ],
+        });
+        var payload = await Get(client, $"/api/projects/{project.Id}/impacted-tests/cards/{card.Identity}");
+        var actual = payload.GetProperty("limits").EnumerateArray().Single(row => row.GetProperty("isReviewLimit").GetBoolean());
+        Assert.Equal(701m, actual.GetProperty("runSeconds").GetDecimal());
+        Assert.Equal("A.cs", Assert.Single(actual.GetProperty("selectedPaths").EnumerateArray()).GetString());
+    }
+
+    [Fact]
+    public async Task Capped_audit_prioritises_selected_files_and_keeps_real_totals()
+    {
+        var optional = Enumerable.Range(1, 502).Select(i =>
+            new DotNetReviewFile("Tests", $"{i}.cs", [$"T{i}"], [], i == 1 ? 800000 : 1000)
+            { Order = i }).ToArray();
+        var budget = new DotNetReviewBudget(optional[1..], optional[..1]) { Ranked = optional };
+        DotNetFastReviewCandidates projectFiles = new("Tests", [], new Dictionary<string, string[]>(), [],
+            new Dictionary<string, string[]>(), optional, new Dictionary<string, int>());
+        var audit = PerCardVerifyPlanner.BuildImpactedTestsAudit([projectFiles], budget,
+            budget.Selected.SelectMany(file => file.Classes.Select(name => (file.Project, name))).ToHashSet(), [])!;
+        Assert.Equal(500, audit.Files.Count);
+        Assert.DoesNotContain(audit.Files, file => file.Path == "1.cs");
+        Assert.Equal(502, audit.TotalMatchedFiles);
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        var project = Project(factory);
+        var card = SeedCard(factory, "Large review");
+        WriteGate(card.Folder, 1, "gate-cap", Now, new TestSelectionAudit { ImpactedTests = audit });
+        var payload = await Get(client, $"/api/projects/{project.Id}/impacted-tests/cards/{card.Identity}");
+        var limits = payload.GetProperty("limits").EnumerateArray().ToDictionary(row => row.GetProperty("limitMinutes").GetInt32());
+        Assert.Equal(501, limits[10].GetProperty("filesRun").GetInt32());
+        Assert.Equal(1, limits[10].GetProperty("filesWaiting").GetInt32());
+        Assert.Equal(501m, limits[10].GetProperty("runSeconds").GetDecimal());
+        Assert.Equal(1301m, limits[10].GetProperty("totalSeconds").GetDecimal());
+        Assert.Equal(500, limits[2].GetProperty("filesMatched").GetInt32());
+        Assert.Equal(500m, limits[2].GetProperty("totalSeconds").GetDecimal());
+        Assert.Equal(120, limits[2].GetProperty("selectedPaths").GetArrayLength());
     }
 
     [Fact]
@@ -288,7 +418,7 @@ public sealed class ImpactedTestsEndpointsTests : IDisposable
     }
 
     [Fact]
-    public void LegacyAudit_groups_every_selected_row_and_every_deferred_row_so_the_review_limit_replays_exactly()
+    public void LegacyAudit_keeps_decisions_without_inventing_a_rank()
     {
         var audit = new TestSelectionAudit
         {
@@ -301,17 +431,15 @@ public sealed class ImpactedTestsEndpointsTests : IDisposable
             ],
         };
 
-        var result = ImpactedTestsEndpoints.LegacyAudit(audit);
+        var result = ImpactedTestsPolicy.LegacyAudit(audit);
 
         Assert.NotNull(result);
         Assert.Equal(3, result!.TotalMatchedFiles);
         Assert.Equal(900.0m, result.TotalSeconds);
         var byPath = result.Files.ToDictionary(file => file.Path, StringComparer.Ordinal);
-        Assert.Equal(1, byPath["backend.Tests/CheapTests.cs"].Order);
-        Assert.Equal(2, byPath["backend.Tests/BigTests.Part1.cs"].Order);
-        Assert.Equal(2, byPath["backend.Tests/BigTests.Part2.cs"].Order);
-        var selected = AgentStudio.Gates.DotNetReviewCut.Selected(result.Files, limitMinutes: 10);
-        Assert.Equal(["backend.Tests/CheapTests.cs"], selected.Order(StringComparer.Ordinal));
+        Assert.True(byPath["backend.Tests/CheapTests.cs"].Selected);
+        Assert.False(byPath["backend.Tests/BigTests.Part1.cs"].Selected);
+        Assert.False(byPath["backend.Tests/BigTests.Part2.cs"].Selected);
     }
 
     [Fact]
@@ -322,7 +450,7 @@ public sealed class ImpactedTestsEndpointsTests : IDisposable
             Reasons = ["fast .NET review: time budget selected 0 optional files (estimated 0.0 s), 0 deferred to the post-merge routine suite (estimated 0.0 s), limit 600 s."],
         };
 
-        Assert.Null(ImpactedTestsEndpoints.LegacyAudit(audit));
+        Assert.Null(ImpactedTestsPolicy.LegacyAudit(audit));
     }
 
     [Fact]
@@ -346,8 +474,11 @@ public sealed class ImpactedTestsEndpointsTests : IDisposable
 
         // One cold call to page in the JIT and the file, then measure a warm one.
         await Get(client, $"/api/projects/{project.Id}/impacted-tests/cards/{card.Identity}");
+        await Get(client, $"/api/projects/{project.Id}/impacted-tests/cards");
         var watch = Stopwatch.StartNew();
         var payload = await Get(client, $"/api/projects/{project.Id}/impacted-tests/cards/{card.Identity}");
+        var list = await Get(client, $"/api/projects/{project.Id}/impacted-tests/cards");
+        Assert.Single(list.GetProperty("cards").EnumerateArray());
         watch.Stop();
 
         Assert.Equal(500, payload.GetProperty("audit").GetProperty("files").GetArrayLength());

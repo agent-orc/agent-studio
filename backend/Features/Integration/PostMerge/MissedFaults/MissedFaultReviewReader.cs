@@ -33,6 +33,10 @@ internal static class MissedFaultReviewReader
         return (review.Id, newest.At, review.Audit);
     }
 
+    internal static MissedFaultReview? Recorded(TaskInfo card, AttemptAuthorityService attempts, string reviewId)
+        => Candidates(card, attempts).Select(candidate => candidate.Read())
+            .FirstOrDefault(review => review.Id == reviewId);
+
     private static IEnumerable<(DateTimeOffset At, Func<MissedFaultReview> Read)> Candidates(
         TaskInfo card, AttemptAuthorityService? attempts)
     {

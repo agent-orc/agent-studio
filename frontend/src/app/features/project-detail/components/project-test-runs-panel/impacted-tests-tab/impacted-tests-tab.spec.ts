@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { selectedPaths, type ImpactedTestsCardAudit, type ImpactedTestsCardList } from './impacted-tests.model';
+import { type ImpactedTestsCardAudit, type ImpactedTestsCardList } from './impacted-tests.model';
 import { ImpactedTestsTabComponent } from './impacted-tests-tab';
 
 const cardList: ImpactedTestsCardList = {
@@ -12,21 +12,21 @@ const structuredAudit: ImpactedTestsCardAudit = {
   cardKey: 'AGT-1', title: 'Add foo', mode: 'structured',
   audit: {
     files: [
-      { path: 'backend.Tests/FooTests.cs', project: 'backend.Tests', order: 0, partOfChange: true,
+      { path: 'backend.Tests/FooTests.cs', project: 'backend.Tests', order: 0, partOfChange: true, changedSource: true, selected: true,
         estimatedSeconds: 1, cases: 1, matchedTypes: [], classes: ['FooTests'] },
-      { path: 'backend.Tests/BarTests.cs', project: 'backend.Tests', order: 1, partOfChange: false,
+      { path: 'backend.Tests/BarTests.cs', project: 'backend.Tests', order: 1, partOfChange: false, selected: true,
         estimatedSeconds: 150, cases: 5, matchedTypes: [{ type: 'Bar', testFileCount: 1 }], classes: ['BarTests'] },
     ],
     totalMatchedFiles: 2, totalSeconds: 151, timeLimitMinutes: 10,
   },
   limits: [
-    { limitMinutes: 2, isReviewLimit: false, filesRun: 1, filesMatched: 2, filesWaiting: 1, runSeconds: 1, totalSeconds: 151, earlierRedCaught: 0 },
-    { limitMinutes: 5, isReviewLimit: false, filesRun: 2, filesMatched: 2, filesWaiting: 0, runSeconds: 151, totalSeconds: 151, earlierRedCaught: 1 },
-    { limitMinutes: 10, isReviewLimit: true, filesRun: 2, filesMatched: 2, filesWaiting: 0, runSeconds: 151, totalSeconds: 151, earlierRedCaught: 1 },
-    { limitMinutes: 20, isReviewLimit: false, filesRun: 2, filesMatched: 2, filesWaiting: 0, runSeconds: 151, totalSeconds: 151, earlierRedCaught: 1 },
+    { limitMinutes: 2, isReviewLimit: false, selectedPaths: ['backend.Tests/FooTests.cs'], filesRun: 1, filesMatched: 2, filesWaiting: 1, runSeconds: 1, totalSeconds: 151, earlierRedCaught: 0 },
+    { limitMinutes: 5, isReviewLimit: false, selectedPaths: ['backend.Tests/FooTests.cs', 'backend.Tests/BarTests.cs'], filesRun: 2, filesMatched: 2, filesWaiting: 0, runSeconds: 151, totalSeconds: 151, earlierRedCaught: 1 },
+    { limitMinutes: 10, isReviewLimit: true, selectedPaths: ['backend.Tests/FooTests.cs', 'backend.Tests/BarTests.cs'], filesRun: 2, filesMatched: 2, filesWaiting: 0, runSeconds: 151, totalSeconds: 151, earlierRedCaught: 1 },
+    { limitMinutes: 20, isReviewLimit: false, selectedPaths: ['backend.Tests/FooTests.cs', 'backend.Tests/BarTests.cs'], filesRun: 2, filesMatched: 2, filesWaiting: 0, runSeconds: 151, totalSeconds: 151, earlierRedCaught: 1 },
   ],
-  redTests: [{
-    testName: 'BarTests.DoesThing', matchedFilePath: 'backend.Tests/BarTests.cs', matchedFileOrder: 1, matchedFileEstimatedSeconds: 150,
+  earlierRedMatched: 3, redTests: [{
+    incidentId: 'incident-bar', testName: 'BarTests.DoesThing', matchedFilePath: 'backend.Tests/BarTests.cs', matchedFileOrder: 1, matchedFileEstimatedSeconds: 150,
     limits: [{ limitMinutes: 2, found: false }, { limitMinutes: 5, found: true }, { limitMinutes: 10, found: true }, { limitMinutes: 20, found: true }],
   }],
 };
@@ -34,20 +34,20 @@ const structuredAudit: ImpactedTestsCardAudit = {
 const legacyAudit: ImpactedTestsCardAudit = {
   cardKey: 'AGT-2', title: 'Legacy change', mode: 'legacy',
   audit: {
-    files: [{ path: 'backend.Tests/OldTests.cs', project: 'backend.Tests', order: 1, partOfChange: false,
+    files: [{ path: 'backend.Tests/OldTests.cs', project: 'backend.Tests', order: 1, partOfChange: false, selected: true,
       estimatedSeconds: 3, cases: 0, matchedTypes: [], classes: [] }],
     totalMatchedFiles: 1, totalSeconds: 3, timeLimitMinutes: 10,
   },
   limits: [
-    { limitMinutes: 2, isReviewLimit: false, filesRun: 1, filesMatched: 1, filesWaiting: 0, runSeconds: 3, totalSeconds: 3, earlierRedCaught: 0 },
-    { limitMinutes: 5, isReviewLimit: false, filesRun: 1, filesMatched: 1, filesWaiting: 0, runSeconds: 3, totalSeconds: 3, earlierRedCaught: 0 },
-    { limitMinutes: 10, isReviewLimit: true, filesRun: 1, filesMatched: 1, filesWaiting: 0, runSeconds: 3, totalSeconds: 3, earlierRedCaught: 0 },
-    { limitMinutes: 20, isReviewLimit: false, filesRun: 1, filesMatched: 1, filesWaiting: 0, runSeconds: 3, totalSeconds: 3, earlierRedCaught: 0 },
+    { limitMinutes: 2, isReviewLimit: false, selectedPaths: ['backend.Tests/OldTests.cs'], filesRun: 1, filesMatched: 1, filesWaiting: 0, runSeconds: 3, totalSeconds: 3, earlierRedCaught: 0 },
+    { limitMinutes: 5, isReviewLimit: false, selectedPaths: ['backend.Tests/OldTests.cs'], filesRun: 1, filesMatched: 1, filesWaiting: 0, runSeconds: 3, totalSeconds: 3, earlierRedCaught: 0 },
+    { limitMinutes: 10, isReviewLimit: true, selectedPaths: ['backend.Tests/OldTests.cs'], filesRun: 1, filesMatched: 1, filesWaiting: 0, runSeconds: 3, totalSeconds: 3, earlierRedCaught: 0 },
+    { limitMinutes: 20, isReviewLimit: false, selectedPaths: ['backend.Tests/OldTests.cs'], filesRun: 1, filesMatched: 1, filesWaiting: 0, runSeconds: 3, totalSeconds: 3, earlierRedCaught: 0 },
   ],
-  redTests: [],
+  earlierRedMatched: 0, redTests: [],
 };
 
-const noMatchAudit: ImpactedTestsCardAudit = { cardKey: 'AGT-3', title: 'No match change', mode: 'noMatch', audit: null, limits: [], redTests: [] };
+const noMatchAudit: ImpactedTestsCardAudit = { cardKey: 'AGT-3', title: 'No match change', mode: 'noMatch', audit: null, limits: [], earlierRedMatched: 0, redTests: [] };
 
 async function setUp(card: string | null) {
   TestBed.configureTestingModule({
@@ -59,10 +59,10 @@ async function setUp(card: string | null) {
   fixture.componentRef.setInput('selectedCard', card);
   fixture.detectChanges();
   const http = TestBed.inject(HttpTestingController);
-  http.expectOne(req => req.url === '/api/projects/demo/impacted-tests/cards').flush(card === null ? cardList : { cards: [] });
-  // A selected card also leaves the audit request outstanding: awaiting stability here, before
-  // the caller flushes it via flushAudit, would hang forever waiting on that unflushed request.
+
+  // The detail request stays open until flushAudit supplies its response.
   if (card === null) {
+    http.expectOne(req => req.url === '/api/projects/demo/impacted-tests/cards').flush(cardList);
     await fixture.whenStable();
     fixture.detectChanges();
   }
@@ -81,12 +81,98 @@ function byText(host: HTMLElement, selector: string, text: string): HTMLElement 
 }
 
 describe('ImpactedTestsTabComponent', () => {
-  it('replays the review\'s own cut the same way the backend does for a deferred and a fitting limit', () => {
-    const files = structuredAudit.audit!.files;
-    expect(selectedPaths(files, 2).size).toBe(1);
-    expect(selectedPaths(files, 2).has('backend.Tests/FooTests.cs')).toBe(true);
-    expect(selectedPaths(files, 5).size).toBe(2);
-    expect(selectedPaths(files, 5).has('backend.Tests/BarTests.cs')).toBe(true);
+  it('loads the list only for the picker and keeps the selected key when a read fails', async () => {
+    const { fixture, http, host } = await setUp('AGT-1');
+    const url = '/api/projects/demo/impacted-tests/cards/AGT-1';
+    http.expectNone(req => req.url.endsWith('/cards'));
+    http.expectOne(url).flush({}, { status: 404, statusText: 'Missing review' });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(host.textContent).toContain('AGT-1');
+    expect(host.querySelector('[role="alert"]')).toBeTruthy();
+    byText(host, 'button', 'Try again')!.click();
+    fixture.detectChanges();
+    await flushAudit(fixture, http, 'AGT-1', structuredAudit);
+    expect(host.textContent).toContain('2 of 2');
+    http.verify();
+  });
+
+  it('keeps the identity of two incidents for the same test across a reordered snapshot', async () => {
+    const { fixture, http, host } = await setUp('AGT-1');
+    const first = structuredAudit.redTests[0];
+    const second = { ...first, incidentId: 'incident-repeat' };
+    await flushAudit(fixture, http, 'AGT-1', { ...structuredAudit, redTests: [first, second] });
+    const panel = host.querySelector('[data-testid="impacted-tests-history"]')!;
+    const original = panel.querySelectorAll('strong');
+    expect(original.length).toBe(2);
+
+    fixture.componentInstance.audit.set({ ...structuredAudit, redTests: [second, first] });
+    fixture.detectChanges();
+
+    expect(panel.querySelectorAll('strong')[0]).toBe(original[1]);
+    expect(panel.querySelectorAll('strong')[1]).toBe(original[0]);
+    http.verify();
+  });
+
+  it('uses the same server decisions for rows and totals, including shadow overrides', async () => {
+    const { fixture, http, host } = await setUp('AGT-1');
+    const shadow = { ...structuredAudit, limits: structuredAudit.limits.map(limit =>
+      limit.isReviewLimit ? { ...limit, selectedPaths: ['backend.Tests/FooTests.cs'], filesRun: 1,
+        filesWaiting: 1, runSeconds: 1 } : limit) };
+    await flushAudit(fixture, http, 'AGT-1', shadow);
+    expect(host.textContent).toContain('1 of 2');
+    expect(host.textContent).toContain('Waits');
+    expect(host.textContent).toContain('The review misses the fault');
+    expect(host.textContent).toContain('Was red');
+    expect(host.textContent).toContain('Uses Bar (1 test file)');
+  });
+
+  it('uses the project history in all mode even when this card has no fault panel', async () => {
+    const { fixture, http, host } = await setUp('AGT-1');
+    const clean = { ...structuredAudit, earlierRedMatched: 7, redTests: [] };
+    await flushAudit(fixture, http, 'AGT-1', clean);
+    byText(host, 'button', 'All that match')!.click();
+    fixture.detectChanges();
+    expect(host.textContent).toContain('7 of 7');
+    expect(host.textContent).not.toContain('Tests that later turned red on this change');
+    expect(host.textContent).not.toContain('Tests that later turned red');
+    expect(host.textContent).toContain('60 days');
+  });
+
+  it('distinguishes capped totals from listed calculations', async () => {
+    const { fixture, http, host } = await setUp('AGT-1');
+    const capped = { ...structuredAudit, audit: { ...structuredAudit.audit!, totalMatchedFiles: 503 } };
+    await flushAudit(fixture, http, 'AGT-1', capped);
+    expect(host.textContent).toContain('501 files are not listed');
+    byText(host, 'button', 'All that match')!.click();
+    fixture.detectChanges();
+    expect(host.textContent).toContain('2 of 2');
+    expect(host.textContent).toContain('only the listed files');
+  });
+
+  it('shows recorded decisions without assuming the closest-first order for legacy rows', async () => {
+    const { fixture, http, host } = await setUp('AGT-2');
+    const record = { ...legacyAudit, audit: { ...legacyAudit.audit!, files: [
+      { ...legacyAudit.audit!.files[0], estimatedSeconds: 700 },
+    ] } };
+    await flushAudit(fixture, http, 'AGT-2', record);
+    expect(host.textContent).toContain('Studio did not store');
+    expect(host.textContent).not.toContain('Waits');
+    expect(host.textContent).not.toContain('closest first');
+    expect(host.querySelector('input[type="range"]')).toBeNull();
+  });
+
+  it('uses the entire recorded totals while displaying the chosen rows first', async () => {
+    const { fixture, http, host } = await setUp('AGT-1');
+    const capped = { ...structuredAudit, audit: { ...structuredAudit.audit!, totalMatchedFiles: 503 },
+      limits: structuredAudit.limits.map(limit => limit.isReviewLimit ? {
+        ...limit, filesMatched: 503, filesRun: 501, filesWaiting: 2, runSeconds: 640, totalSeconds: 960,
+      } : limit) };
+    await flushAudit(fixture, http, 'AGT-1', capped);
+    expect(host.textContent).toContain('501 of 503');
+    expect(host.textContent).toContain('10 min 40 s of 16 min 0 s');
+    expect(host.textContent).toContain('501 files are not listed');
+    expect(host.textContent).toContain('include all 503 files');
   });
 
   it('lists matching cards and emits the chosen key', async () => {
@@ -135,14 +221,16 @@ describe('ImpactedTestsTabComponent', () => {
 
     expect(host.textContent).toContain('2 of 2');
     expect(host.textContent).toContain('The review finds the fault');
+    expect(host.textContent).toContain('3 of 3');
+    expect(host.textContent).toContain('Calculation');
     http.verify();
   });
 
-  it('shows the pre-AGT-5785 note and the legacy fallback text for an older review', async () => {
+  it('shows the missing reasons note and the legacy fallback text for an older review', async () => {
     const { fixture, http, host } = await setUp('AGT-2');
     await flushAudit(fixture, http, 'AGT-2', legacyAudit);
 
-    expect(host.textContent).toContain('pre-AGT-5785 review');
+    expect(host.textContent).toContain('Studio did not store');
     expect(host.textContent).toContain('From an older review');
     http.verify();
   });
@@ -151,7 +239,7 @@ describe('ImpactedTestsTabComponent', () => {
     const { fixture, http, host } = await setUp('AGT-3');
     await flushAudit(fixture, http, 'AGT-3', noMatchAudit);
 
-    expect(host.textContent).toContain('This change matched no test file');
+    expect(host.textContent).toContain('No matching test files recorded');
     expect(host.querySelector('.studio-metric-grid')).toBeNull();
     http.verify();
   });

@@ -192,6 +192,12 @@ public sealed class DotNetReferenceSelectionTests : IDisposable
         Assert.Equal(1, specific.Cases);
         Assert.Contains(specific.MatchedTypes, type => type.Type == "RareType" && type.TestFileCount == 1);
         Assert.Equal(10, audit.TimeLimitMinutes);
+        Assert.Equal(580.2m, audit.SelectedSeconds);
+        Assert.Equal(30, audit.SelectedFiles);
+        Assert.Equal(0.2m, specific.EstimatedSeconds);
+        Assert.Equal(40m, audit.Files.Single(file => file.Path.EndsWith("Caller00.cs", StringComparison.Ordinal)).EstimatedSeconds);
+        Assert.Equal(plan.Audit.SelectedTestClasses.Order(StringComparer.Ordinal),
+            audit.Files.Where(file => file.Selected == true).SelectMany(file => file.Classes).Order(StringComparer.Ordinal));
 
         var declared = BackendVerifyPlan();
         var reasons = new List<string>();
@@ -231,37 +237,28 @@ public sealed class DotNetReferenceSelectionTests : IDisposable
         Assert.NotNull(audit);
         var row = Assert.Single(audit!.Files);
         Assert.True(row.PartOfChange);
+        Assert.True(row.ChangedSource);
+        Assert.True(row.Selected);
         Assert.Equal(path, row.Path);
         Assert.Equal(1, audit.TotalMatchedFiles);
     }
 
     [Fact]
-    public void CapByGroup_never_splits_a_partial_class_group_across_the_cut()
+    public void Partial_class_at_cap_stays_together_and_keeps_its_decision()
     {
-        ImpactedTestFileAudit Row(string path, int order) => new() { Path = path, Order = order, EstimatedSeconds = 1m };
-        var ranked = new[]
-        {
-            Row("A.cs", 1),
-            Row("B1.cs", 2), Row("B2.cs", 2), Row("B3.cs", 2),
-            Row("C.cs", 3),
-        };
-
-        // Order 1 (one row) fits the 3-slot budget; order 2's whole group (three rows) would
-        // overshoot it, so the cut keeps the whole group together instead of splitting it at
-        // B2 — a split would misreport the group's combined cost when the cap audit is replayed.
-        var capped = PerCardVerifyPlanner.CapByGroup(ranked, slots: 3);
-
-        Assert.Equal(["A.cs", "B1.cs", "B2.cs", "B3.cs"], capped.Select(file => file.Path));
-    }
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(-1)]
-    public void CapByGroup_keeps_nothing_when_there_is_no_slot_left(int slots)
-    {
-        var ranked = new[] { new ImpactedTestFileAudit { Path = "A.cs", Order = 1, EstimatedSeconds = 1m } };
-
-        Assert.Empty(PerCardVerifyPlanner.CapByGroup(ranked, slots));
+        var parts = Enumerable.Range(1, 2).Select(i =>
+            new DotNetReviewFile("Tests", $"Partial{i}.cs", ["Partial"], [], 400000) { Order = 1 }).ToArray();
+        var mandatory = Enumerable.Range(1, 499).Select(i =>
+            new DotNetReviewFile("Tests", $"Mandatory{i}.cs", [$"T{i}"], [], 200)).ToArray();
+        DotNetFastReviewCandidates project = new("Tests", [], new Dictionary<string, string[]>(), [],
+            new Dictionary<string, string[]>(), parts, new Dictionary<string, int>()) { MandatoryFiles = mandatory };
+        var budget = DotNetReviewBudget.Select([project]);
+        var planned = mandatory.Select(file => (file.Project, file.Classes.Single())).ToHashSet();
+        var audit = PerCardVerifyPlanner.BuildImpactedTestsAudit([project], budget, planned, [])!;
+        Assert.Equal(499, audit.Files.Count);
+        Assert.Equal(501, audit.TotalMatchedFiles);
+        Assert.Equal(499, audit.SelectedFiles);
+        Assert.All(audit.Files, file => Assert.True(file.Selected));
     }
 
     [Theory]

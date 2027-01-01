@@ -12,12 +12,8 @@ public sealed record ImpactedTestTypeMatch(string Type, int TestFileCount);
 /// AGT-5785: one .NET test file the review's closest-first selection
 /// considered. <see cref="Order"/> is the 1-based closest-first rank shared
 /// by every file a partial class splits across (0 for a file that is part of
-/// the change itself and always runs, outside the time budget). Deferred vs.
-/// selected is a calculation, not a stored flag: replay every row of a
-/// selection sharing the same <see cref="Order"/>, in ascending order, against
-/// a time limit; a review and a reader of its stored audit must use the one
-/// shared function (<c>AgentStudio.Gates.DotNetReviewCut.Selected</c>) so
-/// they cannot disagree.
+/// the change itself and always runs, outside the time budget). The recorded
+/// decision wins at the review limit. Other limits use DotNetReviewCut.Selected.
 /// </summary>
 public sealed record ImpactedTestFileAudit
 {
@@ -26,7 +22,11 @@ public sealed record ImpactedTestFileAudit
     public int Order { get; init; }
     /// <summary>The file itself is part of the change (or a naming/process convention); it always runs.</summary>
     public bool PartOfChange { get; init; }
+    /// <summary>Whether the source itself changed. Older mandatory rows include conventions.</summary>
+    public bool? ChangedSource { get; init; }
     public decimal EstimatedSeconds { get; init; }
+    /// <summary>Actual recorded decision, absent on earlier structured audits.</summary>
+    public bool? Selected { get; init; }
     public int Cases { get; init; }
     public IReadOnlyList<ImpactedTestTypeMatch> MatchedTypes { get; init; } = [];
     /// <summary>Test classes this file declares, so a later red test can be matched back to its row.</summary>
@@ -36,7 +36,7 @@ public sealed record ImpactedTestFileAudit
 /// <summary>
 /// AGT-5785: the structured closest-first file list behind a review's "fast
 /// .NET review" selection. <see cref="Files"/> is capped at
-/// <see cref="FileCap"/> entries, ordered with every
+/// <see cref="FileCap"/> entries. Selected files have priority for storage. Rows appear with every
 /// <see cref="ImpactedTestFileAudit.PartOfChange"/> file first (by path),
 /// then every other matching file by <see cref="ImpactedTestFileAudit.Order"/>;
 /// <see cref="TotalMatchedFiles"/> states the true total even when the list
@@ -55,5 +55,8 @@ public sealed record ImpactedTestSelectionAudit
     /// written before this field existed; a reader falls back to summing <see cref="Files"/>.
     /// </summary>
     public decimal TotalSeconds { get; init; }
+    /// <summary>Recorded totals before the file cap, including mandatory files.</summary>
+    public int? SelectedFiles { get; init; }
+    public decimal? SelectedSeconds { get; init; }
     public int TimeLimitMinutes { get; init; } = DefaultTimeLimitMinutes;
 }

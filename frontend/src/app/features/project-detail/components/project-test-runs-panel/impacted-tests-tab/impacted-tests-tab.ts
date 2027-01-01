@@ -10,13 +10,13 @@ import { DataGridComponent, GridCellDirective, type GridColumn } from '../../../
 import { IconComponent } from '../../../../../components/icon/icon.component';
 import { duration } from '../full-checks';
 import {
-  IMPACTED_TESTS_SLIDER_STEPS, describeMatch, nearestSliderStep, selectedPaths,
+  IMPACTED_TESTS_SLIDER_STEPS, describeMatch,
   type ImpactedTestFileAudit, type ImpactedTestsCardAudit, type ImpactedTestsCardList,
   type ImpactedTestsCardSummary, type ImpactedTestsLimitOutcome, type ImpactedTestsRedTest,
 } from './impacted-tests.model';
 
 type HowChosen = 'limited' | 'all';
-type TableRow = ImpactedTestFileAudit & { runs: boolean };
+type TableRow = ImpactedTestFileAudit & { runs: boolean; wasRed: boolean };
 type RedTestRow = ImpactedTestsRedTest & { found: boolean };
 
 const VISIBLE_ROW_CAP = 20;
@@ -45,7 +45,7 @@ export class ImpactedTestsTabComponent {
 
   readonly cardSearch = signal('');
   readonly pickerOpen = signal(false);
-  readonly cardList = httpResource<ImpactedTestsCardList>(() => ({
+  readonly cardList = httpResource<ImpactedTestsCardList>(() => this.selectedCard() ? undefined : ({
     url: this.root() + '/cards', params: { search: this.cardSearch().trim() },
   }));
 
@@ -59,85 +59,79 @@ export class ImpactedTestsTabComponent {
   ];
 
   private readonly pickedLimit = signal<number | null>(null);
-  readonly sliderSteps = IMPACTED_TESTS_SLIDER_STEPS;
   readonly reviewLimit = computed(() => this.audit.value()?.audit?.timeLimitMinutes ?? IMPACTED_TESTS_SLIDER_STEPS[2]);
-  readonly limitMinutes = computed(() => this.pickedLimit() ?? nearestSliderStep(this.reviewLimit()));
-  readonly limitIndex = computed(() => Math.max(0, this.sliderSteps.indexOf(this.limitMinutes() as never)));
-  readonly isReviewLimit = computed(() => this.limitMinutes() === nearestSliderStep(this.reviewLimit()));
+  readonly sliderSteps = computed(() =>
+    [...new Set<number>([...IMPACTED_TESTS_SLIDER_STEPS, this.reviewLimit()])].sort((a, b) => a - b));
+  readonly limitMinutes = computed(() => this.pickedLimit() ?? this.reviewLimit());
+  readonly limitIndex = computed(() => Math.max(0, this.sliderSteps().indexOf(this.limitMinutes())));
+  readonly isReviewLimit = computed(() => this.limitMinutes() === this.reviewLimit());
 
   readonly showAll = signal(false);
 
   readonly explainerOpen = signal(false);
 
-  private readonly legacy = computed(() => this.audit.value()?.mode === 'legacy');
+  readonly legacy = computed(() => this.audit.value()?.mode === 'legacy');
 
-  private readonly unlimitedOutcome = computed<ImpactedTestsLimitOutcome | null>(() => {
+  readonly replayed = computed(() => !this.legacy() && this.audit.value()?.audit?.files.some(file => file.selected == null));
+
+  readonly omitted = computed(() => {
+    const audit = this.audit.value()?.audit;
+    return audit ? audit.totalMatchedFiles - audit.files.length : 0;
+  });
+
+  readonly outcome = computed<ImpactedTestsLimitOutcome | null>(() => {
     const data = this.audit.value();
     if (!data?.audit) return null;
-    // Zero on an audit written before this field existed: fall back to summing the (possibly
-    // capped) file list rather than show a total of zero seconds, mirroring the endpoint's own
-    // fallback for the same stored record.
-    const totalSeconds = data.audit.totalSeconds
-      || data.audit.files.reduce((sum, file) => sum + file.estimatedSeconds, 0);
+    if (this.mode() === 'limited') {
+      return data.limits.find(limit => limit.limitMinutes === this.limitMinutes()) ?? null;
+    }
+    const files = data.audit.files;
+    const totalSeconds = files.reduce((sum, file) => sum + file.estimatedSeconds, 0);
     return {
-      limitMinutes: 0, isReviewLimit: false, filesRun: data.audit.totalMatchedFiles,
-      filesMatched: data.audit.totalMatchedFiles, filesWaiting: 0, runSeconds: totalSeconds, totalSeconds,
-      earlierRedCaught: data.redTests.filter(test => test.matchedFilePath != null).length,
+      limitMinutes: 0, isReviewLimit: false, filesRun: files.length, filesMatched: files.length,
+      filesWaiting: 0, runSeconds: totalSeconds, totalSeconds,
+      earlierRedCaught: data.earlierRedMatched, selectedPaths: files.map(file => file.path),
     };
   });
 
-  private readonly limitedOutcome = computed<ImpactedTestsLimitOutcome | null>(() => {
-    const data = this.audit.value();
-    const minutes = this.limitMinutes();
-    return data?.limits.find(limit => limit.limitMinutes === minutes) ?? null;
-  });
-
-  readonly outcome = computed(() => this.mode() === 'all' ? this.unlimitedOutcome() : this.limitedOutcome());
-
-  private readonly runSet = computed(() => {
-    const data = this.audit.value();
-    if (!data?.audit || this.mode() === 'all') return null;
-    return selectedPaths(data.audit.files, this.limitMinutes());
-  });
+  private readonly selectedPaths = computed(() => new Set(this.outcome()?.selectedPaths));
 
   readonly rows = computed<TableRow[]>(() => {
     const data = this.audit.value();
     if (!data?.audit) return [];
-    const runs = this.runSet();
-    return data.audit.files.map(file => ({ ...file, runs: runs === null || runs.has(file.path) }));
+    const runs = this.selectedPaths();
+    const red = new Set(data.redTests.map(test => test.matchedFilePath));
+    return data.audit.files.map(file => ({ ...file, runs: runs.has(file.path), wasRed: red.has(file.path) }));
   });
 
   readonly visibleRows = computed(() => this.showAll() ? this.rows() : this.rows().slice(0, VISIBLE_ROW_CAP));
 
   readonly redTestRows = computed<RedTestRow[]>(() => {
     const data = this.audit.value();
-    const mode = this.mode();
-    const minutes = this.limitMinutes();
+    const runs = this.selectedPaths();
     return (data?.redTests ?? []).map(test => ({
       ...test,
-      found: test.matchedFilePath == null ? false
-        : mode === 'all' ? true
-          : test.limits.find(limit => limit.limitMinutes === minutes)?.found ?? false,
+      found: test.matchedFilePath !== null && runs.has(test.matchedFilePath),
     }));
   });
 
-  readonly selectedCardSummary = computed<ImpactedTestsCardSummary | null>(() => {
+  readonly selectedCardSummary = computed(() => {
     const key = this.selectedCard();
     if (!key) return null;
-    const detail = this.audit.value();
-    return detail && detail.cardKey === key ? { cardKey: detail.cardKey, title: detail.title, reviewedAt: '' } : { cardKey: key, title: '', reviewedAt: '' };
+    const detail = this.audit.hasValue() ? this.audit.value() : null;
+    return { cardKey: key, title: detail?.cardKey === key ? detail.title : '' };
   });
 
   readonly tableColumns: GridColumn[] = [
-    { key: 'runs', header: 'Runs', role: 'state', width: '14%' },
-    { key: 'path', header: 'Test file', role: 'identity', subKey: 'project', width: '32%' },
+    { key: 'runs', header: 'Runs', role: 'state', width: '18%' },
+    { key: 'path', header: 'Test file', role: 'identity', subKey: 'project', width: '30%' },
     { key: 'why', header: 'Why it matches', role: 'summary' },
-    { key: 'time', header: 'Time', role: 'meta', numeric: true, width: '14%' },
+    { key: 'time', header: 'Estimate', role: 'meta', numeric: true, width: '15%' },
   ];
 
   readonly rowId = (row: TableRow) => row.path;
   readonly isWaiting = (row: TableRow) => !row.runs;
-  readonly formatSeconds = (seconds: number) => duration(seconds * 1000);
+  readonly formatSeconds = (seconds: number) => duration(Math.round(seconds * 1000));
   readonly describeMatch = (row: ImpactedTestFileAudit) => describeMatch(row, this.legacy());
 
   constructor() {
@@ -151,7 +145,11 @@ export class ImpactedTestsTabComponent {
   }
 
   openPicker(): void { this.pickerOpen.set(true); }
-  closePicker(): void { this.pickerOpen.set(false); }
+
+  leavePicker(event: FocusEvent): void {
+    const picker = event.currentTarget as HTMLElement;
+    if (!picker.contains(event.relatedTarget as Node | null)) this.pickerOpen.set(false);
+  }
 
   search(value: string): void {
     this.cardSearch.set(value);
@@ -176,11 +174,10 @@ export class ImpactedTestsTabComponent {
 
   onSlider(event: Event): void {
     const index = Number((event.target as HTMLInputElement).value);
-    this.pickLimit(this.sliderSteps[Math.max(0, Math.min(this.sliderSteps.length - 1, index))]);
+    this.pickLimit(this.sliderSteps()[Math.max(0, Math.min(this.sliderSteps().length - 1, index))]);
   }
 
   retry(): void {
     this.audit.reload();
-    this.cardList.reload();
   }
 }

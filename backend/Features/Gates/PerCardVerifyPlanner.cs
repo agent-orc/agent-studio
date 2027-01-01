@@ -77,7 +77,7 @@ public static class PerCardVerifyPlanner
                     && command.Command == whole.Command && command.WorkingSubdir == whole.WorkingSubdir
                     && command.Shell == whole.Shell))
             {
-                planned.UnionWith(project.OptionalClassFiles.Keys.Select(name => (project.TestProject, name)));
+                planned.UnionWith(project.MandatoryClasses.Concat(project.OptionalClassFiles.Keys).Select(name => (project.TestProject, name)));
                 continue;
             }
 
@@ -137,7 +137,7 @@ public static class PerCardVerifyPlanner
         if (budget is not null) reasons.AddRange(budget.Reasons(planned));
         if (reasons.Count == 0 && !measurement) return selection;
 
-        var impactedTests = measurement ? null : BuildImpactedTestsAudit(candidates, budget);
+        var impactedTests = measurement ? null : BuildImpactedTestsAudit(candidates, budget, planned, changedFiles ?? []);
         var tests = commands.Where(command => command.Kind == VerifyCommandKind.Test).ToArray();
         return DeterministicTestScope.WithDigest(selection with
         {
@@ -165,16 +165,19 @@ public static class PerCardVerifyPlanner
     /// <see cref="ImpactedTestSelectionAudit.FileCap"/> with the true total
     /// kept alongside the cap.
     /// </summary>
-    private static ImpactedTestSelectionAudit? BuildImpactedTestsAudit(
-        IReadOnlyList<DotNetFastReviewCandidates> candidates, DotNetReviewBudget? budget)
+    internal static ImpactedTestSelectionAudit? BuildImpactedTestsAudit(
+        IReadOnlyList<DotNetFastReviewCandidates> candidates, DotNetReviewBudget? budget,
+        IReadOnlySet<(string Project, string Class)> planned, IReadOnlyList<string> changedFiles)
     {
         if (budget is null || candidates.Count == 0) return null;
         var frequencyByProject = candidates.ToDictionary(
             project => project.TestProject, project => project.TypeFrequencies, StringComparer.OrdinalIgnoreCase);
+        var changed = changedFiles.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var partOfChange = candidates.SelectMany(project => project.MandatoryFiles)
             .Select(file => new ImpactedTestFileAudit
             {
                 Path = file.Path, Project = file.Project, Order = 0, PartOfChange = true,
+                ChangedSource = changed.Contains(file.Path), Selected = file.Classes.All(name => planned.Contains((file.Project, name))),
                 EstimatedSeconds = file.Milliseconds / 1000m, Cases = file.Cases, Classes = file.Classes,
             })
             .ToArray();
@@ -183,6 +186,7 @@ public static class PerCardVerifyPlanner
             {
                 Path = file.Path, Project = file.Project, Order = file.Order, PartOfChange = false,
                 EstimatedSeconds = file.Milliseconds / 1000m, Cases = file.Cases, Classes = file.Classes,
+                Selected = file.Classes.All(name => planned.Contains((file.Project, name))),
                 MatchedTypes = file.Types.Select(type => new ImpactedTestTypeMatch(type,
                     frequencyByProject.TryGetValue(file.Project, out var frequency)
                         ? frequency.GetValueOrDefault(type, 1) : 1)).ToArray(),
@@ -193,38 +197,33 @@ public static class PerCardVerifyPlanner
         // show here: an empty plan runs the same way with or without the
         // budgeted .NET review path.
         if (ranked.Length == 0 && partOfChange.Length == 0) return null;
-        var orderedPartOfChange = partOfChange.OrderBy(file => file.Path, StringComparer.Ordinal).ToArray();
-        var orderedRanked = ranked.OrderBy(file => file.Order).ToArray();
-        var totalSeconds = orderedPartOfChange.Sum(file => file.EstimatedSeconds)
-            + orderedRanked.Sum(file => file.EstimatedSeconds);
-        var slots = Math.Max(0, ImpactedTestSelectionAudit.FileCap - orderedPartOfChange.Length);
+        var ordered = partOfChange.OrderBy(file => file.Path, StringComparer.Ordinal)
+            .Concat(ranked.OrderBy(file => file.Order)).ToArray();
+        var run = ordered.Where(file => file.Selected == true).ToArray();
+        var listed = ordered.Length <= ImpactedTestSelectionAudit.FileCap ? ordered : ListedFiles(ordered);
         return new ImpactedTestSelectionAudit
         {
-            Files = [.. orderedPartOfChange, .. CapByGroup(orderedRanked, slots)],
-            TotalMatchedFiles = orderedPartOfChange.Length + orderedRanked.Length,
-            TotalSeconds = totalSeconds,
+            Files = listed,
+            TotalMatchedFiles = ordered.Length,
+            TotalSeconds = ordered.Sum(file => file.EstimatedSeconds),
+            SelectedFiles = run.Length,
+            SelectedSeconds = run.Sum(file => file.EstimatedSeconds),
             TimeLimitMinutes = DotNetReviewBudget.DefaultLimitMinutes,
         };
     }
 
-    /// <summary>
-    /// AGT-5785: caps a closest-first-ordered (ascending <see cref="ImpactedTestFileAudit.Order"/>)
-    /// list to roughly <paramref name="slots"/> entries without ever splitting a partial-class
-    /// group (every row sharing one <see cref="ImpactedTestFileAudit.Order"/>) across the cut —
-    /// a split group would misreport its combined cost to <see cref="DotNetReviewCut.Selected"/>
-    /// when the stored audit is later replayed.
-    /// </summary>
-    internal static IReadOnlyList<ImpactedTestFileAudit> CapByGroup(
-        IReadOnlyList<ImpactedTestFileAudit> rankedAscending, int slots)
+    // Prioritise actual runs while keeping a partial class together for calculations.
+    // Mandatory rows are independent, even though they all have rank zero.
+    private static ImpactedTestFileAudit[] ListedFiles(ImpactedTestFileAudit[] ordered)
     {
-        if (slots <= 0) return [];
-        var kept = new List<ImpactedTestFileAudit>();
-        foreach (var group in rankedAscending.GroupBy(file => file.Order))
+        var kept = new List<ImpactedTestFileAudit>(ImpactedTestSelectionAudit.FileCap);
+        foreach (var group in ordered.OrderByDescending(file => file.Selected)
+                     .GroupBy(file => (file.Order, Path: file.PartOfChange ? file.Path : null)))
         {
-            if (kept.Count >= slots) break;
+            if (kept.Count + group.Count() > ImpactedTestSelectionAudit.FileCap) break;
             kept.AddRange(group);
         }
-        return kept;
+        return kept.OrderBy(file => file.Order).ToArray();
     }
 
     internal static IEnumerable<(VerifyCommand? Command, string[] Classes)> ReviewBatches(

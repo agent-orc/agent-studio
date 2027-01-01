@@ -96,7 +96,9 @@ small { color: var(--studio-fg-dim); font-size: var(--studio-font-size-sm); font
 }
 
 .itest__stack { display: grid; gap: var(--studio-spacing-3); }
-.itest__slider-current { font-variant-numeric: tabular-nums; }
+.itest__slider-current,
+.itest__red-row small,
+.studio-metric__value { font-variant-numeric: tabular-nums; }
 
 .itest__red-row {
   display: flex;
@@ -104,6 +106,7 @@ small { color: var(--studio-fg-dim); font-size: var(--studio-font-size-sm); font
   align-items: center;
   gap: var(--studio-spacing-2) var(--studio-spacing-3);
 }
+.itest__red-row strong { min-width: 0; }
 .itest__red-row + .itest__red-row {
   border-top: 1px solid var(--studio-border);
 }

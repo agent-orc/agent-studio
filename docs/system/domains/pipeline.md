@@ -3923,25 +3923,36 @@ comparison before Quality Studio's verdict contract can decide a review.
 - `backend/Features/Review/ImpactedTestsEndpoints.cs` (AGT-5785): the "Impacted
   tests" tab of the project's Builds & tests panel reads the fast-review .NET
   selection above back as typed rows instead of prose. The gate now also
-  stores `ImpactedTests` on the test selection audit: for every optional file
-  across every affected .NET test project, its path, 1-based closest-first
-  order (shared by a partial class's parts, 0 for a mandatory or
-  part-of-change file that always runs), estimated seconds, case count, and
-  the changed types it matches with how many test files name each — capped at
-  500 files with the true total kept alongside the cap.
-  `AgentStudio.Gates.DotNetReviewCut.Selected` replays a time limit against
-  these stored rows with the exact greedy cut the review itself used, so the
-  review and a later read of its audit cannot disagree. `GET
-  /api/projects/{project}/impacted-tests/cards` (last 30 cards with a
-  reviewed .NET change, filterable by card key) and `GET
-  /api/projects/{project}/impacted-tests/cards/{cardKey}` (one card's audit,
-  replayed at 2, 5, 10 and 20 minutes, plus its 60-day missed-fault history
-  matched back to audit rows by test class) read only this stored data — no
-  replanning, no git process — under the same `ProjectRead` permission as the
-  review report. A review predating this field, or one with only free-text
-  `fast .NET review` reasons, degrades to a legacy reconstruction (path and
-  estimate only, no order, case or type data); a change that matched no test
-  file reports no match.
+  stores `ImpactedTests` on the test selection audit. Rows include the path,
+  closest-first order (shared by partial classes), estimated seconds, case
+  count, changed types and frequencies. `Selected` records the planned
+  decision including shadow coverage. `ChangedSource` distinguishes a changed
+  mandatory source from one required by convention. The audit prioritises
+  selected files within 500 rows. `TotalMatchedFiles`, `TotalSeconds`,
+  `SelectedFiles` and `SelectedSeconds` cover the whole review before the cap.
+  These additions do not participate in the selection digest.
+  `GET /api/projects/{project}/impacted-tests/cards` lists the last 30 cards
+  with a reviewed .NET change, filterable by card key. `GET
+  /api/projects/{project}/impacted-tests/cards/{cardKey}` reads the audit
+  under the same `ProjectRead` permission. Both reads use stored data only.
+  Missing cards or projects return 404 on detail. Each limit returns
+  `selectedPaths` for the listed rows. At the review limit the recorded
+  decisions and full totals take precedence. At other limits (2, 5, 10 and
+  20 minutes) the counts, times and paths cover the listed rows only, using
+  the planner's `AgentStudio.Gates.DotNetReviewCut.Selected`. Older structured
+  audits recover decisions from file reasons when available, then fall back
+  to replay. Free-text audits report only recorded choices and estimates
+  at the recorded limit (0 if unknown). Missing ranks and reasons prevent
+  other calculations. A review without file rows reports no match.
+  `earlierRedMatched` counts the project's last 60 days of stored faults
+  matched by class to the causing review. `earlierRedCaught` counts those
+  selected at a limit. `redTests` contains only matches on the requested
+  card's displayed review. The review feature owns the responses in
+  `backend/Features/Review/ImpactedTestsResponses.cs`. The client reads
+  `redTests[].incidentId` from the incident fingerprint to distinguish
+  repeat failures of the same test. Existing routes, query parameters and
+  JSON names still work. With incomplete decisions, stored flags take
+  precedence over detail lines and only missing rows use the calculated cut.
 - `backend/Features/Pipeline/PreMainTestGate.cs`: fail-closed release boundary
   that forces the full test level before a configured merge can advance
   `main`, irrespective of lane settings, diff input, or history.

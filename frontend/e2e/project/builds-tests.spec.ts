@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { mockConnectedHub, stubMockedStudioSession } from '../helpers/mocked-shell';
 import { setSettledTheme } from '../helpers/theme';
 
 const PROJECT_NAME = 'Fixture Project';
@@ -13,8 +13,8 @@ function json(route: Route, body: unknown): Promise<void> {
 }
 
 /** Elements that reach past the right edge of the viewport or scroll sideways themselves. */
-async function overflowing(page: Page): Promise<string[]> {
-  return page.getByTestId('project-shell-panel-builds-tests').evaluate(panel => {
+async function overflowing(page: Page, content = page.getByTestId('project-shell-panel-builds-tests')): Promise<string[]> {
+  return content.evaluate(panel => {
     const width = document.documentElement.clientWidth;
     const found = document.documentElement.scrollWidth > width ? ['document'] : [];
     for (const element of [panel, ...panel.querySelectorAll<HTMLElement>('*')]) {
@@ -270,3 +270,91 @@ test('the first full check explains the empty page', async ({page}) => {
   await page.goto('/#/projects/PROJ-001/builds-tests');
   await expect(page.getByText('The first full check fills this page.')).toBeVisible();
 });
+for (const width of [1440, 390]) {
+  test('Impacted tests at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 2250 : 1550 });
+    await seed(page);
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await mockConnectedHub(page);
+    await page.route('**/healthz', route => route.fulfill({ status: 200, body: 'Healthy' }));
+    const cards = ['Keep release data on rollback', 'Reject expired releases', 'Restore a saved release', 'Update release notes']
+      .map((title, index) => ({ cardKey: 'FIX-' + (81 + index), title, reviewedAt: date(index) }));
+    await page.route(/\/impacted-tests\/cards(\?|$)/, route => json(route, { cards }));
+    await page.route(/\/impacted-tests\/cards\/FIX-/, route => {
+      const index = Number(route.request().url().split('FIX-')[1]) - 81;
+      const legacy = index === 2;
+      const files = ['ReleaseTests', 'RollbackTests', 'HistoryTests'].map((name, order) => ({
+        path: 'Studio.Tests/' + name + '.cs', project: legacy ? '' : 'Studio.Tests',
+        order: legacy ? 0 : order, partOfChange: !legacy && order === 0,
+        changedSource: legacy ? null : order === 0, selected: order !== 2,
+        estimatedSeconds: [2, 119.4, 720][order], cases: legacy ? 0 : 5,
+        matchedTypes: legacy || !order ? [] : [{ type: 'Release', testFileCount: 2 }],
+        classes: legacy ? [] : [name],
+      }));
+      const limits = [2, 5, 10, 20].map(limitMinutes => {
+        const filesRun = limitMinutes === 20 ? 3 : 2;
+        return { limitMinutes, isReviewLimit: limitMinutes === 10, filesRun, filesMatched: 3,
+          filesWaiting: 3 - filesRun, runSeconds: filesRun === 3 ? 841.4 : 121.4, totalSeconds: 841.4,
+          earlierRedCaught: filesRun - 1, selectedPaths: files.slice(0, filesRun).map(file => file.path) };
+      });
+      if (index === 3) return json(route, { ...cards[index], mode: 'noMatch', audit: null, limits: [], redTests: [] });
+      return json(route, { ...cards[index], mode: legacy ? 'legacy' : 'structured',
+        audit: { files, totalMatchedFiles: 3, totalSeconds: 841.4, timeLimitMinutes: 10 },
+        limits: legacy ? limits.filter(limit => limit.isReviewLimit) : limits, earlierRedMatched: 2, redTests: index === 1 ? [{
+          incidentId: 'incident-history', testName: 'HistoryTests.RejectsExpiredRelease', matchedFilePath: files[2].path, matchedFileOrder: 2,
+          matchedFileEstimatedSeconds: 720, limits: limits.map(limit => ({ limitMinutes: limit.limitMinutes, found: limit.filesRun === 3 })),
+        }] : [] });
+    });
+    await page.goto('/#/projects/PROJ-001/test-quality');
+    await page.getByRole('tab', { name: 'Impacted tests' }).click();
+    const tab = page.getByTestId('project-shell-panel-builds-tests').getByRole('tabpanel');
+    for (const [index, view] of ['matching', 'fault', 'legacy', 'empty'].entries()) {
+      if (view !== 'matching') await page.getByTestId('impacted-tests-change').click();
+      await page.getByTestId('impacted-tests-search').fill(cards[index].cardKey);
+      const option = page.getByTestId('impacted-tests-option-' + cards[index].cardKey);
+      if (view === 'matching') {
+        await expect(option).toBeVisible();
+        await page.getByTestId('impacted-tests-search').press('Tab');
+        await expect(option).toBeFocused();
+        await option.press('Enter');
+      } else {
+        await option.click();
+      }
+      await expect(page.getByTestId('impacted-tests-picked')).toContainText(cards[index].title);
+      await expect(page).toHaveURL(new RegExp('card=' + cards[index].cardKey));
+      if (view === 'legacy') {
+        await expect(page.getByTestId('impacted-tests-legacy-note')).toContainText('Studio did not store');
+        await expect(page.getByTestId('impacted-tests-slider')).toHaveCount(0);
+      }
+      if (view === 'empty') await expect(page.getByText('No matching test files recorded')).toBeVisible();
+      if (view === 'matching') {
+        await expect(page.getByTestId('impacted-tests-tiles')).toContainText('1 of 2');
+        await expect(page.getByText('Tests that later turned red on this change')).toHaveCount(0);
+      }
+      for (const theme of ['light', 'dark'] as const) {
+        await setSettledTheme(page, theme);
+        // The shared tab rail scrolls by design. Check this tab's content and the viewport.
+        expect(await overflowing(page, tab), view + ' fits its panel in ' + theme).toEqual([]);
+        await page.screenshot({ path: path.join(RESULTS_DIR, view, `after-${width}-${theme}.png`) });
+      }
+      if (view === 'fault') {
+        await expect(page.getByText('The review misses the fault')).toBeVisible();
+        await expect(page.getByText('Was red')).toBeVisible();
+        await page.getByTestId('impacted-tests-slider').press('End');
+        await expect(page.getByText('The review finds the fault')).toBeVisible();
+        await expect(page.getByTestId('impacted-tests-tiles')).toContainText('3 of 3');
+        for (const theme of ['light', 'dark'] as const) {
+          await setSettledTheme(page, theme);
+          expect(await overflowing(page, tab), 'the fault result fits its panel in ' + theme).toEqual([]);
+          await page.screenshot({ path: path.join(RESULTS_DIR, view, `found-${width}-${theme}.png`) });
+        }
+      }
+    }
+    expect(errors).toEqual([]);
+  });
+}
