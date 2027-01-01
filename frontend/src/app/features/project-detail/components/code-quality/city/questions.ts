@@ -271,7 +271,7 @@ export const measures = [
   { label: 'Users', value: (f: SourceFile) => f.usedByCount },
   { label: 'Lines without a test', value: (f: SourceFile) => openCount(f.coverage?.lines) },
   { label: 'New since', value: (f: SourceFile) => (f.status ? Number(f.status === 'New') : null) },
-];
+].map((measure) => ({ ...measure, key: measure.label }));
 export function typical(good: Report, risk: Report) {
   const median = (r: Report, get: (f: SourceFile) => number | null) => {
     const values = r.rows

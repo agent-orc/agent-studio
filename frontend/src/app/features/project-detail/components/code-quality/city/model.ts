@@ -53,11 +53,11 @@ function questionArcs(report: Report): Arc[] {
   });
 }
 export function dimension(key: string | null) {
-  const metric = catalog.find((m) => m.id === key && m.rank);
-  return (
-    measures.find((m) => m.label === key) ??
-    (metric?.rank ? { label: metric.name, value: metric.rank } : measures[0])
-  );
+  const builtIn = measures.find((m) => m.key === key);
+  if (builtIn) return builtIn;
+  // Older city links stored the catalog display name in colour and height.
+  const metric = catalog.find((m) => m.rank && (m.id === key || m.name === key));
+  return metric?.rank ? { key: metric.id, label: metric.name, value: metric.rank } : measures[0];
 }
 export function ownRanking(files: SourceFile[], height: string | null) {
   const measure = dimension(height);

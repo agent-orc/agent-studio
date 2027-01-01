@@ -127,7 +127,11 @@ export class CityComponent {
   );
   readonly options = computed(() => {
     const metric = dimension(this.route().metric);
-    return measures.some((m) => m.label === metric.label) ? measures : [...measures, metric];
+    if (measures.includes(metric)) return measures;
+    // The catalog's Hot spots applies thresholds that the built-in measure omits.
+    return measures.some((m) => m.label === metric.label)
+      ? measures.map((m) => (m.label === metric.label ? metric : m))
+      : [...measures, metric];
   });
   readonly dimensions = computed(() => this.options().filter((m) => m !== measures.at(-1)));
   readonly modes = [

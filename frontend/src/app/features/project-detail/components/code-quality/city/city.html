@@ -95,8 +95,8 @@
       <div class="controls">
         <label
           >Colour<select #colourChoice (change)="change({ colour: colourChoice.value })">
-            @for (m of options(); track m.label) {
-              <option [selected]="colour().label === m.label" [value]="m.label">
+            @for (m of options(); track m.key) {
+              <option [selected]="colour().key === m.key" [value]="m.key">
                 {{
                   m.label === 'New since'
                     ? m.label + ' ' + (data().baseLabel || 'last deploy')
@@ -108,8 +108,8 @@
         >
         <label
           >Height<select #size (change)="change({ height: size.value })">
-            @for (m of dimensions(); track m.label) {
-              <option [selected]="height().label === m.label" [value]="m.label">
+            @for (m of dimensions(); track m.key) {
+              <option [selected]="height().key === m.key" [value]="m.key">
                 {{ m.label }}
               </option>
             }

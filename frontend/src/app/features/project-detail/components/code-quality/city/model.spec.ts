@@ -1,9 +1,18 @@
 import { address } from '../quality-data';
+import { catalog } from '../metrics/catalog';
 import { file } from './fixture';
 import { answerQuestions } from './questions';
-import { connections, ownRanking, picture } from './model';
+import { connections, dimension, ownRanking, picture } from './model';
 
 describe('City buildings and links', () => {
+  it('resolves ranked catalog IDs and previously saved option labels', () => {
+    for (const metric of catalog.filter((m) => m.rank)) {
+      expect(dimension(metric.id)).toEqual({ key: metric.id, label: metric.name, value: metric.rank });
+    }
+    expect(dimension('Files changed 10 times or more')).toEqual(dimension('changes'));
+    expect(dimension('Hot spots').value(file({ branches: 10 }))).toBe(100);
+    expect(dimension('unknown').label).toBe('Complexity');
+  });
   it('retains the direction of the strongest five links and counts a source once per feature', () => {
     const a = file({ uses: ['b.cs', 'c.cs'] });
     const rows = [a, file({ feature: 'B', path: 'b.cs' }), file({ feature: 'B', path: 'c.cs' })];

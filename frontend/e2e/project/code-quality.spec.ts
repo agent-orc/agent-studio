@@ -737,6 +737,38 @@ test('Code city keyboard, building, draft and pictures', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test('Code city reselects a catalog metric for colour and height', async ({ page }) => {
+  await serveQuality(page, true);
+  await page.goto(url + 'code-quality?view=metrics&metric=changes');
+  await page.getByRole('button', { name: /Show in the city/ }).click();
+  const city = page.locator('app-code-city');
+  const colour = city.getByRole('combobox', { name: 'Colour' });
+  const height = city.getByRole('combobox', { name: 'Height' });
+  const label = 'Files changed 10 times or more';
+  for (const select of [colour, height]) {
+    await select.selectOption({ label: 'Length' });
+    await select.selectOption({ label });
+  }
+  await expect(page).toHaveURL(/colour=changes/);
+  await expect(page).toHaveURL(/height=changes/);
+  await checkReload(page);
+  await expect(colour).toHaveValue('changes');
+  await expect(height).toHaveValue('changes');
+  await expect(city.getByText(label + ' · low to high')).toBeVisible();
+  await expect(city.getByRole('listitem').first()).toContainText(label + ' · 48');
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setSettledTheme(page, theme);
+      await city.locator('aside').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await page.waitForTimeout(800);
+      await page.screenshot({
+        path: path.join(RESULTS_DIR, 'city-metric', 'after-' + width + '-' + theme + '.png'),
+      });
+    }
+  }
+});
+
 test('Code city keeps the list without WebGL', async ({ page }) => {
   await page.addInitScript(() => {
     const original = HTMLCanvasElement.prototype.getContext;
