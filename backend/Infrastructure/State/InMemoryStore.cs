@@ -121,7 +121,10 @@ public abstract class InMemoryStore<T> where T : class
     /// <see cref="InvalidOperationException"/> is thrown.
     /// </summary>
     /// <returns>The new monotonic projection version.</returns>
-    public async Task<long> AppendAsync(string workspaceRoot, string project, T record, CancellationToken ct = default)
+    public Task<long> AppendAsync(string workspaceRoot, string project, T record, CancellationToken ct = default)
+        => AppendCoreAsync(workspaceRoot, project, record, expectedVersion: null, ct);
+
+    private async Task<long> AppendCoreAsync(string workspaceRoot, string project, T record, long? expectedVersion, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceRoot);
         ArgumentException.ThrowIfNullOrWhiteSpace(project);
@@ -130,40 +133,30 @@ public abstract class InMemoryStore<T> where T : class
             throw new InvalidOperationException($"{typeof(T).Name} rejected: {error}");
 
         var path = ResolvePath(workspaceRoot, project);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-
-        // Load the projection BEFORE writing so the disk-load below does not
-        // pick up the line we are about to append (which would double-count it
-        // when we then mirror the append into the in-memory list).
-        var projection = GetOrLoad(workspaceRoot, project);
-
         var line = JsonSerializer.Serialize(record, JsonOptions);
-        // JSONL contract: one record per line, no embedded newlines.
-        if (line.Contains('\n')) line = line.Replace("\r", "").Replace("\n", " ");
-        var bytes = Encoding.UTF8.GetBytes(line + "\n");
+        var id = GetId(record);
 
         var sem = _fileLocks.GetOrAdd(path, _ => new SemaphoreSlim(1, 1));
         await sem.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await using var stream = new FileStream(
-                path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read,
-                bufferSize: 4096, useAsync: true);
-            // Isolate an interrupted last row so it cannot consume the next record on replay.
-            if (stream.Length > 0)
+            // Keep the version check, file append and projection update in the same order.
+            var projection = GetOrLoad(workspaceRoot, project);
+            var current = projection.Version;
+            if (expectedVersion.HasValue && expectedVersion.Value != current)
             {
-                stream.Seek(-1, SeekOrigin.End);
-                if (stream.ReadByte() != '\n') stream.WriteByte((byte)'\n');
+                throw new OptimisticConcurrencyException(
+                    $"{typeof(T).Name}: expected projection version {expectedVersion} but found {current}.");
             }
-            await stream.WriteAsync(bytes, ct).ConfigureAwait(false);
-            await stream.FlushAsync(ct).ConfigureAwait(false);
+
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await JsonlAppender.AppendRecordAsync(path, line, ct).ConfigureAwait(false);
+            return projection.Append(record, id);
         }
         finally
         {
             sem.Release();
         }
-
-        return projection.Append(record, GetId(record));
     }
 
     /// <summary>
@@ -174,15 +167,7 @@ public abstract class InMemoryStore<T> where T : class
     /// that need to detect concurrent appends.
     /// </summary>
     public Task<long> AppendIfVersionAsync(string workspaceRoot, string project, T record, long expectedVersion, CancellationToken ct = default)
-    {
-        var current = GetOrLoad(workspaceRoot, project).Version;
-        if (current != expectedVersion)
-        {
-            throw new OptimisticConcurrencyException(
-                $"{typeof(T).Name}: expected projection version {expectedVersion} but found {current}.");
-        }
-        return AppendAsync(workspaceRoot, project, record, ct);
-    }
+        => AppendCoreAsync(workspaceRoot, project, record, expectedVersion, ct);
 
     /// <summary>
     /// Returns records appended after <paramref name="cursor"/> together with

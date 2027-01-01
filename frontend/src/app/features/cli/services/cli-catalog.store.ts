@@ -1,6 +1,6 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { Observable, ReplaySubject, of } from 'rxjs';
-import { catchError, finalize, tap } from 'rxjs/operators';
+import { finalize, map } from 'rxjs/operators';
 import { CLI_TYPES, type CliType } from '../../../models/task.model';
 import { orderModelCatalog } from '../models/model-catalog-ordering';
 import type { CliModelCatalog, CliModelInfo } from '../models/cli.model';
@@ -125,11 +125,19 @@ export class CliCatalogStore {
 
     const subject = new ReplaySubject<readonly CliModelInfo[]>(1);
     this.inFlight.set(key, subject);
+    const previous = this.entries().get(cliType);
+    // A forced refresh can finish while ordinary discovery is still pending.
+    const refreshed = () => {
+      const current = this.entries().get(cliType);
+      return !force && current !== previous ? current?.models : undefined;
+    };
 
     this.jobs
       .getCliModelCatalog(cliType, force)
       .pipe(
-        tap((catalog: CliModelCatalog) => {
+        map((catalog: CliModelCatalog) => {
+          const newer = refreshed();
+          if (newer) return newer;
           const models = orderModelCatalog(catalog.models ?? []);
           const next = new Map(this.entries());
           next.set(cliType, {
@@ -138,21 +146,23 @@ export class CliCatalogStore {
             fetchedAt: Date.now(),
           });
           this.entries.set(next);
-        }),
-        catchError((err: unknown) => {
-          subject.error(err);
-          return of(null);
+          return models;
         }),
         finalize(() => {
           this.inFlight.delete(key);
         }),
       )
       .subscribe({
-        next: (catalog) => {
-          if (catalog) {
-            subject.next(orderModelCatalog(catalog.models ?? []));
-            subject.complete();
+        next: models => subject.next(models),
+        complete: () => subject.complete(),
+        error: (error: unknown) => {
+          const newer = refreshed();
+          if (!newer) {
+            subject.error(error);
+            return;
           }
+          subject.next(newer);
+          subject.complete();
         },
       });
 

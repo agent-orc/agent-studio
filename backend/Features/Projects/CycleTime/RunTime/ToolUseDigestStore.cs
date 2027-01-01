@@ -42,7 +42,7 @@ public sealed partial class ToolUseDigestStore
         lock (_writeGate)
         {
             Directory.CreateDirectory(_root);
-            var deferred = RecoverPending(allowDeferral: true);
+            var deferred = RecoverPending(static _ => true);
             ExceptionDispatchInfo? publicationFailure = null;
             var now = _time.GetUtcNow().UtcDateTime;
             foreach (var day in digests.GroupBy(d => DayOf(d.StartedAt)))
@@ -68,7 +68,7 @@ public sealed partial class ToolUseDigestStore
                     var crossings = Evaluate(pending);
                     try
                     {
-                        Publish(crossings);
+                        if (crossings.Count > 0) PublishDay(now.Date, crossings);
                     }
                     catch (Exception ex) when (IsPublicationFailure(ex))
                     {
