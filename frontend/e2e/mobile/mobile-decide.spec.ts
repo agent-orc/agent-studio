@@ -1,5 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { emptyCopy, mockBackend as mockPhone, phoneCapture, setTheme } from '../helpers/mobile-phone';
+import {
+  LONG_WORD, emptyCopy, expectFixedHeadingFits, expectLongWordFits, mockBackend as mockPhone, phoneCapture, setTheme,
+} from '../helpers/mobile-phone';
 
 /**
  * AGT-5592: `#/m/decide`. One list of everything that waits, the most urgent
@@ -393,6 +395,54 @@ test('a round of five is stopped, continued and finished', async ({ page }) => {
   await expect(round.getByRole('heading')).toHaveText('The 3 most important ones');
   await expect(page.getByTestId('decide-start')).toHaveText('Start');
   expect(backend.errors).toEqual([]);
+});
+
+test('a 120-character word fits the decision sheets and confirmation heading at both phone widths', async ({ page }) => {
+  await mockBackend(page);
+  await page.clock.install();
+  await open(page);
+  await row(page, CLUSTER).tap();
+  const sheetHeading = page.getByTestId('mobile-sheet').getByRole('heading', { level: 2 });
+  await page.getByTestId('decide-waits').tap();
+  await expectFixedHeadingFits(sheetHeading);
+  await page.keyboard.press('Escape');
+  await page.getByTestId('decide-details').tap();
+  await expectFixedHeadingFits(sheetHeading);
+  await page.keyboard.press('Escape');
+  await choose(page);
+  await expectFixedHeadingFits(done(page));
+});
+
+test('a long question title stays inside the phone at 360 px', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 844 });
+  const backend = await mockBackend(page);
+  const item = backend.items[0];
+  item.title = 'Which deployment should run after the maintenance window closes for ' + 'NorthRegion'.repeat(8) + '?';
+  await open(page);
+  await row(page, item.title).tap();
+  await expect(title(page)).toHaveText(item.title);
+  await expectFits(page);
+  expect(await title(page).evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+test('a 120-character word fits the question heading at both phone widths', async ({ page }) => {
+  const backend = await mockBackend(page);
+  const item = backend.items[0];
+  item.title = LONG_WORD;
+  await open(page);
+  await row(page, item.title).tap();
+  await expectLongWordFits(title(page));
+});
+
+test('a 120-character word fits the second factor heading for approval at both phone widths', async ({ page }) => {
+  await mockBackend(page);
+  await page.clock.install();
+  await open(page);
+  await row(page, VERSION).tap();
+  await page.getByTestId('decide-option-approve').tap();
+  await answer(page).tap();
+  await passUndo(page);
+  await expectFixedHeadingFits(page.getByRole('dialog', { name: 'Second factor' }).getByRole('heading', { level: 2 }));
 });
 
 test('a question says why it is asked, what waits and who recommends what', async ({ page }) => {
