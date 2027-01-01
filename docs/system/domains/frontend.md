@@ -2220,9 +2220,14 @@ occur. It is not a claim about tunnel transfer time.
 - `frontend/src/app/features/project-detail/components/project-test-runs-panel/`:
   **Builds & tests** at `#/projects/<id>/builds-tests`. The retired
   `test-quality` and `test-runs` sections open this page. The `view` query
-  selects `overview` (default), `tests` or `red`. A `run` opens check detail.
-  A `test` id and optional display `name` open the test history. Coverage and
-  quality measures have their own owners. The overview reads summaries first,
+  selects `overview` (default), `tests`, `red`, `impacted-tests` or `coverage`.
+  Coverage reads `GET /api/projects/{projectName}/code-quality/coverage` on
+  entry. It compares the measured commit with the latest full check, names
+  missing suites and shows the server's changed lines only when the comparison
+  is available. The response identifies incomplete suites only. The footer
+  names the scheduled release suites from the Studio project definition.
+  A `run` opens check detail.
+  A `test` id and optional display `name` open the test history. The overview reads summaries first,
   then loads stage times, suites and findings independently. A completed or
   archived repair card with a recorded delivery between the last failure and
   a later pass establishes a real fault. A failure and a pass on the same

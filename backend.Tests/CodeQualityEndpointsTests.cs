@@ -101,7 +101,12 @@ public sealed class CodeQualityEndpointsTests : IDisposable
         var measurement = Measurement(Sha1) with { BaseCommit = Sha2 };
         Assert.Equal(HttpStatusCode.NoContent,
             (await client.PostAsJsonAsync($"/api/runner/code-quality/projects/{project}/measurements", measurement)).StatusCode);
-        var response = (await client.GetFromJsonAsync<ProjectCoverageResponse>(read))!;
+        var json = await client.GetStringAsync(read);
+        var fixture = Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "testdata", "project-coverage.json");
+        using var expected = JsonDocument.Parse(await System.IO.File.ReadAllTextAsync(fixture));
+        using var actual = JsonDocument.Parse(json);
+        Assert.True(JsonElement.DeepEquals(expected.RootElement, actual.RootElement), json);
+        var response = actual.RootElement.Deserialize<ProjectCoverageResponse>(JsonSerializerOptions.Web)!;
         Assert.Equal("incomplete", response.State);
         Assert.Equal(["runner-coverage"], response.IncompleteSuites);
         Assert.Single(response.ChangedFiles);

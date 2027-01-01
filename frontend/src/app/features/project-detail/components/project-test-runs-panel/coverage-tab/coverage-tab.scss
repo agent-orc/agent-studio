@@ -1,0 +1,67 @@
+@use '../../../../../../styles/mixins' as m;
+
+:host {
+  font-variant-numeric: tabular-nums;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--studio-deck-panel-gap);
+}
+
+h2, .notes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+}
+h2 {
+  justify-content: space-between;
+  margin: 0;
+  padding: var(--studio-spacing-3) var(--studio-deck-panel-inset);
+  border-bottom: 1px solid var(--studio-border);
+  font-size: var(--studio-font-size-lg);
+  font-weight: 600;
+}
+small, footer, p, .figures span {
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-sm);
+  font-weight: 400;
+}
+.file-toggle { @include m.disclosure-control; }
+.inset { margin: 0; padding: var(--studio-deck-panel-inset); }
+.notes { margin-bottom: var(--studio-spacing-3); }
+.figures {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--studio-spacing-4);
+}
+.figures strong { display: block; font-size: var(--studio-font-size-2xl); }
+.wrap { display: block; white-space: normal; overflow-wrap: anywhere; }
+.pair {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--studio-deck-panel-gap);
+}
+.stage {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) 32% 3rem;
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-2) var(--studio-deck-panel-inset);
+}
+.stage + .stage { border-top: 1px solid var(--studio-border); }
+.stage small { white-space: normal; }
+.stage strong { text-align: right; }
+.track { background: var(--studio-surface-muted); }
+.share { display: block; margin-top: var(--studio-spacing-1); }
+.share span { display: block; height: var(--studio-spacing-1); background: var(--studio-accent); }
+.track div { height: var(--studio-spacing-2); background: var(--studio-accent); }
+
+@container (max-width: 860px) {
+  .pair { grid-template-columns: minmax(0, 1fr); }
+}
+@container (max-width: 580px) {
+  .figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stage { grid-template-columns: minmax(0, 1fr) auto; }
+  .track { grid-row: 2; grid-column: 1 / -1; }
+  button { min-height: 44px; }
+}

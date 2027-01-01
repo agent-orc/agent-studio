@@ -1,0 +1,127 @@
+<ng-template #share let-count let-bar="bar">
+  @if (count?.total) {
+    @let value = 100 * count.covered / count.total;
+    {{ value | number:'1.0-1' }} %
+    @if (bar) {
+      <span class="track share" aria-hidden="true"><span [style.width.%]="value"></span></span>
+    }
+  } @else { Not measured }
+</ng-template>
+
+@if (coverage.error()) {
+  <section class="deck-panel" role="alert">
+    Coverage could not be loaded.
+    <button class="studio-button studio-button--secondary" type="button" (click)="coverage.reload()">Try again</button>
+  </section>
+} @else if (run(); as data) {
+  @if (data.summary; as summary) {
+    <section class="deck-panel" aria-label="Coverage totals">
+      @if (data.state === 'incomplete' || different() || summary.unmeasuredFiles) {
+        <div class="notes" role="status">
+          @if (data.state === 'incomplete') {
+            <app-status-indicator tone="warning" label="Incomplete coverage" />
+            <span>Missing suites: {{ data.incompleteSuites.join(', ') }}.</span>
+          }
+          @if (summary.unmeasuredFiles) {
+            <span>{{ summary.unmeasuredFiles | number }} {{ summary.unmeasuredFiles === 1 ? 'file' : 'files' }} not measured.</span>
+          }
+          @if (different()) {
+            <span>Coverage is for {{ data.coverageCommit?.slice(0, 8) }}. The last full check ran on {{ checkCommit()?.slice(0, 8) }}.</span>
+          }
+        </div>
+      }
+      <div class="figures">
+        @for (metric of metrics; track metric.key) {
+          @let count = summary.totals[metric.key];
+          <div>
+            {{ metric.header }}
+            <strong><ng-container *ngTemplateOutlet="share; context: { $implicit: count }" /></strong>
+            @if (count) {
+              <span>{{ count.open | number }} open @if (metric.key === 'changedLines') { since {{ base() }} }</span>
+            } @else if (data.baseCommit) { <span>Comparison unavailable.</span> }
+            @else { <span>No base recorded.</span> }
+          </div>
+        }
+      </div>
+    </section>
+
+    <section class="deck-panel deck-panel--flush">
+      <h2>By part of {{ projectName() }} <small>Share that runs in the full check</small></h2>
+      <app-data-grid label="Coverage by part" [columns]="partColumns" [rows]="parts()" [rowId]="partId">
+        <ng-template appGridCell="name" [appGridCellOf]="parts()" let-row>
+          <span class="wrap">{{ row.name }}</span>
+          @if (row.summary.unmeasuredFiles) { <small>{{ row.summary.unmeasuredFiles | number }} unmeasured</small> }
+        </ng-template>
+        @for (metric of metrics; track metric.key) {
+          <ng-template [appGridCell]="metric.key" [appGridCellOf]="parts()" let-row>
+            <ng-container *ngTemplateOutlet="share; context: { $implicit: row.summary.totals[metric.key], bar: true }" />
+          </ng-template>
+        }
+        @for (key of fileCounts; track key) {
+          <ng-template [appGridCell]="key" [appGridCellOf]="parts()" let-row>
+            {{ row.summary.totals.lines.total ? (row.summary[key] | number) : 'Not measured' }}
+          </ng-template>
+        }
+        <app-empty-state gridEmpty title="No parts measured" [compact]="true" />
+      </app-data-grid>
+    </section>
+
+    <div class="pair">
+      <section class="deck-panel deck-panel--flush">
+        <h2>Changed, but no test runs it
+          @if (summary.totals.changedLines) { <small>Since {{ base() }}, most lines first</small> }
+        </h2>
+        @if (summary.totals.changedLines; as changes) {
+          <app-data-grid id="coverage-changed-files" label="Changed files" [compact]="true" [columns]="fileColumns" [rows]="visible()" [rowId]="fileId">
+            <ng-template appGridCell="path" [appGridCellOf]="visible()" let-row>
+              <span class="wrap">{{ row.path }}</span>
+              <small>{{ row.feature }} @if (row.isNew) { · New file }</small>
+            </ng-template>
+            <ng-template appGridCell="changedLines" [appGridCellOf]="visible()" let-row>
+              <ng-container *ngTemplateOutlet="share; context: { $implicit: row.counts.changedLines, bar: true }" />
+            </ng-template>
+            <ng-template appGridCell="open" [appGridCellOf]="visible()" let-row>{{ row.counts.changedLines?.open | number }}</ng-template>
+            <app-empty-state gridEmpty [title]="changes.total ? 'All measured changes ran in tests' : 'No changed lines measured'" [compact]="true" />
+          </app-data-grid>
+          @if (files().length > 10) {
+            <div class="inset">
+              <button type="button" class="file-toggle" [attr.aria-expanded]="expanded()" aria-controls="coverage-changed-files"
+                (click)="expanded.set(!expanded())">
+                <app-disclosure-marker [open]="expanded()" />
+                @if (expanded()) { Show first 10 files }
+                @else { Show all {{ files().length | number }} files }
+              </button>
+            </div>
+          }
+        } @else {
+          <app-empty-state title="Changed lines not measured" [compact]="true"
+            [body]="data.baseCommit ? 'Coverage and the latest measurement use different commits or bases.' : 'The run has no base to compare against.'" />
+        }
+      </section>
+
+      <section class="deck-panel deck-panel--flush" aria-label="Most open branches">
+        <h2>Most open branches <small>By feature</small></h2>
+        @for (row of features(); track featureId(row)) {
+          <div class="stage">
+            <span>{{ row.feature }} <small>· {{ row.part }}</small></span>
+            <div class="track" aria-hidden="true"><div [style.width.%]="100 * row.openBranches / peak()"></div></div>
+            <strong>{{ row.openBranches | number }}</strong>
+          </div>
+        } @empty {
+          <app-empty-state [title]="summary.totals.branches.total ? 'No open branches' : 'Branches not measured'" [compact]="true" />
+        }
+        <p class="inset">Open branches point to trouble better than a low percentage.</p>
+      </section>
+    </div>
+
+    <footer class="deck-panel">
+      Measured {{ data.measuredAtUtc | date:'d MMM y, HH:mm' }} on {{ data.coverageCommit?.slice(0, 8) }}.
+      Scheduled suites: backend, runner, task server and frontend.
+      Code in a separate process counts as not covered.
+    </footer>
+  } @else {
+    <section class="deck-panel"><app-empty-state title="No coverage run yet" body="The scheduled coverage run fills this tab." /></section>
+  }
+} @else {
+  <section class="deck-panel"><sui-loading-surface kind="rows" label="Loading coverage…" /></section>
+}
