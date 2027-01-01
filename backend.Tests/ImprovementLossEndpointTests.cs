@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -211,6 +212,12 @@ public sealed class ImprovementLossEndpointTests : IDisposable
             faults.Select(row => (row.GetProperty("cardKey").GetString()!, row.GetProperty("runId").GetString()!)));
         Assert.Equal(["test", "cardKey", "reviewId", "runId", "redAtUtc", "hoursToRed"], Names(faults[0]));
 
+        // A separate repository can allocate the same project ID in this test process.
+        using var other = new ImprovementLossEndpointTests();
+        await using var otherFactory = other.Factory(services => services.AddSingleton<TimeProvider>(new FakeTimeProvider(now)));
+        using var otherClient = otherFactory.CreateClient();
+        Assert.Equal(0, (await Get(otherClient, route)).GetProperty("total").GetInt32());
+
         using var unknown = await client.GetAsync("/api/projects/Nowhere/improvements/missed-faults");
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
 
@@ -294,6 +301,7 @@ public sealed class ImprovementLossEndpointTests : IDisposable
             builder.ConfigureTestServices(collection =>
             {
                 TestHostFactory.RemoveBackgroundHostedServices(collection);
+                collection.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
                 services?.Invoke(collection);
             });
         });
