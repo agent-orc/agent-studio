@@ -73,7 +73,8 @@ public static class ToolUseWeeklyFold
         var failedCalls = digests.SelectMany(d => d.FailedCalls).Sum(f => f.Count);
         var checkCalls = digests.Sum(d => d.CheckCalls);
         var reruns = digests.SelectMany(d => d.TimeoutReruns).Sum(r => r.Reruns);
-        var checkWallSeconds = digests.Sum(d => d.CheckWallSeconds);
+        // Older digests summed concurrent checks. Bound each attempt before mixing it with other runs.
+        var checkWallSeconds = digests.Sum(d => Math.Min(d.CheckWallSeconds, d.WallSecondsByClass.Values.Sum()));
         var totalWallSeconds = digests.Sum(d => d.WallSecondsByClass.Values.Sum());
         var statusTotal = StatusCommandSummary.Sum(digests.Select(d => d.StatusCommands).OfType<StatusCommandSummary>());
 
