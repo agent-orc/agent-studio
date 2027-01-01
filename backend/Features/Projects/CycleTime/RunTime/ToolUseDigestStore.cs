@@ -3,6 +3,7 @@ using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Shared;
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json;
 
@@ -41,7 +42,8 @@ public sealed partial class ToolUseDigestStore
         lock (_writeGate)
         {
             Directory.CreateDirectory(_root);
-            RecoverPending();
+            var deferred = RecoverPending(allowDeferral: true);
+            ExceptionDispatchInfo? publicationFailure = null;
             var now = _time.GetUtcNow().UtcDateTime;
             foreach (var day in digests.GroupBy(d => DayOf(d.StartedAt)))
             {
@@ -54,14 +56,30 @@ public sealed partial class ToolUseDigestStore
                 foreach (var digest in day)
                 {
                     now = _time.GetUtcNow().UtcDateTime;
-                    var recent = InWindow(digest, now);
-                    if (recent) _writer.WriteJson(PendingPath, new Pending(now, digest), Json);
+                    if (!InWindow(digest, now))
+                    {
+                        AppendDay(day.Key, [digest]);
+                        continue;
+                    }
+
+                    var pending = new Pending(now, digest, deferred);
+                    _writer.WriteJson(PendingPath, pending, Json);
                     AppendDay(day.Key, [digest]);
-                    if (!recent) continue;
-                    Evaluate(digest, now);
-                    File.Delete(PendingPath);
+                    var crossings = Evaluate(pending);
+                    try
+                    {
+                        Publish(crossings);
+                    }
+                    catch (Exception ex) when (IsPublicationFailure(ex))
+                    {
+                        // Finish storing the batch before reporting the failed publication.
+                        publicationFailure ??= ExceptionDispatchInfo.Capture(ex);
+                        deferred.AddRange(crossings);
+                    }
+                    if (deferred.Count == 0) File.Delete(PendingPath);
                 }
             }
+            publicationFailure?.Throw();
         }
     }
 

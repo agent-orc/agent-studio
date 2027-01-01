@@ -3,6 +3,7 @@ using System.Text.Json;
 using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Runner;
+using AgentStudio.Shared;
 
 namespace AgentStudio.Projects;
 
@@ -33,40 +34,65 @@ public sealed partial class ToolUseDigestStore
     private static bool InWindow(ToolUseDigest row, DateTime now) =>
         Utc(row.StartedAt) > now - ToolUseOutlierPolicy.Window && Utc(row.StartedAt) <= now;
 
-    private sealed record Pending(DateTime At, ToolUseDigest Digest);
+    private sealed record Pending(DateTime At, ToolUseDigest Digest, List<ToolUseOutlierEvent>? Deferred = null);
 
     // The intent precedes the digest. A torn append has no matching row. If publication succeeded
     // before interruption, the journal's evaluation key makes the retry a no-op.
-    private void RecoverPending()
+    private List<ToolUseOutlierEvent> RecoverPending(bool allowDeferral = false)
     {
-        if (!File.Exists(PendingPath)) return;
+        if (!File.Exists(PendingPath)) return [];
         var pending = JsonSerializer.Deserialize<Pending>(File.ReadAllText(PendingPath), Json)
             ?? throw new InvalidDataException("Missing tool-use evaluation.");
-        var digest = pending.Digest;
-        var path = PathFor(DayOf(digest.StartedAt));
-        if (File.Exists(path) && ReadFile(path).Any(row =>
-            row.AttemptId == digest.AttemptId && row.ComputedAt == Utc(digest.ComputedAt)))
-            Evaluate(digest, pending.At);
+        var events = pending.Deferred ?? [];
+        events.AddRange(Evaluate(pending));
+        try
+        {
+            Publish(events);
+        }
+        catch (Exception ex) when (allowDeferral && IsPublicationFailure(ex))
+        {
+            // The old intent stays durable until the next atomic intent includes its frozen sample.
+            SilentCatch.Warn(ex, "ToolUseDigestStore: retaining unpublished crossings for retry.");
+            return events;
+        }
         File.Delete(PendingPath);
+        return [];
     }
 
-    private void Evaluate(ToolUseDigest digest, DateTime now)
+    private static bool IsPublicationFailure(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException;
+
+    private List<ToolUseOutlierEvent> Evaluate(Pending pending)
     {
+        var digest = pending.Digest;
+        var now = pending.At;
+        var reference = $"{ToolUseOutlierPolicy.EventType}:{digest.AttemptId}:{Utc(digest.ComputedAt).Ticks}";
+        if (pending.Deferred?.Any(row => row.Ref == reference) == true) return [];
+
         // The store uses [from, to). The 24-hour sample is (now - window, now].
         var attempts = Read((now - ToolUseOutlierPolicy.Window).AddTicks(1), now.AddTicks(1), digest.WatchPath);
         if (!attempts.Any(row => row.AttemptId == digest.AttemptId && row.ComputedAt == Utc(digest.ComputedAt)))
-            return;
+            return [];
         var crossings = MonolithTransitionAdapter.ToolUseCrossings(attempts.Count, ToolUseWeeklyFold.Measures(attempts));
-        if (crossings.Count == 0) return;
+        if (crossings.Count == 0) return [];
 
-        var events = ReadDay(now);
-        var reference = $"{ToolUseOutlierPolicy.EventType}:{digest.AttemptId}:{Utc(digest.ComputedAt).Ticks}";
-        if (events.Any(row => row.Ref == reference)) return;
         var calibration = MonolithTransitionAdapter.ToolUseRecordingOnly(DeployedAt, now);
-        foreach (var measure in crossings)
-            events.Add(new(ToolUseOutlierPolicy.EventType, reference, now, digest.WatchPath,
-                measure.Id, measure.Value, measure.Threshold, attempts.Count, calibration));
-        _writer.WriteJson(DayPath(now), events, Json);
+        return crossings.Select(measure => new ToolUseOutlierEvent(ToolUseOutlierPolicy.EventType,
+            reference, now, digest.WatchPath, measure.Id, measure.Value, measure.Threshold,
+            attempts.Count, calibration)).ToList();
+    }
+
+    private void Publish(IEnumerable<ToolUseOutlierEvent> crossings)
+    {
+        foreach (var day in crossings.GroupBy(row => row.At.Date).OrderBy(group => group.Key))
+        {
+            // An attempt can be evaluated on either UTC day touched by its 24-hour window.
+            var events = ReadDay(day.Key);
+            var published = events.Concat(ReadDay(day.Key.AddDays(-1))).Select(row => row.Ref).ToHashSet();
+            var before = events.Count;
+            events.AddRange(day.Where(row => !published.Contains(row.Ref)));
+            if (events.Count > before) _writer.WriteJson(DayPath(day.Key), events, Json);
+        }
     }
 
     private List<ToolUseOutlierEvent> ReadDay(DateTime day)

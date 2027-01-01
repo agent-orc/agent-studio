@@ -84,6 +84,46 @@ public sealed class ToolUseOutlierTests : IDisposable
     }
 
     [Fact]
+    public void Replay_after_utc_midnight_keeps_the_original_calibration_crossings()
+    {
+        var store = new ToolUseDigestStore(_root, _clock);
+        var start = Now;
+        store.AppendMany(Enumerable.Range(1, 20).Select(i => Row(i)).ToArray());
+        var twentieth = Row(20);
+
+        _clock.Advance(TimeSpan.FromHours(16));
+        var restarted = new ToolUseDigestStore(_root, _clock);
+        restarted.Append(twentieth);
+
+        var events = restarted.Outliers(start, Now);
+        Assert.Equal(4, events.Count);
+        Assert.All(events, row => Assert.Equal(start, row.At));
+        Assert.Empty(restarted.Outliers(Now.Date, Now));
+    }
+
+    [Fact]
+    public void Blocked_publication_allows_other_projects_and_backfills_and_preserves_each_sample()
+    {
+        var store = new ToolUseDigestStore(_root, _clock);
+        store.AppendMany(Enumerable.Range(1, 19).Select(i => Row(i)).ToArray());
+        var path = Path.Combine(_root, "outliers", "2027-01-04.json");
+        Directory.CreateDirectory(path);
+        Assert.ThrowsAny<IOException>(() => store.Append(Row(20)));
+
+        var restarted = new ToolUseDigestStore(_root, _clock);
+        restarted.AppendMany([Row(21, "/other"), Row(22) with { StartedAt = Now.AddDays(-3) }]);
+        Assert.ThrowsAny<IOException>(() => restarted.AppendMany([Row(23), Row(24, "/other")]));
+        Assert.Equal(24, restarted.Read(null, Now).Count);
+
+        Directory.Delete(path);
+        var recovered = new ToolUseDigestStore(_root, _clock);
+        var events = recovered.Outliers(Now.Date, Now);
+        Assert.Equal(4, events.Count(row => row.Attempts == 20));
+        Assert.Equal(4, events.Count(row => row.Attempts == 21));
+        Assert.Equal(8, recovered.Outliers(Now.Date, Now).Count);
+    }
+
+    [Fact]
     public void Failed_publication_recovers_the_stored_digest_once_after_restart()
     {
         var store = new ToolUseDigestStore(_root, _clock);
