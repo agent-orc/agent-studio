@@ -92,7 +92,7 @@ public static class CodexRunsPerSignInEndpoints
                 return Results.BadRequest(new { error = "The version of the last read is required." });
             if (!TryReadHosts(request.Hosts, out var rawHosts))
                 return Results.BadRequest(new { error = "Hosts must be an object of host to limit, or null." });
-            var known = KnownHosts(registry);
+            var known = KnownHosts(registry, policy.Get().CodexRunsPerSignIn);
             var overrides = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             foreach (var (host, value) in rawHosts)
             {
@@ -153,9 +153,13 @@ public static class CodexRunsPerSignInEndpoints
         return true;
     }
 
-    private static HashSet<string> KnownHosts(V1ReviewExecutorRegistry registry)
-        => registry.ListCodexSignInReports().Select(report => report.HostId)
+    private static HashSet<string> KnownHosts(V1ReviewExecutorRegistry registry, CodexRunsPerSignInSetting setting)
+    {
+        var known = registry.ListCodexSignInReports().Select(report => report.HostId)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        known.UnionWith(setting.HostOverrides.Keys);
+        return known;
+    }
 
     private static CodexRunsPerSignInResponse View(ModelSelectionPolicy policy, V1ReviewExecutorRegistry registry, HttpContext context)
     {
@@ -164,7 +168,7 @@ public static class CodexRunsPerSignInEndpoints
             .GroupBy(report => report.HostId, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.OrderByDescending(report => report.ReportedAt).First(),
                 StringComparer.OrdinalIgnoreCase);
-        var hostnames = reportsByHost.Keys.Concat(setting.HostOverrides.Keys)
+        var hostnames = reportsByHost.Keys.Concat(setting.HostOverrides.Keys).Concat(registry.RegisteredCodingHostIds())
             .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(host => host, StringComparer.OrdinalIgnoreCase);
         var hosts = hostnames.Select(host => BuildHostView(policy, host, reportsByHost.GetValueOrDefault(host))).ToArray();
         return new(setting.Limit, CodexRunsPerSignInSetting.Recommended, CodexRunsPerSignInSetting.Min,
