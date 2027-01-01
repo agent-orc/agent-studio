@@ -1,0 +1,65 @@
+@use '../report';
+
+.note {
+  color: var(--studio-fg-dim);
+}
+
+.charts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--studio-deck-panel-gap);
+}
+.charts section {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+}
+.plot {
+  position: relative;
+  margin: var(--studio-spacing-3) var(--studio-spacing-5);
+  height: 8rem;
+  background: repeating-linear-gradient(to top, var(--studio-border) 0 1px, transparent 1px 33%);
+}
+svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: var(--studio-accent);
+  stroke-width: 2;
+}
+.point {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  transform: translateX(-50%);
+  cursor: crosshair;
+  background: none;
+  padding: 0;
+  border: 0;
+  span {
+    display: block;
+    position: absolute;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    width: var(--studio-spacing-2);
+    height: var(--studio-spacing-2);
+    background: var(--studio-accent);
+  }
+  &.highlighted span {
+    outline: 2px solid var(--studio-fg);
+    outline-offset: 2px;
+  }
+}
+b {
+  color: var(--studio-fg);
+}
+@container (width <= 1050px) {
+  .charts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (width <= 680px) {
+  .charts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
