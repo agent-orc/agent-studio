@@ -69,6 +69,7 @@ public static class CodexRunsPerSignInEndpoints
 
     internal const string Applied = "applied";
     internal const string Pending = "pending";
+    internal const string NotUpdated = "not-updated";
     internal const string Offline = "offline";
 
     internal const string SourceHost = "host";
@@ -91,7 +92,7 @@ public static class CodexRunsPerSignInEndpoints
                 return Results.BadRequest(new { error = "The version of the last read is required." });
             if (!TryReadHosts(request.Hosts, out var rawHosts))
                 return Results.BadRequest(new { error = "Hosts must be an object of host to limit, or null." });
-            var known = KnownHosts(registry);
+            var known = KnownHosts(registry, policy.Get().CodexRunsPerSignIn);
             var overrides = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             foreach (var (host, value) in rawHosts)
             {
@@ -152,9 +153,13 @@ public static class CodexRunsPerSignInEndpoints
         return true;
     }
 
-    private static HashSet<string> KnownHosts(V1ReviewExecutorRegistry registry)
-        => registry.ListCodexSignInReports().Select(report => report.HostId)
+    private static HashSet<string> KnownHosts(V1ReviewExecutorRegistry registry, CodexRunsPerSignInSetting setting)
+    {
+        var known = registry.ListCodexSignInReports().Select(report => report.HostId)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        known.UnionWith(setting.HostOverrides.Keys);
+        return known;
+    }
 
     private static CodexRunsPerSignInResponse View(ModelSelectionPolicy policy, V1ReviewExecutorRegistry registry, HttpContext context)
     {
@@ -163,7 +168,7 @@ public static class CodexRunsPerSignInEndpoints
             .GroupBy(report => report.HostId, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.OrderByDescending(report => report.ReportedAt).First(),
                 StringComparer.OrdinalIgnoreCase);
-        var hostnames = reportsByHost.Keys.Concat(setting.HostOverrides.Keys)
+        var hostnames = reportsByHost.Keys.Concat(setting.HostOverrides.Keys).Concat(registry.RegisteredCodingHostIds())
             .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(host => host, StringComparer.OrdinalIgnoreCase);
         var hosts = hostnames.Select(host => BuildHostView(policy, host, reportsByHost.GetValueOrDefault(host))).ToArray();
         return new(setting.Limit, CodexRunsPerSignInSetting.Recommended, CodexRunsPerSignInSetting.Min,
@@ -187,11 +192,12 @@ public static class CodexRunsPerSignInEndpoints
             : SourceRecommended;
         var validSignIns = report is null ? (int?)null : validEntries.Length;
         var placesInUse = report is null ? (int?)null : validEntries.Sum(EntryOccupancy);
-        var state = report is null ? Offline : reportedLimit == limitInForce ? Applied : Pending;
-        // Host slots and the runner capacity ceiling live on the standalone Task Server's own
-        // store (RuntimeCapacitySettingsService), which this backend process does not query
-        // synchronously for this read; both stay null (never 0) until that is wired up.
-        return new(hostname, hostname, hostOverride, limitInForce, source, validSignIns, placesInUse, null, null, state);
+        var state = report is null ? Offline
+            : !report.SupportsCentralLimit ? NotUpdated
+            : reportedLimit == limitInForce ? Applied : Pending;
+        var runsAtMost = report is null ? (int?)null : Math.Min(report.HostSlotsInForce, validEntries.Length * limitInForce);
+        return new(hostname, hostname, hostOverride, limitInForce, source, validSignIns, placesInUse,
+            report?.HostSlotsInForce, runsAtMost, state);
     }
 
     private static int EntryOccupancy(CodexSignInEntry entry)

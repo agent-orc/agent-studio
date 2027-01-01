@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { setSettledTheme, setTheme } from '../helpers/theme';
+import { setSettledTheme, setTheme, setThemeThroughControl } from '../helpers/theme';
 import { runTimeCardsFixture, runTimeDocsOnlyFixture, runTimeFixture } from '../../src/app/features/project-cycle-time/components/cycle-time-run-time/run-time-fixtures';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 import { integrationLaneFixture } from '../../src/app/features/project-cycle-time/components/integration-lane/integration-lane-fixtures';
@@ -632,9 +632,8 @@ test('Daily use in the run time report', async ({ page }) => {
     }] : []),
   }));
   await page.goto(`/#/projects/${PROJECT_ID}/cycle-time`);
-  const anchor = page.getByRole('heading', { name: 'CPU and peak memory by host' });
-  await expect(anchor).toBeVisible({ timeout: 20_000 });
   const daily = page.getByTestId('daily-use');
+  await expect(daily.getByRole('heading', { name: 'Daily use', exact: true })).toBeVisible({ timeout: 20_000 });
   await expect(daily.getByRole('table')).toHaveCount(2);
   await expect(daily.locator('[data-date="2026-11-13"] i')).toHaveCount(0);
   await expect(daily.getByText(/2 sampled/).first()).toBeVisible();
@@ -645,7 +644,9 @@ test('Daily use in the run time report', async ({ page }) => {
   const review: Record<string, string | number>[] = [];
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1100 });
+    const readingColours = new Set<string>();
     for (const theme of ['light', 'dark'] as const) {
+      await setThemeThroughControl(page, theme);
       await setSettledTheme(page, theme);
       await cpuDays.getByRole('button', { name: /13 Nov 2026/ }).click();
       await expect(reading).toContainText('No machine readings');
@@ -654,7 +655,9 @@ test('Daily use in the run time report', async ({ page }) => {
       await expect(reading).toContainText('6 h covered');
       await expect(daily.getByRole('group', { name: 'Used memory by day' })
         .getByRole('button', { name: /15 Nov 2026/ })).toHaveAttribute('aria-current', 'date');
-      await anchor.evaluate(el => el.scrollIntoView({ block: 'start' }));
+      await daily.evaluate(el => el.scrollIntoView({ block: 'start' }));
+      const readingColour = await reading.evaluate(el => getComputedStyle(el).color);
+      readingColours.add(readingColour);
       expect(await daily.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
       await page.screenshot({ path: path.join(RESULTS_DIR, 'daily-use', `after-${width}-${theme}.png`) });
       await button.click();
@@ -670,15 +673,17 @@ test('Daily use in the run time report', async ({ page }) => {
           textOverflow: Math.max(...Array.from(el.querySelectorAll('td, th, h4, figcaption, p')).map(r => r.scrollWidth - r.clientWidth)),
         };
       });
-      review.push({ width, theme, ...bounds });
+      review.push({ width, theme, readingColour, ...bounds });
       expect(Math.max(...Object.values(bounds))).toBeLessThanOrEqual(1);
-      await button.evaluate(el => el.scrollIntoView({ block: 'start' }));
+      await daily.evaluate(el => el.scrollIntoView({ block: 'start' }));
+      await expect(readings.getByRole('row', { name: /15 Nov 2026/ })).toBeInViewport({ ratio: 1 });
       await page.screenshot({ path: path.join(RESULTS_DIR, 'daily-use', `readings-${width}-${theme}.png`) });
       await readings.press('End');
       await expect.poll(() => readings.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
       await button.click();
       await expect(readings).toHaveCount(0);
     }
+    expect(readingColours.size, 'The Daily use readout reflects both Studio themes').toBe(2);
   }
   await daily.getByRole('combobox').selectOption('test');
   await expect(daily.getByText('No CPU readings for this machine.')).toBeVisible();

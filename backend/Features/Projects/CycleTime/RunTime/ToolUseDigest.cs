@@ -56,6 +56,8 @@ public sealed record ToolUseLargeOutput(string Fingerprint, int Count, long Tota
 /// </summary>
 public sealed record ToolUseWaste(string Fingerprint, string Class, int WastedCalls, double WastedSeconds);
 
+public sealed record ToolUseCallDetail(string Fingerprint, string ToolClass, int? ExitCode, double? DurationMs, long? OutputBytes);
+
 /// <summary>G8: what the builder could and could not read from the attempt's log.</summary>
 public sealed record ToolUseCoverage(string? Cli, int ParserVersion, int FramesSkipped, int RedactionsApplied);
 

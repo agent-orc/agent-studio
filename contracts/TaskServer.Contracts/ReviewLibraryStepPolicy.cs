@@ -212,7 +212,8 @@ public static class ReviewLibraryStepPolicy
             ? ReviewAspectBudgetDefaults.CeilingSeconds
             : command.TimeoutSeconds;
         return Create(command.StepId, sha, limit, capabilities,
-            JsonSerializer.Serialize(ConfiguredCommand(command) with { LibraryStep = null }));
+            // Scheduling metadata must round-trip through v1 workers that omit VerifyKind.
+            JsonSerializer.Serialize(ConfiguredCommand(command) with { LibraryStep = null, VerifyKind = null }));
     }
 
     // The library digest binds the authored command. A claim-scoped routing

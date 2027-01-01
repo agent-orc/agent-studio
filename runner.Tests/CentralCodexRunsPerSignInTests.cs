@@ -117,6 +117,31 @@ public sealed class CentralCodexRunsPerSignInTests : IDisposable
         Assert.Equal(ProviderProcessAdmission.RecommendedCodexRunsPerSignIn, ResolvedLimit());
     }
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(null)]
+    public async Task The_next_poll_repairs_a_late_answer_from_another_service(int? current)
+    {
+        // Start with an existing pool so the first reset succeeds even on a new host.
+        Assert.True(ProviderProcessAdmission.WriteAdoptedRunsPerSignIn(ProviderProcessAdmission.ResolveCodexHome(), 4));
+        var server = new V1ClaimServer { CodexRunsPerSignIn = current };
+        using var http = new HttpClient(server) { BaseAddress = new Uri("http://task-server") };
+        using var client = new TaskServerClient(http, "runner-v1", usesDurableTaskServer: true,
+            options: null, runnerInstanceId: "runner-v1:fixture");
+        await client.ClaimAsync(LegacyRequest("runner-v1"), CancellationToken.None);
+
+        using (var lateHttp = new HttpClient(new LegacyClaimServer { CodexRunsPerSignIn = 6 })
+            { BaseAddress = new Uri("http://task-server") })
+        using (var late = new TaskServerClient(lateHttp, "runner-legacy", options: null))
+            await late.ClaimAsync(LegacyRequest(), CancellationToken.None);
+
+        Assert.Equal(6, ResolvedLimit());
+        await client.ClaimAsync(LegacyRequest("runner-v1"), CancellationToken.None);
+        Assert.Equal(current ?? ProviderProcessAdmission.RecommendedCodexRunsPerSignIn, ResolvedLimit());
+        var path = ProviderProcessAdmission.AdoptedRunsPerSignInPath(ProviderProcessAdmission.ResolveCodexHome());
+        Assert.Equal(current.HasValue, File.Exists(path));
+    }
+
     [Fact]
     public async Task Identical_polls_retry_a_failed_write_and_a_failed_reset()
     {

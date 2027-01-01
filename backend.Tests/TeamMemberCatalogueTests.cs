@@ -66,6 +66,21 @@ public sealed class TeamMemberCatalogueTests
     }
 
     [Fact]
+    public void Only_the_operations_warden_can_declare_the_scoped_tool_use_read()
+    {
+        var catalogue = new TeamMemberCatalogue();
+        Assert.DoesNotContain(catalogue.Entries, x => x.Descriptor.Operations.Contains(OperatorOperationIds.ToolUseRead));
+        var warden = catalogue.Find("operations-warden")!.Descriptor;
+        var enabled = warden with { Operations = [.. warden.Operations, OperatorOperationIds.ToolUseRead] };
+        Assert.Empty(TeamMemberDescriptorValidator.Validate(enabled, fromPolicy: true));
+        Assert.Contains(OperatorOperationIds.ToolUseRead, TeamMemberAutonomy.Grantable(enabled, TeamMemberAutonomy.Observe));
+        var other = catalogue.Find("deployment-hosting")!.Descriptor;
+        var refused = other with { Operations = [.. other.Operations, OperatorOperationIds.ToolUseRead] };
+        Assert.NotEmpty(TeamMemberDescriptorValidator.Validate(refused, fromPolicy: true));
+        Assert.DoesNotContain(OperatorOperationIds.ToolUseRead, TeamMemberAutonomy.Grantable(refused, TeamMemberAutonomy.Decide));
+    }
+
+    [Fact]
     public void Starter_defaults_follow_the_dossier_catalogue()
     {
         var entries = new TeamMemberCatalogue().Entries.Select(entry => entry.Descriptor).ToList();

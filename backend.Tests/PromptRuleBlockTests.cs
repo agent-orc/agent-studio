@@ -32,7 +32,7 @@ public sealed class PromptRuleBlockTests : IDisposable
         Assert.Equal(4, result.Report.RuleBlocks.Count);
         Assert.All(result.Report.RuleBlocks, receipt =>
         {
-            var expectedVersion = receipt.Id == CardWritingGuide.Id ? "1.1.0" : "1.0.0";
+            var expectedVersion = receipt.Id == CardWritingGuide.Id ? "1.2.0" : "1.0.0";
             Assert.Equal(expectedVersion, receipt.Version);
             Assert.Equal("platform-default", receipt.Source);
             Assert.Matches("^[a-f0-9]{64}$", receipt.DigestSha256!);

@@ -1990,11 +1990,14 @@ public sealed partial class TaskServerStore
                         "quota.meter-unavailable", new { message = cardNotice }, ct);
             }
 
-            if (modelSelection is not null)
-                await RecordClaimModelSelectionAsync(connection, transaction, runId, task.TaskId, fence, request.RunnerId,
-                    capabilityRunner.HostId, modelSelection, ct);
+            await RecordClaimModelSelectionAsync(connection, transaction, runId, task.TaskId, fence, request.RunnerId,
+                capabilityRunner.HostId, modelSelection, configuredRoute.Origin, ct);
             var primaryFields = modelSelection is null
                 ? await ReadStudioFieldsAsync(connection, transaction, task.TaskId, ct) : null;
+            var primaryRoute = primaryFields?.CliType is { } cli
+                ? new SelectionPins(cli, primaryFields.Model, primaryFields.ThinkingLevel) : null;
+            var admitted = ModelSelectionPlanner.ClaimRoute(mechanicalFreshRoute, continuationIntent,
+                providerContinuation?.Fallback, modelSelection, primaryRoute);
             var run = new RunDto(runId, task.TaskId, "running", request.RunnerId, fence, now, now, null,
                 BriefVersion: briefVersion);
             var lease = new LeaseDto(leaseId, runId, task.TaskId, request.RunnerId, request.InstanceId, fence, now, expires, "active");
@@ -2012,15 +2015,15 @@ public sealed partial class TaskServerStore
                 ContinuationBaseRef: startingRef ?? mechanicalBase.Ref ?? providerContinuation?.BaseRef,
                 ContinuationBaseSha: startingSha ?? mechanicalBase.Sha ?? providerContinuation?.BaseSha,
                 ContinuationBaseReason: startingRef is null ? null : startingReason,
-                PreviousSession: previousSession,
+                PreviousSession: previousSession?.CanResumeOn(admitted.CliType, admitted.Model, admitted.ThinkingLevel) == true
+                    ? previousSession : null,
                 MechanicalDelta: mechanicalDelta,
                 MechanicalFreshRoute: mechanicalFreshRoute,
                 FollowUp: followUp,
                 PlacementReason: placementReason,
                 ContinuationIntent: continuationIntent, ModelSelection: modelSelection,
                 PhysicalGrant: reservation.Grant,
-                PrimaryRoute: primaryFields?.CliType is { } cli
-                    ? new SelectionPins(cli, primaryFields.Model, primaryFields.ThinkingLevel) : null,
+                PrimaryRoute: primaryRoute,
                 StatusCommandIntervalSeconds: await ReadStatusCommandIntervalAsync(connection, transaction, task.ProjectId, ct),
                 CommitCoAuthor: await ReadCommitCoAuthorAsync(connection, transaction, task.ProjectId, ct));
         }, ct);
@@ -2834,9 +2837,12 @@ public sealed partial class TaskServerStore
                 await CreateCompletionReviewSubjectAsync(connection, transaction, runId, lease.TaskId,
                     request.Outcome, resultHandoff.Envelope, actorId, ct);
             if (request.SessionContinuation is { } completedSession)
+            {
+                var origin = await ReadSessionRouteOriginAsync(connection, transaction, runId, ct);
                 await AppendLifecycleEventAsync(
                     connection, transaction, runId, lease.TaskId, request.Fence,
-                    "session.continuation", completedSession, ct);
+                    "session.continuation", completedSession with { RouteOrigin = origin }, ct);
+            }
             await ResolveCanarySuccessAsync(
                 connection,
                 transaction,

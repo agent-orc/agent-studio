@@ -47,6 +47,7 @@ export default defineConfig({
       '**/project/project-improvements.spec.ts',
       '**/project/operations-security.spec.ts',
       '**/project/testing-strategy.spec.ts',
+      '**/project/builds-tests.spec.ts',
       '**/project/workspace-move-refusal.spec.ts',
       '**/settings/elevated-sessions.spec.ts',
       '**/orchestrator/chat-structured-question.spec.ts',

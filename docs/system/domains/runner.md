@@ -596,7 +596,7 @@ digest, with the chain length and head stored alongside it. Older scheduler
 files open with an empty chain. See the [Owner read API](tasks.md#team-member-catalogue-and-workspace-activation-pt-1).
 
 The runner uses `POST /api/runner/team-members/claim`,
-`POST /api/runner/team-members/history` and
+`POST /api/runner/team-members/history`, `POST /api/runner/team-members/tool-use` and
 `POST /api/runner/team-members/complete`. The corresponding
 `/api/runner/personas/` paths use the same runner identity, scopes,
 fenced claim token and lease key. Each legacy response carries the
@@ -728,6 +728,46 @@ as evidence in the next model turn. It supports two reads before the final
 report, shares the lease timeout across turns and totals their token usage.
 A response too large for the run context asks for a coarser or narrower read.
 Runners that omit the flag keep the single-turn protocol.
+
+#### Tool-use evidence and reads
+
+Only the Operations warden role may declare `tool-use.read`. This T0 read has
+a fixed free level and cannot be delegated through standing grants. A report
+session whose activation holds it receives the measured source
+`tool-use-digest`. Its `toolUseDigest.current` and `toolUseDigest.previous` fold
+the two consecutive seven-day windows ending at the occurrence window end.
+The fold covers the active projects allowed by both the role and the activation
+in the claimed workspace, limited to the assigned project for project placements.
+The whole source fits 10 KiB within the 18,000-byte source budget. The lowest
+ranks drop first across both windows and both rankings.
+
+A runner advertises `toolUseReadSupported: true` on claim. Only a lease returning
+that flag offers follow-up reads. Omitted flags default to false. The runner
+posts `runnerId`, `workspaceId`, `key`, `claimToken` and `query` to
+`POST /api/runner/team-members/tool-use` with its Claim credential and adds
+the JSON response as evidence on the next turn. The two successful reads
+allowed per claim have a separate count from history reads. The same deadline,
+prompt limit and accumulated usage apply across turns. A third request fails
+the runner session with `team-member-tool-use-turn-limit`.
+
+- `{"operation":"tool-use.read","query":{"kind":"sequence","runId":"...","fingerprint":"..."}}`
+  uses a value from a group's `runIds` with that group's `fingerprint`.
+  The server checks the saved grounds and current project scope. It reads
+  up to ten calls around the first match in that attempt, in order.
+  Each entry in `calls` has only `fingerprint`, `toolClass`, `exitCode`,
+  `durationMs` and `outputBytes`. Missing measurements are null.
+- `{"operation":"tool-use.read","query":{"kind":"finding","findingId":"..."}}`
+  accepts 1 to 128 ASCII letters, digits, periods, underscores or hyphens.
+  The server returns empty `history` until the finding ledger ships. Each response contains both
+  arrays, with the unused one empty.
+
+A missing or mismatched runner identity returns 401. A stale claim or exhausted
+read budget returns 409. A missing lease capability, activation right or live
+member grant returns 403. An invalid query returns 400 and a sequence outside
+the supplied evidence or unavailable in the log returns 404. The runner
+passes a 400 or 404 error code to the next turn. The server records only
+source references and digests for these reads. Call arguments and result
+text stay out of responses and receipts.
 
 #### Second try for an answer with a wrong format
 
@@ -1574,12 +1614,23 @@ control host's installation, gate slots, and engine readiness.
 
 ### Scheduled coverage run
 
-`agent-host coverage-run` (`runner/CoverageRunCommand.cs`, AGT-3074) is an
-offline subcommand started by `agent-coverage-run.timer`. It never claims work
+`agent-host coverage-run` (`runner/CoverageRunCommand.cs`, AGT-3074) is a
+scheduled command started by `agent-coverage-run.timer`. It never claims work
 from the Task Server. `CoverageRunPlanner` turns `.agent-studio/project.yml`
 into prepare, build and the `release`-category suites; `CoverageRunAdmission`
 skips the run while the host holds coding, review or gate claims or load, and
 measures each integration-branch commit once. `--dry-run` prints the commands.
+A live run requires `COVERAGE_RUN_PROJECT`, `RUNNER_SERVER_URL` and the
+enrolled host's credential file or certificate. The scheduled Git settings
+still apply. The command records which reports each release suite produced,
+merges their executable lines, branches
+and methods, then [publishes to Studio](../contracts/filesystem.md#scheduled-coverage).
+The optional Quality Studio scan runs separately. Only a complete publication
+and any configured scan mark the commit measured. Old history entries from
+before Studio delivery leave the tip eligible for its first upload.
+An incomplete run keeps the other suites' counts, names the affected suites
+in the summary and exits 1. A failed delivery also exits 1. The next timer
+activation may retry either case. `--force` remeasures a completed tip.
 Setup: [Scheduled coverage run](../../operations/setup/linux-runner-host.md#scheduled-coverage-run).
 
 ### Claimable gate host and Task API
@@ -3247,8 +3298,12 @@ unreported claim expires with its lease and is queued again.
   until synchronization succeeds. The pending flag is absent once the server
   can supply a value or an authoritative reset.
 
-  On the next poll the runner replaces the file in `<CODEX_HOME>-sign-ins`
-  or removes it on reset, restoring the host variable or recommendation.
+  Coding runners register `codex-runs-per-sign-in` to signal support. Each
+  runner compares every authoritative answer with the shared file in
+  `<CODEX_HOME>-sign-ins`. It replaces a different limit or removes the file
+  on reset, restoring the host variable or recommendation. Poll answers carry
+  no policy version, so the next current answer repairs a late write by another
+  service on the host. A matching file stays untouched.
   A failed update is retried on the next poll. Coding and review runners,
   backend runs and existing workers read the shared value on each admission
   decision. Lowering the limit lets running work finish and blocks new runs
@@ -4213,9 +4268,27 @@ queue write fails. A retry can publish the prompt with that route.
    A blank model or level accepts the provider default. A torn ledger row
    keeps the next attempt fresh. A later model, CLI or level edit supersedes
    the choice. Saving the existing values preserves it.
-4. After capture, the usual continuation rules apply to the latest session.
-   A fresh-run reason still suppresses continuation. Cards without the
-   timestamp follow their existing intent, pin and session rules.
+4. A fallback session applies to one attempt. On the next coding round,
+   selection starts from the current card route and checks availability again.
+   This applies to review findings, integration recovery, lost workers and
+   operator follow-ups without a route. A fallback capture cannot satisfy a
+   pending route choice. Integration recovery keeps the card's route and pins
+   when the delivery used a fallback.
+5. After admission, a fallback session is eligible for reuse only if the
+   selected CLI, model and thinking level match the session. The usual resume
+   checks still apply. A fresh-run reason suppresses continuation. Sessions
+   on the primary route and older records without routing evidence follow the
+   existing continuation rules.
+
+For Task Server claims and work permits, the server saves `routeOrigin` in
+the `run.model-selection` event at admission. When the external selector is
+disabled, the server saves the origin directly on the run and omits the
+selection event. The server copies that attempt's origin to
+`session.continuation` at completion. Permit acceptance and replay use the
+same saved selection to check session reuse. The next claim or permit returns
+`previousSession` only when the session is eligible for the admitted route.
+The saved delivery reference and SHA remain available for a fresh checkout.
+See the [session evidence fields](../contracts/filesystem.md#coding-session-route-evidence).
 
 When the effective route differs from the card, the Runs detail shows the
 CLI, model, thinking level and reason recorded at launch. For example, a

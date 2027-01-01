@@ -21,6 +21,24 @@ public sealed class CodeQualityStore(string root, TimeProvider clock)
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
     };
 
+    // Summary reads skip the per-file table and its large arrays of repository paths.
+    private static readonly JsonSerializerOptions SummaryJson = new(Json)
+    {
+        Converters = { new SkipFileTable() }
+    };
+
+    private sealed class SkipFileTable : JsonConverter<IReadOnlyList<FileMetrics>>
+    {
+        public override IReadOnlyList<FileMetrics> Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+        {
+            reader.Skip();
+            return [];
+        }
+
+        public override void Write(Utf8JsonWriter writer, IReadOnlyList<FileMetrics> files, JsonSerializerOptions options) =>
+            throw new NotSupportedException("The summary projection is read-only.");
+    }
+
     private string ProjectDir(string project) => Path.Combine(root, SafeSegment(project));
 
     private static string SafeSegment(string value) =>
@@ -99,27 +117,67 @@ public sealed class CodeQualityStore(string root, TimeProvider clock)
             }
             if (Blocked(latest, pending, commit, now) is not null) return SaveResult.Conflict;
             AtomicWrite(ReservationPath(dir), new Reservation(commit, now));
-            AtomicWrite(path, new CodeQualityRecord(project, now, measurement with { Commit = commit }));
+            AtomicWrite(path, new CodeQualityRecord(project, now, measurement with { Commit = commit }, measurement.Files.Count));
             AtomicWrite(PointerPath(dir), new CodeQualityLatestPointer(commit));
             File.Delete(ReservationPath(dir));
             return SaveResult.Stored;
         }
     }
 
-    public CodeQualityRecord? Latest(string project)
+    public CodeQualityRecord? Latest(string project) => Latest(project, Json);
+
+    internal CodeQualityRecord? Summary(string project) => Latest(project, SummaryJson);
+
+    private CodeQualityRecord? Latest(string project, JsonSerializerOptions options)
     {
         var dir = ProjectDir(project);
         var pointerPath = PointerPath(dir);
         if (!File.Exists(pointerPath)) return null;
         var pointer = JsonSerializer.Deserialize<CodeQualityLatestPointer>(File.ReadAllText(pointerPath), Json);
-        return pointer?.Commit is null ? null : Read(project, pointer.Commit);
+        return pointer?.Commit is null ? null : Read(project, pointer.Commit, options);
     }
 
-    public CodeQualityRecord? Read(string project, string commit)
+    public CodeQualityRecord? Read(string project, string commit) => Read(project, commit, Json);
+
+    private CodeQualityRecord? Read(string project, string commit, JsonSerializerOptions options)
     {
         var path = MeasurementPath(ProjectDir(project), commit);
         if (!File.Exists(path)) return null;
-        return JsonSerializer.Deserialize<CodeQualityRecord>(File.ReadAllText(path), Json);
+        var data = File.ReadAllBytes(path);
+        var record = JsonSerializer.Deserialize<CodeQualityRecord>(data, options);
+        // Older records need the files for the exact count and the current dependency graph.
+        if (options == SummaryJson && (record?.FileCount is null ||
+            record.Measurement.Features is null || record.Measurement.Links is null))
+            return JsonSerializer.Deserialize<CodeQualityRecord>(data, Json);
+        return record;
+    }
+
+    // Sortable UTC timestamps keep coverage independent of the measurement reservation and pointer.
+    // Publishing one immutable file also makes an interrupted upload safe to replay.
+    private string CoverageDir(string project) => Path.Combine(ProjectDir(project), "coverage");
+
+    public void SaveCoverage(string project, CoverageUpload upload)
+    {
+        lock (_writer)
+        {
+            var name = FormattableString.Invariant($"{upload.MeasuredAtUtc.UtcTicks:D19}-{upload.Commit}.json");
+            var path = Path.Combine(CoverageDir(project), name);
+            if (!File.Exists(path)) AtomicWrite(path, upload);
+        }
+    }
+
+    public CoverageUpload? Coverage(string project, string? commit)
+    {
+        lock (_writer)
+        {
+            var dir = CoverageDir(project);
+            if (!Directory.Exists(dir)) return null;
+            var files = Directory.GetFiles(dir, "*.json");
+            var matching = commit is null ? null : files.Where(path => path.EndsWith($"-{commit}.json", StringComparison.OrdinalIgnoreCase))
+                .Max(StringComparer.Ordinal);
+            var path = matching ?? files.Max(StringComparer.Ordinal);
+            return path is null ? null : JsonSerializer.Deserialize<CoverageUpload>(File.ReadAllText(path), Json);
+        }
     }
 
     /// <summary>Deletes measurement files older than the retention window. At most once a day
@@ -135,6 +193,14 @@ public sealed class CodeQualityStore(string root, TimeProvider clock)
             foreach (var dir in Directory.EnumerateDirectories(root))
             {
                 Recover(dir);
+                var coverage = Path.Combine(dir, "coverage");
+                if (Directory.Exists(coverage))
+                {
+                    var runs = Directory.GetFiles(coverage, "*.json");
+                    var newest = runs.Max(StringComparer.Ordinal);
+                    foreach (var run in runs)
+                        if (run != newest && File.GetLastWriteTimeUtc(run) < cutoffUtc) File.Delete(run);
+                }
                 var pointerPath = PointerPath(dir);
                 var keep = File.Exists(pointerPath)
                     ? JsonSerializer.Deserialize<CodeQualityLatestPointer>(File.ReadAllText(pointerPath), Json)?.Commit

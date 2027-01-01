@@ -350,14 +350,25 @@ Both answer with:
 | `recommended`, `minLimit`, `maxLimit` | 3, 1 and 6. |
 | `canChange` | Whether the caller may use `PUT`. |
 | `version` | The stored revision; a `PUT` must name the version it read. |
-| `hosts` | One entry per host known from a capability report or a stored override: `hostname`, `displayName`, `override`, `limitInForce`, `source` (`host`, `all`, `host-variable` or `recommended`), `validSignIns`, `placesInUse`, `hostSlotsInForce`, `runsAtMost`, and `state` (`applied`, `pending` or `offline`). An unknown value is `null`, never 0. |
+| `hosts` | One entry per registered coding host or host with a stored override: `hostname`, `displayName`, `override`, `limitInForce`, `source` (`host`, `all`, `host-variable` or `recommended`), `validSignIns`, `placesInUse`, `hostSlotsInForce`, `runsAtMost`, and `state` (`applied`, `pending`, `not-updated` or `offline`). |
+
+A coding runner that registers without `codex-runs-per-sign-in` shows
+`not-updated`. It keeps its existing claim behavior. An updated runner shows
+`pending` until its reported limit matches the choice in force.
+`hostSlotsInForce` uses the runner's effective slot limit or, without that
+reading, its registered coding limit. `runsAtMost` is the smaller of this
+slot count and `validSignIns` times `limitInForce`. A host with no valid
+sign-ins has a ceiling of zero. Without a current Codex report the host shows
+`offline` and all four usage and capacity fields are `null`.
 
 `PUT` accepts a whole number from 1 to 6 or an explicit `null` for `limit` and
 for each named host in `hosts`. The body must include `limit`, `hosts` and
 `version`. A host omitted from the replacement map loses its override.
 An empty map or an explicit `null` for `hosts` clears all overrides.
-An out-of-range or non-integer value, an unknown host, or an incomplete body
-answers 400 with `error` and leaves the stored value as it is. A stale
+Each named host must have a current Codex report or a stored override. This
+lets callers keep, change or clear an offline host's override. An unknown
+host, an out-of-range or non-integer value, or an incomplete body returns
+400 with `error` and leaves the stored value as it is. A stale
 `version` answers 409 and changes nothing. A caller without the right gets
 403. Saving the same values again writes nothing; otherwise each change
 writes one `codex-runs-per-sign-in-set` entry with the actor, `previous` and

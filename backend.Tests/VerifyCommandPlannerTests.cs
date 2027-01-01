@@ -666,11 +666,13 @@ public sealed class VerifyCommandPlannerTests : IDisposable
         ReviewCommandDto Command(string command) => Assert.Single(plan.Commands,
             candidate => candidate.Arguments.Contains(command));
         var build = Command("npm run build");
+        Assert.Equal("Build", build.VerifyKind);
         Assert.Equal(new ReviewStageMemoryDto(16L << 30), build.StageMemory);
         Assert.Equal(["GOMEMLIMIT", "NODE_OPTIONS"], build.StageEnvironment!.Keys);
         Assert.Equal("8GiB", build.StageEnvironment["GOMEMLIMIT"]);
         var unit = Command("npm run test:unit");
         Assert.Equal(new ReviewStageMemoryDto(16L << 30, 4L << 30, 25, "unit-routine"), unit.StageMemory);
+        Assert.Equal("Test", unit.VerifyKind);
         Assert.Null(unit.StageEnvironment);
         var e2e = Command("npm run test:e2e");
         Assert.Null(e2e.StageMemory);
@@ -678,6 +680,8 @@ public sealed class VerifyCommandPlannerTests : IDisposable
         Assert.DoesNotContain("Stage", System.Text.Json.JsonSerializer.Serialize(e2e), StringComparison.Ordinal);
 
         var undeclared = V1ReviewPlaneEndpoints.FallbackPlan(_root, profile with { Stages = [] }, "refs/heads/main");
+        Assert.Equal("Build", Assert.Single(undeclared.Commands,
+            command => command.Arguments.Contains("npm run build")).VerifyKind);
         Assert.All(undeclared.Commands, command =>
         {
             Assert.Null(command.StageMemory);

@@ -34,7 +34,7 @@ internal static partial class ReviewRepeatObservationPolicy
         var passedFiles = new HashSet<string>(StringComparer.Ordinal);
         foreach (var raw in output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
         {
-            var line = AnsiEscapeSequence().Replace(raw, string.Empty);
+            var line = TestConsoleOutput.StripAnsi(raw);
             var match = PassedFile().Match(line);
             if (!match.Success) match = JestPassedFile().Match(line);
             if (match.Success)
@@ -87,7 +87,4 @@ internal static partial class ReviewRepeatObservationPolicy
 
     [GeneratedRegex(@"\s+(?:›|>)\s+", RegexOptions.CultureInvariant)]
     private static partial Regex HierarchySeparator();
-
-    [GeneratedRegex("\\x1B(?:\\[[0-?]*[ -/]*[@-~]|\\][^\\x07]*(?:\\x07|\\x1B\\\\))", RegexOptions.CultureInvariant)]
-    private static partial Regex AnsiEscapeSequence();
 }

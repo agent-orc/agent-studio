@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using AgentStudio.OrchestrationDecisions;
 
 namespace AgentStudio.Review;
 
@@ -122,6 +123,26 @@ public sealed record ReviewAttemptChainSummary(
     /// <summary>True when the chain holds more than one distinct classification,
     /// which is exactly the AGT-2220 shape a frequency summary hides.</summary>
     public bool HasDivergentClassifications => Classifications.Count > 1;
+
+    /// <summary>Show changes in cause in the linked retry chain, oldest first.</summary>
+    internal static string RetryReason(
+        IReadOnlyList<ReviewInfrastructureAttemptFact> attempts, string currentReason)
+    {
+        if (attempts.Count < 2) return currentReason;
+        var failures = attempts.Select(attempt => (
+            Label: string.IsNullOrWhiteSpace(attempt.Classification) ? "ReviewInfra" : $"ReviewInfra/{attempt.Classification}",
+            Reason: FirstSentence(attempt.Reason))).ToArray();
+        var reason = new StringBuilder();
+        for (var index = 0; index < failures.Length - 1; index++)
+        {
+            var failure = failures[index];
+            if (failure == failures[index + 1]) continue;
+            reason.Append(reason.Length == 0 ? "First failure (" : "Retry (")
+                .Append(failure.Label).Append(") ").Append(failure.Reason).Append(' ');
+        }
+        if (reason.Length == 0) return currentReason;
+        return reason.Append("Retry (").Append(failures[^1].Label).Append(") ").Append(currentReason).ToString();
+    }
 
     internal static string DescribeLeaseRecovery(ReviewLeaseExpiryRecovery recovery)
     {

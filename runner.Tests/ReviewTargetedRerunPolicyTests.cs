@@ -7,6 +7,11 @@ namespace AgentRunner.Tests;
 public sealed class ReviewTargetedRerunPolicyTests
 {
     [Fact]
+    public void Repeat_observes_a_colored_passing_test_by_its_original_name()
+        => Assert.Equal(["Product.Tests.Adds"], ReviewTargetedRerunPolicy.ObservedPassingFailures(
+            "\u001b[32m  Passed Product.Tests.Adds [1 ms]\u001b[0m", ["Product.Tests.Adds"]));
+
+    [Fact]
     public void Direct_dotnet_test_keeps_original_category_filter_and_selects_failed_classes()
     {
         var command = new ReviewCommandDto("verify-3", "build-tests", "dotnet",
@@ -152,8 +157,8 @@ public sealed class ReviewTargetedRerunPolicyTests
             ["-lc", "dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build"]);
         var plan = new ReviewPlanDto([build, test], ["build-tests"]);
 
-        Assert.Same(build, ReviewTargetedRerunPolicy.PrecedingBuild(plan, test));
-        Assert.Null(ReviewTargetedRerunPolicy.PrecedingBuild(
+        Assert.Same(build, Assert.Single(ReviewToolStepDependencies.PrerequisiteBuilds(plan, test)));
+        Assert.Empty(ReviewToolStepDependencies.PrerequisiteBuilds(
             new ReviewPlanDto([test], ["build-tests"]), test));
     }
 }

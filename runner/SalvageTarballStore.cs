@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 
@@ -8,11 +7,16 @@ namespace AgentRunner;
 /// <summary>
 /// The host salvage directory: worktree tarballs written by the retired host
 /// snapshot script as <c>[&lt;project&gt;-]&lt;card&gt;[-&lt;suffix&gt;]-&lt;stamp&gt;.tgz</c>.
+/// A final name publishes a complete, immutable archive. Writers must write and
+/// close a temporary file in this directory, then rename it into place. A new
+/// snapshot can replace the name, but must never edit the published file in place.
+/// The runner only restores interrupted claims by moving the closed archive back.
 /// Only top-level regular files with that name shape are retention candidates;
 /// every other entry is measured for the report but never deleted.
 /// </summary>
 internal static partial class SalvageTarballStore
 {
+    internal const string MissingCreationTime = "the file system reports no creation time";
     private const string ClaimPrefix = ".salvage-claim-";
     private const string ClaimLock = ".lock";
 
@@ -41,8 +45,10 @@ internal static partial class SalvageTarballStore
     }
 
     /// <summary>Measure the whole directory and list the retention candidates.</summary>
-    public static SalvageTarballInventory Inventory(string root, CancellationToken ct = default, bool forDeletion = true)
+    public static SalvageTarballInventory Inventory(string root, CancellationToken ct = default, bool forDeletion = true,
+        ReadTarballIdentity? readIdentity = null)
     {
+        readIdentity ??= SalvageTarballIdentity.Read;
         ct.ThrowIfCancellationRequested();
         var fullRoot = Path.GetFullPath(root);
         if (!Directory.Exists(fullRoot))
@@ -60,8 +66,9 @@ internal static partial class SalvageTarballStore
             FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
             count++;
             var candidate = TryParseName(info.Name, out var projectId, out var cardKey);
+            var missingBirthTime = false;
             var identity = forDeletion && candidate && info is FileInfo && info.LinkTarget is null
-                ? SalvageTarballIdentity.Read(path)
+                ? readIdentity(path, out missingBirthTime)
                 : null;
             var modified = info.LastWriteTimeUtc;
             if (oldestAt is null || modified < oldestAt)
@@ -86,7 +93,7 @@ internal static partial class SalvageTarballStore
                     SalvageEntryKind.Tarball, info.Name, projectId, cardKey, modified, entrySize)
                 {
                     TarballIdentity = identity,
-                    TarballDigest = identity is null ? null : ContentDigest(path),
+                    MissingBirthTime = missingBirthTime,
                 });
             }
             else
@@ -102,8 +109,10 @@ internal static partial class SalvageTarballStore
     /// Delete one tarball. The path must resolve to a regular file directly
     /// inside the salvage root; anything else is refused.
     /// </summary>
-    public static bool TryDelete(string root, SalvageEntry entry, out string? error, Action? beforeClaim = null)
+    public static bool TryDelete(string root, SalvageEntry entry, out string? error, Action? beforeClaim = null,
+        ReadTarballIdentity? readIdentity = null)
     {
+        readIdentity ??= SalvageTarballIdentity.Read;
         error = null;
         var fullRoot = Path.GetFullPath(root);
         var path = Path.GetFullPath(Path.Combine(fullRoot, entry.Id));
@@ -122,10 +131,11 @@ internal static partial class SalvageTarballStore
                 error = "entry is a link";
                 return false;
             }
-            if (entry.TarballIdentity is not { } expected || entry.TarballDigest is null
-                || SalvageTarballIdentity.Read(path) != expected || !MatchesInventory(info, entry))
+            var missingBirthTime = entry.MissingBirthTime;
+            if (entry.TarballIdentity is not { } expected
+                || readIdentity(path, out missingBirthTime) != expected || !MatchesInventory(info, entry))
             {
-                error = "tarball changed since inventory";
+                error = missingBirthTime ? MissingCreationTime : "tarball changed since inventory";
                 return false;
             }
             // Preserve the basename across a crash. Only the owner of the open
@@ -143,15 +153,12 @@ internal static partial class SalvageTarballStore
                 File.Move(path, claimed, overwrite: true);
                 try
                 {
-                    // Rename changes ctime. Check the bytes as well as file identity
-                    // in case a writer restored the original length and write time.
-                    var actual = SalvageTarballIdentity.Read(claimed);
-                    if (!expected.SameFile(actual)
-                        || !MatchesInventory(new FileInfo(claimed), entry)
-                        || ContentDigest(claimed) != entry.TarballDigest
-                        || SalvageTarballIdentity.Read(claimed) != actual)
+                    // A publication can win the race with the move. Only unlink the
+                    // inventoried file, now isolated from publishers in our claim.
+                    if (readIdentity(claimed, out missingBirthTime) != expected
+                        || !MatchesInventory(new FileInfo(claimed), entry))
                     {
-                        error = "tarball changed since inventory";
+                        error = missingBirthTime ? MissingCreationTime : "tarball changed since inventory";
                         return false;
                     }
                     File.Delete(claimed);
@@ -171,20 +178,6 @@ internal static partial class SalvageTarballStore
         {
             error = exception.Message;
             return false;
-        }
-    }
-
-    private static string? ContentDigest(string path)
-    {
-        try
-        {
-            using var stream = File.OpenRead(path);
-            return Convert.ToHexString(SHA256.HashData(stream));
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            // An unreadable archive still counts towards disk usage.
-            return null;
         }
     }
 
@@ -265,31 +258,26 @@ internal static partial class SalvageTarballStore
     }
 }
 
-// File names, lengths and write times can all be reused by a publisher.
-// The change time also detects in-place edits, but a rename itself can change it.
-internal sealed record SalvageTarballIdentity(
-    ulong Device, ulong FileId, long BirthTime, long ChangeTime, uint ChangeNanoseconds)
-{
-    internal bool SameFile(SalvageTarballIdentity? other)
-        => other is not null && Device == other.Device && FileId == other.FileId && BirthTime == other.BirthTime;
+internal delegate SalvageTarballIdentity? ReadTarballIdentity(string path, out bool missingBirthTime);
 
-    internal static SalvageTarballIdentity? Read(string path)
+// File names, lengths and write times can all be reused by a publisher.
+// Compare the file ID and its creation time, which survive the claim rename.
+internal sealed record SalvageTarballIdentity(ulong Device, ulong FileId, long BirthTime)
+{
+    internal static SalvageTarballIdentity? Read(string path, out bool missingBirthTime)
     {
+        missingBirthTime = false;
         if (OperatingSystem.IsLinux())
         {
             const int currentDirectory = -100, noFollow = 0x100;
-            const uint typeInodeAndChange = 0x181, birth = 0x800;
-            if (Statx(currentDirectory, path, noFollow, typeInodeAndChange | birth, out var file) != 0
-                || (file.Mask & typeInodeAndChange) != typeInodeAndChange || (file.Mode & 0xf000) != 0x8000)
-                return null;
-            return new(((ulong)file.Major << 32) | file.Minor, file.Inode,
-                (file.Mask & birth) == 0 ? 0 : file.BirthSeconds * 1_000_000_000 + file.BirthNanoseconds,
-                file.ChangeSeconds, file.ChangeNanoseconds);
+            return Statx(currentDirectory, path, noFollow, TypeAndInode | Birth, out var file) == 0
+                ? FromLinuxStatus(file, out missingBirthTime)
+                : null;
         }
         if (OperatingSystem.IsMacOS())
         {
             if (MacFileMetadata.Read(path, out var file) != 0 || file.IsDirectory) return null;
-            return new(file.Device, file.FileId, File.GetCreationTimeUtc(path).Ticks, 0, 0);
+            return new(file.Device, file.FileId, File.GetCreationTimeUtc(path).Ticks);
         }
         if (OperatingSystem.IsWindows())
         {
@@ -297,7 +285,7 @@ internal sealed record SalvageTarballIdentity(
             {
                 using var handle = File.OpenHandle(path, share: FileShare.ReadWrite | FileShare.Delete);
                 if (!GetFileInformationByHandle(handle, out var file)) return null;
-                return new(file.Volume, ((ulong)file.IndexHigh << 32) | file.IndexLow, file.Creation, 0, 0);
+                return new(file.Volume, ((ulong)file.IndexHigh << 32) | file.IndexLow, file.Creation);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
@@ -308,17 +296,29 @@ internal sealed record SalvageTarballIdentity(
         return null;
     }
 
+    private const uint TypeAndInode = 0x101, Birth = 0x800;
+
+    internal static SalvageTarballIdentity? FromLinuxStatus(LinuxStatus file, out bool missingBirthTime)
+    {
+        missingBirthTime = false;
+        if ((file.Mask & TypeAndInode) != TypeAndInode || (file.Mode & 0xf000) != 0x8000)
+            return null;
+        // A replacement can reuse the inode, so an absent timestamp cannot stand in for zero.
+        missingBirthTime = (file.Mask & Birth) == 0;
+        if (missingBirthTime) return null;
+        return new(((ulong)file.Major << 32) | file.Minor, file.Inode,
+            file.BirthSeconds * 1_000_000_000 + file.BirthNanoseconds);
+    }
+
     // Linux statx and Windows BY_HANDLE_FILE_INFORMATION have fixed layouts.
     [StructLayout(LayoutKind.Explicit, Size = 256)]
-    private struct LinuxStatus
+    internal struct LinuxStatus
     {
         [FieldOffset(0)] public uint Mask;
         [FieldOffset(28)] public ushort Mode;
         [FieldOffset(32)] public ulong Inode;
         [FieldOffset(80)] public long BirthSeconds;
         [FieldOffset(88)] public uint BirthNanoseconds;
-        [FieldOffset(96)] public long ChangeSeconds;
-        [FieldOffset(104)] public uint ChangeNanoseconds;
         [FieldOffset(136)] public uint Major;
         [FieldOffset(140)] public uint Minor;
     }

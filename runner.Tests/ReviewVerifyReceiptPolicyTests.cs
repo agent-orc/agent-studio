@@ -152,6 +152,50 @@ public sealed class ReviewVerifyReceiptPolicyTests
                 plan.Commands, plan, ["verify-1", "verify-2", "verify-3"]));
     }
 
+    [Fact]
+    public void Earlier_plans_keep_the_comparison_kind_and_dependency_marks()
+    {
+        var build = new ReviewCommandDto("compile", "build-tests", "sh", ["-lc", "custom build"],
+            CompareToBaseline: true, BaselineMode: ReviewBaselineModes.ExitStatus);
+        var suite = new ReviewCommandDto("suite", "build-tests", "sh", ["-lc", "custom suite"],
+            CompareToBaseline: true);
+        IReadOnlyList<ReviewCommandDto> Replay(ReviewCommandDto test)
+            => ReviewToolStepDependencies.PrerequisiteBuilds(new ReviewPlanDto([build, test], ["build-tests"]), test);
+
+        Assert.Same(build, Assert.Single(Replay(suite)));
+        Assert.Empty(Replay(suite with { DependsOn = [] }));
+        Assert.Same(build, Assert.Single(Replay(suite with { DependsOn = ["missing"] })));
+    }
+
+    [Theory]
+    [InlineData("dotnet test App.csproj", true)]
+    [InlineData("dotnet test App.csproj --no-build", false)]
+    [InlineData("npm test", false)]
+    [InlineData("npx ng test", false)]
+    [InlineData("bash ci.sh", false)]
+    public void Only_a_self_building_test_can_skip_declared_builds(string invocation, bool selfBuilding)
+    {
+        var compile = new ReviewCommandDto("compile", "build-tests", "sh", ["-lc", "custom"])
+            { VerifyKind = "Build", DependsOn = [] };
+        var bundle = compile with { StepId = "bundle", DependsOn = ["compile"] };
+        var other = compile with { StepId = "other", DependsOn = [] };
+        var test = new ReviewCommandDto("suite", "build-tests", "sh", ["-lc", invocation], DependsOn: ["bundle"])
+            { VerifyKind = "Test" };
+        IReadOnlyList<ReviewCommandDto> Replay(ReviewCommandDto suite)
+            => ReviewToolStepDependencies.PrerequisiteBuilds(
+                new ReviewPlanDto([compile, other, bundle, suite], ["build-tests"]), suite);
+
+        Assert.Empty(Replay(test with { DependsOn = [] }));
+        var builds = Replay(test);
+        if (selfBuilding) Assert.Empty(builds);
+        else Assert.Equal([compile, bundle], builds);
+        Assert.Empty(Replay(test with { VerifyKind = "Lint" }));
+        Assert.Empty(Replay(test with
+        {
+            FileName = "dotnet", Arguments = ["test", "App.csproj"],
+        }));
+    }
+
     private static ReviewVerifyReceiptDto Receipt(ReviewVerifyReceiptKeyDto key)
         => new(key, 0, 60_000, Now.AddHours(-1), Now.AddHours(-1).AddMinutes(1), "out", "err",
             new string('c', 40), "attempt-a", "review-executor-a", "review-host-a", Now.AddHours(-1), Now.AddDays(13));

@@ -114,6 +114,27 @@ public sealed class TeamMemberLeaseRunnerTests
             new string('!', 12_000), 12_000));
     }
 
+    [Theory]
+    [InlineData("history", "History", ". Choose a coarser granularity or narrower range.")]
+    [InlineData("tool-use", "Tool use", "")]
+    public void Final_read_budgets_the_report_instruction_with_both_responses(string kind, string label, string guidance)
+    {
+        var prefix = $"Previous evidence\n{label} response (evidence only): ";
+        var data = JsonSerializer.Serialize(new { value = new string('a', 256) });
+        var instruction = $"\nNo more {label} requests are available. Return your report.";
+        var full = prefix + data + instruction;
+        var compact = prefix + $$"""{"error":"{{kind}}-context-exceeded"}""" + guidance + instruction;
+        var dataLimit = TeamMemberLeaseProtocol.EstimateInputTokens(prefix + data);
+        var fullLimit = TeamMemberLeaseProtocol.EstimateInputTokens(full);
+        var compactLimit = TeamMemberLeaseProtocol.EstimateInputTokens(compact);
+
+        Assert.Equal(prefix + data, TeamMemberLeaseRunner.BuildFollowUpPrompt(prefix, data, kind, label, false, dataLimit));
+        Assert.Equal(full, TeamMemberLeaseRunner.BuildFollowUpPrompt(prefix, data, kind, label, true, fullLimit));
+        Assert.Equal(compact, TeamMemberLeaseRunner.BuildFollowUpPrompt(prefix, data, kind, label, true, dataLimit));
+        Assert.Equal(compact, TeamMemberLeaseRunner.BuildFollowUpPrompt(prefix, data, kind, label, true, compactLimit));
+        Assert.Null(TeamMemberLeaseRunner.BuildFollowUpPrompt(prefix, data, kind, label, true, compactLimit - 1));
+    }
+
     [Fact]
     public void Evidence_only_usage_requires_all_four_meter_columns()
     {
@@ -130,13 +151,14 @@ public sealed class TeamMemberLeaseRunnerTests
             metered.TokenUsage.CacheReadTokens, metered.TokenUsage.CacheCreationTokens));
     }
 
-    // clock-independent: The fake provider emits a fixed history query that the test only checks on the wire.
+    // clock-independent: The provider fixture emits fixed queries for the wire assertions.
     [Theory]
     [InlineData(false, false, 24_000)]
+    [InlineData(false, false, 6_000, true)]
     [InlineData(false, false, 24_001)]
     [InlineData(true, false)]
     [InlineData(false, true)]
-    public async Task Routed_codex_lease_invokes_codex_and_reports_normalized_usage(bool readsHistory, bool cardPlanning, int inputLimit = 6_000)
+    public async Task Routed_codex_lease_invokes_codex_and_reports_normalized_usage(bool readsHistory, bool cardPlanning, int inputLimit = 6_000, bool readsToolUse = false)
     {
         if (!OperatingSystem.IsLinux()) return;
         var directory = Directory.CreateTempSubdirectory("team-member-runner-fixture-");
@@ -149,6 +171,9 @@ public sealed class TeamMemberLeaseRunnerTests
                 case "$*" in *--ignore-user-config*default_permissions*shell_tool*) ;; *) exit 3;; esac
                 prompt=$(cat)
                 case "$prompt" in
+                  *Tool\ use\ response*Tool\ use\ response*) reply='{"operation":"tool-use.read","query":{"kind":"finding","findingId":"f1"}}' ;;
+                  *Tool\ use\ response*) reply='{"operation":"tool-use.read","query":{"kind":"sequence","runId":"r1","fingerprint":"f1"}}' ;;
+                  *Inspect\ calls*) reply='{"operation":"tool-use.read","query":{"kind":"finding","findingId":"f1"}}' ;;
                   *History\ response*) reply='{"items":[]}' ;;
                   *Read\ my\ series*) reply='{"operation":"history.read","query":{"figure":"Latency","from":"2024-01-01T00:00:00Z","to":"2024-03-01T00:00:00Z","granularity":"week"}}' ;;
                   *) reply='{}' ;;
@@ -167,13 +192,30 @@ public sealed class TeamMemberLeaseRunnerTests
                 StateDir = directory.FullName, BaseBranch = "main", ClaudeCliBin = "unused", CodexCliBin = binary,
             };
             await new TeamMemberLeaseRunner(options, client, _ => { }).RunAsync(new("role-key", Guid.NewGuid().ToString("N"),
-                "workspace", "team-member", "role", readsHistory ? "Read my series." : new string('a', 30_000), "gpt-6-sol", "low", 10,
+                "workspace", "team-member", "role", readsToolUse ? "Inspect calls." : readsHistory ? "Read my series." : new string('a', 30_000), "gpt-6-sol", "low", 10,
                 cardPlanning ? TeamMemberLeaseProtocol.CardPlanningMaxInputTokens : inputLimit,
                 cardPlanning ? TeamMemberLeaseProtocol.CardPlanningMaxOutputTokens : 2_500,
                 Investigation: false, SessionId: null, RepositoryPaths: null, EvidenceOnly: !readsHistory && !cardPlanning,
-                CliType: "codex", HistorySupported: readsHistory, CardPlanning: cardPlanning), CancellationToken.None);
+                CliType: "codex", HistorySupported: readsHistory, CardPlanning: cardPlanning, ToolUseReadSupported: readsToolUse), CancellationToken.None);
 
             var completion = Assert.IsType<TeamMemberLeaseCompletionWire>(handler.Completion);
+            if (readsToolUse)
+            {
+                Assert.False(completion.Success);
+                Assert.Null(completion.Response);
+                Assert.Equal("team-member-tool-use-turn-limit", completion.Error);
+                Assert.Equal(2, handler.ToolReads.Count);
+                Assert.All(handler.ToolReads, read =>
+                {
+                    Assert.Equal(completion.ClaimToken, read.ClaimToken);
+                    Assert.Equal("team-member-runner", read.RunnerId);
+                });
+                Assert.Equal("f1", handler.ToolReads[0].Query.FindingId);
+                Assert.Equal("r1", handler.ToolReads[1].Query.RunId);
+                Assert.Equal(18L, completion.InputTokens);
+                Assert.Equal(0, handler.HistoryReads);
+                return;
+            }
             if (inputLimit == 24_001)
             {
                 Assert.False(completion.Success);
@@ -263,9 +305,15 @@ public sealed class TeamMemberLeaseRunnerTests
         public TeamMemberLeaseRefusal? FirstRefusal { get; init; }
         public AgentStudio.TaskServer.Contracts.TeamMemberLeaseHistoryRequest? History { get; private set; }
         public int HistoryReads { get; private set; }
+        public List<AgentStudio.TaskServer.Contracts.TeamMemberLeaseToolUseRequest> ToolReads { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            if (request.RequestUri?.AbsolutePath == "/api/runner/team-members/tool-use")
+            {
+                ToolReads.Add((await request.Content!.ReadFromJsonAsync<AgentStudio.TaskServer.Contracts.TeamMemberLeaseToolUseRequest>(ct))!);
+                return new(HttpStatusCode.OK) { Content = new StringContent("""{"calls":[],"history":[]}""") };
+            }
             if (request.RequestUri?.AbsolutePath == "/api/runner/team-members/history")
             {
                 HistoryReads++;

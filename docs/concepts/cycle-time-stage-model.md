@@ -536,7 +536,14 @@ start day and keeps the original host measurements. Repeating the pass with
 the same input leaves the file alone. New breakdowns can carry an optional
 `runnerId`. Older breakdowns use the recorded host. Machine identity and the
 public label follow the server brief. Unmatched runners keep their own safe
-name. A runner without any identity is grouped under `unknown`.
+name. A runner without any identity is grouped under `unknown`. When the
+inventory identifies a saved runner, the next pass joins its rows under the
+machine id and recomputes run statistics from the day's attempts. Studio keeps
+the highest known CPU, memory and slot peaks across saved rows and takes hours,
+means, CPU percentile and load from the row with the most coverage, breaking
+ties in favor of the machine row and then by id in ordinal order. Studio keeps
+this saved summary if replaying retained telemetry covers fewer hours or loses
+any peak.
 
 **Daily records.** Each `days` row has a UTC `day`, a `machine` with `id` and
 `name`, a nullable `host` and a `runs` array. Five-minute UTC intervals with
@@ -547,9 +554,10 @@ runners can fill a missing metric. Occupied intervals divided by twelve give
 percentile and highest interval mean (`cpuMean`, `cpuP95`, `cpuMax`). It
 also records mean one-minute load (`load1`), mean and highest used memory
 in bytes (`memoryMeanBytes`, `memoryMaxBytes`) and mean and high occupied
-coding slots (`slotsMean`, `slotsMax`). The interval mean adds the coding
-runners' means. The daily high is the largest sum of coding slots observed
-at the same timestamp. Missing days stay blank in the charts and have no
+coding slots (`slotsMean`, `slotsMax`). At each coding timestamp, apply all
+updates together and add each coding runner's latest reading up to 30 seconds
+old. The daily mean averages the five-minute means of these totals. The daily
+high is the largest observed total. Missing days stay blank in the charts and have no
 row in storage.
 
 **Per-run measurements.** Each `runs` entry covers one `kind` (`coding` or

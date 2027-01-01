@@ -696,7 +696,8 @@ public sealed partial class RemoteReviewPlanBuilder
                             projectSettings.BuildProfile, integrationRef, changedPaths,
                             verify with { Commands = selected }, DotNetReviewReasons(selection), snapshotPlan,
                             // The batch gate, not the scoped integration step, follows this review.
-                            buildScope, integrationRunsReleaseCheck: false) with
+                            buildScope, integrationRunsReleaseCheck: false,
+                            dotNetImpactedTests: selection.Audit.ImpactedTests) with
                         {
                             BuildTestDeferredToBatch = true,
                         };
@@ -775,7 +776,8 @@ public sealed partial class RemoteReviewPlanBuilder
                 selection = KeepRoutineTests(repositoryPath, verify, selection);
                 toolPlan = V1ReviewPlaneEndpoints.FallbackPlan(repositoryPath, projectSettings.BuildProfile,
                     integrationRef, changedPaths, verify with { Commands = selection.Commands }, DotNetReviewReasons(selection),
-                    snapshotPlan, buildScope, integrationRunsReleaseCheck) with
+                    snapshotPlan, buildScope, integrationRunsReleaseCheck,
+                    dotNetImpactedTests: selection.Audit.ImpactedTests) with
                 {
                     RequireDifferentHostFailureDomain = projectSettings.RequireDifferentReviewHost == true,
                 };
@@ -802,7 +804,8 @@ public sealed partial class RemoteReviewPlanBuilder
                 selection = KeepRoutineTests(repositoryPath, verify, selection);
                 toolPlan = V1ReviewPlaneEndpoints.FallbackPlan(repositoryPath, projectSettings.BuildProfile,
                     integrationRef, changedPaths, verify with { Commands = selection.Commands }, DotNetReviewReasons(selection),
-                    snapshotPlan, buildScope, integrationRunsReleaseCheck) with
+                    snapshotPlan, buildScope, integrationRunsReleaseCheck,
+                    dotNetImpactedTests: selection.Audit.ImpactedTests) with
                 {
                     RequireDifferentHostFailureDomain = projectSettings.RequireDifferentReviewHost == true,
                 };
@@ -825,6 +828,7 @@ public sealed partial class RemoteReviewPlanBuilder
             Tags = task.Tags,
         };
         var inputs = Inputs(task);
+        var design = LocalVisualScreenshotEvidence.ReadDesign(task.FolderPath);
         // AGT-3420: the default aspect model belongs to the review CLI in use.
         var hostDefault = ReviewAspectModelPolicy.ResolveHost(_configuration);
         if (hostDefault.Fault is not null)
@@ -901,7 +905,7 @@ public sealed partial class RemoteReviewPlanBuilder
                 skipped.Add(new(aspectId, "The documentation-only requirement-fit review covers this delivery."));
                 continue;
             }
-            if (aspectId == "visual-review" && reviewPaths is not null
+            if (aspectId == "visual-review" && design is null && reviewPaths is not null
                 && !Contract.VisualReviewEvidence.IsFrontendVisualChange(reviewPaths))
             {
                 skipped.Add(new(aspectId, "No frontend template or style changed."));
@@ -1049,6 +1053,10 @@ public sealed partial class RemoteReviewPlanBuilder
         var plan = toolPlan with
         {
             Commands = commands,
+            DesignReference = design is null ? null : design with
+            {
+                TaskKey = string.IsNullOrWhiteSpace(task.TaskKey) ? task.Id : task.TaskKey,
+            },
             Preparation = noChange || conceptDossier is not null || documentationToolsSkipped
                 ? []
                 : deferBuildTest && !hasModelReview

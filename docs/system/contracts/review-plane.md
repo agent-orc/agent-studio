@@ -528,9 +528,31 @@ writes the hits to `review-verify-receipts.json` in the worker directory. The
 worker recomputes each key and reuses a receipt only on an exact match. It
 records the command as reused, without executing it, with
 `VerifyReusedFromAttemptId` and `VerifyReceipt` (source attempt, executor,
-host and original duration). The command's span has zero length. A
-`--no-build` test that runs keeps its preceding build running. Preparation is
-skipped only when every pending tool step is reused. Model aspects always run.
+host and original duration). The command's span has zero length.
+
+**Build outputs.** The planner copies the verification command's kind to the
+optional `ReviewCommandDto.verifyKind` string (`Build`, `Test` or `Lint`). Older
+workers can ignore this scheduling field. It is omitted
+when absent and excluded from the version-one library digest. For older plans
+the worker reads the aspect and baseline mode and retains the legacy
+`dotnet build` and `--no-build` checks.
+
+A green receipt supplies a result. A test that executes also needs its build
+outputs in the checkout. The worker runs its preceding builds in plan order,
+including builds those steps depend on. Valid `dependsOn` marks exclude
+independent builds. Missing or invalid marks keep the earlier builds. A
+literal `dotnet test` builds its own outputs unless it has `--no-build`.
+The worker records each replayed candidate build as executed in the current
+attempt. A fully reused tool plan skips all of these builds and preparation.
+Agent aspects always run.
+
+After preparation, each fresh merge-base checkout, clean repeat and target
+merge runs the same prerequisites before the test. The report records their
+step IDs, exits and checkout roles. A failing merge-base build stops that
+comparison as `BaselineUnavailable` and names the build, base and dependent
+test. The worker caches a measured comparison under the test and its planned
+build inputs only after the test runs.
+
 Before the report, the daemon publishes every executed candidate tool result
 with an exit code below 124 and no signal. Lookup and publish failures cost
 only reuse.

@@ -21,7 +21,7 @@ public static partial class PostMergeAttributor
 
     internal static IReadOnlyList<string> AllFailedTests(string output)
     {
-        var clean = Regex.Replace(output, @"\x1B\[[0-?]*[ -/]*[@-~]", "");
+        var clean = TestConsoleOutput.StripAnsi(output);
         var tests = FailedDotNetTest().Matches(clean).Concat(FailedOtherTest().Matches(clean))
             .Select(match => match.Groups["name"].Value.Trim());
         var python = FailedUnittest().Matches(clean)

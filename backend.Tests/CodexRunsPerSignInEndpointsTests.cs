@@ -151,11 +151,33 @@ public sealed class CodexRunsPerSignInEndpointsTests : IDisposable
         var host = Assert.Single(first.Hosts);
         Assert.Equal((KnownHost, (int?)null, (int?)5, CodexRunsPerSignInEndpoints.SourceAll),
             (host.Hostname, host.Override, host.LimitInForce, host.Source));
+        Assert.Equal("pending", host.State);
+        Assert.Equal(5, host.RunsAtMost);
 
         var second = await PutAsync(http, 5, new Dictionary<string, int?> { [KnownHost] = 2 }, first.Version);
         host = Assert.Single(second.Hosts);
         Assert.Equal((2, 2, CodexRunsPerSignInEndpoints.SourceHost),
             (host.Override, host.LimitInForce, host.Source));
+    }
+
+    [Theory]
+    [InlineData(5, 2, 5)]
+    [InlineData(8, 1, 3)]
+    [InlineData(null, 1, 3)]
+    [InlineData(4, 0, 0)]
+    public async Task The_host_ceiling_uses_reported_slots_and_only_valid_sign_ins(
+        int? effectiveSlots, int validSignIns, int expectedRuns)
+    {
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        await AdvertiseCodexHostAsync(factory, http, KnownHost, "ok", 0, 3,
+            effectiveSlots: effectiveSlots, validSignIns: validSignIns);
+
+        var host = Assert.Single((await GetViewAsync(http)).Hosts);
+        Assert.Equal(effectiveSlots ?? 8, host.HostSlotsInForce);
+        Assert.Equal(expectedRuns, host.RunsAtMost);
+        Assert.Equal(validSignIns == 0 ? "pending" : "applied", host.State);
     }
 
     [Fact]
@@ -169,6 +191,56 @@ public sealed class CodexRunsPerSignInEndpointsTests : IDisposable
         var host = Assert.Single((await GetViewAsync(http)).Hosts);
         Assert.Equal(3, host.LimitInForce);
         Assert.Equal(5, host.PlacesInUse);
+    }
+
+    [Fact]
+    public async Task A_global_change_preserves_an_offline_override_until_the_caller_clears_it()
+    {
+        CodexRunsPerSignInResponse view;
+        using (var online = BuildFactory())
+        using (var client = online.CreateClient())
+        {
+            client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+            await AdvertiseCodexHostAsync(online, client, KnownHost, "ok", 1, 3);
+            await PutAsync(client, 4, new Dictionary<string, int?> { [KnownHost] = 2 }, 0);
+            view = await GetViewAsync(client);
+        }
+
+        // Restart with the saved policy and an empty runner registry.
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var hosts = view.Hosts.ToDictionary(host => host.Hostname, host => host.Override);
+        var saved = await PutAsync(http, 5, hosts, view.Version);
+        Assert.Equal(5, saved.Limit);
+        var offline = Assert.Single((await GetViewAsync(http)).Hosts);
+        Assert.Equal((KnownHost, 2, "offline"), (offline.Hostname, offline.Override, offline.State));
+
+        hosts[KnownHost] = null;
+        var cleared = await PutAsync(http, 5, hosts, saved.Version);
+        Assert.Empty(cleared.Hosts);
+        using var refused = await http.PutAsJsonAsync(QuotaPath,
+            new { limit = 6, hosts = new Dictionary<string, int?> { [KnownHost] = 2 }, version = cleared.Version });
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal(5, (await GetViewAsync(http)).Limit);
+    }
+
+    [Fact]
+    public async Task Only_registered_coding_hosts_appear_offline_before_their_first_report()
+    {
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        await RegisterRunnerAsync(http, "coding-one", KnownHost, Contract.ReviewCapabilities.CodingExecutor);
+        await RegisterRunnerAsync(http, "coding-two", KnownHost, Contract.ReviewCapabilities.CodingExecutor);
+        await RegisterRunnerAsync(http, "review-one", "review-7", Contract.ReviewCapabilities.ReviewExecutor);
+
+        var host = Assert.Single((await GetViewAsync(http)).Hosts);
+        Assert.Equal((KnownHost, "offline"), (host.Hostname, host.State));
+        Assert.Null(host.ValidSignIns);
+        Assert.Null(host.PlacesInUse);
+        Assert.Null(host.HostSlotsInForce);
+        Assert.Null(host.RunsAtMost);
     }
 
     [Fact]
@@ -340,23 +412,37 @@ public sealed class CodexRunsPerSignInEndpointsTests : IDisposable
     private static IReadOnlyList<ControlPlaneAuditEntry> Audits(ControlPlaneAuditLog audit)
         => audit.ReadNewest(entry => entry.Operation == "codex-runs-per-sign-in-set", 10);
 
-    private static async Task AdvertiseCodexHostAsync(
-        WebApplicationFactory<Program> factory, HttpClient http, string hostname, string signal,
-        int placesInUse, int placeLimit, string runnerId = "codex-rps-runner")
+    private static async Task RegisterRunnerAsync(HttpClient http, string runnerId, string hostname, string role)
     {
         (await http.PutAsJsonAsync($"/api/v1/runners/{runnerId}", new Contract.RegisterRunnerRequest(
-            "codex-rps-runner", hostname, "instance-1", "1.0.0", Contract.TaskServerProtocol.Current,
-            [Contract.ReviewCapabilities.CodingExecutor]))).EnsureSuccessStatusCode();
+            runnerId, hostname, "instance-1", "1.0.0", Contract.TaskServerProtocol.Current,
+            [role, Contract.CapabilityProtocol.CodexRunsPerSignIn],
+            BootstrapMaxParallelism: 8))).EnsureSuccessStatusCode();
+    }
+
+    private static async Task AdvertiseCodexHostAsync(
+        WebApplicationFactory<Program> factory, HttpClient http, string hostname, string signal,
+        int placesInUse, int placeLimit, string runnerId = "codex-rps-runner",
+        int? effectiveSlots = null, int validSignIns = 1)
+    {
+        await RegisterRunnerAsync(http, runnerId, hostname, Contract.ReviewCapabilities.CodingExecutor);
         var now = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        var telemetry = effectiveSlots is null ? null : new Contract.HostTelemetrySnapshotDto(
+            now, null, null, null, null, null, null, null, null, null, null, 8, 0,
+            Structure: new(now, runnerId, now.AddMinutes(3), hostname, "coding", null, [], null, [], null, [],
+                SlotLimit: 8, EffectiveSlotLimit: effectiveSlots));
         (await http.PutAsJsonAsync($"/api/v1/runners/{runnerId}/capabilities",
             new Contract.CapabilityAdvertisementRequest(runnerId, "instance-1", Contract.CapabilityProtocol.CurrentSchemaVersion,
                 now, 180, now.Ticks,
                 [
                     new(Contract.CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution", "ready"),
-                    new($"codex-sign-in:1", "codex-sign-in", "ready", Identity: "1", Signal: signal,
+                    .. Enumerable.Range(1, validSignIns).Select(id => new Contract.AdvertisedCapabilityDto(
+                        $"codex-sign-in:{id}", "codex-sign-in", "ready", Identity: id.ToString(), Signal: signal,
                         CredentialHealth: signal == "signed-out" ? "invalid" : "valid",
-                        PlacesInUse: placesInUse, PlaceLimit: placeLimit),
-                ])))
+                        PlacesInUse: placesInUse, PlaceLimit: placeLimit)),
+                    new("codex-sign-in:9", "codex-sign-in", "ready", Identity: "9", Signal: "signed-out",
+                        CredentialHealth: "invalid"),
+                ], Telemetry: telemetry)))
             .EnsureSuccessStatusCode();
     }
 
