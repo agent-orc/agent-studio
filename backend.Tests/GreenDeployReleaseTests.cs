@@ -7,7 +7,6 @@ using System.Text;
 using System.Text.Json;
 using AgentStudio.Deploy;
 using AgentStudio.Gates;
-using AgentStudio.Integration;
 using AgentStudio.Operator;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Projects;
@@ -112,9 +111,10 @@ public sealed class GreenDeployReleaseTests : IDisposable
         if (scenario == "unreadable-delivery") await File.WriteAllTextAsync(ReviewSubjectStore.PathFor(Folder), "{");
         if (scenario == "unreadable-check")
         {
-            host.Services.GetRequiredService<BatchGateStore>().RecordBaseVerdict(new("alpha", _live, "digest", "fail", "Broken.Test",
+            var gates = host.Services.GetRequiredService<BatchGateStore>();
+            gates.RecordBaseVerdict(new("alpha", _live, "digest", "fail", "Broken.Test",
                 "full suite", "evidence", _clock.GetUtcNow(), BatchGateBaseCheckSources.FullSuite));
-            var verdict = Assert.Single(Directory.GetFiles(Path.Combine(_root, "batch-gates", "base-verdicts"), "*.json", SearchOption.AllDirectories));
+            var verdict = Assert.Single(Directory.GetFiles(Path.Combine(gates.StorageRoot, "base-verdicts"), "*.json", SearchOption.AllDirectories));
             await File.WriteAllTextAsync(verdict, "{");
         }
         if (scenario == "unreadable-records")
@@ -464,10 +464,6 @@ public sealed class GreenDeployReleaseTests : IDisposable
                 services.AddSingleton<TimeProvider>(_clock);
                 services.RemoveAll<AccessSecurityStore>();
                 services.AddSingleton(provider => LowCostPasswordHashes.Store(provider));
-                services.RemoveAll<BatchGateStore>();
-                services.AddSingleton(new BatchGateStore(Path.Combine(_root, "batch-gates")));
-                services.RemoveAll<PostMergeRunStore>();
-                services.AddSingleton(new PostMergeRunStore(Path.Combine(_root, "post-merge")));
             });
         });
 

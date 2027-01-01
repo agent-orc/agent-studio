@@ -455,7 +455,7 @@ public sealed class DeployQuickChangesTests : IDisposable
         var tasks = Path.Combine(_root, "demo-tasks");
         Directory.CreateDirectory(tasks);
         Directory.CreateDirectory(Path.Combine(_root, "workspace"));
-        return new TestHostFactory().WithWebHostBuilder(builder =>
+        return new TestHostFactory { SharedStateRoot = Path.Combine(_root, "state") }.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
             builder.UseSetting("TaskRepository", Path.Combine(_root, "workspace"));

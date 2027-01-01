@@ -11,6 +11,7 @@ namespace AgentStudio.Cli;
 /// </summary>
 public sealed class ClaudeModelDiscovery
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     private static readonly Regex ModelLineRegex = new(
         @"^\s*(?<marker>[\u276F>\?\*\u2713\u2714\u2705])?\s*(?<label>(?:Claude\s+)?(?:Opus|Fable|Sonnet|Haiku)\s+[A-Za-z0-9 .\-_]+?)(?<default>\s+\((?:default|selected)\))?\s*$",
         RegexOptions.Compiled | RegexOptions.Multiline | RegexOptions.IgnoreCase);
@@ -57,7 +58,7 @@ public sealed class ClaudeModelDiscovery
     {
         get
         {
-            var dir = LocalStateRoot.Combine("agent-taskboard");
+            var dir = _localState.Combine("agent-taskboard");
             Directory.CreateDirectory(dir);
             return Path.Combine(dir, "claude-model-catalog.json");
         }

@@ -57,9 +57,10 @@ public sealed record TailAllowance(string Id, string Project, string Provider, s
 /// </summary>
 public sealed class CardMoveStore(IConfiguration configuration, IAtomicJsonFileWriter writer)
 {
+    private readonly LocalStateRoot.Location _localState = LocalStateRoot.Current;
     private readonly object _gate = new();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private string Directory => Path.Combine(configuration["TaskRepository"] ?? LocalStateRoot.Combine("agent-taskboard"),
+    private string Directory => Path.Combine(configuration["TaskRepository"] ?? _localState.Combine("agent-taskboard"),
         ".runtime", "quota-distribution");
 
     public IReadOnlyList<CardMove> Read() => Transact<IReadOnlyList<CardMove>>(rows => (null, rows));

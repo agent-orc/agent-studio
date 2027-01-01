@@ -620,8 +620,6 @@ public sealed class ContinueRoundBaseEndpointTests : IDisposable
             builder.ConfigureTestServices(services =>
             {
                 services.RemoveAll<IHostedService>();
-                services.RemoveAll<BatchGateStore>();
-                services.AddSingleton(new BatchGateStore(Path.Combine(_root, "batch-gates")));
                 if (isolationFlightActive)
                 {
                     // The hosted pilot is disabled in this HTTP fixture; model
