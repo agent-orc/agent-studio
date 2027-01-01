@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 
@@ -8,6 +7,10 @@ namespace AgentRunner;
 /// <summary>
 /// The host salvage directory: worktree tarballs written by the retired host
 /// snapshot script as <c>[&lt;project&gt;-]&lt;card&gt;[-&lt;suffix&gt;]-&lt;stamp&gt;.tgz</c>.
+/// A final name publishes a complete, immutable archive. Writers must write and
+/// close a temporary file in this directory, then rename it into place. A new
+/// snapshot can replace the name, but must never edit the published file in place.
+/// The runner only restores interrupted claims by moving the closed archive back.
 /// Only top-level regular files with that name shape are retention candidates;
 /// every other entry is measured for the report but never deleted.
 /// </summary>
@@ -86,7 +89,6 @@ internal static partial class SalvageTarballStore
                     SalvageEntryKind.Tarball, info.Name, projectId, cardKey, modified, entrySize)
                 {
                     TarballIdentity = identity,
-                    TarballDigest = identity is null ? null : ContentDigest(path),
                 });
             }
             else
@@ -122,7 +124,7 @@ internal static partial class SalvageTarballStore
                 error = "entry is a link";
                 return false;
             }
-            if (entry.TarballIdentity is not { } expected || entry.TarballDigest is null
+            if (entry.TarballIdentity is not { } expected
                 || SalvageTarballIdentity.Read(path) != expected || !MatchesInventory(info, entry))
             {
                 error = "tarball changed since inventory";
@@ -143,13 +145,10 @@ internal static partial class SalvageTarballStore
                 File.Move(path, claimed, overwrite: true);
                 try
                 {
-                    // Rename changes ctime. Check the bytes as well as file identity
-                    // in case a writer restored the original length and write time.
-                    var actual = SalvageTarballIdentity.Read(claimed);
-                    if (!expected.SameFile(actual)
-                        || !MatchesInventory(new FileInfo(claimed), entry)
-                        || ContentDigest(claimed) != entry.TarballDigest
-                        || SalvageTarballIdentity.Read(claimed) != actual)
+                    // A publication can win the race with the move. Only unlink the
+                    // inventoried file, now isolated from publishers in our claim.
+                    if (SalvageTarballIdentity.Read(claimed) != expected
+                        || !MatchesInventory(new FileInfo(claimed), entry))
                     {
                         error = "tarball changed since inventory";
                         return false;
@@ -171,20 +170,6 @@ internal static partial class SalvageTarballStore
         {
             error = exception.Message;
             return false;
-        }
-    }
-
-    private static string? ContentDigest(string path)
-    {
-        try
-        {
-            using var stream = File.OpenRead(path);
-            return Convert.ToHexString(SHA256.HashData(stream));
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            // An unreadable archive still counts towards disk usage.
-            return null;
         }
     }
 
@@ -266,30 +251,25 @@ internal static partial class SalvageTarballStore
 }
 
 // File names, lengths and write times can all be reused by a publisher.
-// The change time also detects in-place edits, but a rename itself can change it.
-internal sealed record SalvageTarballIdentity(
-    ulong Device, ulong FileId, long BirthTime, long ChangeTime, uint ChangeNanoseconds)
+// Compare the file ID and its creation time, which survive the claim rename.
+internal sealed record SalvageTarballIdentity(ulong Device, ulong FileId, long BirthTime)
 {
-    internal bool SameFile(SalvageTarballIdentity? other)
-        => other is not null && Device == other.Device && FileId == other.FileId && BirthTime == other.BirthTime;
-
     internal static SalvageTarballIdentity? Read(string path)
     {
         if (OperatingSystem.IsLinux())
         {
             const int currentDirectory = -100, noFollow = 0x100;
-            const uint typeInodeAndChange = 0x181, birth = 0x800;
-            if (Statx(currentDirectory, path, noFollow, typeInodeAndChange | birth, out var file) != 0
-                || (file.Mask & typeInodeAndChange) != typeInodeAndChange || (file.Mode & 0xf000) != 0x8000)
+            const uint typeAndInode = 0x101, birth = 0x800;
+            if (Statx(currentDirectory, path, noFollow, typeAndInode | birth, out var file) != 0
+                || (file.Mask & typeAndInode) != typeAndInode || (file.Mode & 0xf000) != 0x8000)
                 return null;
             return new(((ulong)file.Major << 32) | file.Minor, file.Inode,
-                (file.Mask & birth) == 0 ? 0 : file.BirthSeconds * 1_000_000_000 + file.BirthNanoseconds,
-                file.ChangeSeconds, file.ChangeNanoseconds);
+                (file.Mask & birth) == 0 ? 0 : file.BirthSeconds * 1_000_000_000 + file.BirthNanoseconds);
         }
         if (OperatingSystem.IsMacOS())
         {
             if (MacFileMetadata.Read(path, out var file) != 0 || file.IsDirectory) return null;
-            return new(file.Device, file.FileId, File.GetCreationTimeUtc(path).Ticks, 0, 0);
+            return new(file.Device, file.FileId, File.GetCreationTimeUtc(path).Ticks);
         }
         if (OperatingSystem.IsWindows())
         {
@@ -297,7 +277,7 @@ internal sealed record SalvageTarballIdentity(
             {
                 using var handle = File.OpenHandle(path, share: FileShare.ReadWrite | FileShare.Delete);
                 if (!GetFileInformationByHandle(handle, out var file)) return null;
-                return new(file.Volume, ((ulong)file.IndexHigh << 32) | file.IndexLow, file.Creation, 0, 0);
+                return new(file.Volume, ((ulong)file.IndexHigh << 32) | file.IndexLow, file.Creation);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
@@ -317,8 +297,6 @@ internal sealed record SalvageTarballIdentity(
         [FieldOffset(32)] public ulong Inode;
         [FieldOffset(80)] public long BirthSeconds;
         [FieldOffset(88)] public uint BirthNanoseconds;
-        [FieldOffset(96)] public long ChangeSeconds;
-        [FieldOffset(104)] public uint ChangeNanoseconds;
         [FieldOffset(136)] public uint Major;
         [FieldOffset(140)] public uint Minor;
     }
