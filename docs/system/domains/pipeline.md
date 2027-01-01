@@ -4963,8 +4963,9 @@ operator changes cause the step to fail before its writer runs.
   - Before the merge, Dossier placement fetches the fenced result and requires
     its diff against the integration line to stay inside one `docs/<slug>/`
     directory. The sole exception is adding table rows to `docs/start/README.md`
-    whose links all point into that directory, for example
-    `| Topic | [Dossier](../<slug>/index.html) |`. Editing or deleting existing
+    with one link into that directory in the first cell and plain text in the
+    second, for example
+    `| [Dossier](../<slug>/index.html) | Topic |`. Editing or deleting existing
     rows, adding prose or linking elsewhere fails placement. The refusal
     names the offending paths. The diff starts at the merge base of the result
     with the whole integration line: the Studio lane, a freshly fetched

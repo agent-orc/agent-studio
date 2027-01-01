@@ -20,17 +20,23 @@ public sealed class ConceptPipelineTests : IDisposable
     }
 
     [Theory]
-    [InlineData("+| Topic | [Dossier](../topic/index.html) |", true)]
     [InlineData("+| [Topic](../topic/) | Description |", true)]
-    [InlineData(" \n+| Topic | [Dossier](../topic/index.html) |\n | Topic | Start here |\n |---|---|", false)]
-    [InlineData("+| Topic | [Dossier](../topic/index.html) |\n-| Old | Row |", false)]
-    [InlineData("+| Other | [Dossier](../topic-other/index.html) |", false)]
-    [InlineData("+| Topic | [Dossier](../topic/%2e%2e/other/index.html) |", false)]
-    [InlineData("+| Topic | [Dossier](../topic/index.html) [Other](../other/) |", false)]
-    [InlineData("+| Topic | `[Dossier](../topic/index.html)` |", false)]
-    [InlineData("+| Topic | [Dossier](../topic/index.html) |\n+More text", false)]
+    [InlineData("+| [Topic](../topic/section/index.html) | Section: details |", true)]
+    [InlineData("+| Topic | [Dossier](../topic/index.html) |", false)]
+    [InlineData("+| [Title | Description](../topic/index.html) |", false)]
+    [InlineData(" \n+| [Topic](../topic/) | Description |\n | Topic | Start here |\n |---|---|", false)]
+    [InlineData("+| [Topic](../topic/) | Description |\n-| Old | Row |", false)]
+    [InlineData("+| [Other](../topic-other/index.html) | Description |", false)]
+    [InlineData("+| [Topic](../topic/%2e%2e/other/index.html) | Description |", false)]
+    [InlineData("+| [Topic](../topic/) | [Other](../topic/) |", false)]
+    [InlineData("+| [Topic](../topic/) | ![Image](../topic/image.png) |", false)]
+    [InlineData("+| [Topic](../topic/) | <b>HTML</b> |", false)]
+    [InlineData("+| [Topic](../topic/) | Text\\ |", false)]
+    [InlineData("+| [Topic](../topic/) | One | Two |", false)]
+    [InlineData("+| Text [Topic](../topic/) | Description |", false)]
+    [InlineData("+| [Topic](../topic/) | Description |\n+More text", false)]
     [InlineData("+| Topic | No link |", false)]
-    [InlineData(" \n+| Topic | [Dossier](../topic/index.html) |", false)]
+    [InlineData(" \n+| [Topic](../topic/) | Description |", false)]
     public void Index_exception_requires_an_additive_table_diff_for_the_delivered_topic(string lines, bool allowed)
     {
         const string index = "docs/start/README.md";

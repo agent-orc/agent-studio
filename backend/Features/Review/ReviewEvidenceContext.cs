@@ -383,7 +383,7 @@ public static class ReviewCardMode
             TaskModes.Concept =>
                 "Card mode: concept (product-source-read-only). This task delivers one Dossier under "
                 + "docs/<slug>/ with workbench.json and index.html. "
-                + "Outside that directory, only added docs/start/README.md table rows linking to this Dossier are legitimate. "
+                + "Outside that directory, docs/start/README.md may gain only table rows with one link to this Dossier in the first cell and plain text in the second. "
                 + "Review completeness, alternatives, recommendation, evidence, and open decisions; do not require build/test evidence.",
             _ =>
                 "Card mode: coding. A code change set is expected; the deliverables are the committed diff plus any "
