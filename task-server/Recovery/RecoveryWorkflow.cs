@@ -814,7 +814,13 @@ public sealed class RecoveryWorkflow(TaskServerStore store, TaskServerOptions op
         var staging = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            await File.WriteAllTextAsync(staging, JsonSerializer.Serialize(receipt, RecoveryJson.Options) + Environment.NewLine, ct);
+            var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(receipt, RecoveryJson.Options) + Environment.NewLine);
+            await using (var stream = new FileStream(staging, FileMode.CreateNew, FileAccess.Write,
+                             FileShare.None, 4096, FileOptions.Asynchronous))
+            {
+                await stream.WriteAsync(bytes, ct);
+                stream.Flush(flushToDisk: true);
+            }
             AfterReceiptStaged?.Invoke();
             File.Move(staging, path, overwrite: true);
         }
