@@ -311,6 +311,23 @@ value in force again writes nothing. The limit inside each host is separate, see
 
 ## Codex runs per sign-in
 
+In Studio, open Workspace settings, then Quota and Guardrails. The setting
+follows Shared Claude limit. The question mark opens a walkthrough and a
+local guide at `#/workspace/settings/codex-runs`. The guide can simulate
+other limits and slot counts without writing them. The setting previews
+the number of cards before Save. Recommended clears both the global limit
+and every host override.
+
+For each host, multiply valid sign-ins by its chosen limit and take the
+lower of that product and coding slots. If the quota response lacks slots,
+Studio looks up the coding runner by host ID in the execution host registry.
+Hosts with missing counts appear separately from the total. The guide
+estimates weekly usage per hour by dividing the weekly rate from
+`GET /api/cli/quota/history?cli=codex` by occupied Codex places, including
+reviews, and multiplying by simulated cards. Hours left equal the unused
+percentage divided by this hourly estimate. Both estimates need complete
+host counts, a running card, a positive rate and the current weekly share.
+
 `/api/cli/quota/codex-runs-per-sign-in` (AGT-5789) holds how many heavy Codex
 runs may share one sign-in: one optional value for all hosts, and optional
 overrides for named hosts (keyed by the hostname their runners report). A

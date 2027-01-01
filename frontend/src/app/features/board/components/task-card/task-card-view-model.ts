@@ -1,3 +1,4 @@
+import { QUOTA_RESET_HEADLINE } from '../../../../models/ready-wait-reason';
 import { isTerminalTaskState, TaskState, integrationRecordTooltip, latestIntegratedRecord } from '../../../../models/task.model';
 import type { TaskInfo, ClientSummary, CliType, TagRegistryEntry, AutoLoopSnapshot, PendingIntent, TaskMode } from '../../../../models/task.model';
 import type { TaskCommitInfo } from '../../../../features/git';
@@ -1163,7 +1164,7 @@ export function buildQuotaWaitBadge(wait: TaskInfo['quotaWait'], nowMs: number):
   const resetLabel = new Date(resetMs).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
   const remaining = minutesLeft > 0 ? `${minutesLeft} min remaining` : 'reset due · refreshing';
   return {
-    label: `Waiting for quota reset ${resetLabel} · ${remaining}`,
+    label: `${QUOTA_RESET_HEADLINE} ${resetLabel} · ${remaining}`,
     minutesLeft,
     tooltip: `${wait.reason}. The runner keeps this state visible and retries admission after refreshing ${wait.cliType} quota.`,
   };

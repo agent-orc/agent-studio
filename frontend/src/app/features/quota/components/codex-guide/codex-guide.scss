@@ -1,0 +1,67 @@
+:host {
+  display: block;
+  min-width: 0;
+  padding: var(--studio-spacing-5);
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-md);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+header, .adjust, .marks {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+}
+header { justify-content: space-between; }
+h2, h3, dt, strong { color: var(--studio-fg-strong); font-weight: 600; }
+h2 { font-size: var(--studio-font-size-xl); margin: 0; }
+h3 {
+  margin: var(--studio-spacing-5) 0 var(--studio-spacing-2);
+  padding-bottom: var(--studio-spacing-1);
+  border-bottom: 1px solid var(--studio-border);
+  font-size: var(--studio-font-size-lg);
+}
+strong, .metrics span { display: block; }
+p, dd, dt { margin: 0 0 var(--studio-spacing-2); }
+p, dd { color: var(--studio-fg-dim); }
+dd { margin-bottom: var(--studio-spacing-3); }
+a { color: var(--studio-accent); }
+.limits, .metrics, .explanation, .host {
+  display: grid;
+  gap: var(--studio-spacing-4);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  overflow-wrap: anywhere;
+}
+.explanation { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--studio-spacing-6); }
+.host {
+  grid-template-columns: 1fr 1fr 1fr auto 1.3fr;
+  align-items: center;
+  padding-block: var(--studio-spacing-3);
+  border-bottom: 1px solid var(--studio-border);
+}
+button { margin: 0; min-width: 40px; min-height: 40px; }
+.marks { gap: var(--studio-spacing-1); margin-top: var(--studio-spacing-1); }
+i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid var(--studio-fg-dim);
+}
+.slots i { border-radius: var(--studio-radius-sm); }
+.full { background: var(--studio-accent); border-color: var(--studio-accent); }
+.metrics { padding-block: var(--studio-spacing-3); }
+.metrics strong { font-size: var(--studio-font-size-xl); }
+@container (max-width: 780px) {
+  .limits, .metrics, .explanation { grid-template-columns: minmax(0, 1fr); gap: var(--studio-spacing-2); }
+  .host {
+    grid-template-columns: 1fr auto;
+    gap: var(--studio-spacing-2);
+    > :first-child, > :nth-child(2), > :last-child { grid-column: 1 / -1; }
+  }
+}
+
+.key { margin: var(--studio-spacing-2) 0 0; }
+
+:host > a:last-child { display: inline-block; margin-top: var(--studio-spacing-4); }

@@ -1,3 +1,4 @@
+import type { CodexChoice, CodexSettings } from '../models/codex-runs';
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type { QuotaReport, QuotaSnapshot } from '../models/quota.model';
@@ -241,6 +242,14 @@ export class QuotaApiService {
       defaultCapPct: number;
       caps: Record<string, Record<string, number>>;
     }>(`${this.baseUrl}/cli/quota/caps`, { cliType, windowLabel, capPct });
+  }
+
+  getCodexRuns() {
+    return this.http.get<CodexSettings>(`${this.baseUrl}/cli/quota/codex-runs-per-sign-in`);
+  }
+
+  setCodexRuns(choice: CodexChoice, version: number) {
+    return this.http.put<CodexSettings>(`${this.baseUrl}/cli/quota/codex-runs-per-sign-in`, { ...choice, version });
   }
 
   getClaudeParallelLimit() {
