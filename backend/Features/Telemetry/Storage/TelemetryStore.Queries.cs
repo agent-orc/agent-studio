@@ -65,6 +65,7 @@ public sealed partial class TelemetryStore
         using var connection = Open(DatabasePath(key), create: false);
         if (connection is null) return empty;
 
+        var table = plan.Resolution == MetricResolution.Minute ? "metric_minute" : "metric_hour";
         var series = new List<(long Id, string Attributes, string Unit, string Kind, MetricTemporality Temporality)>();
         using (var command = Command(connection, null, ""))
         {
@@ -79,7 +80,15 @@ public sealed partial class TelemetryStore
                 index++;
             }
             command.Parameters.AddWithValue("$limit", query.MaxSeries + 1);
-            command.CommandText = $"SELECT id, attributes, unit, kind, temporality FROM series WHERE {string.Join(" AND ", filters)} ORDER BY id LIMIT $limit";
+            command.Parameters.AddWithValue("$from", plan.FromSeconds);
+            command.Parameters.AddWithValue("$to", plan.ToSeconds);
+            // Keep empty series for callers that inspect their metadata, after series with points.
+            command.CommandText = $"""
+                SELECT id, attributes, unit, kind, temporality FROM series WHERE {string.Join(" AND ", filters)}
+                ORDER BY EXISTS (
+                    SELECT 1 FROM {table} WHERE series_id = series.id AND bucket >= $from AND bucket < $to
+                ) DESC, id LIMIT $limit
+                """;
             using var reader = command.ExecuteReader();
             while (reader.Read()) series.Add((reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), (MetricTemporality)reader.GetInt32(4)));
         }
@@ -94,7 +103,6 @@ public sealed partial class TelemetryStore
             for (var index = 0; index < series.Count; index++) command.Parameters.AddWithValue("$id" + index.ToString(CultureInfo.InvariantCulture), series[index].Id);
             command.Parameters.AddWithValue("$from", plan.FromSeconds);
             command.Parameters.AddWithValue("$to", plan.ToSeconds);
-            var table = plan.Resolution == MetricResolution.Minute ? "metric_minute" : "metric_hour";
             command.CommandText = $"""
                 SELECT series_id, bucket, count_value, sum_value, min_value, max_value, last_value, last_time
                 FROM {table} WHERE series_id IN ({ids}) AND bucket >= $from AND bucket < $to

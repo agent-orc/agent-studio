@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, HostListener, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { catchError, forkJoin, map, of, switchMap } from 'rxjs';
 import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
@@ -367,7 +368,7 @@ export class ProjectBasicsCardComponent {
     forkJoin({
       workspaces: this.tasks.getRegistryWorkspaces({ includeArchived: true }),
       settings: this.tasks.getProjectSettings(projectName).pipe(catchError(() => of(undefined))),
-    }).subscribe({
+    }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: ({ workspaces, settings }) => {
         this.workspaces.set(workspaces ?? []);
         this.lookup.setWorkspaces(workspaces ?? []);

@@ -78,6 +78,14 @@ public sealed class GoalStatePolicyTests
     }
 
     [Fact]
+    public void A_future_team_lead_run_is_not_progress_in_the_last_day()
+    {
+        var result = GoalStatePolicy.Evaluate(Facts(lastTeamLeadRun: Now.AddMinutes(1)));
+
+        Assert.Equal(GoalStateRules.Stalled, result.Rule);
+    }
+
+    [Fact]
     public void A_recent_team_lead_run_keeps_the_goal_from_stalling()
     {
         var result = GoalStatePolicy.Evaluate(Facts(cards: [Card("AGT-1", TaskStates.Progress, claimed: [Now.AddHours(-25)])],

@@ -23,7 +23,7 @@ internal static class CodeQualityFindingVerifier
             unavailable = "The verifier is disabled in the review plan.";
         else if (claims.Length > 0)
         {
-            var prompt = Prompt(claims, baseSha, headSha);
+            var prompt = Prompt(claims, baseSha, headSha, previous);
             var budget = ReviewAspectBudgetPolicy.Derive(route.CliType, route.Model, route.ThinkingLevel, prompt.Length);
             var command = new ReviewCommandDto(ReviewFindingVerificationPolicy.StepId, finder.Aspect,
                 route.CliType, [], TimeoutSeconds: budget.Seconds, ExecutionKind: ReviewCommandKinds.AgentAspect,
@@ -55,7 +55,7 @@ internal static class CodeQualityFindingVerifier
                 verdict.Missing, unavailable, results, usage, initialFinderUsage),
         };
         return blocking
-            ? ReviewFindingVerificationPolicy.Settle(recorded, changedPaths, route.Enabled)
+            ? ReviewFindingVerificationPolicy.Settle(recorded, changedPaths, route.Enabled, previous)
             : CodeQualityReviewPolicy.Normalize(recorded, finder.Prompt);
     }
 
@@ -68,11 +68,14 @@ internal static class CodeQualityFindingVerifier
                 .Select(recheck => finding with { Evidence = recheck.Evidence! })))
             .DistinctBy(finding => (finding.Subject, finding.Contract, finding.Violation, finding.Evidence)).ToArray();
 
-    private static string Prompt(IReadOnlyList<ReviewFindingClaim> claims, string baseSha, string headSha) => $$"""
+    private static string Prompt(IReadOnlyList<ReviewFindingClaim> claims, string baseSha, string headSha,
+        IReadOnlyList<ReviewFindingClaim>? previous) => $$"""
         Independently verify the proposed code-quality blockers in the exact delivery checkout. Read each cited
         file at the supplied lines or hunk. Trace the relevant caller, contract, and reachable failure path.
         The reviewed change runs from {{baseSha}} (base) to {{headSha}} (delivery).
         Confirm a finding only when you can establish a concrete shipping defect introduced by the delivery.
+        For an earlier blocker (priorId supplied), independently confirm the identical reachable defect at
+        the delivery SHA even if that file was already in the base. The last diff may touch unrelated files.
         Check the base when needed to distinguish a regression from pre-existing behavior. Reject speculation,
         style preferences, and cases where an existing guard or caller makes the claimed consequence unreachable.
         Evaluate each claim separately. Do not look for additional findings or edit the checkout.
@@ -83,7 +86,12 @@ internal static class CodeQualityFindingVerifier
         proves or disproves the claimed consequence). Use unconfirmed if the checkout evidence is inconclusive.
 
         """ + ReviewFindingRoundPrompt.RenderData(claims.Select((finding, index) =>
-            JsonSerializer.Serialize(new { id = index + 1, finding.Subject, finding.Contract, finding.Violation, finding.Evidence }, Json)).ToArray());
+            JsonSerializer.Serialize(new
+            {
+                id = index + 1,
+                priorId = previous?.FirstOrDefault(prior => ReviewFindingIdentity.Matches(finding, prior))?.Id,
+                finding.Subject, finding.Contract, finding.Violation, finding.Evidence,
+            }, Json)).ToArray());
 
     private static FindingReply[] ReadReplies(string output, int count)
     {

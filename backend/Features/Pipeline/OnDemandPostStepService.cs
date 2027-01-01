@@ -57,33 +57,51 @@ public sealed class OnDemandPostStepService
 
     public IReadOnlyList<string> ReadPlan(string jobFolderPath)
     {
-        var path = Path.Combine(jobFolderPath, ".metadata", PlanFileName);
         try
         {
-            if (!File.Exists(path)) return [];
-            return JsonSerializer.Deserialize<CardPostStepPlan>(File.ReadAllText(path), JsonOptions)?.StepIds
-                ?.Where(IsSupported).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() ?? [];
+            return LoadPlan(Path.Combine(jobFolderPath, ".metadata", PlanFileName));
         }
-        catch
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
+            SilentCatch.Note(ex, "OnDemandPostStepService: unable to display the card plan.");
             return [];
         }
     }
 
+    // Only a missing plan may start empty. A failed read must stop an edit
+    // before it replaces the saved steps or starts the requested writer.
+    private static IReadOnlyList<string> LoadPlan(string path)
+    {
+        string json;
+        try
+        {
+            json = File.ReadAllText(path);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return [];
+        }
+
+        var ids = JsonSerializer.Deserialize<CardPostStepPlan>(json, JsonOptions)?.StepIds
+            ?? throw new JsonException("Card plan requires stepIds.");
+        var current = new List<string>();
+        foreach (var id in ids)
+        {
+            if (Supported.TryGetValue(id, out var canonical) && !current.Contains(canonical))
+                current.Add(canonical);
+        }
+        return current;
+    }
+
     public void AddToPlan(string jobFolderPath, string stepId)
     {
-        if (!IsSupported(stepId)) throw new ArgumentOutOfRangeException(nameof(stepId));
+        if (!Supported.TryGetValue(stepId, out var canonical)) throw new ArgumentOutOfRangeException(nameof(stepId));
         var planKey = Path.GetFullPath(jobFolderPath);
         lock (_planGates.GetOrAdd(planKey, static _ => new object()))
         {
-            var ids = ReadPlan(jobFolderPath).Append(stepId)
-                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            var dir = Path.Combine(jobFolderPath, ".metadata");
-            Directory.CreateDirectory(dir);
-            var target = Path.Combine(dir, PlanFileName);
-            var temp = target + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(new CardPostStepPlan(ids), JsonOptions));
-            File.Move(temp, target, overwrite: true);
+            var target = Path.Combine(planKey, ".metadata", PlanFileName);
+            var ids = LoadPlan(target).Append(canonical).Distinct().ToArray();
+            DurableFile.WriteAllText(target, JsonSerializer.Serialize(new CardPostStepPlan(ids), JsonOptions));
         }
     }
 
@@ -115,9 +133,10 @@ public sealed class OnDemandPostStepService
         bool addToCard,
         CancellationToken ct)
     {
-        if (!IsSupported(stepId))
+        if (!Supported.TryGetValue(stepId, out var canonical))
             throw new NotSupportedException($"Post-step '{stepId}' does not support on-demand execution.");
 
+        stepId = canonical;
         var gateKey = $"{Path.GetFullPath(task.FolderPath)}::{stepId}";
         var gate = _runGates.GetOrAdd(gateKey, static _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(ct);

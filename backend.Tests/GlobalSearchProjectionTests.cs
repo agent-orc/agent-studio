@@ -129,6 +129,43 @@ public sealed class GlobalSearchProjectionTests : IDisposable
     }
 
     [Fact]
+    public void Locked_prompt_does_not_hide_other_cards_or_stay_cached_after_release()
+    {
+        var folder = Seed("Alpha", "busy", "AGT-7", "Busy card", TaskStates.Ready, "needle");
+        File.WriteAllText(Path.Combine(folder, "status.md"), "available status");
+        Seed("Alpha", "other", "AGT-8", "Other card", TaskStates.Ready, "needle");
+        var files = new SearchFixture(_root, "Alpha");
+        var cards = files.Scanner.ScanAllAutomationJobsWithArchive();
+
+        using (File.Open(Path.Combine(folder, "prompt.md"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var matches = files.Service.MatchTaskCards(cards, "needle", 20, files.Colors);
+            Assert.Equal("Other card", Assert.Single(matches).Title);
+            Assert.Equal("Busy card", Assert.Single(files.Service.MatchTaskCards(cards, "available status", 20, files.Colors)).Title);
+        }
+
+        Assert.Equal(2, files.Service.MatchTaskCards(cards, "needle", 20, files.Colors).Count);
+    }
+
+    [Fact]
+    public void Large_snapshot_handles_long_literal_queries_and_ranks_the_exact_card_first()
+    {
+        var files = new SearchFixture(_root, "Alpha");
+        var cards = Enumerable.Range(1, 5000).Select(i => new TaskInfo
+        {
+            Key = $"AGT-{i}", TaskKey = $"Alpha/{i}", ProjectName = "Alpha",
+            Title = $"Über \"Plan\" {i}", FolderPath = Path.Combine(_root, i.ToString()),
+            LastActivity = Stamp(1).AddMinutes(i),
+        }).ToArray();
+
+        Assert.Empty(files.Service.MatchTaskCards([], "AGT-42", 20, files.Colors));
+        Assert.Empty(files.Service.MatchTaskCards(cards, new string('x', 8192), 20, files.Colors));
+        var titles = files.Service.MatchTaskCards(cards, "über \"plan\"", 20, files.Colors);
+        Assert.Equal(20, titles.Count);
+        Assert.Equal("AGT-42", Assert.Single(files.Service.MatchTaskCards(cards, "agt42", 1, files.Colors)).ReferenceKey);
+    }
+
+    [Fact]
     public void Candidate_budget_falls_back_and_verification_preserves_snapshot_order()
     {
         for (var i = 0; i < 12; i++)

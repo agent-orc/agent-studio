@@ -416,6 +416,7 @@ public sealed class LegacyRunnerCompletionContractTests : IDisposable
             .WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Test");
+                builder.WithoutAutomaticCheckout();
                 builder.ConfigureTestServices(services =>
                 {
                     // These requests own claim and completion state. Background

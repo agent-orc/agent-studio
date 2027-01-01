@@ -8,6 +8,32 @@ namespace AgentRunner.Tests;
 public sealed class ReviewAspectInputBudgetTests
 {
     [Fact]
+    public async Task Earlier_locations_have_a_bounded_share_and_keep_every_omission_visible()
+    {
+        var claims = Enumerable.Range(1, 220).Select(index => new ReviewFindingClaim(
+            "src/Parser.cs Read", "Keep rows", "Skipped row", "src/Parser.cs:20")
+            { Id = "rfi_" + index.ToString("x64") }).ToArray();
+        var source = string.Join('\n', Enumerable.Repeat(new string('x', 240), 40));
+        var all = await ReviewFindingMaterial.BuildAsync(claims, (_, _) => Task.FromResult<string?>(source), default);
+        var section = ReviewFindingMaterial.Prompt(all);
+        Assert.True(section.Length <= ReviewAspectInputBudget.MaximumRecheckCharacters);
+        var input = ReviewAspectInputBudget.Compose("Quality", new string('d', 800_000), "", "", 0, "", section);
+        Assert.True(input.Prompt.Length <= ReviewAspectInputBudget.MaximumCharacters);
+        Assert.All(all, item => Assert.Contains(item.Claim.Id + " src/Parser.cs Read [excerpt omitted", input.Prompt));
+        var reduced = await ReviewFindingMaterial.BuildAsync(claims[..50], (_, _) => Task.FromResult<string?>(source), default);
+        Assert.All(reduced, item => Assert.Contains("20: xxx", item.Text));
+        Assert.True(ReviewFindingMaterial.Prompt(reduced).Length <= ReviewAspectInputBudget.MaximumRecheckCharacters);
+        var overflow = await ReviewFindingMaterial.BuildAsync(
+            Enumerable.Range(1, 2000).Select(i => claims[0] with { Id = "rfi_" + i.ToString("x64") }).ToArray(),
+            (_, _) => Task.FromResult<string?>(source), default);
+        Assert.All(overflow, item => Assert.Equal("Input limit", item.Reason));
+        Assert.True(ReviewFindingMaterial.Prompt(overflow).Length <= ReviewAspectInputBudget.MaximumRecheckCharacters);
+        var deleted = await ReviewFindingMaterial.BuildAsync(claims[..1], (_, _) => Task.FromResult<string?>(null), default);
+        Assert.Contains("File missing", Assert.Single(deleted).Text);
+        Assert.Equal("Material missing", deleted[0].Reason);
+    }
+
+    [Fact]
     public void Complete_implementation_skill_block_survives_the_final_material_limit()
     {
         var block = "\n\n## Skills delivered to the implementation\n" + new string('s', 20_000);

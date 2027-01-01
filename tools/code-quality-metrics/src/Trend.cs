@@ -25,7 +25,7 @@ public static class Trend
     }
 
     public sealed record QuickTotals(long ProductLines, long TestLines, int ProductFiles, int Branches,
-        int FilesTooComplex, int FilesTooLong);
+        int FilesTooComplex, int FilesTooLong, string? Commit = null);
 
     public static QuickTotals Summarize(IReadOnlyList<FileAnalysis> files)
     {
@@ -63,5 +63,5 @@ public static class Trend
 
     private static TrendPoint ToPoint(DateOnly bucket, QuickTotals totals)
         => new(bucket, totals.ProductLines, totals.TestLines, totals.ProductFiles, totals.Branches,
-            totals.FilesTooComplex, totals.FilesTooLong);
+            totals.FilesTooComplex, totals.FilesTooLong, totals.Commit);
 }

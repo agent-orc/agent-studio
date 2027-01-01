@@ -1,31 +1,35 @@
 <sui-setting-group heading="Repository access and commits" data-testid="project-repository-card">
-  <sui-setting-row label="Repository visibility" hint="How Remote Review reaches the repository: with a read credential when it is private, without one when it is public."
-                   data-setting-key="repository-visibility" data-testid="project-repository-visibility">
-    <app-segmented-control [options]="visibilityOptions" [value]="visibility() ?? ''" [disabled]="disabled()"
-                           ariaLabel="Repository visibility" (valueChange)="visibility.set($event || null)" />
-    @if (visibility() === null) {
-      <small class="setting-row__source" data-testid="project-repository-visibility-unrecorded">
-        Not recorded. Remote Review treats the repository as public until you choose.
-      </small>
-    }
-  </sui-setting-row>
-  <sui-setting-row label="Integration branch" hint="Task worktrees branch off it and integrate back into it. Leave empty to follow the repository's origin/HEAD."
-                   controlId="project-integration-branch-input" data-setting-key="integration-branch" data-testid="project-integration-branch">
-    <input id="project-integration-branch-input" type="text" spellcheck="false" placeholder="origin/HEAD"
-           data-testid="project-integration-branch-input" [value]="branch()" [disabled]="disabled()"
-           (input)="branch.set($any($event.target).value)" />
-  </sui-setting-row>
-  <sui-setting-row label="Human co-author" hint="Named in every commit Studio and its runners write. Use a GitHub noreply address (id+login@users.noreply.github.com) to keep a private email out of public history."
-                   data-setting-key="commit-co-author" data-testid="project-commit-co-author">
-    <div class="setting-row__fields">
-      <input type="text" spellcheck="false" placeholder="Name" aria-label="Co-author name"
-             data-testid="project-commit-co-author-name" [value]="coAuthorName()" [disabled]="disabled() || coAuthorLocked()"
-             (input)="coAuthorName.set($any($event.target).value)" />
-      <input type="email" spellcheck="false" placeholder="12345+login@users.noreply.github.com"
-             aria-label="Co-author email" data-testid="project-commit-co-author-email"
-             [value]="coAuthorEmail()" [disabled]="disabled() || coAuthorLocked()"
-             (input)="coAuthorEmail.set($any($event.target).value)" />
-    </div>
-    <small class="setting-row__source">{{ coAuthorLocked() ? 'Only the Owner can change this setting.' : 'Only the Owner can change it. Clear both fields to turn it off.' }}</small>
-  </sui-setting-row>
+  @if (loadError(); as error) {
+    <sui-setting-row [block]="true"><p class="setting-row__error" role="alert">{{ error }}</p></sui-setting-row>
+  } @else {
+    <sui-setting-row label="Repository visibility" hint="How Remote Review reaches the repository: with a read credential when it is private, without one when it is public."
+                     data-setting-key="repository-visibility" data-testid="project-repository-visibility">
+      <app-segmented-control [options]="visibilityOptions" [value]="visibility() ?? ''" [disabled]="disabled()"
+                             ariaLabel="Repository visibility" (valueChange)="visibility.set($event || null)" />
+      @if (visibility() === null) {
+        <small class="setting-row__source" data-testid="project-repository-visibility-unrecorded">
+          Not recorded. Remote Review treats the repository as public until you choose.
+        </small>
+      }
+    </sui-setting-row>
+    <sui-setting-row label="Integration branch" hint="Task worktrees branch off it and integrate back into it. Leave empty to follow the repository's origin/HEAD."
+                     controlId="project-integration-branch-input" data-setting-key="integration-branch" data-testid="project-integration-branch">
+      <input id="project-integration-branch-input" type="text" spellcheck="false" placeholder="origin/HEAD"
+             data-testid="project-integration-branch-input" [value]="branch()" [disabled]="disabled()"
+             (input)="branch.set($any($event.target).value)" />
+    </sui-setting-row>
+    <sui-setting-row label="Human co-author" hint="Named in every commit Studio and its runners write. Use a GitHub noreply address (id+login@users.noreply.github.com) to keep a private email out of public history."
+                     data-setting-key="commit-co-author" data-testid="project-commit-co-author">
+      <div class="setting-row__fields">
+        <input type="text" spellcheck="false" placeholder="Name" aria-label="Co-author name"
+               data-testid="project-commit-co-author-name" [value]="coAuthorName()" [disabled]="disabled() || coAuthorLocked()"
+               (input)="coAuthorName.set($any($event.target).value)" />
+        <input type="email" spellcheck="false" placeholder="12345+login@users.noreply.github.com"
+               aria-label="Co-author email" data-testid="project-commit-co-author-email"
+               [value]="coAuthorEmail()" [disabled]="disabled() || coAuthorLocked()"
+               (input)="coAuthorEmail.set($any($event.target).value)" />
+      </div>
+      <small class="setting-row__source">{{ coAuthorLocked() ? 'Only the Owner can change this setting.' : 'Only the Owner can change it. Clear both fields to turn it off.' }}</small>
+    </sui-setting-row>
+  }
 </sui-setting-group>

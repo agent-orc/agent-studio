@@ -380,6 +380,77 @@ public sealed class TagMaintenanceTests : IDisposable
     }
 
     [Fact]
+    public void FailedSeedDeletionPreservesCustomLabelAfterRestartAndAllowsRetry()
+    {
+        Directory.CreateDirectory(_root);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            { ["TaskRepository"] = _root }).Build();
+        TagRegistryService Restart() => new(NullLogger<TagRegistryService>.Instance, config);
+        var registry = Restart();
+        Assert.True(registry.Delete("incident", requireDurable: true));
+        registry.Create("incident", "Custom incident", null, null, requireDurable: true);
+
+        var blocked = Path.Combine(_root, "tags.deleted-seeds.json");
+        Directory.CreateDirectory(blocked);
+        Assert.ThrowsAny<Exception>(() => registry.Delete("incident", requireDurable: true));
+        Assert.True(registry.Exists("incident"));
+        Directory.Delete(blocked);
+
+        var restarted = Restart();
+        Assert.Equal("Custom incident", Assert.Single(restarted.GetAll(), tag => tag.Id == "incident").Label);
+        Assert.True(restarted.Delete("incident", requireDurable: true));
+        Assert.False(Restart().Exists("incident"));
+    }
+
+    [Fact]
+    public void UnrelatedWriteRetriesFailedSeedDeletionBeforeSavingRegistry()
+    {
+        Directory.CreateDirectory(_root);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            { ["TaskRepository"] = _root }).Build();
+        TagRegistryService Restart() => new(NullLogger<TagRegistryService>.Instance, config);
+        var registry = Restart();
+        Assert.True(registry.Delete("incident"));
+        registry.Create("incident", "Custom incident", null, null);
+
+        var marker = Path.Combine(_root, "tags.deleted-seeds.json");
+        Directory.CreateDirectory(marker);
+        Assert.True(registry.Delete("incident"));
+        Assert.False(registry.Exists("incident"));
+        Assert.Equal("Custom incident", Assert.Single(Restart().GetAll(), tag => tag.Id == "incident").Label);
+
+        Directory.Delete(marker);
+        registry.Create("release-check", "Release check", null, null);
+
+        var restarted = Restart();
+        Assert.True(restarted.Exists("release-check"));
+        Assert.False(restarted.Exists("incident"));
+    }
+
+    [Fact]
+    public void UnrelatedTagSurvivesRestartWhenDeletedSeedMarkerCannotBeRewritten()
+    {
+        Directory.CreateDirectory(_root);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            { ["TaskRepository"] = _root }).Build();
+        TagRegistryService Restart() => new(NullLogger<TagRegistryService>.Instance, config);
+        var registry = Restart();
+        Assert.True(registry.Delete("incident", requireDurable: true));
+
+        var marker = Path.Combine(_root, "tags.deleted-seeds.json");
+        var savedMarker = marker + ".saved";
+        File.Move(marker, savedMarker);
+        Directory.CreateDirectory(marker);
+        registry.Create("release-check", "Release check", null, null);
+        Directory.Delete(marker);
+        File.Move(savedMarker, marker);
+
+        var restarted = Restart();
+        Assert.True(restarted.Exists("release-check"));
+        Assert.False(restarted.Exists("incident"));
+    }
+
+    [Fact]
     public void StrictRegistryFailureThrowsRestoresCacheAndCanBeRetried()
     {
         Directory.CreateDirectory(_root);

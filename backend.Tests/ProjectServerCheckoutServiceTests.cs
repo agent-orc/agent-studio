@@ -224,6 +224,7 @@ public sealed class ProjectServerCheckoutServiceTests : IDisposable
         return new ProjectServerCheckoutService(_projects, _settings, credentials, access, null, null,
             new Dictionary<string, string?>
             {
+                ["GIT_ALLOW_PROTOCOL"] = "file",
                 ["GIT_CONFIG_COUNT"] = "1",
                 ["GIT_CONFIG_KEY_0"] = $"url.file://{_origin}.insteadOf",
                 ["GIT_CONFIG_VALUE_0"] = Url,

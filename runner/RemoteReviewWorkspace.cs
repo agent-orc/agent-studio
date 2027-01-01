@@ -429,6 +429,7 @@ public sealed partial class RemoteReviewWorkspace
         // Their absence is expected and no step's loss.
         IReadOnlySet<string> unpreparedScopes = new HashSet<string>();
         string? lastCandidateStep = null;
+        IReadOnlyList<ReviewFindingMaterial> recheckMaterial = [];
         string? reviewMaterial = null;
         string? reviewMaterialBaseSha = null;
         var containedDeliveryPaths = resume?.ContainedDeliveryPaths;
@@ -558,6 +559,9 @@ public sealed partial class RemoteReviewWorkspace
                         evidence: new("ReviewInfra", await CurrentProofAsync(ct),
                             commands.ToArray(), artifacts.ToArray(), verdicts.ToArray()));
                 }
+                if (_subject.OpenFindings is { Count: > 0 } open
+                    && pendingAspects.Any(command => CodeQualityReviewPolicy.IsCodeQuality(command.Aspect)))
+                    recheckMaterial = await ReviewFindingMaterial.BuildAsync(open, DeliveredFileAsync, ct);
                 await RunAspectsAsync(pendingAspects);
             }
             RestorePlanOrder(commands, plannedCommands, command => command.StepId, item => item.StepId);
@@ -1619,6 +1623,13 @@ public sealed partial class RemoteReviewWorkspace
                 comparison = comparison with { Diagnosis = BaselineVerdict(command, comparison).Diagnosis };
             if (firstRequiredFailure is not null)
                 commands.Remove(firstRequiredFailure);
+            ReviewVerdictDto? qualityResult = null;
+            if (recheckMaterial.Count > 0 && CodeQualityReviewPolicy.IsCodeQuality(command.Aspect)
+                && ReviewCommandKinds.IsAgent(command.ExecutionKind) && execution.Process.Success)
+            {
+                (qualityResult, execution) = await CodeQualityRecheck.CompleteAsync(
+                    _agentCommands, command, execution, ParseVerdict(command, execution.Process), recheckMaterial, ct);
+            }
             commands.Add(await AddCommandEvidenceAsync(
                 command.StepId,
                 command.Aspect,
@@ -1646,7 +1657,7 @@ public sealed partial class RemoteReviewWorkspace
                 : execution.Signal is null && ReviewTestReportPolicy.EmptySelectionFilter(command, execution.Process) is { } filter
                     ? new ReviewVerdictDto(command.Aspect, "not-applicable", "EmptyTestSelection",
                         $"No tests matched the filter `{filter}`.", $"command:{command.StepId}", "none")
-                    : ParseVerdict(command, execution.Process);
+                    : qualityResult ?? ParseVerdict(command, execution.Process);
             if (contentClaim is not null)
                 verdict = ReviewContentClaimPolicy.SettleRepetition(contentClaim,
                     verdict.Classification == ReviewCommandVerdictPolicy.UnparseableClassification ? null : verdict);
@@ -1706,12 +1717,18 @@ public sealed partial class RemoteReviewWorkspace
                 throw new InvalidDataException("Invalid implementation skill block length in review plan.");
             var skillBlock = skillLength == 0 ? string.Empty : authored[^skillLength..];
             if (skillLength != 0) authored = authored[..^skillLength];
-            if (string.Equals(command.Aspect, ReviewFindingIdentity.Aspect, StringComparison.OrdinalIgnoreCase))
-                authored += ReviewFindingIdentity.ReviewInstructions(_subject.OpenFindings);
+            var quality = CodeQualityReviewPolicy.IsCodeQuality(command.Aspect);
+            if (quality) authored += ReviewFindingIdentity.ReviewInstructions(null);
+            if (quality && recheckMaterial.Any(item => item.Reason == "Input limit"))
+            {
+                var omitted = recheckMaterial.Where(item => item.Reason == "Input limit")
+                    .Select(item => $"{item.Claim.Id} {item.Claim.Subject}");
+                artifacts.Add(await WriteArtifactAsync($"review-recheck-omissions-{SafeSegment(command.StepId)}.txt",
+                    string.Join('\n', omitted), includeContent: true, ct));
+            }
             var input = ReviewAspectInputBudget.Compose(
-                authored,
-                reviewMaterial!,
-                screenshots, string.Empty, 0, skillBlock);
+                authored, reviewMaterial!, screenshots, string.Empty, 0, skillBlock,
+                quality ? ReviewFindingMaterial.Prompt(recheckMaterial) : "");
             if (previous is null && command.SkillOmission is { } omission)
                 artifacts.Add(await WriteArtifactAsync(
                     $"review-skill-omission-{SafeSegment(command.StepId)}.txt", omission, includeContent: true, ct));
@@ -1916,7 +1933,8 @@ public sealed partial class RemoteReviewWorkspace
         {
             for (var index = 0; index < verdicts.Count; index++)
                 if (semanticAspects.Contains(verdicts[index].Aspect))
-                    verdicts[index] = ReviewDiffEvidencePolicy.Normalize(verdicts[index], changedPaths);
+                    verdicts[index] = ReviewDiffEvidencePolicy.Normalize(
+                        ReviewFindingIdentity.BindPriorCitation(verdicts[index], _subject.OpenFindings), changedPaths);
         }
         // Legacy checkpoints can retain verdicts without the paths shown to the reviewer.
         var missingCheckpointMaterial = resume is not null && reviewedTargetPaths is null

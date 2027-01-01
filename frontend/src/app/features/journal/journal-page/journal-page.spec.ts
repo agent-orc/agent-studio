@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { JournalPage } from '../models/journal.model';
 import { JOURNAL_SINCE, journalEntriesFixture, journalPageFixture } from '../testing/journal-fixtures';
 import { JournalPageComponent } from './journal-page';
+import { JournalStore } from '../state/journal.store';
 
 describe('JournalPageComponent (AGT-5599)', () => {
   let fixture: ComponentFixture<JournalPageComponent>;
@@ -56,6 +57,21 @@ describe('JournalPageComponent (AGT-5599)', () => {
     row(id).click();
     await settle();
   }
+
+  it('keeps the addressed entry when a previous address answers last', async () => {
+    await mount(journalPageFixture([]));
+    const store = fixture.debugElement.injector.get(JournalStore);
+    const [first, second] = journalEntriesFixture();
+    const older = store.open(first.id);
+    const newer = store.open(second.id);
+    const reads = http.match(request => request.url === '/api/journal/entry');
+    reads[1].flush(second);
+    await newer;
+    expect(store.entry(second.id)).toEqual(second);
+    reads[0].flush(first);
+    await older;
+    expect(store.entry(second.id)).toEqual(second);
+  });
 
   it('lists the entries with picture, sentence and time and opens the newest one', async () => {
     expect(await mount()).toEqual({ workspace: 'ws-1' });

@@ -65,11 +65,12 @@ touched. It points `TMPDIR`, `TMP` and `TEMP` - the variables
 
 so the several hundred fixtures that build their paths from
 `Path.GetTempPath()` land inside that directory instead of beside it. The
-directory is removed at process exit, and any suite root a *killed* host left
-behind is swept by the next test process once it is older than six hours - by
-name shape (`ats-` plus eight hex characters), so nothing else in the base
-directory is ever a candidate. A crashed run therefore costs one entry under
-`/tmp`, not a hundred.
+host tries to remove its directory at process exit. A killed host can miss
+this callback. The full check owns a separate directory for each command and
+removes it after reading its output and reports, including on a failed test.
+In a shared base directory the next test host sweeps suite roots older than
+six hours. It checks both the exact name (`ats-` plus eight hex characters) and
+the exclusive handle on `.active` so a long-running suite keeps its files.
 
 ### The suite root is bounded in length
 
@@ -161,6 +162,19 @@ after the host already deleted the directory on its way out. The result is one
 six-hour sweep. A verify command avoids it up front:
 `MSBUILDDISABLENODEREUSE=1` and `-nodeReuse:false` are already part of the
 review attempt environment and of the frozen plan.
+
+### Test-host Git checkouts
+
+Saving a repository URL can start a background checkout. In backend HTTP tests
+that only pass repository identity to another service, call
+`builder.WithoutAutomaticCheckout()` in the test host setup. For checkout
+behavior, seed a local origin. A retry test that needs a missing repository
+can use `builder.UseMissingLocalOrigin()`.
+
+The backend test host checks clone requests at `GitProcessBoundary` before Git
+starts. It reports the remote address even when the checkout runs in the
+background. Local paths, loopback Git fixtures and registered addresses routed
+to local transports can exercise the real checkout path.
 
 ### Provider CLIs are stubbed below the suite root (AGT-3087)
 
