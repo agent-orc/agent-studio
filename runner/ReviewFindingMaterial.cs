@@ -20,9 +20,9 @@ internal sealed record ReviewFindingMaterial(ReviewFindingClaim Claim, string Te
             var path = group.Key;
             var usable = path is { Length: > 0 } && !path.StartsWith('/') && !path.Contains(':')
                 && !path.Split('/').Any(part => part is "." or ".." or ".git" or "");
-            var source = usable && share >= 360 ? await read(path!, ct) : null;
+            // Even omitted excerpts need the delivery's line bounds to validate recheck evidence.
+            var source = usable ? await read(path!, ct) : null;
             var lines = source is null || source.Contains('\0') ? null : source.Split('\n');
-            // An unread file has no verified lines, even when the prompt omits its excerpt.
             var lastLine = lines is null ? 0 : lines.Length - (lines[^1] == "" ? 1 : 0);
             foreach (var claim in group)
             {

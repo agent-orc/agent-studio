@@ -386,12 +386,15 @@ public sealed class RemoteReviewAspectParallelismTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task Recurrence_blocks_at_settlement_without_a_verifier(bool retry, bool followUp)
+    [InlineData(false, false, 1)]
+    [InlineData(true, false, 1)]
+    [InlineData(true, true, 1)]
+    [InlineData(false, false, 200)]
+    [InlineData(true, false, 200)]
+    public async Task Recurrence_blocks_at_settlement_without_a_verifier(bool retry, bool followUp, int count)
     {
-        var prior = Prior(1);
+        var open = Enumerable.Range(1, count).Select(Prior).ToArray();
+        var prior = open[0];
         var prompt = CodeQualityReviewPolicy.ProtocolHeading;
         var marker = PassMarker;
         if (followUp)
@@ -408,22 +411,26 @@ public sealed class RemoteReviewAspectParallelismTests : IDisposable
         runner.Reply = command =>
         {
             var answer = Recheck(prior, "still-present");
-            if (command.StepId != finder.StepId) return new ProcessResult(0, answer, "");
+            if (command.StepId != finder.StepId) return new ProcessResult(0, retry ? answer : "", "");
             return new ProcessResult(0, retry ? marker : answer + marker, "");
         };
-        var workspace = await PreparedAsync("no-verifier", [finder], runner, open: [prior]);
+        var workspace = await PreparedAsync("no-verifier", [finder], runner, open: open);
         var evidence = await workspace.ExecutePlanAsync(default).WaitAsync(Patience);
+        if (count > 1)
+            Assert.Contains(prior.Id + " product.txt Read [excerpt omitted", runner.Prompts.First());
         Assert.Equal("ProductFailure", evidence.Outcome);
-        Assert.Equal(retry ? 2 : 1, runner.Started.Count);
+        Assert.Equal(retry || count > 1 ? 2 : 1, runner.Started.Count);
 
         var report = new ReviewReportRequest("executor", "instance", "lease", 1, "report",
             evidence.Outcome, null, null, evidence.Workspace, workspace.EnvironmentEvidence(),
             evidence.Commands, evidence.Artifacts, evidence.Verdicts);
         var normalized = ReviewVerdictCitationPolicy.NormalizeReport(report, ["code-quality"],
-            new ReviewPlanDto([finder], ["code-quality"]), [prior]);
-        var settled = ReviewFindingIdentity.Record(normalized, "task", new([prior], []), normalized.Outcome);
-        Assert.Equal("still-present", Assert.Single(settled.FindingRound!.Rechecks).Disposition);
-        Assert.Equal(prior.Id, Assert.Single(settled.FindingRound.OpenFindings).Id);
+            new ReviewPlanDto([finder], ["code-quality"]), open);
+        var settled = ReviewFindingIdentity.Record(normalized, "task", new(open, []), normalized.Outcome);
+        var recurrence = Assert.Single(settled.FindingRound!.Rechecks, item => item.Disposition == "still-present");
+        Assert.Equal(prior.Id, recurrence.Id);
+        Assert.Equal(count, settled.FindingRound.Rechecks.Count);
+        Assert.Equal(count, settled.FindingRound.OpenFindings.Count);
     }
 
     [Fact]
