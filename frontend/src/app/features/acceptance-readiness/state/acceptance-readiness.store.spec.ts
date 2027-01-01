@@ -3,7 +3,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import { AcceptanceReadinessStore } from './acceptance-readiness.store';
 import { TaskService } from '../../../services/task.service';
 import type { BatchMoveJobResponse } from '../../../models/task.model';
@@ -90,6 +90,97 @@ describe('AcceptanceReadinessStore', () => {
     expect(store.error()).toBe('Checks unavailable.');
   });
 
+  it('keeps the latest lane when earlier checks succeed or fail late', async () => {
+    const first = store.refresh([cards[0]]);
+    const old = http.expectOne('/api/tasks/acceptance-readiness');
+    const second = store.refresh([cards[1]]);
+    const failed = http.expectOne('/api/tasks/acceptance-readiness');
+    const current = store.refresh([cards[2]]);
+    failed.flush('offline', { status: 503, statusText: 'Unavailable' });
+    await second;
+    expect.soft(store.loading()).toBe(true);
+    expect.soft(store.error()).toBeNull();
+    await answer({ items: [readinessItem('c', 'ready')] });
+    await current;
+    old.flush({ checkedAtUtc: '2026-11-09T08:00:00Z', items: [readinessItem('a', 'ready')] });
+    await first;
+    expect(store.readyAmong(cards)).toEqual([cards[2]]);
+    expect(store.checkedAt()).toBe('2026-11-09T10:00:00Z');
+  });
+
+  it('clearing the lane supersedes a pending check even when its answer arrives last', async () => {
+    const first = store.refresh(cards);
+    await store.refresh([]);
+    await answer({ items: [readinessItem('a', 'ready')] });
+    await first;
+    expect(store.readyAmong(cards)).toEqual([]);
+    expect(store.loading()).toBe(false);
+  });
+
+  it('keeps a newer detail answer when the lane answers last and vice versa', async () => {
+    const lane = store.refresh(cards);
+    const oldLane = http.expectOne('/api/tasks/acceptance-readiness');
+    const refusal = store.sequence();
+    const detail = store.checkCard(cards[0]);
+    await answer({ items: [readinessItem('a', 'ready')] });
+    await detail;
+    oldLane.flush({ checkedAtUtc: '2026-11-09T08:00:00Z', items: [
+      readinessItem('a', 'review-concerns'), readinessItem('b', 'ready'),
+    ] });
+    await lane;
+    expect.soft(store.readyAmong(cards).map(card => card.id)).toEqual(['a', 'b']);
+    expect.soft(store.supersedes(cards[0], refusal)).toBe(true);
+
+    const earlier = store.checkCard(cards[0]);
+    const oldCard = http.expectOne('/api/tasks/acceptance-readiness');
+    await check();
+    oldCard.flush({ items: [readinessItem('a', 'review-concerns')] });
+    await earlier;
+    expect(store.itemFor(cards[0])?.readiness).toBe('ready');
+  });
+
+  it('settles both callers of the same card check only after the shared answer arrives', async () => {
+    const first = store.checkCard(cards[0]);
+    const read = vi.fn(() => store.itemFor(cards[0])?.readiness);
+    const second = store.checkCard(cards[0]).then(read);
+    await Promise.resolve();
+    expect.soft(read).not.toHaveBeenCalled();
+    await answer({ items: [readinessItem('a', 'ready')] });
+    await first;
+    expect(await second).toBe('ready');
+  });
+
+  it('does not restore a card cleared by a more recent empty detail answer', async () => {
+    const lane = store.refresh(cards);
+    const old = http.expectOne('/api/tasks/acceptance-readiness');
+    const detail = store.checkCard(cards[0]);
+    await answer({ items: [] });
+    await detail;
+    old.flush({ checkedAtUtc: '2026-11-09T08:00:00Z', items: [readinessItem('a', 'ready')] });
+    await lane;
+    expect(store.itemFor(cards[0])).toBeNull();
+  });
+
+  it('keeps a slow batch status request alive across poll ticks', async () => {
+    await check();
+    vi.useFakeTimers();
+    try {
+      const progress = new Subject<BatchMoveJobResponse>();
+      tasks.startBatchMove.mockReturnValue(of(batch([])));
+      tasks.getBatchMove.mockReturnValue(progress);
+      const done = store.acceptReady([cards[0]], [cards[0]]);
+      await vi.advanceTimersByTimeAsync(800);
+      expect(tasks.getBatchMove).toHaveBeenCalledTimes(1);
+      expect(store.accepting()).toBe(true);
+      progress.next(batch([{ index: 0, jobId: 'a', status: 'moved', message: null, durationMs: 1 }]));
+      await done;
+      expect(store.results()[0].accepted).toBe(true);
+      expect(store.accepting()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('accepts ready cards through the batch move and reports each result', async () => {
     await check();
     tasks.startBatchMove.mockReturnValue(of(batch([])));
@@ -150,6 +241,29 @@ describe('AcceptanceReadinessStore', () => {
       undefined, undefined, undefined, undefined, undefined,
       'Close the gap that refused the acceptance of this card.', 'refs/heads/runner/r1/AGT-1');
     expect(store.roundDraft()).toBeNull();
+  });
+
+  it.each(['success', 'failure'])('isolates a replacement draft from a late round %s', async outcome => {
+    const load = store.refresh(cards);
+    await answer({ items: [readinessItem('a', 'review-concerns'), readinessItem('b', 'review-concerns')] });
+    await load;
+    const response = new Subject<void>();
+    tasks.continueJob.mockReturnValue(response);
+    store.openRound(cards[0]);
+    const before = store.sequence();
+    const sent = store.sendRound('Fix a.', '');
+    store.closeRound();
+    store.openRound(cards[1], 'detail');
+    const replacement = store.roundDraft();
+    expect(replacement?.job.id).toBe('b');
+    if (outcome === 'success') response.next();
+    else response.error(new Error('Card a was refused.'));
+
+    expect(await sent).toBe(outcome === 'success');
+    expect(store.roundDraft()).toBe(replacement);
+    expect(store.roundError()).toBeNull();
+    expect(store.supersedes(cards[0], before)).toBe(outcome === 'success');
+    expect(store.supersedes(cards[1], before)).toBe(false);
   });
 
   it('keeps the draft open and shows the refusal when the continue route refuses', async () => {
