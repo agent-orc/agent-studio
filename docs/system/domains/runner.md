@@ -4177,9 +4177,25 @@ queue write fails. A retry can publish the prompt with that route.
    A blank model or level accepts the provider default. A torn ledger row
    keeps the next attempt fresh. A later model, CLI or level edit supersedes
    the choice. Saving the existing values preserves it.
-4. After capture, the usual continuation rules apply to the latest session.
-   A fresh-run reason still suppresses continuation. Cards without the
-   timestamp follow their existing intent, pin and session rules.
+4. A fallback session applies to one attempt. On the next coding round,
+   selection starts from the current card route and checks availability again.
+   This applies to review findings, integration recovery, lost workers and
+   operator follow-ups without a route. A fallback capture cannot satisfy a
+   pending route choice. Integration recovery keeps the card's route and pins
+   when the delivery used a fallback.
+5. After admission, a fallback session is eligible for reuse only if the
+   selected CLI, model and thinking level match the session. The usual resume
+   checks still apply. A fresh-run reason suppresses continuation. Sessions
+   on the primary route and older records without routing evidence follow the
+   existing continuation rules.
+
+For Task Server claims and work permits, the `run.model-selection` event
+saves `routeOrigin` at admission, including when the external selector is
+disabled and `selection` is null. The server copies that attempt's origin to
+`session.continuation` at completion. The next claim or permit returns
+`previousSession` only when the session is eligible for the admitted route.
+The saved delivery reference and SHA remain available for a fresh checkout.
+See the [session evidence fields](../contracts/filesystem.md#coding-session-route-evidence).
 
 When the effective route differs from the card, the Runs detail shows the
 CLI, model, thinking level and reason recorded at launch. For example, a

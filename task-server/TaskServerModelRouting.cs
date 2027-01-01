@@ -9,12 +9,25 @@ namespace AgentStudio.TaskServer;
 public sealed partial class TaskServerStore
 {
     private async Task RecordClaimModelSelectionAsync(SqliteConnection connection, SqliteTransaction transaction,
-        string runId, string taskId, long fence, string executorId, string host, SelectionResult selection, CancellationToken ct)
+        string runId, string taskId, long fence, string executorId, string host, SelectionResult? selection,
+        SessionRouteOrigin origin, CancellationToken ct)
     {
-        await StoreModelRouteAssignmentsAsync(connection, transaction, taskId, runId, executorId, host,
-            [(selection, null, null)], ct);
+        if (selection is not null)
+            await StoreModelRouteAssignmentsAsync(connection, transaction, taskId, runId, executorId, host,
+                [(selection, null, null)], ct);
+        if (selection?.IsFallback == true) origin = origin with { IsFallback = true };
         await AppendLifecycleEventAsync(connection, transaction, runId, taskId, fence, "run.model-selection",
-            new { selectionId = selection.LedgerId, provider = selection.Route.CliType, selection }, ct);
+            new { selectionId = selection?.LedgerId, provider = selection?.Route.CliType, selection, routeOrigin = origin }, ct);
+    }
+
+    private static async Task<SessionRouteOrigin?> ReadSessionRouteOriginAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string runId, CancellationToken ct)
+    {
+        var json = await ScalarAsync(connection, """
+            SELECT json_extract(payload_json, '$.routeOrigin') FROM events
+             WHERE run_id = $run AND kind = 'run.model-selection' ORDER BY rowid DESC LIMIT 1;
+            """, ct, transaction, ("$run", runId)) as string;
+        return json is null ? null : JsonSerializer.Deserialize<SessionRouteOrigin>(json);
     }
 
     private async Task<SelectionResult?> SelectTaskRouteAsync(SqliteConnection connection, SqliteTransaction transaction,
@@ -111,6 +124,7 @@ public sealed partial class TaskServerStore
                 fixedRoute ? SelectionPinMode.Hard : SelectionPinMode.Preference),
             AccountBindings = await ReadSelectionAccountsAsync(connection, transaction, runnerId, ct),
             Continuation = previous is { CapturedSessionId.Length: > 0, Model.Length: > 0 }
+                && previous.RouteOrigin?.IsFallback != true
                 ? new(previous.Provider, previous.Model, previous.ThinkingLevel) : null,
             Required = new(SameClassOnly: SelectionConsumers.IsReview(consumer)),
         }, accepted, unavailable)

@@ -936,6 +936,25 @@ current epoch plus the operator-requeue timeline boundaries as
 `reviewAttemptEpoch` and newest-first `reviewAttemptCycles`; the Task Detail Runs
 modal renders that projection beside the CLI run history.
 
+### Coding session route evidence
+
+The coding claim saves the optional `routeOrigin` on the attempt authority's
+run record in the same write as the fence and `admittedRoute`. Its `cardRoute`
+captures the card's `cliType`, `model` and `thinkingLevel` at admission.
+`isFallback` records whether this launch used a replacement. The start event in
+`logs/session-events.jsonl` carries the same fields for local and remote runs.
+
+The remote completion handler validates the task and attempt identifiers,
+then copies the server's admission evidence into the corresponding
+`session-continuation-ledger.jsonl` row. It ignores any worker-supplied origin.
+Studio publishes the complete row by atomic replacement before acknowledging
+completion. A storage failure returns HTTP 503. Repeating the fenced completion
+with the same key publishes a missing row or keeps the row already saved for
+the attempt. Local launches read the captured session event. Missing
+`routeOrigin` keeps the legacy session eligible for routing. The next round
+uses the live card, including later edits.
+See [coding route precedence](../domains/runner.md#coding-route-precedence).
+
 When the selected coding route differs from the card at launch, the start
 event in `logs/session-events.jsonl` records `routeChange`. The same optional
 string appears in `runs[].routeChange` from `GET /api/tasks/{id}/runs` and

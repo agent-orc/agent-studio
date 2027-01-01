@@ -556,7 +556,8 @@ public sealed partial class AttemptAuthorityService
         RunnerProcessInventory? inventory = null,
         string? signInPool = null,
         ProviderLeaseUse? providerUse = null,
-        SelectionRoute? admittedRoute = null)
+        SelectionRoute? admittedRoute = null,
+        AgentStudio.TaskServer.Contracts.SessionRouteOrigin? routeOrigin = null)
     {
         if (Blank(taskKey) || Blank(repositoryId) || Blank(executorId) || Blank(hostId) || Blank(idempotencyKey))
             return InvalidRun("TaskKey, RepositoryId, ExecutorId, HostId, and IdempotencyKey are required.");
@@ -613,6 +614,7 @@ public sealed partial class AttemptAuthorityService
                 AuthorityEpoch = _state.AuthorityEpoch,
                 BriefVersion = NormalizeNull(briefVersion),
                 AdmittedRoute = admittedRoute,
+                RouteOrigin = routeOrigin,
                 CreatedAt = now,
                 Lease = NewLease(executorId, hostId, fence, requestedTtlSeconds, now,
                     executorDisplayName, backendName, processId, clientId, leaseInstanceId, inventory,
@@ -5023,7 +5025,10 @@ public sealed partial class AttemptAuthorityService
         BriefVersion: run.BriefVersion,
         CompletionPending: run.CompletionPending,
         CompletionReceipt: run.CompletionReceipt,
-        CompletionPendingSince: run.CompletionPendingSince);
+        CompletionPendingSince: run.CompletionPendingSince)
+    {
+        RouteOrigin = run.RouteOrigin,
+    };
     private static ReviewAttemptDto ToDto(ReviewAttemptRecord review) => new(
         AttemptId: review.AttemptId,
         TaskKey: review.TaskKey,
@@ -5222,6 +5227,8 @@ public sealed partial class AttemptAuthorityService
         // Persist the final route with the fence, before the card moves or its start event is written.
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public SelectionRoute? AdmittedRoute { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public AgentStudio.TaskServer.Contracts.SessionRouteOrigin? RouteOrigin { get; set; }
         public string AttemptId { get; set; } = string.Empty;
         public string TaskKey { get; set; } = string.Empty;
         public string RepositoryId { get; set; } = string.Empty;
