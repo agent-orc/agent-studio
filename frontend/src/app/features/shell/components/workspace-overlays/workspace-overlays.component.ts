@@ -9,7 +9,7 @@ import { WorkspaceScreenshotsComponent } from '../../../screenshots';
 import { TokenUsageSectionComponent } from '../../../tokens/lazy';
 import { TaskDefaultsControlComponent } from '../../../../components/task-defaults-control/task-defaults-control';
 import { CliAdminPanelComponent } from '../../../cli/lazy';
-import { RemoteHostsPanelComponent } from '../../../remote-hosts/lazy';
+import { RemoteHostsPanelComponent, RemoteHostsService, HOST_CLASS_LOCATIONS } from '../../../remote-hosts/lazy';
 import { CredentialInventoryComponent } from '../../../credentials/credential-inventory/credential-inventory.component';
 import { GeminiKeyCardComponent } from '../../../secrets/lazy';
 import { SecretsPanelComponent } from '../../../secrets/secrets-panel/secrets-panel.component';
@@ -36,42 +36,7 @@ import { studioProjectSlug } from '../../../../core/navigation/studio-project-sl
 import { AllProjectsComponent } from './all-projects/all-projects';
 import { InstallationOverviewComponent } from '../installation-overview/installation-overview.component';
 
-const SECTION_LABELS = {
-  overview: 'Overview',
-  standards: 'Standards',
-  changes: 'Changes',
-  models: 'Models and CLIs',
-  caps: 'CLI Management',
-  guardrails: 'Quota and Guardrails (G4)',
-  tokens: 'Token usage',
-  orchestrator: 'Orchestrator',
-  operations: 'Operations',
-  screenshots: 'Visual evidence',
-  notifications: 'Notifications',
-  credentials: 'Credentials',
-  secrets: 'Secrets',
-  github: 'GitHub',
-  gemini: 'Google Gemini',
-  'remote-hosts': 'Environment',
-  'task-server': 'Task Server',
-  workspaces: 'Workspaces',
-  retention: 'Retention',
-  appearance: 'Appearance',
-  updates: 'Updates',
-} as const;
-
-const SETTINGS_GROUPS = [
-  { id: 'projects', label: 'All projects', sections: ['overview', 'standards', 'changes'] },
-  { id: 'workspace', label: 'Workspace settings', sections: [
-    'models', 'caps', 'guardrails', 'tokens', 'orchestrator', 'operations', 'screenshots',
-    'notifications', 'credentials', 'secrets', 'github', 'gemini', 'remote-hosts', 'task-server',
-    'workspaces', 'retention', 'appearance', 'updates',
-  ] },
-] as const satisfies readonly {
-  id: string;
-  label: string;
-  sections: readonly (keyof typeof SECTION_LABELS)[];
-}[];
+import { SECTION_LABELS, SETTINGS_GROUPS } from './settings-navigation';
 
 /** Installation, onboarding, Users, Instructions and the grouped Workspace settings. */
 @Component({
@@ -111,6 +76,18 @@ const SETTINGS_GROUPS = [
 })
 export class WorkspaceOverlaysComponent {
   readonly overlays = inject(WorkspaceOverlaysService);
+  private readonly hosts = inject(RemoteHostsService);
+  readonly locations = computed(() => [
+    ...HOST_CLASS_LOCATIONS,
+    ...this.hosts.hosts().filter(host =>
+      host.role === 'remote' && host.serviceRole === 'coding' && host.status !== 'retired')
+      .map(host => ({ id: host.id, label: host.name })),
+  ]);
+
+  loadLocations(): void {
+    this.hosts.ensureLoaded();
+  }
+
   readonly auth = inject(AuthSessionState);
   private readonly projectLookup = inject(ProjectLookupService);
   readonly watchPaths = input<readonly WatchPathEntry[]>([]);
