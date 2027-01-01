@@ -898,7 +898,7 @@ public class ClientIdentityStore
             if (record is null || string.IsNullOrWhiteSpace(record.Id))
                 throw new InvalidDataException("The identity document has no id.");
             if ((!SlugAllowed.IsMatch(record.Id)
-                 && !(IsEnrolledServiceId(record.Id) && record.Kind == ClientIdentityKind.Service))
+                 && !(IsEnrolledServiceId(record.Id) && record.Kind is ClientIdentityKind.Service or ClientIdentityKind.Retired))
                 || !string.Equals(record.Id, identityId, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidDataException(
