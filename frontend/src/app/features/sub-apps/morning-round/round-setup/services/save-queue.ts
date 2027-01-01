@@ -31,12 +31,14 @@ export class SaveQueue<T> {
     this.sending = true;
     try {
       for (let next = this.wanted(); next !== null; next = this.wanted()) {
-        await this.send(next);
+        try {
+          await this.send(next);
+        } catch (error) {
+          if (this.wanted() !== next) continue;
+          this.failure.set(sentenceOf(error, 'The change was not saved. Try again.'));
+        }
         if (this.wanted() === next) this.wanted.set(null);
       }
-    } catch (error) {
-      this.wanted.set(null);
-      this.failure.set(sentenceOf(error, 'The change was not saved. Try again.'));
     } finally {
       this.sending = false;
     }

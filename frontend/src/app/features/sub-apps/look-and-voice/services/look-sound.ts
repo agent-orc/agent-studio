@@ -38,7 +38,7 @@ export class LookSound {
   });
   private readonly host = playerHost(this, () => this.project());
   private readonly budget = rxResource({ stream: () => this.http.get<SpeechBudget>('/api/workspace/speech') });
-  private readonly samples = new Map<string, VoiceSample>();
+  private readonly samples = new Map<string, Promise<VoiceSample>>();
   /** Counts the clicks, so that the late answer to an earlier one stays silent. */
   private clicks = 0;
   private readonly refused = signal<Silence | null>(null);
@@ -94,25 +94,38 @@ export class LookSound {
     this.stop();
     if (again || this.muted()) return;
     const click = this.clicks;
+    let request = this.samples.get(voice);
+    if (!request) {
+      request = this.requestSample(voice);
+      this.samples.set(voice, request);
+    }
+    this.loading.set(voice);
+    let sample: VoiceSample;
     try {
-      if (!this.samples.has(voice)) {
-        this.loading.set(voice);
-        const sample = await firstValueFrom(this.http.post<VoiceSample>('/api/workspace/speech/sample', { voice }));
-        if (typeof sample?.url !== 'string') throw new Error('The answer holds no sound.');
-        this.samples.set(voice, sample);
-      }
+      sample = await request;
     } catch (error) {
       if (click === this.clicks) this.refuse(error);
+      return;
+    } finally {
+      if (click === this.clicks) this.loading.set(null);
     }
     if (click !== this.clicks) return;
-    this.loading.set(null);
-    const sample = this.samples.get(voice);
-    if (!sample) return;
     const { rate } = this.look.draft()!.members[member.id].speech;
     this.host.player.playMember(this, {
       instanceId: member.id, roleId: member.roleId, voice, rate, fixedParts: null,
       parts: [{ text: sample.text, seconds: sample.seconds, levels: [], url: sample.url }],
     }, 1);
+  }
+
+  private async requestSample(voice: string): Promise<VoiceSample> {
+    try {
+      const sample = await firstValueFrom(this.http.post<VoiceSample>('/api/workspace/speech/sample', { voice }));
+      if (typeof sample?.url !== 'string') throw new Error('The answer holds no sound.');
+      return sample;
+    } catch (error) {
+      this.samples.delete(voice);
+      throw error;
+    }
   }
 
   setRate(rate: number): void {
