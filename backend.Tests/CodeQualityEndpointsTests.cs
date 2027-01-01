@@ -75,6 +75,122 @@ public sealed class CodeQualityEndpointsTests : IDisposable
         LongestMethodLines: 5, MostBranchesInMethod: 1, DeepestNesting: 1, DuplicateLines: 0,
         Uses: [], UsedBy: [], TestFilesNamingIt: [], Changes: 1, Repairs: 0, Status: FileStatus.Unchanged);
 
+    private static CoverageUpload Run(string commit, DateTimeOffset time) => new(commit, time, Sha2, "Deploy 10", [],
+    [
+        new("backend/Features/Cart/A.cs", "Backend", "Cart", 1, true, new(new(0, 10), new(2, 3), new(0, 1), new(0, 10))),
+        new("backend/Features/Cart/B.cs", "Backend", "Cart", 0, false, new(new(9, 10), new(1, 2), new(2, 2), new(1, 1))),
+        new("backend/Small.cs", "Backend", "Small", 1, false, new(new(0, 2), new(0, 0), new(0, 0), new(0, 0))),
+        new("backend/Missing.cs", "Backend", "Missing", 0, false, null),
+    ]);
+
+    [Fact]
+    public async Task Coverage_is_independent_of_the_measurement_window_and_preserves_a_partial_run()
+    {
+        var runner = new RunnerPrincipal("runner-1", "runner-1", "credential", new HashSet<string>()) { Projects = ["demo"] };
+        await using var factory = Host(runner);
+        var project = Project(factory.Services);
+        using var client = Client(factory);
+        var route = $"/api/runner/code-quality/projects/{project}/coverage";
+        var read = $"/api/projects/{project}/code-quality/coverage";
+        Assert.False((await client.GetFromJsonAsync<ProjectCoverageResponse>(read))!.Measured);
+        var baseline = await client.GetFromJsonAsync<CoverageBaseResponse>($"{route}?tipCommit={Sha1}");
+        Assert.Null(baseline!.BaseCommit);
+        var upload = Run(Sha1, _clock.GetUtcNow()) with { IncompleteSuites = ["runner-coverage"] };
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync(route, upload)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync(route, upload)).StatusCode);
+        var measurement = Measurement(Sha1) with { BaseCommit = Sha2 };
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await client.PostAsJsonAsync($"/api/runner/code-quality/projects/{project}/measurements", measurement)).StatusCode);
+        var response = (await client.GetFromJsonAsync<ProjectCoverageResponse>(read))!;
+        Assert.Equal("incomplete", response.State);
+        Assert.Equal(["runner-coverage"], response.IncompleteSuites);
+        Assert.Single(response.ChangedFiles);
+        Assert.True(response.ChangedFiles[0].IsNew);
+        Assert.Equal(2, response.OpenBranchesByFeature.First().OpenBranches);
+        var part = Assert.Single(response.Parts).Summary;
+        Assert.Equal(new CoverageCount(9, 22), part.Totals.Lines);
+        Assert.Equal(new CoverageCount(1, 11), part.Totals.ChangedLines);
+        Assert.Equal(1, part.UnmeasuredFiles);
+        Assert.Equal(1, part.UntestedFiles);
+        Assert.Equal(1, part.Below50Files);
+        Assert.Equal(1, part.AtLeast90Files);
+        Assert.Equal(5, part.PointsToTrouble.Count);
+        Assert.Equal(50, part.PointsToTrouble.Single(m => m.Metric == "open-branches").Score);
+        Assert.Equal(100, part.PointsToTrouble.Single(m => m.Metric == "open-lines").Score);
+        Assert.Null(response.Files.Single(f => f.Path.EndsWith("Missing.cs", StringComparison.Ordinal)).Counts);
+
+        var newer = Run(Sha1, upload.MeasuredAtUtc.AddMinutes(2));
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync(route, newer)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync(route, upload)).StatusCode);
+        Assert.Equal("complete", (await client.GetFromJsonAsync<ProjectCoverageResponse>(read))!.State);
+        _clock.Advance(TimeSpan.FromHours(13));
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await client.PostAsJsonAsync($"/api/runner/code-quality/projects/{project}/measurements", Measurement(Sha2))).StatusCode);
+        var fallback = (await client.GetFromJsonAsync<ProjectCoverageResponse>(read))!;
+        Assert.Equal(Sha2, fallback.MeasurementCommit);
+        Assert.Equal(Sha1, fallback.CoverageCommit);
+        Assert.Equal(newer.MeasuredAtUtc, fallback.MeasuredAtUtc);
+        Assert.Equal(_clock.GetUtcNow(), fallback.RecordedAtUtc);
+        Assert.Empty(fallback.ChangedFiles);
+        Assert.Null(fallback.Summary!.Totals.ChangedLines);
+        Assert.All(fallback.Files, f => Assert.Null(f.Counts?.ChangedLines));
+    }
+
+    [Fact]
+    public void Read_prefers_the_same_commit_after_restart_and_suppresses_a_different_base()
+    {
+        var store = new CodeQualityStore(_root, _clock);
+        var run = Run(Sha1, _clock.GetUtcNow());
+        store.SaveCoverage("demo", run);
+        var other = Run(Sha2, run.MeasuredAtUtc.AddDays(1)) with { BaseCommit = Sha1 };
+        store.SaveCoverage("demo", other);
+        var restored = new CodeQualityStore(_root, _clock);
+        var exact = restored.Coverage("demo", Sha1);
+        Assert.Equal(Sha1, exact!.Commit);
+        Assert.Equal(Sha2, restored.Coverage("demo", null)!.Commit);
+        Assert.Null(restored.Coverage("different", Sha1));
+        var projected = ProjectCoverage.Read(new("demo", _clock.GetUtcNow(), Measurement(Sha1)), exact);
+        Assert.Empty(projected.ChangedFiles);
+        Assert.Null(projected.Summary!.Totals.ChangedLines);
+        Assert.DoesNotContain(projected.Files, f => f.IsNew);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("other")]
+    public async Task Coverage_requires_an_enrolled_host_bound_to_the_project(string? binding)
+    {
+        var runner = binding is null ? null : new RunnerPrincipal("host", "host", "credential", new HashSet<string>())
+            { Projects = [binding] };
+        await using var factory = Host(runner);
+        var project = Project(factory.Services);
+        using var client = Client(factory);
+        var route = $"/api/runner/code-quality/projects/{project}/coverage";
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync($"{route}?tipCommit={Sha1}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(route, Run(Sha1, _clock.GetUtcNow()))).StatusCode);
+    }
+
+    [Fact]
+    public async Task Invalid_counts_and_paths_are_refused_before_storage()
+    {
+        var runner = new RunnerPrincipal("host", "host", "credential", new HashSet<string>()) { Projects = ["demo"] };
+        await using var factory = Host(runner);
+        var project = Project(factory.Services);
+        using var client = Client(factory);
+        var route = $"/api/runner/code-quality/projects/{project}/coverage";
+        var upload = Run(Sha1, _clock.GetUtcNow());
+        var file = upload.Files[0];
+        foreach (var invalid in new[] {
+            upload with { Commit = "bad" },
+            upload with { Files = [file with { Path = "../bad.cs" }] },
+            upload with { Files = [file, file] },
+            upload with { Files = [file with { Counts = file.Counts! with { Lines = new(12, 10) } }] },
+            upload with { BaseCommit = null, BaseLabel = null },
+        })
+            Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(route, invalid)).StatusCode);
+        Assert.False((await client.GetFromJsonAsync<ProjectCoverageResponse>($"/api/projects/{project}/code-quality/coverage"))!.Measured);
+    }
+
     [Fact]
     public async Task Summary_reads_keep_the_file_count_and_file_pages_still_read_the_full_record()
     {

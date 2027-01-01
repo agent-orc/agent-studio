@@ -2406,10 +2406,10 @@ images, then look for other residue.
 
 ### Scheduled coverage run
 
-Review and integration gates run the .NET suites without a coverage collector
-(test-acceleration Dossier, lever B11). Coverage for Quality Studio comes from
-`agent-host coverage-run`, started at night by `agent-coverage-run.timer`
-(AGT-3074). One run:
+The operator enables `agent-coverage-run.timer` on an enrolled coding host
+after deployment. The timer starts `agent-host coverage-run` at night. Studio
+receives the merged counts. Quality Studio can also scan the same reports.
+Review and integration gates keep their normal test commands. One run:
 
 1. **Yields to the host.** It skips, and logs `status=skipped-busy`, when any
    coding (`*.slot.json`), review (`reviews/*.review-slot.json`) or gate
@@ -2431,18 +2431,21 @@ Review and integration gates run the .NET suites without a coverage collector
    writes coverage, which is ingested; the unit then ends failed so the red
    tip is visible. A red prepare or build ends the run as `setup-failed`. It
    refuses a checkout with tracked changes.
-4. **Hands the reports to Quality Studio.** It calls
+4. **Sends the run to Studio.** The host reads the deploy base and uploads
+   per-file counts for the measured commit with its enrolled credential.
+   It merges Cobertura under `coverage/dotnet/` and `coverage/frontend/lcov.info`.
+   A failed suite or missing or unreadable report produces `status=incomplete`
+   with the suite IDs. Studio keeps the usable counts. A rejected upload or a
+   failed base lookup produces `upload-failed`. Both states exit 1 and allow
+   another attempt on the same commit.
+5. **Optionally asks Quality Studio to scan.** With `QUALITY_STUDIO_BASE_URL`
+   and a repository mapping, the host calls
    `POST <QUALITY_STUDIO_BASE_URL>/api/repos/<mapped repository id>/sensors/coverage/scan`.
-   Set `QUALITY_STUDIO_SETTINGS_PATH` to Studio's `project-settings.json`
-   and `QUALITY_STUDIO_PROJECT_NAME` to the project's display name. The command
-   reads `qualityStudio.repositoryId` from that file. `QUALITY_STUDIO_REPO_ID`
-   remains a logged fallback for unconnected local installations.
-   The sensor reads `coverage/dotnet/**/*.cobertura.xml` and
-   `coverage/frontend/lcov.info` and records the checkout's HEAD as the
-   measured commit; HEAD is still the commit the suites ran against. The
-   Quality Studio token and client ID are removed from the environment of
-   every step, so test code never sees them.
-5. **Records the run.** The journal gets one summary line, and the same
+   Set `QUALITY_STUDIO_SETTINGS_PATH` to Studio's project settings and
+   `QUALITY_STUDIO_PROJECT_NAME` to its display name. The host reads
+   `qualityStudio.repositoryId`. `QUALITY_STUDIO_REPO_ID` is the legacy fallback.
+   A failed scan leaves the Studio upload available and the commit retryable.
+6. **Records the run.** The journal gets one summary line, and the same
    record is appended to `COVERAGE_RUN_HISTORY` (JSON lines) and written to
    `coverage/coverage-run.json` in the checkout:
 
@@ -2450,21 +2453,33 @@ Review and integration gates run the .NET suites without a coverage collector
    coverage-run status=complete commit=<sha> branch=develop duration=5412s suites=4 failedSuites=0 reports=4 scan=ingested
    ```
 
-One-time setup from the trusted operator checkout. For a new host, create the
-dedicated checkout directory with the coding service as its owner. Register the
-exact path in Quality Studio as `agent-studio-coverage`. Run the registration
-script from a shell that can enter that directory and reach Quality Studio to
-enable the coverage sensor. The timer can initialize an empty checkout using
-`COVERAGE_RUN_REPOSITORY_URL`, or fetch from the configured remote of an existing
-checkout. In the timer environment set the absolute `RUNNER_STATE_DIR` of the
-enrolled coding service on this host. The coverage unit runs as the coding
-service user and reuses the coding Git store. `COVERAGE_RUN_STATE_DIRS` separately
-controls which slots make the host busy.
+Use a dedicated full checkout owned by the coding service user. The timer can
+initialize an empty directory from `COVERAGE_RUN_REPOSITORY_URL`. Set the
+project ID or display name in `COVERAGE_RUN_PROJECT` and use the matching
+repository and integration branch. Set `RUNNER_SERVER_URL` to the Studio
+origin serving the runner code-quality routes. Copy the enrolled coding
+service's `RUNNER_ID`, absolute `RUNNER_STATE_DIR`, and protected
+`RUNNER_AUTH_TOKEN_FILE` or `RUNNER_HOST_CERTIFICATE_FILE` path into the
+timer environment. The identity needs claim and completion scopes and a
+binding for this project. The run uses the host's Git credentials for fetch.
+`COVERAGE_RUN_STATE_DIRS` separately controls which slots make the host busy.
+The unit reads only the coverage environment file and clears the credential
+variables before running prepare, build and test commands.
+
+For optional Quality Studio scans, register the same dedicated checkout
+and enable its [coverage sensor](../../system/domains/pipeline.md#quality-studio-analysis-steps).
+Leave `QUALITY_STUDIO_BASE_URL` unset for Studio alone. To set up the optional
+sensor, use a shell with access to the dedicated checkout and the sensor API:
 
 ```bash
 coverage_registration_script="$PWD/scripts/register-quality-studio-coverage.mjs"
 (cd /var/lib/agent-runner/coverage/agent-studio &&
   node "$coverage_registration_script" http://localhost:5127 agent-studio-coverage)
+```
+
+Install from the operator checkout after deployment:
+
+```bash
 sudo install -m 0640 -o root -g agent-runner deploy/systemd/agent-coverage-run.env.example \
   /etc/agent-runner/coverage-run.env      # then edit the values
 sudo install -m 0644 deploy/systemd/agent-coverage-run.service \
@@ -2473,8 +2488,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now agent-coverage-run.timer
 ```
 
-The unit does not read `runner.env`, so the suites never see runner
-credentials. Check and run it by hand:
+Check the timer and the journal after the first scheduled attempt:
 
 ```bash
 systemctl list-timers agent-coverage-run.timer
@@ -2482,12 +2496,12 @@ journalctl -u agent-coverage-run.service -n 50 | grep 'coverage-run '
 tail -n 5 /var/lib/agent-runner/coverage-runs.jsonl
 sudo -u agent-runner /opt/agent-host/current/agent-host coverage-run --dry-run \
   --checkout /var/lib/agent-runner/coverage/agent-studio     # commands only
-sudo systemctl start agent-coverage-run.service               # one run now
 ```
 
-The Quality Studio project view of the `agent-studio-coverage` registration
-shows the measured commit and time from the coverage snapshot, and marks it
-stale once the checkout's HEAD moves past it.
+A run with `status=complete` and `scan=not-configured` has reached Studio alone.
+The [coverage read operation](../../system/contracts/filesystem.md#code-quality-reads)
+reports the measured commit and time, any incomplete suites and the current
+code-quality measurement's commit and time.
 
 ### Post-merge develop checks
 

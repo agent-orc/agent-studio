@@ -274,8 +274,10 @@ public static class RoutePermissionCatalog
         // AGT-5785: read-only, same role as the review report (ProjectRead).
         Under("R", IamPermissions.ProjectRead, "/api/projects/{}/impacted-tests", "cards", "cards/{}");
         Under("R", IamPermissions.ProjectRead, "/api/projects/{}/code-quality",
-            "latest", "files", "dependencies", "findings");
+            "latest", "files", "coverage", "dependencies", "findings");
+        Add("GET", IamPermissions.RunnerService, "/api/runner/code-quality/projects/{}/coverage");
         Add("GET", IamPermissions.RunnerService, "/api/runner/code-quality/projects/{}/next");
+        Add("POST", IamPermissions.RunnerService, "/api/runner/code-quality/projects/{}/coverage");
         Add("POST", IamPermissions.RunnerService, "/api/runner/code-quality/projects/{}/measurements");
         Add("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/test-runs/findings/{}");
         Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/post-merge-runs");

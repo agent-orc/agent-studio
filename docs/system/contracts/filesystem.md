@@ -380,6 +380,30 @@ upload returns 409 during the reservation or within 12 hours of a save.
 A runner not bound to the named project is
 refused with 403. Both routes require `RunnerService`.
 
+#### Scheduled coverage
+
+The enrolled host uses `/api/runner/code-quality/projects/{project}/coverage`
+with its service credential. Both operations require `RunnerService` and an
+enrolled principal bound to the resolved project. Studio returns 403 for a
+missing or mismatched principal after authentication, 404 for an unknown
+project and 400 for invalid input. The GET requires `runner.claim` and POST
+requires `runner.completion`.
+
+- `GET ?tipCommit={sha}` accepts a full 40-digit Git SHA and returns
+  `baseCommit` and `baseLabel` using the production deployment rule above.
+  Both are null without a deploy. This lookup reserves no measurement.
+- `POST` takes `commit`, `measuredAtUtc`, `baseCommit`, `baseLabel`,
+  `incompleteSuites` (empty for a complete run) and `files`. Each product file
+  supplies its unique repository-relative `path`, `part`, `feature`, 60-day
+  `repairs`, `isNew` and nullable `counts`. Counts give `covered` and `total`
+  for `lines`, `branches`, `methods` and, with a base, `changedLines`.
+  Missing evidence gives null counts. Studio validates paths, counts and
+  commit shapes and returns 204 after publishing the snapshot. The sibling
+  `coverage/<UTC ticks>-<commit>.json` file is written atomically. Replaying a
+  run preserves the first payload. A later attempt has its own timestamp.
+  The daily measurement sweep also removes coverage older than 365 days and
+  keeps the newest run. Existing measurement files need no migration.
+
 #### Code quality reads
 
 Read GET operations use `ProjectRead` under
@@ -389,6 +413,7 @@ Read GET operations use `ProjectRead` under
 | --- | --- |
 | `/latest` | Returns the schema version, commit, base commit and label, repository state, run info, per-part metrics, changed-together pairs, points-to-trouble scores, commit history summary, trend, file count, `rings` and `baseRings` with `linksToCut`. `findingCount` counts current findings. Each entry of `findingCounts` gives `rule`, `current` (including new), `new` and `fixed`. A supported measurement without a production deploy returns 200 with `measured:true`, null `baseCommit` and `baseLabel`, empty `baseRings` and zero new and fixed counts. A known project with no measurement or no supported code returns 200 with `measured:false` and a `reason`. |
 | `/files` | Column-based and paged: one array per column (`path`, `part`, `feature`, `isTestFile`, `lines`, `branches`, `longestMethodLines`, `mostBranchesInMethod`, `deepestNesting`, `duplicateLines`, `changes`, `repairs`, `status`) instead of one object per file, so repeated part and feature names compress well and a reader only pays for the columns it asks for. |
+| `/coverage` | Returns `measured`, `state` (unmeasured, complete or incomplete), `measurementCommit`, `recordedAtUtc`, `coverageCommit`, `measuredAtUtc`, `baseCommit`, `baseLabel`, `incompleteSuites`, `summary`, `parts`, `changedFiles` with open lines, `openBranchesByFeature` and `files`. Returns 200 with a null summary and empty lists before the first upload. |
 | `/dependencies` | Returns the commit, base commit and label, `rings`, `baseRings`, and the full directed graph in `features` and `links`. Each node has `part` and `feature`. Each link names the source `part` and `fromFeature`, the target `toPart` and `toFeature`, and the number of distinct importing product files in `fileCount`. `baseFeatures` and `baseLinks` use the same format. They are null when no base graph is available. Empty arrays describe a measured graph with no nodes or links. |
 | `/findings?state=new\|fixed\|all` | Paged rule findings (`too-complex`, `file-too-long`, `no-direct-test`). `state` defaults to `all`; `new` and `fixed` compare against the base. |
 

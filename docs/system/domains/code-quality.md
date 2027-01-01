@@ -118,3 +118,27 @@ The runner then spawns itself as `code-quality-measure` under
 `nice` and posts the result to
 `POST /api/runner/code-quality/projects/{project}/measurements`. A failed or
 aborted measurement never changes the result of the full check itself.
+
+## Scheduled coverage
+
+The [scheduled run](runner.md#scheduled-coverage-run) calls the
+[coverage operations](../contracts/filesystem.md#scheduled-coverage) independently
+of the full check. It uses the measured tree's product code paths, parts,
+features and repairs. A line counts once if any suite hits it. LCOV identifies
+branches by line, block and branch. Cobertura percentages only give the number
+of covered outcomes for a condition. For repeated percentages the runner
+keeps the largest observed count, since the reports omit outcome identity.
+The denominator for changed lines includes executable lines on the new side
+of a zero-context Git diff, including all measured lines of a new file.
+Missing file evidence yields null counts and contributes to `unmeasuredFiles`.
+
+The [project read](../contracts/filesystem.md#code-quality-reads) prefers the
+latest run for the measurement commit, then the newest available coverage.
+It exposes both times and commits. Changed counts and new-file flags require
+a deploy base and, when there is a measurement, matching commits and bases.
+The summary and each part sum covered and total lines, branches and methods.
+Among files with at least ten measured lines, they count files with zero,
+below 50% and at least 90% line coverage. Zero also counts toward below 50%.
+The same population supplies the repair AUC for open lines and branches and
+the uncovered shares of lines, branches and methods. A share needs a nonzero
+denominator. A metric with no repaired or no other file has no score.
