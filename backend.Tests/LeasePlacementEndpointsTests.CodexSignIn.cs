@@ -8,6 +8,7 @@ using AgentStudio.Runner;
 using AgentStudio.RunnerProtocol;
 using AgentStudio.Shared;
 using AgentStudio.Tasks;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -846,6 +847,56 @@ public sealed partial class LeasePlacementEndpointsTests
             Assert.Contains(expected, (string?)(await TaskAsync(http, "LP-X-3"))["waitingReason"]);
             var status = (await BoardCardAsync(http, "LP-X-1"))["liveStatus"]!;
             Assert.Contains(expected, (string?)status["queue"]!["reason"]);
+        }
+    }
+
+    [Theory]
+    [InlineData(6, 0)]
+    [InlineData(4, 2)]
+    [InlineData(4, 0)]
+    public async Task Both_card_views_exclude_a_waiting_review_from_occupied_places(int coding, int running)
+    {
+        SeedCodexTask("LP-BUSY", 1);
+        SeedCodexTask("LP-WAIT", 2);
+        SeedCodexTask("LP-READY", 3);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await PrepareSignInHostAsync(client, http, factory);
+        await AdvertiseHostAsync(http, client, RunnerId, CurrentCodingRoutes(), ["ok"], placesInUse: 0, placeLimit: 6);
+        var busy = await ClaimWithSuccessfulPreflightAsync(client, Claim("busy"));
+        Assert.Equal("LP-BUSY", KeyOf(busy));
+        var waiting = await client.ClaimAsync(Claim("waiting"), CancellationToken.None);
+        Assert.Equal("LP-WAIT", KeyOf(waiting));
+        var wait = new Wire.RunCapacityWaitDto(Wire.RunCapacityWaitReasons.CodexSignInBusy, _hostClock!.GetUtcNow().UtcDateTime);
+        await RenewAsync(http, waiting, wait);
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        for (var index = 1; index < coding; index++)
+            Assert.True(authority.AcquireRun($"LP-RUN-{index}", "repo", null, $"worker-{index}", "test-host",
+                600, $"run-{index}", signInPool: CliTypes.Codex).Accepted);
+        var review = ClaimCodexReview(authority, "LP-REVIEW", "test-host").ReviewAttempt!;
+        var lease = review.Lease!;
+        var report = new Contract.ReviewLeaseRenewRequest(lease.ExecutorId, lease.ClientId!, lease.LeaseId,
+            review.LastFence, "waiting", AuthorityEpoch: review.AuthorityEpoch, CodexSteps: running + 1, CodexWaitingSteps: 1);
+        // With four runs and no running aspects, both waiters reserve the last two places.
+        await CheckViewsAsync(report, $"coding runs use {coding} places and reviews use {running} places");
+
+        await RenewAsync(http, busy, wait);
+        var admitted = report with { IdempotencyKey = "admitted", CodexWaitingSteps = 0 };
+        var reviews = running == 0 ? "1 place" : $"{running + 1} places";
+        await CheckViewsAsync(admitted, $"coding runs use {coding - 1} places and reviews use {reviews}");
+
+        async Task CheckViewsAsync(Contract.ReviewLeaseRenewRequest heartbeat, string expected)
+        {
+            var response = new Review.RenewReviewLeaseHandler(authority).Handle(new DefaultHttpContext(),
+                review.AttemptId, heartbeat);
+            Assert.IsType<Contract.ReviewLeaseDto>(Assert.IsAssignableFrom<IValueHttpResult>(response).Value);
+            var claim = await client.ClaimAsync(Claim("ready-" + heartbeat.IdempotencyKey), CancellationToken.None);
+            Assert.Equal(RClaimStatus.Empty, claim.Status);
+            var ready = (string?)(await TaskAsync(http, "LP-READY"))["waitingReason"];
+            var progress = (string?)(await BoardCardAsync(http, "LP-WAIT"))["liveStatus"]!["queue"]!["reason"];
+            Assert.Contains(expected, ready);
+            Assert.Contains(expected, progress);
         }
     }
 

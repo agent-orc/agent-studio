@@ -25,6 +25,24 @@ public sealed class RunnerLeaseRequestContractTests
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
     };
 
+    private sealed record LegacyReviewHeartbeat(string LeaseId, int? CodexSteps);
+
+    [Fact]
+    public void Review_heartbeat_keeps_the_total_for_older_servers_and_accepts_older_hosts()
+    {
+        var request = new ReviewLeaseRenewRequest("worker", "instance", "lease", 1, "heartbeat",
+            CodexSteps: 3, CodexWaitingSteps: 1);
+        var options = RunnerClient.RequestJson(typeof(ReviewLeaseRenewRequest));
+        var current = JsonSerializer.SerializeToElement(request, options);
+        Assert.Equal(1, current.GetProperty("codexWaitingSteps").GetInt32());
+        Assert.Equal(new LegacyReviewHeartbeat("lease", 3), current.Deserialize<LegacyReviewHeartbeat>(WireJson));
+
+        var previous = request with { CodexWaitingSteps = null };
+        var legacy = JsonSerializer.SerializeToElement(previous, options);
+        Assert.False(legacy.TryGetProperty("codexWaitingSteps", out _));
+        Assert.Equal(previous, legacy.Deserialize<ReviewLeaseRenewRequest>(WireJson));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

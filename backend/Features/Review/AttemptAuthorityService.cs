@@ -1169,7 +1169,7 @@ public sealed partial class AttemptAuthorityService
     }
 
     public AttemptWriteResult RenewReview(AttemptWriteReference write, string executorId, int? requestedTtlSeconds,
-        int? codexSteps = null)
+        int? codexSteps = null, int? codexWaitingSteps = null)
     {
         lock (_gate)
         {
@@ -1191,6 +1191,7 @@ public sealed partial class AttemptAuthorityService
             review.Lease.LastHeartbeat = now;
             review.Lease.LastSuccessfulReviewHeartbeatAt = now;
             review.Lease.CodexSteps = codexSteps;
+            review.Lease.CodexWaitingSteps = codexWaitingSteps;
             review.IdempotencyKeys.Add(deliveryKey);
             PersistLocked(branchRetentionFactsUnchanged: true);
             return new AttemptWriteResult(AttemptWriteStatus.Accepted, review.AttemptId, ReviewAttempt: ToDto(review));
@@ -2704,7 +2705,8 @@ public sealed partial class AttemptAuthorityService
                     run.Lease.AcquiredAt, run.Lease.SignInPool, WaitingForCapacity: run.Lease.CapacityWait is not null))
                 .Concat(_state.ReviewAttempts.Where(review => Active(review.State, review.Lease))
                     .Select(review => new HostSignInLease(review.TaskKey, review.Lease!.ExecutorId, review.Lease.HostId,
-                        review.Lease.AcquiredAt, CliTypes.Codex, ReviewPlaces: ReviewCodexPlaces(review)))
+                        review.Lease.AcquiredAt, CliTypes.Codex, ReviewPlaces: ReviewCodexPlaces(review),
+                        WaitingReviewPlaces: review.Lease.CodexWaitingSteps ?? 0))
                     .Where(lease => lease.ReviewPlaces > 0))
                 .ToArray();
         }
@@ -3148,7 +3150,8 @@ public sealed partial class AttemptAuthorityService
                 review.PendingInfrastructureRetryNumber,
                 _state.CurrentRunByTask.TryGetValue(review.TaskKey, out var runId)
                     && Same(runId, review.SourceRunAttemptId) ? review.LeaseExpiryRecovery : null,
-                review.State == AttemptLifecycleState.Leased ? ReviewCodexPlaces(review) : 0);
+                review.State == AttemptLifecycleState.Leased
+                    ? ReviewCodexPlaces(review) - (review.Lease?.CodexWaitingSteps ?? 0) : 0);
         return builder.ToImmutable();
     }
 
@@ -5180,6 +5183,8 @@ public sealed partial class AttemptAuthorityService
         public DateTime? LastSuccessfulReviewHeartbeatAt { get; set; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public int? CodexSteps { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? CodexWaitingSteps { get; set; }
         public string? ExecutorDisplayName { get; set; }
         public string? BackendName { get; set; }
         public int ProcessId { get; set; }

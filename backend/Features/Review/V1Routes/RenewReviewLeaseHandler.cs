@@ -26,8 +26,9 @@ internal sealed class RenewReviewLeaseHandler(
                 out var error))
             return error!;
 
-        if (request.CodexSteps < 0)
-            return Results.BadRequest(new Contract.ApiError("invalid-codex-steps", "Codex step count must be non-negative."));
+        if (!request.HasValidCodexCounts())
+            return Results.BadRequest(new Contract.ApiError("invalid-codex-steps",
+                "Codex counts must be non-negative and waiting steps must be part of the total."));
 
         var renewed = authority.RenewReview(
             new AttemptWriteReference(
@@ -36,7 +37,7 @@ internal sealed class RenewReviewLeaseHandler(
                 request.AuthorityEpoch,
                 request.IdempotencyKey),
             request.ExecutorId,
-            request.RequestedTtlSeconds, request.CodexSteps);
+            request.RequestedTtlSeconds, request.CodexSteps, request.CodexWaitingSteps);
         return renewed.Accepted && renewed.ReviewAttempt is not null
             ? Results.Ok(ToLease(authority, renewed.ReviewAttempt))
             : AttemptError(renewed);
